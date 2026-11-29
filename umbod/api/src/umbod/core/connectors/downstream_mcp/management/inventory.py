@@ -63,7 +63,7 @@ class DownstreamConnectorInventoryReader:
             results = await plan.execute(session)
 
         icons = {
-            row.connector_id: _first_icon(ToolCatalogSnapshot.model_validate(row.snapshot))
+            row.connector_id: ToolCatalogSnapshot.model_validate(row.snapshot).first_server_icon_url
             for handle in catalog_reads
             for row in results.get(handle)
         }
@@ -94,7 +94,3 @@ class DownstreamConnectorInventoryReader:
             )
             for definition in definitions
         )
-
-
-def _first_icon(snapshot: ToolCatalogSnapshot) -> str:
-    return snapshot.server_icons[0].src if snapshot.server_icons else ""

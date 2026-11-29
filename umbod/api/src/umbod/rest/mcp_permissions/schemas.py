@@ -18,6 +18,7 @@ class ConnectorToolPermissionResponse(Model):
 class AssignableConnectorPermissionTargetResponse(Model):
     connector_id: str
     display_name: str
+    icon_url: str
 
 
 class AssignableCapabilityPermissionTargetResponse(Model):

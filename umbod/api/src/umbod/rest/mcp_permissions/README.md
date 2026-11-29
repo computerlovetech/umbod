@@ -9,8 +9,8 @@ description: HTTP routes and request-scoped composition for group permission rea
 - [__init__.py](./__init__.py) — Public HTTP permission exports.
 - [assignable_reads.py](./assignable_reads.py) — Catalogue preparation and deferred state reads for assignable targets.
 - [dependencies.py](./dependencies.py) — Separate read and mutation composition.
-- [routes.py](./routes.py) — Group permission administration endpoints.
-- [schemas.py](./schemas.py) — Permission request and response validation.
+- [routes.py](./routes.py) — Group and connector permission administration under `/api/admin/permissions`.
+- [schemas.py](./schemas.py) — Grant request and response validation, and assignable targets with connector icon metadata.
 - [mappers.py](./mappers.py) — HTTP and domain permission conversion.
 
 # Related links

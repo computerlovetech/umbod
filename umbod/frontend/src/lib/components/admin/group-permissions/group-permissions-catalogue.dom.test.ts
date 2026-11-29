@@ -99,6 +99,31 @@ describe('unavailable connector removal interactions', () => {
 });
 
 describe('inline connector access', () => {
+  it('shows decorative icons and falls back to initials without changing connector names', (): void => {
+    const initial = initialData();
+    const url = 'https://example.com/reports.svg';
+    initial.assignableTargets[0].iconUrl = url;
+    initial.assignableTargets.push({ id: 'calendar', displayName: 'Shared Calendar', description: '', iconUrl: '', capabilities: [] });
+    const state = new GroupPermissionsState(initial, null, null);
+    const target = document.createElement('div');
+    document.body.append(target);
+    component = mount(GroupPermissionsManager, { target, props: { state } });
+    flushSync();
+
+    const reportsRow = target.querySelector('button[aria-label="Capabilities for Reports"]')?.closest('li');
+    expect(reportsRow?.textContent).toContain('Reports');
+    const image = reportsRow?.querySelector('img');
+    expect(image?.getAttribute('src')).toBe(url);
+    expect(image?.getAttribute('alt')).toBe('');
+    expect(image?.closest('[aria-hidden="true"]')).not.toBeNull();
+
+    const calendarRow = target.querySelector('button[aria-label="Capabilities for Shared Calendar"]')?.closest('li');
+    expect(calendarRow?.textContent).toContain('Shared Calendar');
+    expect(calendarRow?.querySelector('[aria-hidden="true"]')?.textContent?.trim()).toBe('SC');
+    expect(calendarRow?.querySelector('img')).toBeNull();
+    state.dispose();
+  });
+
   it('requires an explicit capability selection after granting connector access', async (): Promise<void> => {
     const initial = initialData();
     initial.assignableTargets[0].capabilities = [{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }];

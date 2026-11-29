@@ -5,7 +5,9 @@
   import AdminSaveAction from '#lib/components/admin/shared/AdminSaveAction.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import type { GroupPermissionsState, ConnectorPermissionTarget } from './group-permissions-state.svelte';
+  import ConnectorIcon from '#lib/components/admin/connectors/ConnectorIcon.svelte';
+  import type { ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
+  import type { GroupPermissionsState } from './group-permissions-state.svelte';
 
   let { state }: { state: GroupPermissionsState } = $props();
   const id = $props.id();
@@ -105,7 +107,7 @@
               {@const detailsId = `${id}-capabilities-${connector.id}`}
               <AdminPermissionRow name={connector.displayName} description={connector.description}>
                 {#snippet icon()}
-                  <span class="group-permissions__connector-icon" aria-hidden="true">{state.connectorInitials(connector.displayName)}</span>
+                  <ConnectorIcon label={connector.displayName} dataUrl={connector.iconUrl} />
                 {/snippet}
                 {#snippet actions()}
                   <div class="connector-actions">
@@ -200,19 +202,6 @@
   }
   .empty { color: var(--admin-muted); font-size: 0.875rem; }
   .connector-empty { border-top: 1px solid var(--admin-border); padding: 1rem 0; }
-
-  .group-permissions__connector-icon {
-    background: var(--admin-soft);
-    border-radius: var(--admin-radius);
-    color: var(--admin-muted);
-    display: grid;
-    flex: none;
-    font-size: 0.75rem;
-    font-weight: 700;
-    height: 2.25rem;
-    place-items: center;
-    width: 2.25rem;
-  }
 
   .group-permissions__connector-name {
     overflow-wrap: anywhere;

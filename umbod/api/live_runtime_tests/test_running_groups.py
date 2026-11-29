@@ -20,12 +20,12 @@ def test_shared_group_dot_segment_ids_use_body_and_query_operations(
         assert registered.status_code == 204, registered.text
         try:
             permissions = client.get(
-                "/api/admin/mcp-permissions/group-permissions", params={"group_id": group_id},
+                "/api/admin/permissions/group-permissions", params={"group_id": group_id},
             )
             assert permissions.status_code == 200, permissions.text
             assert permissions.json() == {"group_id": group_id, "connector_ids": [], "capabilities": []}
             updated = client.put(
-                "/api/admin/mcp-permissions/group-permissions",
+                "/api/admin/permissions/group-permissions",
                 params={"group_id": group_id},
                 json={"connectors": [{"connector_id": "unused", "permission_status": "disabled"}]},
             )
@@ -76,10 +76,12 @@ def test_legacy_group_registration_uses_shared_catalogue_with_independent_connec
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         original_policy = client.get("/api/admin/filesystem/namespaces")
         assert original_policy.status_code == 200, original_policy.text
-        targets = client.get("/api/admin/mcp-permissions/assignable-targets")
+        targets = client.get("/api/admin/permissions/assignable-targets")
         assert targets.status_code == 200, targets.text
-        assert targets.json()["connectors"]
-        connector_id = targets.json()["connectors"][0]["connector_id"]
+        connectors = targets.json()["connectors"]
+        assert connectors
+        assert all(isinstance(connector["icon_url"], str) for connector in connectors)
+        connector_id = connectors[0]["connector_id"]
         registered = client.post(connector_group_path)
         assert registered.status_code == 200, registered.text
         try:
@@ -110,7 +112,7 @@ def test_shared_group_registration_and_independent_filesystem_usage(
     group_id = "shared-group-" + uuid4().hex
     groups_path = "/api/admin/groups"
     namespace_path = "/api/admin/filesystem/namespaces"
-    connector_group_path = "/api/admin/mcp-permissions/groups/" + group_id
+    connector_group_path = "/api/admin/permissions/groups/" + group_id
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post(groups_path, json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
@@ -118,7 +120,7 @@ def test_shared_group_registration_and_independent_filesystem_usage(
         try:
             assert client.post(groups_path, json={"group_id": group_id}).status_code == 204
             assert client.get(groups_path).json()["groups"].count(registered_group(group_id)) == 1
-            assert {"group_id": group_id} in client.get("/api/admin/mcp-permissions/groups").json()["groups"]
+            assert {"group_id": group_id} in client.get("/api/admin/permissions/groups").json()["groups"]
             connector_permissions = client.get(connector_group_path)
             assert connector_permissions.status_code == 200
             assert connector_permissions.json()["connector_ids"] == []

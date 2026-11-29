@@ -10,6 +10,7 @@ from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABL
 from umbod.core.capabilities import CapabilityKind
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt,
+    DiscoveredServerIcon,
     DiscoveredToolWithoutOutputSchema,
     NoAuthConnectorDefinition,
     OAuthConnectorDefinition,
@@ -51,6 +52,7 @@ async def seed_shared_capabilities(
         prompts=tuple(DiscoveredPrompt(
             name=key, title=f"Prompt {key}", description=key,
         ) for key in keys) if include_prompts else (),
+        server_icons=(DiscoveredServerIcon(src=f"https://example.invalid/{connector_id}.png"),),
     )))
     publishing = await factories.connector_publishing_store.create()
     await publishing.publish_connector(connector_id)
@@ -99,19 +101,27 @@ def test_empty_assignable_inventory_does_not_read_publication_or_activation(
     assert counts.sessions == 2
 
 
-def test_personal_targets_without_catalogues_use_batched_publication_and_no_activation(
+def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_reads(
     admin_permission_http: AdminPermissionHttp,
 ) -> None:
     client, _, factories, counts = admin_permission_http
     connector_ids = ("personal-000", "personal-001")
     client.portal.call(seed_personal_definitions, factories, connector_ids)
+    icon_url = "https://example.invalid/personal.png?version=" + "a" * 2100
+    catalogs = factories.downstream_mcp_catalog_store.create()
+    client.portal.call(catalogs.replace, ReplaceToolCatalog(snapshot=ToolCatalogSnapshot(
+        connector_id=connector_ids[0],
+        discovered_at=datetime(2026, 1, 1, tzinfo=UTC),
+        tools=(),
+        server_icons=(DiscoveredServerIcon(src=icon_url),),
+    )))
 
     targets = read_assignable_targets(client, counts)
 
     assert targets.model_dump() == {
         "connectors": [
-            {"connector_id": connector_id, "display_name": connector_id.title()}
-            for connector_id in connector_ids
+            {"connector_id": connector_ids[0], "display_name": connector_ids[0].title(), "icon_url": icon_url},
+            {"connector_id": connector_ids[1], "display_name": connector_ids[1].title(), "icon_url": ""},
         ],
         "capabilities": [],
     }
@@ -129,8 +139,7 @@ def test_personal_targets_without_catalogues_use_batched_publication_and_no_acti
 
     assert withdrawn_targets.model_dump() == {
         "connectors": [
-            {"connector_id": connector_id, "display_name": connector_id.title()}
-            for connector_id in connector_ids[1:]
+            {"connector_id": connector_ids[1], "display_name": connector_ids[1].title(), "icon_url": ""},
         ],
         "capabilities": [],
     }
@@ -153,7 +162,10 @@ def test_activation_snapshot_distinguishes_capability_kinds_with_the_same_key(
     targets = read_assignable_targets(client, counts)
 
     assert targets.model_dump() == {
-        "connectors": [{"connector_id": "shared", "display_name": "Shared"}],
+        "connectors": [{
+            "connector_id": "shared", "display_name": "Shared",
+            "icon_url": "https://example.invalid/shared.png",
+        }],
         "capabilities": [
             {
                 "connector_id": "shared", "capability_kind": kind,
@@ -188,8 +200,8 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
 
     assert targets.model_dump() == {
         "connectors": [
-            {"connector_id": "alpha", "display_name": "Alpha"},
-            {"connector_id": "zulu", "display_name": "Zulu"},
+            {"connector_id": "alpha", "display_name": "Alpha", "icon_url": "https://example.invalid/alpha.png"},
+            {"connector_id": "zulu", "display_name": "Zulu", "icon_url": "https://example.invalid/zulu.png"},
         ],
         "capabilities": [
             {

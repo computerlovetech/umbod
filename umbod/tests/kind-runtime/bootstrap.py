@@ -31,7 +31,7 @@ def main() -> None:
         b'{"tools":[{"tool_id":"echo","activation_status":"enabled"}]}',
     )
     put_json(
-        f"{api_base_url}/api/admin/mcp-permissions/groups/admin/permissions",
+        f"{api_base_url}/api/admin/permissions/groups/admin/permissions",
         b'{"capabilities":[{"connector_id":"test","capability_kind":"tool",'
         b'"capability_key":"echo","permission_status":"enabled"}]}',
     )

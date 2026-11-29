@@ -125,6 +125,31 @@ def test_setup_projects_and_persists_discovered_icon(
     assert discovery.requests[0].advertised_icons == ()
 
 
+def test_assignable_targets_reuse_the_persisted_icon(
+    client: TestClient, payload: dict[str, object], discovery: RecordingFaviconDiscovery,
+) -> None:
+    icon_url = "https://api.example.com/icon.svg"
+    discovery.result = FaviconFound(
+        icon=Favicon(url=icon_url, mime_type="image/svg+xml"), strategy="test",
+    )
+    setup = client.post("/api/admin/connectors/openapi/setup", json=payload)
+    assert setup.status_code == 201
+    connector_id = setup.json()["connector_id"]
+    connector_path = f"/api/admin/connectors/openapi/{connector_id}"
+    client.put(f"{connector_path}/publication").raise_for_status()
+    client.put(f"{connector_path}/tools/activation", json={
+        "tools": [{"tool_id": "listItems", "activation_status": "enabled"}],
+    }).raise_for_status()
+
+    response = client.get("/api/admin/permissions/assignable-targets")
+
+    assert response.status_code == 200
+    assert response.json()["connectors"] == [
+        {"connector_id": connector_id, "display_name": "Example", "icon_url": icon_url},
+    ]
+    assert len(discovery.requests) == 1
+
+
 class FailingConfiguration:
     def __init__(self, clear_fails: bool) -> None:
         self.tokens: dict[str, SecretStr] = {}

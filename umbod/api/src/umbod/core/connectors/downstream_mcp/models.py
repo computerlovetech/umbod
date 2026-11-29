@@ -359,6 +359,10 @@ class ToolCatalogSnapshot(DomainModel):
     resources: tuple[DiscoveredResource, ...] = ()
     resource_templates: tuple[DiscoveredResourceTemplate, ...] = ()
 
+    @property
+    def first_server_icon_url(self) -> str:
+        return self.server_icons[0].src if self.server_icons else ""
+
     @model_validator(mode="after")
     def validate_capability_identities(self) -> "ToolCatalogSnapshot":
         identities = tuple(tool.identity for tool in self.tools)

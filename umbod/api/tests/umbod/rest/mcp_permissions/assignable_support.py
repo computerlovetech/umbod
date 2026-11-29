@@ -13,7 +13,7 @@ def read_assignable_targets(
     client: TestClient, counts: QueryCounts,
 ) -> AssignablePermissionTargetsResponse:
     counts.reset()
-    response = client.get("/api/admin/mcp-permissions/assignable-targets")
+    response = client.get("/api/admin/permissions/assignable-targets")
     assert response.status_code == 200, response.text
     assert not counts.writes
     assert counts.schema_calls == 0
@@ -24,7 +24,7 @@ def assert_shared_targets(
     targets: AssignablePermissionTargetsResponse, keys: set[str],
 ) -> None:
     assert [connector.model_dump() for connector in targets.connectors] == (
-        [{"connector_id": "shared", "display_name": "Shared"}] if keys else []
+        [{"connector_id": "shared", "display_name": "Shared", "icon_url": ""}] if keys else []
     )
     assert [capability.model_dump() for capability in targets.capabilities] == [
         {

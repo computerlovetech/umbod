@@ -4,6 +4,10 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from umbod.rest.groups.deps import require_deletable_group_id
 
+from umbod.rest.mcp_permissions.assignable_reads import (
+    PreparedAssignableCatalogs,
+    get_prepared_assignable_catalogs,
+)
 from umbod.rest.mcp_permissions.dependencies import (
     get_admin_group_permission_management,
     get_assignable_permission_catalog,
@@ -29,7 +33,7 @@ from umbod.core.permissions import (
 )
 
 
-router = APIRouter(prefix="/mcp-permissions", tags=["mcp-permissions"])
+router = APIRouter(tags=["permissions"])
 
 
 @router.get("/assignable-targets")
@@ -37,8 +41,11 @@ async def list_assignable_permission_targets(
     catalog: Annotated[
         AssignablePermissionCatalog, Depends(get_assignable_permission_catalog)
     ],
+    prepared: Annotated[PreparedAssignableCatalogs, Depends(get_prepared_assignable_catalogs)],
 ) -> AssignablePermissionTargetsResponse:
-    return assignable_permission_targets_response(await catalog.list_assignable_targets())
+    return assignable_permission_targets_response(
+        await catalog.list_assignable_targets(), prepared.connector_icons,
+    )
 
 
 @router.get("/groups")

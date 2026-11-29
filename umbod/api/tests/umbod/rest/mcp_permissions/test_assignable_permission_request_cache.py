@@ -123,7 +123,7 @@ def test_permission_mutation_does_not_use_assignable_targets_cached_provider(
     app.dependency_overrides[get_assignable_permission_catalog] = reject_cached_catalog
     app.dependency_overrides[get_prepared_assignable_catalogs] = reject_prepared_reads
     app.dependency_overrides[get_assignable_read_state] = reject_prepared_reads
-    response = client.put("/api/admin/mcp-permissions/groups/readers/permissions", json={
+    response = client.put("/api/admin/permissions/groups/readers/permissions", json={
         "connectors": [],
         "capabilities": [{
             "connector_id": "shared", "capability_kind": "tool",
@@ -134,7 +134,7 @@ def test_permission_mutation_does_not_use_assignable_targets_cached_provider(
     assert response.json() == {"status": "applied", "group_id": "readers"}
 
     counts.reset()
-    group = client.get("/api/admin/mcp-permissions/groups/readers")
+    group = client.get("/api/admin/permissions/groups/readers")
     assert group.status_code == 200, group.text
     assert counts.reads == Counter({
         CONNECTOR_PERMISSION_TABLE.name: 1,

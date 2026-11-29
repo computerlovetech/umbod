@@ -27,7 +27,8 @@ export const apiGroupPermissionsResponseSchema = z.object({
 export const apiAssignableConnectorSchema = z.object({
   connector_id: z.string(),
   display_name: z.string(),
-  description: nullishOptional(z.string())
+  description: nullishOptional(z.string()),
+  icon_url: nullishOptional(z.string())
 });
 
 export const apiAssignableCapabilitySchema = z.object({
@@ -118,6 +119,7 @@ export const connectorPermissionTargetSchema = z.object({
   id: z.string(),
   displayName: z.string(),
   description: z.string(),
+  iconUrl: z.string().optional(),
   capabilities: z.array(connectorCapabilitySchema)
 });
 
@@ -201,6 +203,7 @@ export function mapAssignableTargets(targets: ApiAssignableTargetsResponse): Con
     id: connector.connector_id,
     displayName: connector.display_name,
     description: connector.description ?? '',
+    iconUrl: connector.icon_url,
     capabilities: capabilitiesByConnectorId.get(connector.connector_id) ?? []
   }));
 }

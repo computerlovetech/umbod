@@ -1,4 +1,4 @@
-import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
+import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import { BrowserGroupPermissionsLoader, type GroupPermissionsLoader, type ConnectorPresentationSummary } from './group-permissions-loader';
 import { BrowserGroupPermissionsSaver, type GroupPermissionsSaver } from './group-permissions-saver';
@@ -20,24 +20,10 @@ export type GroupPermissionSet = {
   capabilities: GroupPermissionCapabilityRef[];
 };
 
-export type ConnectorCapability = {
-  kind: CapabilityKind;
-  key: string;
-  label: string;
-  description: string;
-};
-
 export type ConnectorTool = {
   operationName: string;
   label: string;
   description: string;
-};
-
-export type ConnectorPermissionTarget = {
-  id: string;
-  displayName: string;
-  description: string;
-  capabilities: ConnectorCapability[];
 };
 
 export type GroupPermissionsInitialData = {
@@ -642,15 +628,6 @@ export class GroupPermissionsState {
 
   grantedToolCount = (connectorId: string): number => {
     return this.grantedCapabilityCount(connectorId);
-  };
-
-  connectorInitials = (displayName: string): string => {
-    return displayName
-      .split(/\s+/)
-      .filter((part) => part.length > 0)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase() ?? '')
-      .join('');
   };
 
   setCapabilityPermission = (capability: GroupPermissionCapabilityRef, checked: boolean): void => {

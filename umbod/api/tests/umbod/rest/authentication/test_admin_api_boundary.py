@@ -53,7 +53,7 @@ def test_canonical_api_returns_authenticated_identity(
     assert response.json()["capabilities"] == {"administration": True}
 
 
-@pytest.mark.parametrize("route", ["/mcp-permissions/groups", "/overview", "/docs", "/openapi.json"])
+@pytest.mark.parametrize("route", ["/permissions/groups", "/mcp-permissions/groups", "/overview", "/docs", "/openapi.json"])
 @pytest.mark.parametrize("membership,status", [(None, 401), ("umbod-users", 403)])
 def test_canonical_api_requires_admin_authentication(
     client: TestClient, route: str, membership: str | None, status: int
@@ -69,9 +69,9 @@ def test_canonical_api_requires_admin_authentication(
 def test_canonical_api_persists_authenticated_mutations(
     client: TestClient, bearer_headers: dict[str, str]
 ) -> None:
-    response = client.post("/api/admin/mcp-permissions/groups/test-group", headers=bearer_headers)
+    response = client.post("/api/admin/permissions/groups/test-group", headers=bearer_headers)
     assert response.status_code == 200
-    response = client.get("/api/admin/mcp-permissions/groups", headers=bearer_headers)
+    response = client.get("/api/admin/permissions/groups", headers=bearer_headers)
     assert response.status_code == 200
     assert response.json() == {"groups": [{"group_id": "test-group"}]}
 
@@ -107,7 +107,7 @@ def test_legacy_api_returns_not_found_without_redirects(
     response = client.request(method, f"/admin{route}", headers=headers, follow_redirects=False)
     assert response.status_code == 404
     assert "location" not in response.headers
-    assert client.get("/api/admin/mcp-permissions/groups", headers=bearer_headers).json() == {"groups": []}
+    assert client.get("/api/admin/permissions/groups", headers=bearer_headers).json() == {"groups": []}
 
 
 def test_system_alias_is_equivalent_and_public(client: TestClient) -> None:
@@ -149,9 +149,9 @@ def test_cookie_mutations_reject_untrusted_requests_before_execution(
         headers["Origin"] = origin
     if marker is not None:
         headers["X-Umbod-Web-Request"] = marker
-    response = client.request(method, "/api/admin/mcp-permissions/groups/blocked", headers=headers)
+    response = client.request(method, "/api/admin/permissions/groups/blocked", headers=headers)
     assert response.status_code == 403
-    assert client.get("/api/admin/mcp-permissions/groups", headers=bearer_headers).json() == {"groups": []}
+    assert client.get("/api/admin/permissions/groups", headers=bearer_headers).json() == {"groups": []}
 
 
 @pytest.mark.parametrize("origin", ["https://site.example.com", "https://spa.example.com"])
@@ -159,10 +159,10 @@ def test_cookie_mutation_accepts_explicit_origin_and_marker(
     client: TestClient, bearer_headers: dict[str, str], origin: str
 ) -> None:
     headers = {**bearer_headers, "Cookie": "gateway=session", "Origin": origin, "X-Umbod-Web-Request": "1"}
-    assert client.post("/api/admin/mcp-permissions/groups/allowed", headers=headers).status_code == 200
+    assert client.post("/api/admin/permissions/groups/allowed", headers=headers).status_code == 200
 
 
-@pytest.mark.parametrize("method,route", [("GET", "/mcp-permissions/groups"), ("HEAD", "/openapi.json"), ("OPTIONS", "/mcp-permissions/groups")])
+@pytest.mark.parametrize("method,route", [("GET", "/permissions/groups"), ("HEAD", "/openapi.json"), ("OPTIONS", "/permissions/groups")])
 def test_cookie_safe_methods_do_not_require_origin_or_marker(
     client: TestClient, bearer_headers: dict[str, str], method: str, route: str
 ) -> None:
@@ -171,7 +171,7 @@ def test_cookie_safe_methods_do_not_require_origin_or_marker(
 
 
 def test_cross_origin_bearer_preflight_keeps_credentials_disabled(client: TestClient) -> None:
-    response = client.options("/api/admin/mcp-permissions/groups", headers={
+    response = client.options("/api/admin/permissions/groups", headers={
         "Origin": "https://spa.example.com",
         "Access-Control-Request-Method": "POST",
         "Access-Control-Request-Headers": "Authorization,X-Umbod-Web-Request",

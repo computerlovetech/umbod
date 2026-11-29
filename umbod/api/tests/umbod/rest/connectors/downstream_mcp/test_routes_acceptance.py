@@ -274,17 +274,15 @@ async def test_downstream_activation_route_rejects_malformed_partial_items(item:
 
 @pytest.mark.asyncio
 async def test_published_downstream_connector_appears_in_assignable_permission_targets() -> None:
-    client = _client(capabilities=DiscoveredCapabilities(tools=(DiscoveredCapabilityTool(name='echo', title='Echo', description='Echoes the supplied message', input_schema={'type': 'object'}),)))
-    created = client.post('/api/admin/connectors/mcp', json=_payload())
-    assert created.status_code == 201
-    connector_id = created.json()['connector_id']
+    icon_url = 'https://example.test/icon.png'
+    client, connector_id = _downstream_client_with_tool((DiscoveredServerIcon(src=icon_url),))
     publication = client.put(f'/api/admin/connectors/mcp/{connector_id}/publication')
     activation = client.put(f'/api/admin/connectors/mcp/{connector_id}/tools/activation', json={'tools': [{'tool_id': 'echo', 'activation_status': 'enabled'}]})
-    response = client.get('/api/admin/mcp-permissions/assignable-targets')
+    response = client.get('/api/admin/permissions/assignable-targets')
     assert publication.status_code == 200
     assert activation.status_code == 200
     assert response.status_code == 200
-    assert response.json() == {'connectors': [{'connector_id': connector_id, 'display_name': 'Alpha'}], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
+    assert response.json() == {'connectors': [{'connector_id': connector_id, 'display_name': 'Alpha', 'icon_url': icon_url}], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
 
 
 def test_failed_rediscovery_then_reconnect_remembers_tool_permissions() -> None:

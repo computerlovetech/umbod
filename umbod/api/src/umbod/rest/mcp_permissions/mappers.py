@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from fastapi import HTTPException
 
 from umbod.rest.mcp_permissions.schemas import (
@@ -22,12 +24,14 @@ from umbod.core.permissions import (
 
 def assignable_permission_targets_response(
     targets: AssignablePermissionTargets,
+    connector_icons: Mapping[str, str],
 ) -> AssignablePermissionTargetsResponse:
     return AssignablePermissionTargetsResponse(
         connectors=[
             AssignableConnectorPermissionTargetResponse(
                 connector_id=connector.connector_id,
                 display_name=connector.display_name,
+                icon_url=connector_icons.get(connector.connector_id, ""),
             )
             for connector in targets.connectors
         ],
