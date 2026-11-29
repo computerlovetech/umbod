@@ -28,6 +28,56 @@ rules:
           metavariable: $MODULE
           regex: '^prometheus_client(?:\.|$)'
 
+  - id: python.core.no-direct-http-client-imports
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not import concrete HTTP clients into core business logic. Inject AsyncHttpClient from
+      umbod.core.network.http and supply it at the composition boundary using OutboundHttpClientFactory
+      from umbod.infrastructure. Keep transport configuration in infrastructure. urllib.parse is
+      allowed for URL parsing and encoding.
+    paths:
+      include:
+        - '**/api/src/umbod/core/**/*.py'
+      exclude:
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/connection.py'
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/oauth.py'
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/oauth_client.py'
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/probe.py'
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/http.py'
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/operation.py'
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/transport.py'
+        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/wire_parsing.py'
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: import $MODULE
+              - pattern: from $MODULE import $NAME
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: '^(?:(?:httpx2?|requests)\b|urllib\.(?!parse\b)[a-zA-Z_])'
+      - patterns:
+          - pattern: import $ROOT
+          - pattern-regex: '\bimport\s+(?:[^;\n]+,\s*)?urllib(?![\w.])'
+          - metavariable-regex:
+              metavariable: $ROOT
+              regex: '^urllib$'
+      - patterns:
+          - pattern: from $ROOT import $NAME
+          - pattern-regex: '\bfrom\s+urllib\s+import\b'
+          - metavariable-regex:
+              metavariable: $ROOT
+              regex: '^urllib$'
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: '^(?!parse$).+'
+      - patterns:
+          - pattern: from $ROOT import *
+          - pattern-regex: '\bfrom\s+urllib\s+import\s+\*'
+          - metavariable-regex:
+              metavariable: $ROOT
+              regex: '^urllib$'
+
   - id: python.diagnostics.publish-side-effects
     languages: [python]
     severity: ERROR

@@ -1,5 +1,41 @@
 [
   {
+    "name": "core-concrete-http-imports",
+    "path": "api/src/umbod/core/connectors/business.py",
+    "source": "import httpx as client\nimport json, httpx2 as transport\nfrom httpx._client import AsyncClient\nfrom requests import Session as Client\nimport urllib.request as request\nfrom urllib.request import urlopen\nfrom urllib import parse, request as request_module\nimport urllib as url\nfrom urllib import *\nfrom urllib.parse import urlsplit\nfrom urllib import parse as urlparse\nimport urllib.parse as urls\nfrom umbod.core.network.http import AsyncHttpClient\nfrom httpx2 import *\nfrom urllib import (\n    parse,\n    request,\n)\nfrom .requests import Request\nfrom umbod.core import httpx\n",
+    "expected": {"python.core.no-direct-http-client-imports": {"1": 1, "2": 1, "3": 1, "4": 1, "5": 1, "6": 1, "7": 1, "8": 1, "9": 1, "14": 1, "15": 1}}
+  },
+  {
+    "name": "existing-native-fastmcp-adapter",
+    "path": "api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/connection.py",
+    "source": "import httpx2\n",
+    "expected": {}
+  },
+  {
+    "name": "new-fastmcp-adapter-is-not-exempt",
+    "path": "api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/new_adapter.py",
+    "source": "import httpx2\n",
+    "expected": {"python.core.no-direct-http-client-imports": {"1": 1}}
+  },
+  {
+    "name": "http-infrastructure-is-outside-core",
+    "path": "api/src/umbod/infrastructure/http/client.py",
+    "source": "import httpx2\n",
+    "expected": {}
+  },
+  {
+    "name": "rest-http-is-outside-core",
+    "path": "api/src/umbod/rest/client.py",
+    "source": "import httpx2\n",
+    "expected": {}
+  },
+  {
+    "name": "mcp-http-is-outside-core",
+    "path": "api/src/umbod/mcp/client.py",
+    "source": "import httpx2\n",
+    "expected": {}
+  },
+  {
     "name": "native-frontend-controls",
     "path": "frontend/src/lib/Controls.svelte",
     "source": "<button>Save</button>\n<button\n  type=\"submit\">Submit</button>\n<select><option>One</option></select>\n<Button>Save</Button>\n<Select />\n<button-group />\n<select-menu />\n",
