@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { accessPaths } from '#lib/workspace/access-navigation.js';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { page } from '$app/state';
   import type { BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
@@ -129,7 +130,7 @@
 {/if}
 {#if form?.message && (form.status === 'stale' || form.status === 'conflict' || form.status === 'authentication' || form.status === 'invalid')}<p class="feedback" role="alert">{form.message}</p>{/if}
 {#if state.operations.busy}<p role="status" class="feedback">Updating MCP connector…</p>{/if}
-{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href="/admin/group-permissions/connectors">Permissions</a></p>{/if}
+{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href={accessPaths.connectors}>Permissions</a></p>{/if}
 {#if state.operations.blocked}<Button onclick={state.operations.reload}>Reload servers</Button>{/if}
 {#if !state.operations.blocked}
 <UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" onselect={(connector) => state.selectConnector(connector.id)}>

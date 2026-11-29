@@ -1,3 +1,5 @@
+import { accessPaths } from './access-navigation.js';
+
 export type WorkspaceNavigationIcon =
   | 'dashboard'
   | 'files'
@@ -74,10 +76,7 @@ export function legacyAgentDiagnosticsTarget(url: URL): string {
 
 export const administrationNavigation: readonly WorkspaceNavigationItem[] = [
   { id: 'connectors', label: 'Connectors', href: '/admin/connectors', icon: 'connectors' },
-  { id: 'groups', label: 'Groups', href: '/admin/groups', icon: 'groups' },
-  { id: 'namespaces', label: 'Shared namespaces', href: '/admin/namespaces', icon: 'files' },
-  { id: 'groupPermissions', label: 'Permissions', href: '/admin/group-permissions/connectors', icon: 'permissions' },
-  { id: 'agentTokens', label: 'Agent tokens', href: '/admin/agent-tokens', icon: 'key' },
+  { id: 'access', label: 'Access', href: accessPaths.groups, icon: 'permissions' },
   { id: 'insights', label: 'Insights', href: agentBehaviourFindingsHref, icon: 'analytics' },
   { id: 'agentDiagnostics', label: 'Agent diagnostics', href: agentDiagnosticsHref, icon: 'administration' },
   { id: 'systemSettings', label: 'System settings', href: systemSettingsHref, icon: 'settings' }

@@ -45,12 +45,9 @@ describe('admin shell logout', () => {
     expect(shell.body).not.toContain('href="/admin/analytics"');
     expect(shell.body).not.toContain('href="/admin/agent-behaviour"');
     expect(shell.body).toContain('href="/admin/connectors"');
-    expect(shell.body).toContain('href="/admin/group-permissions/connectors"');
-    expect(shell.body).not.toContain('href="/admin/group-permissions"');
-    expect(shell.body).not.toContain('href="/admin/filesystem"');
-    expect(shell.body).not.toContain('Filesystem</a>');
+    expect(shell.body).toContain('href="/admin/access"');
     expect(Array.from(document.querySelectorAll('nav a'), (link): string => link.textContent.trim())).toEqual([
-      'Connectors', 'Groups', 'Shared namespaces', 'Permissions', 'Agent tokens', 'Insights', 'Agent diagnostics', 'System settings'
+      'Connectors', 'Access', 'Insights', 'Agent diagnostics', 'System settings'
     ]);
     expect(document.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
     expect(document.querySelector('nav a[aria-current="page"]')?.getAttribute('href')).toBe('/admin/connectors');
@@ -61,11 +58,11 @@ describe('admin shell logout', () => {
 
   test('returns to the last workspace location supplied by the application root', (): void => {
     const history = new WorkspaceNavigationHistory(new URL('https://umbod.test/getting-started/telemetry?tab=tokens#setup'), true);
-    history.startNavigation(new URL('https://umbod.test/getting-started/telemetry?tab=tokens#setup'), new URL('https://umbod.test/admin/groups'), true);
+    history.startNavigation(new URL('https://umbod.test/getting-started/telemetry?tab=tokens#setup'), new URL('https://umbod.test/admin/access'), true);
     const { body } = render(AdminShell, {
       context: new Map([[workspaceNavigationHistoryKey, history]]),
       props: {
-        activeItem: 'groups', accountIdentity: { kind: 'hidden' },
+        activeItem: 'access', accountIdentity: { kind: 'hidden' },
         children: createRawSnippet(() => ({ render: (): string => '<h1>Unchanged page</h1>' }))
       }
     });

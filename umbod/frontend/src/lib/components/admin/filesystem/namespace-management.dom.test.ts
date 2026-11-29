@@ -230,7 +230,7 @@ test('retains the groups sidebar and assigns namespace access independently for 
   await tick();
   const sidebar = document.querySelector('aside[aria-label="Groups"]');
   expect(sidebar).not.toBeNull();
-  expect(document.querySelector('.group-header h2')?.textContent).toBe('Operators');
+  expect(document.querySelector('.group-header h3')?.textContent).toBe('Operators');
   const editor = document.querySelector('[aria-label="Permission editor"]');
   expect(editor).not.toBeNull();
   expect(editor?.querySelector('button[aria-label="Edit Research"], button[aria-label="Delete namespace: Research"]')).toBeNull();
@@ -239,7 +239,7 @@ test('retains the groups sidebar and assigns namespace access independently for 
   expect(readers).toBeDefined();
   readers!.click();
   await tick();
-  expect(document.querySelector('.group-header h2')?.textContent).toBe('Readers');
+  expect(document.querySelector('.group-header h3')?.textContent).toBe('Readers');
   expect(accessRadio('Research', 'Read and write').checked).toBe(true);
   await chooseAccess('Research', 'No access');
   button('Save permissions').click();

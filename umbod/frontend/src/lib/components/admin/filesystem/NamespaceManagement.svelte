@@ -26,7 +26,7 @@
         <div class="namespace-identity">
           <NamespaceIcon />
           <div>
-            <h2>{namespace.name}</h2>
+            <h3>{namespace.name}</h3>
             {#if namespace.description}<p class="namespace-description">{namespace.description}</p>{/if}
           </div>
         </div>
@@ -60,7 +60,7 @@
 <style>
   .namespaces { display: grid; gap: 1rem; }
   .namespace-identity { align-items: center; display: flex; gap: .75rem; min-width: 0; }
-  h2 { font-size: .9375rem; margin: 0; overflow-wrap: anywhere; }
+  h3 { font-size: .9375rem; margin: 0; overflow-wrap: anywhere; }
   .namespace-description { color: var(--admin-muted); font-size: .875rem; margin: .2rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
   .group-count { background: var(--admin-soft); border-radius: 999px; color: var(--admin-muted); display: inline-block; font-size: .8125rem; padding: .2rem .6rem; }
   .delete-actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }

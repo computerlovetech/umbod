@@ -53,7 +53,7 @@ Umbod does not migrate the database between incompatible versions. Rehearse an u
 
 ## Map provider values to Umbod groups
 
-Create and manage Umbod groups in **Administration → Groups**. A Group ID is an Umbod identifier and cannot be changed after creation.
+Create and manage Umbod groups in **Administration → Access → Groups**. A Group ID is an Umbod identifier and cannot be changed after creation.
 
 OAuth sign-ins get ordinary group permissions only from saved mappings. After deploying without mappings, sign in as an administrator and open **System settings → Group mappings**. For each group whose access should be restored, enter the provider claim value, select the corresponding Umbod group, and save. A value identical to a Group ID still needs a mapping. Existing groups and their permissions do not need to be recreated.
 
@@ -63,7 +63,7 @@ Saved changes take effect on subsequent REST and MCP requests without a restart.
 
 ## MCP agent tokens
 
-In **Administration → Agent tokens**, administrators can issue, rotate, and revoke agent tokens. Choose 7, 30, 60, or 90 days, or choose **Never** for a token with no expiry. To issue a token through `POST /api/admin/tokens/agents`, specify an existing Umbod group and set `expires_at` to a future timestamp or explicitly to `null` for no expiry. The API returns the secret only on issuance or rotation. Store it in the agent's secret store and send it as a bearer credential on every HTTPS request to public `/mcp`. Do not put it in a URL.
+In **Administration → Access → Agent tokens**, administrators can issue, rotate, and revoke agent tokens. Choose 7, 30, 60, or 90 days, or choose **Never** for a token with no expiry. To issue a token through `POST /api/admin/tokens/agents`, specify an existing Umbod group and set `expires_at` to a future timestamp or explicitly to `null` for no expiry. The API returns the secret only on issuance or rotation. Store it in the agent's secret store and send it as a bearer credential on every HTTPS request to public `/mcp`. Do not put it in a URL.
 
 For clients that use `mcp.json`, set `mcpServers.umbod.url` to your Umbod HTTPS endpoint ending in `/mcp`. Set `mcpServers.umbod.headers.Authorization` to `Bearer` followed by a space and the agent token. If the client supports environment variable expansion in headers, reference `UMBOD_AGENT_TOKEN` there and supply the token through the client's environment instead of saving it in the JSON file.
 

@@ -16,4 +16,4 @@ description: "Shared namespace administration with revision-safe saves and exact
 - [namespace-management.dom.test.ts](./namespace-management.dom.test.ts) — Description modal, escaped list text, independent access, dismissal guards and conflict-recovery interactions.
 - [NamespaceWorkspaceTestHarness.test-support.svelte](./NamespaceWorkspaceTestHarness.test-support.svelte) — Real group sidebar and namespace editor composition for interaction tests.
 
-- [Group permissions workspace](../group-permissions/README.md) — Persistent shell, catalogue, selection and tab state.
+- [Group permissions workspace](../group-permissions/README.md) — Persistent catalogue, group selection, and editor drafts.

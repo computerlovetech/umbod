@@ -48,6 +48,7 @@ describe('group management form wiring', () => {
     expect(list?.textContent).toContain(group.description);
     expect(list?.textContent).toContain('Group ID');
     expect(list?.querySelector('code')?.textContent).toBe(group.group_id);
+    expect(list?.querySelector('a[aria-label="View permissions for Operators"]')?.getAttribute('href')).toBe('/admin/access/permissions/connectors?group=%20claim%20%2F..%2F%20group%20');
     for (const verb of ['Edit', 'Delete']) {
       const action = button(`${verb} Operators`);
       expect(action.textContent?.trim()).toBe('');

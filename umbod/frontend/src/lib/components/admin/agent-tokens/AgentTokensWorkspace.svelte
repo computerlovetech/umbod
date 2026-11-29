@@ -9,6 +9,7 @@
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
+  import { accessPaths } from '#lib/workspace/access-navigation.js';
   import AgentTokenDialog from './AgentTokenDialog.svelte';
   import { AgentTokensState } from './agent-tokens-state.svelte.js';
 
@@ -27,11 +28,11 @@
   onDestroy(state.dispose);
 </script>
 
-<SubpageContainer title="Agent tokens">
+<SubpageContainer title="Agent tokens" headingLevel={2}>
   {#snippet actions()}
     <Button disabled={state.pending || !state.groups.length} onclick={state.openCreate}><PlusIcon />Create agent token</Button>
   {/snippet}
-  {#if !state.groups.length}<p>Create a <a href="/admin/groups">group</a> before issuing an agent token.</p>{/if}
+  {#if !state.groups.length}<p>Create a <a href={accessPaths.groups}>group</a> before issuing an agent token.</p>{/if}
   {#if state.error && state.dialog.kind === 'closed'}<p class="admin-message admin-message--error" role="alert">{state.error}</p>{/if}
   <AdminRecordList items={state.agents} keyOf={(agent) => agent.agent_id} label="Agent tokens" recordHeading="Agent" detailHeading="Expiration" emptyMessage="No agent tokens yet.">
     {#snippet identity(agent)}
@@ -43,7 +44,7 @@
           </svg>
         </span>
         <div class="token-label">
-          <h2>{agent.display_name}</h2>
+          <h3>{agent.display_name}</h3>
           <div class="metadata">Group: {state.groupLabel(agent.group_id)}</div>
           <div class="metadata">Agent ID: <code>{agent.agent_id}</code></div>
         </div>
@@ -74,7 +75,7 @@
   .token-identity { align-items: center; display: flex; gap: .75rem; }
   .token-icon { background: var(--admin-soft); border-radius: var(--admin-radius); color: var(--admin-muted); display: grid; flex: none; height: 2.25rem; place-items: center; width: 2.25rem; }
   .token-label { min-width: 0; }
-  h2 { font-size: 15px; margin: 0 0 4px; }
+  h3 { font-size: 15px; margin: 0 0 4px; }
   .metadata, p { color: var(--admin-muted); font-size: 13px; }
   .status { display: inline-block; background: var(--admin-soft); border-radius: 999px; padding: .15rem .5rem; margin-bottom: .25rem; font-size: .75rem; font-weight: 650; text-transform: capitalize; }
   .status.active { background: var(--admin-accent-soft); color: var(--admin-accent); }

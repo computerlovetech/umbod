@@ -123,6 +123,7 @@ it('requires a group even when creating an agent token that never expires', asyn
   const { api, create } = setupApi();
   const missingGroups = render(api, []);
   expect(button(missingGroups, 'Create agent token').disabled).toBe(true);
+  expect(missingGroups.querySelector('a')?.getAttribute('href')).toBe('/admin/access');
   const target = render(api);
   button(target, 'Create agent token').click();
   await tick();

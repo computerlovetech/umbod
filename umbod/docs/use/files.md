@@ -17,8 +17,8 @@ Use a shared namespace when a group needs the same files. Use a share when one p
 
 You need to be an administrator.
 
-1. Open **Administration → Shared namespaces** and choose **+**. Give it a name and, optionally, a description.
-2. Open **Administration → Permissions → Filesystem** and select a group.
+1. Open **Administration → Access → Shared namespaces** and choose **+**. Give it a name and, optionally, a description.
+2. Open **Administration → Access → Permissions → Filesystem** and select a group.
 3. Choose **Read** or **Read and write** for the namespace.
 4. Choose **Save permissions**.
 

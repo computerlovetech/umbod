@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
-  import AdminShell from '#lib/components/admin/AdminShell.svelte';
   import AddNamespaceButton from '#lib/components/admin/filesystem/AddNamespaceButton.svelte';
   import NamespaceManagement from '#lib/components/admin/filesystem/NamespaceManagement.svelte';
   import { NamespaceManagementState } from '#lib/components/admin/filesystem/namespace-management-state.svelte.js';
@@ -24,9 +23,7 @@
 
 <svelte:head><title>Shared namespaces · Administration</title></svelte:head>
 
-<AdminShell activeItem="namespaces" accountIdentity={data.accountIdentity ?? { kind: 'hidden' }} contentWidth="wide">
-  <SubpageContainer title="Shared namespaces" lede="Manage shared storage used by your groups.">
-    {#snippet actions()}<AddNamespaceButton {state} />{/snippet}
-    <NamespaceManagement {state} />
-  </SubpageContainer>
-</AdminShell>
+<SubpageContainer title="Shared namespaces" headingLevel={2} lede="Manage shared storage used by your groups.">
+  {#snippet actions()}<AddNamespaceButton {state} />{/snippet}
+  <NamespaceManagement {state} />
+</SubpageContainer>
