@@ -48,6 +48,7 @@ nav:
       - Insights: use/insights.md
   - Self-host:
       - Try it locally: self-host/local.md
+      - Run standalone with Compose: self-host/standalone.md
       - Install for a team: self-host/install.md
       - Operate: self-host/operate.md
       - Store files in S3: self-host/s3.md
