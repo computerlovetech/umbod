@@ -152,12 +152,13 @@ async def test_stored_configuration_is_encrypted_rather_than_plaintext(configura
     assert 'C-PROJECT-ALPHA' not in encrypted.ciphertext
 
 @pytest.mark.asyncio
-async def test_one_connector_has_one_active_configuration(configuration_service: ConnectorConfigurationService) -> None:
+async def test_deleting_replaced_configuration_leaves_no_active_configuration(configuration_service: ConnectorConfigurationService) -> None:
     await configuration_service.configure_connector(actor_role='administrator', connector_id='slack', json_configuration={'allowed_channel_ids': ['C-PROJECT-ALPHA']})
     await configuration_service.configure_connector(actor_role='administrator', connector_id='slack', json_configuration={'allowed_channel_ids': ['C-SUPPORT-BETA']})
-    supplied = await configuration_service.get_connector_configuration('slack', SlackConfiguration)
-    assert await configuration_service.store.count_configurations_for_connector('slack') == 1
-    assert supplied.allowed_channel_ids == ['C-SUPPORT-BETA']
+
+    await configuration_service.delete_current_configuration('slack')
+
+    assert await configuration_service.get_current_configuration('slack') is None
 
 @pytest.mark.asyncio
 async def test_connector_configuration_is_not_supplied_from_connector_specific_environment_variables(monkeypatch: pytest.MonkeyPatch) -> None:

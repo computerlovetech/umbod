@@ -6,7 +6,6 @@ from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.configuration.models import EncryptedConnectorConfiguration
 from umbod.core.configuration.persistence.stores.schema import (
     CONNECTOR_CONFIGURATION_CONNECTOR_ID,
-    CONNECTOR_CONFIGURATION_ID_PROJECTION,
     ENCRYPTED_CONNECTOR_CONFIGURATION_PROJECTION,
     ConnectorConfigurationKey,
     ConnectorConfigurationRecord,
@@ -68,18 +67,6 @@ class EncryptedConnectorConfigurationStoreService:
             connector_id=result.connector_id,
             ciphertext=result.ciphertext,
         )
-
-    async def count_configurations_for_connector(self, connector_id: str) -> int:
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
-            result = await session.find_one(
-                self._connector_configurations,
-                Query(
-                    filter=Equals(CONNECTOR_CONFIGURATION_CONNECTOR_ID, connector_id),
-                    projection=CONNECTOR_CONFIGURATION_ID_PROJECTION,
-                    ordering=Unordered(),
-                ),
-            )
-        return 1 if result is not None else 0
 
     async def delete_encrypted_configuration(self, connector_id: str) -> None:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

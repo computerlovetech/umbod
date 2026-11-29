@@ -19,7 +19,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [listeners/](./listeners/README.md) — Invocation observation adapters.
 - [live_permission_updates.py](./live_permission_updates.py) — Permission synchronization.
 - [logging/](./logging/) — Invocation and audit logging.
-- [main.py](./main.py) — Service entrypoint delegation.
+- [MCP ASGI entrypoint](../hosting/mcp_service.py) — Shared hosting via `umbod.hosting.mcp_service:app`.
 - [messaging/](./messaging/README.md) — Event replay and runtime synchronization.
 - [metrics/](./metrics/README.md) — Invocation and protocol metrics.
 - [middleware/](./middleware/README.md) — Protocol middleware.

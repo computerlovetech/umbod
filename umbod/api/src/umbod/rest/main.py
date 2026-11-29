@@ -313,18 +313,6 @@ def _mount_system_app(
     )
 
 
-def _create_lifespan(
-    metrics_server: RestMetricsServer,
-    persistence_runtime: PersistenceRuntime,
-    settings: APISettings,
-    analytics_runtime: TelemetryAnalyticsRuntime,
-) -> Callable[[FastAPI], AbstractAsyncContextManager[dict[str, SigningKeyResolver]]]:
-
-    return _create_configured_lifespan(
-        metrics_server, persistence_runtime, settings, True, analytics_runtime, True, True,
-    )
-
-
 def _create_configured_lifespan(
     metrics_server: RestMetricsServer,
     persistence_runtime: PersistenceRuntime,
@@ -383,7 +371,7 @@ def create_app(*args: Any, **kwargs: Any) -> FastAPI:
     app_settings = create_app_arguments.settings or load_server_app_config(".env")
     return _create_application(
         create_app_arguments, app_settings,
-        create_configured_analytics_runtime(app_settings), True, create_rest_metrics_recorder(),
+        create_configured_analytics_runtime(app_settings), create_rest_metrics_recorder(),
     )
 
 
@@ -400,24 +388,6 @@ def create_app_with_dependency_factories(
         create_configured_analytics_runtime(app_settings), True,
         create_rest_metrics_recorder(), dependency_factories, True,
     )
-
-
-def create_app_with_analytics_runtime(
-    analytics_runtime: TelemetryAnalyticsRuntime, *args: Any, **kwargs: Any,
-) -> FastAPI:
-    return create_app_with_shared_metrics(
-        analytics_runtime, create_rest_metrics_recorder(), *args, **kwargs,
-    )
-
-
-def create_app_with_shared_metrics(
-    analytics_runtime: TelemetryAnalyticsRuntime,
-    metrics_recorder: RestMetricsRecorderExposer,
-    *args: Any, **kwargs: Any,
-) -> FastAPI:
-    create_app_arguments = _resolve_create_app_arguments(*args, **kwargs)
-    app_settings = create_app_arguments.settings or load_server_app_config(".env")
-    return _create_application(create_app_arguments, app_settings, analytics_runtime, False, metrics_recorder)
 
 
 def create_app_with_shared_persistence(
@@ -442,7 +412,6 @@ def _create_application(
     create_app_arguments: _CreateAppArguments,
     app_settings: APISettings,
     analytics_runtime: TelemetryAnalyticsRuntime,
-    manage_analytics: bool,
     metrics_recorder: RestMetricsRecorderExposer,
 ) -> FastAPI:
     app_settings.validate_rest_authentication()
@@ -453,7 +422,7 @@ def _create_application(
         app_settings, persistence_runtime, create_app_arguments.connector_registrations
     )
     return _assemble_application(
-        create_app_arguments, app_settings, analytics_runtime, manage_analytics,
+        create_app_arguments, app_settings, analytics_runtime, True,
         metrics_recorder, dependency_factories, True,
     )
 

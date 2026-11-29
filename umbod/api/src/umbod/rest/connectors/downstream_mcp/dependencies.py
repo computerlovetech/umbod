@@ -24,7 +24,6 @@ from umbod.core.activation import (
     CapabilitySourceActivationCatalog,
     InMemoryActivationNotifier,
 )
-from umbod.core.connectors.downstream_mcp.activation import DownstreamConnectorActivation
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle, StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorCreator,
@@ -140,9 +139,6 @@ def get_downstream_tool_activation_port(stores: Annotated[DownstreamMcpStores, D
     capabilities = StoreBackedDownstreamCapabilityCatalog(stores.definitions, catalogs)
     catalog = CapabilitySourceActivationCatalog(capabilities, activations, 'downstream_mcp')
     return CapabilityActivationService(catalog, activations, InMemoryActivationNotifier())
-
-def get_downstream_connector_activation(activation_port: Annotated[ActivationPort, Depends(get_downstream_tool_activation_port)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)]) -> DownstreamConnectorActivation:
-    return DownstreamConnectorActivation(activation_port, queries)
 
 class RegistryIdentitySource:
 

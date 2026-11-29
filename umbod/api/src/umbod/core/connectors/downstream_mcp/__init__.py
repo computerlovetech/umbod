@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from umbod.core.connectors.downstream_mcp.activation import (
         DownstreamActivationEventPublicationPolicy,
-        DownstreamConnectorActivation,
     )
     from umbod.core.connectors.downstream_mcp.catalog import (
         DownstreamCapabilityRecord,
@@ -62,7 +61,6 @@ if TYPE_CHECKING:
 
 _EXPORT_MODULES = {
     "DownstreamActivationEventPublicationPolicy": "activation",
-    "DownstreamConnectorActivation": "activation",
     "DownstreamCapabilityRecord": "catalog",
     "DownstreamConnectorCatalogLifecycle": "catalog",
     "StoreBackedDownstreamCapabilityCatalog": "catalog",
@@ -111,7 +109,6 @@ __all__ = [
     "DiscoveryResult",
     "DiscoverySucceeded",
     "DownstreamActivationEventPublicationPolicy",
-    "DownstreamConnectorActivation",
     "DownstreamCapabilityRecord",
     "DownstreamConnectorCatalogLifecycle",
     "DownstreamConnectorConflictError",

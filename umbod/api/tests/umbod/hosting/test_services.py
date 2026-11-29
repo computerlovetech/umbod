@@ -63,14 +63,11 @@ async def test_mcp_service_defers_composition_and_owns_forwarding_lifespan(
     monkeypatch.setattr("umbod.config.load_server_app_config", load)
     monkeypatch.setattr("umbod.logging.configure_logging", configure)
     monkeypatch.setattr(hosting, "create_mcp_app", build)
-    for name in ("umbod.hosting.mcp_service", "umbod.mcp.main"):
-        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.delitem(sys.modules, "umbod.hosting.mcp_service", raising=False)
     try:
         config = uvicorn.Config("umbod.hosting.mcp_service:app", log_config=None)
         config.load()
         service = importlib.import_module("umbod.hosting.mcp_service")
-        legacy = importlib.import_module("umbod.mcp.main")
-        assert legacy.app is service.app
         build.assert_not_called()
         load.assert_not_called()
         configure.assert_not_called()
@@ -92,7 +89,6 @@ async def test_mcp_service_defers_composition_and_owns_forwarding_lifespan(
         build.assert_awaited_once_with(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
     finally:
         sys.modules.pop("umbod.hosting.mcp_service", None)
-        sys.modules.pop("umbod.mcp.main", None)
 
 
 @pytest.mark.asyncio

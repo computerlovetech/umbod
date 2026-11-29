@@ -6,11 +6,10 @@ description: Shared administrator tool composition and the dedicated administrat
 
 # Files
 
-- [__init__.py](./__init__.py) — Administrator tool registration exports.
 - [application.py](./application.py) — Administrator-only MCP and HTTP factories with caller-owned persistence and telemetry.
 - [composition.py](./composition.py) — Shared persistent administrator configuration assembly for both hosting modes.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
-- [Connector configuration](./connector_configuration/README.md) — Connector configuration tools, registration, catalog adapter, and rejection mapping.
+- [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
 - [principal.py](./principal.py) — Authenticated administrator principal capture.
 - [operation_facade.py](./operation_facade.py) — Discovery, inspection and change dispatch to core administrator operations.
 - [operation_inputs.py](./operation_inputs.py) — Typed administrator operation requests.

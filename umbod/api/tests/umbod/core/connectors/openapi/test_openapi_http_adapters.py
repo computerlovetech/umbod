@@ -24,9 +24,7 @@ from umbod.core.connectors.openapi.execution import (
     OutboundTimeoutError,
     OutboundTlsError,
     OutboundTransportError,
-    SpecificationFetchRequest,
     StreamingOutboundOperationAdapter,
-    StreamingSpecificationFetcher,
     TrustedBearerAuthorization,
 )
 from umbod.core.network.http import (
@@ -101,60 +99,6 @@ def _outbound_request(has_json_body: bool) -> OutboundRequest:
         maximum_response_bytes=4,
         approved_hosts=("api.example.test",),
     )
-
-
-@pytest.mark.asyncio
-async def test_specification_fetch_normalizes_exact_host_and_forbids_redirects() -> None:
-    client = RecordingAsyncHttpClient(FakeStreamResponse(200, {}, (b"spec",)))
-    fetcher = StreamingSpecificationFetcher(client, ExactHttpsDestinationPolicy())
-
-    body = await fetcher.fetch(
-        SpecificationFetchRequest(
-            url="HTTPS://API.EXAMPLE.TEST/openapi.json",
-            approved_hosts=("Api.Example.Test",),
-            timeout_seconds=3.5,
-        )
-    )
-
-    assert body == b"spec"
-    request, = client.calls
-    assert request.method == "GET"
-    assert request.url == "https://api.example.test/openapi.json"
-    assert request.headers == {}
-    assert request.query == {}
-    assert isinstance(request.body, NoHttpBody)
-    assert request.timeout == 3.5
-    assert request.redirects is HttpRedirectPolicy.DENY
-
-
-@pytest.mark.asyncio
-async def test_specification_fetch_rejects_non_success_status() -> None:
-    fetcher = StreamingSpecificationFetcher(
-        RecordingAsyncHttpClient(FakeStreamResponse(302, {}, (b"redirect",))),
-        ExactHttpsDestinationPolicy(),
-    )
-    with pytest.raises(ValueError, match="fetch failed"):
-        await fetcher.fetch(
-            SpecificationFetchRequest(
-                url="https://api.example.test/spec", approved_hosts=("api.example.test",)
-            )
-        )
-
-
-@pytest.mark.asyncio
-async def test_specification_fetch_rejects_body_above_strict_limit() -> None:
-    fetcher = StreamingSpecificationFetcher(
-        RecordingAsyncHttpClient(FakeStreamResponse(200, {}, (b"1234", b"5"))),
-        ExactHttpsDestinationPolicy(),
-    )
-    with pytest.raises(ValueError, match="byte limit"):
-        await fetcher.fetch(
-            SpecificationFetchRequest(
-                url="https://api.example.test/spec",
-                approved_hosts=("api.example.test",),
-                maximum_response_bytes=4,
-            )
-        )
 
 
 @pytest.mark.asyncio
@@ -432,25 +376,15 @@ def test_destination_policy_rejects_unsafe_or_non_exact_hosts(
         ExactHttpsDestinationPolicy().validate(url, approved_hosts)
 
 
-@pytest.mark.parametrize("model", [SpecificationFetchRequest, OutboundRequest])
-def test_http_boundary_models_reject_non_positive_limits(model: type[object]) -> None:
-    values: dict[str, object]
-    if model is SpecificationFetchRequest:
-        values = {
-            "url": "https://api.example.test/spec",
-            "approved_hosts": ("api.example.test",),
-            "maximum_response_bytes": 0,
-        }
-    else:
-        values = {
-            "method": "GET",
-            "url": "https://api.example.test",
-            "headers": {},
-            "json_body": {},
-            "has_json_body": False,
-            "timeout_seconds": 1.0,
-            "maximum_response_bytes": 0,
-            "approved_hosts": ("api.example.test",),
-        }
+def test_outbound_request_rejects_non_positive_response_limit() -> None:
     with pytest.raises(ValidationError):
-        model(**values)
+        OutboundRequest(
+            method="GET",
+            url="https://api.example.test",
+            headers={},
+            json_body={},
+            has_json_body=False,
+            timeout_seconds=1.0,
+            maximum_response_bytes=0,
+            approved_hosts=("api.example.test",),
+        )

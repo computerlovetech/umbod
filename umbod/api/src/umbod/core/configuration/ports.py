@@ -39,9 +39,5 @@ class EncryptedConnectorConfigurationStoreProtocol(
     pass
 
 
-class EncryptedConnectorConfigurationQueryProtocol(Protocol):
-    async def count_configurations_for_connector(self, connector_id: str) -> int: ...
-
-
 class ConnectorConfigurationSecretProtocol(Protocol):
     def get_secret(self) -> str: ...

@@ -24,8 +24,6 @@ from umbod.mcp.responses.rendering import render_response_guidance
         ("filesystem_complete_upload", {}, "same upload_id"),
         ("update_filesystem_node", {}, "original node UUID"),
         ("filesystem_delete_file", {}, "may delete without a prompt"),
-        ("read_connector_configuration", {}, "No configuration write was requested"),
-        ("upsert_connector_configuration", {}, "read_connector_configuration"),
     ],
 )
 def test_each_builtin_has_safe_model_visible_completed_recovery(
@@ -66,12 +64,6 @@ def test_legacy_receipt_failure_does_not_promise_completion_replay_will_repair_i
 
     assert "cannot manufacture a verified receipt" in " ".join(instructions)
     assert "same upload_id" not in " ".join(instructions)
-
-
-def test_pre_admission_argument_failure_does_not_suggest_post_write_recovery() -> None:
-    assert recovery_instructions(
-        "upsert_connector_configuration", {}, "invalid_arguments", OperationState.NOT_STARTED,
-    ) == ()
 
 
 @pytest.mark.parametrize("operation, inspection", [
@@ -120,7 +112,7 @@ def test_failed_approval_requires_renewed_user_intent_not_automatic_reconfirmati
     assert "Do not fabricate acceptance" in text
 
 
-@pytest.mark.parametrize("tool_name", ["filesystem_begin_upload", "filesystem_browse", "upsert_connector_configuration"])
+@pytest.mark.parametrize("tool_name", ["filesystem_begin_upload", "filesystem_browse"])
 def test_recovery_never_reflects_submitted_values_or_unknown_metadata(tool_name: str) -> None:
     instructions = recovery_instructions(
         tool_name,
