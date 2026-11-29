@@ -23,11 +23,20 @@ from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
-from umbod.infrastructure import ContentConfig, ConfiguredPersistenceRuntimeProvider, create_content_driver
+from umbod.core.network.http import AsyncHttpClient
+from umbod.infrastructure import (
+    ContentConfig,
+    ConfiguredPersistenceRuntimeProvider,
+    OutboundHttpBackend,
+    OutboundHttpClientFactory,
+    OutboundHttpClientOptions,
+    create_content_driver,
+)
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from enum import Enum, auto
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -84,6 +93,7 @@ from umbod.mcp.connectors.native import (
     StoreBackedConnectorRuntimeStateSynchronizationSource,
     random_approval_token,
 )
+from umbod.mcp.connectors.native.infrastructure.runtime_state_http import RUNTIME_STATE_HTTP_TIMEOUT_SECONDS
 from umbod.mcp.connectors.native.prompts import ConnectorPromptRegistrationOptions, register_connector_prompts
 from umbod.mcp.connectors.native.resources import ConnectorResourceRegistrationOptions, register_connector_resources
 from umbod.mcp.connectors.native.tools import (
@@ -480,7 +490,14 @@ async def create_configured_production_app(settings: AppConfig) -> Starlette:
 
     return await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
 
-def runtime_state_synchronizer_options(context: PublicAppRuntimeContext) -> ConnectorRuntimeStateSynchronizerOptions | None:
+class _RuntimeStateHttpClientDisabled(Enum):
+    DISABLED = auto()
+
+
+_RuntimeStateHttpClient = AsyncHttpClient | _RuntimeStateHttpClientDisabled
+
+
+def runtime_state_synchronizer_options(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeStateHttpClient) -> ConnectorRuntimeStateSynchronizerOptions | None:
     if context.api_base_url is None and not isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
         return None
     configuration_store = context.target_stores.connector_configuration_store
@@ -501,7 +518,9 @@ def runtime_state_synchronizer_options(context: PublicAppRuntimeContext) -> Conn
         reader = StoreBackedConnectorRuntimeStateReader(connector_registry, configuration_store, publishing_store)
         synchronization_source = StoreBackedConnectorRuntimeStateSynchronizationSource(reader)
     elif isinstance(context.source_strategy, HttpConnectorRuntimeStateSourceStrategy):
-        reader = HttpConnectorRuntimeStateReader(context.api_base_url)
+        if isinstance(runtime_http_client, _RuntimeStateHttpClientDisabled):
+            raise ValueError('HTTP runtime synchronization requires an HTTP client')
+        reader = HttpConnectorRuntimeStateReader(context.api_base_url, runtime_http_client)
         synchronization_source = HttpConnectorRuntimeStateSynchronizationSource(reader)
     else:
         raise TypeError('unsupported connector runtime state source strategy')
@@ -524,14 +543,36 @@ def create_group_permission_runtime_synchronizer(context: PublicAppRuntimeContex
     reader = HttpGroupPermissionReader(f"{api_base_url.rstrip('/')}/system") if _uses_http_runtime_data_readers(context) else DatabaseGroupPermissionReader(context.persistence_runtime.database)
     return RuntimeGroupPermissionSynchronizer(permission_state_reloader=GroupPermissionStateReloader(permission_reader=reader, runtime_permissions=runtime_permissions), client_notifier=notifier)
 
+def _create_runtime_state_http_client() -> AsyncHttpClient:
+    timeout = RUNTIME_STATE_HTTP_TIMEOUT_SECONDS
+    return OutboundHttpClientFactory(
+        connect_timeout_seconds=timeout,
+        read_timeout_seconds=timeout,
+        write_timeout_seconds=timeout,
+        pool_timeout_seconds=timeout,
+        options=OutboundHttpClientOptions(
+            use_environment_settings=True,
+            follow_redirects=True,
+            max_connections=100,
+            max_idle_connections=20,
+            idle_connection_timeout_seconds=5.0,
+        ),
+        backend=OutboundHttpBackend.HTTPX2,
+    ).create()
+
+
 def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persistence: bool) -> object:
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
         try:
             await context.persistence_runtime.readiness.ensure_ready()
-            synchronizer = await _initialize_runtime_projection(context)
             async with AsyncExitStack() as stack:
+                runtime_http_client: _RuntimeStateHttpClient = _RuntimeStateHttpClientDisabled.DISABLED
+                if _uses_http_runtime_data_readers(context):
+                    runtime_http_client = _create_runtime_state_http_client()
+                    stack.push_async_callback(runtime_http_client.aclose)
+                synchronizer = await _initialize_runtime_projection(context, runtime_http_client)
                 await stack.enter_async_context(context.http_app.lifespan(context.http_app))
                 if context.settings.mcp.metrics_enabled:
                     metrics_server = context.telemetry.metrics_server_factory.create()
@@ -545,17 +586,19 @@ def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persi
                 try:
                     yield
                 finally:
-                    if downstream_coordinator is not None:
-                        downstream_coordinator.stop()
-                    if downstream_task is not None:
-                        downstream_task.cancel()
+                    try:
+                        if downstream_coordinator is not None:
+                            downstream_coordinator.stop()
+                        if downstream_task is not None:
+                            downstream_task.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await downstream_task
+                    finally:
+                        synchronizer.stop()
+                        synchronizer_task.cancel()
                         with suppress(asyncio.CancelledError):
-                            await downstream_task
-                    synchronizer.stop()
-                    synchronizer_task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await synchronizer_task
-                    flush_logging()
+                            await synchronizer_task
+                        flush_logging()
         finally:
             usage_runtime: McpUsageRuntime = context.mcp.usage_runtime
             try:
@@ -565,7 +608,7 @@ def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persi
                     await context.persistence_runtime.shutdown()
     return lifespan
 
-def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext) -> RuntimeProjectionSynchronizer:
+def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeStateHttpClient) -> RuntimeProjectionSynchronizer:
     transport = context.settings.mcp.messaging_transport
     if transport == 'http' and context.api_base_url is None:
         transport = 'sql'
@@ -578,11 +621,13 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext) ->
         await context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities()
         await reconcile_openapi_discovery(context.mcp)
         if uses_http_readers:
-            options = runtime_state_synchronizer_options(context)
+            if isinstance(runtime_http_client, _RuntimeStateHttpClientDisabled):
+                raise ValueError('HTTP runtime synchronization requires an HTTP client')
+            options = runtime_state_synchronizer_options(context, runtime_http_client)
             if options is None:
                 raise ValueError('HTTP runtime synchronization requires source options')
             await create_connector_runtime_state_synchronizer(options).sync_all()
-            tool_synchronizer = ConnectorToolRuntimeStateSynchronizer(reader=HttpConnectorToolRuntimeStateReader(context.api_base_url), store=context.connector_tool_runtime_state_store, reconciler=context.mcp.connector_tool_registry)
+            tool_synchronizer = ConnectorToolRuntimeStateSynchronizer(reader=HttpConnectorToolRuntimeStateReader(context.api_base_url, runtime_http_client), store=context.connector_tool_runtime_state_store, reconciler=context.mcp.connector_tool_registry)
             for mapping in context.connector_runtime.connector_tool_mappings:
                 await tool_synchronizer.sync_runtime_state(ConnectorToolRef(mapping.connector_id, mapping.operation_name))
         else:
@@ -607,13 +652,13 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext) ->
     return RuntimeProjectionSynchronizer(adapters.create_projection_reader(), adapters.create_checkpoint_store(), reconcile, health, interval_seconds=1.0, batch_limit=100)
 
 
-async def _initialize_runtime_projection(context: PublicAppRuntimeContext) -> RuntimeProjectionSynchronizer:
+async def _initialize_runtime_projection(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeStateHttpClient) -> RuntimeProjectionSynchronizer:
     if isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
-        options = runtime_state_synchronizer_options(context)
+        options = runtime_state_synchronizer_options(context, runtime_http_client)
         if options is None:
             raise ValueError('Local native synchronization requires target stores')
         await create_connector_runtime_state_synchronizer(options).sync_all()
-    synchronizer = _create_runtime_projection_synchronizer(context)
+    synchronizer = _create_runtime_projection_synchronizer(context, runtime_http_client)
     await asyncio.wait_for(synchronizer.bootstrap(), timeout=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
     return synchronizer
 

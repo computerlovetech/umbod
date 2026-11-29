@@ -8,7 +8,6 @@ from urllib.parse import parse_qs, urlsplit
 from mcp.client.auth import AuthorizationCodeResult
 from mcp.shared.auth import OAuthClientInformationFull
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import SignInRequired
-from .discovery import registration_mode
 from .ports import (
     AuthorizationBeginOptions,
     AuthorizationSessionFactory,
@@ -19,7 +18,7 @@ from .ports import (
     RetainOAuthScopes,
     ReplaceOAuthScopes,
 )
-from .provider import CLIENT_METADATA_URL, OAuthFailure
+from .provider import CLIENT_METADATA_URL, OAuthFailure, registration_mode
 
 
 class OAuthService:
@@ -211,7 +210,7 @@ class OAuthService:
             "granted_scopes": document.tokens.scope if document.tokens else None,
             "requested_scopes": server.requested_scopes,
             "available_scopes": metadata.scopes_supported or [] if metadata else [],
-            "registration": registration_mode(metadata),
+            "registration": registration_mode(metadata) if metadata else "unknown",
             "stage": self.stages.get(key, "not_started"),
             "diagnostics": self.events.get(key, []),
             **self.previews.get(key, {}),

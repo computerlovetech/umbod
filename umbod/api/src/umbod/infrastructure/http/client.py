@@ -1,9 +1,11 @@
 from collections.abc import Mapping
-from typing import Annotated, Self
+from enum import Enum, auto
+from typing import Annotated, Self, TypedDict, Unpack
 from urllib.parse import urljoin, urlsplit
 
 import anyio
 import httpx
+import httpx2
 from pydantic import (
     ConfigDict,
     Field,
@@ -31,6 +33,23 @@ from .httpx_client import HttpxClientProxy
 
 class HttpRequestError(RuntimeError):
     pass
+
+
+class OutboundHttpBackend(Enum):
+    HTTPX = auto()
+    HTTPX2 = auto()
+
+
+class _BackendSelection(TypedDict, total=False):
+    backend: OutboundHttpBackend
+
+
+def _resolve_backend(selection: _BackendSelection) -> OutboundHttpBackend:
+    if not selection:
+        return OutboundHttpBackend.HTTPX
+    if selection.keys() == {"backend"} and isinstance(selection["backend"], OutboundHttpBackend):
+        return selection["backend"]
+    raise TypeError("Expected a backend keyword of type OutboundHttpBackend")
 
 
 class OutboundHttpClientOptions(Model):
@@ -67,14 +86,16 @@ class OutboundHttpClientFactory:
         pool_timeout_seconds: float,
         *,
         options: OutboundHttpClientOptions,
+        **backend_selection: Unpack[_BackendSelection],
     ) -> None:
         self._options = options
-        self._timeout = httpx.Timeout(
-            connect=connect_timeout_seconds,
-            read=read_timeout_seconds,
-            write=write_timeout_seconds,
-            pool=pool_timeout_seconds,
-        )
+        self._backend = _resolve_backend(backend_selection)
+        self._timeouts = {
+            "connect": connect_timeout_seconds,
+            "read": read_timeout_seconds,
+            "write": write_timeout_seconds,
+            "pool": pool_timeout_seconds,
+        }
 
     @classmethod
     def hardened(
@@ -83,6 +104,7 @@ class OutboundHttpClientFactory:
         read_timeout_seconds: float,
         write_timeout_seconds: float,
         pool_timeout_seconds: float,
+        **backend_selection: Unpack[_BackendSelection],
     ) -> Self:
         return cls(
             connect_timeout_seconds,
@@ -90,6 +112,7 @@ class OutboundHttpClientFactory:
             write_timeout_seconds,
             pool_timeout_seconds,
             options=_HARDENED_OUTBOUND_HTTP_CLIENT_OPTIONS,
+            **backend_selection,
         )
 
     def create(self) -> AsyncHttpClient:
@@ -99,18 +122,30 @@ class OutboundHttpClientFactory:
         return self._create(base_url)
 
     def _create(self, base_url: str) -> HttpxClientProxy:
-        client = httpx.AsyncClient(
+        options = self._options
+        if self._backend is OutboundHttpBackend.HTTPX2:
+            return HttpxClientProxy(httpx2.AsyncClient(
+                base_url=base_url,
+                trust_env=options.use_environment_settings,
+                follow_redirects=options.follow_redirects,
+                timeout=httpx2.Timeout(**self._timeouts),
+                limits=httpx2.Limits(
+                    max_connections=options.max_connections,
+                    max_keepalive_connections=options.max_idle_connections,
+                    keepalive_expiry=options.idle_connection_timeout_seconds,
+                ),
+            ))
+        return HttpxClientProxy(httpx.AsyncClient(
             base_url=base_url,
-            trust_env=self._options.use_environment_settings,
-            follow_redirects=self._options.follow_redirects,
-            timeout=self._timeout,
+            trust_env=options.use_environment_settings,
+            follow_redirects=options.follow_redirects,
+            timeout=httpx.Timeout(**self._timeouts),
             limits=httpx.Limits(
-                max_connections=self._options.max_connections,
-                max_keepalive_connections=self._options.max_idle_connections,
-                keepalive_expiry=self._options.idle_connection_timeout_seconds,
+                max_connections=options.max_connections,
+                max_keepalive_connections=options.max_idle_connections,
+                keepalive_expiry=options.idle_connection_timeout_seconds,
             ),
-        )
-        return HttpxClientProxy(client)
+        ))
 
 
 class JsonHttpLimits(Model):

@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import cast
 
-import httpx2
 import pytest
 from fastmcp import Client
 from mcp.client.auth import AuthorizationCodeResult
@@ -12,7 +11,6 @@ from mcp.client.auth import AuthorizationCodeResult
 from tests.umbod.core.connectors.downstream_mcp.adapters.test_oauth_service import (
     MemoryHost,
 )
-from umbod.core.connectors.downstream_mcp.adapters import oauth_composition
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_session import (
     FastMCPOAuthSession,
     FastMCPOAuthSessionFactory,
@@ -170,32 +168,3 @@ async def test_session_delegates_token_state_and_disposes_transport(
         assert authorizations[1] is not authorizations[0]
         assert authorizations[1].force_refresh
         assert not authorizations[1].force_authorization
-
-
-async def test_composition_discovers_with_owned_http_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clients: list[httpx2.AsyncClient] = []
-
-    def handle(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(404)
-
-    def create_client() -> httpx2.AsyncClient:
-        client = httpx2.AsyncClient(
-            transport=httpx2.MockTransport(handle), timeout=8, follow_redirects=False
-        )
-        clients.append(client)
-        return client
-
-    monkeypatch.setattr(oauth_composition, "create_metadata_client", create_client)
-    service = oauth_composition.create_oauth_service(MemoryHost())
-    try:
-        preview = await service.discover("fixture")
-        assert preview["registration"] == "unknown"
-        assert preview["canonical_endpoint"] == "https://tools.example/mcp"
-        assert clients[0].is_closed
-        await service.discover("fixture")
-        assert len(clients) == 2
-        assert clients[1].is_closed
-    finally:
-        await service.close()

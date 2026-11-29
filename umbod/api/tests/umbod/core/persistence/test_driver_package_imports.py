@@ -98,6 +98,7 @@ def test_infrastructure_package_exports_public_kernel() -> None:
 
 def test_infrastructure_public_surface_is_composition_only() -> None:
     assert set(infrastructure.__all__) == {
+        'OutboundHttpBackend',
         'OutboundHttpClientFactory',
         'OutboundHttpClientOptions',
         'open_anonymous_mcp_initialization',
@@ -352,6 +353,7 @@ def test_infrastructure_contains_only_approved_io_composition_and_drivers() -> N
         'http',
         'key_value',
         'mcp_endpoint_access',
+        'mcp_oauth',
         'mcp_registry',
         'metrics',
         'persistence',

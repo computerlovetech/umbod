@@ -1,0 +1,11 @@
+---
+type: Software Module
+title: Shared MCP OAuth infrastructure
+description: Shared connector discovery and OAuth service assembly for hosts that opt in.
+---
+
+# Files
+
+- [__init__.py](./__init__.py) — Public discovery and service assembly exports.
+- [composition.py](./composition.py) — Host-supplied OAuth service assembly with the HTTPX2 backend.
+- [discovery.py](./discovery.py) — Bounded OAuth metadata discovery over the shared HTTP port.

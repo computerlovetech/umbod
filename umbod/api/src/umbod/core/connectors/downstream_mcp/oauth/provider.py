@@ -1,6 +1,10 @@
 """Shared public-client OAuth policy layered on the SDK adapter."""
 
 import time
+from typing import Literal
+
+from mcp.shared.auth import OAuthMetadata
+
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import ConnectorOAuth
 
 CLIENT_METADATA_URL = "https://umbod.ai/oauth/client-metadata.json"
@@ -105,6 +109,14 @@ class RuntimeOAuth(InteractiveConnectorOAuth):
 
         self.sign_in_required()
         raise SignInRequired()
+
+
+def registration_mode(
+    metadata: OAuthMetadata,
+) -> Literal["hosted_metadata", "automatic", "manual"]:
+    if metadata.client_id_metadata_document_supported:
+        return "hosted_metadata"
+    return "automatic" if metadata.registration_endpoint else "manual"
 
 
 def response_authentication_status(status_code: int, authorized: bool) -> str | None:
