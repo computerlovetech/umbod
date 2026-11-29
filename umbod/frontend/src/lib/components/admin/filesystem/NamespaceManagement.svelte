@@ -35,10 +35,10 @@
         <span class="group-count">{namespace.groups.length} {namespace.groups.length === 1 ? 'group' : 'groups'}</span>
       {/snippet}
       {#snippet actions(namespace)}
-        <Button variant="secondary" iconOnly aria-label={'Edit ' + namespace.name} title={'Edit ' + namespace.name} disabled={!state.canOpenEditor} onclick={() => state.beginEdit(namespace.id)}>
+        <Button variant="secondary" iconOnly aria-label={'Edit ' + namespace.name} tooltip="Edit namespace" disabled={!state.canOpenEditor} onclick={() => state.beginEdit(namespace.id)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14zM4 20h16" /></svg>
         </Button>
-        <Button variant="danger" iconOnly aria-label={'Delete namespace: ' + namespace.name} title={'Delete namespace: ' + namespace.name} disabled={!state.canDelete} onclick={() => state.beginDelete(namespace.id)}>
+        <Button variant="danger" iconOnly aria-label={'Delete namespace: ' + namespace.name} tooltip="Delete namespace" disabled={!state.canDelete} onclick={() => state.beginDelete(namespace.id)}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
         </Button>
       {/snippet}

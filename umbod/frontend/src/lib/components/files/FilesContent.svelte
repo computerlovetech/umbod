@@ -98,12 +98,12 @@
     <div class="location-actions" role="group" aria-label="Location actions">
     {#if state.node?.kind === 'directory'}
       {#if state.uploadAvailability === 'allowed'}
-        <Button variant="quiet" iconOnly id="upload-file-button" aria-label="Upload file" title="Upload file" onclick={upload.show} disabled={!upload.available || upload.open}>
+        <Button variant="quiet" iconOnly id="upload-file-button" aria-label="Upload file" tooltip="Upload file" onclick={upload.show} disabled={!upload.available || upload.open}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5" /></svg>
         </Button>
       {/if}
       {#if state.createDirectoryAllowed}
-        <Button variant="quiet" iconOnly id="new-folder-button" aria-label="New folder" title="New folder" onclick={folder.show} disabled={state.phase !== 'ready' || folder.open}>
+        <Button variant="quiet" iconOnly id="new-folder-button" aria-label="New folder" tooltip="New folder" onclick={folder.show} disabled={state.phase !== 'ready' || folder.open}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V4h6l2 3h10v13H3V7Zm9 4v6m-3-3h6" /></svg>
         </Button>
       {/if}

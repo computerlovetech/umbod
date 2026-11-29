@@ -47,7 +47,7 @@
     </div>
     <aside class="admin-split-workspace__sidebar mobile-navigation-panel" id={sidebarId} aria-label={sidebarLabel} {@attach attachMobileNavigation}>
       <div class="mobile-navigation-close">
-        <Button variant="quiet" iconOnly aria-label={`Close ${sidebarLabel.toLowerCase()}`} popovertarget={sidebarId} popovertargetaction="hide">
+        <Button variant="quiet" iconOnly aria-label={`Close ${sidebarLabel.toLowerCase()}`} tooltip="Close sidebar" popovertarget={sidebarId} popovertargetaction="hide">
           <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
         </Button>
       </div>

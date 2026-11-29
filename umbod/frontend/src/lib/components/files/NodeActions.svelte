@@ -19,7 +19,7 @@
 
 {#if menuState.available}
   <div class="node-actions" {@attach menuState.attach}>
-    <ActionMenu {disabled} open={menuState.open} label={`Actions for “${name || 'Files'}”`} onopenchange={menuState.setOpen} --action-menu-trigger-size="var(--node-actions-trigger-size, 2.75rem)" --action-menu-trigger-z-index="1" --action-menu-min-width="12.5rem">
+    <ActionMenu {disabled} open={menuState.open} label={`Actions for “${name || 'Files'}”`} tooltip="Item actions" onopenchange={menuState.setOpen} --action-menu-trigger-size="var(--node-actions-trigger-size, 2.75rem)" --action-menu-trigger-z-index="1" --action-menu-min-width="12.5rem">
       {#snippet trigger()}
         <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><circle cx="5" cy="12" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="19" cy="12" r="1.5" /></svg>
       {/snippet}

@@ -326,7 +326,7 @@ test('adds and removes category tags without publishing the pattern', async (): 
     enterTag('');
     expect(save.disabled).toBe(true);
     submitTag('Missing Context');
-    const tags = (): (string | null)[] => Array.from(target.querySelectorAll('[aria-label="Added categories"] li'), (item): string | null => item.textContent?.trim() ?? null);
+    const tags = (): (string | null)[] => Array.from(target.querySelectorAll('[aria-label="Added categories"] li > span:first-child'), (label): string | null => label.textContent?.trim() ?? null);
     expect(tags()).toEqual(['missing-context']);
     expect(input.value).toBe('');
     submitTag('missing-context');

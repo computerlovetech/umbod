@@ -35,9 +35,19 @@
   {#if state.error && state.dialog.kind === 'closed'}<p class="admin-message admin-message--error" role="alert">{state.error}</p>{/if}
   <AdminRecordList items={state.agents} keyOf={(agent) => agent.agent_id} label="Agent tokens" recordHeading="Agent" detailHeading="Expiration" emptyMessage="No agent tokens yet.">
     {#snippet identity(agent)}
-      <h2>{agent.display_name}</h2>
-      <div class="metadata">Group: {state.groupLabel(agent.group_id)}</div>
-      <div class="metadata">Agent ID: <code>{agent.agent_id}</code></div>
+      <div class="token-identity">
+        <span class="token-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+            <path d="M15.5 3a5.5 5.5 0 0 0-5.18 7.35L3 17.67V21h4v-3h3v-3l2.65-2.65A5.5 5.5 0 1 0 15.5 3Z" />
+            <circle cx="16" cy="8" r="1" />
+          </svg>
+        </span>
+        <div class="token-label">
+          <h2>{agent.display_name}</h2>
+          <div class="metadata">Group: {state.groupLabel(agent.group_id)}</div>
+          <div class="metadata">Agent ID: <code>{agent.agent_id}</code></div>
+        </div>
+      </div>
     {/snippet}
     {#snippet detail(agent)}
       {@const status = state.statusOf(agent)}
@@ -47,11 +57,11 @@
       </div>
     {/snippet}
     {#snippet actions(agent)}
-      <Button variant="secondary" iconOnly disabled={state.pending} aria-label={`Rotate token for ${agent.display_name}`} title="Rotate token" onclick={() => state.openRotate(agent)}>
+      <Button variant="secondary" iconOnly disabled={state.pending} aria-label={`Rotate token for ${agent.display_name}`} tooltip="Rotate token" onclick={() => state.openRotate(agent)}>
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v5h-5M4 20v-5h5M5 9a7.5 7.5 0 0 1 12.6-3L20 9M4 15l2.4 3A7.5 7.5 0 0 0 19 15" /></svg>
       </Button>
       {#if agent.status !== 'revoked'}
-        <Button variant="danger" iconOnly disabled={state.pending} aria-label={`Revoke token for ${agent.display_name}`} title="Revoke token" onclick={() => state.openRevoke(agent)}>
+        <Button variant="danger" iconOnly disabled={state.pending} aria-label={`Revoke token for ${agent.display_name}`} tooltip="Revoke token" onclick={() => state.openRevoke(agent)}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="8" /><path d="m6.5 6.5 11 11" /></svg>
         </Button>
       {/if}
@@ -61,6 +71,9 @@
 </SubpageContainer>
 
 <style>
+  .token-identity { align-items: center; display: flex; gap: .75rem; }
+  .token-icon { background: var(--admin-soft); border-radius: var(--admin-radius); color: var(--admin-muted); display: grid; flex: none; height: 2.25rem; place-items: center; width: 2.25rem; }
+  .token-label { min-width: 0; }
   h2 { font-size: 15px; margin: 0 0 4px; }
   .metadata, p { color: var(--admin-muted); font-size: 13px; }
   .status { display: inline-block; background: var(--admin-soft); border-radius: 999px; padding: .15rem .5rem; margin-bottom: .25rem; font-size: .75rem; font-weight: 650; text-transform: capitalize; }

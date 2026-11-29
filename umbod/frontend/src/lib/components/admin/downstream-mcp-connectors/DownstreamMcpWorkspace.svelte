@@ -138,7 +138,7 @@
    {/snippet}
    {#snippet actions(item)}
     {#if selected && item.id === selected.connector_id}
-      <AdminSidebarActionMenu open={state.menuOpen} label={`Open actions for ${item.name}`} onopenchange={state.setMenuOpen}>
+      <AdminSidebarActionMenu open={state.menuOpen} label={`Open actions for ${item.name}`} tooltip="Connector actions" onopenchange={state.setMenuOpen}>
         {#snippet menu()}
           {#if selected.authorization_mode === 'personal'}
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked || !selectedDetailReady} onclick={(event) => state.open('personal-edit', event.currentTarget, detailSelected)}>Edit</Button>

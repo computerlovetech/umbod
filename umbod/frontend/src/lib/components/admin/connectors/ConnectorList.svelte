@@ -194,7 +194,7 @@
       <span class="connector-meta">Native · {connector.publicationStatus}</span>
     {/snippet}
     {#snippet actions(connector)}
-      <AdminSidebarActionMenu open={state.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
+      <AdminSidebarActionMenu open={state.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} tooltip="Connector actions" onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
         {#snippet menu()}
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => { state.closeMenu(); onconfigure(connector.id); }}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => state.showCapabilityDescription(connector.id)}>Edit capability description</Button>

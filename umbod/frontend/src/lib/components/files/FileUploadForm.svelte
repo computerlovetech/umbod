@@ -63,7 +63,7 @@
       {#if state.file}
         <div class="selection-heading">
           <span class="selected-badge"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>File selected</span>
-          <Button variant="quiet" size="compact" iconOnly type="button" aria-label="Remove file" onclick={remove}><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17" /></svg></Button>
+          <Button variant="quiet" size="compact" iconOnly type="button" aria-label="Remove file" tooltip="Remove file" onclick={remove}><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m7 7 10 10M17 7 7 17" /></svg></Button>
         </div>
         <div id={id + '-selection'} class="selection">
           <div class="thumbnail">

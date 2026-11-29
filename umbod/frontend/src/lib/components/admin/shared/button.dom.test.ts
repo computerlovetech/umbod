@@ -56,6 +56,16 @@ function button(): HTMLButtonElement {
   return element;
 }
 
+function tooltip(): HTMLElement {
+  const element = document.querySelector<HTMLElement>('[role="tooltip"]');
+  if (!element) throw new Error('Expected mounted tooltip');
+  return element;
+}
+
+function pointer(element: HTMLElement, type: 'pointerenter' | 'pointerleave', pointerType = 'mouse'): void {
+  element.dispatchEvent(new PointerEvent(type, { pointerType }));
+}
+
 async function dispose(): Promise<void> {
   await unmount(component!);
   component = undefined;
@@ -82,6 +92,91 @@ test('forwards native identity, ARIA, data and form attributes onto the button',
   expect(button().getAttribute('formmethod')).toBe('post');
   expect(button().formNoValidate).toBe(true);
   expect(button().title).toBe('Save draft');
+});
+
+test('renders caller-supplied tooltip text without overriding the accessible name or existing description', async (): Promise<void> => {
+  const view = await setup('button', {
+    iconOnly: true, 'aria-label': 'Revoke token for Agent A', 'aria-describedby': 'existing-hint',
+    tooltip: 'Revoke token', title: 'Native tooltip'
+  });
+  expect(tooltip().hidden).toBe(true);
+  expect(tooltip().textContent).toBe('Revoke token');
+  expect(button().getAttribute('aria-label')).toBe('Revoke token for Agent A');
+  expect(button().getAttribute('aria-describedby')).toBe(`existing-hint ${tooltip().id}`);
+  expect(button().hasAttribute('title')).toBe(false);
+  await view.update({ 'aria-label': 'Close', 'aria-describedby': 'existing-hint', tooltip: 'Close' });
+  expect(button().getAttribute('aria-describedby')).toBe('existing-hint');
+  await view.update({ title: 'Native tooltip' });
+  expect(button().title).toBe('Native tooltip');
+  expect(document.querySelector('[role="tooltip"]')).toBeNull();
+});
+
+test('waits for hover, stays visible across the tooltip, and ignores touch', async (): Promise<void> => {
+  vi.useFakeTimers();
+  await setup('button', { tooltip: 'Edit group' });
+  const control = button();
+  const hint = tooltip();
+  pointer(control, 'pointerenter', 'touch');
+  await vi.advanceTimersByTimeAsync(150);
+  expect(hint.hidden).toBe(true);
+  pointer(control, 'pointerenter');
+  await vi.advanceTimersByTimeAsync(149);
+  expect(hint.hidden).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(hint.hidden).toBe(false);
+  pointer(control, 'pointerleave');
+  pointer(hint, 'pointerenter');
+  await vi.advanceTimersByTimeAsync(100);
+  expect(hint.hidden).toBe(false);
+  pointer(hint, 'pointerleave');
+  await vi.advanceTimersByTimeAsync(100);
+  expect(hint.hidden).toBe(true);
+});
+
+test('shows on keyboard focus and dismisses with Escape without blurring the button', async (): Promise<void> => {
+  await setup('button', { tooltip: 'More actions' });
+  const control = button();
+  const nativeMatches = control.matches.bind(control);
+  vi.spyOn(control, 'matches').mockImplementation((selector: string): boolean => selector === ':focus-visible' || nativeMatches(selector));
+  control.focus();
+  expect(tooltip().hidden).toBe(false);
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  control.dispatchEvent(escape);
+  expect(escape.defaultPrevented).toBe(true);
+  expect(tooltip().hidden).toBe(true);
+  expect(document.activeElement).toBe(control);
+});
+
+test('dismisses a hovered tooltip without intercepting Escape from another control', async (): Promise<void> => {
+  vi.useFakeTimers();
+  await setup('button', { tooltip: 'More actions' });
+  const other = document.createElement('input');
+  document.body.append(other);
+  const handleEscape = vi.fn();
+  other.addEventListener('keydown', handleEscape);
+  pointer(button(), 'pointerenter');
+  await vi.advanceTimersByTimeAsync(150);
+  expect(tooltip().hidden).toBe(false);
+  other.focus();
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  other.dispatchEvent(escape);
+  expect(tooltip().hidden).toBe(true);
+  expect(handleEscape).toHaveBeenCalledWith(escape);
+  expect(escape.defaultPrevented).toBe(false);
+});
+
+test('cancels queued tooltips when a button is disabled or removed', async (): Promise<void> => {
+  vi.useFakeTimers();
+  const view = await setup('button', { tooltip: 'Delete group' });
+  pointer(button(), 'pointerenter');
+  await view.update({ tooltip: 'Delete group', disabled: true });
+  await vi.advanceTimersByTimeAsync(150);
+  expect(tooltip().hidden).toBe(true);
+  await view.update({ tooltip: 'Delete group' });
+  pointer(button(), 'pointerenter');
+  expect(vi.getTimerCount()).toBe(1);
+  await dispose();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test('defaults to a non-submitting button and preserves native submit and reset actions', async (): Promise<void> => {

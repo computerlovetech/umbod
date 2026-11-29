@@ -187,7 +187,7 @@ it('offers an icon-only delete action for already revoked tokens without changin
   const action = button(target, 'Delete Old token');
   expect(action.textContent?.trim()).toBe('');
   expect(action.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-  expect(action.parentElement?.lastElementChild).toBe(action);
+  expect(action.parentElement?.querySelector('button:last-of-type')).toBe(action);
   action.click();
   await vi.waitFor(() => expect(target.textContent).not.toContain('Old token'));
   expect(target.textContent).toContain('Keep token');

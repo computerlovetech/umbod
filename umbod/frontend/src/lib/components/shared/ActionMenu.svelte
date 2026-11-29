@@ -10,12 +10,13 @@
     appearance?: 'icon' | 'surface';
     align?: 'start' | 'end';
     label: string;
+    tooltip?: string;
     menu: Snippet;
     trigger: Snippet;
     onopenchange: (open: boolean) => void;
   };
 
-  let { open, label, menu, trigger, onopenchange, disabled = false, appearance = 'icon', align = 'start' }: Props = $props();
+  let { open, label, tooltip, menu, trigger, onopenchange, disabled = false, appearance = 'icon', align = 'start' }: Props = $props();
   const generatedId = $props.id();
   const menuId = `action-menu-${generatedId}`;
   const state = new ActionMenuState(() => align);
@@ -60,6 +61,7 @@
     class={["trigger", appearance === "surface" && "surface"]}
     type="button"
     aria-label={label}
+    tooltip={open ? undefined : tooltip}
     aria-haspopup="menu"
     {disabled}
     aria-expanded={open && !disabled}

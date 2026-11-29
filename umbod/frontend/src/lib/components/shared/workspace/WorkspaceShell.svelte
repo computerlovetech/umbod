@@ -118,7 +118,7 @@
 
 <div class={['workspace-shell', !sidebarPreference.expanded && 'sidebar-collapsed']}>
   <div class="mobile-navigation-trigger mobile-workspace-bar">
-    <Button variant="quiet" iconOnly aria-label="Open workspace menu" popovertarget={sidebarId}>
+    <Button variant="quiet" iconOnly aria-label="Open workspace menu" tooltip="Open workspace menu" popovertarget={sidebarId}>
       <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
     </Button>
     <span aria-hidden="true">Umbod</span>
@@ -126,14 +126,14 @@
   </div>
   <aside class="sidebar mobile-navigation-panel" id={sidebarId} aria-label={sidebarLabel} {@attach attachSidebar}>
     <div class="mobile-navigation-close">
-      <Button variant="quiet" iconOnly aria-label="Close workspace menu" popovertarget={sidebarId} popovertargetaction="hide">
+      <Button variant="quiet" iconOnly aria-label="Close workspace menu" tooltip="Close workspace menu" popovertarget={sidebarId} popovertargetaction="hide">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
       </Button>
     </div>
     <div class="sidebar-top">
       <div class="sidebar-header">
         <div class="desktop-sidebar-control">
-          <Button variant="quiet" iconOnly aria-label={sidebarToggleLabel} title={sidebarToggleLabel} aria-expanded={sidebarPreference.expanded} aria-controls={sidebarId} onclick={sidebarPreference.toggle}>
+          <Button variant="quiet" iconOnly aria-label={sidebarToggleLabel} tooltip={sidebarToggleLabel} aria-expanded={sidebarPreference.expanded} aria-controls={sidebarId} onclick={sidebarPreference.toggle}>
             <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg>
           </Button>
         </div>

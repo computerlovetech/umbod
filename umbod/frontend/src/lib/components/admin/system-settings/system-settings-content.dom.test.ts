@@ -426,7 +426,9 @@ test('warns before deleting a mapping and applies the confirmed deletion only on
   const mapping = providerValueField().closest('fieldset');
   expect(mapping?.contains(element<HTMLButtonElement>('button[role="combobox"]'))).toBe(true);
   expect(mapping?.contains(remove)).toBe(true);
-  expect(remove.title).toBe('Remove mapping 1');
+  expect(remove.hasAttribute('title')).toBe(false);
+  expect(remove.nextElementSibling?.getAttribute('role')).toBe('tooltip');
+  expect(remove.nextElementSibling?.textContent).toBe('Remove mapping 1');
   expect(remove.textContent?.trim()).toBe('');
   expect(remove.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   remove.click();

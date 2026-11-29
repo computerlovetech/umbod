@@ -48,7 +48,7 @@
       <ul class="values" aria-label="Selected filters">
         {#each dimensions as dimension (dimension)}
           {#each state.draft.filters[dimension] as value (value)}
-            <li><span>{dimensionLabels[dimension]}: <strong class="exact-value">{value === '' ? 'Empty value' : value}</strong></span><Button variant="quiet" size="compact" aria-label={`Remove ${dimensionLabels[dimension]} value ${JSON.stringify(value)}`} onclick={() => state.draft.removeFilter(dimension, value)}>×</Button></li>
+            <li><span>{dimensionLabels[dimension]}: <strong class="exact-value">{value === '' ? 'Empty value' : value}</strong></span><Button variant="quiet" size="compact" aria-label={`Remove ${dimensionLabels[dimension]} value ${JSON.stringify(value)}`} tooltip="Remove filter value" onclick={() => state.draft.removeFilter(dimension, value)}>×</Button></li>
           {/each}
         {/each}
       </ul>

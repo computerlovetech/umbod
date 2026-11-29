@@ -69,7 +69,7 @@
                 <Select options={state.groupOptions(mapping.group_id)} label="Umbod group" value={mapping.group_id} disabled={!state.editable} onchange={(value): void => state.change(id, 'group_id', value)} />
               </div>
               <div class="row-action">
-                <Button variant="danger" size="compact" iconOnly aria-label={removeLabel} title={removeLabel} disabled={!state.editable} onclick={(): void => state.requestRemoval(id)}>
+                <Button variant="danger" size="compact" iconOnly aria-label={removeLabel} tooltip={removeLabel} disabled={!state.editable} onclick={(): void => state.requestRemoval(id)}>
                   <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
                 </Button>
               </div>
