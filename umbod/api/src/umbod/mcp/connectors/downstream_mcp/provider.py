@@ -8,7 +8,10 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from contextvars import ContextVar, Token
+from umbod.mcp.connector_scope import _REQUEST_CONNECTOR_SCOPE as _REQUEST_CONNECTOR_SCOPE
+from umbod.mcp.connector_scope import current_request_connector_scope
+from umbod.mcp.connector_scope import reset_request_connector_scope as reset_request_connector_scope
+from umbod.mcp.connector_scope import set_request_connector_scope as set_request_connector_scope
 from functools import partial
 from copy import deepcopy
 from typing import Any
@@ -59,14 +62,6 @@ def _log_collisions(capability_kind: str, owners: Mapping[str, list[str]]) -> No
         conflicting_owners = sorted(owners[identifier])
         if len(conflicting_owners) > 1:
             logger.warning('Downstream MCP capability collision', extra={'capability_kind': capability_kind, 'identifier': identifier, 'owners': conflicting_owners})
-_REQUEST_CONNECTOR_SCOPE: ContextVar[str] = ContextVar('downstream_mcp_connector_scope', default='')
-
-def set_request_connector_scope(connector_id: str) -> Token[str]:
-    return _REQUEST_CONNECTOR_SCOPE.set(connector_id)
-
-def reset_request_connector_scope(token: Token[str]) -> None:
-    _REQUEST_CONNECTOR_SCOPE.reset(token)
-
 @dataclass(frozen=True)
 class IndexedDownstreamPrompt:
     connector_id: str
@@ -252,7 +247,7 @@ class DownstreamMcpToolRuntimeProvider(Provider):
         return self._personal_discovery.operation(self._active_scope())
 
     def _active_scope(self) -> str:
-        return self._connector_scope or _REQUEST_CONNECTOR_SCOPE.get()
+        return self._connector_scope or current_request_connector_scope()
 
     def _materialize_tool(self, connector_id: str, tool_name_prefix: str, catalog_tool: DiscoveredTool, connector_name: str) -> Tool:
         identity = CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="tool", capability_key=catalog_tool.identity.downstream_name)

@@ -71,6 +71,8 @@ def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> Inactive
         display_name=manifest.display_name,
         description=manifest.description,
         configuration_schema_json=_configuration_schema(manifest.configuration_schema_json),
+        tools=manifest.tools,
+        capability_description=manifest.capability_description,
     )
 
 

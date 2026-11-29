@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { connectorToolOutputSchemaStateSchema } from './connectors';
+import { connectorPublicationResponseSchema, connectorToolOutputSchemaStateSchema } from './connectors';
 import { normalizeDeclaredToolOutputSchema } from './tool-output-schema';
 import type { ToolOutputSchemaState, ToolParameter } from '#lib/components/shared/tools/presentation.js';
 import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json-schema-tool-parameters.js';
@@ -9,7 +9,6 @@ export const OPEN_API_CATALOG_FILE_MAX_BYTES = 10 * 1024 * 1024;
 
 export const openApiConnectorPublicationStatusSchema = z.enum(['unconfigured', 'draft', 'published', 'unpublished']);
 export const openApiAvailableActionSchema = z.enum(['import', 'publish', 'unpublish']);
-export const openApiPublicationResultSchema = z.enum(['published', 'unpublished']);
 export const openApiToolActivationStatusSchema = z.enum(['enabled', 'disabled']);
 
 export const openApiConnectorSchema = z.object({
@@ -107,10 +106,7 @@ export const openApiConfigurationResponseSchema = z.object({
   authentication_type: openApiAuthenticationTypeSchema,
   masked_token: z.literal('********').nullable()
 }).strict();
-export const openApiPublicationResponseSchema = z.object({
-  connector_id: z.string().min(1),
-  publication_status: openApiPublicationResultSchema
-}).strict();
+export const openApiPublicationResponseSchema = connectorPublicationResponseSchema.strict();
 
 export type CreateOpenApiConnectorRequest = z.infer<typeof createOpenApiConnectorRequestSchema>;
 export type OpenApiConfigurationRequest = z.infer<typeof openApiConfigurationRequestSchema>;

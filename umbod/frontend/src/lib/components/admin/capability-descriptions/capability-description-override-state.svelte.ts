@@ -23,7 +23,7 @@ export class CapabilityDescriptionOverrideState {
   get characterCount(): number { return this.draft.length; }
   get validationMessage(): string | undefined {
     if (!this.draft.trim()) return 'Enter an override description.';
-    if (/[\u0000-\u001f\u007f]/.test(this.draft)) return 'Control characters are not allowed.';
+    if (/\p{Cc}/u.test(this.draft)) return 'Control characters are not allowed.';
     if (this.draft.length > 300) return 'Override descriptions must be 300 characters or fewer.';
     return undefined;
   }

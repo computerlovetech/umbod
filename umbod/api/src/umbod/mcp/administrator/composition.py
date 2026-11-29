@@ -31,6 +31,7 @@ from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryCon
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
+from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     DeleteSharedNamespace,
@@ -123,6 +124,7 @@ async def register_configured_administrator_tools(
         StoreBackedOpenApiCapabilityCatalog(openapi),
         StoreBackedDownstreamCapabilityCatalog(downstream.definitions, downstream.catalogs),
         downstream.definitions, publishing, activations,
+        DatabaseManagedConnectorCatalogStore(database),
     )
     permissions = GroupPermissionManagementService(
         group_permissions, permission_targets, NoopPermissionChangeNotifier(),

@@ -2,10 +2,10 @@ import os
 from urllib.request import Request, urlopen
 
 
-def send_json(url: str, payload: bytes, method: str) -> None:
+def send_json(url: str, payload: bytes, method: str, *, expected_status: int = 200) -> None:
     request = Request(url, data=payload, method=method, headers={"Content-Type": "application/json"})
     with urlopen(request, timeout=15) as response:
-        if response.status != 200:
+        if response.status != expected_status:
             raise RuntimeError(f"Bootstrap request failed: {url} ({response.status})")
 
 
@@ -14,6 +14,7 @@ def put_json(url: str, payload: bytes) -> None:
 
 
 def seed_signed_group_mappings(api_base_url: str) -> None:
+    send_json(f"{api_base_url}/api/admin/groups", b'{"group_id":"admin"}', "POST", expected_status=204)
     send_json(
         f"{api_base_url}/api/admin/system-settings/provider-group-mappings",
         b'{"operation":"set","mappings":[{"external_value":"admin","group_id":"admin"}]}',

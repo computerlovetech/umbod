@@ -2,11 +2,15 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, WithJsonSchema
 
+from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.proxies import Model
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedConfigurationField,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
+    ManagedToolInventory,
+    ManagedToolInventoryAvailable,
+    ManagedToolInventoryKeysOnly,
     SavedConfiguration,
 )
 from umbod.core.connectors.portable.managed.configuration_schema import (
@@ -16,6 +20,34 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
 
 class ConnectorList(Model):
     connectors: tuple[ManagedConnectorSummary, ...]
+
+
+class AvailableToolsResponse(Model):
+    status: Literal["available"]
+    tools: tuple[PortableToolDescription, ...]
+
+
+class KeysOnlyToolsResponse(Model):
+    status: Literal["keys_only"]
+    tool_keys: tuple[str, ...]
+
+
+class UnavailableToolsResponse(Model):
+    status: Literal["unavailable"]
+
+
+type ConnectorToolsResponse = Annotated[
+    AvailableToolsResponse | KeysOnlyToolsResponse | UnavailableToolsResponse,
+    Field(discriminator="status"),
+]
+
+
+def tool_inventory_response(inventory: ManagedToolInventory) -> ConnectorToolsResponse:
+    if isinstance(inventory, ManagedToolInventoryAvailable):
+        return AvailableToolsResponse(status="available", tools=inventory.tools)
+    if isinstance(inventory, ManagedToolInventoryKeysOnly):
+        return KeysOnlyToolsResponse(status="keys_only", tool_keys=inventory.tool_keys)
+    return UnavailableToolsResponse(status="unavailable")
 
 
 class _ConnectorWithFields(Model):

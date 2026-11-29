@@ -62,15 +62,19 @@ describe('loadUnifiedConnectorInventory', () => {
     expect(inventory.unifiedRows.map((row) => row.name)).toEqual(['Native']);
   });
 
-  test('lists a submitted connector before configuration and links directly to its form', async (): Promise<void> => {
+  test('lists a submitted connector before configuration and preserves only supported capabilities in its links', async (): Promise<void> => {
     const api = inventoryApi({ portableConnectors: { list: async () => ({ connectors: [submittedConnector] }) } });
     const { inventory } = await loadUnifiedConnectorInventory(api);
     expect(inventory.unifiedRows).toEqual([{
       kind: 'portable', id: submittedConnector.connector_id, name: submittedConnector.name,
-      description: submittedConnector.description, status: 'Inactive', configured: false
+      description: submittedConnector.description, configured: false
     }]);
     const [row] = inventory.unifiedRows;
-    expect(connectorWorkspaceHref(row, 'tools')).toBe(`/admin/portable-connectors?connector=${submittedConnector.connector_id}`);
+    const configuration = `/admin/portable-connectors?connector=${submittedConnector.connector_id}`;
+    expect(connectorWorkspaceHref(row, null)).toBe(configuration);
+    expect(connectorWorkspaceHref(row, 'tools')).toBe(`${configuration}&capability=tools`);
+    expect(connectorWorkspaceHref(row, 'prompts')).toBe(configuration);
+    expect(connectorWorkspaceHref(row, 'resources')).toBe(configuration);
   });
 
   test('a portable connector lookup failure leaves the available kinds intact', async (): Promise<void> => {

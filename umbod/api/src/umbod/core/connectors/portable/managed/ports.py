@@ -2,7 +2,7 @@ from enum import Enum, auto
 from typing import Protocol
 from uuid import UUID
 
-from .catalog_models import ManagedConnectorConfiguration, ManagedConnectorSummary, SavedConfiguration
+from .catalog_models import ManagedConnectorConfiguration, ManagedConnectorSummary, ManagedPermissionTarget, ManagedToolInventory, SavedConfiguration
 
 from ..drafts import DraftReceipt
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
@@ -10,6 +10,7 @@ from .models import ManagedConnectorReceipt, PortableConnectorSubmission
 
 class ManagedSubmissionMissing(Enum):
     NOT_SUBMITTED = auto()
+    TOOL_CATALOG_NOT_SAVED = auto()
 
 
 class ManagedSubmissionConflict(Exception):
@@ -42,6 +43,14 @@ class ManagedConnectorCatalogStore(Protocol):
     async def read_configuration(self, connector_id: UUID) -> ManagedConnectorConfiguration: ...
 
     async def replace_configuration(self, connector_id: UUID, configuration: SavedConfiguration) -> None: ...
+
+    async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory: ...
+
+
+class ManagedPermissionTargetReader(Protocol):
+    async def list_permission_targets(self) -> tuple[ManagedPermissionTarget, ...]: ...
+
+    async def read_permission_target(self, connector_id: UUID) -> ManagedPermissionTarget: ...
 
 
 class ManagedConnectorStore(Protocol):

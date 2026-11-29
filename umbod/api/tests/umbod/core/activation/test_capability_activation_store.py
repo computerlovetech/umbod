@@ -1,3 +1,4 @@
+from asyncio import gather
 from collections.abc import AsyncIterator
 
 import pytest
@@ -6,6 +7,7 @@ import pytest_asyncio
 from umbod.core.activation import (
     ActivationStatus,
     ActivationStore,
+    CapabilityActivationState,
     CapabilityRef,
     create_capability_activation_store,
 )
@@ -69,6 +71,35 @@ async def test_statuses_are_scoped_by_kind_connector_and_key(store: ActivationSt
     assert await store.get_status(other_key) == ActivationStatus.DISABLED
     assert await store.get_status(other_capability) == ActivationStatus.DISABLED
     assert await store.get_status(other_kind) == ActivationStatus.DISABLED
+
+
+@pytest.mark.asyncio
+async def test_connector_status_reads_do_not_mix_concurrent_batches(database: Database) -> None:
+    writer = await create_capability_activation_store(database)
+    reader = await create_capability_activation_store(database)
+    first = _ref("connector", "a", connector_kind="portable")
+    second = _ref("connector", "b", connector_kind="portable")
+    enabled = ActivationStatus.ENABLED
+    disabled = ActivationStatus.DISABLED
+    before = (CapabilityActivationState(first, enabled), CapabilityActivationState(second, disabled))
+    after = (CapabilityActivationState(first, disabled), CapabilityActivationState(second, enabled))
+    await writer.set_statuses(before)
+    await writer.set_status(_ref("connector", "unrelated"), enabled)
+    await writer.set_status(_ref("other", "unrelated", connector_kind="portable"), enabled)
+    await writer.set_status(_ref("connector", "unrelated", connector_kind="portable", capability_kind="prompt"), enabled)
+
+    async def replace_batches() -> None:
+        for _ in range(12):
+            await writer.set_statuses(after)
+            await writer.set_statuses(before)
+
+    async def read_batches() -> None:
+        for _ in range(24):
+            assert await reader.get_connector_statuses("portable", "connector", "tool") in (
+                {"a": enabled, "b": disabled}, {"a": disabled, "b": enabled},
+            )
+
+    await gather(replace_batches(), read_batches())
 
 
 @pytest.mark.asyncio

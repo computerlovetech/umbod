@@ -2,9 +2,11 @@ from typing import Literal
 
 from messaging.models import MessagingEvent
 
+from .domain import ActivationConnectorKind
+
 
 def connector_capability_activation_changed_event(
-    connector_kind: Literal["native", "openapi", "downstream_mcp"],
+    connector_kind: ActivationConnectorKind,
     connector_id: str,
     capability_kind: Literal["tool", "prompt", "resource", "resource_template"],
     capability_key: str,

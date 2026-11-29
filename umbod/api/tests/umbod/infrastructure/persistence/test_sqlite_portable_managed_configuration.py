@@ -4,6 +4,7 @@ from uuid import uuid4
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
@@ -16,9 +17,11 @@ from umbod.core.connectors.portable.managed.catalog_store import (
 )
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot,
+    ManagedConnectorReceipt,
     PortableConnectorSubmission,
 )
-from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE
+from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
+from umbod.core.persistence import InsertCommand, TransactionMode
 from umbod.infrastructure.connections import UnpooledConnectionProvider
 from umbod.infrastructure.connections.sqlite import SQLiteConnectionDriver
 from umbod.infrastructure.persistence.sqlite.database import SQLiteDatabase
@@ -39,6 +42,7 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
         snapshot=InactiveConnectorSnapshot(
             declared_connector_id="probe",
             display_name="Probe",
+            tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             description="Inactive probe",
             configuration_schema_json=(
                 '{"additionalProperties":false,"properties":{"workspace":{"type":"string","minLength":1},'
@@ -47,7 +51,17 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
         ),
     )
     await previous_database.ensure_schema((MANAGED_CONNECTOR_TABLE,))
-    receipt = await DatabaseManagedConnectorStore(previous_database).submit(submission)
+    receipt = ManagedConnectorReceipt(uuid4(), submission.revision.revision_id, "inactive")
+    row = ManagedConnectorRow(
+        draft_id=str(submission.revision.draft_id), connector_id=str(receipt.connector_id),
+        revision_id=str(receipt.revision_id), source_sha256=submission.revision.source_sha256,
+        profile_id=submission.profile_id, status=receipt.status,
+        declared_connector_id=submission.snapshot.declared_connector_id,
+        display_name=submission.snapshot.display_name, description=submission.snapshot.description,
+        configuration_schema_json=submission.snapshot.configuration_schema_json,
+    )
+    async with previous_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=row))
 
     upgraded = await prepared_sqlite_runtime(path)
     connector_id = receipt.connector_id
@@ -100,6 +114,7 @@ async def test_empty_configuration_is_configured_when_schema_has_no_required_fie
                 snapshot=InactiveConnectorSnapshot(
                     declared_connector_id="empty_probe",
                     display_name="Empty probe",
+                    tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
                     description="Inactive probe",
                     configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
                 ),

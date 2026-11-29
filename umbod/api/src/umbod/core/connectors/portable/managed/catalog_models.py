@@ -3,6 +3,8 @@ from enum import Enum, auto
 from typing import Literal
 from uuid import UUID
 
+from ..draft_validation.models import PortableToolDescription
+
 
 @dataclass(frozen=True, slots=True)
 class ManagedConnectorSummary:
@@ -11,6 +13,32 @@ class ManagedConnectorSummary:
     description: str
     status: Literal["inactive"]
     configured: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedPermissionTarget:
+    connector_id: UUID
+    name: str
+    tool_keys: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedToolInventoryAvailable:
+    tools: tuple[PortableToolDescription, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ManagedToolInventoryKeysOnly:
+    tool_keys: tuple[str, ...]
+
+
+class ManagedToolInventoryUnavailable(Enum):
+    NOT_SAVED = auto()
+
+
+type ManagedToolInventory = (
+    ManagedToolInventoryAvailable | ManagedToolInventoryKeysOnly | ManagedToolInventoryUnavailable
+)
 
 
 @dataclass(frozen=True, slots=True)

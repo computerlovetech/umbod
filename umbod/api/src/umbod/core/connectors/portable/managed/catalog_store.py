@@ -15,6 +15,11 @@ from .catalog import validate_configuration
 from .catalog_models import (
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
+    ManagedPermissionTarget,
+    ManagedToolInventory,
+    ManagedToolInventoryAvailable,
+    ManagedToolInventoryKeysOnly,
+    ManagedToolInventoryUnavailable,
     SavedConfiguration,
     UnsavedConfiguration,
 )
@@ -24,6 +29,7 @@ from .ports import (
     ManagedConfigurationWriteUnconfirmed,
     ManagedConnectorNotFound,
 )
+from .readiness_store import replace_configuration_generation
 from .schema import (
     CONFIGURATION_CONNECTOR_ID,
     CONNECTOR_ID,
@@ -32,9 +38,12 @@ from .schema import (
     MANAGED_CONFIGURATION_KEY_PROJECTION,
     MANAGED_CONFIGURATION_TABLE,
     MANAGED_CONNECTOR_TABLE,
+    MANAGED_TOOL_CATALOG_CONNECTOR_ID,
+    MANAGED_TOOL_CATALOG_TABLE,
     ManagedCatalogRow,
     ManagedConfigurationKey,
     ManagedConfigurationRow,
+    ManagedToolDescriptions,
     ManagedValues,
 )
 
@@ -64,6 +73,60 @@ class DatabaseManagedConnectorCatalogStore:
                         key=lambda row: (row.display_name.casefold(), row.connector_id),
                     )
                 )
+        except Exception:
+            raise ManagedCatalogUnavailable() from None
+
+    async def list_permission_targets(self) -> tuple[ManagedPermissionTarget, ...]:
+        try:
+            async with self._database.read_session() as session:
+                connectors = await session.find_many(
+                    MANAGED_CONNECTOR_TABLE, Query(NoFilter(), MANAGED_CATALOG_PROJECTION, Unordered()),
+                )
+                if not connectors:
+                    return ()
+                catalogs = await session.find_many(
+                    MANAGED_TOOL_CATALOG_TABLE, Query(NoFilter(), AllFields(), Unordered()),
+                )
+            keys_by_id = {catalog.connector_id: catalog.tool_keys.keys() for catalog in catalogs}
+            return tuple(
+                ManagedPermissionTarget(UUID(connector.connector_id), connector.display_name, keys_by_id[connector.connector_id])
+                for connector in connectors if connector.connector_id in keys_by_id
+            )
+        except Exception:
+            raise ManagedCatalogUnavailable() from None
+
+    async def read_permission_target(self, connector_id: UUID) -> ManagedPermissionTarget:
+        connector, inventory = await self._read_tool_inventory(connector_id)
+        if isinstance(inventory, ManagedToolInventoryAvailable):
+            return ManagedPermissionTarget(connector_id, connector.display_name, tuple(tool.operation_name for tool in inventory.tools))
+        if isinstance(inventory, ManagedToolInventoryKeysOnly):
+            return ManagedPermissionTarget(connector_id, connector.display_name, inventory.tool_keys)
+        raise ManagedConnectorNotFound()
+
+    async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory:
+        _, inventory = await self._read_tool_inventory(connector_id)
+        return inventory
+
+    async def _read_tool_inventory(self, connector_id: UUID) -> tuple[ManagedCatalogRow, ManagedToolInventory]:
+        try:
+            async with self._database.read_session() as session:
+                connector = await session.find_one(
+                    MANAGED_CONNECTOR_TABLE, Query(Equals(CONNECTOR_ID, str(connector_id)), MANAGED_CATALOG_PROJECTION, Unordered()),
+                )
+                if connector is None:
+                    raise ManagedConnectorNotFound()
+                catalog = await session.find_one(
+                    MANAGED_TOOL_CATALOG_TABLE,
+                    Query(Equals(MANAGED_TOOL_CATALOG_CONNECTOR_ID, str(connector_id)), AllFields(), Unordered()),
+                )
+            if catalog is None:
+                return connector, ManagedToolInventoryUnavailable.NOT_SAVED
+            stored = catalog.tool_keys.root
+            if isinstance(stored, ManagedToolDescriptions):
+                return connector, ManagedToolInventoryAvailable(tuple(stored.tools))
+            return connector, ManagedToolInventoryKeysOnly(tuple(stored))
+        except ManagedConnectorNotFound:
+            raise
         except Exception:
             raise ManagedCatalogUnavailable() from None
 
@@ -130,6 +193,7 @@ class DatabaseManagedConnectorCatalogStore:
                         ),
                     ),
                 )
+                await replace_configuration_generation(session, connector_id)
         except ManagedConnectorNotFound:
             raise
         except Exception:

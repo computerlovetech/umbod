@@ -11,7 +11,7 @@ from conftest import RuntimeEndpoints
 from test_running_personal_mcp_execution import checked, mcp_client, proxy_token
 
 _SETTINGS = "/api/admin/system-settings/portable-connectors"
-_CATALOG = "/api/admin/portable-connectors"
+_CATALOG = "/api/admin/connectors/portable"
 _CREATE = "portable_connector_create_draft"
 _SAVE = "portable_connector_save_revision"
 _VALIDATE = "portable_connector_validate_revision"
@@ -132,6 +132,12 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
                 draft = await admin.call_tool(_CREATE, {"source": source})
                 assert draft.structured_content is not None
                 revision = {key: draft.structured_content[key] for key in ("draft_id", "revision_id")}
+                advanced = await admin.call_tool(_SAVE, {
+                    "draft_id": revision["draft_id"],
+                    "expected_revision_id": revision["revision_id"],
+                    "source": source.replace('name="probe"', 'name="later_probe"'),
+                })
+                assert not advanced.is_error
                 submitted = await admin.call_tool(_SUBMIT, revision)
                 assert submitted.structured_content is not None
                 assert submitted.structured_content["status"] == "inactive"
@@ -156,6 +162,14 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
             assert summary["name"] == "Configuration probe"
             assert summary["status"] == "inactive"
             assert summary["configured"] is False
+            assert checked(admin_api.get(f"{_CATALOG}/{connector_id}/tools")) == {
+                "status": "available",
+                "tools": [{
+                    "operation_name": "probe",
+                    "description": "Detect accidental execution of the inactive connector.",
+                    "input_schema": {"type": "object", "additionalProperties": False},
+                }],
+            }
             configuration_url = f"{_CATALOG}/{connector_id}/configuration"
             detail = checked(admin_api.get(configuration_url))
             assert detail["connector"] == summary

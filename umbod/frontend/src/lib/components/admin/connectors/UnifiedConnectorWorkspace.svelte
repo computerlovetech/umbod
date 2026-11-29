@@ -35,7 +35,7 @@
       iconDataUrl: row.iconDataUrl,
       badge: row.kind === 'portable' ? labels.portable : undefined,
       label: row.kind === 'portable'
-        ? `${row.status} · ${portableConfigurationStatus(row.configured)}${reference ? ` · ${reference}` : ''}`
+        ? `${portableConfigurationStatus(row.configured)}${reference ? ` · ${reference}` : ''}`
         : `${labels[row.kind]} · ${row.status}`
     };
   }));

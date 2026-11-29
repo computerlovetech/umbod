@@ -2,8 +2,11 @@ from typing import cast
 
 from pydantic import ConfigDict, Field as ModelField, RootModel
 
+from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.proxies import Model
-from umbod.core.persistence import Field, Fields, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec
+from umbod.core.persistence import BooleanCodec, Field, Fields, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec
+
+from ..draft_validation.models import PortableToolDescription
 
 
 class ManagedConnectorKey(Model):
@@ -43,6 +46,32 @@ MANAGED_CONNECTOR_TABLE = Table(
 )
 
 
+class ManagedCapabilityDescriptionKey(Model):
+    connector_id: str
+
+
+class ManagedCapabilityDescriptionRow(ManagedCapabilityDescriptionKey):
+    description: CapabilityDescription
+
+
+_CAPABILITY_DESCRIPTIONS = TableIdentity("portable_managed_capability_descriptions")
+CAPABILITY_DESCRIPTION_CONNECTOR_ID = Field[ManagedCapabilityDescriptionRow, str](
+    _CAPABILITY_DESCRIPTIONS, "connector_id", TextCodec(),
+)
+_CAPABILITY_DESCRIPTION = Field[ManagedCapabilityDescriptionRow, str](
+    _CAPABILITY_DESCRIPTIONS, "description", TextCodec(),
+)
+_MANAGED_CAPABILITY_DESCRIPTION_KEY_FIELDS = cast(
+    tuple[Field[ManagedCapabilityDescriptionRow, object], ...],
+    (CAPABILITY_DESCRIPTION_CONNECTOR_ID,),
+)
+MANAGED_CAPABILITY_DESCRIPTION_TABLE = Table(
+    _CAPABILITY_DESCRIPTIONS,
+    RowCodec(ManagedCapabilityDescriptionRow, (*_MANAGED_CAPABILITY_DESCRIPTION_KEY_FIELDS, _CAPABILITY_DESCRIPTION)),
+    KeyCodec(ManagedCapabilityDescriptionKey, _MANAGED_CAPABILITY_DESCRIPTION_KEY_FIELDS),
+)
+
+
 class ManagedCatalogRow(Model):
     connector_id: str
     status: str
@@ -58,6 +87,40 @@ _CATALOG_FIELDS = cast(tuple[Field[ManagedConnectorRow, object], ...], (CONNECTO
 MANAGED_CATALOG_PROJECTION = Fields(ManagedCatalogRow, _CATALOG_FIELDS)
 MANAGED_CATALOG_DETAIL_PROJECTION = Fields(
     ManagedCatalogDetailRow, (*_CATALOG_FIELDS, cast(Field[ManagedConnectorRow, object], _CONFIGURATION_SCHEMA)),
+)
+
+
+class ManagedToolDescriptions(Model):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    tools: list[PortableToolDescription]
+
+
+class ManagedStoredTools(RootModel[list[str] | ManagedToolDescriptions]):
+    model_config = ConfigDict(strict=True)
+
+    def keys(self) -> tuple[str, ...]:
+        if isinstance(self.root, ManagedToolDescriptions):
+            return tuple(tool.operation_name for tool in self.root.tools)
+        return tuple(self.root)
+
+
+class ManagedToolCatalogKey(Model):
+    connector_id: str
+
+
+class ManagedToolCatalogRow(ManagedToolCatalogKey):
+    tool_keys: ManagedStoredTools
+
+
+_TOOL_CATALOG = TableIdentity("portable_managed_tool_catalogs")
+MANAGED_TOOL_CATALOG_CONNECTOR_ID = Field[ManagedToolCatalogRow, str](_TOOL_CATALOG, "connector_id", TextCodec())
+_TOOL_KEYS = Field(_TOOL_CATALOG, "tool_keys", PydanticJsonCodec(ManagedStoredTools))
+_TOOL_CATALOG_KEY_FIELDS = cast(tuple[Field[ManagedToolCatalogRow, object], ...], (MANAGED_TOOL_CATALOG_CONNECTOR_ID,))
+MANAGED_TOOL_CATALOG_TABLE = Table(
+    _TOOL_CATALOG,
+    RowCodec(ManagedToolCatalogRow, (*_TOOL_CATALOG_KEY_FIELDS, _TOOL_KEYS)),
+    KeyCodec(ManagedToolCatalogKey, _TOOL_CATALOG_KEY_FIELDS),
 )
 
 
@@ -83,3 +146,40 @@ MANAGED_CONFIGURATION_TABLE = Table(
     KeyCodec(ManagedConfigurationKey, _CONFIGURATION_KEY_FIELDS),
 )
 MANAGED_CONFIGURATION_KEY_PROJECTION = Fields(ManagedConfigurationKey, _CONFIGURATION_KEY_FIELDS)
+
+
+class ManagedReadinessKey(Model):
+    connector_id: str
+
+
+class ManagedReadinessRow(ManagedReadinessKey):
+    generation: str
+    ready: bool
+
+
+_READINESS = TableIdentity("portable_managed_readiness")
+READINESS_CONNECTOR_ID = Field[ManagedReadinessRow, str](_READINESS, "connector_id", TextCodec())
+READINESS_READY = Field[ManagedReadinessRow, bool](_READINESS, "ready", BooleanCodec())
+_READINESS_GENERATION = Field[ManagedReadinessRow, str](_READINESS, "generation", TextCodec())
+_READINESS_KEY_FIELDS = cast(tuple[Field[ManagedReadinessRow, object], ...], (READINESS_CONNECTOR_ID,))
+MANAGED_READINESS_TABLE = Table(
+    _READINESS,
+    RowCodec(ManagedReadinessRow, (*_READINESS_KEY_FIELDS, _READINESS_GENERATION, READINESS_READY)),
+    KeyCodec(ManagedReadinessKey, _READINESS_KEY_FIELDS),
+)
+MANAGED_READINESS_KEY_PROJECTION = Fields(ManagedReadinessKey, _READINESS_KEY_FIELDS)
+
+
+class ManagedConfigurationRejectionRow(ManagedReadinessKey):
+    generation: str
+
+
+_CONFIGURATION_REJECTIONS = TableIdentity("portable_managed_configuration_rejections")
+CONFIGURATION_REJECTION_CONNECTOR_ID = Field[ManagedConfigurationRejectionRow, str](_CONFIGURATION_REJECTIONS, "connector_id", TextCodec())
+_CONFIGURATION_REJECTION_GENERATION = Field[ManagedConfigurationRejectionRow, str](_CONFIGURATION_REJECTIONS, "generation", TextCodec())
+_CONFIGURATION_REJECTION_KEY_FIELDS = cast(tuple[Field[ManagedConfigurationRejectionRow, object], ...], (CONFIGURATION_REJECTION_CONNECTOR_ID,))
+MANAGED_CONFIGURATION_REJECTION_TABLE = Table(
+    _CONFIGURATION_REJECTIONS,
+    RowCodec(ManagedConfigurationRejectionRow, (*_CONFIGURATION_REJECTION_KEY_FIELDS, _CONFIGURATION_REJECTION_GENERATION)),
+    KeyCodec(ManagedReadinessKey, _CONFIGURATION_REJECTION_KEY_FIELDS),
+)

@@ -8,6 +8,7 @@ from .catalog_models import (
     ManagedConfigurationRejected,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
+    ManagedToolInventory,
     SavedConfiguration,
 )
 from .ports import ManagedConnectorCatalogStore
@@ -19,6 +20,9 @@ class PortableConnectorCatalog:
 
     async def list_connectors(self) -> tuple[ManagedConnectorSummary, ...]:
         return await self._store.list_connectors()
+
+    async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory:
+        return await self._store.read_tool_inventory(connector_id)
 
     async def read_configuration(
         self, connector_id: UUID

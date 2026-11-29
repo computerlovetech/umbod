@@ -12,6 +12,7 @@ from umbod.core.activation import ActivationStatus, CapabilityActivationState, C
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, TOOL_CATALOG_TABLE
 from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
+from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE
 from umbod.core.permissions import AssignablePermissionCatalog
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -34,8 +35,9 @@ def test_assignable_targets_read_and_session_budgets_do_not_grow_with_shared_too
         TOOL_CATALOG_TABLE.name: 1,
         PUBLICATION_STATE_TABLE.name: 1,
         CAPABILITY_ACTIVATION_STATE_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 4
+    assert counts.sessions == 5
 
 
 async def set_shared_publication(

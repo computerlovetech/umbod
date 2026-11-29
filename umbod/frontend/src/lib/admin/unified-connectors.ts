@@ -21,7 +21,7 @@ export const connectorWorkspacePaths: Readonly<Record<UnifiedConnectorKind, stri
 export function connectorWorkspaceHref(row: Pick<UnifiedConnectorRow, 'kind' | 'id'>, requestedCapability: string | null): string {
   const query = new URLSearchParams({ connector: row.id });
   const capability = connectorCapabilities.find((value) => value === requestedCapability);
-  if (capability && row.kind !== 'portable') query.set('capability', capability);
+  if (capability && (row.kind !== 'portable' || capability === 'tools')) query.set('capability', capability);
   return `${connectorWorkspacePaths[row.kind]}?${query}`;
 }
 
@@ -30,7 +30,6 @@ type ConnectorRowIdentity = { id: string; name: string; iconDataUrl?: string };
 export type PortableConnectorRow = Readonly<ConnectorRowIdentity & {
   kind: 'portable';
   description: string;
-  status: 'Inactive';
   configured: boolean;
 }>;
 
@@ -116,7 +115,7 @@ export async function loadUnifiedConnectorInventory(api: InventoryApi): Promise<
 }
 
 export function portableRow({ connector_id, name, description, configured }: PortableConnectorSummary): PortableConnectorRow {
-  return { kind: 'portable', id: connector_id, name, description, status: 'Inactive', configured };
+  return { kind: 'portable', id: connector_id, name, description, configured };
 }
 
 export function isPortableRow(row: UnifiedConnectorRow): row is PortableConnectorRow {

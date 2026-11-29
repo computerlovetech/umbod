@@ -1,0 +1,1154 @@
+from __future__ import annotations
+
+from asyncio import create_task, sleep, timeout
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from socket import socket
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+import httpx2
+import mcp.types as mt
+import pytest
+import uvicorn
+from fastmcp import Client, FastMCP
+from fastmcp.client.elicitation import ElicitationHandler, ElicitResult
+from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import AccessToken, AuthProvider, TokenVerifier
+from fastmcp.server.auth.providers.google import GoogleProvider
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from fastmcp.tools.base import Tool
+from mcp.shared.exceptions import MCPError
+from pydantic import JsonValue
+from starlette.applications import Starlette
+from starlette.types import Receive, Scope, Send
+
+from tests.persistence_runtime import prepared_inmemory_runtime
+from umbod.core.activation.domain import ActivationStatus, CapabilityRef
+from umbod.core.activation.factories import create_capability_activation_store
+from umbod.core.administrator.connector_configuration import AdministratorPrincipal
+from umbod.core.administrator.operations import AdministratorAccess
+from umbod.core.agent_tokens import (
+    CreateAgent,
+    create_agent_credential_service,
+    create_agent_credential_verifier,
+)
+from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
+from umbod.core.capabilities.descriptions import (
+    ClearCapabilityDescriptionOverride,
+    ConnectorCapabilityDescriptionKey,
+    SetCapabilityDescriptionOverride,
+)
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from umbod.core.connectors.native.runtime import ConnectorRuntime
+from umbod.core.connectors.portable.contracts import (
+    PortableHttpAccess,
+    PreparedPortableConnector,
+)
+from umbod.core.connectors.portable.draft_validation.models import (
+    PortableToolDescription,
+)
+from umbod.core.connectors.portable.drafts import (
+    DatabaseDraftStore,
+    DraftReceipt,
+    DraftRevision,
+)
+from umbod.core.connectors.portable.drafts.models import DraftAuthor
+from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration
+from umbod.core.connectors.portable.managed.catalog_store import (
+    DatabaseManagedConnectorCatalogStore,
+)
+from umbod.core.connectors.portable.managed.models import (
+    InactiveConnectorSnapshot,
+    PortableConnectorSubmission,
+)
+from umbod.core.connectors.portable.managed.pinned_source import (
+    DatabasePinnedPortableSourceReader,
+)
+from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
+from umbod.core.connectors.portable.managed.readiness_store import (
+    DatabaseManagedPortableReadinessStore,
+)
+from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
+from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
+from umbod.core.connectors.portable.validation import json_snapshot
+from umbod.core.identity.portable import portable_permission_id
+from umbod.core.invocation.policy import (
+    ConnectorInvocationPolicyKey,
+    ConnectorInvocationPolicyUpdate,
+    InvocationPolicyMode,
+)
+from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
+from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
+from umbod.core.permissions.domain import (
+    ConnectorCapabilityRef,
+    SaveGroupPermissionsRequest,
+)
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.persistence import Database
+from umbod.core.publishing.factories import create_connector_publishing_store
+from umbod.core.system_settings.provider_group_mappings import (
+    ProviderGroupMapping,
+    create_provider_group_mappings_service,
+)
+from umbod.mcp.auth.agent_tokens import create_public_agent_auth
+from umbod.mcp.auth.transport import AuthenticatedMcpTransport, UnauthenticatedMcpTransport
+from umbod.mcp.connector_scope import (
+    CONNECTOR_SCOPED_HTTP_REQUEST,
+    reset_request_connector_scope,
+    set_request_connector_scope,
+)
+from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
+from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
+from umbod.mcp.live_permission_updates import (
+    DatabaseGroupPermissionReader,
+    GroupPermissionStateReloader,
+)
+from umbod.mcp.public_app import build_mcp_with_openapi_adapters
+from umbod.mcp.runtime_adapters import (
+    create_configured_downstream_client_factory,
+    create_configured_openapi_runtime_adapters,
+)
+from umbod.mcp.settings import MCPAppSettings, MCPSettings, OIDCSettings
+from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
+
+
+_GROUP = "greetings"
+_ISSUER = "https://accounts.google.com"
+_PARAMETERIZED_OPERATIONS = ("read-item", "read_item", "Read_item")
+_OPERATIONS = ("hallo_world", "sibling", *_PARAMETERIZED_OPERATIONS)
+_SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
+_ARGUMENT_SCHEMA = {
+    "type": "object", "properties": {"item-value": {"type": "string"}},
+    "required": ["item-value"], "additionalProperties": False,
+}
+_DESCRIPTORS = tuple(
+    PortableToolDescription(
+        operation_name=name, description=f"Run {name}",
+        input_schema=_ARGUMENT_SCHEMA if name in _PARAMETERIZED_OPERATIONS else _SCHEMA,
+    )
+    for name in _OPERATIONS
+)
+type Exposure = Literal["flat", "gateway", "codemode"]
+
+
+class _Runtime:
+    def __init__(self) -> None:
+        self.prepared_sources: list[str] = []
+        self.invocations: list[str] = []
+        self.before_prepare: Callable[[], Awaitable[None]] | None = None
+        self.after_invoke: Callable[[], Awaitable[None]] | None = None
+
+    @asynccontextmanager
+    async def open(self) -> AsyncIterator[_Runtime]:
+        yield self
+
+    async def prepare(self, source: str) -> PreparedPortableConnector:
+        self.prepared_sources.append(source)
+        if self.before_prepare is not None:
+            await self.before_prepare()
+        manifest = {
+            "manifest_version": 1,
+            "configuration_schema": _SCHEMA,
+            "tools": [
+                {**tool.model_dump(), "handler_id": f"tool:{tool.operation_name}"}
+                for tool in _DESCRIPTORS
+            ],
+        }
+        return PreparedPortableConnector(
+            source, sha256(source.encode()).digest(), json_snapshot(manifest)
+        )
+
+    async def check_configuration(
+        self,
+        connector: PreparedPortableConnector,
+        configuration: dict[str, JsonValue],
+        access: PortableHttpAccess,
+    ) -> bool:
+        return not configuration
+
+    async def invoke_tool(
+        self,
+        connector: PreparedPortableConnector,
+        operation: str,
+        configuration: dict[str, JsonValue],
+        arguments: dict[str, JsonValue],
+        access: PortableHttpAccess,
+    ) -> JsonValue:
+        assert not access.approved_targets and not access.approved_post_paths
+        self.invocations.append(operation)
+        if self.after_invoke is not None:
+            await self.after_invoke()
+        if operation in _PARAMETERIZED_OPERATIONS:
+            return {"operation": operation, "arguments": arguments}
+        return "Hallo, world!"
+
+
+class _BearerVerifier(TokenVerifier):
+    async def verify_token(self, token: str) -> AccessToken | None:
+        if token not in ("verified-member", "verified-ungranted"):
+            return None
+        return AccessToken(
+            token=token, client_id="member", scopes=[],
+            claims={"sub": "member", "groups": [_GROUP] if token == "verified-member" else []},
+        )
+
+
+async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
+    source = "pinned source"
+    revision = DraftRevision(
+        DraftReceipt(uuid4(), uuid4(), sha256(source.encode()).hexdigest()), source
+    )
+    await DatabaseDraftStore(database).create(DraftAuthor("issuer", "author"), revision)
+    submitted = await DatabaseManagedConnectorStore(database).submit(
+        PortableConnectorSubmission(
+            revision.receipt,
+            "offline",
+            InactiveConnectorSnapshot(
+                "greeting",
+                "Greeting",
+                "Returns a greeting",
+                json_snapshot(_SCHEMA),
+                _DESCRIPTORS,
+                capability_description="Authored greeting handbook",
+            ),
+        )
+    )
+    connector_id = submitted.connector_id
+    catalog = DatabaseManagedConnectorCatalogStore(database)
+    await catalog.replace_configuration(connector_id, SavedConfiguration({}))
+    assert await ManagedPortableReadiness(
+        catalog,
+        DatabasePinnedPortableSourceReader(database),
+        guest,
+        DatabaseManagedPortableReadinessStore(database),
+    ).establish(connector_id)
+    guest.prepared_sources.clear()
+    identity = portable_permission_id(connector_id)
+    publishing = await create_connector_publishing_store(database)
+    await publishing.publish_connector(identity)
+    activation = await create_capability_activation_store(database)
+    for operation in _OPERATIONS:
+        await activation.set_status(
+            CapabilityRef("portable", identity, "tool", operation),
+            ActivationStatus.ENABLED,
+        )
+    return connector_id
+
+
+@dataclass(frozen=True)
+class _Session:
+    client: Client
+    server: FastMCP
+    database: Database
+    guest: _Runtime
+    connector_id: UUID
+    refresh_permissions: Callable[[], Awaitable[bool]]
+
+    def public_name(self, operation: str) -> str:
+        return portable_public_tool_name(self.connector_id, operation)
+
+    def code_name(self, operation: str) -> str:
+        return f"umbod_portable_{self.connector_id.hex}_{operation.encode('ascii').hex()}"
+
+    async def execute_code(self, code: str) -> dict[str, Any]:
+        result = await self.client.call_tool("execute_code", {"code": code})
+        assert result.structured_content is not None
+        return result.structured_content
+
+    @property
+    def permission_id(self) -> str:
+        return portable_permission_id(self.connector_id)
+
+
+def _transport(
+    app: Starlette, bearer: str, scoped_message: Callable[[], bool], ungranted_message: Callable[[], bool],
+) -> StreamableHttpTransport:
+    async def marked_request(scope: Scope, receive: Receive, send: Send) -> None:
+        if scoped_message():
+            scope = {**scope, CONNECTOR_SCOPED_HTTP_REQUEST: True}
+        if ungranted_message():
+            headers = [pair for pair in scope["headers"] if pair[0] != b"authorization"]
+            scope = {**scope, "headers": [*headers, (b"authorization", b"Bearer verified-ungranted")]}
+        await app(scope, receive, send)
+
+    def create_http_client(**options: Any) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=marked_request), **options)
+
+    return StreamableHttpTransport(
+        "http://localhost/mcp",
+        headers={"Authorization": f"Bearer {bearer}"},
+        httpx_client_factory=create_http_client,
+    )
+
+
+@asynccontextmanager
+async def _legacy_transport(app: Starlette, bearer: str) -> AsyncIterator[StreamableHttpTransport]:
+    with socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(128)
+        server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+        task = create_task(server.serve(sockets=[listener]))
+        try:
+            while not server.started:
+                if task.done():
+                    await task
+                    raise RuntimeError("Legacy MCP HTTP failed to start")
+                await sleep(0.01)
+            yield StreamableHttpTransport(
+                f"http://127.0.0.1:{listener.getsockname()[1]}/mcp",
+                headers={"Authorization": f"Bearer {bearer}"},
+            )
+        finally:
+            server.should_exit = True
+            await task
+
+
+@asynccontextmanager
+async def _modern_transport(
+    app: Starlette, bearer: str, scoped_message: Callable[[], bool], ungranted_message: Callable[[], bool],
+) -> AsyncIterator[StreamableHttpTransport]:
+    async with app.router.lifespan_context(app):
+        yield _transport(app, bearer, scoped_message, ungranted_message)
+
+
+def _oidc_verifier(monkeypatch: pytest.MonkeyPatch) -> GoogleProvider:
+    provider = GoogleProvider(
+        client_id="portable-test.apps.googleusercontent.com",
+        client_secret="test-only-secret",
+        base_url="http://localhost",
+        jwt_signing_key="a" * 32,
+    )
+
+    async def verify(token: str) -> AccessToken:
+        return AccessToken(
+            token=token,
+            client_id="member",
+            scopes=provider.required_scopes,
+            claims={"iss": _ISSUER, "groups": ["external-greetings"]},
+        )
+
+    monkeypatch.setattr(provider, "verify_token", verify)
+    return provider
+
+
+@asynccontextmanager
+async def _session(
+    monkeypatch: pytest.MonkeyPatch,
+    grant: Literal["connector", "exact"],
+    caller: Literal["member", "agent", "oidc"] = "member",
+    *,
+    stateless: bool = True,
+    scoped_message: Callable[[], bool] = lambda: False,
+    ungranted_message: Callable[[], bool] = lambda: False,
+    exposure: Exposure = "flat",
+    anonymous: bool = False,
+    mode: Literal["auto", "legacy"] = "auto",
+    elicitation_handler: ElicitationHandler | None = None,
+) -> AsyncIterator[_Session]:
+    persistence = await prepared_inmemory_runtime()
+    try:
+        database = persistence.database
+        guest = _Runtime()
+        monkeypatch.setattr(
+            "umbod.mcp.public_app.open_portable_tool_runtime", guest.open
+        )
+        connector_id = await _submitted_connector(database, guest)
+        identity = portable_permission_id(connector_id)
+        grants = await create_group_permission_store(database)
+        await grants.save_group_permissions(
+            SaveGroupPermissionsRequest(
+                _GROUP,
+                (identity,) if grant == "connector" else (),
+                (ConnectorCapabilityRef(identity, "tool", "hallo_world"),)
+                if grant == "exact"
+                else (),
+            )
+        )
+        oauth = _BearerVerifier(base_url="http://localhost")
+        auth: AuthProvider = oauth
+        bearer = "verified-member"
+        settings = MCPAppSettings(mcp=MCPSettings(permission_group_claim="groups", connector_tool_exposure_mode=exposure))
+        if caller == "oidc":
+            auth = _oidc_verifier(monkeypatch)
+            settings = MCPAppSettings(
+                mcp=MCPSettings(auth_mode="oidc", permission_group_claim="groups", connector_tool_exposure_mode=exposure),
+                oidc=OIDCSettings(issuer_url=_ISSUER),
+            )
+            mappings = create_provider_group_mappings_service(database)
+            await mappings.replace(
+                "administrator",
+                (
+                    ProviderGroupMapping(
+                        external_value="external-greetings", group_id=_GROUP
+                    ),
+                ),
+            )
+        if caller == "agent":
+            service = create_agent_credential_service(
+                database, AdministratorAccess("administrators")
+            )
+            issued = await service.create(
+                AdministratorPrincipal(memberships=("administrators",)),
+                CreateAgent(
+                    display_name="Greeting agent",
+                    group_id=_GROUP,
+                    expires_at=datetime.now(UTC) + timedelta(hours=1),
+                ),
+            )
+            auth = create_public_agent_auth(
+                oauth, create_agent_credential_verifier(database)
+            )
+            bearer = issued.token.get_secret_value()
+        permissions = InMemoryGroupConnectorToolPermissions(
+            group_claim_fields=("groups",)
+        )
+        reloader = GroupPermissionStateReloader(
+            permission_reader=DatabaseGroupPermissionReader(database),
+            runtime_permissions=permissions,
+        )
+        await reloader.reload_group_permissions()
+        server = await build_mcp_with_openapi_adapters(
+            settings,
+            UnauthenticatedMcpTransport() if anonymous else AuthenticatedMcpTransport(auth),
+            ConnectorRuntime(
+                connector_registrations=[],
+                connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
+                connector_publishing_store=await create_connector_publishing_store(database),
+                connector_tool_mappings=[],
+            ),
+            (None, permissions),
+            create_configured_openapi_runtime_adapters(settings),
+            persistence,
+            telemetry=create_configured_mcp_telemetry(settings),
+            downstream_client_factory=await create_configured_downstream_client_factory(
+                settings, database
+            ),
+        )
+        if not anonymous:
+            await server.managed_portable_tool_provider.reconcile()
+        app = create_mcp_http_app(
+            server,
+            path="/mcp",
+            stateless_http=stateless,
+            max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
+        )
+        transport = (
+            _legacy_transport(app, bearer) if mode == "legacy"
+            else _modern_transport(app, bearer, scoped_message, ungranted_message)
+        )
+        async with transport as connection, Client(
+            connection, mode=mode, elicitation_handler=elicitation_handler,
+        ) as client:
+            yield _Session(
+                client,
+                server,
+                database,
+                guest,
+                connector_id,
+                reloader.reload_group_permissions,
+            )
+    finally:
+        await persistence.shutdown()
+
+
+async def _set_policy(
+    session: _Session,
+    operation: str,
+    mode: InvocationPolicyMode,
+    expected_revision: int,
+) -> int:
+    store = DatabaseConnectorInvocationPolicyStore(session.database)
+    (policy,) = await store.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
+        ConnectorInvocationPolicyKey("portable", session.permission_id, operation),
+        mode,
+        expected_revision,
+    ),))
+    return policy.revision
+
+
+def _tool_call(
+    session: _Session,
+    exposure: Literal["flat", "gateway"],
+    operation: str,
+    arguments: dict[str, JsonValue],
+) -> tuple[str, dict[str, JsonValue]]:
+    name = session.public_name(operation)
+    if exposure == "gateway":
+        return "execute_tool", {"tool_name": name, "arguments": arguments}
+    return name, arguments
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["flat", "gateway"])
+async def test_modern_portable_ask_seals_exact_call_and_dispatches_once(
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["flat", "gateway"],
+) -> None:
+    async with _session(monkeypatch, "connector", exposure=exposure) as session:
+        operation = "read-item"
+        await _set_policy(session, operation, "ask", 0)
+        name, arguments = _tool_call(session, exposure, operation, {"item-value": "one"})
+        pending = await session.client.session.call_tool(name, arguments, allow_input_required=True)
+        assert isinstance(pending, mt.InputRequiredResult)
+        assert pending.request_state is not None and pending.request_state.startswith("v1.")
+        assert session.public_name(operation) in pending.input_requests["connector_approval"].params.message
+        assert not session.guest.invocations
+        declined = await session.client.session.call_tool(
+            name, arguments, request_state=pending.request_state,
+            input_responses={"connector_approval": mt.ElicitResult(action="decline")},
+        )
+        assert isinstance(declined, mt.CallToolResult) and declined.is_error
+        assert not session.guest.invocations
+
+        approval = {"connector_approval": mt.ElicitResult(action="accept", content={"value": True})}
+        _, changed = _tool_call(session, exposure, operation, {"item-value": "two"})
+        with pytest.raises(MCPError, match="Invalid or expired requestState"):
+            await session.client.session.call_tool(
+                name, changed, request_state=pending.request_state, input_responses=approval,
+            )
+        assert not session.guest.invocations
+        accepted = await session.client.session.call_tool(
+            name, arguments, request_state=pending.request_state, input_responses=approval,
+        )
+        assert isinstance(accepted, mt.CallToolResult) and not accepted.is_error
+        assert accepted.structured_content == {"result": {"operation": operation, "arguments": {"item-value": "one"}}}
+        replay = await session.client.session.call_tool(
+            name, arguments, request_state=pending.request_state, input_responses=approval,
+        )
+        assert isinstance(replay, mt.CallToolResult) and replay.is_error
+        assert session.guest.invocations == [operation]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["flat", "gateway"])
+async def test_invalid_portable_arguments_are_rejected_before_approval(
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["flat", "gateway"],
+) -> None:
+    async with _session(monkeypatch, "connector", exposure=exposure) as session:
+        operation = "read-item"
+        await _set_policy(session, operation, "ask", 0)
+        name, arguments = _tool_call(session, exposure, operation, {"item-value": {"private": "not a string"}})
+        result = await session.client.session.call_tool(name, arguments, allow_input_required=True)
+        assert isinstance(result, mt.CallToolResult) and result.is_error
+        assert "Invalid portable tool arguments" in str(result.content)
+        assert "not a string" not in str(result.content)
+        assert not session.guest.prepared_sources
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("withdrawal", ["disable", "unpublish", "configuration", "grant", "policy"])
+async def test_modern_portable_approval_does_not_authorize_a_withdrawn_invocation(
+    monkeypatch: pytest.MonkeyPatch, withdrawal: str,
+) -> None:
+    async with _session(monkeypatch, "exact") as session:
+        operation = "hallo_world"
+        revision = await _set_policy(session, operation, "ask", 0)
+        name = session.public_name(operation)
+        pending = await session.client.session.call_tool(name, {}, allow_input_required=True)
+        assert isinstance(pending, mt.InputRequiredResult)
+        await _withdraw_invocation(session, operation, revision, withdrawal)
+
+        result = await session.client.session.call_tool(
+            name, {}, request_state=pending.request_state,
+            input_responses={"connector_approval": mt.ElicitResult(action="accept", content={"value": True})},
+        )
+        assert isinstance(result, mt.CallToolResult) and result.is_error
+        assert not session.guest.invocations
+
+
+async def _withdraw_invocation(session: _Session, operation: str, revision: int, withdrawal: str) -> None:
+    if withdrawal == "disable":
+        activation = await create_capability_activation_store(session.database)
+        await activation.set_status(
+            CapabilityRef("portable", session.permission_id, "tool", operation), ActivationStatus.DISABLED,
+        )
+    elif withdrawal == "unpublish":
+        publication = await create_connector_publishing_store(session.database)
+        await publication.unpublish_connector(session.permission_id)
+    elif withdrawal == "configuration":
+        await DatabaseManagedConnectorCatalogStore(session.database).replace_configuration(
+            session.connector_id, SavedConfiguration({}),
+        )
+    elif withdrawal == "grant":
+        grants = await create_group_permission_store(session.database)
+        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+    else:
+        await _set_policy(session, operation, "direct", revision)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("exposure", "response"), [
+    ("gateway", "accept"), ("gateway", "decline"), ("gateway", "grant"),
+    ("gateway", "policy"), ("codemode", "accept"), ("codemode", "grant"),
+])
+async def test_legacy_portable_ask_honors_elicitation_and_readmits(
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["gateway", "codemode"], response: str,
+) -> None:
+    observed_messages: list[str] = []
+    operation = "hallo_world"
+
+    async def decide(message: str, *args: object) -> dict[str, bool] | ElicitResult[dict[str, bool]]:
+        observed_messages.append(message)
+        assert not session.guest.invocations
+        if response == "decline":
+            return ElicitResult(action="decline")
+        if response != "accept":
+            await _withdraw_invocation(session, operation, revision, response)
+        return {"value": True}
+
+    async with timeout(10), _session(
+        monkeypatch, "exact", exposure=exposure, stateless=False, mode="legacy", elicitation_handler=decide,
+    ) as session:
+        revision = await _set_policy(session, operation, "ask", 0)
+        if exposure == "codemode":
+            code_result = await session.execute_code(f"{session.code_name(operation)}(arguments={{}})")
+            outcome = code_result["nested_calls"][0]["outcome"]
+            assert outcome == ("success" if response == "accept" else "failure")
+        else:
+            name, arguments = _tool_call(session, "gateway", operation, {})
+            result = await session.client.call_tool(name, arguments, raise_on_error=False)
+            assert result.is_error is (response != "accept")
+        assert len(observed_messages) == 1
+        assert session.public_name(operation) in observed_messages[0]
+        assert session.guest.invocations == ([operation] if response == "accept" else [])
+
+
+@pytest.mark.asyncio
+async def test_modern_portable_code_mode_ask_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact", exposure="codemode") as session:
+        operation = "hallo_world"
+        await _set_policy(session, operation, "ask", 0)
+        result = await session.execute_code(f"{session.code_name(operation)}(arguments={{}})")
+        assert result["outcome"] == "failure"
+        assert [call["outcome"] for call in result["nested_calls"]] == ["failure"]
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+async def test_portable_ask_cannot_be_approved_with_an_agent_credential(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact", "agent") as session:
+        operation = "hallo_world"
+        await _set_policy(session, operation, "ask", 0)
+        result = await session.client.session.call_tool(
+            session.public_name(operation), {}, allow_input_required=True,
+        )
+        assert isinstance(result, mt.CallToolResult) and result.is_error
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+async def test_policy_change_during_preparation_prevents_portable_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact") as session:
+        operation = "hallo_world"
+
+        async def require_approval() -> None:
+            await _set_policy(session, operation, "ask", 0)
+
+        session.guest.before_prepare = require_approval
+        with pytest.raises(ToolError, match="Portable tool is not available"):
+            await session.client.call_tool(session.public_name(operation), {})
+        assert session.guest.prepared_sources == ["pinned source"]
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("grant", "caller"),
+    [("exact", "member"), ("connector", "member"), ("connector", "agent")],
+)
+async def test_flat_tools_use_exact_or_connector_grants_without_preparing_on_discovery(
+    monkeypatch: pytest.MonkeyPatch,
+    grant: Literal["exact", "connector"],
+    caller: Literal["member", "agent"],
+) -> None:
+    async with _session(monkeypatch, grant, caller) as session:
+        listed = {
+            tool.name
+            for tool in await session.client.list_tools()
+            if tool.name.startswith("portable.")
+        }
+        expected = _OPERATIONS if grant == "connector" else ("hallo_world",)
+        assert listed == {session.public_name(operation) for operation in expected}
+        assert not session.guest.prepared_sources
+        result = await session.client.call_tool(session.public_name("hallo_world"), {})
+        assert result.structured_content == {"result": "Hallo, world!"}
+        assert result.content[0].text == "Hallo, world!"
+        if grant == "exact":
+            with pytest.raises(ToolError):
+                await session.client.call_tool(session.public_name("sibling"), {})
+            assert session.guest.invocations == ["hallo_world"]
+
+
+async def _gateway_matches(session: _Session) -> set[str]:
+    result = await session.client.call_tool("search_tools", {"query": "hallo_world", "connector_ids": [session.permission_id]})
+    assert result.structured_content is not None
+    return {item["tool_name"] for item in result.structured_content["matches"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["gateway", "codemode"])
+async def test_capability_description_override_only_changes_reconciled_granted_discovery(
+    monkeypatch: pytest.MonkeyPatch, exposure: Exposure,
+) -> None:
+    ungranted = False
+    async with _session(
+        monkeypatch, "exact", exposure=exposure, ungranted_message=lambda: ungranted,
+    ) as session:
+        key = ConnectorCapabilityDescriptionKey(kind="portable", connector_id=session.permission_id)
+        store = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(session.database).create()
+        provider = session.server.managed_portable_tool_provider
+
+        async def discovery(query: str) -> tuple[list[dict[str, Any]], str]:
+            tools = {tool.name: tool.description for tool in await session.client.list_tools()}
+            result = await session.client.call_tool("search_tools", {
+                "query": query, "connector_ids": [session.permission_id],
+            })
+            assert result.structured_content is not None
+            return result.structured_content["matches"], tools["search_tools"]
+
+        base_matches, base_manifest = await discovery("handbook")
+        assert "Authored greeting handbook" in base_manifest
+        assert [match["tool_name"] for match in base_matches] == [session.public_name("hallo_world")]
+
+        await store.set(SetCapabilityDescriptionOverride(
+            key=key, description="Curated paprika", expected_revision=0,
+        ))
+        assert await discovery("paprika") == ([], base_manifest)
+        await provider.reconcile()
+        override_matches, override_manifest = await discovery("paprika")
+        assert "Curated paprika" in override_manifest
+        assert "Authored greeting handbook" not in override_manifest
+        assert len(override_matches) == 1
+        assert {key: value for key, value in override_matches[0].items() if key != "relevance_score"} == {
+            key: value for key, value in base_matches[0].items() if key != "relevance_score"
+        }
+        assert override_matches[0]["description"] == "Run hallo_world"
+
+        ungranted = True
+        hidden_matches, hidden_manifest = await discovery("paprika")
+        assert hidden_matches == []
+        assert "Curated paprika" not in hidden_manifest
+        assert session.permission_id not in hidden_manifest
+
+        ungranted = False
+        await store.clear(ClearCapabilityDescriptionOverride(key=key, expected_revision=1))
+        await provider.reconcile()
+        assert await discovery("handbook") == (base_matches, base_manifest)
+        assert await discovery("paprika") == ([], base_manifest)
+        assert session.guest.prepared_sources == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("grant", "caller"), [("exact", "member"), ("connector", "member"), ("exact", "oidc")])
+async def test_gateway_search_and_execution_use_the_same_portable_grants(
+    monkeypatch: pytest.MonkeyPatch, grant: Literal["exact", "connector"], caller: Literal["member", "oidc"],
+) -> None:
+    async with _session(monkeypatch, grant, caller, exposure="gateway") as session:
+        listed = {tool.name: tool for tool in await session.client.list_tools()}
+        assert not any(name.startswith("portable.") for name in listed)
+        assert "Greeting" in listed["search_tools"].description
+        assert session.public_name("hallo_world") in await _gateway_matches(session)
+        assert not session.guest.prepared_sources
+        result = await session.client.call_tool("execute_tool", {
+            "tool_name": session.public_name("hallo_world"), "arguments": {},
+        })
+        assert result.structured_content == {"result": "Hallo, world!"}
+        if grant == "exact":
+            assert session.public_name("sibling") not in await _gateway_matches(session)
+            with pytest.raises(ToolError):
+                await session.client.call_tool("execute_tool", {
+                    "tool_name": session.public_name("sibling"), "arguments": {},
+                })
+            assert session.guest.invocations == ["hallo_world"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("grant", "caller"), [("exact", "member"), ("connector", "member"), ("exact", "oidc"), ("exact", "agent")])
+async def test_code_mode_search_and_execution_keep_canonical_identity(
+    monkeypatch: pytest.MonkeyPatch, grant: Literal["exact", "connector"], caller: Literal["member", "oidc", "agent"],
+) -> None:
+    async with _session(monkeypatch, grant, caller, exposure="codemode") as session:
+        operation = "hallo_world"
+        public_name = session.public_name(operation)
+        alias = session.code_name(operation)
+        listed = {tool.name: tool for tool in await session.client.list_tools()}
+        assert public_name not in listed and alias not in listed and "execute_tool" not in listed
+        response = await session.client.call_tool("search_tools", {"query": operation, "connector_ids": [session.permission_id]})
+        assert response.structured_content is not None
+        match = next(item for item in response.structured_content["matches"] if item["tool_name"] == public_name)
+        assert match["code_function_name"] == alias
+        assert match["input_schema"] == _SCHEMA
+        assert not session.guest.prepared_sources
+        for name in (public_name, alias):
+            with pytest.raises(ToolError):
+                await session.client.call_tool(name, {})
+        result = await session.execute_code(f"{alias}(arguments={{}})")
+        assert result["outcome"] == "success"
+        assert result["final_value"] == {"result": "Hallo, world!"}
+        assert [call["tool_name"] for call in result["nested_calls"]] == [public_name]
+        if grant == "exact":
+            result = await session.execute_code(f"{session.code_name('sibling')}(arguments={{}})")
+            assert result["outcome"] == "failure"
+            assert not result["nested_calls"]
+            assert session.guest.invocations == [operation]
+
+
+@pytest.mark.asyncio
+async def test_code_mode_aliases_preserve_exact_operation_and_json_argument_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "connector", exposure="codemode") as session:
+        response = await session.client.call_tool("search_tools", {"query": "read item", "connector_ids": [session.permission_id]})
+        assert response.structured_content is not None
+        matches = {match["operation_name"]: match for match in response.structured_content["matches"]}
+        for operation in _PARAMETERIZED_OPERATIONS:
+            match = matches[operation]
+            alias = match["code_function_name"]
+            assert alias == session.code_name(operation)
+            assert match["input_schema"] == _ARGUMENT_SCHEMA
+            result = await session.execute_code(f"{alias}(arguments={{'item-value': 'one'}})")
+            assert result["outcome"] == "success"
+            assert result["final_value"] == {"result": {"operation": operation, "arguments": {"item-value": "one"}}}
+        assert session.guest.invocations == list(_PARAMETERIZED_OPERATIONS)
+
+        other_id = await _submitted_connector(session.database, session.guest)
+        other_permission = portable_permission_id(other_id)
+        grants = await create_group_permission_store(session.database)
+        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (session.permission_id, other_permission), ()))
+        await session.refresh_permissions()
+        await session.server.managed_portable_tool_provider.reconcile()
+        response = await session.client.call_tool("search_tools", {"query": "read item", "connector_ids": [other_permission]})
+        assert response.structured_content is not None
+        other = next(match for match in response.structured_content["matches"] if match["operation_name"] == "read-item")
+        assert other["code_function_name"] != matches["read-item"]["code_function_name"]
+        result = await session.execute_code(f"{other['code_function_name']}(arguments={{'item-value': 'two'}})")
+        assert result["outcome"] == "success"
+        assert [call["tool_name"] for call in result["nested_calls"]] == [portable_public_tool_name(other_id, "read-item")]
+
+
+class _CompetingCodeCandidate:
+    def __init__(self, name: str, schema: dict[str, Any] = _SCHEMA) -> None:
+        self._name = name
+        self._schema = schema
+        self.called = False
+
+    async def eligible_search_candidates(self) -> list[ConnectorToolSearchCandidate]:
+        return [ConnectorToolSearchCandidate(
+            tool_name=self._name, description="Competing tool", connector_id="other",
+            operation_name="competing", input_schema=self._schema,
+        )]
+
+    async def configured_tool_name_claims(self) -> tuple[str, ...]:
+        return (self._name,)
+
+    async def owns_tool(self, tool_name: str) -> bool:
+        return tool_name == self._name
+
+    async def execute_tool(self, tool_name: str, arguments: dict[str, Any]) -> ToolResult:
+        self.called = True
+        return ToolResult(structured_content={"result": "wrong tool"})
+
+
+@pytest.mark.asyncio
+async def test_an_unrelated_tool_with_non_python_argument_names_does_not_block_code_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact", exposure="codemode") as session:
+        competitor = _CompetingCodeCandidate("other_tool", _ARGUMENT_SCHEMA)
+        session.server.connector_tool_registry.add_gateway_provider(competitor)
+        result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
+        assert result["outcome"] == "success"
+        assert result["final_value"] == {"result": "Hallo, world!"}
+        assert not competitor.called
+
+
+@pytest.mark.asyncio
+async def test_reserved_alias_cannot_dispatch_to_a_competing_tool(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact", exposure="codemode") as session:
+        alias = session.code_name("hallo_world")
+        competitor = _CompetingCodeCandidate(alias)
+        session.server.connector_tool_registry.add_gateway_provider(competitor)
+        result = await session.execute_code(f"{alias}(arguments={{}})")
+        assert result["outcome"] == "failure"
+        assert not result["nested_calls"]
+
+        grants = await create_group_permission_store(session.database)
+        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+        await session.refresh_permissions()
+        result = await session.execute_code(f"{alias}()")
+        assert result["outcome"] == "failure"
+        assert not result["nested_calls"]
+        assert not competitor.called
+        assert not session.guest.prepared_sources
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["gateway", "codemode"])
+async def test_anonymous_wrappers_do_not_expose_published_portable_tools(monkeypatch: pytest.MonkeyPatch, exposure: Exposure) -> None:
+    async with _session(monkeypatch, "connector", exposure=exposure, anonymous=True) as session:
+        name = session.public_name("hallo_world")
+        assert name not in await _gateway_matches(session)
+        if exposure == "codemode":
+            result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
+            assert result["outcome"] == "failure"
+            assert not result["nested_calls"]
+        else:
+            with pytest.raises(ToolError):
+                await session.client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
+        assert not session.guest.prepared_sources
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+async def test_code_mode_readmits_on_each_nested_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact", exposure="codemode") as session:
+        grants = await create_group_permission_store(session.database)
+
+        async def revoke() -> None:
+            await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+
+        session.guest.after_invoke = revoke
+        call = f"{session.code_name('hallo_world')}(arguments={{}})"
+        result = await session.execute_code(f"{call}\n{call}")
+        assert result["outcome"] == "failure"
+        assert [call["outcome"] for call in result["nested_calls"]] == ["success", "failure"]
+        assert session.guest.prepared_sources == ["pinned source"]
+        assert session.guest.invocations == ["hallo_world"]
+
+
+@pytest.mark.asyncio
+async def test_gateway_denies_known_name_before_cached_grant_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact", exposure="gateway") as session:
+        name = session.public_name("hallo_world")
+        assert name in await _gateway_matches(session)
+        grants = await create_group_permission_store(session.database)
+        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+
+        assert name in await _gateway_matches(session)
+        with pytest.raises(ToolError, match="Portable tool is not available"):
+            await session.client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
+        assert not session.guest.prepared_sources
+        await session.refresh_permissions()
+        assert name not in await _gateway_matches(session)
+
+
+@pytest.mark.asyncio
+async def test_stale_discovery_cannot_admit_a_revoked_member(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _session(monkeypatch, "exact") as session:
+        name = session.public_name("hallo_world")
+        grants = await create_group_permission_store(session.database)
+        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+
+        assert name in {tool.name for tool in await session.client.list_tools()}
+        with pytest.raises(ToolError, match="Portable tool is not available"):
+            await session.client.call_tool(name, {})
+        assert not session.guest.prepared_sources
+
+        await session.refresh_permissions()
+        assert name not in {tool.name for tool in await session.client.list_tools()}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("withdrawal", ["unpublish", "disable", "configuration"])
+@pytest.mark.parametrize("exposure", ["flat", "gateway", "codemode"])
+async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdrawn(
+    monkeypatch: pytest.MonkeyPatch,
+    withdrawal: str,
+    exposure: Exposure,
+) -> None:
+    async with _session(monkeypatch, "connector", exposure=exposure) as session:
+        name = session.public_name("hallo_world")
+        if withdrawal == "unpublish":
+            publication = await create_connector_publishing_store(session.database)
+            await publication.unpublish_connector(session.permission_id)
+        elif withdrawal == "disable":
+            activation = await create_capability_activation_store(session.database)
+            await activation.set_status(
+                CapabilityRef("portable", session.permission_id, "tool", "hallo_world"),
+                ActivationStatus.DISABLED,
+            )
+        else:
+            await DatabaseManagedConnectorCatalogStore(
+                session.database
+            ).replace_configuration(session.connector_id, SavedConfiguration({}))
+
+        names = {tool.name for tool in await session.client.list_tools()} if exposure == "flat" else await _gateway_matches(session)
+        assert name in names
+        if exposure == "codemode":
+            result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
+            assert result["outcome"] == "failure"
+            assert [call["outcome"] for call in result["nested_calls"]] == ["failure"]
+        else:
+            with pytest.raises(ToolError, match="Portable tool is not available"):
+                if exposure == "gateway":
+                    await session.client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
+                else:
+                    await session.client.call_tool(name, {})
+        assert not session.guest.invocations
+
+
+class _RetainedPortableToolCaller(Middleware):
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._tool: Tool | None = None
+
+    async def on_list_tools(
+        self,
+        context: MiddlewareContext[mt.ListToolsRequest],
+        call_next: CallNext[mt.ListToolsRequest, Sequence[Tool]],
+    ) -> Sequence[Tool]:
+        tools = await call_next(context)
+        self._tool = next(tool for tool in tools if tool.name == self._name)
+        return tools
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        if self._tool is not None and context.message.name == self._name:
+            return await self._tool.run(context.message.arguments or {})
+        return await call_next(context)
+
+
+@pytest.mark.asyncio
+async def test_a_retained_tool_object_readmits_after_disabling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _session(monkeypatch, "connector") as session:
+        name = session.public_name("hallo_world")
+        session.server.middleware.insert(0, _RetainedPortableToolCaller(name))
+        await session.client.list_tools()
+        activation = await create_capability_activation_store(session.database)
+        await activation.set_status(
+            CapabilityRef("portable", session.permission_id, "tool", "hallo_world"),
+            ActivationStatus.DISABLED,
+        )
+        await session.server.managed_portable_tool_provider.reconcile()
+
+        with pytest.raises(ToolError, match="Portable tool is not available"):
+            await session.client.call_tool(name, {})
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+async def test_withdrawal_during_source_preparation_prevents_handler_execution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _session(monkeypatch, "connector") as session:
+        grants = await create_group_permission_store(session.database)
+
+        async def revoke() -> None:
+            await grants.save_group_permissions(
+                SaveGroupPermissionsRequest(_GROUP, (), ())
+            )
+
+        session.guest.before_prepare = revoke
+        with pytest.raises(ToolError, match="Portable tool is not available"):
+            await session.client.call_tool(session.public_name("hallo_world"), {})
+        assert session.guest.prepared_sources == ["pinned source"]
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["flat", "codemode"])
+async def test_oidc_membership_withdrawal_during_preparation_prevents_handler_execution(
+    monkeypatch: pytest.MonkeyPatch, exposure: Exposure,
+) -> None:
+    async with _session(monkeypatch, "connector", "oidc", exposure=exposure) as session:
+        mappings = create_provider_group_mappings_service(session.database)
+
+        async def remove_membership() -> None:
+            await mappings.reset("administrator")
+
+        session.guest.before_prepare = remove_membership
+        if exposure == "codemode":
+            result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
+            assert result["outcome"] == "failure"
+            assert [call["outcome"] for call in result["nested_calls"]] == ["failure"]
+        else:
+            with pytest.raises(ToolError, match="Portable tool is not available"):
+                await session.client.call_tool(session.public_name("hallo_world"), {})
+        assert session.guest.prepared_sources == ["pinned source"]
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+async def test_connector_scoped_request_cannot_discover_or_call_a_portable_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _session(monkeypatch, "connector") as session:
+        handle = set_request_connector_scope("downstream")
+        try:
+            name = session.public_name("hallo_world")
+            assert name not in {tool.name for tool in await session.client.list_tools()}
+            with pytest.raises(ToolError):
+                await session.client.call_tool(name, {})
+        finally:
+            reset_request_connector_scope(handle)
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["flat", "gateway", "codemode"])
+async def test_stateful_session_checks_the_scope_of_each_http_message(
+    monkeypatch: pytest.MonkeyPatch, exposure: Exposure,
+) -> None:
+    scoped = False
+
+    def current_scope() -> bool:
+        return scoped
+
+    async with timeout(10):
+        async with _session(monkeypatch, "connector", stateless=False, scoped_message=current_scope, exposure=exposure) as session:
+            name = session.public_name("hallo_world")
+
+            async def discovered_names() -> set[str]:
+                if exposure == "flat":
+                    return {tool.name for tool in await session.client.list_tools()}
+                return await _gateway_matches(session)
+
+            assert name in await discovered_names()
+            if exposure == "codemode":
+                result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
+                assert result["outcome"] == "success"
+                session.guest.invocations.clear()
+            scoped = True
+            assert name not in await discovered_names()
+            if exposure == "codemode":
+                result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
+                assert result["outcome"] == "failure"
+                assert not result["nested_calls"]
+            else:
+                with pytest.raises(ToolError):
+                    if exposure == "gateway":
+                        await session.client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
+                    else:
+                        await session.client.call_tool(name, {})
+            assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+async def test_stateful_code_mode_binds_the_current_messages_verified_group_claims(monkeypatch: pytest.MonkeyPatch) -> None:
+    ungranted = False
+
+    def current_ungranted() -> bool:
+        return ungranted
+
+    async with timeout(10):
+        async with _session(monkeypatch, "exact", stateless=False, ungranted_message=current_ungranted, exposure="codemode") as session:
+            name = session.public_name("hallo_world")
+            call = f"{session.code_name('hallo_world')}(arguments={{}})"
+            assert name in await _gateway_matches(session)
+            assert (await session.execute_code(call))["outcome"] == "success"
+
+            ungranted = True
+            assert name not in await _gateway_matches(session)
+            result = await session.execute_code(call)
+            assert result["outcome"] == "failure"
+            assert not result["nested_calls"]
+            assert session.guest.invocations == ["hallo_world"]

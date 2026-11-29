@@ -23,6 +23,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthSettings,
     legacy_personal_oauth_settings,
 )
+from umbod.core.identity.portable import NonPortableConnectorId
 
 
 NonEmptyString = Annotated[str, Field(min_length=1)]
@@ -122,7 +123,7 @@ class DomainModel(Model):
 
 
 class ConnectorDefinitionModel(DomainModel):
-    connector_id: NonEmptyString
+    connector_id: Annotated[NonPortableConnectorId, Field(min_length=1)]
     display_name: NonEmptyString
     tool_name_prefix: ToolNamePrefix
     capability_description: CapabilityDescription

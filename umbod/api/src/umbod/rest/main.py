@@ -72,7 +72,11 @@ from umbod.rest.settings import APISettings
 from umbod.rest.install import router as install_router
 from umbod.rest.system import router as system_router
 from umbod.rest.system_settings.routes import router as system_settings_router
-from umbod.rest.connectors.portable import router as portable_connector_router
+from umbod.rest.connectors.portable import (
+    PORTABLE_CONNECTORS_PREFIX,
+    router as portable_connector_router,
+)
+from umbod.rest.connectors.portable.runtime import open_admin_portable_runtime
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse
 from umbod.rest.telemetry_analytics import personal_router as personal_telemetry_analytics_router
@@ -91,7 +95,6 @@ from umbod.rest.users.jwks import (
     DisabledSigningKeyResolver,
     JwksSigningKeySetSource,
 )
-from umbod.rest.users.signing_keys import SigningKeyResolver
 
 
 OAuthDependencyOverrides = Mapping[Callable[..., object], Callable[..., object]]
@@ -221,10 +224,11 @@ def _mount_admin_app(
         request: Request, call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         response = await call_next(request)
+        portable_path = f"/api/admin{PORTABLE_CONNECTORS_PREFIX}"
         if (
             request.url.path.startswith("/api/admin/telemetry/")
-            or request.url.path == "/api/admin/portable-connectors"
-            or request.url.path.startswith("/api/admin/portable-connectors/")
+            or request.url.path == portable_path
+            or request.url.path.startswith(f"{portable_path}/")
             or "/agent-behaviour" in request.url.path
             or "/personal-oauth/setup" in request.url.path
         ):
@@ -321,10 +325,10 @@ def _create_configured_lifespan(
     analytics_runtime: TelemetryAnalyticsRuntime,
     manage_analytics: bool,
     manage_persistence: bool,
-) -> Callable[[FastAPI], AbstractAsyncContextManager[dict[str, SigningKeyResolver]]]:
+) -> Callable[[FastAPI], AbstractAsyncContextManager[dict[str, object]]]:
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[dict[str, SigningKeyResolver]]:
+    async def lifespan(_app: FastAPI) -> AsyncIterator[dict[str, object]]:
         resolver = (
             CachedSigningKeyResolver(
                 JwksSigningKeySetSource(
@@ -349,7 +353,11 @@ def _create_configured_lifespan(
                     await metrics_server.stop()
                 raise
             try:
-                yield {"profile_signing_key_resolver": resolver}
+                async with open_admin_portable_runtime() as portable_runtime:
+                    yield {
+                        "profile_signing_key_resolver": resolver,
+                        "admin_portable_runtime": portable_runtime,
+                    }
             finally:
                 if metrics_enabled:
                     await metrics_server.stop()

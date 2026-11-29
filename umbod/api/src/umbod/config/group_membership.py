@@ -8,7 +8,7 @@ from umbod.core.callers.membership import (
     ProviderMembershipClaim,
 )
 from umbod.core.groups.stores.reads import read_registered_group_ids
-from umbod.core.persistence import Database
+from umbod.core.persistence import Database, ReadSession
 from umbod.core.system_settings import SettingsNotConfigured, SettingsStorageUnavailable
 from umbod.core.system_settings.provider_group_mappings import read_saved_provider_group_mappings
 
@@ -31,17 +31,22 @@ class ConfiguredGroupMembershipSource:
         self._provider_claim = _configured_provider_membership_claim(config)
 
     async def capture(self) -> GroupMembershipResolver:
-        provider_claim = self._provider_claim
-        if provider_claim is SettingsNotConfigured.UNSET:
+        if self._provider_claim is SettingsNotConfigured.UNSET:
             return UNCONFIGURED_GROUP_MEMBERSHIP
         try:
             async with self._database.read_session() as session:
-                mappings = await read_saved_provider_group_mappings(session)
-                if mappings is SettingsNotConfigured.UNSET or not mappings:
-                    return UNCONFIGURED_GROUP_MEMBERSHIP
-                registered = await read_registered_group_ids(session)
+                return await self.capture_in_session(session)
         except Exception:
             return UNAVAILABLE_GROUP_MEMBERSHIP
+
+    async def capture_in_session(self, session: ReadSession) -> GroupMembershipResolver:
+        provider_claim = self._provider_claim
+        if provider_claim is SettingsNotConfigured.UNSET:
+            return UNCONFIGURED_GROUP_MEMBERSHIP
+        mappings = await read_saved_provider_group_mappings(session)
+        if mappings is SettingsNotConfigured.UNSET or not mappings:
+            return UNCONFIGURED_GROUP_MEMBERSHIP
+        registered = await read_registered_group_ids(session)
         targets_by_value: dict[str, list[str]] = {}
         for mapping in mappings:
             if mapping.group_id in registered:

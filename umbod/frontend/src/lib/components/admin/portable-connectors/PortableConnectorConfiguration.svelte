@@ -1,46 +1,41 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { portableConfigurationStatus } from '#lib/admin/unified-connectors.js';
-  import TextField from '#lib/components/shared/TextField.svelte';
-  import ConnectorDetailSummary from '../connectors/ConnectorDetailSummary.svelte';
-  import ConnectorKindBadge from '../connectors/ConnectorKindBadge.svelte';
+  import AdminConfigurationField from '../shared/AdminConfigurationField.svelte';
   import LoadingButton from '../shared/LoadingButton.svelte';
   import Select from '../shared/Select.svelte';
   import Button from '../shared/Button.svelte';
   import type { PortableConfigurationState } from './portable-configuration-state.svelte.js';
 
-  let { state }: { state: PortableConfigurationState } = $props();
+  let { state, onsaved }: { state: PortableConfigurationState; onsaved?: () => void } = $props();
   const id = $props.id();
 
   onMount(() => {
-    void state.load();
-    return state.dispose;
+    const configuration = state;
+    configuration.initialize();
+    return configuration.resetCheck;
   });
 
-  function submit(event: SubmitEvent): void {
+  async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    void state.save();
+    if (await state.save()) onsaved?.();
+  }
+
+  function changeText(field: Parameters<PortableConfigurationState['change']>[0], event: Event): void {
+    if (event.currentTarget instanceof HTMLInputElement) state.change(field, event.currentTarget.value);
   }
 </script>
 
-<ConnectorDetailSummary headingId={`${id}-title`} title={state.connector.name}>
-  {#snippet description()}<p>{state.connector.description}</p>{/snippet}
-  {#snippet statusOverview()}
-    <div class="status">
-      <ConnectorKindBadge label="Portable" />
-      <span>{state.connector.status}</span>
-      <span>{portableConfigurationStatus(state.connector.configured)}</span>
-    </div>
-  {/snippet}
+<section aria-labelledby={`${id}-configuration`}>
+  <p class="eyebrow">Configuration</p>
+  <h3 id={`${id}-configuration`}>{state.connector.name}</h3>
   {#if state.status === 'loading'}
     <p role="status">Loading configuration…</p>
   {:else if state.status === 'load-error'}
     <p role="alert">Could not load the portable connector configuration.</p>
     <Button variant="secondary" onclick={state.load}>Reload configuration</Button>
   {:else}
-    <h3 id={`${id}-configuration`}>Configuration</h3>
     <p class="guidance">Enter non-secret values only.</p>
-    <form aria-labelledby={`${id}-configuration`} aria-busy={state.saveStatus === 'saving'} onsubmit={submit} novalidate>
+    <form aria-labelledby={`${id}-configuration`} aria-busy={state.saveStatus === 'saving' || state.checkStatus === 'checking'} onsubmit={submit} novalidate>
       {#each state.fields as field (field.name)}
         {@const fieldId = `${id}-${field.name}`}
         {@const message = state.errorFor(field)}
@@ -59,15 +54,16 @@
               disabled={state.editingDisabled}
             />
           {:else}
-            <TextField
+            <AdminConfigurationField
               id={fieldId}
+              name={field.name}
               label={field.label}
               value={state.value(field) ?? ''}
               required={field.required}
-              disabled={state.editingDisabled}
-              aria-invalid={message ? true : undefined}
-              aria-describedby={message ? `${fieldId}-error` : undefined}
-              oninput={(event) => state.change(field, event.currentTarget.value)}
+              readonly={state.editingDisabled}
+              invalid={Boolean(message)}
+              describedBy={message ? `${fieldId}-error` : undefined}
+              oninput={(event) => changeText(field, event)}
             />
             {#if !field.required && state.value(field) !== undefined}
               <div><Button variant="quiet" size="compact" disabled={state.editingDisabled} onclick={() => state.change(field, undefined)}>Clear {field.label} value</Button></div>
@@ -79,7 +75,11 @@
         <p>No configuration fields.</p>
       {/each}
       <div class="actions">
-        <LoadingButton type="submit" label="Save configuration" loadingLabel="Saving configuration" loading={state.saveStatus === 'saving'} disabled={state.editingDisabled} />
+        {#if state.checkAvailable}
+          <LoadingButton type="button" variant="secondary" label="Check configuration" loadingLabel="Checking configuration"
+            loading={state.checkStatus === 'checking'} disabled={state.checkingDisabled} onclick={state.check} />
+        {/if}
+        <LoadingButton type="submit" label="Save configuration" loadingLabel="Saving configuration" loading={state.saveStatus === 'saving'} disabled={state.savingDisabled} />
         {#if state.saveStatus === 'saved'}
           <span role="status">Configuration saved.</span>
         {:else if state.saveStatus === 'write-unconfirmed'}
@@ -89,13 +89,23 @@
           <span class="error" role="alert">Could not save the configuration. Try again.</span>
         {/if}
       </div>
+      {#if state.checkAvailable}
+        {#if state.checkStatus === 'passed'}
+          <span role="status">Configuration check passed.</span>
+        {:else if state.checkStatus === 'rejected'}
+          <span class="error" role="alert">The connector rejected this configuration.</span>
+        {:else if state.checkStatus === 'failed'}
+          <span class="error" role="alert">{state.checkFailure}</span>
+        {/if}
+      {/if}
     </form>
   {/if}
-</ConnectorDetailSummary>
+</section>
 
 <style>
-  .status { align-items: center; color: var(--admin-muted); display: flex; flex-wrap: wrap; font-size: .8125rem; gap: .5rem 1rem; margin-top: 1rem; }
-  h3 { font-size: 1rem; margin: 0 0 .875rem; }
+  section { padding-top: 1rem; }
+  .eyebrow { color: var(--admin-accent); font: 11px var(--admin-mono); letter-spacing: .08em; margin: 0 0 .375rem; text-transform: uppercase; }
+  h3 { font-size: 1.125rem; margin: 0 0 .875rem; }
   .guidance { color: var(--admin-muted); font-size: .8125rem; margin: 0 0 .875rem; }
   form { display: grid; gap: 1rem; max-width: 32rem; }
   .field { display: grid; gap: .3rem; }

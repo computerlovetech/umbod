@@ -42,7 +42,9 @@ CODEMODE_EXECUTE_DESCRIPTION = (
     "Before OpenAPI calls, use search_tools to discover the operation and its complete input schema. "
     "Before writing code, use search_tools to "
     "discover required tool names and schemas unless they were already returned in this conversation. Use "
-    "returned tool_name values as functions and follow each input_schema. Search again when a required "
+    "code_function_name as the Python function when present and pass the tool input as a dictionary "
+    "using the arguments keyword. Otherwise, use the returned tool_name as the function. Always "
+    "follow each input_schema. Search again when a required "
     "capability or argument is unclear."
 )
 

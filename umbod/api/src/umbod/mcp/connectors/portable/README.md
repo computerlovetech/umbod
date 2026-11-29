@@ -1,0 +1,15 @@
+---
+type: Software Module
+title: Managed portable MCP tools
+description: Authenticated flat, gateway and code-mode MCP discovery and admission for managed portable tools.
+---
+
+# Runtime
+
+- [Provider](./provider.py) — Caller-filtered flat listing and gateway or code-mode search use cached `portable.<managed UUID hex>.<operation>` names.
+- [Code bindings](./code_names.py) — Search returns `code_function_name`; pass an `arguments` dictionary. Calls retain the public tool name and verified HTTP caller.
+- [Shared reconciliation](../../public_app.py) — Durable events refresh the snapshot on a one-second poll, plus reconciliation time; calls do not trust that snapshot.
+- [Authoritative state](../../../core/connectors/portable/managed/runtime_projection.py) — Coherent bulk discovery and fresh per-call gates for pinned managed tools.
+- [Permissions](./permissions.py) — Cached group grants for discovery and persisted grants and membership for invocation.
+- [Execution](./execution.py) — Lifespan-owned offline runtime, pinned preparation and final admission before guest execution.
+- [Request scope](./request.py) — Authenticated foreground requests on the shared endpoint only.

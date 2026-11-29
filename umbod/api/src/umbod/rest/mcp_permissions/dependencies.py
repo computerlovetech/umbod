@@ -8,6 +8,8 @@ from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCa
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.registry import ConnectorRegistry
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
+from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.ports import ManagedPermissionTargetReader
 from umbod.core.permissions import (
     AdminGroupPermissionManagement,
     AssignablePermissionCatalog,
@@ -62,8 +64,17 @@ def get_native_permission_catalog(
     )
 
 
+def get_portable_permission_targets(
+    dependency_factories: Annotated[
+        ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories),
+    ],
+) -> ManagedPermissionTargetReader:
+    return DatabaseManagedConnectorCatalogStore(dependency_factories.persistence_runtime.database)
+
+
 async def get_connector_permission_catalog(
     native_catalog: Annotated[AssignablePermissionCatalog, Depends(get_native_permission_catalog)],
+    portable_targets: Annotated[ManagedPermissionTargetReader, Depends(get_portable_permission_targets)],
     publishing_store: Annotated[ConnectorPublishingStore, Depends(get_connector_publishing_store)],
     activation_store: Annotated[ActivationStore, Depends(get_capability_activation_store)],
     dependency_factories: Annotated[
@@ -81,11 +92,13 @@ async def get_connector_permission_catalog(
         definitions,
         publishing_store,
         activation_store,
+        portable_targets,
     )
 
 
 def get_assignable_permission_catalog(
     prepared: Annotated[PreparedAssignableCatalogs, Depends(get_prepared_assignable_catalogs)],
+    portable_targets: Annotated[ManagedPermissionTargetReader, Depends(get_portable_permission_targets)],
     state: Annotated[AssignableReadState, Depends(get_assignable_read_state)],
     registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
     configurations: Annotated[
@@ -97,7 +110,7 @@ def get_assignable_permission_catalog(
     )
     return compose_connector_permission_catalog(
         native_catalog, prepared.openapi, prepared.downstream, prepared.definitions,
-        state.publishing, state.activations,
+        state.publishing, state.activations, portable_targets,
     )
 
 

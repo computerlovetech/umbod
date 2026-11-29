@@ -1,7 +1,7 @@
 from json import loads
 from sys import stdin, stdout
 
-from umbod.core.connectors.portable.draft_validation.models import ValidatedManifestSnapshot
+from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription, ValidatedManifestSnapshot
 from umbod.core.connectors.portable.ports import PortableExecutionError
 from umbod.core.connectors.portable.validation import check_manifest_handlers, json_snapshot, read_manifest
 
@@ -21,7 +21,15 @@ def main() -> int:
             connector_id=manifest["connector_id"],
             display_name=manifest["display_name"],
             description=manifest["description"],
+            capability_description=manifest["capability_description"],
             configuration_schema_json=json_snapshot(manifest["configuration_schema"]),
+            tools=tuple(
+                PortableToolDescription(
+                    operation_name=tool["operation_name"], description=tool["description"],
+                    input_schema=tool["input_schema"],
+                )
+                for tool in manifest["tools"]
+            ),
         )
         frame = json_snapshot(snapshot.model_dump()).encode("ascii")
     except (ValueError, PortableExecutionError):

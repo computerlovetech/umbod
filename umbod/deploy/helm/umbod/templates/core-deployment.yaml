@@ -136,6 +136,8 @@ spec:
               value: {{ $.Values.core.api.port | quote }}
             - name: UMBOD_MCP_PORT
               value: {{ $.Values.core.mcp.port | quote }}
+            - name: UMBOD_MCP_TOOL_EXPOSURE
+              value: {{ get $.Values.core.mcp.env "UMBOD_MCP_TOOL_EXPOSURE" | default "codemode" | quote }}
             - name: UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED
               value: {{ $.Values.config.features.mcp.administratorEnabled | quote }}
             - name: UMBOD_INTERNAL_API_ORIGIN
@@ -193,8 +195,6 @@ spec:
             - name: UMBOD_REST_METRICS_PORT
               value: "8001"
             {{- else }}
-            - name: UMBOD_MCP_TOOL_EXPOSURE
-              value: codemode
             - name: UMBOD_MCP_METRICS_PORT
               value: "8012"
             - name: UMBOD_MCP_STATELESS_HTTP
@@ -203,8 +203,10 @@ spec:
               value: "false"
             {{- end }}
             {{- range $key, $value := $container.env }}
+            {{- if ne $key "UMBOD_MCP_TOOL_EXPOSURE" }}
             - name: {{ $key }}
               value: {{ $value | quote }}
+            {{- end }}
             {{- end }}
           {{- with $.Values.existingSecret }}
           envFrom:

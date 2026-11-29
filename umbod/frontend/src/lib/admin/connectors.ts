@@ -6,6 +6,10 @@ import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json
 
 export const connectorSourceSchema = z.enum(['built-in', 'user-supplied']);
 export const connectorPublicationStatusSchema = z.enum(['unconfigured', 'draft', 'published', 'unpublished']);
+export const connectorPublicationResponseSchema = z.object({
+  connector_id: z.string().min(1),
+  publication_status: z.enum(['published', 'unpublished'])
+});
 export const connectorAvailableActionSchema = z.enum(['configure', 'publish', 'unpublish']);
 export const connectorToolActivationStatusSchema = z.enum(['enabled', 'disabled']);
 

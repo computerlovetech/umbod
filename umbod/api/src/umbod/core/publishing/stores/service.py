@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from umbod.core.messaging.stores.event_stream import append_event_in_session
@@ -23,6 +24,7 @@ from umbod.core.persistence import (
     DeleteQuery,
     Equals,
     Query,
+    ReadSession,
     Table,
     Unordered,
     UpsertCommand,
@@ -51,7 +53,14 @@ class ConnectorPublishingStoreService:
         return state.previously_published if state is not None else False
 
     async def publish_connector(self, connector_id: str) -> None:
+        await self.publish_connector_when(connector_id, _allow_publication)
+
+    async def publish_connector_when(
+        self, connector_id: str, condition: Callable[[ReadSession], Awaitable[bool]],
+    ) -> bool:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            if not await condition(session):
+                return False
             state = await self._find_publication_state(session, connector_id)
             write = PublicationStateWrite(
                 published=True,
@@ -64,6 +73,7 @@ class ConnectorPublishingStoreService:
         await self._publish_state_changed(
             ConnectorPublishStateChanged(connector_id=connector_id, state="published")
         )
+        return True
 
     async def unpublish_connector(self, connector_id: str) -> None:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
@@ -121,6 +131,10 @@ class ConnectorPublishingStoreService:
     async def _publish_state_changed(self, event: ConnectorPublishStateChanged) -> None:
         for subscriber in self._publish_state_change_subscribers:
             await subscriber(event)
+
+
+async def _allow_publication(_session: ReadSession) -> bool:
+    return True
 
 
 def _updated_at() -> str:

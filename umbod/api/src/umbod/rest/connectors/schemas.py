@@ -3,6 +3,7 @@ from typing import Annotated, Literal, Union
 from pydantic import ConfigDict, Field, model_validator
 
 from umbod.core.capabilities.descriptions import CapabilityDescription
+from umbod.core.invocation import ConnectorKind
 from umbod.proxies import Model
 
 ConnectorPublicationStatus = Literal["unconfigured", "draft", "published", "unpublished"]
@@ -37,7 +38,7 @@ class ConnectorToolInvocationPolicyItemResponse(Model):
 
 
 class ConnectorToolInvocationPolicyListResponse(Model):
-    connector_kind: Literal["native", "openapi", "downstream_mcp"]
+    connector_kind: ConnectorKind
     connector_id: str = Field(min_length=1)
     tools: list[ConnectorToolInvocationPolicyItemResponse]
 

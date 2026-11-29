@@ -140,6 +140,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'create_filesystem_uploads',
         'create_filesystem_sharing',
         'open_portable_draft_validator',
+        'open_portable_tool_runtime',
     }
     forbidden = {
         'InMemoryDatabase',

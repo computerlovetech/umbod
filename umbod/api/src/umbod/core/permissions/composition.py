@@ -10,10 +10,12 @@ from umbod.core.connectors.downstream_mcp.permissions import PersonalDownstreamP
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionReader
 from umbod.core.connectors.native.capabilities import NativeCapabilityReadiness
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
+from umbod.core.connectors.portable.managed.ports import ManagedPermissionTargetReader
 from umbod.core.permissions.catalog import (
     CapabilityPermissionCatalog,
     CompositeConnectorToolPermissionCatalog,
 )
+from umbod.core.permissions.portable import PortablePermissionCatalog
 from umbod.core.permissions.ports import AssignablePermissionCatalog
 from umbod.core.publishing import ConnectorPublicationReader
 
@@ -50,11 +52,13 @@ def compose_connector_permission_catalog(
     definitions: ConnectorDefinitionReader,
     publishing: ConnectorPublicationReader,
     activations: CapabilityActivationReader,
+    portable_targets: ManagedPermissionTargetReader,
 ) -> AssignablePermissionCatalog:
     return CompositeConnectorToolPermissionCatalog((
         native_catalog,
         _openapi_permission_catalog(openapi, publishing, activations),
         _downstream_permission_catalog(downstream, definitions, publishing, activations),
+        PortablePermissionCatalog(portable_targets),
     ))
 
 
