@@ -30,6 +30,7 @@ from umbod.infrastructure.http import (
     OutboundHttpClientOptions,
 )
 from umbod.infrastructure.http.httpx_client import HttpxClientProxy
+from umbod.mcp.messaging.transport import HttpProjectionEventReader
 
 
 type NativeRequest = httpx.Request | httpx2.Request
@@ -544,3 +545,20 @@ async def test_json_reader_rejects_responses_larger_than_its_limit() -> None:
             await AsyncJsonHttpClient(
                 HttpxClientProxy(client), limits=JsonHttpLimits(maximum_response_bytes=1)
             ).get_json("/servers", params={})
+
+
+@pytest.mark.asyncio
+async def test_httpx2_serializes_event_poll_parameters_on_the_wire() -> None:
+    requests: list[httpx2.Request] = []
+
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json=[])
+
+    transport = httpx2.MockTransport(respond)
+    async with aclosing(HttpxClientProxy(httpx2.AsyncClient(transport=transport, follow_redirects=True))) as client:
+        assert await HttpProjectionEventReader('http://api.example.test/prefix/', client).list_after(42, 100) == []
+
+    assert len(requests) == 1
+    assert requests[0].url.path == '/prefix/system/events'
+    assert dict(requests[0].url.params) == {'after_sequence': '42', 'limit': '100'}

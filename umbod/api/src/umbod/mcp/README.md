@@ -28,7 +28,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [portable_draft_names.py](./portable_draft_names.py) — Reserved private names for portable authoring and submission.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — Startup-scoped compatibility adapter for bounded HTTP bodies, preserving FastMCP authentication and sessions.
-- [public_app.py](./public_app.py) — Public application assembly, shared administrator eligibility, and explicit persistence lifecycle ownership.
+- [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, and lifecycle ownership of persistence and the HTTP client shared by event polling and native data readers.
 - [responses/](./responses/README.md) — Built-in outcome metadata, safe argument issues, and explicit operation progress.
 - [runtime_adapters.py](./runtime_adapters.py) — Explicit production construction for injected invocation adapters.
 - [runtime_options.py](./runtime_options.py) — Runtime composition options.

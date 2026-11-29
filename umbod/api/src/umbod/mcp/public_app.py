@@ -36,7 +36,6 @@ from umbod.infrastructure import (
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from enum import Enum, auto
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -147,7 +146,7 @@ from umbod.config import AppConfig, InMemoryConnectorStoreConfig, SQLiteConnecto
 from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.usage import McpUsageRuntime, create_mcp_usage_runtime
-from umbod.mcp.messaging import McpMessagingAdapterFactory, RuntimeProjectionHealth, RuntimeProjectionSynchronizer
+from umbod.mcp.messaging import McpHttpClientDisabled, McpMessagingAdapterFactory, RuntimeProjectionHealth, RuntimeProjectionSynchronizer
 _CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
 _MCP_HTTP_PATH = '/mcp'
 _HEALTH_ROUTE = '/system/health'
@@ -490,14 +489,10 @@ async def create_configured_production_app(settings: AppConfig) -> Starlette:
 
     return await create_mcp_app(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
 
-class _RuntimeStateHttpClientDisabled(Enum):
-    DISABLED = auto()
+_RuntimeHttpClient = AsyncHttpClient | McpHttpClientDisabled
 
 
-_RuntimeStateHttpClient = AsyncHttpClient | _RuntimeStateHttpClientDisabled
-
-
-def runtime_state_synchronizer_options(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeStateHttpClient) -> ConnectorRuntimeStateSynchronizerOptions | None:
+def runtime_state_synchronizer_options(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient) -> ConnectorRuntimeStateSynchronizerOptions | None:
     if context.api_base_url is None and not isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
         return None
     configuration_store = context.target_stores.connector_configuration_store
@@ -518,7 +513,7 @@ def runtime_state_synchronizer_options(context: PublicAppRuntimeContext, runtime
         reader = StoreBackedConnectorRuntimeStateReader(connector_registry, configuration_store, publishing_store)
         synchronization_source = StoreBackedConnectorRuntimeStateSynchronizationSource(reader)
     elif isinstance(context.source_strategy, HttpConnectorRuntimeStateSourceStrategy):
-        if isinstance(runtime_http_client, _RuntimeStateHttpClientDisabled):
+        if isinstance(runtime_http_client, McpHttpClientDisabled):
             raise ValueError('HTTP runtime synchronization requires an HTTP client')
         reader = HttpConnectorRuntimeStateReader(context.api_base_url, runtime_http_client)
         synchronization_source = HttpConnectorRuntimeStateSynchronizationSource(reader)
@@ -543,7 +538,14 @@ def create_group_permission_runtime_synchronizer(context: PublicAppRuntimeContex
     reader = HttpGroupPermissionReader(f"{api_base_url.rstrip('/')}/system") if _uses_http_runtime_data_readers(context) else DatabaseGroupPermissionReader(context.persistence_runtime.database)
     return RuntimeGroupPermissionSynchronizer(permission_state_reloader=GroupPermissionStateReloader(permission_reader=reader, runtime_permissions=runtime_permissions), client_notifier=notifier)
 
-def _create_runtime_state_http_client() -> AsyncHttpClient:
+def _effective_messaging_transport(context: PublicAppRuntimeContext) -> Literal['http', 'sql']:
+    transport = context.settings.mcp.messaging_transport
+    if transport == 'http' and context.api_base_url is None:
+        return 'sql'
+    return transport
+
+
+def _create_runtime_http_client() -> AsyncHttpClient:
     timeout = RUNTIME_STATE_HTTP_TIMEOUT_SECONDS
     return OutboundHttpClientFactory(
         connect_timeout_seconds=timeout,
@@ -568,9 +570,9 @@ def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persi
         try:
             await context.persistence_runtime.readiness.ensure_ready()
             async with AsyncExitStack() as stack:
-                runtime_http_client: _RuntimeStateHttpClient = _RuntimeStateHttpClientDisabled.DISABLED
-                if _uses_http_runtime_data_readers(context):
-                    runtime_http_client = _create_runtime_state_http_client()
+                runtime_http_client: _RuntimeHttpClient = McpHttpClientDisabled.DISABLED
+                if _effective_messaging_transport(context) == 'http' or _uses_http_runtime_data_readers(context):
+                    runtime_http_client = _create_runtime_http_client()
                     stack.push_async_callback(runtime_http_client.aclose)
                 synchronizer = await _initialize_runtime_projection(context, runtime_http_client)
                 await stack.enter_async_context(context.http_app.lifespan(context.http_app))
@@ -608,11 +610,9 @@ def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persi
                     await context.persistence_runtime.shutdown()
     return lifespan
 
-def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeStateHttpClient) -> RuntimeProjectionSynchronizer:
-    transport = context.settings.mcp.messaging_transport
-    if transport == 'http' and context.api_base_url is None:
-        transport = 'sql'
-    adapters = McpMessagingAdapterFactory(transport, context.api_base_url or '', context.persistence_runtime.database)
+def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient) -> RuntimeProjectionSynchronizer:
+    transport = _effective_messaging_transport(context)
+    adapters = McpMessagingAdapterFactory(transport, context.api_base_url or '', context.persistence_runtime.database, runtime_http_client)
     health = context.mcp.runtime_projection_health
     uses_http_readers = _uses_http_runtime_data_readers(context)
 
@@ -621,7 +621,7 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
         await context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities()
         await reconcile_openapi_discovery(context.mcp)
         if uses_http_readers:
-            if isinstance(runtime_http_client, _RuntimeStateHttpClientDisabled):
+            if isinstance(runtime_http_client, McpHttpClientDisabled):
                 raise ValueError('HTTP runtime synchronization requires an HTTP client')
             options = runtime_state_synchronizer_options(context, runtime_http_client)
             if options is None:
@@ -652,7 +652,7 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
     return RuntimeProjectionSynchronizer(adapters.create_projection_reader(), adapters.create_checkpoint_store(), reconcile, health, interval_seconds=1.0, batch_limit=100)
 
 
-async def _initialize_runtime_projection(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeStateHttpClient) -> RuntimeProjectionSynchronizer:
+async def _initialize_runtime_projection(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient) -> RuntimeProjectionSynchronizer:
     if isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
         options = runtime_state_synchronizer_options(context, runtime_http_client)
         if options is None:
