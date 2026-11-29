@@ -5,6 +5,8 @@
   import ToolDescription from '#lib/components/shared/tools/ToolDescription.svelte';
   import ToolParameterDetails from '#lib/components/shared/tools/ToolParameterDetails.svelte';
   import InvocationPolicyControl from '../connectors/InvocationPolicyControl.svelte';
+  import ToolSaveBar from '../connectors/ToolSaveBar.svelte';
+  import AdminSaveAction from '../shared/AdminSaveAction.svelte';
   import Button from '../shared/Button.svelte';
   import CapabilityCatalogGrid from '../shared/CapabilityCatalogGrid.svelte';
   import type { PortableRuntimeState } from './portable-runtime-state.svelte.js';
@@ -13,6 +15,13 @@
 
   let { state, runtime }: { state: PortableToolsState; runtime: PortableRuntimeState } = $props();
   const heading = $props.id();
+  const settings = $derived(runtime.toolSettings);
+  const saveMessage = $derived(runtime.savingTools ? 'Saving tool changes' : settings.dirty ? 'Unsaved tool changes' : 'All tool changes saved');
+
+  function saveTools(event: SubmitEvent): void {
+    event.preventDefault();
+    void runtime.saveTools();
+  }
 
   onMount(() => {
     void state.load();
@@ -22,21 +31,21 @@
 
 {#snippet runtimeControls(name: string)}
   {@const status = runtime.toolStatus(name)}
-  {@const action = runtime.toolAction(name)}
-  {@const mode = runtime.toolPolicyMode(name)}
+  {@const action = settings.activationAction(name)}
+  {@const mode = settings.mode(name)}
   {#if status}
     <div class="activation">
       <span>{status}</span>
       {#if action}
-        <Button variant="secondary" size="compact" aria-label={`${action} ${name}`}
-          aria-busy={runtime.isSavingTool(name)} disabled={runtime.controlsDisabled}
-          onclick={() => runtime.changeTool(name)}>{action}</Button>
+        {#if settings.hasActivationChange(name)}<span>→ {action === 'Enable' ? 'Disabled' : 'Enabled'} when saved</span>{/if}
+        <Button type="button" variant="secondary" size="compact" aria-label={`${action} ${name}`}
+          disabled={runtime.controlsDisabled} onclick={() => settings.toggleActivation(name)}>{action}</Button>
       {/if}
     </div>
   {/if}
   {#if mode}
     <InvocationPolicyControl toolId={name} {mode} disabled={runtime.controlsDisabled}
-      conflict={runtime.hasPolicyConflict(name)} onchange={runtime.changeToolPolicy} />
+      conflict={settings.hasPolicyConflict(name)} onchange={settings.setMode} />
     {#if mode === 'ask'}
       <small>Ask requires an approval-capable MCP client and cannot run through <code>execute_code</code>.</small>
     {/if}
@@ -45,6 +54,15 @@
 
 <section aria-labelledby={heading}>
   <h3 id={heading}>Tools</h3>
+  {#if settings.canEdit && ((state.inventory.status === 'available' && state.inventory.tools.length) || (state.inventory.status === 'keys_only' && state.inventory.tool_keys.length))}
+    <ToolSaveBar message={saveMessage} dirty={settings.dirty} pending={runtime.savingTools}>
+      <form onsubmit={saveTools}>
+        <AdminSaveAction label="Save tools" loadingLabel="Saving tools..." loading={runtime.savingTools}
+          disabled={!settings.canSave} message={saveMessage}
+          tone={runtime.savingTools ? 'saving' : settings.dirty ? 'warning' : 'success'} icon={settings.dirty ? '!' : '✓'} />
+      </form>
+    </ToolSaveBar>
+  {/if}
   {#if state.inventory.status === 'loading'}
     <p role="status">Loading tools…</p>
   {:else if state.inventory.status === 'failed'}

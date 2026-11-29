@@ -233,7 +233,12 @@
   <ConnectorCapabilities selected={selectedCapability} counts={capabilityCounts} currentUrl={new URL((page.shallow?.url ?? page.url).href)}>
    {#snippet children(activeCapability)}
    {#if activeCapability === 'tools'}
-    <section class="tools" aria-labelledby="mcp-tools-heading"><h3 id="mcp-tools-heading">Tools</h3>{#key detailSelected.connector_id}<DownstreamMcpToolCatalog connectorId={detailSelected.connector_id} tools={catalog?.tools ?? []} policies={invocationPolicies} onsaved={(connectorId, tools) => state.reconcileTools(connectorId, tools)} />{/key}</section>
+    <section class="tools" aria-labelledby="mcp-tools-heading">
+      <h3 id="mcp-tools-heading">Tools</h3>
+      {#key detailSelected.connector_id}
+        <DownstreamMcpToolCatalog connectorId={detailSelected.connector_id} tools={catalog?.tools ?? []} policies={invocationPolicies} onsaved={state.reconcileTools} onpoliciessaved={state.reconcileInvocationPolicies} />
+      {/key}
+    </section>
    {:else if activeCapability === 'prompts'}
     {#key detailSelected.connector_id}<DownstreamMcpPromptCatalog connectorId={detailSelected.connector_id} catalog={promptCatalog ?? emptyPromptCatalog()} onsaved={(connectorId, nextCatalog) => state.reconcilePrompts(connectorId, nextCatalog)} />{/key}
    {:else}

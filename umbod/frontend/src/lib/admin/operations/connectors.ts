@@ -1,12 +1,12 @@
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { promptActivationBatchRequestSchema, resourceActivationBatchRequestSchema } from '#lib/admin/capability-catalogs.js';
-import { HttpError, isOperationalError } from '#lib/admin/infrastructure/transport.js';
-import { invocationPolicyBatchUpdateRequestSchema, invocationPolicyConflictResponseSchema } from '#lib/admin/invocation-policy.js';
+import { isOperationalError } from '#lib/admin/infrastructure/transport.js';
+import { invocationPolicyBatchUpdateRequestSchema } from '#lib/admin/invocation-policy.js';
 import { connectorToolActivationBatchRequestSchema } from '#lib/admin/connectors.js';
 import { checkConnectorConfiguration, publishConnector, saveConnectorConfiguration, unpublishConnector } from '#lib/admin/connectors-api.js';
 import { createConfigurationBody, createFailureValues, getSecretFields } from '#lib/admin/connectors-forms.js';
 
-import { presentSaveFailureWithReconciliation } from '#lib/admin/tool-activation-reconciliation.js';
+import { decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation } from '#lib/admin/tool-activation-reconciliation.js';
 
 type ConnectorConfigurationActionInput = {
   connectorId: string;
@@ -38,10 +38,10 @@ export const connectorsOperations: BrowserOperations = {
       const policyResponse = { connector_kind: 'native' as const, connector_id: connectorId, tools: response.tools.filter((tool) => policyToolIds.has(tool.tool_id)).map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) };
       return { status: 'saved', connectorId, policyResponse, activationResponse };
     } catch (error) {
-      const conflict = error instanceof HttpError && error.status === 409 ? invocationPolicyConflictResponseSchema.safeParse(error.body) : undefined;
-      if (!conflict?.success && !isOperationalError(error)) throw error;
-      const original = conflict?.success
-        ? { status: 409, data: { status: 'conflict' as const, connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts: conflict.data.conflicts } }
+      const policyConflicts = decodeInvocationPolicyConflicts(error);
+      if (policyConflicts === undefined && !isOperationalError(error)) throw error;
+      const original = policyConflicts !== undefined
+        ? { status: 409, data: { status: 'conflict' as const, connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts } }
         : { status: 503, data: { status: 'failed' as const, connectorId, errorMessage: 'Tool changes could not be saved.' } };
       const presented = await presentSaveFailureWithReconciliation({
         originalError: error,

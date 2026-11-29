@@ -3,7 +3,7 @@ import { SvelteURL } from 'svelte/reactivity';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ConnectorConfigurationCheckResult } from '#lib/admin/connectors.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
-import type { PortableConnectorRuntime, PortableConnectorTools } from '#lib/admin/portable-connectors/domain/schemas.js';
+import type { PortableConnectorRuntime, PortableConnectorTools, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
 import { submittedConnector, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableRow } from '#lib/admin/unified-connectors.js';
@@ -36,7 +36,11 @@ const stagedRuntime: PortableConnectorRuntime = {
   tools: [stagedTool]
 };
 
-type OptionalApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'setToolActivation' | 'setToolPolicy' | 'checkConfiguration' | 'replaceConfiguration'>;
+type OptionalApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'saveToolSettings' | 'checkConfiguration' | 'replaceConfiguration'>;
+
+function acknowledgment(runtime: PortableConnectorRuntime): PortableToolActivationBatchResponse {
+  return { connector_id: selected.id, tools: runtime.tools.map((tool) => ({ tool_id: tool.operation_name, activation_status: tool.enabled ? 'enabled' : 'disabled', invocation_mode: tool.invocation_mode, policy_revision: tool.policy_revision })) };
+}
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -75,8 +79,7 @@ function show(
         getTools, getConfiguration, list: async () => ({ connectors: [submittedConnector] }), replaceConfiguration,
         getRuntime: async () => inactiveRuntime,
         setPublication: async () => { throw new Error('Unexpected publication write'); },
-        setToolActivation: async () => { throw new Error('Unexpected activation write'); },
-        setToolPolicy: async () => { throw new Error('Unexpected invocation policy write'); },
+        saveToolSettings: async () => { throw new Error('Unexpected tool settings write'); },
         checkConfiguration: async () => { throw new Error('Unexpected configuration check'); },
         ...apiOverrides
       },
@@ -260,16 +263,16 @@ test('checks current unsaved values when a runtime is loaded and supported, with
 
   press('Check configuration');
   press('Check configuration');
-  element('form').dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+  element('dialog form').dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
   await tick();
-  expect(element<HTMLButtonElement>('form button[type="submit"]').disabled).toBe(true);
+  expect(element<HTMLButtonElement>('dialog form button[type="submit"]').disabled).toBe(true);
   expect(checkConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, {
     configuration: { workspace: 'Unsaved', mode: 'preview' }
   }, expect.any(AbortSignal));
   pending.resolve({ valid: true });
-  await vi.waitFor(() => expect(element('form [role="status"]').textContent).toBe('Configuration check passed.'));
+  await vi.waitFor(() => expect(element('dialog form [role="status"]').textContent).toBe('Configuration check passed.'));
   expect(workspace.value).toBe('Unsaved');
-  expect(element<HTMLButtonElement>('form button[type="submit"]').disabled).toBe(false);
+  expect(element<HTMLButtonElement>('dialog form button[type="submit"]').disabled).toBe(false);
   expect(replaceConfiguration).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
   expect(getRuntime).toHaveBeenCalledTimes(1);
@@ -295,8 +298,8 @@ test.each([
   await openConfiguration();
   press('Check configuration');
   await vi.waitFor(() => expect(element('dialog[open] form [role="alert"]').textContent).toContain(message));
-  expect(element('form').textContent).not.toContain('Unsafe detail');
-  expect(element<HTMLButtonElement>('form button[type="submit"]').disabled).toBe(false);
+  expect(element('dialog form').textContent).not.toContain('Unsafe detail');
+  expect(element<HTMLButtonElement>('dialog form button[type="submit"]').disabled).toBe(false);
 });
 
 test('ignores a superseded check after editing or closing the configuration', async (): Promise<void> => {
@@ -448,13 +451,12 @@ test('only the selected row offers publication after its runtime loads, and canc
 test('updates publication and activation from returned state without leaving Tools or clearing the configuration draft', async (): Promise<void> => {
   const published: PortableConnectorRuntime = { ...stagedRuntime, published: true, ready: true, diagnostic: 'ready', can_publish: false };
   const enabled = { ...published, tools: [{ ...stagedTool, enabled: true, can_enable: false }] };
-  const setPublication = vi.fn<PortableConnectors['setPublication']>()
-    .mockResolvedValueOnce(published)
-    .mockResolvedValueOnce({ ...enabled, published: false, supported: false, ready: false, diagnostic: 'unsupported_deployment' });
-  const setToolActivation = vi.fn<PortableConnectors['setToolActivation']>()
-    .mockResolvedValueOnce(enabled)
-    .mockResolvedValueOnce({ ...enabled, published: false, supported: false, ready: false, diagnostic: 'unsupported_deployment', tools: inactiveRuntime.tools });
-  const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime: async () => stagedRuntime, setPublication, setToolActivation });
+  const withdrawn: PortableConnectorRuntime = { ...enabled, published: false, supported: false, ready: false, diagnostic: 'unsupported_deployment' };
+  const disabled = { ...withdrawn, tools: [{ ...stagedTool, can_enable: false }] };
+  const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValueOnce(published).mockResolvedValueOnce(withdrawn);
+  const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockResolvedValueOnce(acknowledgment(enabled)).mockResolvedValueOnce(acknowledgment(disabled));
+  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockResolvedValueOnce(enabled).mockResolvedValueOnce(disabled);
+  const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, setPublication, saveToolSettings });
   const detail = element('article[aria-labelledby]');
   await vi.waitFor(() => expect(button('Enable lookup_record')).toBeDefined());
   expect(detail.textContent).toContain('Unpublished');
@@ -476,9 +478,12 @@ test('updates publication and activation from returned state without leaving Too
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, true, expect.any(AbortSignal));
 
   press('Enable lookup_record');
-  await vi.waitFor(() => expect(button('Disable lookup_record')).toBeDefined());
+  await vi.waitFor(() => expect(detail.textContent).toContain('Enabled when saved'));
+  expect(saveToolSettings).not.toHaveBeenCalled();
+  press('Save tools');
+  await vi.waitFor(() => expect(detail.textContent).not.toContain('Enabled when saved'));
   expect(detail.textContent).toContain('Enabled');
-  expect(setToolActivation).toHaveBeenCalledExactlyOnceWith(selected.id, 'lookup_record', true, expect.any(AbortSignal));
+  expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ tool_id: 'lookup_record', activation_status: 'enabled' }] }, expect.any(AbortSignal));
 
   (await requestPublication('Unpublish')).click();
   await vi.waitFor(() => expect(detail.textContent).toContain('Runtime unsupported'));
@@ -489,8 +494,10 @@ test('updates publication and activation from returned state without leaving Too
   press(`Open actions for ${selected.name}`);
   await tick();
   press('Disable lookup_record');
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  press('Save tools');
   await vi.waitFor(() => expect(button('Disable lookup_record')).toBeUndefined());
-  expect(setToolActivation).toHaveBeenLastCalledWith(selected.id, 'lookup_record', false, expect.any(AbortSignal));
+  expect(saveToolSettings).toHaveBeenLastCalledWith(selected.id, { tools: [{ tool_id: 'lookup_record', activation_status: 'disabled' }] }, expect.any(AbortSignal));
   expect(navigate).not.toHaveBeenCalled();
   expect(url.searchParams.get('capability')).toBe('tools');
   expect(detail.textContent).toContain('Find a record.');
@@ -500,14 +507,15 @@ test('updates publication and activation from returned state without leaving Too
 
 test('does not confirm publication if authoritative runtime state changes the requested action', async (): Promise<void> => {
   const setPublication = vi.fn<PortableConnectors['setPublication']>();
-  const setToolActivation: PortableConnectors['setToolActivation'] = async () => ({
-    ...stagedRuntime, published: true, can_publish: false,
-    tools: [{ ...stagedTool, enabled: true, can_enable: false }]
-  });
-  show(async () => toolsResponse, 'tools', { getRuntime: async () => stagedRuntime, setPublication, setToolActivation });
+  const enabled: PortableConnectorRuntime = { ...stagedRuntime, published: true, can_publish: false, tools: [{ ...stagedTool, enabled: true, can_enable: false }] };
+  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockResolvedValueOnce(enabled);
+  const saveToolSettings: PortableConnectors['saveToolSettings'] = async () => acknowledgment(enabled);
+  show(async () => toolsResponse, 'tools', { getRuntime, setPublication, saveToolSettings });
   const confirm = await requestPublication('Publish');
   press('Enable lookup_record');
-  await vi.waitFor(() => expect(button('Disable lookup_record')).toBeDefined());
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  press('Save tools');
+  await vi.waitFor(() => expect(element('article[aria-labelledby]').textContent).toContain('Published'));
 
   confirm.click();
   await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
@@ -559,52 +567,63 @@ const revisionConflict = new HttpError(409, 'Conflict', {
 test('stages policy on an unpublished disabled tool without enabling or publishing', async (): Promise<void> => {
   const runtime: PortableConnectorRuntime = { ...stagedRuntime, can_publish: false, tools: [{ ...stagedTool, can_enable: false }] };
   const saved: PortableConnectorRuntime = { ...runtime, tools: [{ ...runtime.tools[0], invocation_mode: 'ask', policy_revision: 1 }] };
-  const setToolPolicy = vi.fn<PortableConnectors['setToolPolicy']>().mockResolvedValue(saved);
-  const setToolActivation = vi.fn<PortableConnectors['setToolActivation']>();
+  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(runtime).mockResolvedValueOnce(saved);
+  const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockResolvedValue(acknowledgment(saved));
   const setPublication = vi.fn<PortableConnectors['setPublication']>();
-  show(async () => toolsResponse, 'tools', { getRuntime: async () => runtime, setToolPolicy, setToolActivation, setPublication });
+  show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings, setPublication });
   await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
   expect(invocationSelect().disabled).toBe(false);
   expect(button('Enable lookup_record')).toBeUndefined();
   await chooseInvocationMode('ask');
   await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
-  expect(setToolPolicy).toHaveBeenCalledExactlyOnceWith(selected.id, stagedTool.operation_name, 'ask', 0, expect.any(AbortSignal));
-  expect(setToolActivation).not.toHaveBeenCalled();
+  expect(saveToolSettings).not.toHaveBeenCalled();
+  press('Save tools');
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(true));
+  expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ tool_id: stagedTool.operation_name, invocation_mode: 'ask', expected_policy_revision: 0 }] }, expect.any(AbortSignal));
   expect(setPublication).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('Ask requires an approval-capable MCP client and cannot run through execute_code.');
   expect(document.body.textContent).toContain('Disabled');
   expect(document.body.textContent).toContain('Unpublished');
 });
 
-test('re-reads a policy conflict and writes the authoritative revision only after another selection', async (): Promise<void> => {
+test('saves a combined tool draft atomically and retries conflicts only on another explicit save', async (): Promise<void> => {
   const refresh = Promise.withResolvers<PortableConnectorRuntime>();
-  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockReturnValueOnce(refresh.promise);
-  const saved: PortableConnectorRuntime = { ...stagedRuntime, tools: [{ ...stagedTool, invocation_mode: 'ask', policy_revision: 6 }] };
-  const setToolPolicy = vi.fn<PortableConnectors['setToolPolicy']>().mockRejectedValueOnce(revisionConflict).mockResolvedValueOnce(saved);
-  show(async () => toolsResponse, 'tools', { getRuntime, setToolPolicy });
+  const saved: PortableConnectorRuntime = { ...stagedRuntime, tools: [{ ...stagedTool, enabled: true, can_enable: false, invocation_mode: 'ask', policy_revision: 6 }] };
+  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockReturnValueOnce(refresh.promise).mockResolvedValueOnce(saved);
+  const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockRejectedValueOnce(revisionConflict).mockResolvedValueOnce(acknowledgment(saved));
+  show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings });
   await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
   await chooseInvocationMode('ask');
-  expect(getRuntime).toHaveBeenCalledTimes(2);
+  press('Enable lookup_record');
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  expect(saveToolSettings).not.toHaveBeenCalled();
+  press('Save tools');
+  element('section form').dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+  const change = { tool_id: stagedTool.operation_name, activation_status: 'enabled', invocation_mode: 'ask' };
+  expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ ...change, expected_policy_revision: 0 }] }, expect.any(AbortSignal));
+  await vi.waitFor(() => expect(getRuntime).toHaveBeenCalledTimes(2));
   expect(invocationSelect().disabled).toBe(true);
   refresh.resolve({ ...stagedRuntime, tools: [{ ...stagedTool, policy_revision: 5 }] });
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Policy changed by another administrator'));
-  expect(invocationSelect().textContent).toContain('Direct');
-  expect(setToolPolicy).toHaveBeenCalledTimes(1);
+  expect(invocationSelect().textContent).toContain('Ask for approval');
+  expect(document.body.textContent).toContain('Enabled when saved');
+  expect(saveToolSettings).toHaveBeenCalledTimes(1);
 
-  await chooseInvocationMode('ask');
-  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
-  expect(setToolPolicy).toHaveBeenNthCalledWith(2, selected.id, stagedTool.operation_name, 'ask', 5, expect.any(AbortSignal));
+  press('Save tools');
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(true));
+  expect(saveToolSettings).toHaveBeenNthCalledWith(2, selected.id, { tools: [{ ...change, expected_policy_revision: 5 }] }, expect.any(AbortSignal));
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
 test('aborts policy conflict recovery when leaving the selected connector', async (): Promise<void> => {
   const refresh = Promise.withResolvers<PortableConnectorRuntime>();
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockReturnValueOnce(refresh.promise);
-  const setToolPolicy = vi.fn<PortableConnectors['setToolPolicy']>().mockRejectedValueOnce(revisionConflict);
-  show(async () => toolsResponse, 'tools', { getRuntime, setToolPolicy });
+  const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockRejectedValueOnce(revisionConflict);
+  show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings });
   await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
   await chooseInvocationMode('ask');
-  expect(getRuntime).toHaveBeenCalledTimes(2);
+  press('Save tools');
+  await vi.waitFor(() => expect(getRuntime).toHaveBeenCalledTimes(2));
   if (!component) throw new Error('Missing portable workspace.');
   await unmount(component);
   show(async () => toolsResponse, 'tools', {}, second);
@@ -612,26 +631,55 @@ test('aborts policy conflict recovery when leaving the selected connector', asyn
   refresh.resolve(stagedRuntime);
   await vi.waitFor(() => expect(element('h2').textContent).toBe(second.name));
   expect(document.querySelector('[role="combobox"]')).toBeNull();
-  expect(setToolPolicy).toHaveBeenCalledTimes(1);
+  expect(saveToolSettings).toHaveBeenCalledTimes(1);
 });
 
 test.each([
   ['pinned_source_unavailable', 'Pinned connector source unavailable'],
-  ['arbitrary provider reason', 'Could not change invocation policy.']
+  ['arbitrary provider reason', 'Could not save tool changes.']
 ] as const)('shows only host copy for eligibility conflict reason %s', async (reason, message): Promise<void> => {
-  const setToolPolicy = vi.fn<PortableConnectors['setToolPolicy']>().mockRejectedValue(new HttpError(409, 'Raw status', {
+  const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockRejectedValue(new HttpError(409, 'Raw status', {
     detail: { code: 'portable_runtime_not_eligible', reason, message: 'Raw provider output' }
   }));
   const runtime: PortableConnectorRuntime = { ...stagedRuntime, diagnostic: 'rejected' };
-  show(async () => toolsResponse, 'tools', { getRuntime: async () => runtime, setToolPolicy });
+  show(async () => toolsResponse, 'tools', { getRuntime: async () => runtime, saveToolSettings });
   await vi.waitFor(() => expect(document.body.textContent).toContain('Runtime configuration was rejected'));
   await chooseInvocationMode('ask');
+  press('Save tools');
 
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain(message));
   expect(document.body.textContent).not.toContain('Raw provider output');
   expect(document.body.textContent).not.toContain('arbitrary provider reason');
   expect(document.querySelector('[role="combobox"]')).toBeNull();
   expect(document.body.textContent).toContain('Find a record.');
+});
+
+test.each([
+  ['unconfirmed', 'Could not confirm the runtime change.'],
+  ['acknowledged', 'Tool changes saved, but could not reload the runtime state.'],
+  ['stale refresh', 'Tool changes saved, but could not reload the runtime state.']
+] as const)('requires a read before more writes after an %s save', async (outcome, message): Promise<void> => {
+  const saved: PortableConnectorRuntime = { ...stagedRuntime, tools: [{ ...stagedTool, invocation_mode: 'ask', policy_revision: 1 }] };
+  const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>();
+  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime);
+  if (outcome !== 'unconfirmed') {
+    saveToolSettings.mockResolvedValue(acknowledgment(saved));
+    if (outcome === 'stale refresh') getRuntime.mockResolvedValueOnce(stagedRuntime);
+    else getRuntime.mockRejectedValueOnce(new HttpError(404, 'Read failed', null));
+  } else {
+    saveToolSettings.mockRejectedValue(new HttpError(503, 'Write result unknown', null));
+  }
+  getRuntime.mockResolvedValueOnce(saved);
+  show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings });
+  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
+  await chooseInvocationMode('ask');
+  press('Save tools');
+  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain(message));
+  expect(button('Save tools')).toBeUndefined();
+  press('Reload runtime');
+  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
+  expect(button('Save tools')?.disabled).toBe(true);
+  expect(saveToolSettings).toHaveBeenCalledTimes(1);
 });
 
 test('runtime failure leaves declarations and configuration available without offering mutations', async (): Promise<void> => {

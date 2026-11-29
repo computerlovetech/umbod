@@ -11,8 +11,9 @@ description: Configuration, publication, and tool invocation policy for submitte
 - [Workspace state](./portable-connector-workspace-state.svelte.ts) — Owns selection-scoped state and URL-derived navigation.
 - [Configuration editor](./PortableConnectorConfiguration.svelte) — Uses shared admin form fields for non-secret values and closes the dialog only after a confirmed save.
 - [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, read-only checks, and independent saves for the selected connector.
-- [Tools inventory](./PortableConnectorTools.svelte) — Pinned descriptions and schemas, legacy tool keys, and activation and invocation policy controls for known tools.
+- [Tools inventory](./PortableConnectorTools.svelte) — Pinned tool declarations and a shared Save tools action for staged settings.
+- [Tool settings draft](./portable-tool-settings-draft.svelte.ts) — Stages eligible activation and revisioned Direct/Ask changes for one atomic save.
 - [Tools state](./portable-tools-state.svelte.ts) — Loads the selected connector inventory and cancels reads when the Tools view closes.
-- [Runtime state](./portable-runtime-state.svelte.ts) — Reads bounded runtime diagnostics and reconciles publication, activation, and invocation policy writes in place.
+- [Runtime state](./portable-runtime-state.svelte.ts) — Reads bounded runtime diagnostics and reconciles publication and batched tool writes in place.
 - [Runtime feedback](./portable-runtime-feedback.ts) — Maps known checks and eligibility failures to host-owned copy.
 - [Workspace tests](./portable-connector-workspace.dom.test.ts) — Tool inventory, runtime controls, error isolation, and connector navigation.

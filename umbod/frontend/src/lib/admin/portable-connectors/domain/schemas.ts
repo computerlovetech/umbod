@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { connectorToolActivationBatchResponseSchema } from '../../connectors.js';
+import { connectorToolActivationBatchRequestSchema, connectorToolActivationBatchResponseSchema } from '../../connectors.js';
 import { invocationPolicyModeSchema } from '../../invocation-policy.js';
 
 export const portableConnectorSummarySchema = z.object({
@@ -70,17 +70,12 @@ export const portableConnectorRuntimeSchema = z.object({
   }))
 });
 
-const portableToolActivationItemSchema = z.union([
-  z.strictObject({ tool_id: z.string().min(1), activation_status: z.enum(['enabled', 'disabled']) }),
-  z.strictObject({ tool_id: z.string().min(1), invocation_mode: invocationPolicyModeSchema, expected_policy_revision: z.int().nonnegative() })
-]);
-export const portableToolActivationBatchRequestSchema = z.strictObject({
-  tools: z.array(portableToolActivationItemSchema).min(1)
-}).refine(({ tools }) => new Set(tools.map(({ tool_id }) => tool_id)).size === tools.length, 'Tool IDs must be unique');
+export const portableToolActivationBatchRequestSchema = connectorToolActivationBatchRequestSchema;
 export const portableToolActivationBatchResponseSchema = connectorToolActivationBatchResponseSchema.extend({ connector_id: z.uuid() });
 
 export type PortableRuntimeDiagnostic = z.infer<typeof portableRuntimeDiagnosticSchema>;
 export type PortableToolActivationBatchRequest = z.infer<typeof portableToolActivationBatchRequestSchema>;
+export type PortableToolActivationBatchResponse = z.infer<typeof portableToolActivationBatchResponseSchema>;
 export type PortableConnectorRuntime = z.infer<typeof portableConnectorRuntimeSchema>;
 export type PortableConnectorTools = z.infer<typeof portableConnectorToolsSchema>;
 export type PortableConnectorSummary = z.infer<typeof portableConnectorSummarySchema>;

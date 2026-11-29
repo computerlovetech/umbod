@@ -1,6 +1,5 @@
 import { connectorConfigurationCheckResultSchema, connectorPublicationResponseSchema, type ConnectorConfigurationCheckResult } from '../connectors.js';
 import type { Transport } from '../infrastructure/transport.js';
-import type { InvocationPolicyMode } from '../invocation-policy.js';
 import {
   portableConnectorConfigurationSchema,
   portableConnectorListSchema,
@@ -14,7 +13,8 @@ import {
   type PortableConnectorRuntime,
   type PortableConnectorTools,
   type PortableConfigurationInput,
-  type PortableToolActivationBatchRequest
+  type PortableToolActivationBatchRequest,
+  type PortableToolActivationBatchResponse
 } from './domain/schemas.js';
 import type { PortableConnectors } from './port.js';
 
@@ -45,23 +45,14 @@ export class PortableConnectorsRoute implements PortableConnectors {
     return this.getRuntime(id, signal);
   }
 
-  setToolActivation(id: string, operationName: string, enabled: boolean, signal: AbortSignal): Promise<PortableConnectorRuntime> {
-    return this.#saveToolActivation(id, { tools: [{ tool_id: operationName, activation_status: enabled ? 'enabled' : 'disabled' }] }, signal);
-  }
-
-  setToolPolicy(id: string, operationName: string, mode: InvocationPolicyMode, expectedRevision: number, signal: AbortSignal): Promise<PortableConnectorRuntime> {
-    return this.#saveToolActivation(id, { tools: [{ tool_id: operationName, invocation_mode: mode, expected_policy_revision: expectedRevision }] }, signal);
-  }
-
-  async #saveToolActivation(id: string, value: PortableToolActivationBatchRequest, signal: AbortSignal): Promise<PortableConnectorRuntime> {
-    await this.transport.request({
+  saveToolSettings(id: string, value: PortableToolActivationBatchRequest, signal: AbortSignal): Promise<PortableToolActivationBatchResponse> {
+    return this.transport.request({
       method: 'PUT',
       path: `${connectorPath(id)}/tools/activation`,
       signal,
       requestBody: { kind: 'json', value, schema: portableToolActivationBatchRequestSchema },
       outputSchema: portableToolActivationBatchResponseSchema
     });
-    return this.getRuntime(id, signal);
   }
 
   getTools(id: string, signal: AbortSignal): Promise<PortableConnectorTools> {

@@ -81,7 +81,7 @@ test.each<PortableConnectorTools>([
   await expect(new PortableConnectorsRoute(transport).getTools('connector/id', signal)).resolves.toEqual(payload);
 });
 
-test('uses shared publication and batch activation routes, then refreshes runtime state', async (): Promise<void> => {
+test('uses shared publication and acknowledges a combined batch tool settings request', async (): Promise<void> => {
   const requests: TransportRequest<unknown>[] = [];
   const activationBodies: unknown[] = [];
   const runtime: PortableConnectorRuntime = {
@@ -103,6 +103,7 @@ test('uses shared publication and batch activation routes, then refreshes runtim
         const item = { tool_id: 'tool/name +', activation_status: 'disabled' };
         const policy = { tool_id: item.tool_id, invocation_mode: 'ask', expected_policy_revision: 0 };
         activationBodies.push(schema.parse(value));
+        expect(schema.safeParse({ tools: [] }).success).toBe(false);
         expect(schema.safeParse({ tools: [item, policy] }).success).toBe(false);
         expect(schema.safeParse({ tools: [{ tool_id: item.tool_id, invocation_mode: 'ask' }] }).success).toBe(false);
         expect(schema.safeParse({ tools: [{ ...policy, expected_policy_revision: -1 }] }).success).toBe(false);
@@ -123,13 +124,13 @@ test('uses shared publication and batch activation routes, then refreshes runtim
   await expect(api.getRuntime('connector/id', signal)).resolves.toEqual(runtime);
   await expect(api.setPublication('connector/id', true, signal)).resolves.toEqual(runtime);
   await expect(api.setPublication('connector/id', false, signal)).resolves.toEqual(runtime);
-  await expect(api.setToolActivation('connector/id', 'tool/name +', false, signal)).resolves.toEqual(runtime);
-  await expect(api.setToolPolicy('connector/id', 'tool/name +', 'ask', 0, signal)).resolves.toEqual(runtime);
+  const changes = { tools: [{ tool_id: 'tool/name +', activation_status: 'disabled', invocation_mode: 'ask', expected_policy_revision: 0 }] } as const;
+  await expect(api.saveToolSettings('connector/id', { tools: [...changes.tools] }, signal)).resolves.toEqual({
+    connector_id: submittedConnector.connector_id,
+    tools: [{ tool_id: 'tool/name +', activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 1 }]
+  });
 
-  expect(activationBodies).toEqual([
-    { tools: [{ tool_id: 'tool/name +', activation_status: 'disabled' }] },
-    { tools: [{ tool_id: 'tool/name +', invocation_mode: 'ask', expected_policy_revision: 0 }] }
-  ]);
+  expect(activationBodies).toEqual([changes]);
   const root = '/admin/connectors/portable/connector%2Fid';
   expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
     { method: 'GET', path: `${root}/runtime`, signal },
@@ -137,9 +138,6 @@ test('uses shared publication and batch activation routes, then refreshes runtim
     { method: 'GET', path: `${root}/runtime`, signal },
     { method: 'DELETE', path: `${root}/publication`, signal },
     { method: 'GET', path: `${root}/runtime`, signal },
-    { method: 'PUT', path: `${root}/tools/activation`, signal },
-    { method: 'GET', path: `${root}/runtime`, signal },
-    { method: 'PUT', path: `${root}/tools/activation`, signal },
-    { method: 'GET', path: `${root}/runtime`, signal }
+    { method: 'PUT', path: `${root}/tools/activation`, signal }
   ]);
 });

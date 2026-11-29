@@ -189,6 +189,7 @@
                   tools={selectedToolsState.tools}
                   policies={state.policiesFor(selectedConnector.id)}
                   onsaved={onToolsSaved}
+                  onpoliciessaved={state.reconcileInvocationPolicies}
                 />
               {/key}
             {/if}

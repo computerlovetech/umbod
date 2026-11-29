@@ -1,22 +1,26 @@
-import { SvelteSet } from 'svelte/reactivity';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
-import { invocationPolicyConflictResponseSchema, type InvocationPolicyMode } from '#lib/admin/invocation-policy.js';
-import type { PortableConnectorRuntime } from '#lib/admin/portable-connectors/domain/schemas.js';
+import { acknowledgesToolSettings, decodeInvocationPolicyConflicts } from '#lib/admin/tool-activation-reconciliation.js';
+import type { PortableConnectorRuntime, PortableToolActivationBatchRequest, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableAccessFailure, portableDiagnosticMessage, portableEligibilityMessage, type PortableAccessFailure } from './portable-runtime-feedback.js';
+import { PortableToolSettingsDraft } from './portable-tool-settings-draft.svelte.js';
 
-type RuntimeApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'setToolActivation' | 'setToolPolicy'>;
-type RuntimeTool = PortableConnectorRuntime['tools'][number];
+type RuntimeApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'saveToolSettings'>;
 type RuntimeStatus = 'loading' | 'current' | 'failed' | 'unconfirmed' | PortableAccessFailure;
-type RuntimeWrite = { kind: 'publication' } | { kind: 'activation' | 'policy'; name: string };
+type RuntimeWrite = 'publication' | 'tools';
 
 export class PortableRuntimeState {
   #runtime = $state.raw<PortableConnectorRuntime>();
   #status = $state<RuntimeStatus>('loading');
-  #write = $state.raw<RuntimeWrite>();
+  #write = $state<RuntimeWrite>();
   #error = $state<string>();
-  #policyConflicts = new SvelteSet<string>();
   #request: AbortController | undefined;
+  #confirmedPolicies = new Map<string, PortableToolActivationBatchResponse['tools'][number]>();
+
+  readonly toolSettings = new PortableToolSettingsDraft(
+    () => this.#status === 'current' ? this.#runtime : undefined,
+    () => this.controlsDisabled
+  );
 
   constructor(
     private readonly id: string,
@@ -28,6 +32,7 @@ export class PortableRuntimeState {
   get error(): string | undefined { return this.#error; }
   get supportsConfigurationCheck(): boolean { return this.#status === 'current' && this.#runtime?.supported === true; }
   get writing(): boolean { return this.#write !== undefined; }
+  get savingTools(): boolean { return this.#write === 'tools'; }
   get controlsDisabled(): boolean { return this.writing || this.configurationSaving(); }
 
   get publicationStatus(): 'Published' | 'Unpublished' | undefined {
@@ -47,27 +52,11 @@ export class PortableRuntimeState {
   }
 
   toolStatus(name: string): 'Enabled' | 'Disabled' | undefined {
-    const tool = this.#tool(name);
+    const tool = this.#runtime?.tools.find((item) => item.operation_name === name);
     return tool && (tool.enabled ? 'Enabled' : 'Disabled');
   }
 
-  toolAction(name: string): 'Enable' | 'Disable' | undefined {
-    if (this.#status !== 'current') return undefined;
-    const tool = this.#tool(name);
-    if (!tool) return undefined;
-    if (tool.enabled) return 'Disable';
-    return tool.can_enable ? 'Enable' : undefined;
-  }
-
-  toolPolicyMode(name: string): InvocationPolicyMode | undefined {
-    return this.#policyTool(name)?.invocation_mode;
-  }
-
-  hasPolicyConflict(name: string): boolean { return this.#policyConflicts.has(name); }
-
-  isSavingPublication(): boolean { return this.#write?.kind === 'publication'; }
-
-  isSavingTool(name: string): boolean { return this.#write?.kind === 'activation' && this.#write.name === name; }
+  isSavingPublication(): boolean { return this.#write === 'publication'; }
 
   load = async (): Promise<void> => {
     if (this.writing) return;
@@ -78,10 +67,7 @@ export class PortableRuntimeState {
     this.#error = undefined;
     try {
       const runtime = await this.api.getRuntime(this.id, request.signal);
-      if (!request.signal.aborted) {
-        this.#policyConflicts.clear();
-        this.#accept(runtime);
-      }
+      if (!request.signal.aborted) this.#accept(runtime);
     } catch (error) {
       if (request.signal.aborted) return;
       this.#runtime = undefined;
@@ -94,19 +80,39 @@ export class PortableRuntimeState {
   changePublication = async (): Promise<void> => {
     const action = this.publicationAction;
     if (!action || this.controlsDisabled) return;
-    await this.#mutate({ kind: 'publication' }, (signal) => this.api.setPublication(this.id, action === 'Publish', signal));
+    await this.#mutate('publication', async (signal) => {
+      const runtime = await this.api.setPublication(this.id, action === 'Publish', signal);
+      if (!signal.aborted) this.#accept(runtime);
+    });
   };
 
-  changeTool = async (name: string): Promise<void> => {
-    const action = this.toolAction(name);
-    if (!action || this.controlsDisabled) return;
-    await this.#mutate({ kind: 'activation', name }, (signal) => this.api.setToolActivation(this.id, name, action === 'Enable', signal));
-  };
-
-  changeToolPolicy = async (name: string, mode: InvocationPolicyMode): Promise<void> => {
-    const tool = this.#policyTool(name);
-    if (!tool || tool.invocation_mode === mode || this.controlsDisabled) return;
-    await this.#mutate({ kind: 'policy', name }, (signal) => this.api.setToolPolicy(this.id, name, mode, tool.policy_revision, signal));
+  saveTools = async (): Promise<void> => {
+    if (!this.toolSettings.canSave) return;
+    const changes = this.toolSettings.request;
+    await this.#mutate('tools', async (signal) => {
+      let response: PortableToolActivationBatchResponse;
+      try {
+        response = await this.api.saveToolSettings(this.id, changes, signal);
+      } catch (error) {
+        if (signal.aborted) return;
+        const conflicts = decodeInvocationPolicyConflicts(error)?.filter(({ tool_id }) =>
+          changes.tools.some((tool) => tool.tool_id === tool_id && tool.invocation_mode !== undefined)
+        );
+        if (!conflicts?.length) throw error;
+        if (await this.#refresh(signal, 'Could not reload the current invocation policy.') && !signal.aborted) {
+          this.toolSettings.recordConflicts(conflicts);
+        }
+        return;
+      }
+      if (signal.aborted) return;
+      if (!acknowledgesToolSettings(this.id, changes, response)) {
+        this.#status = 'unconfirmed';
+        return;
+      }
+      this.toolSettings.accept(response);
+      for (const tool of response.tools) this.#confirmedPolicies.set(tool.tool_id, tool);
+      await this.#refresh(signal, 'Tool changes saved, but could not reload the runtime state.');
+    });
   };
 
   dispose = (): void => {
@@ -114,32 +120,26 @@ export class PortableRuntimeState {
     this.#request = undefined;
   };
 
-  #tool(name: string): RuntimeTool | undefined {
-    return this.#runtime?.tools.find((item) => item.operation_name === name);
-  }
-
-  #policyTool(name: string): RuntimeTool | undefined {
-    return this.#status === 'current' && this.#runtime?.supported ? this.#tool(name) : undefined;
-  }
-
   #accept(runtime: PortableConnectorRuntime): void {
+    if (runtime.supported && runtime.tools.some((tool) => {
+      const confirmed = this.#confirmedPolicies.get(tool.operation_name);
+      return confirmed && (tool.policy_revision < confirmed.policy_revision ||
+        (tool.policy_revision === confirmed.policy_revision && tool.invocation_mode !== confirmed.invocation_mode));
+    })) throw new Error('Runtime lookup is older than the confirmed tool settings.');
+    this.toolSettings.rebase(runtime);
     this.#runtime = runtime;
     this.#status = 'current';
   }
 
-  async #mutate(write: RuntimeWrite, save: (signal: AbortSignal) => Promise<PortableConnectorRuntime>): Promise<void> {
+  async #mutate(write: RuntimeWrite, save: (signal: AbortSignal) => Promise<void>): Promise<void> {
     const request = new AbortController();
     this.#request = request;
     this.#write = write;
     this.#error = undefined;
     try {
-      const runtime = await save(request.signal);
-      if (!request.signal.aborted) {
-        if (write.kind === 'policy') this.#policyConflicts.delete(write.name);
-        this.#accept(runtime);
-      }
+      await save(request.signal);
     } catch (error) {
-      if (!request.signal.aborted) await this.#handleWriteFailure(write, error, request.signal);
+      if (!request.signal.aborted) this.#recordFailure(write, error);
     } finally {
       if (this.#request === request) {
         this.#request = undefined;
@@ -148,30 +148,20 @@ export class PortableRuntimeState {
     }
   }
 
-  async #handleWriteFailure(write: RuntimeWrite, error: unknown, signal: AbortSignal): Promise<void> {
-    if (write.kind !== 'policy' || !this.#isPolicyConflict(write.name, error)) {
-      this.#recordFailure(write, error);
-      return;
-    }
+  async #refresh(signal: AbortSignal, failureMessage: string): Promise<boolean> {
     try {
       const runtime = await this.api.getRuntime(this.id, signal);
-      if (!signal.aborted) {
-        this.#policyConflicts.add(write.name);
-        this.#accept(runtime);
-      }
-    } catch (refreshError) {
-      if (signal.aborted) return;
-      const access = portableAccessFailure(refreshError);
-      if (access) this.#runtime = undefined;
+      if (signal.aborted) return false;
+      this.#accept(runtime);
+      return true;
+    } catch (error) {
+      if (signal.aborted) return false;
+      const access = portableAccessFailure(error);
+      this.#runtime = undefined;
       this.#status = access ?? 'failed';
-      this.#error = 'Could not reload the current invocation policy.';
+      this.#error = failureMessage;
+      return false;
     }
-  }
-
-  #isPolicyConflict(name: string, error: unknown): boolean {
-    if (!(error instanceof HttpError) || error.status !== 409) return false;
-    const conflict = invocationPolicyConflictResponseSchema.safeParse(error.body);
-    return conflict.success && conflict.data.conflicts.some((tool) => tool.tool_id === name);
   }
 
   #recordFailure(write: RuntimeWrite, error: unknown): void {
@@ -180,12 +170,7 @@ export class PortableRuntimeState {
       this.#runtime = undefined;
       this.#status = access;
     } else if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
-      const fallback = {
-        publication: 'Could not change publication.',
-        activation: 'Could not change tool activation.',
-        policy: 'Could not change invocation policy.'
-      }[write.kind];
-      this.#error = portableEligibilityMessage(error) ?? fallback;
+      this.#error = portableEligibilityMessage(error) ?? (write === 'publication' ? 'Could not change publication.' : 'Could not save tool changes.');
       this.#status = 'failed';
     } else {
       this.#status = 'unconfirmed';

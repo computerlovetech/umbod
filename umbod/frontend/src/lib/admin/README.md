@@ -48,7 +48,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [selected-detail-facade.ts](./selected-detail-facade.ts) — Workspace detail selection and failures.
 - [selected-detail-facade.test.ts](./selected-detail-facade.test.ts) — Selected detail tests.
 - [tool-activation-capability.ts](./tool-activation-capability.ts) — Tool activation save port.
-- [tool-activation-reconciliation.ts](./tool-activation-reconciliation.ts) — Authoritative save-failure presentation.
+- [tool-activation-reconciliation.ts](./tool-activation-reconciliation.ts) — Policy conflict decoding and authoritative save-failure presentation.
 - [tool-activation-reconciliation.test.ts](./tool-activation-reconciliation.test.ts) — Save reconciliation tests.
 - [tool-output-schema.ts](./tool-output-schema.ts) — Declared output schema normalization.
 - [tool-output-schema.test.ts](./tool-output-schema.test.ts) — Output schema tests.
