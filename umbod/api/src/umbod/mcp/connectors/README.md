@@ -9,6 +9,8 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 - [Discovery](./native/tools/discovery/README.md) — Search and manifests for native and OpenAPI capabilities.
 - [Invocation](./native/tools/invocation/README.md) — Argument preparation, execution admission and public failure adaptation.
 - [Runtime](./native/tools/runtime/README.md) — Tool exposure, discovery projections and lifecycle reconciliation.
+- [Runtime-state HTTP](./native/infrastructure/runtime_state_http.py) — Shared native connector and tool state GET policy with same-origin redirects.
+- [Public MCP composition](../public_app.py) — Lifespan-owned HTTPX2 runtime-state client retains environment proxy discovery, independent of messaging.
 
 # OpenAPI
 
@@ -19,3 +21,7 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 - [Discovery runtime](./downstream_mcp/runtime/README.md) — Application-owned snapshots and reconciliation contracts.
 - [Personal discovery](./downstream_mcp/personal_discovery.py) — Owner-specific discovery composed with the shared runtime.
 - [Personal recovery](./downstream_mcp/personal_recovery.py) — Safe connection links and authorization or inventory recovery errors.
+
+# Portable
+
+- [Managed tools](./portable/README.md) — Pinned offline tools exposed through authenticated flat MCP and gateway search and execution.

@@ -13,9 +13,8 @@ description: Capability-checked administration layout, workspaces and compatibil
 # Workspaces
 
 - [Insights and diagnostic patterns](./(agent-insights)/insights/README.md) — Behaviour findings, log analytics and the standalone pattern editor.
-- [Groups](./groups/README.md) — Central administrator group catalogue route.
-- [Shared namespaces](./namespaces/+page.svelte) — Administration inventory for creating, editing, and deleting shared namespaces.
-- [Permissions](./group-permissions/README.md) — Persistent permissions layout and lazy tab editors.
+- [Portable connectors](./(connector-workspace)/portable-connectors/+page.svelte) — Configuration and Tools deep links, publication and activation for portable connectors in the shared inventory.
+- [Access](./access/README.md) — Groups, shared namespaces, group permissions, and agent tokens.
 - [System settings](./system-settings/+page.svelte) — Instance-wide filesystem approval and diagnostic reporting settings.
 
 # Compatibility redirects

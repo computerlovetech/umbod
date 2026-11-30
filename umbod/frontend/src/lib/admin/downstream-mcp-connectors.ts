@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { capabilityDescriptionOverrideSchema } from './capability-descriptions';
+import { connectorPublicationResponseSchema } from './connectors';
 
 export const downstreamMcpPublicPathPrefix = '/mcp/proxies/';
 const reservedProxySlugs = new Set(['mcp', 'proxies', 'oauth', 'health', 'assets', '.well-known']);
@@ -93,9 +94,7 @@ export const downstreamMcpToolSchema = z.object({
 export const downstreamMcpToolListSchema = z.object({
   discovered_at: z.string().nullable(), tools: z.array(downstreamMcpToolSchema)
 }).strict();
-export const downstreamMcpPublicationSchema = z.object({
-  connector_id: z.string().min(1), publication_status: z.enum(['published', 'unpublished'])
-}).strict();
+export const downstreamMcpPublicationSchema = connectorPublicationResponseSchema.strict();
 const downstreamMcpToolActivationBatchRequestItemSchema = z.object({
   tool_id: z.string().min(1), activation_status: z.enum(['enabled', 'disabled']).optional(), invocation_mode: z.enum(['direct', 'ask']).optional(), expected_policy_revision: z.number().int().nonnegative().optional()
 }).strict().refine((tool) => Boolean(tool.activation_status || tool.invocation_mode), 'at least one change is required').refine((tool) => Boolean(tool.invocation_mode) === (tool.expected_policy_revision !== undefined), 'invocation_mode and expected_policy_revision must be provided together');

@@ -33,7 +33,7 @@
 
 <div class={['copyable-value', { failed: state.feedback === 'failed', inline: inlineLabel !== undefined }]}>
   <code bind:this={code} title={value}>{value}</code>
-  <Button variant={inlineLabel ? 'secondary' : 'quiet'} size={inlineLabel ? 'compact' : 'normal'} iconOnly={!inlineLabel} onclick={copy} aria-label={`Copy ${inlineLabel ?? value}`} title={`Copy ${inlineLabel ?? 'value'}`}>
+  <Button variant={inlineLabel ? 'secondary' : 'quiet'} size={inlineLabel ? 'compact' : 'normal'} iconOnly={!inlineLabel} onclick={copy} aria-label={`Copy ${inlineLabel ?? value}`} title={inlineLabel ? `Copy ${inlineLabel}` : undefined} tooltip={inlineLabel ? undefined : 'Copy value'}>
     {#if inlineLabel}
       {state.feedback === 'copied' ? 'Copied' : state.feedback === 'selected' ? 'Selected' : 'Copy'}
     {:else if state.feedback === 'copied'}

@@ -216,7 +216,7 @@ Only connectors listed in `availableConnectorIds` can be used. Umbod takes one p
 1. In **Administration → Connectors**, choose **Add connector**, then **Native connector**, and select your connector.
 2. Fill in its settings and publish it.
 3. Activate the tools you want to offer.
-4. In **Administration → Permissions**, grant a group the connector and its tools.
+4. In **Administration → Access → Permissions**, grant a group the connector and its tools.
 
 **Check:** an agent signed in as a member of that group lists `say_hello`.
 

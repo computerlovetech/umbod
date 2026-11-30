@@ -16,7 +16,8 @@ description: Reusable administration presentation and interaction controls.
 # Forms and layout
 
 - [Form](Form.svelte) — Shared form rendering and pending feedback.
-- [Button](Button.svelte) — Native action button with shared variants, sizing, event forwarding, attachments, and DOM references.
+- [Button](Button.svelte) — Native action button with shared sizing and variants, a caller-supplied tooltip, event forwarding, and DOM references.
+- [Button tooltip attachment](button-tooltip.ts) — Delayed hover, keyboard focus, dismissal, and viewport-aware placement for Button tooltips.
 - [Button link](ButtonLink.svelte) — Native action-like navigation using the same visual rules as Button.
 - [Loading button](LoadingButton.svelte) — Button presentation and native integration with delayed feedback and immediate pending protection.
 - [Loading overlay](DelayedLoadingOverlay.svelte) — Neutral delayed scrim used for retained Files content; callers separately block pending interactions.

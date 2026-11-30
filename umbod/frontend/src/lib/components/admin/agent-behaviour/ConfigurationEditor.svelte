@@ -134,10 +134,10 @@
       {/snippet}
       {#snippet actions(pattern)}
         {@const name = pattern.name || 'New pattern'}
-        <Button variant="quiet" iconOnly aria-label={`Edit ${name}`} title={`Edit ${name}`} disabled={state.busy} onclick={(): void => state.editPattern(pattern.id)}>
+        <Button variant="quiet" iconOnly aria-label={`Edit ${name}`} tooltip="Edit pattern" disabled={state.busy} onclick={(): void => state.editPattern(pattern.id)}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14z" /></svg>
         </Button>
-        <Button variant="danger" iconOnly aria-label={`Delete ${name}`} title={`Delete ${name}`} disabled={state.busy} onclick={(event): Promise<void> => deletePattern(pattern.id, event.currentTarget)}>
+        <Button variant="danger" iconOnly aria-label={`Delete ${name}`} tooltip="Delete pattern" disabled={state.busy} onclick={(event): Promise<void> => deletePattern(pattern.id, event.currentTarget)}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
         </Button>
       {/snippet}
@@ -167,7 +167,7 @@
               {#each pattern.categories as category (category)}
                 <li class="fact-badge category-tag">
                   <span>{category}</span>
-                  <Button variant="unstyled" type="button" class="remove-tag" aria-label={`Remove category ${category}`} onclick={(event): void => removeCategory(pattern.id, category, event.currentTarget)}>
+                  <Button variant="unstyled" type="button" class="remove-tag" aria-label={`Remove category ${category}`} tooltip="Remove category" onclick={(event): void => removeCategory(pattern.id, category, event.currentTarget)}>
                     {@render factIcon('M7 7l10 10M17 7 7 17')}
                   </Button>
                 </li>

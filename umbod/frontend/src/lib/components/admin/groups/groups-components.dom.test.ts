@@ -48,10 +48,12 @@ describe('group management form wiring', () => {
     expect(list?.textContent).toContain(group.description);
     expect(list?.textContent).toContain('Group ID');
     expect(list?.querySelector('code')?.textContent).toBe(group.group_id);
-    for (const label of ['Edit Operators', 'Delete Operators']) {
-      const action = button(label);
+    expect(list?.querySelector('a[aria-label="View permissions for Operators"]')?.getAttribute('href')).toBe('/admin/access/permissions/connectors?group=%20claim%20%2F..%2F%20group%20');
+    for (const verb of ['Edit', 'Delete']) {
+      const action = button(`${verb} Operators`);
       expect(action.textContent?.trim()).toBe('');
-      expect(action.title).toBe(label);
+      expect(action.hasAttribute('title')).toBe(false);
+      expect(document.getElementById(action.getAttribute('aria-describedby') ?? '')?.textContent).toBe(`${verb} group`);
       expect(action.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
     }
     button('Edit Operators').click();

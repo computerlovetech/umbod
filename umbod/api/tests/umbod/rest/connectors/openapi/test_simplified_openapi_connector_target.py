@@ -167,7 +167,7 @@ def test_reimport_with_connector_permission_reconciles_catalog_and_preserves_gra
     _import(client, connector_id, first)
     _enable_operations(client, connector_id, ("stable", "removed"))
     grant = client.put(
-        "/api/admin/mcp-permissions/groups/engineering/permissions",
+        "/api/admin/permissions/groups/engineering/permissions",
         json={
             "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
             "capabilities": [],
@@ -208,7 +208,7 @@ def test_reimport_with_connector_permission_reconciles_catalog_and_preserves_gra
         "stable": "enabled",
         "removed": "disabled",
     }
-    group = client.get("/api/admin/mcp-permissions/groups/engineering")
+    group = client.get("/api/admin/permissions/groups/engineering")
     assert group.status_code == 200
     assert group.json()["connector_ids"] == [connector_id]
 
@@ -220,7 +220,7 @@ def test_permission_conflict_rejects_removal_without_changing_current_catalog(
     original = _document(("readItems", "get", "/items", "Read", "Reads items"))
     _import(client, connector_id, original)
     grant = client.put(
-        "/api/admin/mcp-permissions/groups/engineering/permissions",
+        "/api/admin/permissions/groups/engineering/permissions",
         json={
             "connectors": [],
             "capabilities": [
@@ -285,7 +285,7 @@ def test_permission_availability_requires_publication_activation_and_grant(
         _set_publication(client, connector_id, True)
     if case.permitted:
         response = client.put(
-            "/api/admin/mcp-permissions/groups/engineering/permissions",
+            "/api/admin/permissions/groups/engineering/permissions",
             json={
                 "connectors": [],
                 "capabilities": [
@@ -301,7 +301,7 @@ def test_permission_availability_requires_publication_activation_and_grant(
         assert response.status_code == 200
 
     targets = client.get(
-        "/api/admin/mcp-permissions/assignable-targets",
+        "/api/admin/permissions/assignable-targets",
         headers={"x-simulated-groups": "engineering"},
     )
 

@@ -17,7 +17,7 @@
       <div class={['folder-row', { selected: folder.selected }]} role="group" aria-label={folder.name}>
         <div class="disclosure">
           {#if folder.expandable || disclosureFocus.isFocused(folder.id)}
-            <Button variant="unstyled" type="button" class="expand-button" aria-label={folder.expandable ? `${folder.expanded ? 'Collapse' : 'Expand'} ${folder.name}` : `No subfolders in ${folder.name}`} aria-expanded={folder.expandable ? folder.expanded : undefined} aria-disabled={!folder.expandable} disabled={state.pending || state.needsReload} onfocus={() => disclosureFocus.focus(folder.id)} onblur={() => disclosureFocus.blur(folder.id)} onclick={() => { if (folder.expandable) void state.destinations.toggle(folder.id); }}>
+            <Button variant="unstyled" type="button" class="expand-button" aria-label={folder.expandable ? `${folder.expanded ? 'Collapse' : 'Expand'} ${folder.name}` : `No subfolders in ${folder.name}`} tooltip={folder.expandable ? (folder.expanded ? 'Collapse folder' : 'Expand folder') : 'No subfolders'} aria-expanded={folder.expandable ? folder.expanded : undefined} aria-disabled={!folder.expandable} disabled={state.pending || state.needsReload} onfocus={() => disclosureFocus.focus(folder.id)} onblur={() => disclosureFocus.blur(folder.id)} onclick={() => { if (folder.expandable) void state.destinations.toggle(folder.id); }}>
               <svg class={['chevron', { expanded: folder.expanded }]} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
             </Button>
           {/if}

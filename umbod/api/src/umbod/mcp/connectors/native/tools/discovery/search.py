@@ -1,8 +1,9 @@
 import re
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
+from umbod.proxies import Model
 from umbod.core.capabilities.descriptions import CapabilityDescription
 
 
@@ -10,7 +11,7 @@ _IDENTIFIER_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
 
 
-class ConnectorToolSearchCandidate(BaseModel):
+class ConnectorToolSearchCandidate(Model):
     model_config = ConfigDict(frozen=True)
 
     tool_name: str
@@ -22,6 +23,7 @@ class ConnectorToolSearchCandidate(BaseModel):
     )
     operation_name: str
     input_schema: dict[str, Any]
+    code_function_name: str = Field(default="", exclude_if=lambda value: not value)
     search_hints: tuple[str, ...] = Field(default=(), exclude=True)
 
     @model_validator(mode="before")
@@ -32,7 +34,7 @@ class ConnectorToolSearchCandidate(BaseModel):
         return data
 
 
-class ConnectorToolSearchInput(BaseModel):
+class ConnectorToolSearchInput(Model):
     model_config = ConfigDict(frozen=True)
 
     query: str = Field(min_length=1)
@@ -45,7 +47,7 @@ class ConnectorToolSearchMatch(ConnectorToolSearchCandidate):
     relevance_score: float
 
 
-class ConnectorToolSearchOutput(BaseModel):
+class ConnectorToolSearchOutput(Model):
     matches: list[ConnectorToolSearchMatch]
 
 
@@ -148,6 +150,7 @@ def _match(
         connector_capability_description=candidate.connector_capability_description,
         operation_name=candidate.operation_name,
         input_schema=candidate.input_schema,
+        code_function_name=candidate.code_function_name,
         search_hints=candidate.search_hints,
         relevance_score=relevance_score,
     )

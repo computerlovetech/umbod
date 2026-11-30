@@ -25,7 +25,8 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     ReplaceDownstreamConnectorAggregate,
     ReplaceHealth,
     UnpublishConnector,
-    UpdatePublishedConnectorPrefix,
+    ConnectorMetadataChanges,
+    UpdateDownstreamConnectorMetadata,
 )
 from umbod.core.connectors.downstream_mcp.stores.ports import (
     ConnectorIdQuery,
@@ -66,8 +67,9 @@ class DownstreamConnectorUpdater:
             identities = await self._published_identities_with_candidate(definition)
             self._tool_name_validator.validate_unique(identities)
         if self._is_prefix_only_change(current, definition, replacement_token):
-            await self._update_prefix(definition)
-            return definition
+            return await self.update_metadata(
+                definition.connector_id, {"tool_name_prefix": definition.tool_name_prefix}
+            )
         query = ConnectorIdQuery(connector_id=definition.connector_id)
         existing = await self._credentials.get(query)
         prepared, credential_mutation = await self._prepare_configuration(
@@ -103,10 +105,13 @@ class DownstreamConnectorUpdater:
             == definition
         )
 
-    async def _update_prefix(self, definition: ConnectorDefinition) -> None:
-        await self._unit_of_work.update_published_prefix(
-            UpdatePublishedConnectorPrefix(
-                definition=definition,
+    async def update_metadata(
+        self, connector_id: str, changes: ConnectorMetadataChanges
+    ) -> ConnectorDefinition:
+        return await self._unit_of_work.update_metadata(
+            UpdateDownstreamConnectorMetadata(
+                connector_id=connector_id,
+                changes=changes,
                 native_identities=await self._identity_source.identities(),
             )
         )

@@ -27,6 +27,9 @@ _OPERATION_INSTRUCTIONS: dict[str, tuple[str, ...]] = {
         "Inspect matching file identity and content as authorized. A truncated listing cannot establish absence; do not upload again merely because the response failed.",
     ),
     "filesystem_complete_upload": _UPLOAD_INSPECTION,
+    "filesystem_replace_content": (
+        "Inspect the original file and its current revision before retrying. If authorized, reread its contents and review any concurrent changes.",
+    ),
     "update_filesystem_node": (
         "Inspect the original node UUID with get_filesystem_node or filesystem_browse operation stat, even after a rename or move.",
         "Compare requested fields and the current revision before preparing only the remaining authorized changes.",
@@ -38,14 +41,6 @@ _OPERATION_INSTRUCTIONS: dict[str, tuple[str, ...]] = {
     "filesystem_delete_file": (
         "Inspect the original UUID with get_filesystem_node or filesystem_browse operation stat before another deletion request. Missing and inaccessible nodes remain indistinguishable and do not prove deletion.",
         "Do not retry automatically or replay continuation state. A new direct call may delete without a prompt; proceed only on renewed explicit user request, with current eligibility and revision.",
-    ),
-    "read_connector_configuration": (
-        "No configuration write was requested. Verify the connector reference and current administrator access before repeating read_connector_configuration when the service is available.",
-    ),
-    "upsert_connector_configuration": (
-        "Configuration changes may already have committed before read-back failed. Call read_connector_configuration with the same connector kind and ID.",
-        "Compare current settings and revisions with the intended changes; prepare only the remaining authorized changes. Do not replay the original upsert blindly.",
-        "If read-back remains unavailable or the connector is absent, stop and contact an administrator with the request reference.",
     ),
 }
 

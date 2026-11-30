@@ -26,7 +26,7 @@
             {#if index === 1 && state.omittedAncestors.length > 0}
               <li class="overflow">
                 <span aria-hidden="true">/</span>
-                <ActionMenu open={state.menuOpen} label="Show parent folders" onopenchange={state.setMenuOpen}>
+                <ActionMenu open={state.menuOpen} label="Show parent folders" tooltip="Show parent folders" onopenchange={state.setMenuOpen}>
                   {#snippet trigger()}<span aria-hidden="true">…</span>{/snippet}
                   {#snippet menu()}
                     {#each state.omittedAncestors as ancestor (ancestor.id)}

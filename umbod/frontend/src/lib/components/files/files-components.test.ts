@@ -45,7 +45,9 @@ describe('Files user composition', () => {
       for (const label of ['Upload file', 'New folder']) {
         const button = actions?.querySelector(`button[aria-label="${label}"]`);
         expect(button).not.toBeNull();
-        expect(button?.getAttribute('title')).toBe(label);
+        expect(button?.hasAttribute('title')).toBe(false);
+        expect(button?.nextElementSibling?.getAttribute('role')).toBe('tooltip');
+        expect(button?.nextElementSibling?.textContent).toBe(label);
         expect(button?.textContent?.trim()).toBe('');
         expect(button?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
       }

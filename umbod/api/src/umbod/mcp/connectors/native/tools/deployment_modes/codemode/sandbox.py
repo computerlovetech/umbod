@@ -1,28 +1,32 @@
 import ast
 import asyncio
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
-from inspect import Parameter, Signature
+from contextvars import Context, copy_context
 from typing import Any, Literal
 
 from fastmcp.experimental.transforms.code_mode import MontySandboxProvider
-from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
+from pydantic import ConfigDict, JsonValue, TypeAdapter
 
+from umbod.proxies import Model
 from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
     ConnectorToolAuthorizationScope,
 )
+from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
+from umbod.mcp.connectors.portable.code_names import PORTABLE_CODE_FUNCTION_PREFIX
 from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolFailureResult, ConnectorToolRecoveryResult
 
 
-class SuccessfulNestedConnectorCall(BaseModel):
+class SuccessfulNestedConnectorCall(Model):
     tool_name: str
     arguments: Mapping[str, Any]
     outcome: Literal["success"] = "success"
     result: Any
 
 
-class FailedNestedConnectorCall(BaseModel):
+class FailedNestedConnectorCall(Model):
     tool_name: str
     arguments: Mapping[str, Any]
     outcome: Literal["failure"] = "failure"
@@ -32,12 +36,12 @@ class FailedNestedConnectorCall(BaseModel):
 NestedConnectorCall = SuccessfulNestedConnectorCall | FailedNestedConnectorCall
 
 
-class OpenApiNestedCallArguments(BaseModel):
+class OpenApiNestedCallArguments(Model):
     connector_id: str
     operation_id: str
 
 
-class OpenApiCodeModeInvocation(BaseModel):
+class OpenApiCodeModeInvocation(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connector_id: str
@@ -48,21 +52,21 @@ class OpenApiCodeModeInvocation(BaseModel):
     body: JsonValue
 
 
-class SuccessfulCodeExecution(BaseModel):
+class SuccessfulCodeExecution(Model):
     outcome: Literal["success"] = "success"
     final_value: Any
     printed_output: str
     nested_calls: list[NestedConnectorCall]
 
 
-class FailedCodeExecution(BaseModel):
+class FailedCodeExecution(Model):
     outcome: Literal["failure"] = "failure"
     printed_output: str
     error: str
     nested_calls: list[NestedConnectorCall]
 
 
-class TimedOutCodeExecution(BaseModel):
+class TimedOutCodeExecution(Model):
     outcome: Literal["timeout"] = "timeout"
     printed_output: str
     error: str
@@ -96,7 +100,10 @@ class _AwaitConnectorCalls(ast.NodeTransformer):
 OpenApiCodeModeExecutor = Callable[[OpenApiCodeModeInvocation], Awaitable[JsonValue]]
 
 _JSON_VALUE_ADAPTER = TypeAdapter(JsonValue)
+_PORTABLE_ARGUMENTS_ADAPTER = TypeAdapter(dict[str, JsonValue])
 _OPENAPI_FUNCTION_NAME = "execute_openapi"
+_RESERVED_FUNCTION_NAMES = frozenset(("print", "_codemode_print", "_codemode_print_empty", _OPENAPI_FUNCTION_NAME))
+NestedToolInvoker = Callable[[str, dict[str, Any]], Awaitable[Any]]
 
 
 class OpenApiSandboxBinding:
@@ -171,16 +178,12 @@ class FastMcpMontyCodeModeAdapter:
         authorization_scope: ConnectorToolAuthorizationScope,
         openapi_executor: OpenApiCodeModeExecutor,
     ) -> CodeExecutionResult:
+        request_context = copy_context()
         candidates = await registry.eligible_search_candidates(authorization_scope)
-        code_names = {
-            candidate.tool_name: self._code_function_name(candidate.tool_name)
-            for candidate in candidates
-        }
-        tool_names = set(code_names.values())
         nested_calls: list[NestedConnectorCall] = []
         printed_lines: list[str] = []
 
-        async def invoke(tool_name: str, **arguments: Any) -> Any:
+        async def invoke(tool_name: str, arguments: dict[str, Any]) -> Any:
             failure_code = "connector_execution_failed"
             reported_error = failure_code
             try:
@@ -203,12 +206,8 @@ class FastMcpMontyCodeModeAdapter:
                 )
                 raise RuntimeError(failure_code) from None
 
-        external_functions = {
-            code_names[candidate.tool_name]: self._bound_invoker(
-                invoke, candidate.tool_name, set(candidate.input_schema.get("properties", {}))
-            )
-            for candidate in candidates
-        }
+        external_functions = self._bind_tools(candidates, invoke, request_context)
+        tool_names = set(external_functions)
 
         async def capture_empty_print() -> None:
             printed_lines.append("")
@@ -250,19 +249,46 @@ class FastMcpMontyCodeModeAdapter:
                 nested_calls=nested_calls,
             )
 
+    def _bind_tools(
+        self,
+        candidates: list[ConnectorToolSearchCandidate],
+        invoke: NestedToolInvoker,
+        request_context: Context,
+    ) -> dict[str, Callable[..., Awaitable[Any]]]:
+        names = [candidate.code_function_name or self._code_function_name(candidate.tool_name) for candidate in candidates]
+        claims = Counter(names)
+        bindings: dict[str, Callable[..., Awaitable[Any]]] = {}
+        for name, candidate in zip(names, candidates, strict=True):
+            if name in _RESERVED_FUNCTION_NAMES or claims[name] != 1:
+                continue
+            if candidate.code_function_name:
+                bindings[name] = self._bound_portable_invoker(invoke, candidate.tool_name, request_context)
+            elif not name.startswith(PORTABLE_CODE_FUNCTION_PREFIX):
+                bindings[name] = self._bound_invoker(invoke, candidate.tool_name)
+        return bindings
+
+    @staticmethod
+    def _bound_portable_invoker(
+        invoke: NestedToolInvoker, tool_name: str, request_context: Context,
+    ) -> Callable[..., Awaitable[Any]]:
+        async def call(*, arguments: dict[str, JsonValue]) -> Any:
+            async def dispatch() -> Any:
+                return await invoke(tool_name, _PORTABLE_ARGUMENTS_ADAPTER.validate_python(arguments))
+
+            return await asyncio.create_task(dispatch(), context=request_context.copy())
+
+        return call
+
     @staticmethod
     def _code_function_name(tool_name: str) -> str:
         function_name = re.sub(r"\W", "_", tool_name)
         return function_name if not function_name[0].isdigit() else f"_{function_name}"
 
     @staticmethod
-    def _bound_invoker(invoke: Any, tool_name: str, parameter_names: set[str]) -> Any:
+    def _bound_invoker(invoke: NestedToolInvoker, tool_name: str) -> Callable[..., Awaitable[Any]]:
         async def call(**arguments: Any) -> Any:
-            return await invoke(tool_name, **arguments)
+            return await invoke(tool_name, arguments)
 
-        call.__signature__ = Signature(
-            [Parameter(name, Parameter.KEYWORD_ONLY) for name in parameter_names]
-        )
         return call
 
 

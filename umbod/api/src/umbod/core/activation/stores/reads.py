@@ -1,8 +1,9 @@
 from typing import cast, get_args
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import ConfigDict
 
-from umbod.core.activation.domain import ActivationStatus, CapabilityRef
+from umbod.proxies import Model
+from umbod.core.activation.domain import ActivationConnectorKind, ActivationStatus, CapabilityRef
 from umbod.core.activation.stores.schema import (
     CAPABILITY_ACTIVATION_STATE_CAPABILITY_KEY,
     CAPABILITY_ACTIVATION_STATE_CAPABILITY_KIND,
@@ -12,7 +13,6 @@ from umbod.core.activation.stores.schema import (
     CAPABILITY_ACTIVATION_STATE_TABLE,
     CapabilityActivationStateRecord,
 )
-from umbod.core.invocation import ConnectorKind
 from umbod.core.persistence.plan import ManyRead, ReadPlanOperations
 from umbod.core.persistence.query import (
     AllFields, AllOf, AnyOf, Equals, Field, Fields, OneOf, Query, Unordered,
@@ -30,7 +30,7 @@ def plan_activation_reads(
             CAPABILITY_ACTIVATION_STATE_TABLE,
             Query(
                 filter=AllOf((
-                    OneOf(CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND, get_args(ConnectorKind)),
+                    OneOf(CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND, get_args(ActivationConnectorKind)),
                     OneOf(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, identifiers[start:start + ACTIVATION_READ_BATCH_SIZE]),
                 )),
                 projection=AllFields[CapabilityActivationStateRecord](),
@@ -41,17 +41,17 @@ def plan_activation_reads(
     )
 
 
-class EnabledToolReadScope(BaseModel):
+class EnabledToolReadScope(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    connector_kind: ConnectorKind
+    connector_kind: ActivationConnectorKind
     connector_ids: tuple[str, ...]
 
 
-class EnabledToolIdentity(BaseModel):
+class EnabledToolIdentity(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    connector_kind: ConnectorKind
+    connector_kind: ActivationConnectorKind
     connector_id: str
     capability_key: str
 
@@ -77,7 +77,7 @@ def plan_enabled_tool_reads(
             identifier for scope in scopes if scope.connector_kind == kind
             for identifier in scope.connector_ids
         )
-        for kind in get_args(ConnectorKind)
+        for kind in get_args(ActivationConnectorKind)
     }
     identifiers = tuple(sorted(set().union(*scoped_ids.values())))
     return tuple(

@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import type { OpenApiConnectorListItem } from '#lib/admin/openapi-connectors.js';
 import { OpenApiConnectorListState } from './openapi-connector-list-state.svelte';
+import { OpenApiOperationCatalogState } from './openapi-operation-catalog-state.svelte';
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
@@ -97,6 +98,41 @@ describe('OpenAPI connector list state', () => {
 
     expect(loader).toHaveBeenCalledTimes(2);
     expect(state.tools.toolsState(first).tools[0]?.activationStatus).toBe('enabled');
+  });
+
+  test('reopens a policy-only save with the acknowledged revision and no unsaved drafts', async (): Promise<void> => {
+    const first = createConnector({
+      tools: ['list', 'get'].map((operationId) => ({ operationId, method: 'get', path: '/', summary: '', description: '', activationStatus: 'enabled', outputSchema: { status: 'not-declared' } }))
+    });
+    const second = createConnector({ id: 'connector-b' });
+    const changedPolicy = { tool_id: 'list', mode: 'direct' as const, revision: 1 };
+    const otherPolicy = { tool_id: 'get', mode: 'direct' as const, revision: 4 };
+    const state = new OpenApiConnectorListState({
+      connectors: [first, second],
+      initialConnectorId: first.id,
+      initialDetail: first,
+      initialInvocationPolicies: [changedPolicy, otherPolicy],
+      loadDetail: async () => ({ connector: second, invocationPolicies: [changedPolicy] })
+    });
+    const catalog = new OpenApiOperationCatalogState(first.tools, state.policiesFor(first.id));
+    catalog.invocationPolicies.setMode('list', 'ask');
+    catalog.invocationPolicies.setMode('get', 'ask');
+    expect(catalog.changedTools).toEqual([]);
+    expect(catalog.dirty).toBe(true);
+
+    state.selectConnector(second.id);
+    await vi.waitFor(() => expect(state.detailLoading).toBe(false));
+    state.reconcileInvocationPolicies(first.id, [{ tool_id: 'list', mode: 'ask', revision: 2 }]);
+    expect(state.selectedConnectorId).toBe(second.id);
+    expect(state.policiesFor(second.id)).toEqual([changedPolicy]);
+
+    state.selectConnector(first.id);
+    const reopened = new OpenApiOperationCatalogState(first.tools, state.policiesFor(first.id));
+    expect(reopened.invocationPolicies.mode('list')).toBe('ask');
+    expect(reopened.invocationPolicies.policy('get')).toEqual(otherPolicy);
+    expect(reopened.dirty).toBe(false);
+    reopened.invocationPolicies.setMode('list', 'direct');
+    expect(reopened.invocationPolicies.changes).toEqual([{ tool_id: 'list', mode: 'direct', expected_revision: 2 }]);
   });
 
   test('distinguishes failure from an empty catalog and supports retry', async () => {

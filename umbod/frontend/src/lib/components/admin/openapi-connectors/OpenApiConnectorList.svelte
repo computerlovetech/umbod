@@ -128,7 +128,7 @@
       <span class="connector-meta">OpenAPI · {connector.publicationStatus}</span>
     {/snippet}
     {#snippet actions(connector)}
-      <AdminSidebarActionMenu open={state.view.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
+      <AdminSidebarActionMenu open={state.view.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} tooltip="Connector actions" onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
         {#snippet menu()}
           <Button variant="unstyled" type="button" role="menuitem" onclick={(event) => { state.view.closeMenu(); onconfigure(event, connector); }}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => state.showCapabilityDescription(connector.id)}>Edit capability description</Button>
@@ -189,6 +189,7 @@
                   tools={selectedToolsState.tools}
                   policies={state.policiesFor(selectedConnector.id)}
                   onsaved={onToolsSaved}
+                  onpoliciessaved={state.reconcileInvocationPolicies}
                 />
               {/key}
             {/if}

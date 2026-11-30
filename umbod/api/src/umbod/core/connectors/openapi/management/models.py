@@ -7,6 +7,7 @@ from umbod.proxies import Model
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.capabilities.tools.names import normalize_tool_name_prefix
 from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
+from umbod.core.identity.portable import NonPortableConnectorId
 
 
 class CreateOpenApiConnector(Model):
@@ -31,7 +32,7 @@ class CreateOpenApiConnector(Model):
 class OpenApiConnector(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    connector_id: str
+    connector_id: NonPortableConnectorId
     display_name: str
     tool_name_prefix: str
     capability_description: CapabilityDescription

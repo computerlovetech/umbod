@@ -1,3 +1,5 @@
+import { accessPaths } from './access-navigation.js';
+
 export type WorkspaceNavigationIcon =
   | 'dashboard'
   | 'files'
@@ -60,6 +62,7 @@ export const systemSettingsHref = '/admin/system-settings';
 export const agentDiagnosticsHref = '/admin/agent-diagnostics';
 export const agentDiagnosticsReportingHref = `${systemSettingsHref}?section=agent-diagnostics`;
 export const providerGroupMappingsHref = `${systemSettingsHref}?section=provider-group-mappings`;
+export const portableConnectorSettingsHref = `${systemSettingsHref}?section=portable-connectors`;
 
 export function legacyAgentDiagnosticsTarget(url: URL): string {
   const params = new URLSearchParams(url.search);
@@ -73,9 +76,7 @@ export function legacyAgentDiagnosticsTarget(url: URL): string {
 
 export const administrationNavigation: readonly WorkspaceNavigationItem[] = [
   { id: 'connectors', label: 'Connectors', href: '/admin/connectors', icon: 'connectors' },
-  { id: 'groups', label: 'Groups', href: '/admin/groups', icon: 'groups' },
-  { id: 'namespaces', label: 'Shared namespaces', href: '/admin/namespaces', icon: 'files' },
-  { id: 'groupPermissions', label: 'Permissions', href: '/admin/group-permissions/connectors', icon: 'permissions' },
+  { id: 'access', label: 'Access', href: accessPaths.groups, icon: 'permissions' },
   { id: 'insights', label: 'Insights', href: agentBehaviourFindingsHref, icon: 'analytics' },
   { id: 'agentDiagnostics', label: 'Agent diagnostics', href: agentDiagnosticsHref, icon: 'administration' },
   { id: 'systemSettings', label: 'System settings', href: systemSettingsHref, icon: 'settings' }

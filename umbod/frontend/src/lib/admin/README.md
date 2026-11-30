@@ -44,10 +44,11 @@ description: "Administration contracts, browser clients and feature state for co
 - [openapi-connectors-api.ts](./openapi-connectors-api.ts) — OpenAPI administration HTTP adapter.
 - [openapi-connectors-api.spec.ts](./openapi-connectors-api.spec.ts) — OpenAPI API tests.
 - [openapi-setup.ts](./openapi-setup.ts) — OpenAPI setup contracts.
+- [Portable connectors](./portable-connectors/README.md) — Validated submission summaries, configuration, pinned tools, and runtime administration.
 - [selected-detail-facade.ts](./selected-detail-facade.ts) — Workspace detail selection and failures.
 - [selected-detail-facade.test.ts](./selected-detail-facade.test.ts) — Selected detail tests.
 - [tool-activation-capability.ts](./tool-activation-capability.ts) — Tool activation save port.
-- [tool-activation-reconciliation.ts](./tool-activation-reconciliation.ts) — Authoritative save-failure presentation.
+- [tool-activation-reconciliation.ts](./tool-activation-reconciliation.ts) — Policy conflict decoding and authoritative save-failure presentation.
 - [tool-activation-reconciliation.test.ts](./tool-activation-reconciliation.test.ts) — Save reconciliation tests.
 - [tool-output-schema.ts](./tool-output-schema.ts) — Declared output schema normalization.
 - [tool-output-schema.test.ts](./tool-output-schema.test.ts) — Output schema tests.
@@ -55,6 +56,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [Filesystem system settings](./system-settings/filesystem-settings-route.ts) — Validated read, set, and reset operations for the instance approval policy.
 - [Provider group mappings](./system-settings/provider-group-mappings-route.ts) — Validated read, set, and reset operations for stored OAuth claim-to-group mappings.
 - [groups](./groups/README.md) — Shared group catalogue.
+- [Agent tokens](./agent-tokens/README.md) — Public MCP agent token lifecycle contracts and HTTP adapter.
 - [infrastructure](./infrastructure/README.md) — Transport and API composition.
 - [operations](./operations/README.md) — Browser mutation dispatch.
 - [Personal MCP servers](./personal-mcp-servers/README.md) — Personal server registration, policy and pre-publication OAuth setup.

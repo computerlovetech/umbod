@@ -10,9 +10,7 @@
     | 'insights'
     | 'agentDiagnostics'
     | 'connectors'
-    | 'groups'
-    | 'namespaces'
-    | 'groupPermissions'
+    | 'access'
     | 'systemSettings';
 
   type AdminShellProps = {

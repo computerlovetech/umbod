@@ -7,6 +7,7 @@ from fastmcp.exceptions import ValidationError
 from umbod.core.responses import OperationState
 from umbod.mcp.filesystem.argument_errors import FilesystemArgumentErrorsTool
 from umbod.mcp.filesystem import FilesystemCallerCapture, FilesystemServiceFactory
+from umbod.mcp.filesystem.replace_content import FilesystemReplaceContentTool
 from umbod.mcp.filesystem.update import FilesystemUpdateNodeTool
 from umbod.mcp.filesystem.uploads import FilesystemUploadTool
 from umbod.mcp.filesystem.uploads import FilesystemBeginUploadTool, FilesystemCompleteUploadTool
@@ -31,6 +32,9 @@ NODE_ID = "00000000-0000-0000-0000-000000000001"
             "parent_id": NODE_ID, "name": "file", "metadata": {"content_type": {}, "attributes": {}}, "size_bytes": 4,
         }),
         (FilesystemCompleteUploadTool, "upload_sessions", "complete_verified", {"upload_id": NODE_ID}),
+        (FilesystemReplaceContentTool, "content", "replace_content", {
+            "node_id": NODE_ID, "expected_revision": 2, "content": {"encoding": "utf-8", "text": "replacement"},
+        }),
         (FilesystemUpdateNodeTool, "updates", "update_node", {
             "node_id": NODE_ID, "expected_revision": 1, "name": "renamed",
         }),
@@ -38,7 +42,7 @@ NODE_ID = "00000000-0000-0000-0000-000000000001"
 )
 @pytest.mark.asyncio
 async def test_mutation_return_marks_completed_before_result_processing(
-    tool_type: type[FilesystemUploadTool] | type[FilesystemBeginUploadTool] | type[FilesystemCompleteUploadTool] | type[FilesystemUpdateNodeTool],
+    tool_type: type[FilesystemUploadTool] | type[FilesystemBeginUploadTool] | type[FilesystemCompleteUploadTool] | type[FilesystemUpdateNodeTool] | type[FilesystemReplaceContentTool],
     service_name: str, mutation: str, arguments: dict[str, Any],
 ) -> None:
     callers = Mock(spec=FilesystemCallerCapture)

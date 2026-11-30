@@ -1,4 +1,6 @@
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from pydantic import ValidationError
 
@@ -24,6 +26,7 @@ from umbod.core.connectors.downstream_mcp.stores.ports import (
     ConnectorDefinitionReader,
     ConnectorIdQuery,
     ToolCatalogFound,
+    ToolCatalogMissing,
     ToolCatalogStore,
 )
 
@@ -35,6 +38,12 @@ class DownstreamCapabilityRecord:
     definition: ConnectorDefinitionModel
     capability: NormalizedCapability
     source_tool: DiscoveredTool | None = None
+
+
+@dataclass(frozen=True)
+class DownstreamCapabilitySnapshot:
+    records: tuple[DownstreamCapabilityRecord, ...]
+    connector_icons: Mapping[str, str]
 
 
 class StoreBackedDownstreamCapabilityCatalog:
@@ -64,10 +73,19 @@ class StoreBackedDownstreamCapabilityCatalog:
         return (await self.resolve_record(identity)).capability
 
     async def list_records(self) -> tuple[DownstreamCapabilityRecord, ...]:
+        return (await self.list_snapshot()).records
+
+    async def list_snapshot(self) -> DownstreamCapabilitySnapshot:
         records: list[DownstreamCapabilityRecord] = []
+        connector_icons: dict[str, str] = {}
         for definition in (await self._definitions.list()).definitions:
-            records.extend(await self._records_for(definition))
-        return tuple(records)
+            result = await self._read_snapshot(definition.connector_id)
+            if isinstance(result, ToolCatalogFound):
+                records.extend(normalize_catalog(definition, result.snapshot))
+                connector_icons[definition.connector_id] = result.snapshot.first_server_icon_url
+            else:
+                connector_icons[definition.connector_id] = ""
+        return DownstreamCapabilitySnapshot(tuple(records), MappingProxyType(connector_icons))
 
     async def resolve_record(
         self, identity: CapabilityIdentity
@@ -83,13 +101,15 @@ class StoreBackedDownstreamCapabilityCatalog:
         raise CapabilityNotFoundError(identity)
 
     async def has_connector(self, connector_id: str) -> bool:
-        result = await self._catalogs.get(ConnectorIdQuery(connector_id=connector_id))
-        return isinstance(result, ToolCatalogFound)
+        return isinstance(await self._read_snapshot(connector_id), ToolCatalogFound)
+
+    async def _read_snapshot(self, connector_id: str) -> ToolCatalogFound | ToolCatalogMissing:
+        return await self._catalogs.get(ConnectorIdQuery(connector_id=connector_id))
 
     async def _records_for(
         self, definition: ConnectorDefinitionModel
     ) -> tuple[DownstreamCapabilityRecord, ...]:
-        result = await self._catalogs.get(ConnectorIdQuery(connector_id=definition.connector_id))
+        result = await self._read_snapshot(definition.connector_id)
         if not isinstance(result, ToolCatalogFound):
             return ()
         return normalize_catalog(definition, result.snapshot)

@@ -54,10 +54,14 @@
               <div>
                 <strong>{token.name}</strong>
                 <div class="hint">Permissions: {state.permissionsFor(token)}</div>
-                <div class="hint">Expires <DateTimeView value={token.expires_at} /></div>
+                {#if token.expires_at === null}
+                  <div class="hint">Never expires</div>
+                {:else}
+                  <div class="hint">Expires <DateTimeView value={token.expires_at} /></div>
+                {/if}
               </div>
               <span class={['status', token.status === 'active' && 'active']}>{token.status}</span>
-              <Button variant="danger" size="compact" iconOnly disabled={state.pending || state.status !== 'ready'} onclick={(): Promise<void> => state.revoke(token.token_id)} aria-label={`Delete ${token.name}`} title={`Delete ${token.name}`}>
+              <Button variant="danger" size="compact" iconOnly disabled={state.pending || state.status !== 'ready'} onclick={(): Promise<void> => state.revoke(token.token_id)} aria-label={`Delete ${token.name}`} tooltip="Delete token">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
               </Button>
             </li>

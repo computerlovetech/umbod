@@ -1,6 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 from uuid import UUID
+
+from pydantic import ConfigDict, Field, JsonValue
+
+from umbod.core.capabilities.descriptions.domain import CapabilityDescription
+from umbod.proxies import Model
 
 
 type ValidationStatus = Literal["valid", "invalid", "inconclusive"]
@@ -38,6 +43,34 @@ class ValidationOutcome:
     checks: ValidationChecks
     diagnostics: tuple[DraftDiagnostic, ...]
     diagnostics_truncated: bool
+
+
+class PortableToolDescription(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    operation_name: str
+    description: str
+    input_schema: dict[str, JsonValue]
+
+
+LEGACY_PORTABLE_CAPABILITY_DESCRIPTION: CapabilityDescription = "Connector capabilities"
+
+
+class ValidatedManifestSnapshot(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    manifest_version: Literal[1, 2]
+    connector_id: str
+    display_name: str
+    description: str
+    configuration_schema_json: str = Field(repr=False)
+    tools: tuple[PortableToolDescription, ...]
+    capability_description: CapabilityDescription = LEGACY_PORTABLE_CAPABILITY_DESCRIPTION
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedSource(ValidationOutcome):
+    manifest: ValidatedManifestSnapshot = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)

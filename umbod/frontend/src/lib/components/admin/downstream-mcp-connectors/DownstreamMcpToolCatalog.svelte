@@ -18,7 +18,13 @@
   import { invocationPolicyListResponseSchema, invocationPolicyConflictSchema, type InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
   import { DownstreamMcpToolCatalogState, downstreamMcpToolPageSizes, downstreamMcpToolStatusFilters, type DownstreamMcpToolPageSize, type DownstreamMcpToolStatusFilter } from './downstream-mcp-tool-catalog-state.svelte';
 
-  let { connectorId, tools, policies = [], onsaved = () => {} }: { connectorId: string; tools: DownstreamMcpTool[]; policies?: InvocationPolicyTool[]; onsaved?: (connectorId: string, tools: DownstreamMcpTool[]) => void } = $props();
+  let { connectorId, tools, policies = [], onsaved = () => {}, onpoliciessaved = () => {} }: {
+    connectorId: string;
+    tools: DownstreamMcpTool[];
+    policies?: InvocationPolicyTool[];
+    onsaved?: (connectorId: string, tools: DownstreamMcpTool[]) => void;
+    onpoliciessaved?: (connectorId: string, policies: InvocationPolicyTool[]) => void;
+  } = $props();
   const catalog = new DownstreamMcpToolCatalogState(untrack(() => tools), untrack(() => policies));
   const toast = useToast();
   const statusOptions: SelectOption[] = [{ value: 'all', label: 'All statuses' }, { value: 'enabled', label: 'Enabled' }, { value: 'disabled', label: 'Disabled' }];
@@ -43,9 +49,9 @@
           const conflicts = resultData && 'policyConflicts' in resultData ? invocationPolicyConflictSchema.array().safeParse(resultData.policyConflicts) : undefined;
           const authoritativePolicies = resultData && 'authoritativePolicyResponse' in resultData ? invocationPolicyListResponseSchema.safeParse(resultData.authoritativePolicyResponse) : undefined;
           const authoritativeActivations = resultData && 'authoritativeActivationResponse' in resultData ? downstreamMcpToolActivationBatchResponseSchema.safeParse(resultData.authoritativeActivationResponse) : undefined;
-          if (authoritativePolicies?.success) catalog.reconcileAuthoritativePolicies(authoritativePolicies.data.tools);
+          if (authoritativePolicies?.success && authoritativePolicies.data.connector_id === submittedConnectorId) catalog.invocationPolicies.rebase(authoritativePolicies.data.tools);
           if (authoritativeActivations?.success && authoritativeActivations.data.connector_id === submittedConnectorId) catalog.reconcileAuthoritativeActivations(authoritativeActivations.data);
-          if (conflicts?.success) catalog.reconcilePolicies(conflicts.data.map((conflict) => ({ tool_id: conflict.tool_id, mode: conflict.current_mode, revision: conflict.current_revision })), true);
+          if (conflicts?.success) catalog.invocationPolicies.recordConflicts(conflicts.data);
           catalog.finishSave();
           toast.error(conflicts?.success ? 'Policies changed by another administrator. Review and save again.' : 'Could not save tool changes');
           return;
@@ -56,14 +62,17 @@
         const policyCandidate = result.data ? invocationPolicyListResponseSchema.safeParse(result.data.policyResponse) : undefined;
         if (result.data?.policyResponse !== undefined && !policyCandidate?.success) throw new Error('Invalid invocation policy save result');
         catalog.finishSave(candidate.data);
-        if (policyCandidate?.success) catalog.reconcilePolicies(policyCandidate.data.tools);
+        if (policyCandidate?.success && policyCandidate.data.connector_kind === 'downstream_mcp' && policyCandidate.data.connector_id === submittedConnectorId) {
+          catalog.invocationPolicies.accept(policyCandidate.data.tools);
+          if (policyCandidate.data.tools.length > 0) onpoliciessaved(submittedConnectorId, policyCandidate.data.tools);
+        }
         onsaved(submittedConnectorId, catalog.tools);
         toast.success('Tool changes saved');
       };
     }}>
       <input type="hidden" name="connectorId" value={connectorId} />
       <input type="hidden" name="toolActivations" value={catalog.activationRequestJson()} />
-      <input type="hidden" name="invocationPolicies" value={catalog.policyRequestJson()} />
+      <input type="hidden" name="invocationPolicies" value={catalog.invocationPolicies.requestJson} />
       <AdminSaveAction label="Save tools" loadingLabel="Saving tools..." loading={catalog.pending} disabled={!catalog.dirty || catalog.pending} message={catalog.pending ? 'Saving tool changes' : catalog.dirty ? 'Tool changes are not saved' : 'Tool changes saved'} tone={catalog.pending ? 'saving' : catalog.dirty ? 'warning' : 'success'} icon={catalog.dirty ? '!' : '✓'} />
     </form>
   </ToolSaveBar>
@@ -76,7 +85,7 @@
       {#each catalog.paginatedTools as tool (tool.name)}
         <li>
           <ToolCard title={tool.title} name={tool.name} description={tool.description} parameters={mapJsonSchemaToToolParameters(tool.input_schema)} outputSchema={normalizeNullableToolOutputSchema(tool.output_schema)}>
-            {#snippet controls()}<DownstreamMcpToolActivationToggle {tool} disabled={catalog.pending} onActivationChange={catalog.setToolActivation} /><InvocationPolicyControl toolId={tool.name} mode={catalog.policyMode(tool.name)} disabled={catalog.pending || !catalog.policies[tool.name]} conflict={catalog.conflicts[tool.name] ?? false} onchange={catalog.setPolicy} />{/snippet}
+            {#snippet controls()}<DownstreamMcpToolActivationToggle {tool} disabled={catalog.pending} onActivationChange={catalog.setToolActivation} /><InvocationPolicyControl toolId={tool.name} mode={catalog.invocationPolicies.mode(tool.name)} disabled={catalog.pending || !catalog.invocationPolicies.policy(tool.name)} conflict={catalog.invocationPolicies.hasConflict(tool.name)} onchange={catalog.invocationPolicies.setMode} />{/snippet}
           </ToolCard>
         </li>
       {/each}

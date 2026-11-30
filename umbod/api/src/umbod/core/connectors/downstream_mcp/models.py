@@ -8,7 +8,6 @@ from urllib.parse import SplitResult, unquote, urlsplit
 
 from pydantic import (
     AfterValidator,
-    BaseModel,
     ConfigDict,
     Field,
     SecretStr,
@@ -17,12 +16,14 @@ from pydantic import (
 )
 from pydantic.types import JsonValue
 
+from umbod.proxies import Model
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.capabilities.tools.names import ToolNamePrefix, normalize_tool_name_prefix
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthSettings,
     legacy_personal_oauth_settings,
 )
+from umbod.core.identity.portable import NonPortableConnectorId
 
 
 NonEmptyString = Annotated[str, Field(min_length=1)]
@@ -117,12 +118,12 @@ def default_tool_name_prefix(display_name: str) -> str:
 PublicPath = Annotated[NonEmptyString, AfterValidator(_validate_public_path)]
 
 
-class DomainModel(BaseModel):
+class DomainModel(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 class ConnectorDefinitionModel(DomainModel):
-    connector_id: NonEmptyString
+    connector_id: Annotated[NonPortableConnectorId, Field(min_length=1)]
     display_name: NonEmptyString
     tool_name_prefix: ToolNamePrefix
     capability_description: CapabilityDescription
@@ -358,6 +359,10 @@ class ToolCatalogSnapshot(DomainModel):
     prompts: tuple[DiscoveredPrompt, ...] = ()
     resources: tuple[DiscoveredResource, ...] = ()
     resource_templates: tuple[DiscoveredResourceTemplate, ...] = ()
+
+    @property
+    def first_server_icon_url(self) -> str:
+        return self.server_icons[0].src if self.server_icons else ""
 
     @model_validator(mode="after")
     def validate_capability_identities(self) -> "ToolCatalogSnapshot":

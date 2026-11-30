@@ -221,13 +221,13 @@ describe('OpenApiOperationCatalogState', () => {
 
   test('reconciles partial policy success and authoritative activation failure state', () => {
     const state = new OpenApiOperationCatalogState([createTool(1)], [{ tool_id: 'operation-1', mode: 'direct', revision: 1 }]);
-    state.setPolicy('operation-1', 'ask');
+    state.invocationPolicies.setMode('operation-1', 'ask');
     state.setToolActivation('operation-1', 'enabled');
 
-    state.reconcileAuthoritativePolicies([{ tool_id: 'operation-1', mode: 'ask', revision: 2 }]);
+    state.invocationPolicies.rebase([{ tool_id: 'operation-1', mode: 'ask', revision: 2 }]);
     state.reconcileAuthoritativeActivations({ connector_id: 'connector-1', tools: [{ tool_id: 'operation-1', activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 2 }] });
 
-    expect(state.changedPolicies).toEqual([]);
+    expect(state.invocationPolicies.changes).toEqual([]);
     expect(state.changedTools).toEqual([{ tool_id: 'operation-1', activation_status: 'enabled' }]);
   });
 

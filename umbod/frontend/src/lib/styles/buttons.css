@@ -95,3 +95,29 @@
   color: var(--admin-disabled-text);
   cursor: not-allowed;
 }
+
+.admin-shared-button-tooltip {
+  background: transparent;
+  border: 0;
+  color: var(--admin-on-action);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  inset: auto;
+  line-height: 1.35;
+  margin: 0;
+  max-width: min(18rem, calc(100vw - 16px));
+  overflow-wrap: anywhere;
+  padding: 6px 0;
+  position: fixed;
+  width: max-content;
+  z-index: 100;
+}
+
+.admin-shared-button-tooltip > span {
+  background: var(--admin-action);
+  border-radius: var(--admin-radius);
+  box-shadow: var(--admin-shadow);
+  display: block;
+  padding: 0.35rem 0.6rem;
+}

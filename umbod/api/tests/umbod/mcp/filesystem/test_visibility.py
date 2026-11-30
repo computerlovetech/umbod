@@ -110,7 +110,7 @@ async def test_shared_namespace_access_controls_discovery(
 async def test_personal_file_adds_read_delete_and_sharing_tools(filesystem_mcp: FilesystemMcp) -> None:
     await private_node(filesystem_mcp)
     await filesystem_mcp.runtime.reconcile()
-    assert await listed_tools(filesystem_mcp) == BOOTSTRAP_TOOLS | {"filesystem_delete_file", "filesystem_share", "filesystem_search_sharing_recipients"}
+    assert await listed_tools(filesystem_mcp) == BOOTSTRAP_TOOLS | {"filesystem_replace_content", "filesystem_delete_file", "filesystem_share", "filesystem_search_sharing_recipients"}
 
 
 @pytest.mark.asyncio

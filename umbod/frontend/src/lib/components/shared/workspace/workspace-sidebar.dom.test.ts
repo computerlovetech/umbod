@@ -63,13 +63,13 @@ describe('contextual sidebar rendering', (): void => {
     await unmount(component);
     component = mount(AdminShell, {
       target: document.body, context,
-      props: { activeItem: 'namespaces', accountIdentity: { kind: 'hidden' }, children }
+      props: { activeItem: 'access', accountIdentity: { kind: 'hidden' }, children }
     });
     await tick();
     expect(document.querySelector('button[aria-label="Expand sidebar"]')?.getAttribute('aria-expanded')).toBe('false');
     const sidebar = document.querySelector('aside');
     expect(sidebar?.querySelector('a[title="Back to workspace"]')?.getAttribute('href')).toBe('/dashboard');
-    expect(sidebar?.querySelector('nav a[title="Shared namespaces"][aria-current="page"]')?.getAttribute('href')).toBe('/admin/namespaces');
+    expect(sidebar?.querySelector('nav a[title="Access"][aria-current="page"]')?.getAttribute('href')).toBe('/admin/access');
     const account = sidebar?.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]')!;
     expect(account?.querySelector('svg')).not.toBeNull();
     account.focus();
@@ -105,7 +105,7 @@ describe('contextual sidebar rendering', (): void => {
     expect(document.querySelector('h1')?.textContent).toBe('Existing files page');
   });
 
-  test.each(['connectors', 'groups', 'namespaces', 'groupPermissions', 'insights', 'agentDiagnostics', 'systemSettings'] as const)('administration selects %s while preserving the page and identity frame', async (activeItem): Promise<void> => {
+  test.each(['connectors', 'access', 'insights', 'agentDiagnostics', 'systemSettings'] as const)('administration selects %s while preserving the page and identity frame', async (activeItem): Promise<void> => {
     component = mount(AdminShell, {
       target: document.body,
       props: {
@@ -116,8 +116,7 @@ describe('contextual sidebar rendering', (): void => {
     await tick();
     const links = Array.from(document.querySelectorAll('nav[aria-label="Administration navigation"] a'));
     expect(links.map((link): string | null => link.getAttribute('href'))).toEqual([
-      '/admin/connectors', '/admin/groups', '/admin/namespaces', '/admin/group-permissions/connectors',
-      '/admin/insights/agent-behaviour', '/admin/agent-diagnostics', '/admin/system-settings'
+      '/admin/connectors', '/admin/access', '/admin/insights/agent-behaviour', '/admin/agent-diagnostics', '/admin/system-settings'
     ]);
     expect(document.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
     expect(document.querySelector('nav a.section-start')).toBeNull();
@@ -181,7 +180,7 @@ describe('contextual sidebar rendering', (): void => {
     const dashboard = new URL('https://umbod.test/dashboard');
     const files = new URL(`https://umbod.test${destination}?sort=name#document`);
     const admin = new URL('https://umbod.test/admin/connectors');
-    const groups = new URL('https://umbod.test/admin/groups');
+    const groups = new URL('https://umbod.test/admin/access');
     const history = new WorkspaceNavigationHistory(dashboard, true);
     component = mount(AdminShell, {
       target: document.body,

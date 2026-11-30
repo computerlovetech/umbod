@@ -92,20 +92,20 @@ def test_credentials_and_ownership_fields_are_rejected(
 
 def test_publication_allows_group_connector_assignment_without_capabilities(client: TestClient) -> None:
     connector_id = client.post("/api/admin/connectors/mcp/personal-oauth", json=payload()).json()["connector_id"]
-    target_url = "/api/admin/mcp-permissions/assignable-targets"
+    target_url = "/api/admin/permissions/assignable-targets"
     assert client.get(target_url).json() == {"connectors": [], "capabilities": []}
     install_api_setup_validation(client, {}, connector_id)
     assert client.put(f"/api/admin/connectors/mcp/{connector_id}/publication").status_code == 200
     assert client.get(target_url).json() == {
-        "connectors": [{"connector_id": connector_id, "display_name": "Personal"}],
+        "connectors": [{"connector_id": connector_id, "display_name": "Personal", "icon_url": ""}],
         "capabilities": [],
     }
-    assert client.post("/api/admin/mcp-permissions/groups/team").status_code == 200
-    assigned = client.put("/api/admin/mcp-permissions/groups/team/permissions", json={
+    assert client.post("/api/admin/permissions/groups/team").status_code == 200
+    assigned = client.put("/api/admin/permissions/groups/team/permissions", json={
         "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
     })
     assert assigned.status_code == 200
-    assert client.get("/api/admin/mcp-permissions/groups/team").json()["connector_ids"] == [connector_id]
+    assert client.get("/api/admin/permissions/groups/team").json()["connector_ids"] == [connector_id]
     assert client.delete(f"/api/admin/connectors/mcp/{connector_id}/publication").status_code == 200
     assert client.get(target_url).json() == {"connectors": [], "capabilities": []}
 

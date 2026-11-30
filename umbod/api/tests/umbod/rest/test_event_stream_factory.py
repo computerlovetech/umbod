@@ -6,7 +6,7 @@ from messaging.models import MessagingEvent
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import AppConfig, InMemoryConnectorStoreConfig, McpConfig
 from umbod.core.messaging import DatabaseEventStream
-from umbod.mcp.messaging import McpMessagingAdapterFactory
+from umbod.mcp.messaging import McpHttpClientDisabled, McpMessagingAdapterFactory
 from umbod.rest.factories import ConfiguredEventStreamFactory
 
 
@@ -41,5 +41,5 @@ async def test_rest_factory_selects_shared_runtime_stream_for_sql_transport() ->
             )
         )
         assert await stream.list_after(0, 10) == [appended]
-        reader = McpMessagingAdapterFactory('sql', 'http://api', runtime.database).create_projection_reader()
+        reader = McpMessagingAdapterFactory('sql', 'http://api', runtime.database, McpHttpClientDisabled.DISABLED).create_projection_reader()
         assert await reader.list_after(0, 10) == [appended]

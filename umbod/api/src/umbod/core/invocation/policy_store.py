@@ -1,7 +1,8 @@
 from typing import Annotated, cast
 
-from pydantic import BaseModel, ConfigDict, Field as PydanticField
+from pydantic import ConfigDict, Field as PydanticField
 
+from umbod.proxies import Model
 from umbod.core.invocation.policy import (
     ConnectorInvocationPolicyKey,
     ConnectorInvocationPolicyConflict,
@@ -23,6 +24,7 @@ from umbod.core.persistence import (
     IntegerCodec,
     KeyCodec,
     Query,
+    ReadSession,
     RowCodec,
     Table,
     TableIdentity,
@@ -33,7 +35,7 @@ from umbod.core.persistence import (
 )
 
 
-class ConnectorInvocationPolicyRow(BaseModel):
+class ConnectorInvocationPolicyRow(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connector_kind: str
@@ -43,7 +45,7 @@ class ConnectorInvocationPolicyRow(BaseModel):
     revision: Annotated[int, PydanticField(ge=0)]
 
 
-class ConnectorInvocationPolicyRowKey(BaseModel):
+class ConnectorInvocationPolicyRowKey(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     connector_kind: str
@@ -94,7 +96,7 @@ def connector_invocation_policy_query(
 def connector_invocation_policy_record(
     row: ConnectorInvocationPolicyRow,
 ) -> ConnectorInvocationPolicyRecord:
-    if row.connector_kind not in ("native", "openapi", "downstream_mcp"):
+    if row.connector_kind not in ("native", "openapi", "downstream_mcp", "portable"):
         raise ValueError("Invalid stored connector kind")
     if row.mode not in ("direct", "ask"):
         raise ValueError("Invalid stored invocation policy mode")
@@ -107,6 +109,15 @@ def connector_invocation_policy_record(
         mode=row.mode,
         revision=row.revision,
     )
+
+
+async def read_connector_invocation_policy(
+    session: ReadSession, key: ConnectorInvocationPolicyKey
+) -> ConnectorInvocationPolicyRecord | None:
+    row = await session.find_one(
+        CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(key)
+    )
+    return None if row is None else connector_invocation_policy_record(row)
 
 
 def _policy_conflicts(
@@ -207,16 +218,13 @@ class DatabaseConnectorInvocationPolicyStore(ConnectorInvocationPolicyStore):
     async def get(
         self, key: ConnectorInvocationPolicyKey
     ) -> ConnectorInvocationPolicyRecord | None:
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
-            row = await session.find_one(
-                CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(key)
-            )
-        return None if row is None else connector_invocation_policy_record(row)
+        async with self._database.read_session() as session:
+            return await read_connector_invocation_policy(session, key)
 
     async def list(
         self, keys: tuple[ConnectorInvocationPolicyKey, ...]
     ) -> tuple[ConnectorInvocationPolicyRecord | None, ...]:
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
+        async with self._database.read_session() as session:
             rows = [
                 await session.find_one(
                     CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(key)
@@ -245,4 +253,5 @@ __all__ = [
     "connector_invocation_policy_query",
     "connector_invocation_policy_record",
     "delete_connector_invocation_policies",
+    "read_connector_invocation_policy",
 ]

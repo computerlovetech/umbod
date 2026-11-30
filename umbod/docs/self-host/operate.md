@@ -53,13 +53,23 @@ Umbod does not migrate the database between incompatible versions. Rehearse an u
 
 ## Map provider values to Umbod groups
 
-Create and manage Umbod groups in **Administration → Groups**. A Group ID is an Umbod identifier and cannot be changed after creation.
+Create and manage Umbod groups in **Administration → Access → Groups**. A Group ID is an Umbod identifier and cannot be changed after creation.
 
 OAuth sign-ins get ordinary group permissions only from saved mappings. After deploying without mappings, sign in as an administrator and open **System settings → Group mappings**. For each group whose access should be restored, enter the provider claim value, select the corresponding Umbod group, and save. A value identical to a Group ID still needs a mapping. Existing groups and their permissions do not need to be recreated.
 
 Umbod uses the configured OAuth issuer and `UMBOD_MCP_PERMISSION_CLAIM` for all mappings. Review saved mappings before changing either setting. Administrator membership is configured separately and does not depend on mappings. The Google MCP adapter does not currently expose the upstream issuer, so ordinary group mappings do not apply to those sign-ins.
 
 Saved changes take effect on subsequent REST and MCP requests without a restart. Removing all mappings revokes ordinary OAuth group access. The API and MCP workers must share the same application database, as they do in the standard Helm and Compose installations. Separate in-memory stores do not share saved mappings.
+
+## MCP agent tokens
+
+In **Administration → Access → Agent tokens**, administrators can issue, rotate, and revoke agent tokens. Choose 7, 30, 60, or 90 days, or choose **Never** for a token with no expiry. To issue a token through `POST /api/admin/tokens/agents`, specify an existing Umbod group and set `expires_at` to a future timestamp or explicitly to `null` for no expiry. The API returns the secret only on issuance or rotation. Store it in the agent's secret store and send it as a bearer credential on every HTTPS request to public `/mcp`. Do not put it in a URL.
+
+For clients that use `mcp.json`, set `mcpServers.umbod.url` to your Umbod HTTPS endpoint ending in `/mcp`. Set `mcpServers.umbod.headers.Authorization` to `Bearer` followed by a space and the agent token. If the client supports environment variable expansion in headers, reference `UMBOD_AGENT_TOKEN` there and supply the token through the client's environment instead of saving it in the JSON file.
+
+Agent tokens work with configured public OIDC authentication. REST and MCP workers must share the application database. Upgrade all workers before issuing a token with no expiry; older workers cannot read those credentials. The assigned Umbod group controls access to shared connector capabilities; provider group mappings only apply to human OAuth. Agent tokens cannot authenticate to REST, telemetry, or administrator MCP, and cannot use personal connectors, files, or tools that require human approval. Rotating or revoking a token invalidates the old bearer on the next MCP request, including in an existing session.
+
+After upgrading to this version, reconnect existing OAuth MCP sessions and restart any pending MCP approvals. Existing OAuth group mappings do not need to change.
 
 ## Administrator MCP
 

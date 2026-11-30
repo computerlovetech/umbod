@@ -55,6 +55,7 @@ from umbod.rest.instance_configuration import router as instance_configuration_r
 from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.rest.mcp_permissions import router as mcp_permission_router
 from umbod.rest.groups import router as groups_router
+from umbod.rest.agent_tokens import router as agent_tokens_router
 from umbod.rest.identity_directory.routes import admin_router as identity_directory_admin_router, personal_router as identity_directory_personal_router
 from umbod.rest.metrics import (
     AdminRestMetricsMiddleware,
@@ -71,6 +72,11 @@ from umbod.rest.settings import APISettings
 from umbod.rest.install import router as install_router
 from umbod.rest.system import router as system_router
 from umbod.rest.system_settings.routes import router as system_settings_router
+from umbod.rest.connectors.portable import (
+    PORTABLE_CONNECTORS_PREFIX,
+    router as portable_connector_router,
+)
+from umbod.rest.connectors.portable.runtime import open_admin_portable_runtime
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse
 from umbod.rest.telemetry_analytics import personal_router as personal_telemetry_analytics_router
@@ -89,7 +95,6 @@ from umbod.rest.users.jwks import (
     DisabledSigningKeyResolver,
     JwksSigningKeySetSource,
 )
-from umbod.rest.users.signing_keys import SigningKeyResolver
 
 
 OAuthDependencyOverrides = Mapping[Callable[..., object], Callable[..., object]]
@@ -187,8 +192,10 @@ def _mount_admin_app(
     admin_router = APIRouter()
     admin_router.include_router(connector_router)
     admin_router.include_router(capability_description_router)
-    admin_router.include_router(mcp_permission_router)
+    admin_router.include_router(mcp_permission_router, prefix="/permissions")
+    admin_router.include_router(mcp_permission_router, prefix="/mcp-permissions", include_in_schema=False)
     admin_router.include_router(groups_router)
+    admin_router.include_router(agent_tokens_router)
     admin_router.include_router(identity_directory_admin_router)
     admin_router.include_router(admin_overview_router)
     admin_router.include_router(agent_behaviour_router)
@@ -199,6 +206,7 @@ def _mount_admin_app(
     admin_router.include_router(instance_configuration_router)
     admin_router.include_router(filesystem_administration_router)
     admin_router.include_router(system_settings_router)
+    admin_router.include_router(portable_connector_router)
     admin_app = SubApiAppFactory(title="umbod-admin-api", router=admin_router).create()
     admin_app.dependency_overrides.update(oauth_dependencies)
     admin_routes = tuple(admin_router.routes)
@@ -216,8 +224,11 @@ def _mount_admin_app(
         request: Request, call_next: Callable[[Request], Awaitable[Response]],
     ) -> Response:
         response = await call_next(request)
+        portable_path = f"/api/admin{PORTABLE_CONNECTORS_PREFIX}"
         if (
             request.url.path.startswith("/api/admin/telemetry/")
+            or request.url.path == portable_path
+            or request.url.path.startswith(f"{portable_path}/")
             or "/agent-behaviour" in request.url.path
             or "/personal-oauth/setup" in request.url.path
         ):
@@ -306,18 +317,6 @@ def _mount_system_app(
     )
 
 
-def _create_lifespan(
-    metrics_server: RestMetricsServer,
-    persistence_runtime: PersistenceRuntime,
-    settings: APISettings,
-    analytics_runtime: TelemetryAnalyticsRuntime,
-) -> Callable[[FastAPI], AbstractAsyncContextManager[dict[str, SigningKeyResolver]]]:
-
-    return _create_configured_lifespan(
-        metrics_server, persistence_runtime, settings, True, analytics_runtime, True, True,
-    )
-
-
 def _create_configured_lifespan(
     metrics_server: RestMetricsServer,
     persistence_runtime: PersistenceRuntime,
@@ -326,10 +325,10 @@ def _create_configured_lifespan(
     analytics_runtime: TelemetryAnalyticsRuntime,
     manage_analytics: bool,
     manage_persistence: bool,
-) -> Callable[[FastAPI], AbstractAsyncContextManager[dict[str, SigningKeyResolver]]]:
+) -> Callable[[FastAPI], AbstractAsyncContextManager[dict[str, object]]]:
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[dict[str, SigningKeyResolver]]:
+    async def lifespan(_app: FastAPI) -> AsyncIterator[dict[str, object]]:
         resolver = (
             CachedSigningKeyResolver(
                 JwksSigningKeySetSource(
@@ -354,7 +353,11 @@ def _create_configured_lifespan(
                     await metrics_server.stop()
                 raise
             try:
-                yield {"profile_signing_key_resolver": resolver}
+                async with open_admin_portable_runtime() as portable_runtime:
+                    yield {
+                        "profile_signing_key_resolver": resolver,
+                        "admin_portable_runtime": portable_runtime,
+                    }
             finally:
                 if metrics_enabled:
                     await metrics_server.stop()
@@ -376,7 +379,7 @@ def create_app(*args: Any, **kwargs: Any) -> FastAPI:
     app_settings = create_app_arguments.settings or load_server_app_config(".env")
     return _create_application(
         create_app_arguments, app_settings,
-        create_configured_analytics_runtime(app_settings), True, create_rest_metrics_recorder(),
+        create_configured_analytics_runtime(app_settings), create_rest_metrics_recorder(),
     )
 
 
@@ -393,24 +396,6 @@ def create_app_with_dependency_factories(
         create_configured_analytics_runtime(app_settings), True,
         create_rest_metrics_recorder(), dependency_factories, True,
     )
-
-
-def create_app_with_analytics_runtime(
-    analytics_runtime: TelemetryAnalyticsRuntime, *args: Any, **kwargs: Any,
-) -> FastAPI:
-    return create_app_with_shared_metrics(
-        analytics_runtime, create_rest_metrics_recorder(), *args, **kwargs,
-    )
-
-
-def create_app_with_shared_metrics(
-    analytics_runtime: TelemetryAnalyticsRuntime,
-    metrics_recorder: RestMetricsRecorderExposer,
-    *args: Any, **kwargs: Any,
-) -> FastAPI:
-    create_app_arguments = _resolve_create_app_arguments(*args, **kwargs)
-    app_settings = create_app_arguments.settings or load_server_app_config(".env")
-    return _create_application(create_app_arguments, app_settings, analytics_runtime, False, metrics_recorder)
 
 
 def create_app_with_shared_persistence(
@@ -435,7 +420,6 @@ def _create_application(
     create_app_arguments: _CreateAppArguments,
     app_settings: APISettings,
     analytics_runtime: TelemetryAnalyticsRuntime,
-    manage_analytics: bool,
     metrics_recorder: RestMetricsRecorderExposer,
 ) -> FastAPI:
     app_settings.validate_rest_authentication()
@@ -446,7 +430,7 @@ def _create_application(
         app_settings, persistence_runtime, create_app_arguments.connector_registrations
     )
     return _assemble_application(
-        create_app_arguments, app_settings, analytics_runtime, manage_analytics,
+        create_app_arguments, app_settings, analytics_runtime, True,
         metrics_recorder, dependency_factories, True,
     )
 

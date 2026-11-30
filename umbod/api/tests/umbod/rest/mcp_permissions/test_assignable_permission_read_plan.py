@@ -1,5 +1,6 @@
 from collections import Counter
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from tests.umbod.rest.mcp_permissions.assignable_support import (
     AdminPermissionHttp,
@@ -10,6 +11,7 @@ from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABL
 from umbod.core.capabilities import CapabilityKind
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt,
+    DiscoveredServerIcon,
     DiscoveredToolWithoutOutputSchema,
     NoAuthConnectorDefinition,
     OAuthConnectorDefinition,
@@ -23,6 +25,12 @@ from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
 )
 from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
+from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
+from umbod.core.connectors.portable.drafts import DraftReceipt
+from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
+from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, MANAGED_TOOL_CATALOG_TABLE
+from umbod.core.identity.portable import portable_permission_id
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
@@ -51,6 +59,7 @@ async def seed_shared_capabilities(
         prompts=tuple(DiscoveredPrompt(
             name=key, title=f"Prompt {key}", description=key,
         ) for key in keys) if include_prompts else (),
+        server_icons=(DiscoveredServerIcon(src=f"https://example.invalid/{connector_id}.png"),),
     )))
     publishing = await factories.connector_publishing_store.create()
     await publishing.publish_connector(connector_id)
@@ -95,23 +104,32 @@ def test_empty_assignable_inventory_does_not_read_publication_or_activation(
     assert counts.reads == Counter({
         CONNECTOR_TABLE.name: 1,
         CONNECTOR_DEFINITION_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 2
+    assert counts.sessions == 3
 
 
-def test_personal_targets_without_catalogues_use_batched_publication_and_no_activation(
+def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_reads(
     admin_permission_http: AdminPermissionHttp,
 ) -> None:
     client, _, factories, counts = admin_permission_http
     connector_ids = ("personal-000", "personal-001")
     client.portal.call(seed_personal_definitions, factories, connector_ids)
+    icon_url = "https://example.invalid/personal.png?version=" + "a" * 2100
+    catalogs = factories.downstream_mcp_catalog_store.create()
+    client.portal.call(catalogs.replace, ReplaceToolCatalog(snapshot=ToolCatalogSnapshot(
+        connector_id=connector_ids[0],
+        discovered_at=datetime(2026, 1, 1, tzinfo=UTC),
+        tools=(),
+        server_icons=(DiscoveredServerIcon(src=icon_url),),
+    )))
 
     targets = read_assignable_targets(client, counts)
 
     assert targets.model_dump() == {
         "connectors": [
-            {"connector_id": connector_id, "display_name": connector_id.title()}
-            for connector_id in connector_ids
+            {"connector_id": connector_ids[0], "display_name": connector_ids[0].title(), "icon_url": icon_url},
+            {"connector_id": connector_ids[1], "display_name": connector_ids[1].title(), "icon_url": ""},
         ],
         "capabilities": [],
     }
@@ -120,8 +138,9 @@ def test_personal_targets_without_catalogues_use_batched_publication_and_no_acti
         CONNECTOR_DEFINITION_TABLE.name: 1,
         TOOL_CATALOG_TABLE.name: 2,
         PUBLICATION_STATE_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 5
+    assert counts.sessions == 6
 
     client.portal.call(withdraw_personal_publication, factories, connector_ids[0])
 
@@ -129,8 +148,7 @@ def test_personal_targets_without_catalogues_use_batched_publication_and_no_acti
 
     assert withdrawn_targets.model_dump() == {
         "connectors": [
-            {"connector_id": connector_id, "display_name": connector_id.title()}
-            for connector_id in connector_ids[1:]
+            {"connector_id": connector_ids[1], "display_name": connector_ids[1].title(), "icon_url": ""},
         ],
         "capabilities": [],
     }
@@ -153,7 +171,10 @@ def test_activation_snapshot_distinguishes_capability_kinds_with_the_same_key(
     targets = read_assignable_targets(client, counts)
 
     assert targets.model_dump() == {
-        "connectors": [{"connector_id": "shared", "display_name": "Shared"}],
+        "connectors": [{
+            "connector_id": "shared", "display_name": "Shared",
+            "icon_url": "https://example.invalid/shared.png",
+        }],
         "capabilities": [
             {
                 "connector_id": "shared", "capability_kind": kind,
@@ -168,7 +189,7 @@ def test_activation_snapshot_distinguishes_capability_kinds_with_the_same_key(
     }
     assert counts.reads[PUBLICATION_STATE_TABLE.name] == 1
     assert counts.reads[CAPABILITY_ACTIVATION_STATE_TABLE.name] == 1
-    assert counts.sessions == 4
+    assert counts.sessions == 5
 
 
 def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
@@ -188,8 +209,8 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
 
     assert targets.model_dump() == {
         "connectors": [
-            {"connector_id": "alpha", "display_name": "Alpha"},
-            {"connector_id": "zulu", "display_name": "Zulu"},
+            {"connector_id": "alpha", "display_name": "Alpha", "icon_url": "https://example.invalid/alpha.png"},
+            {"connector_id": "zulu", "display_name": "Zulu", "icon_url": "https://example.invalid/zulu.png"},
         ],
         "capabilities": [
             {
@@ -205,5 +226,40 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
         TOOL_CATALOG_TABLE.name: 2,
         PUBLICATION_STATE_TABLE.name: 1,
         CAPABILITY_ACTIVATION_STATE_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 5
+    assert counts.sessions == 6
+
+
+def test_portable_tools_are_assignable_without_reading_publication_or_activation(
+    admin_permission_http: AdminPermissionHttp,
+) -> None:
+    client, _, factories, counts = admin_permission_http
+    store = DatabaseManagedConnectorStore(factories.persistence_runtime.database)
+    receipt = client.portal.call(store.submit, PortableConnectorSubmission(
+        DraftReceipt(uuid4(), uuid4(), "a" * 64),
+        "validation-profile",
+        InactiveConnectorSnapshot(
+            declared_connector_id="greeting", display_name="Greeting", description="Returns a greeting.",
+            configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
+            tools=tuple(
+                PortableToolDescription(operation_name=key, description=key, input_schema={})
+                for key in ("hallo_world", "hello_world")
+            ),
+        ),
+    ))
+    permission_id = portable_permission_id(receipt.connector_id)
+
+    targets = read_assignable_targets(client, counts)
+
+    assert targets.model_dump() == {
+        "connectors": [{"connector_id": permission_id, "display_name": "Greeting", "icon_url": ""}],
+        "capabilities": [
+            {"connector_id": permission_id, "capability_kind": "tool", "capability_key": key, "display_name": key}
+            for key in ("hallo_world", "hello_world")
+        ],
+    }
+    assert counts.reads == Counter({
+        CONNECTOR_TABLE.name: 1, CONNECTOR_DEFINITION_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1, MANAGED_TOOL_CATALOG_TABLE.name: 1,
+    })

@@ -28,6 +28,71 @@ describe('persistent group permissions state', (): void => {
     state.dispose();
   });
 
+  it('loads only the requested group when a valid link changes the active editor', async (): Promise<void> => {
+    const { state, detail, writeSelectedGroup } = createWorkspace();
+    try {
+      state.activate('filesystem');
+      state.activate('connectors', 'b');
+      await vi.waitFor(() => expect(state.connectors?.editorStatus).toBe('ready'));
+      expect(state.selectedGroupId).toBe('b');
+      expect(detail).toHaveBeenCalledExactlyOnceWith('b', expect.any(AbortSignal));
+      expect(writeSelectedGroup).not.toHaveBeenCalled();
+    } finally {
+      state.dispose();
+    }
+  });
+
+  it.each([null, 'unknown'])('restores the same default for in-place and fresh navigation with group %s', (requestedGroupId): void => {
+    const retained = createWorkspace();
+    const fresh = createWorkspace();
+    try {
+      retained.state.activate('filesystem', 'b');
+      expect(retained.state.selectedGroupId).toBe('b');
+      retained.state.activate('filesystem', requestedGroupId);
+      fresh.state.activate('filesystem', requestedGroupId);
+      expect(retained.state.selectedGroupId).toBe('a');
+      expect(retained.state.selectedGroupId).toBe(fresh.state.selectedGroupId);
+    } finally {
+      retained.state.dispose();
+      fresh.state.dispose();
+    }
+  });
+
+  it('writes the latest user selection even before the preceding URL change is observed', (): void => {
+    const { state, writeSelectedGroup } = createWorkspace();
+    try {
+      state.activate('filesystem', 'a');
+      state.requestSelection('b');
+      state.requestSelection('a');
+      expect(writeSelectedGroup.mock.calls).toEqual([['b'], ['a']]);
+      expect(state.selectedGroupId).toBe('a');
+    } finally {
+      state.dispose();
+    }
+  });
+
+  it('keeps the current URL group while a stale link prompts to discard an existing draft', async (): Promise<void> => {
+    const { state, save, writeSelectedGroup } = createWorkspace();
+    try {
+      state.activate('connectors');
+      await vi.waitFor(() => expect(state.connectors?.editorStatus).toBe('ready'));
+      state.connectors!.setConnectorPermission('reports', true);
+      state.activate('filesystem', 'b');
+      expect(state.pendingSelection).toBe('b');
+      expect(state.selectedGroupId).toBe('a');
+      expect(writeSelectedGroup).toHaveBeenLastCalledWith('a');
+      state.resolveSelection('cancel');
+      expect(state.connectors?.hasUnsavedChanges).toBe(true);
+      state.activate('connectors', 'b');
+      state.resolveSelection('discard');
+      expect(state.selectedGroupId).toBe('b');
+      expect(writeSelectedGroup).toHaveBeenLastCalledWith('b');
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      state.dispose();
+    }
+  });
+
   it('guards group changes against hidden connector drafts and supports cancel or discard', async (): Promise<void> => {
     const { state } = createWorkspace();
     state.activate('connectors');

@@ -66,7 +66,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     ReplaceDownstreamConnectorAggregate,
     ReplaceHealth,
     UnpublishConnector,
-    UpdatePublishedConnectorPrefix,
+    UpdateDownstreamConnectorMetadata,
 )
 
 
@@ -190,13 +190,13 @@ class InMemoryDownstreamConnectorUnitOfWork:
             )
         PublicToolNameValidator().validate_unique(tuple(identities))
 
-    async def update_published_prefix(self, command: UpdatePublishedConnectorPrefix) -> None:
-        async def mutate() -> None:
-            await self._validate_namespace(command.definition, command.native_identities, False)
+    async def update_metadata(self, command: UpdateDownstreamConnectorMetadata) -> ConnectorDefinition:
+        async def mutate() -> ConnectorDefinition:
+            definition = command.apply(await self._definition(command.connector_id))
             await self._replace(
                 ReplaceDownstreamConnectorAggregate(
                     native_identities=command.native_identities,
-                    definition=command.definition,
+                    definition=definition,
                     credential=KeepCredential(),
                     catalog=KeepCatalog(),
                     health=KeepHealth(),
@@ -205,7 +205,9 @@ class InMemoryDownstreamConnectorUnitOfWork:
                 )
             )
 
-        await self._atomic(mutate, command.definition.connector_id)
+            return definition
+
+        return await self._atomic(mutate, command.connector_id)
 
     async def delete(self, command: DeleteDownstreamConnectorAggregate) -> None:
         async def mutate() -> None:

@@ -5,7 +5,7 @@ import { NamespaceManagementState } from '../filesystem/namespace-management-sta
 import { GroupPermissionsState } from './group-permissions-state.svelte';
 import type { GroupPermissionsLoader } from './group-permissions-loader';
 import type { GroupPermissionsSaver } from './group-permissions-saver';
-import type { GroupPermissionsTab } from './group-permissions-route-state.svelte';
+import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
 
 type WorkspaceGroup = Readonly<CatalogueGroup & { id: string }>;
 
@@ -28,8 +28,7 @@ export class GroupPermissionsWorkspaceState {
     initialGroupId: string | null = null,
     private readonly onSelection?: (id: string) => void
   ) {
-    const groups = catalogue();
-    this.selection = groups.find((group) => group.group_id === initialGroupId)?.group_id ?? groups[0]?.group_id ?? null;
+    this.selection = this.resolveGroupId(initialGroupId);
     this.namespaces = new NamespaceManagementState(namespaceAdministration, () => this.selectedGroupId);
   }
 
@@ -45,13 +44,18 @@ export class GroupPermissionsWorkspaceState {
   get busy(): boolean { return this.connectorState?.saving === true || this.namespaces.writing || this.namespaces.editorOpen || this.namespaces.confirmingDelete; }
   get dirty(): boolean { return this.connectorState?.hasUnsavedChanges === true || this.namespaces.hasUnsavedChanges; }
 
-  activate = (tab: GroupPermissionsTab): void => {
+  activate = (tab: GroupPermissionsTab, requestedGroupId?: string | null): void => {
     if (this.disposed) return;
     this.activeTab = tab;
+    if (requestedGroupId !== undefined) this.restoreRouteSelection(requestedGroupId);
     if (tab === 'filesystem') {
       void this.namespaces.ensureLoaded();
       return;
     }
+    this.loadConnectors();
+  };
+
+  private loadConnectors(): void {
     if (!this.connectorState) {
       this.connectorState = new GroupPermissionsState({
         groups: this.summaries,
@@ -63,34 +67,63 @@ export class GroupPermissionsWorkspaceState {
       }, null, this.selectedGroupId, this.loader, this.saver, this.target);
     }
     this.connectorState.synchronizeCatalogue(this.summaries);
-    if (this.selectedGroupId) this.connectorState.ensureSelection(this.selectedGroupId);
+    const selectedGroupId = this.selectedGroupId;
+    if (selectedGroupId !== null) this.connectorState.ensureSelection(selectedGroupId);
     this.connectorState.refreshRouteTarget();
-  };
+  }
 
   requestSelection = (id: string): void => {
-    if (this.disposed || this.busy || id === this.selectedGroupId || !this.groupEntries.some((group) => group.id === id)) return;
+    if (this.disposed || id === this.selectedGroupId || !this.hasGroup(id)) return;
+    if (this.trySelection(id)) this.completeUserSelection(id);
+  };
+
+  private resolveGroupId(requestedGroupId: string | null): string | null {
+    const groups = this.catalogue();
+    return groups.find((group) => group.group_id === requestedGroupId)?.group_id ?? groups[0]?.group_id ?? null;
+  }
+
+  private restoreRouteSelection(requestedGroupId: string | null): void {
+    const selectedGroupId = this.selectedGroupId;
+    const nextGroupId = this.resolveGroupId(requestedGroupId);
+    if (nextGroupId !== null && nextGroupId !== selectedGroupId && !this.trySelection(nextGroupId) && selectedGroupId !== null) {
+      this.onSelection?.(selectedGroupId);
+    }
+  }
+
+  private hasGroup(id: string): boolean {
+    return this.groupEntries.some((group) => group.id === id);
+  }
+
+  private trySelection(id: string): boolean {
+    if (this.busy) return false;
     if (this.dirty) {
       this.pending = id;
-      return;
+      return false;
     }
     this.commitSelection(id);
-  };
+    return true;
+  }
 
   resolveSelection = (decision: 'discard' | 'cancel'): void => {
     if (this.busy || this.disposed) return;
     const id = this.pending;
     this.pending = null;
-    if (decision === 'discard' && id !== null && this.groupEntries.some((group) => group.id === id)) {
+    if (decision === 'discard' && id !== null && this.hasGroup(id)) {
       this.connectorState?.discardSelectedDraft();
       this.namespaces.discardSelectedDraft();
       this.commitSelection(id);
+      this.completeUserSelection(id);
     }
   };
 
   private commitSelection(id: string): void {
+    this.pending = null;
     this.selection = id;
+  }
+
+  private completeUserSelection(id: string): void {
     this.onSelection?.(id);
-    if (this.activeTab === 'connectors') this.activate('connectors');
+    if (this.activeTab === 'connectors') this.loadConnectors();
   }
 
   dispose = (): void => {

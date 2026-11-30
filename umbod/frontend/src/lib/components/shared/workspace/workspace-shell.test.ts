@@ -79,16 +79,16 @@ describe('workspace shell public interface', () => {
   });
 
   test.each([
-    ['/admin/group-permissions/connectors', '/admin/group-permissions/filesystem', true],
-    ['/admin/group-permissions/filesystem', '/admin/group-permissions/connectors', true],
-    ['/admin/group-permissions/connectors', '/admin/group-permissions/connectors', false]
+    ['/admin/access/permissions/connectors', '/admin/access/permissions/filesystem', true],
+    ['/admin/access/permissions/filesystem', '/admin/access/permissions/connectors', true],
+    ['/admin/access/permissions/connectors', '/admin/access/permissions/connectors', false]
   ] as const)('permission navigation from %s to %s marks the content busy: %s', (origin, destination, busy): void => {
     navigating.from = { url: new URL(origin, 'https://umbod.test') };
     navigating.to = { url: new URL(destination, 'https://umbod.test') };
     const { body } = render(WorkspaceShell, { props: {
       workspaceLabel: 'Workspace', homeHref: '/dashboard',
-      navigationItems: [{ id: 'groupPermissions', label: 'Group permissions', href: '/admin/group-permissions/connectors' }],
-      activeItem: 'groupPermissions',
+      navigationItems: [{ id: 'access', label: 'Access', href: '/admin/access' }],
+      activeItem: 'access',
       children: createRawSnippet(() => ({ render: (): string => '<p>Permissions</p>' }))
     } });
     expect(body).toContain(`aria-busy="${busy}"`);
@@ -96,19 +96,21 @@ describe('workspace shell public interface', () => {
     expect(body.includes(' inert')).toBe(busy);
     const document = new Window().document;
     document.body.innerHTML = body;
-    expect(document.querySelector('nav a[aria-current="page"]')?.textContent.trim()).toBe('Group permissions');
+    expect(document.querySelector('nav a[aria-current="page"]')?.textContent.trim()).toBe('Access');
   });
 
   test.each([
-    ['/admin/group-permissions/connectors', '/admin/group-permissions/filesystem', false],
-    ['/admin/group-permissions/filesystem', '/admin/group-permissions/connectors', false],
-    ['/admin/group-permissions/connectors', '/admin/groups', true],
-    ['/admin/groups', '/admin/group-permissions/filesystem', true],
-    ['/admin/group-permissions-other', '/admin/group-permissions/filesystem', true]
+    ['/admin/access/permissions/connectors', '/admin/access/permissions/filesystem', false],
+    ['/admin/access/permissions/filesystem', '/admin/access/permissions/connectors', false],
+    ['/admin/access', '/admin/access/namespaces', false],
+    ['/admin/access/namespaces', '/admin/access/agent-tokens', false],
+    ['/admin/access/permissions/connectors', '/admin/connectors', true],
+    ['/admin/connectors', '/admin/access/permissions/filesystem', true],
+    ['/admin/access-other', '/admin/access/permissions/filesystem', true]
   ] as const)('scoped navigation from %s to %s marks shell pending: %s', (originPath, destinationPath, pending): void => {
     const state = new WorkspaceShellState(() => ({
-      activeItem: 'groupPermissions', navigationItems, originPath, destinationPath,
-      navigationScope: '/admin/group-permissions'
+      activeItem: 'access', navigationItems, originPath, destinationPath,
+      navigationScope: '/admin/access'
     }));
     expect(state.navigationPending).toBe(pending);
   });

@@ -37,7 +37,8 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 
 ## Connector and catalogue presentation
 
-- [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Persistent connector setup trigger and type picker; the active connector route supplies setup eligibility and opens its own form.
+- [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Persistent setup picker; routes supply creation actions for other kinds, while Portable opens an existing submission’s configuration.
+- [ConnectorKindBadge](../src/lib/components/admin/connectors/ConnectorKindBadge.svelte) — Compact connector-kind label for sidebar rows and detail headers; use separately from lifecycle and configuration status.
 - [ConnectorIcon](../src/lib/components/admin/connectors/ConnectorIcon.svelte) — Decorative image or initials in standard sizes; use for connector identity, with accessible naming supplied elsewhere.
 - [ConnectorSidebarList](../src/lib/components/admin/connectors/ConnectorSidebarList.svelte) — Controlled connector rows with optional linked peers; use to combine local selection and navigation in one sidebar.
 - [UnifiedConnectorWorkspace](../src/lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte) — Shared admin connector layout; use for mixed inventories with route-owned selection, details, and actions.
@@ -69,5 +70,6 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 - [Getting started composition](../src/lib/components/getting-started/README.md) — Feature-owned harness installer wizard and optional private script preparation.
 - [Account settings composition](../src/lib/components/settings/README.md) — Feature-owned profile and personal access navigation, token management, and telemetry setup.
 - [Files compositions](../src/lib/components/files/README.md) — Feature-owned Locations navigation, details, sharing and mutation workflows; reuse neutral layouts and controls, not these compositions.
+- [Portable connector composition](../src/lib/components/admin/portable-connectors/README.md) — Feature-owned configuration and publication plus staged tool settings; reuse the shared save bar, controls, and presenters.
 - [Component modules](../src/lib/components/README.md) — Browse all presentation modules; this index selects reusable building blocks rather than feature screens or actor-owned workflows.
 - [Shared UI boundaries](../../project/architecture-records/ADR-007-actor-specific-ui-composition.md) — Use shared presentation for common mechanics; keep actor-specific policy and data loading in feature compositions.

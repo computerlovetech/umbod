@@ -22,7 +22,7 @@
 </script>
 
 <div class="connection-actions" bind:this={view.root}>
-  <AdminSidebarActionMenu open={view.menuOpen} label={`Personal access actions for ${state.selection.display_name}`} onopenchange={view.setMenuOpen}>
+  <AdminSidebarActionMenu open={view.menuOpen} label={`Personal access actions for ${state.selection.display_name}`} tooltip="Personal access actions" onopenchange={view.setMenuOpen}>
     {#snippet menu()}
       {#each view.menuActions as action (action.id)}
         <Button variant="unstyled" type="button" role="menuitem" disabled={action.disabled} aria-describedby={action.reason ? `${reasonId}-${action.id}` : undefined} title={action.reason || undefined} data-destructive={action.destructive ? 'true' : undefined} onclick={() => act(action.id)}>{action.label}</Button>

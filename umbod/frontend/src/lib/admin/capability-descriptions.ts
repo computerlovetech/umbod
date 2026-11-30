@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-export const connectorKindSchema = z.enum(['native', 'downstream_mcp', 'openapi']);
-export const capabilityDescriptionSchema = z.string().trim().min(1).max(300).refine((value) => !/[\u0000-\u001f\u007f]/.test(value), 'Control characters are not allowed');
+export const connectorKindSchema = z.enum(['native', 'downstream_mcp', 'openapi', 'portable']);
+export const capabilityDescriptionSchema = z.string().trim().min(1).max(300).refine((value) => !/\p{Cc}/u.test(value), 'Control characters are not allowed');
 const revisionSchema = z.number().int().nonnegative();
 export const capabilityDescriptionOverrideSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('system'), revision: revisionSchema }).strict(),

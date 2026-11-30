@@ -98,7 +98,9 @@ def test_infrastructure_package_exports_public_kernel() -> None:
 
 def test_infrastructure_public_surface_is_composition_only() -> None:
     assert set(infrastructure.__all__) == {
+        'OutboundHttpBackend',
         'OutboundHttpClientFactory',
+        'OutboundHttpClientOptions',
         'open_anonymous_mcp_initialization',
         'open_official_mcp_registry',
         'migrate_local_content',
@@ -137,6 +139,8 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'create_filesystem_creation',
         'create_filesystem_uploads',
         'create_filesystem_sharing',
+        'open_portable_draft_validator',
+        'open_portable_tool_runtime',
     }
     forbidden = {
         'InMemoryDatabase',
@@ -271,7 +275,7 @@ def test_core_has_no_thin_backend_named_store_aliases() -> None:
                     violations.append(f'{path}:{node.lineno}:{node.name}')
     assert violations == []
 
-def test_connector_publishing_core_package_only_imports_core_modules() -> None:
+def test_connector_publishing_core_package_only_imports_core_modules_and_shared_model() -> None:
     publishing_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'core' / 'publishing'
     violations: list[str] = []
     for path in publishing_root.rglob('*.py'):
@@ -279,6 +283,8 @@ def test_connector_publishing_core_package_only_imports_core_modules() -> None:
         for node in ast.walk(tree):
             imported_modules: list[str] = []
             if isinstance(node, ast.ImportFrom):
+                if node.module == 'umbod.proxies' and [alias.name for alias in node.names] == ['Model']:
+                    continue
                 imported_modules.append(node.module or '')
             elif isinstance(node, ast.Import):
                 imported_modules.extend((alias.name for alias in node.names))
@@ -348,6 +354,7 @@ def test_infrastructure_contains_only_approved_io_composition_and_drivers() -> N
         'http',
         'key_value',
         'mcp_endpoint_access',
+        'mcp_oauth',
         'mcp_registry',
         'metrics',
         'persistence',

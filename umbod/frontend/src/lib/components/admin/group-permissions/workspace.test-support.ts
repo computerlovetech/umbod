@@ -14,6 +14,7 @@ interface WorkspaceFixture {
   detail: MockInstance<InMemoryGroupPermissionsLoader['loadGroup']>;
   targets: MockInstance<InMemoryGroupPermissionsLoader['loadAssignableTargets']>;
   save: Mock<(groupId: string) => Promise<GroupPermissionSet>>;
+  writeSelectedGroup: Mock<(groupId: string) => void>;
 }
 
 export const createWorkspace = (saver?: GroupPermissionsSaver, namespaces: NamespaceAdministration = new InMemoryNamespaceAdministration([], ['a', 'b'])): WorkspaceFixture => {
@@ -22,6 +23,7 @@ export const createWorkspace = (saver?: GroupPermissionsSaver, namespaces: Names
   const save = vi.fn(async (groupId: string): Promise<GroupPermissionSet> => ({ groupId, connectorIds: ['reports'], capabilities: [] }));
   const detail = vi.spyOn(loader, 'loadGroup');
   const targets = vi.spyOn(loader, 'loadAssignableTargets');
-  const state = new GroupPermissionsWorkspaceState(() => catalogue, loader, saver ?? { save }, () => null, namespaces);
-  return { state, catalogue, loader, detail, targets, save };
+  const writeSelectedGroup = vi.fn<(groupId: string) => void>();
+  const state = new GroupPermissionsWorkspaceState(() => catalogue, loader, saver ?? { save }, () => null, namespaces, null, writeSelectedGroup);
+  return { state, catalogue, loader, detail, targets, save, writeSelectedGroup };
 };

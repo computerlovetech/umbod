@@ -316,7 +316,7 @@ def test_malformed_schema_uses_fixed_fallback(schema: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("encoding", ["utf-8", "base64"])
 def test_invalid_content_errors_use_fixed_field_guidance(encoding: Literal["utf-8", "base64"]) -> None:
-    failure = invalid_content_error(encoding)
+    failure = invalid_content_error(encoding, "filesystem_upload")
     message = str(failure)
     assert failure.details.code == "filesystem_invalid_upload"
     assert failure.details.issues[0].field == ("content.text" if encoding == "utf-8" else "content.data")

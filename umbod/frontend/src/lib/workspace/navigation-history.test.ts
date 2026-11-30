@@ -7,7 +7,7 @@ function location(path: string): URL {
 
 describe('workspace navigation history', (): void => {
   test('direct administration entry returns to Dashboard without an entrance animation', (): void => {
-    const history = new WorkspaceNavigationHistory(location('/admin/groups'), true);
+    const history = new WorkspaceNavigationHistory(location('/admin/access'), true);
     expect(history.returnHref).toBe('/dashboard');
     expect(history.transition).toBeNull();
   });
@@ -17,11 +17,11 @@ describe('workspace navigation history', (): void => {
     history.completeNavigation(location(`${destination}?sort=name#selected`), true);
     history.startNavigation(location(`${destination}?sort=name#selected`), location('/admin/connectors'), true);
     history.completeNavigation(location('/admin/connectors'), true);
-    history.completeNavigation(location('/admin/groups'), true);
+    history.completeNavigation(location('/admin/access'), true);
     expect(history.returnHref).toBe(`${destination}?sort=name#selected`);
   });
 
-  test.each(['/login', '/admin', '/admin/groups', '/administrator', '/files-other', 'https://other.test/files'])('ignores non-workspace or administrative return destination %s', (path: string): void => {
+  test.each(['/login', '/admin', '/admin/access', '/administrator', '/files-other', 'https://other.test/files'])('ignores non-workspace or administrative return destination %s', (path: string): void => {
     const history = new WorkspaceNavigationHistory(location('/getting-started/telemetry'), true);
     history.completeNavigation(location(path), true);
     expect(history.returnHref).toBe('/getting-started/telemetry');
@@ -29,12 +29,12 @@ describe('workspace navigation history', (): void => {
 
   test.each([
     ['/dashboard', '/admin/connectors', 'forward'],
-    ['/admin/groups', '/getting-started/telemetry', 'backward'],
-    ['/admin/connectors', '/admin/groups', null],
+    ['/admin/access', '/getting-started/telemetry', 'backward'],
+    ['/admin/connectors', '/admin/access', null],
     ['/dashboard', '/files', null],
-    ['/login', '/admin/groups', null],
-    ['/files-other', '/admin/groups', null],
-    ['/dashboard', 'https://other.test/admin/groups', null]
+    ['/login', '/admin/access', null],
+    ['/files-other', '/admin/access', null],
+    ['/dashboard', 'https://other.test/admin/access', null]
   ] as const)('navigation from %s to %s selects %s sidebar motion', (from: string, to: string, transition): void => {
     const history = new WorkspaceNavigationHistory(location(from), true);
     history.startNavigation(location(from), location(to), true);
@@ -45,9 +45,9 @@ describe('workspace navigation history', (): void => {
     const history = new WorkspaceNavigationHistory(location('/files'), true);
     history.startNavigation(location('/files'), location('/admin/connectors'), true);
     expect(history.transition).toBe('forward');
-    history.startNavigation(location('/admin/connectors'), location('/admin/groups'), true);
+    history.startNavigation(location('/admin/connectors'), location('/admin/access'), true);
     expect(history.transition).toBeNull();
-    history.startNavigation(location('/admin/groups'), null, true);
+    history.startNavigation(location('/admin/access'), null, true);
     expect(history.transition).toBeNull();
     expect(history.returnHref).toBe('/files');
   });
@@ -62,19 +62,19 @@ describe('workspace navigation history', (): void => {
 
   test('captures fragment and shallow-history changes from the current successful source', (): void => {
     const history = new WorkspaceNavigationHistory(location('/files?sort=name'), true);
-    history.startNavigation(location('/files?sort=date#document'), location('/admin/groups'), true);
+    history.startNavigation(location('/files?sort=date#document'), location('/admin/access'), true);
     expect(history.returnHref).toBe('/files?sort=date#document');
-    history.startNavigation(location('/admin/groups'), location('/files?sort=name#earlier'), true);
+    history.startNavigation(location('/admin/access'), location('/files?sort=name#earlier'), true);
     history.completeNavigation(location('/files?sort=name#earlier'), true);
-    history.startNavigation(location('/files?sort=name#back'), location('/admin/groups'), true);
+    history.startNavigation(location('/files?sort=name#back'), location('/admin/access'), true);
     expect(history.returnHref).toBe('/files?sort=name#back');
   });
 
   test('error locations never replace a successful return destination and clear pending entrance motion', (): void => {
     const history = new WorkspaceNavigationHistory(location('/files'), true);
     history.completeNavigation(location('/files/missing'), false);
-    history.startNavigation(location('/files/missing'), location('/admin/groups'), false);
-    history.completeNavigation(location('/admin/groups'), false);
+    history.startNavigation(location('/files/missing'), location('/admin/access'), false);
+    history.completeNavigation(location('/admin/access'), false);
     expect(history.returnHref).toBe('/files');
     expect(history.transition).toBeNull();
   });

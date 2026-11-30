@@ -10,26 +10,16 @@ class ConnectorCapabilityPermissionResponse(Model):
     capability_key: str
 
 
-class ConnectorToolPermissionResponse(Model):
-    connector_id: str
-    operation_name: str
-
-
 class AssignableConnectorPermissionTargetResponse(Model):
     connector_id: str
     display_name: str
+    icon_url: str
 
 
 class AssignableCapabilityPermissionTargetResponse(Model):
     connector_id: str
     capability_kind: Literal["tool", "prompt", "resource", "resource_template"]
     capability_key: str
-    display_name: str
-
-
-class AssignableToolPermissionTargetResponse(Model):
-    connector_id: str
-    operation_name: str
     display_name: str
 
 

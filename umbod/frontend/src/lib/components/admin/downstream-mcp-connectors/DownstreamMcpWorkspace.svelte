@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { accessPaths } from '#lib/workspace/access-navigation.js';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { page } from '$app/state';
   import type { BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
@@ -129,7 +130,7 @@
 {/if}
 {#if form?.message && (form.status === 'stale' || form.status === 'conflict' || form.status === 'authentication' || form.status === 'invalid')}<p class="feedback" role="alert">{form.message}</p>{/if}
 {#if state.operations.busy}<p role="status" class="feedback">Updating MCP connector…</p>{/if}
-{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href="/admin/group-permissions/connectors">Permissions</a></p>{/if}
+{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href={accessPaths.connectors}>Permissions</a></p>{/if}
 {#if state.operations.blocked}<Button onclick={state.operations.reload}>Reload servers</Button>{/if}
 {#if !state.operations.blocked}
 <UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" onselect={(connector) => state.selectConnector(connector.id)}>
@@ -138,7 +139,7 @@
    {/snippet}
    {#snippet actions(item)}
     {#if selected && item.id === selected.connector_id}
-      <AdminSidebarActionMenu open={state.menuOpen} label={`Open actions for ${item.name}`} onopenchange={state.setMenuOpen}>
+      <AdminSidebarActionMenu open={state.menuOpen} label={`Open actions for ${item.name}`} tooltip="Connector actions" onopenchange={state.setMenuOpen}>
         {#snippet menu()}
           {#if selected.authorization_mode === 'personal'}
             <Button variant="unstyled" class="downstream-mcp-menu-item" role="menuitem" type="button" disabled={state.operations.locked || !selectedDetailReady} onclick={(event) => state.open('personal-edit', event.currentTarget, detailSelected)}>Edit</Button>
@@ -232,7 +233,12 @@
   <ConnectorCapabilities selected={selectedCapability} counts={capabilityCounts} currentUrl={new URL((page.shallow?.url ?? page.url).href)}>
    {#snippet children(activeCapability)}
    {#if activeCapability === 'tools'}
-    <section class="tools" aria-labelledby="mcp-tools-heading"><h3 id="mcp-tools-heading">Tools</h3>{#key detailSelected.connector_id}<DownstreamMcpToolCatalog connectorId={detailSelected.connector_id} tools={catalog?.tools ?? []} policies={invocationPolicies} onsaved={(connectorId, tools) => state.reconcileTools(connectorId, tools)} />{/key}</section>
+    <section class="tools" aria-labelledby="mcp-tools-heading">
+      <h3 id="mcp-tools-heading">Tools</h3>
+      {#key detailSelected.connector_id}
+        <DownstreamMcpToolCatalog connectorId={detailSelected.connector_id} tools={catalog?.tools ?? []} policies={invocationPolicies} onsaved={state.reconcileTools} onpoliciessaved={state.reconcileInvocationPolicies} />
+      {/key}
+    </section>
    {:else if activeCapability === 'prompts'}
     {#key detailSelected.connector_id}<DownstreamMcpPromptCatalog connectorId={detailSelected.connector_id} catalog={promptCatalog ?? emptyPromptCatalog()} onsaved={(connectorId, nextCatalog) => state.reconcilePrompts(connectorId, nextCatalog)} />{/key}
    {:else}

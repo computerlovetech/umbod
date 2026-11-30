@@ -23,7 +23,6 @@ from umbod.core.configuration.persistence import (
     ConnectorConfigurationRegistryProtocol,
     ConnectorConfigurationSecretProtocol,
     ConnectorConfigurationService,
-    EncryptedConnectorConfigurationQueryProtocol,
     EncryptedConnectorConfigurationStoreProtocol,
     EnvironmentConnectorConfigurationSecret,
 )
@@ -43,7 +42,6 @@ __all__ = [
     "ConnectorConfigurationService",
     "ConnectorConfigurationValidationError",
     "ConnectorCurrentConfigurationStore",
-    "EncryptedConnectorConfigurationQueryProtocol",
     "EncryptedConnectorConfiguration",
     "EncryptedConnectorConfigurationStoreProtocol",
     "EnvironmentConnectorConfigurationSecret",

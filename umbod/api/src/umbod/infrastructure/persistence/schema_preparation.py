@@ -18,9 +18,9 @@ from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_sc
 
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import PERSONAL_OAUTH_ATTEMPT_TABLE
 
-from pydantic import BaseModel
-
+from umbod.proxies import PydanticModel
 from umbod.core.agent_behaviour.schema import AGENT_BEHAVIOUR_TABLES
+from umbod.core.agent_tokens.schema import AGENT_CREDENTIAL_TABLES
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.capabilities.descriptions.stores.schema import (
     CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
@@ -45,11 +45,19 @@ from umbod.core.connectors.openapi.stores import (
     CURRENT_CATALOG_HEADER_TABLE,
 )
 from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
+from umbod.core.connectors.portable.managed.schema import (
+    MANAGED_CONFIGURATION_REJECTION_TABLE,
+    MANAGED_CONFIGURATION_TABLE,
+    MANAGED_CONNECTOR_TABLE,
+    MANAGED_CAPABILITY_DESCRIPTION_TABLE,
+    MANAGED_READINESS_TABLE,
+    MANAGED_TOOL_CATALOG_TABLE,
+)
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
 )
-from umbod.core.groups.stores.schema import GROUP_TABLE
+from umbod.core.groups.stores.schema import GROUP_INSTANCE_RESERVATION_TABLE, GROUP_TABLE
 from umbod.core.identity_directory.schema import DIRECTORY_TABLES
 from umbod.core.personal_access_tokens.install_claim_schema import INSTALL_CLAIM_TABLES
 from umbod.core.personal_access_tokens.schema import PERSONAL_ACCESS_TOKEN_TABLES
@@ -66,7 +74,7 @@ from umbod.core.filesystem.stores.namespaces import NAMESPACE_TABLE, adopt_exist
 from umbod.core.persistence import Database, Table
 from umbod.core.messaging import CHECKPOINT_TABLE, EVENT_TABLE
 
-APPLICATION_PERSISTENCE_TABLES: Sequence[Table[BaseModel, BaseModel]] = (
+APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = (
     NODE_TABLE,
     OWNER_TABLE,
     GRANT_TABLE,
@@ -79,12 +87,20 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[BaseModel, BaseModel]] = (
     CONNECTOR_INVOCATION_POLICY_TABLE,
     APPROVAL_NONCE_TABLE,
     GROUP_TABLE,
+    GROUP_INSTANCE_RESERVATION_TABLE,
     *DIRECTORY_TABLES,
     *PERSONAL_ACCESS_TOKEN_TABLES,
     *INSTALL_CLAIM_TABLES,
     *USAGE_TABLES,
     *AGENT_BEHAVIOUR_TABLES,
+    *AGENT_CREDENTIAL_TABLES,
     *PORTABLE_CONNECTOR_DRAFT_TABLES,
+    MANAGED_CONFIGURATION_REJECTION_TABLE,
+    MANAGED_CONNECTOR_TABLE,
+    MANAGED_CAPABILITY_DESCRIPTION_TABLE,
+    MANAGED_CONFIGURATION_TABLE,
+    MANAGED_READINESS_TABLE,
+    MANAGED_TOOL_CATALOG_TABLE,
     SYSTEM_SETTINGS_TABLE,
     PROVIDER_GROUP_MAPPINGS_TABLE,
     CONNECTOR_PERMISSION_TABLE,

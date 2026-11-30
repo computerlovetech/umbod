@@ -17,8 +17,8 @@ import {
   type UpdateGroupPermissionsRequest
 } from './group-permissions';
 
-const groupPermissionsPath = '/admin/mcp-permissions/group-permissions';
-const assignableTargetsPath = '/admin/mcp-permissions/assignable-targets';
+const groupPermissionsPath = '/admin/permissions/group-permissions';
+const assignableTargetsPath = '/admin/permissions/assignable-targets';
 
 function groupPath(groupId: string): string {
   return `${groupPermissionsPath}?group_id=${encodeURIComponent(groupId)}`;

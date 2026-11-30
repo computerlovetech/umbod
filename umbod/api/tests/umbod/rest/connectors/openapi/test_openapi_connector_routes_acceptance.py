@@ -90,7 +90,7 @@ def _publish_and_enable(client: TestClient, connector_id: str, *operation_ids: s
 
 
 def _assignable_targets(client: TestClient) -> dict[str, Any]:
-    response = client.get("/api/admin/mcp-permissions/assignable-targets")
+    response = client.get("/api/admin/permissions/assignable-targets")
     assert response.status_code == 200
     return response.json()
 
@@ -369,7 +369,7 @@ def test_openapi_connector_assignability_follows_publication_and_tool_activation
 
         _set_activations(client, connector_id, ("readItems",), "enabled")
         assert _assignable_targets(client) == {
-            "connectors": [{"connector_id": connector_id, "display_name": "Example"}],
+            "connectors": [{"connector_id": connector_id, "display_name": "Example", "icon_url": ""}],
             "capabilities": [
                 {
                     "connector_id": connector_id,

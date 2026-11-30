@@ -29,17 +29,22 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
         await client.call_tool(CREATE, {"parent_id": await root_id(client), "name": "schema-witness", "metadata": METADATA})
     await filesystem_invocation_mcp.runtime.reconcile()
     tools = await filesystem_invocation_mcp.server.list_tools()
-    assert len(tools) == 12
+    assert len(tools) == 13
     assert all(isinstance(tool, ObservedFunctionTool) for tool in tools)
     async with Client(filesystem_invocation_mcp.server) as client:
         descriptors = {tool.name: tool for tool in await client.list_tools()}
     assert set(descriptors) == {
         "filesystem_browse", "get_filesystem_node", "list_filesystem_children",
         "create_filesystem_file", "create_filesystem_directory", "filesystem_upload", "filesystem_delete_file",
-        "update_filesystem_node",
+        "update_filesystem_node", "filesystem_replace_content",
         "filesystem_begin_upload", "filesystem_complete_upload", "filesystem_share", "filesystem_search_sharing_recipients",
     }
     assert "Provide at least one of name, parent_id or metadata" in descriptors["update_filesystem_node"].description
+    replacement = descriptors["filesystem_replace_content"]
+    assert set(replacement.input_schema["required"]) == {"node_id", "expected_revision", "content"}
+    assert replacement.annotations.destructive_hint
+    for instruction in ("complete contents", "UTF-8", "base64", "empties the file", "10 MiB", "stale revision"):
+        assert instruction in replacement.description
     deletion_description = descriptors["filesystem_delete_file"].description
     assert "By default it also requires explicit human confirmation" in deletion_description
     assert "new direct calls" in deletion_description
@@ -52,7 +57,7 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
         Draft202012Validator.check_schema(tool.input_schema)
         Draft202012Validator.check_schema(tool.output_schema)
         mutation = name.startswith("create_") or name in {
-            "filesystem_browse", "filesystem_upload", "filesystem_delete_file", "filesystem_share", "update_filesystem_node",
+            "filesystem_browse", "filesystem_upload", "filesystem_delete_file", "filesystem_share", "update_filesystem_node", "filesystem_replace_content",
             "filesystem_begin_upload", "filesystem_complete_upload",
         }
         assert tool.annotations.read_only_hint == (not mutation)
@@ -80,6 +85,10 @@ async def test_discovery_schemas_validate_filesystem_argument_shapes(
         "filesystem_upload": [
             {**base, "content": {"encoding": "utf-8", "text": ""}},
             {**base, "content": {"encoding": "base64", "data": "YQ=="}},
+        ],
+        "filesystem_replace_content": [
+            {"node_id": identifier, "expected_revision": 1, "content": {"encoding": "utf-8", "text": ""}},
+            {"node_id": identifier, "expected_revision": 2, "content": {"encoding": "base64", "data": "YQ=="}},
         ],
         "filesystem_begin_upload": [{**base, "size_bytes": 0}],
         "filesystem_complete_upload": [{"upload_id": identifier}],

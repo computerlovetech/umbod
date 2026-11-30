@@ -5,9 +5,12 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.support.activation import InMemoryActivationStore
+from umbod.core.activation.catalog import KeySetActivationCatalog
+from umbod.core.activation.service import CapabilityActivationService, InMemoryActivationNotifier
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, DownstreamConnectorValidationFailed, DownstreamConnectorValidationResult, DownstreamConnectorValidationSucceeded, ProbeCapabilities, ProbeFailed, ScriptedDownstreamMcpProbe
-from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe, get_downstream_tool_activation_port
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -99,6 +102,20 @@ async def test_create_endpoint_not_found_returns_typed_422_and_persists_nothing(
     assert response.status_code == 422
     assert response.json()['detail'] == {'code': 'endpoint_not_found', 'message': 'No MCP server was found at that endpoint.', 'phase': 'validation', 'retryable': False, 'context': {}}
     assert client.get('/api/admin/connectors/mcp').json() == {'connectors': []}
+
+@pytest.mark.parametrize('display_name', ['Alpha', 'Renamed Alpha'])
+def test_metadata_patch_succeeds_when_downstream_is_unreachable(display_name: str) -> None:
+    with _client(validation_results=(
+        DownstreamConnectorValidationSucceeded(),
+        DownstreamConnectorValidationFailed(code='unreachable'),
+    )) as client:
+        created = client.post('/api/admin/connectors/mcp', json=_payload()).json()
+        connector_url = f"/api/admin/connectors/mcp/{created['connector_id']}"
+
+        response = client.patch(connector_url, json={'display_name': display_name})
+
+        assert response.status_code == 200
+        assert client.get(connector_url).json()['display_name'] == display_name
 
 @pytest.mark.asyncio
 async def test_failed_update_retains_prior_configuration() -> None:
@@ -231,6 +248,23 @@ def _downstream_client_with_tool(
     connector_id = client.post('/api/admin/connectors/mcp', json=_payload()).json()['connector_id']
     return (client, connector_id)
 
+def test_downstream_activation_read_excludes_tools_outside_selected_catalog() -> None:
+    client, connector_id = _downstream_client_with_tool()
+    store = InMemoryActivationStore()
+    newer_catalog = KeySetActivationCatalog(store, 'downstream_mcp', {connector_id: {'tool': ('new-tool', 'echo')}})
+
+    def activation_override() -> CapabilityActivationService:
+        return CapabilityActivationService(newer_catalog, store, InMemoryActivationNotifier())
+
+    admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
+    admin_app.dependency_overrides[get_downstream_tool_activation_port] = activation_override
+
+    response = client.get(f'/api/admin/connectors/mcp/{connector_id}/tools/activation')
+
+    assert response.status_code == 200
+    assert [tool['tool_id'] for tool in response.json()['tools']] == ['echo']
+
+
 @pytest.mark.asyncio
 async def test_downstream_activation_route_supports_partial_combined_and_revision_updates() -> None:
     (client, connector_id) = _downstream_client_with_tool()
@@ -274,17 +308,15 @@ async def test_downstream_activation_route_rejects_malformed_partial_items(item:
 
 @pytest.mark.asyncio
 async def test_published_downstream_connector_appears_in_assignable_permission_targets() -> None:
-    client = _client(capabilities=DiscoveredCapabilities(tools=(DiscoveredCapabilityTool(name='echo', title='Echo', description='Echoes the supplied message', input_schema={'type': 'object'}),)))
-    created = client.post('/api/admin/connectors/mcp', json=_payload())
-    assert created.status_code == 201
-    connector_id = created.json()['connector_id']
+    icon_url = 'https://example.test/icon.png'
+    client, connector_id = _downstream_client_with_tool((DiscoveredServerIcon(src=icon_url),))
     publication = client.put(f'/api/admin/connectors/mcp/{connector_id}/publication')
     activation = client.put(f'/api/admin/connectors/mcp/{connector_id}/tools/activation', json={'tools': [{'tool_id': 'echo', 'activation_status': 'enabled'}]})
-    response = client.get('/api/admin/mcp-permissions/assignable-targets')
+    response = client.get('/api/admin/permissions/assignable-targets')
     assert publication.status_code == 200
     assert activation.status_code == 200
     assert response.status_code == 200
-    assert response.json() == {'connectors': [{'connector_id': connector_id, 'display_name': 'Alpha'}], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
+    assert response.json() == {'connectors': [{'connector_id': connector_id, 'display_name': 'Alpha', 'icon_url': icon_url}], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
 
 
 def test_failed_rediscovery_then_reconnect_remembers_tool_permissions() -> None:

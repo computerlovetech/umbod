@@ -37,16 +37,16 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
 }
 
 describe('GroupPermissionsApi route contracts', () => {
-  test('list, get, and listAssignableTargets target the admin endpoints', () => {
+  test('list, get, and listAssignableTargets target the admin endpoints', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
     const api = new GroupPermissionsApi(transport);
-    void api.permissions.list();
-    void api.permissions.get('team a');
-    void api.permissions.listAssignableTargets();
+    await api.permissions.list();
+    await api.permissions.get('team a');
+    await api.permissions.listAssignableTargets();
 
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/groups' });
-    expect(calls[1]).toMatchObject({ method: 'GET', path: '/admin/mcp-permissions/group-permissions?group_id=team%20a' });
-    expect(calls[2]).toMatchObject({ method: 'GET', path: '/admin/mcp-permissions/assignable-targets' });
+    expect(calls[1]).toMatchObject({ method: 'GET', path: '/admin/permissions/group-permissions?group_id=team%20a' });
+    expect(calls[2]).toMatchObject({ method: 'GET', path: '/admin/permissions/assignable-targets' });
   });
 
   test.each(['.', '..', ' group / value '])('addresses exact group %s through query parameters', (groupId): void => {
@@ -55,8 +55,8 @@ describe('GroupPermissionsApi route contracts', () => {
     void api.permissions.get(groupId);
     void api.permissions.update(groupId, { connectors: [{ connector_id: 'c1', permission_status: 'enabled' }], capabilities: [] });
     expect(calls.map((call) => call.path)).toEqual([
-      `/admin/mcp-permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`,
-      `/admin/mcp-permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`
+      `/admin/permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`,
+      `/admin/permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`
     ]);
   });
 
@@ -77,7 +77,7 @@ describe('GroupPermissionsApi route contracts', () => {
 
     expect(calls[0]).toMatchObject({
       method: 'PUT',
-      path: '/admin/mcp-permissions/group-permissions?group_id=g1',
+      path: '/admin/permissions/group-permissions?group_id=g1',
       body: changes
     });
     expect(calls[0].inputSchema).toBe(updateGroupPermissionsRequestSchema);
@@ -97,8 +97,43 @@ describe('loadGroupPermissions', () => {
 
     expect(data.groups).toEqual([{ groupId: 'g1', label: 'g1', description: '', revision: 1 }, { groupId: 'g2', label: 'g2', description: '', revision: 1 }]);
     expect(data.preloadedGroup).toEqual({ groupId: 'g1', connectorIds: [], capabilities: [] });
-    expect(fetch).toHaveBeenCalledTimes(3);
-    expect(String(fetch.mock.calls[0]?.[0])).toMatch(/\/groups$/);
+    expect(fetch.mock.calls.map(([input]) => String(input))).toEqual([
+      '/api/admin/groups',
+      '/api/admin/permissions/group-permissions?group_id=g1',
+      '/api/admin/permissions/assignable-targets'
+    ]);
+  });
+
+  test('preserves URL and data URL icons and accepts empty or missing icons without fetching inventory', async (): Promise<void> => {
+    const url = 'https://example.com/reports.svg';
+    const dataUrl = 'data:image/svg+xml;base64,PHN2Zy8+';
+    const fetch = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
+      if (String(input) === '/api/admin/permissions/assignable-targets') {
+        return jsonResponse({
+          connectors: [
+            { connector_id: 'reports', display_name: 'Reports', icon_url: url },
+            { connector_id: 'mail', display_name: 'Mail', icon_url: dataUrl },
+            { connector_id: 'calendar', display_name: 'Calendar', icon_url: '' },
+            { connector_id: 'legacy', display_name: 'Legacy' },
+            { connector_id: 'null-icon', display_name: 'Null icon', icon_url: null }
+          ],
+          capabilities: [{ connector_id: 'reports', capability_kind: 'tool', capability_key: 'read', display_name: 'Read reports' }]
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const targets = await apiFromFetch(fetch).permissions.listAssignableTargets();
+
+    expect(targets.map(({ id, iconUrl }) => [id, iconUrl])).toEqual([
+      ['reports', url],
+      ['mail', dataUrl],
+      ['calendar', ''],
+      ['legacy', undefined],
+      ['null-icon', undefined]
+    ]);
+    expect(targets[0]?.capabilities).toEqual([{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }]);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   test('keeps blank legacy catalogue identities out of connector selection', async (): Promise<void> => {
@@ -194,6 +229,7 @@ describe('partial group permission updates', () => {
     };
 
     await expect(updateGroupPermissions(apiFromFetch(fetch), 'g1', changes)).resolves.toEqual({ status: 'saved', groupId: 'g1' });
+    expect(fetch.mock.calls[0][0]).toBe('/api/admin/permissions/group-permissions?group_id=g1');
     expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual(changes);
   });
 });

@@ -6,6 +6,7 @@ import pytest
 import pytest_asyncio
 from umbod.core.configuration import EncryptedConnectorConfiguration, EncryptedConnectorConfigurationStoreProtocol
 from umbod.core.configuration.persistence.stores.schema import CONNECTOR_CONFIGURATION_CONNECTOR_ID, CONNECTOR_CONFIGURATIONS, ENCRYPTED_CONNECTOR_CONFIGURATION_PROJECTION, ConnectorConfigurationKey, ConnectorConfigurationRecord
+from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database, TransactionMode, Equals, Query, Unordered, UpsertCommand
 
 
@@ -27,22 +28,21 @@ async def test_save_and_get_encrypted_configuration(store: EncryptedConnectorCon
     configuration = EncryptedConnectorConfiguration(connector_id='slack', ciphertext='encrypted-slack-configuration')
     await store.save_encrypted_configuration(configuration)
     assert await store.get_encrypted_configuration('slack') == configuration
-    assert await store.count_configurations_for_connector('slack') == 1
+    assert await store.get_encrypted_configuration('github') is None
 
 @pytest.mark.asyncio
 async def test_save_upserts_existing_encrypted_configuration(store: EncryptedConnectorConfigurationStoreProtocol) -> None:
     await store.save_encrypted_configuration(EncryptedConnectorConfiguration(connector_id='slack', ciphertext='first'))
     await store.save_encrypted_configuration(EncryptedConnectorConfiguration(connector_id='slack', ciphertext='second'))
     assert await store.get_encrypted_configuration('slack') == EncryptedConnectorConfiguration(connector_id='slack', ciphertext='second')
-    assert await store.count_configurations_for_connector('slack') == 1
 
 @pytest.mark.asyncio
 async def test_delete_encrypted_configuration_is_idempotent(store: EncryptedConnectorConfigurationStoreProtocol) -> None:
     await store.save_encrypted_configuration(EncryptedConnectorConfiguration(connector_id='slack', ciphertext='encrypted'))
     await store.delete_encrypted_configuration('slack')
+    assert await store.get_encrypted_configuration('slack') is None
     await store.delete_encrypted_configuration('slack')
     assert await store.get_encrypted_configuration('slack') is None
-    assert await store.count_configurations_for_connector('slack') == 0
 
 @pytest.mark.asyncio
 async def test_encrypted_configuration_projection_excludes_updated_at(database: Database) -> None:
@@ -54,10 +54,13 @@ async def test_encrypted_configuration_projection_excludes_updated_at(database: 
     assert result.model_dump() == {'connector_id': 'slack', 'ciphertext': 'encrypted'}
 
 @pytest.mark.asyncio
-async def test_store_instances_share_stored_configurations(database: Database) -> None:
+async def test_second_store_reads_shared_configuration_without_emitting_change_event(database: Database) -> None:
     writer = await create_encrypted_connector_configuration_store(database)
     reader = await create_encrypted_connector_configuration_store(database)
     configuration = EncryptedConnectorConfiguration(connector_id='slack', ciphertext='encrypted')
     await writer.save_encrypted_configuration(configuration)
+    event_stream = DatabaseEventStream(database)
+    events_before_read = await event_stream.list_after(0, 100)
+
     assert await reader.get_encrypted_configuration('slack') == configuration
-    assert await reader.count_configurations_for_connector('slack') == 1
+    assert await event_stream.list_after(0, 100) == events_before_read

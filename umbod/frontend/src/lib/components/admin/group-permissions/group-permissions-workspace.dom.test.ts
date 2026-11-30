@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { GroupPermissionSet } from '#lib/admin/group-permissions.js';
-import type { GroupPermissionsTab } from './group-permissions-route-state.svelte';
+import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
 import WorkspaceTestHarness from './WorkspaceTestHarness.test-support.svelte';
 import { createWorkspace } from './workspace.test-support';
 
@@ -32,6 +32,8 @@ describe('persistent group permissions composition', () => {
     const selectors = ['.workspace-shell', '[aria-label="Administration navigation"]', '.page-header', 'nav[aria-label="Group permission type"]', '.admin-split-workspace', 'aside[aria-label="Groups"]', '.groups', '.group-header'];
     const nodes = selectors.map((selector) => document.querySelector(selector));
     for (const node of nodes) expect(node).not.toBeNull();
+    const editorLinks = (): string[] => [...document.querySelectorAll('nav[aria-label="Group permission type"] a')].map((link) => link.getAttribute('href') ?? '');
+    expect(editorLinks()).toEqual(['/admin/access/permissions/connectors?group=a', '/admin/access/permissions/filesystem?group=a']);
     const grantedAccess = document.querySelector<HTMLInputElement>(grantedAccessSelector)!;
     grantedAccess.click();
     await settle();
@@ -52,8 +54,9 @@ describe('persistent group permissions composition', () => {
     const discard = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Discard changes')!;
     discard.click();
     await settle();
-    expect(document.querySelector('.group-header h2')?.textContent).toBe('Readers');
+    expect(document.querySelector('.group-header h3')?.textContent).toBe('Readers');
     expect(state.selectedGroupId).toBe('b');
+    expect(editorLinks()).toEqual(['/admin/access/permissions/connectors?group=b', '/admin/access/permissions/filesystem?group=b']);
     state.activate('filesystem');
     inputs.set('tab', 'filesystem');
     await settle();
@@ -91,7 +94,7 @@ describe('persistent group permissions composition', () => {
     expect(cancel).toBeDefined();
     cancel!.click();
     await settle();
-    expect(document.querySelector('.group-header h2')?.textContent).toBe('Operators');
+    expect(document.querySelector('.group-header h3')?.textContent).toBe('Operators');
     state.activate('filesystem');
     inputs.set('tab', 'filesystem');
     await settle();
@@ -103,7 +106,7 @@ describe('persistent group permissions composition', () => {
     expect(discard).toBeDefined();
     discard!.click();
     await settle();
-    expect(document.querySelector('.group-header h2')?.textContent).toBe('Readers');
+    expect(document.querySelector('.group-header h3')?.textContent).toBe('Readers');
     expect(document.querySelector<HTMLInputElement>('fieldset[aria-label="Access to Research"] input[value="none"]')?.checked).toBe(true);
     expect(document.querySelector<HTMLButtonElement>('button[aria-label="Save permissions"]')?.disabled).toBe(true);
     expect(document.querySelector('aside[aria-label="Groups"]')).toBe(sidebar);

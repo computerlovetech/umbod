@@ -21,6 +21,7 @@ from .ports import FilesystemCallerCapture, FilesystemServiceFactory
 from .deletion.ports import FilesystemDeletionApproval
 from .nodes.enrichment import enrich_nodes
 from .sharing.tools import FilesystemSearchSharingRecipientsTool, FilesystemShareTool
+from .replace_content import FilesystemReplaceContentTool
 from .update import FilesystemUpdateNodeTool
 from .uploads.one_shot import FilesystemUploadTool
 from .uploads.sessions import FilesystemBeginUploadTool, FilesystemCompleteUploadTool
@@ -38,6 +39,7 @@ def register_filesystem_tools(
         (FilesystemUploadTool(callers, services), frozenset()),
         (FilesystemBeginUploadTool(callers, services), frozenset()),
         (FilesystemCompleteUploadTool(callers, services), frozenset()),
+        (FilesystemReplaceContentTool(callers, services), frozenset()),
         (FilesystemUpdateNodeTool(callers, services), frozenset()),
         (FilesystemDeleteFileTool(callers, services, deletion_approval), frozenset()),
         (FilesystemSearchSharingRecipientsTool(callers, services), frozenset()),

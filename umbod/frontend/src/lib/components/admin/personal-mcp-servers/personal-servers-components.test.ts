@@ -28,7 +28,7 @@ const policyPanelProps = {
 describe('personal server administration presentation', () => {
   test('separates saved OAuth configuration from private user setup', (): void => {
     const body = render(PersonalServerPolicyPanel, { props: policyPanelProps }).body;
-    expect(body).not.toContain('href="/admin/group-permissions/connectors"');
+    expect(body).not.toContain('href="/admin/access/permissions/connectors"');
     expect(body).toContain('including tools found after rediscovery');
     expect(body).toContain('Managed by admins');
     expect(body).toContain('Automatic · Public');

@@ -3,7 +3,8 @@ import type { ConnectorListItem, ConnectorToolActivationStatus } from '#lib/admi
 import type { ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
 import { SelectionDetailController } from '#lib/components/admin/shared/selection-detail-controller.svelte.js';
 import { InMemorySelectionUrlAdapter, type SelectionUrlPort } from '#lib/components/admin/shared/selection-url-port.js';
-import type { InvocationPolicyMode, InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
+import type { InvocationPolicyConflict, InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
+import { InvocationPolicyDraftState } from './invocation-policy-draft-state.svelte.js';
 
 export type ConnectorToolActivationDraft = {
   operationName: string;
@@ -49,9 +50,7 @@ export class ConnectorListState {
   toolActivationDrafts = $state.raw<Record<string, ConnectorToolActivationStatus>>({});
   promptActivationDrafts = $state.raw<Record<string, CapabilityActivationStatus>>({});
   resourceActivationDrafts = $state.raw<Record<string, CapabilityActivationStatus>>({});
-  policies = $state.raw<Record<string, InvocationPolicyTool>>({});
-  persistedPolicies = $state.raw<Record<string, InvocationPolicyTool>>({});
-  policyConflicts = $state.raw<Record<string, boolean>>({});
+  readonly invocationPolicies = new InvocationPolicyDraftState();
   private readonly selection: SelectionDetailController<ConnectorListItem, ConnectorDetailBundle>;
 
   get selectedConnectorId(): string | null { return this.selection.selectedId; }
@@ -116,7 +115,7 @@ export class ConnectorListState {
   selectedResourceActivationDraftsJson = $derived(JSON.stringify(this.selectedResourceActivationDrafts));
 
   hasUnsavedToolChanges = $derived.by(() => {
-    return (this.selectedConnector?.tools.some((tool) => this.draftToolActivationStatus(tool.operationName) !== tool.activationStatus) ?? false) || this.changedPolicies.length > 0;
+    return (this.selectedConnector?.tools.some((tool) => this.draftToolActivationStatus(tool.operationName) !== tool.activationStatus) ?? false) || this.invocationPolicies.changes.length > 0;
   });
 
   hasUnsavedPromptChanges = $derived(this.selectedPromptActivationDrafts.length > 0);
@@ -143,8 +142,10 @@ export class ConnectorListState {
       loadDetail: options.loadDetail
         ? async (connectorId, signal) => {
             const bundle = await options.loadDetail!(connectorId, signal);
-            this.mountDetail(connectorId, bundle);
-            if (this.selectedConnectorId === connectorId) this.replacePolicies(bundle.invocationPolicies ?? []);
+            if (!signal?.aborted && this.selectedConnectorId === connectorId) {
+              this.mountDetail(connectorId, bundle);
+              this.invocationPolicies.replace(bundle.invocationPolicies ?? []);
+            }
             return bundle;
           }
         : undefined,
@@ -155,7 +156,7 @@ export class ConnectorListState {
         this.resetToolActivationDrafts();
         this.resetPromptActivationDrafts();
         this.resetResourceActivationDrafts();
-        this.replacePolicies([]);
+        this.invocationPolicies.replace([]);
       }
     });
     if (options.initialDetail && this.selectedConnectorId) {
@@ -169,7 +170,7 @@ export class ConnectorListState {
     const cached = this.selection.readDetail(connectorId);
     if (cached) {
       this.mountDetail(connectorId, cached);
-      this.replacePolicies(cached.invocationPolicies ?? []);
+      this.invocationPolicies.replace(cached.invocationPolicies ?? []);
     }
   };
 
@@ -248,40 +249,27 @@ export class ConnectorListState {
     return this.draftResourceActivationStatus(resourceId, kind) === 'enabled';
   };
 
-  policyMode = (toolId: string): InvocationPolicyMode => this.policies[toolId]?.mode ?? 'direct';
-  setPolicy = (toolId: string, mode: InvocationPolicyMode): void => {
-    if (this.policies[toolId]) this.policies = { ...this.policies, [toolId]: { ...this.policies[toolId], mode } };
-  };
-  changedPolicies = $derived.by(() => Object.values(this.policies).filter((policy) => this.persistedPolicies[policy.tool_id]?.mode !== policy.mode).map((policy) => ({ tool_id: policy.tool_id, mode: policy.mode, expected_revision: this.persistedPolicies[policy.tool_id].revision })));
-  invocationPoliciesJson = $derived.by(() => JSON.stringify({ tools: this.changedPolicies }));
-  reconcilePolicies = (policies: InvocationPolicyTool[], conflict = false): void => {
-    const incoming = Object.fromEntries(policies.map((policy) => [policy.tool_id, policy]));
-    this.persistedPolicies = { ...this.persistedPolicies, ...incoming };
-    if (!conflict) this.policies = { ...this.policies, ...incoming };
-    this.policyConflicts = conflict ? Object.fromEntries(policies.map((policy) => [policy.tool_id, true])) : {};
-    if (this.selectedConnectorId) this.cachePolicies(this.selectedConnectorId, Object.values(this.persistedPolicies));
+  reconcilePolicies = (policies: InvocationPolicyTool[]): void => {
+    this.invocationPolicies.accept(policies);
+    this.cachePolicies();
   };
 
   reconcileAuthoritativePolicies = (policies: InvocationPolicyTool[]): void => {
-    const incoming = Object.fromEntries(policies.map((policy) => [policy.tool_id, policy]));
-    const drafts = Object.fromEntries(Object.values(this.policies)
-      .filter((policy) => incoming[policy.tool_id] && incoming[policy.tool_id].mode !== policy.mode)
-      .map((policy) => [policy.tool_id, { ...incoming[policy.tool_id], mode: policy.mode }]));
-    this.persistedPolicies = incoming;
-    this.policies = { ...incoming, ...drafts };
-    if (this.selectedConnectorId) this.cachePolicies(this.selectedConnectorId, policies);
+    this.invocationPolicies.rebase(policies);
+    this.cachePolicies();
   };
 
-  private cachePolicies = (connectorId: string, policies: InvocationPolicyTool[]): void => {
-    this.selection.updateDetail(connectorId, (cached) => ({ ...cached, invocationPolicies: policies }));
+  recordPolicyConflicts = (conflicts: InvocationPolicyConflict[]): void => {
+    this.invocationPolicies.recordConflicts(conflicts);
+    this.cachePolicies();
   };
 
-  replacePolicies = (policies: InvocationPolicyTool[]): void => {
-    const incoming = Object.fromEntries(policies.map((policy) => [policy.tool_id, policy]));
-    this.persistedPolicies = incoming;
-    this.policies = incoming;
-    this.policyConflicts = {};
-  };
+  private cachePolicies(): void {
+    const connectorId = this.selectedConnectorId;
+    if (!connectorId) return;
+    const invocationPolicies = this.invocationPolicies.savedPolicies;
+    this.selection.updateDetail(connectorId, (cached) => ({ ...cached, invocationPolicies }));
+  }
 
   setToolActivation = (operationName: string, enabled: boolean): void => {
     this.toolActivationDrafts = {

@@ -30,7 +30,7 @@
         <strong>{labels[toast.variant]}</strong>
         <span>{toast.message}</span>
       </div>
-      <Button variant="quiet" size="compact" iconOnly onclick={() => state.dismiss(toast.id)} aria-label={`Dismiss ${labels[toast.variant].toLowerCase()} notification`}>
+      <Button variant="quiet" size="compact" iconOnly onclick={() => state.dismiss(toast.id)} aria-label={`Dismiss ${labels[toast.variant].toLowerCase()} notification`} tooltip="Dismiss notification">
         <span aria-hidden="true">×</span>
       </Button>
     </div>

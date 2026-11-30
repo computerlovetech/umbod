@@ -11,9 +11,9 @@ describe('shared group permissions presentation', () => {
     expect(body).toContain('aria-labelledby="group-permissions-title"');
     expect(body).toContain('Assign group access.');
     expect(body).not.toContain('Manage groups');
-    expect(body).not.toContain('href="/admin/groups"');
+    expect(body).not.toContain('href="/admin/access"');
     expect(body).toContain('Permission editor content');
-    expect(body).toMatch(new RegExp('href="/admin/group-permissions/' + activeTab + '"[^>]*aria-current="page"'));
+    expect(body).toMatch(new RegExp('href="/admin/access/permissions/' + activeTab + '"[^>]*aria-current="page"'));
     expect(body).not.toContain('Back to OpenAPI connector');
   });
 

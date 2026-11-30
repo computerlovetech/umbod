@@ -235,6 +235,15 @@ export class DownstreamMcpWorkspaceState {
     this.selection.updateDetail(connectorId, (cached) => cached.mode === 'shared' ? { ...cached, catalog: { ...cached.catalog, tools } } : cached);
   };
 
+  reconcileInvocationPolicies = (connectorId: string, policies: InvocationPolicyTool[]): void => {
+    this.selection.updateDetail(connectorId, (cached) => {
+      if (cached.mode !== 'shared') return cached;
+      const merged = new Map(cached.invocationPolicies?.map((policy) => [policy.tool_id, policy]));
+      for (const policy of policies) merged.set(policy.tool_id, policy);
+      return { ...cached, invocationPolicies: [...merged.values()] };
+    });
+  };
+
   reconcilePrompts = (connectorId: string, promptCatalog: PromptCatalog): void => {
     this.selection.updateDetail(connectorId, (cached) => cached.mode === 'shared' ? { ...cached, promptCatalog } : cached);
   };

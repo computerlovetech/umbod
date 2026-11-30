@@ -12,7 +12,7 @@ description: Buttons, fields, selection controls, form containers, and their sha
 
 - [TextAreaField](../src/lib/components/shared/TextAreaField.svelte) — Controlled labelled multiline input with native attributes and events; uses the same field and focus styling as plain and configuration text inputs.
 - [TextField](../src/lib/components/shared/TextField.svelte) — Controlled labelled plain text input with native attribute and event forwarding; use for non-credential text without configuration-secret behavior.
-- [Button](../src/lib/components/admin/shared/Button.svelte) — Native action button; use `variant="soft"` for a tinted secondary action or `variant="unstyled"` for a control with its own styling.
+- [Button](../src/lib/components/admin/shared/Button.svelte) — Native action button with visual variants and an optional hover and focus tooltip. Give icon-only buttons a separate accessible name.
 - [PlusIcon](../src/lib/components/shared/PlusIcon.svelte) — Decorative leading plus for labeled buttons that start creating a new item, not form submit buttons.
 - [ButtonLink](../src/lib/components/admin/shared/ButtonLink.svelte) — Native navigation anchor with the same presentation variants as Button; use for action-like links that retain href semantics.
 - [LoadingButton](../src/lib/components/admin/shared/LoadingButton.svelte) — Button with delayed loading feedback, native attribute forwarding, and immediate pending protection; supports the same variants and sizes.

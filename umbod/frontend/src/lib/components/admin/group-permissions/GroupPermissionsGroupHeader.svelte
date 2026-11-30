@@ -14,7 +14,7 @@
 <header class="group-header">
   <span class="avatar" aria-hidden="true">{initials(label)}</span>
   <div>
-    <h2>{label}</h2>
+    <h3>{label}</h3>
     {#if description}<p>{description}</p>{/if}
     <p>Group ID: <code>{groupId}</code></p>
   </div>
@@ -25,7 +25,7 @@
   .group-header { align-items: flex-start; display: flex; gap: 12px; margin-bottom: 6px; }
   .group-header > div { flex: 1; min-width: 0; }
   .avatar { align-items: center; background: var(--admin-ink); border-radius: 50%; color: var(--admin-on-action); display: inline-flex; flex-shrink: 0; font-size: 15px; font-weight: 700; height: 38px; justify-content: center; width: 38px; }
-  h2 { font-size: 22px; font-weight: 600; letter-spacing: -0.03em; margin: 0; overflow-wrap: anywhere; }
+  h3 { font-size: 22px; font-weight: 600; letter-spacing: -0.03em; margin: 0; overflow-wrap: anywhere; }
   p { color: var(--admin-muted); font-size: 13px; line-height: 1.55; margin: 0; overflow-wrap: anywhere; }
   @media (max-width: 640px) {
     .group-header { flex-wrap: wrap; }

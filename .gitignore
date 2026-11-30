@@ -2,6 +2,7 @@
 .agents/skills/
 .claude/skills/
 .github/skills/
+/.pi/
 __pycache__/
 .coverage
 .coverage.*

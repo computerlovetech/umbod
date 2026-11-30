@@ -2,7 +2,9 @@ from collections.abc import Iterable
 from enum import StrEnum
 from typing import Self, Union
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import ConfigDict, model_validator
+
+from umbod.proxies import Model
 
 from ..models import AccessGrant, NodeId, NodeKind, Ownership, Permission, Principal, RootParent
 from ..namespace import ROOT_ID
@@ -18,13 +20,14 @@ class FilesystemOperation(StrEnum):
     INSPECT = "inspect"
     LIST = "list"
     CREATE = "create"
+    REPLACE_CONTENT = "replace_content"
     UPDATE_METADATA = "update_metadata"
     READ = "read"
     DELETE = "delete"
     SHARE = "share"
 
 
-class AuthorizationNode(BaseModel):
+class AuthorizationNode(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     node_id: NodeId
@@ -32,7 +35,7 @@ class AuthorizationNode(BaseModel):
     parent_id: Union[NodeId, RootParent]
 
 
-class AuthorizationGrant(BaseModel):
+class AuthorizationGrant(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     node_id: NodeId
@@ -41,7 +44,7 @@ class AuthorizationGrant(BaseModel):
     recursive: bool
 
 
-class FilesystemAuthorizationSnapshot(BaseModel):
+class FilesystemAuthorizationSnapshot(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     nodes: tuple[AuthorizationNode, ...]
@@ -182,6 +185,8 @@ def permitted_operations(
             if Permission.WRITE in permissions:
                 operations.add(FilesystemOperation.CREATE)
         if node.kind == NodeKind.FILE:
+            if Permission.WRITE in permissions:
+                operations.add(FilesystemOperation.REPLACE_CONTENT)
             if Permission.READ in permissions:
                 operations.add(FilesystemOperation.READ)
             if Permission.DELETE in permissions:

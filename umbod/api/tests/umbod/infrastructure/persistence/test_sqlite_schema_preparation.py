@@ -3,12 +3,18 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
 import aiosqlite
 import pytest
 from messaging.models import MessagingEvent
 
+from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
+from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
 from umbod.core.messaging import DatabaseEventStream
+from umbod.core.persistence import InsertCommand, TransactionMode
 from umbod.infrastructure.persistence.sqlite.database import SQLiteDatabase
 from umbod.infrastructure.persistence.sqlite.factories import create_unpooled_sqlite_database
 from umbod.infrastructure.persistence.sqlite.schema_preparation import SQLiteCurrentSchemaPreparation
@@ -66,6 +72,67 @@ async def test_description_override_schema_initializes_idempotently(tmp_path: Pa
         ).fetchone()[0]
         assert "CHECK" in sql
         assert connection.execute('SELECT count(*) FROM connector_capability_description_overrides').fetchone()[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_legacy_description_override_upgrade_preserves_values_and_revisions(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-descriptions.sqlite"
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute(
+            """CREATE TABLE connector_capability_description_overrides (
+                connector_id TEXT PRIMARY KEY NOT NULL,
+                connector_kind TEXT NOT NULL CHECK (connector_kind IN ('native', 'downstream_mcp', 'openapi')),
+                state TEXT NOT NULL CHECK (state IN ('system', 'overridden')),
+                description TEXT,
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                CHECK ((state = 'system' AND description IS NULL) OR (state = 'overridden' AND description IS NOT NULL AND length(trim(description)) BETWEEN 1 AND 300))
+            )"""
+        )
+        connection.executemany(
+            "INSERT INTO connector_capability_description_overrides VALUES (?, ?, ?, ?, ?)",
+            (("legacy-system", "native", "system", None, 4),
+             ("legacy-override", "downstream_mcp", "overridden", "Kept description", 8)),
+        )
+
+    database = await _prepared_database(path)
+    store = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+    command = SetCapabilityDescriptionOverride(
+        key=ConnectorCapabilityDescriptionKey(
+            kind="portable", connector_id="portable:3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189",
+        ),
+        description="New Portable override",
+        expected_revision=0,
+    )
+    assert (await store.set(command)).revision == 1
+    await SQLiteCurrentSchemaPreparation(database).execute()
+
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute(
+            "SELECT connector_id, connector_kind, state, description, revision "
+            "FROM connector_capability_description_overrides ORDER BY revision"
+        ).fetchall() == [
+            (command.key.connector_id, "portable", "overridden", command.description, 1),
+            ("legacy-system", "native", "system", None, 4),
+            ("legacy-override", "downstream_mcp", "overridden", "Kept description", 8),
+        ]
+
+
+@pytest.mark.asyncio
+async def test_legacy_portable_submission_without_authored_description_uses_system_fallback(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-portable.sqlite"
+    earlier = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
+    await earlier.ensure_schema((MANAGED_CONNECTOR_TABLE,))
+    connector_id = uuid4()
+    async with earlier.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        assert await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=ManagedConnectorRow(
+            draft_id=str(uuid4()), connector_id=str(connector_id), revision_id=str(uuid4()), source_sha256="a" * 64,
+            profile_id="offline", status="inactive", declared_connector_id="legacy", display_name="Legacy connector",
+            description="Ordinary description is not an authored capability description",
+            configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
+        )))
+
+    upgraded = await _prepared_database(path)
+    assert await DatabaseManagedCapabilityDescriptionReader(upgraded).read(connector_id) == "Connector capabilities"
 
 
 @pytest.mark.parametrize(

@@ -1,12 +1,20 @@
 <script lang="ts">
+  import type { GroupPermissionsInitialTarget } from '#lib/admin/group-permissions.js';
   import SubpageNavigation from '#lib/components/shared/workspace/SubpageNavigation.svelte';
+  import { permissionEditorHref, type GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
 
-  let { activeTab }: { activeTab: 'connectors' | 'filesystem' } = $props();
-
-  const tabs = [
-    { id: 'connectors', label: 'Connectors', href: '/admin/group-permissions/connectors' },
-    { id: 'filesystem', label: 'Filesystem', href: '/admin/group-permissions/filesystem' }
-  ] as const;
+  let { activeTab, selectedGroupId, target }: {
+    activeTab: GroupPermissionsTab;
+    selectedGroupId: string | null;
+    target: GroupPermissionsInitialTarget | null;
+  } = $props();
 </script>
 
-<SubpageNavigation links={tabs} activeId={activeTab} label="Group permission type" />
+<SubpageNavigation
+  links={[
+    { id: 'connectors', label: 'Connectors', href: permissionEditorHref('connectors', selectedGroupId, target) },
+    { id: 'filesystem', label: 'Filesystem', href: permissionEditorHref('filesystem', selectedGroupId) }
+  ]}
+  activeId={activeTab}
+  label="Group permission type"
+/>

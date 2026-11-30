@@ -21,7 +21,7 @@ You need to be an administrator. All steps start in **Administration → Connect
 3. Approve the hostname the connector may call. Add authentication if the API needs it.
 4. Enable the tools you want to offer.
 5. Publish the connector.
-6. In **Administration → Permissions**, select a group and grant it the connector.
+6. In **Administration → Access → Permissions**, select a group and grant it the connector.
 
 **Check:** sign in as a member of that group, [connect an agent](connect-agents.md), and confirm it lists the tools.
 
@@ -41,7 +41,7 @@ First choose how users reach the server:
 2. Find the server in the MCP Registry or enter its endpoint URL. Add the shared credentials.
 3. Discover the tools and activate the ones you want to offer.
 4. Publish the connector.
-5. In **Administration → Permissions**, grant a group the connector and its tools.
+5. In **Administration → Access → Permissions**, grant a group the connector and its tools.
 
 ### Personal
 
@@ -58,7 +58,7 @@ First choose how users reach the server:
     With an existing client, register the callback URI Umbod shows you with the provider.
 
 4. Publish the connector.
-5. In **Administration → Permissions**, grant a group the connector.
+5. In **Administration → Access → Permissions**, grant a group the connector.
 
 !!! warning "A Personal grant covers every tool"
     Users in the group can use all tools the server exposes to them, including tools it adds later. Only register servers you trust.
@@ -86,7 +86,7 @@ OAuth sign-ins need saved mappings for ordinary group access, even when a provid
 Check in this order:
 
 1. The connector is published.
-2. The user's group has a grant in **Administration → Permissions**.
+2. The user's group has a grant in **Administration → Access → Permissions**.
 3. For Shared: the tool is activated.
 4. For Personal: the user chose **Enable access** and signed in, and the connector shows **Tools available**. If not, they choose **Retry loading tools**.
 5. The sign-in has not expired. Umbod does not renew it silently: the user chooses **Renew access** or signs in again.

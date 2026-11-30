@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from json import loads
 from typing import Any, Literal, NotRequired, TypedDict
 
@@ -25,9 +25,9 @@ class PortableManifest(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class PreparedPortableConnector:
-    source: str
-    _source_digest: bytes
-    _manifest_json: str
+    source: str = field(repr=False)
+    _source_digest: bytes = field(repr=False)
+    _manifest_json: str = field(repr=False)
 
     @property
     def manifest(self) -> PortableManifest:

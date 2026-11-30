@@ -52,11 +52,11 @@ def test_shared_registration_is_exact_idempotent_and_legacy_visible(
         "groups": [group_record(value) for value in (" Team ", "Team", "team")]
     }
     assert client.get("/api/admin/groups").json() == expected
-    assert client.get("/api/admin/mcp-permissions/groups").json() == {
+    assert client.get("/api/admin/permissions/groups").json() == {
         "groups": [{"group_id": value} for value in (" Team ", "Team", "team")]
     }
     assert (
-        client.get("/api/admin/mcp-permissions/groups/team").json()["connector_ids"]
+        client.get("/api/admin/permissions/groups/team").json()["connector_ids"]
         == []
     )
 
@@ -64,13 +64,13 @@ def test_shared_registration_is_exact_idempotent_and_legacy_visible(
 def test_legacy_registration_and_deletion_use_shared_catalogue(
     client: TestClient,
 ) -> None:
-    response = client.post("/api/admin/mcp-permissions/groups/legacy")
+    response = client.post("/api/admin/mcp-permissions/groups/legacy", follow_redirects=False)
     assert response.status_code == 200
     assert response.json()["status"] == "applied"
     assert client.get("/api/admin/groups").json() == {
         "groups": [group_record("legacy")]
     }
-    assert client.delete("/api/admin/mcp-permissions/groups/legacy").status_code == 200
+    assert client.delete("/api/admin/mcp-permissions/groups/legacy", follow_redirects=False).status_code == 200
     assert client.get("/api/admin/groups").json() == {"groups": []}
     assert client.delete("/api/admin/groups/unknown").status_code == 204
 
@@ -83,7 +83,7 @@ def test_body_deletion_and_query_permissions_preserve_exact_identifiers(
         client.post("/api/admin/groups", json={"group_id": group_id}).status_code == 204
     )
     detail = client.get(
-        "/api/admin/mcp-permissions/group-permissions", params={"group_id": group_id}
+        "/api/admin/permissions/group-permissions", params={"group_id": group_id}
     )
     assert detail.status_code == 200
     assert detail.json() == {
@@ -92,7 +92,7 @@ def test_body_deletion_and_query_permissions_preserve_exact_identifiers(
         "capabilities": [],
     }
     update = client.put(
-        "/api/admin/mcp-permissions/group-permissions",
+        "/api/admin/permissions/group-permissions",
         params={"group_id": group_id},
         json={
             "connectors": [{"connector_id": "absent", "permission_status": "disabled"}]
@@ -141,7 +141,7 @@ def test_observed_empty_identifier_supports_query_reads_and_body_deletion(
     client.portal.call(policies.add_grant, grant)
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("")]}
     detail = client.get(
-        "/api/admin/mcp-permissions/group-permissions", params={"group_id": ""}
+        "/api/admin/permissions/group-permissions", params={"group_id": ""}
     )
     assert detail.status_code == 200
     assert detail.json() == {
@@ -204,7 +204,7 @@ def test_registration_rejects_invalid_metadata(client: TestClient, payload: dict
 
 
 def test_unknown_permission_reads_do_not_register_groups(client: TestClient) -> None:
-    response = client.get("/api/admin/mcp-permissions/groups/unknown")
+    response = client.get("/api/admin/permissions/groups/unknown")
     assert response.status_code == 200
     assert response.json()["connector_ids"] == []
     assert response.json()["capabilities"] == []
@@ -250,7 +250,7 @@ def test_filesystem_reference_blocks_both_delete_routes(client: TestClient) -> N
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("filesystem-only")]}
     assert client.request("DELETE", "/api/admin/groups", json={"group_id": "filesystem-only"}).status_code == 409
     assert client.delete("/api/admin/groups/filesystem-only").status_code == 409
-    assert client.delete("/api/admin/mcp-permissions/groups/filesystem-only").status_code == 409
+    assert client.delete("/api/admin/permissions/groups/filesystem-only").status_code == 409
 
 
 def test_stale_namespace_save_does_not_register_rejected_group(client: TestClient) -> None:
@@ -273,7 +273,7 @@ def test_stale_namespace_save_does_not_register_rejected_group(client: TestClien
         ("put", "/api/admin/groups"),
         ("delete", "/api/admin/groups/team"),
         ("delete", "/api/admin/groups"),
-        ("put", "/api/admin/mcp-permissions/group-permissions?group_id=."),
+        ("put", "/api/admin/permissions/group-permissions?group_id=."),
     ],
 )
 def test_cookie_mutations_require_origin_and_marker(
@@ -318,13 +318,13 @@ def test_unauthenticated_group_routes_reject_requests() -> None:
         )
         assert (
             client.get(
-                "/api/admin/mcp-permissions/group-permissions", params={"group_id": "."}
+                "/api/admin/permissions/group-permissions", params={"group_id": "."}
             ).status_code
             == 401
         )
         assert (
             client.put(
-                "/api/admin/mcp-permissions/group-permissions",
+                "/api/admin/permissions/group-permissions",
                 params={"group_id": "."},
                 json={
                     "connectors": [

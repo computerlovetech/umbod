@@ -1,0 +1,165 @@
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from json import dumps
+
+from fastmcp.exceptions import ToolError
+from fastmcp.server.providers.base import Provider
+from fastmcp.tools import InputRequiredToolResult, ToolResult
+from fastmcp.tools.base import Tool
+from mcp.types import TextContent
+from pydantic import JsonValue
+
+from umbod.core.connectors.portable.managed.runtime_projection import (
+    DatabasePortableToolProjection,
+    PortableToolDescriptor,
+    PortableToolIneligible,
+)
+from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
+from umbod.core.identity.portable import portable_permission_id
+from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
+from umbod.mcp.connectors.portable.code_names import portable_code_function
+from umbod.mcp.connectors.portable.execution import (
+    PortableOperation,
+    PortableToolExecution,
+    PortableToolRuntimePool,
+)
+from umbod.mcp.connectors.portable.permissions import (
+    CachedPortableToolAuthority,
+    PortableToolGrants,
+)
+from umbod.mcp.connectors.portable.request import PortableRequestCaller
+
+
+class PortableToolVisibility:
+    def __init__(
+        self,
+        caller: PortableRequestCaller,
+        authority: CachedPortableToolAuthority,
+        pool: PortableToolRuntimePool,
+    ) -> None:
+        self._caller = caller
+        self._authority = authority
+        self._pool = pool
+
+    def capture(self) -> PortableToolGrants:
+        token = self._caller.current_token()
+        if token is None or isinstance(self._pool.runtime, PortableToolIneligible):
+            return PortableToolGrants(frozenset(), frozenset())
+        return self._authority.capture(token)
+
+
+class ManagedPortableTool(Tool):
+    def __init__(
+        self,
+        name: str,
+        descriptor: PortableToolDescriptor,
+        visibility: PortableToolVisibility,
+        execution: PortableToolExecution,
+    ) -> None:
+        tool = descriptor.tool
+        super().__init__(
+            name=name,
+            description=tool.description,
+            parameters=deepcopy(tool.input_schema),
+        )
+        self._operation = PortableOperation(
+            descriptor.connector_id, tool.operation_name
+        )
+        self._visibility = visibility
+        self._execution = execution
+
+    def is_visible(self) -> bool:
+        ref = self._operation.permission_ref
+        return self._visibility.capture().allows(ref.connector_id, ref.capability_key)
+
+    async def run(self, arguments: dict[str, JsonValue]) -> ToolResult:
+        result = await self._execution.invoke(self._operation, arguments)
+        if isinstance(result, InputRequiredToolResult):
+            return result
+        text = (
+            result
+            if isinstance(result, str)
+            else dumps(result, allow_nan=False, ensure_ascii=True)
+        )
+        return ToolResult(
+            content=[TextContent(type="text", text=text)],
+            structured_content={"result": result},
+        )
+
+
+class ManagedPortableToolProvider(Provider):
+    def __init__(
+        self,
+        projection: DatabasePortableToolProjection,
+        visibility: PortableToolVisibility,
+        execution: PortableToolExecution,
+        *,
+        code_mode: bool,
+    ) -> None:
+        super().__init__()
+        self._projection = projection
+        self._visibility = visibility
+        self._execution = execution
+        self._code_mode = code_mode
+        self._tools: dict[str, PortableToolDescriptor] = {}
+
+    async def reconcile(self) -> None:
+        descriptors = await self._projection.read_tools()
+        named = {
+            portable_public_tool_name(
+                entry.connector_id, entry.tool.operation_name
+            ): entry
+            for entry in descriptors
+        }
+        if len(named) != len(descriptors):
+            raise ValueError("Portable tool names are ambiguous")
+        self._tools = dict(sorted(named.items()))
+
+    def _visible_tools(self) -> tuple[tuple[str, PortableToolDescriptor], ...]:
+        grants = self._visibility.capture()
+        return tuple(
+            (name, descriptor)
+            for name, descriptor in self._tools.items()
+            if self._allows(grants, descriptor)
+        )
+
+    @staticmethod
+    def _allows(grants: PortableToolGrants, descriptor: PortableToolDescriptor) -> bool:
+        return grants.allows(portable_permission_id(descriptor.connector_id), descriptor.tool.operation_name)
+
+    async def _list_tools(self) -> Sequence[Tool]:
+        return tuple(
+            ManagedPortableTool(name, descriptor, self._visibility, self._execution)
+            for name, descriptor in self._visible_tools()
+        )
+
+    async def eligible_search_candidates(self) -> list[ConnectorToolSearchCandidate]:
+        return [
+            ConnectorToolSearchCandidate(
+                tool_name=name,
+                description=descriptor.tool.description,
+                connector_id=portable_permission_id(descriptor.connector_id),
+                connector_display_name=descriptor.connector_name,
+                connector_capability_description=descriptor.connector_capability_description,
+                operation_name=descriptor.tool.operation_name,
+                input_schema=deepcopy(descriptor.tool.input_schema),
+                code_function_name=(
+                    portable_code_function(descriptor.connector_id, descriptor.tool.operation_name)
+                    if self._code_mode else ""
+                ),
+            )
+            for name, descriptor in self._visible_tools()
+        ]
+
+    async def configured_tool_name_claims(self) -> tuple[str, ...]:
+        return tuple(self._tools)
+
+    async def owns_tool(self, tool_name: str) -> bool:
+        descriptor = self._tools.get(tool_name)
+        return descriptor is not None and self._allows(self._visibility.capture(), descriptor)
+
+    async def execute_tool(self, tool_name: str, arguments: Mapping[str, JsonValue]) -> ToolResult:
+        descriptor = self._tools.get(tool_name)
+        if descriptor is None:
+            raise ToolError("Portable tool is not available")
+        return await ManagedPortableTool(tool_name, descriptor, self._visibility, self._execution).run(dict(arguments))

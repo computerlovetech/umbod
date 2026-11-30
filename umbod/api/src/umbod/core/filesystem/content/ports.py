@@ -2,6 +2,7 @@ from typing import Protocol
 
 from umbod.core.callers import CallerSnapshot
 
+from ..access.models import CallerNodeSummary
 from ..browsing import NodeSummary
 from ..models import NodeId, NodeMetadata
 from ..ports import ByteStream
@@ -16,6 +17,10 @@ class FilesystemContent(Protocol):
         self, snapshot: CallerSnapshot, parent_id: NodeId, name: str,
         metadata: NodeMetadata, data: ByteStream,
     ) -> NodeSummary: ...
+
+    async def replace_content(
+        self, snapshot: CallerSnapshot, node_id: NodeId, data: ByteStream, *, expected_revision: int,
+    ) -> CallerNodeSummary: ...
 
     async def prepare_download(
         self, snapshot: CallerSnapshot, node_id: NodeId,

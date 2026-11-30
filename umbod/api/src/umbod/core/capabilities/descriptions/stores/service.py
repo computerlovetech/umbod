@@ -1,7 +1,8 @@
 from umbod.core.capabilities.descriptions.events import connector_capability_description_override_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from pydantic import BaseModel, ConfigDict
+from pydantic import ConfigDict
 
+from umbod.proxies import Model
 from umbod.core.capabilities.descriptions.overrides import (
     CapabilityDescriptionOverrideCorruptionError,
     CapabilityDescriptionOverrideState,
@@ -27,6 +28,7 @@ from umbod.core.persistence import (
     InsertCommand,
     OneOf,
     Query,
+    ReadSession,
     Table,
     TransactionMode,
     Unordered,
@@ -34,7 +36,7 @@ from umbod.core.persistence import (
 )
 
 
-class _OverrideMutation(BaseModel):
+class _OverrideMutation(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     key: ConnectorCapabilityDescriptionKey
@@ -64,36 +66,35 @@ class ConnectorCapabilityDescriptionOverrideStoreService:
     async def get(
         self, key: ConnectorCapabilityDescriptionKey
     ) -> CapabilityDescriptionOverrideState:
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
-            row = await session.find_one(
-                self._table,
-                Query(
-                    filter=Equals(CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID, key.connector_id),
-                    projection=AllFields(),
-                    ordering=Unordered(),
-                ),
-            )
-        if row is None:
-            return SystemCapabilityDescription(key=key, revision=0)
-        return self._decode_row(key, row)
+        async with self._database.read_session() as session:
+            return await self.get_in_session(session, key)
 
     async def get_many(
         self, keys: tuple[ConnectorCapabilityDescriptionKey, ...]
     ) -> tuple[CapabilityDescriptionOverrideState, ...]:
         if not keys:
             return ()
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
-            rows = await session.find_many(
-                self._table,
-                Query(
-                    filter=OneOf(
-                        CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID,
-                        tuple(key.connector_id for key in keys),
-                    ),
-                    projection=AllFields(),
-                    ordering=Unordered(),
+        async with self._database.read_session() as session:
+            return await self.get_many_in_session(session, keys)
+
+    async def get_many_in_session(
+        self,
+        session: ReadSession,
+        keys: tuple[ConnectorCapabilityDescriptionKey, ...],
+    ) -> tuple[CapabilityDescriptionOverrideState, ...]:
+        if not keys:
+            return ()
+        rows = await session.find_many(
+            self._table,
+            Query(
+                filter=OneOf(
+                    CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID,
+                    tuple(key.connector_id for key in keys),
                 ),
-            )
+                projection=AllFields(),
+                ordering=Unordered(),
+            ),
+        )
         by_id = {row.connector_id: row for row in rows}
         return tuple(
             self._decode_row(key, by_id[key.connector_id])
@@ -161,7 +162,7 @@ class ConnectorCapabilityDescriptionOverrideStoreService:
 
     async def get_in_session(
         self,
-        session: DatabaseSession,
+        session: ReadSession,
         key: ConnectorCapabilityDescriptionKey,
     ) -> CapabilityDescriptionOverrideState:
         row = await session.find_one(

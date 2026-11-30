@@ -22,7 +22,6 @@ from umbod.core.configuration.persistence.service import (
     ConnectorConfigurationService,
 )
 from umbod.core.configuration.persistence.stores import (
-    EncryptedConnectorConfigurationQueryProtocol,
     EncryptedConnectorConfigurationStoreProtocol,
 )
 
@@ -32,7 +31,6 @@ __all__ = [
     "ConnectorConfigurationRegistryProtocol",
     "ConnectorConfigurationSecretProtocol",
     "ConnectorConfigurationService",
-    "EncryptedConnectorConfigurationQueryProtocol",
     "EncryptedConnectorConfigurationStoreProtocol",
     "EnvironmentConnectorConfigurationSecret",
     "TextCipher",

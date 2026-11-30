@@ -1,15 +1,15 @@
-import asyncio
 import json
 from typing import Any, Protocol
-from urllib.error import HTTPError
-from urllib.request import urlopen
 
 from pydantic import SecretStr, TypeAdapter
-from umbod.mcp.proxies import Model
 
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
-from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
+from umbod.core.network.http import AsyncHttpClient
+from umbod.core.publishing import ConnectorPublishingStore
+from umbod.mcp.proxies import Model
+
+from .infrastructure.runtime_state_http import get_optional_runtime_state_body, get_runtime_state_body
 
 
 class ConnectorRuntimeState(Model):
@@ -99,33 +99,23 @@ class RuntimeConnectorToolReconciler(Protocol):
 
 
 class HttpConnectorRuntimeStateReader:
-    def __init__(self, api_base_url: str) -> None:
+    def __init__(self, api_base_url: str, client: AsyncHttpClient) -> None:
         self._api_base_url = api_base_url.rstrip("/")
+        self._client = client
         self._state_adapter = TypeAdapter(ConnectorRuntimeState)
         self._states_adapter = TypeAdapter(list[ConnectorRuntimeState])
 
     async def get_connector_runtime_state(self, connector_id: str) -> ConnectorRuntimeState | None:
-        return await asyncio.to_thread(self._get_connector_runtime_state_sync, connector_id)
+        url = f"{self._api_base_url}/system/connectors/{connector_id}/runtime-state"
+        body = await get_optional_runtime_state_body(self._client, url)
+        if body is None:
+            return None
+        return self._state_adapter.validate_python(json.loads(body.decode("utf-8")))
 
     async def list_connector_runtime_states(self) -> list[ConnectorRuntimeState]:
-        return await asyncio.to_thread(self._list_connector_runtime_states_sync)
-
-    def _get_connector_runtime_state_sync(self, connector_id: str) -> ConnectorRuntimeState | None:
-        url = f"{self._api_base_url}/system/connectors/{connector_id}/runtime-state"
-        try:
-            with urlopen(url, timeout=10) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except HTTPError as error:
-            if error.code == 404:
-                return None
-            raise
-        return self._state_adapter.validate_python(payload)
-
-    def _list_connector_runtime_states_sync(self) -> list[ConnectorRuntimeState]:
         url = f"{self._api_base_url}/system/connectors/runtime-state"
-        with urlopen(url, timeout=10) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        return self._states_adapter.validate_python(payload)
+        body = await get_runtime_state_body(self._client, url)
+        return self._states_adapter.validate_python(json.loads(body.decode("utf-8")))
 
 
 class ConnectorRuntimeStateSink(Protocol):

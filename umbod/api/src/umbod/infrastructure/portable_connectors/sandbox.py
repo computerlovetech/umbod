@@ -29,7 +29,10 @@ PORTABLE_LIMITS: ResourceLimits = {
     "max_recursion_depth": 128,
     "max_total_sleep_secs": 5,
 }
-_INVOKE = "connector._handler(_umbod_handler_id)(**_umbod_arguments)"
+_INVOKE = (
+    "_umbod_result = connector._handler(_umbod_handler_id)(**_umbod_arguments)\n"
+    "await _umbod_result if type(_umbod_result).__name__ == 'coroutine' else _umbod_result"
+)
 _INVOKE_HTTP = (
     "from umbod_http_binding import dispatch as _umbod_dispatch\n"
     "from umbod_sdk.connectors.http import HttpContext as _UmbodHttpContext\n"
