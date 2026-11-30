@@ -24,7 +24,7 @@ def test_managed_namespace_operations_exclude_root_inspection_and_sharing(kind: 
     snapshot = FilesystemAuthorizationSnapshot(nodes=nodes, ownerships=(), grants=(), namespaces=(namespace,))
     expected = {FilesystemOperation.HOME, FilesystemOperation.INSPECT, FilesystemOperation.LIST, FilesystemOperation.CREATE, FilesystemOperation.UPDATE_METADATA}
     if kind == NodeKind.FILE:
-        expected.update({FilesystemOperation.READ, FilesystemOperation.DELETE})
+        expected.update({FilesystemOperation.READ, FilesystemOperation.DELETE, FilesystemOperation.REPLACE_CONTENT})
     expected.add(FilesystemOperation.SHARE)
     assert permitted_operations(snapshot, identity) == expected
     assert permitted_operations(snapshot.model_copy(update={"namespaces": ()}), identity) == {FilesystemOperation.HOME}

@@ -23,6 +23,7 @@ These tools are permission-filtered and are not available on connector-scoped en
 | `create_filesystem_directory` | `parent_id`, `name`, `metadata`. | Summary of the new empty directory. |
 | `create_filesystem_file` | `parent_id`, `name`, `metadata`. | Summary and resource link for the new empty file. |
 | `update_filesystem_node` | `node_id`, current `expected_revision`, and at least one of `name`, `parent_id`, or `metadata`. | Updated node summary. Omitted fields and file bytes are preserved. Moves stay within a namespace; namespace roots allow metadata changes only. |
+| `filesystem_replace_content` | `node_id`, `expected_revision`, and complete `content` using the same UTF-8 or base64 shape as `filesystem_upload`. | Updated file summary, revision, and resource link. Empty content empties the file. The 10 MiB decoded limit and lower server limits apply. |
 | `filesystem_delete_file` | `node_id` and current `expected_revision`. | `{node_id, deleted: true}`. File only; no trash, restore, or secure erasure. Human confirmation is required by default. |
 | `filesystem_upload` | `parent_id`, `name`, `metadata`, and `content` with `encoding: utf-8` and `text`, or `encoding: base64` and `data` (canonical padded base64). | New file summary (without `sharing`) and resource link. The decoded size limit is 10 MiB, subject to lower server limits. |
 | `filesystem_begin_upload` | `parent_id`, `name`, `metadata`, exact `size_bytes`, and optional lowercase hexadecimal `expected_sha256`. | `upload_id`, `expires_at`, `transfer` instructions for HTTP PUT, and `complete_tool`. PUT alone does not publish. |
@@ -50,6 +51,7 @@ Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a 
 
 - **Find a destination:** `filesystem_browse` with operation `namespaces` lists the personal and shared namespaces. Operation `home` returns the personal default. Use the returned UUIDs as `parent_id`, never invented paths, and check `permissions.can_write`.
 - **Read:** files have the URI `umbod://filesystem/files/{node_id}`. Read them with MCP `resources/read`. Text types return UTF-8 text, other types return base64. Reads are never truncated: a file above the preview limit fails, so download it over [REST](rest-api.md#files).
+- **Edit an existing file:** Read the file and use the revision associated with that read as `expected_revision` when calling `filesystem_replace_content`. If your client hides the read revision, inspect the node before reading and use that earlier revision. Replacement requires discover and write permission on the file. If the revision is stale, reread the current file and reapply the intended edit before saving.
 - **Upload a small file:** `filesystem_upload` with inline content.
 - **Upload a large file:** call `filesystem_begin_upload` with the exact byte count, `PUT` the bytes to the returned URL with the returned headers and nothing else, then call `filesystem_complete_upload`. The file exists only after completion. Treat the URL as a secret. Sessions expire after one hour.
 - **Retry safely:** begin is not idempotent. After an uncertain `PUT`, call complete instead of starting again.

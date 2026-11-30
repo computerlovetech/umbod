@@ -26,6 +26,8 @@ def _prefix(name: str) -> str:
         return "filesystem_invalid_upload: Invalid upload arguments"
     if name in {"filesystem_share", "filesystem_search_sharing_recipients"}:
         return "filesystem_invalid_sharing: Invalid filesystem sharing arguments"
+    if name == "filesystem_replace_content":
+        return "filesystem_invalid_replacement: Invalid replacement arguments"
     if name == "filesystem_delete_file":
         return "filesystem_invalid_delete: Invalid file deletion arguments"
     if name == "filesystem_browse":
@@ -36,6 +38,8 @@ def _prefix(name: str) -> str:
 
 
 def _correction(kind: str, path: tuple[str, ...], fields: DeclaredArgumentFields, name: str) -> str:
+    if name == "filesystem_replace_content" and path == ("expected_revision",):
+        return "Supply the positive integer revision of the file version being replaced."
     if kind == "extra_forbidden":
         return "Remove undeclared fields."
     if kind == "missing":
@@ -94,7 +98,7 @@ def argument_validation_error(tool: Tool, error: ModelValidationError) -> Builti
     return _argument_error(tool.name, diagnostics.issues, truncated=diagnostics.truncated)
 
 
-def invalid_content_error(encoding: Literal["utf-8", "base64"]) -> BuiltinToolArgumentError:
+def invalid_content_error(encoding: Literal["utf-8", "base64"], tool_name: str) -> BuiltinToolArgumentError:
     issue = (
         ToolArgumentIssue(
             field="content.text", reason="invalid_encoding",
@@ -105,7 +109,7 @@ def invalid_content_error(encoding: Literal["utf-8", "base64"]) -> BuiltinToolAr
             correction="Use canonical padded base64 for the original bytes.",
         )
     )
-    return _argument_error("filesystem_upload", (issue,), truncated=False)
+    return _argument_error(tool_name, (issue,), truncated=False)
 
 
 class FilesystemArgumentErrorsTool(Tool):

@@ -28,7 +28,7 @@ FILESYSTEM_TOOLS = frozenset({
     "create_filesystem_file", "create_filesystem_directory", "filesystem_upload",
     "filesystem_begin_upload", "filesystem_complete_upload",
     "filesystem_delete_file", "filesystem_share", "filesystem_search_sharing_recipients",
-    "update_filesystem_node",
+    "update_filesystem_node", "filesystem_replace_content",
 })
 
 

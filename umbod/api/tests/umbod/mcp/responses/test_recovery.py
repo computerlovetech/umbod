@@ -19,6 +19,7 @@ from umbod.mcp.responses.rendering import render_response_guidance
         ("filesystem_browse", {"operation": "namespaces"}, "namespace"),
         ("create_filesystem_file", {}, "original parent"),
         ("create_filesystem_directory", {}, "original parent"),
+        ("filesystem_replace_content", {}, "original file and its current revision"),
         ("filesystem_upload", {}, "original destination"),
         ("filesystem_begin_upload", {}, "staging session was created"),
         ("filesystem_complete_upload", {}, "same upload_id"),

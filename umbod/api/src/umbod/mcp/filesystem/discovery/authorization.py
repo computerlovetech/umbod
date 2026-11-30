@@ -24,6 +24,7 @@ FILESYSTEM_TOOL_OPERATIONS: dict[str, FilesystemOperation] = {
     "list_filesystem_children": FilesystemOperation.LIST,
     "create_filesystem_file": FilesystemOperation.CREATE,
     "create_filesystem_directory": FilesystemOperation.CREATE,
+    "filesystem_replace_content": FilesystemOperation.REPLACE_CONTENT,
     "filesystem_upload": FilesystemOperation.CREATE,
     "filesystem_begin_upload": FilesystemOperation.CREATE,
     "filesystem_complete_upload": FilesystemOperation.CREATE,
