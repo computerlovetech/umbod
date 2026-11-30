@@ -23,6 +23,7 @@ from .models import (
     AgentCredentialMetadata,
     AgentCredentialStatus,
     CreateAgent,
+    DeleteAgentCredential,
     IssuedAgentCredential,
     PublicMcpAgentIdentity,
     RotateAgentCredential,
@@ -89,7 +90,7 @@ class AgentCredentialVerifier:
         if record is None or not compare_digest(record.digest, _digest(bearer)):
             raise InvalidAgentCredential()
         metadata = record.metadata
-        if metadata.status is not AgentCredentialStatus.ACTIVE:
+        if record.removed or metadata.status is not AgentCredentialStatus.ACTIVE:
             raise InvalidAgentCredential()
         try:
             group = await _require_group_instance(self._groups, metadata.group_id)
@@ -202,10 +203,17 @@ class AgentCredentialService:
                 metadata=metadata,
                 group_instance_id=previous.group_instance_id,
                 digest=previous.digest,
+                removed=previous.removed,
             )
 
         await self._replace(previous, revoked_credential)
         return True
+
+    async def delete_revoked(
+        self, principal: AdministratorPrincipal, request: DeleteAgentCredential
+    ) -> None:
+        self._access.require(principal)
+        await self._store.delete_revoked(request)
 
     async def verify_for_public_mcp(self, token: SecretStr) -> PublicMcpAgentIdentity:
         return await self._verifier.verify_for_public_mcp(token)
@@ -241,6 +249,7 @@ class AgentCredentialService:
             metadata=metadata,
             group_instance_id=group_instance_id,
             digest=_digest(bearer),
+            removed=False,
         ), SecretStr(bearer)
 
     def _require_future_expiry(self, expires_at: CredentialExpiry) -> None:

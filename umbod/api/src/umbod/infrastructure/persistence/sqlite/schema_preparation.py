@@ -56,8 +56,19 @@ class SQLiteCurrentSchemaPreparation:
                     await connection.execute(statement)
                 await _prepare_capability_description_overrides(connection)
                 await _prepare_group_catalogue(connection)
+                await _prepare_agent_credentials(connection)
             await reconcile_group_catalogue(self._database)
             await adopt_existing_homes(self._database)
+
+
+async def _prepare_agent_credentials(connection: Connection) -> None:
+    async with connection.execute("PRAGMA table_info(agent_credentials)") as cursor:
+        columns = {row["name"] for row in await cursor.fetchall()}
+    if "removed" not in columns:
+        await connection.execute(
+            "ALTER TABLE agent_credentials ADD COLUMN removed INTEGER NOT NULL "
+            "DEFAULT 0 CHECK (removed IN (0, 1))"
+        )
 
 
 async def _prepare_capability_description_overrides(connection: Connection) -> None:

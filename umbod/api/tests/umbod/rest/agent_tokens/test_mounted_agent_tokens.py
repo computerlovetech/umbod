@@ -156,6 +156,99 @@ def test_revoke_reports_already_revoked_and_unknown_credentials_as_not_found(
     assert client.get(BASE, headers=admin_headers).json()[0]["status"] == "revoked"
 
 
+def test_delete_removes_only_the_current_revoked_credential_from_later_lists(
+    client: TestClient, admin_headers: dict[str, str],
+) -> None:
+    _register_group(client, admin_headers)
+    target = _create_agent(client, admin_headers).json()["metadata"]
+    other = _create_agent(client, admin_headers, display_name="Other worker").json()["metadata"]
+    agent_path = f"{BASE}/{target['agent_id']}"
+    assert client.delete(agent_path, headers=admin_headers).status_code == 204
+    target_path = f"{agent_path}/credentials/{target['credential_id']}"
+
+    deleted = client.delete(target_path, headers=admin_headers)
+
+    assert deleted.status_code == 204
+    assert deleted.content == b""
+    assert deleted.headers["cache-control"] == "no-store"
+    listed = client.get(BASE, headers=admin_headers)
+    assert listed.status_code == 200
+    assert listed.json() == [other]
+    assert client.delete(target_path, headers=admin_headers).status_code == 404
+    assert client.delete(agent_path, headers=admin_headers).status_code == 404
+
+
+def test_delete_rejects_the_current_non_revoked_credential_without_mutation(
+    client: TestClient, admin_headers: dict[str, str],
+) -> None:
+    _register_group(client, admin_headers)
+    target = _create_agent(client, admin_headers).json()["metadata"]
+
+    response = client.delete(
+        f"{BASE}/{target['agent_id']}/credentials/{target['credential_id']}",
+        headers=admin_headers,
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Agent credential conflict"}
+    assert client.get(BASE, headers=admin_headers).json() == [target]
+
+
+def test_delete_rejects_a_stale_credential_even_when_its_replacement_is_revoked(
+    client: TestClient, admin_headers: dict[str, str],
+) -> None:
+    _register_group(client, admin_headers)
+    original = _create_agent(client, admin_headers).json()["metadata"]
+    agent_path = f"{BASE}/{original['agent_id']}"
+    rotated = client.post(agent_path + "/rotate", headers=admin_headers, json={"expires_at": None})
+    assert rotated.status_code == 200
+    replacement = rotated.json()["metadata"]
+    assert client.delete(agent_path, headers=admin_headers).status_code == 204
+
+    response = client.delete(f"{agent_path}/credentials/{original['credential_id']}", headers=admin_headers)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Agent not found"}
+    assert client.get(BASE, headers=admin_headers).json() == [{**replacement, "status": "revoked"}]
+
+
+def test_delete_rejects_a_credential_under_the_wrong_agent(
+    client: TestClient, admin_headers: dict[str, str],
+) -> None:
+    _register_group(client, admin_headers)
+    target = _create_agent(client, admin_headers).json()["metadata"]
+    other = _create_agent(client, admin_headers, display_name="Other worker").json()["metadata"]
+    agent_path = f"{BASE}/{target['agent_id']}"
+    assert client.delete(agent_path, headers=admin_headers).status_code == 204
+    before = client.get(BASE, headers=admin_headers).json()
+
+    response = client.delete(f"{agent_path}/credentials/{other['credential_id']}", headers=admin_headers)
+
+    assert response.status_code == 404
+    assert client.get(BASE, headers=admin_headers).json() == before
+
+
+@pytest.mark.parametrize("denial", ["missing_membership", "missing_csrf"])
+def test_delete_requires_administrator_membership_and_csrf_without_mutation(
+    client: TestClient, admin_headers: dict[str, str], denial: str,
+) -> None:
+    _register_group(client, admin_headers)
+    target = _create_agent(client, admin_headers).json()["metadata"]
+    agent_path = f"{BASE}/{target['agent_id']}"
+    assert client.delete(agent_path, headers=admin_headers).status_code == 204
+    headers = (
+        _jwt_headers({ADMIN_CLAIM: ["other"], "groups": [GROUP]})
+        if denial == "missing_membership"
+        else {**admin_headers, "Cookie": "gateway=session"}
+    )
+
+    response = client.delete(f"{agent_path}/credentials/{target['credential_id']}", headers=headers)
+
+    assert response.status_code == 403
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get(BASE, headers=admin_headers).json() == [{**target, "status": "revoked"}]
+
+
 @pytest.mark.parametrize("method,path", [("GET", BASE), ("POST", BASE), ("POST", BASE + "/invalid/rotate"), ("DELETE", BASE + "/invalid")])
 def test_agent_management_requires_the_configured_admin_claim(
     client: TestClient, method: str, path: str,

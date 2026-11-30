@@ -20,6 +20,7 @@ export interface TransportRequest<TOut> {
   inputSchema?: z.ZodType<unknown>;
   signal?: AbortSignal;
   redirect?: 'error';
+  expectedStatus?: number;
   responseBody?: 'headers' | { kind: 'text' | 'bytes'; maxBytes: number };
   conditionalHeaders?: z.infer<typeof conditionalHeadersSchema>;
   apiEndpoint?: { method: HttpMethod; path: string };
@@ -110,6 +111,10 @@ class HttpTransport implements Transport {
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       throw new HttpError(response.status, response.statusText, body);
+    }
+
+    if (opts.expectedStatus !== undefined && response.status !== opts.expectedStatus) {
+      throw new Error(`Expected HTTP ${opts.expectedStatus}, received ${response.status}`);
     }
 
     if (opts.outputSchema === undefined) {
