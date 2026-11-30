@@ -103,6 +103,20 @@ async def test_create_endpoint_not_found_returns_typed_422_and_persists_nothing(
     assert response.json()['detail'] == {'code': 'endpoint_not_found', 'message': 'No MCP server was found at that endpoint.', 'phase': 'validation', 'retryable': False, 'context': {}}
     assert client.get('/api/admin/connectors/mcp').json() == {'connectors': []}
 
+@pytest.mark.parametrize('display_name', ['Alpha', 'Renamed Alpha'])
+def test_metadata_patch_succeeds_when_downstream_is_unreachable(display_name: str) -> None:
+    with _client(validation_results=(
+        DownstreamConnectorValidationSucceeded(),
+        DownstreamConnectorValidationFailed(code='unreachable'),
+    )) as client:
+        created = client.post('/api/admin/connectors/mcp', json=_payload()).json()
+        connector_url = f"/api/admin/connectors/mcp/{created['connector_id']}"
+
+        response = client.patch(connector_url, json={'display_name': display_name})
+
+        assert response.status_code == 200
+        assert client.get(connector_url).json()['display_name'] == display_name
+
 @pytest.mark.asyncio
 async def test_failed_update_retains_prior_configuration() -> None:
     client = _client(validation_results=(DownstreamConnectorValidationSucceeded(), DownstreamConnectorValidationFailed(code='endpoint_not_found')))

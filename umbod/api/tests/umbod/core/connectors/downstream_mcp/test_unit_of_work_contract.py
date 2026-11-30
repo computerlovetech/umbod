@@ -30,7 +30,7 @@ import pytest_asyncio
 from umbod.core.capabilities.tools.names import PublicToolNameConflictError
 from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, DiscoveredToolWithoutOutputSchema, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, ToolCatalogFound
-from umbod.core.connectors.downstream_mcp.management import CreateDownstreamConnectorAggregate, PreservePublication, ReconcileActivation, ReplaceCatalog, ReplaceCredential, ReplaceHealth, UpdatePublishedConnectorPrefix
+from umbod.core.connectors.downstream_mcp.management import CreateDownstreamConnectorAggregate, PreservePublication, ReconcileActivation, ReplaceCatalog, ReplaceCredential, ReplaceDownstreamConnectorAggregate, ReplaceHealth, UpdateDownstreamConnectorMetadata
 
 async def _inmemory(_: Path, fault: Callable[[str], None]) -> AggregateHarness:
     from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
@@ -145,12 +145,40 @@ async def test_concurrent_prefix_updates_commit_only_one_conflicting_claim(share
     await first.unit_of_work.create(beta)
     await first.publishing.publish_connector('alpha')
     await first.publishing.publish_connector('beta')
-    results = await asyncio.gather(first.unit_of_work.update_published_prefix(UpdatePublishedConnectorPrefix(definition=alpha.definition.model_copy(update={'tool_name_prefix': 'Shared'}), native_identities=())), second.unit_of_work.update_published_prefix(UpdatePublishedConnectorPrefix(definition=beta.definition.model_copy(update={'tool_name_prefix': 'Shared'}), native_identities=())), return_exceptions=True)
-    assert sum((result is None for result in results)) == 1
+    results = await asyncio.gather(first.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=alpha.definition.connector_id, changes={"tool_name_prefix": "Shared"}, native_identities=())), second.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=beta.definition.connector_id, changes={"tool_name_prefix": "Shared"}, native_identities=())), return_exceptions=True)
+    assert sum(isinstance(result, StaticBearerConnectorDefinition) for result in results) == 1
     assert sum((isinstance(result, PublicToolNameConflictError) for result in results)) == 1
     stored_alpha = await first.definitions.get(ConnectorIdQuery(connector_id='alpha'))
     stored_beta = await first.definitions.get(ConnectorIdQuery(connector_id='beta'))
     assert {stored_alpha.definition.tool_name_prefix, stored_beta.definition.tool_name_prefix} in ({'Shared', 'Alpha'}, {'Shared', 'Beta'})
+
+
+@pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))
+@pytest.mark.asyncio
+async def test_metadata_write_preserves_configuration_changed_after_command_creation(
+    tmp_path: Path,
+    factory: Callable[[Path, Callable[[str], None]], Awaitable[AggregateHarness]],
+) -> None:
+    harness = await factory(tmp_path / "metadata.sqlite3", lambda phase: None)
+    created = _published_prefix_command("alpha", "Alpha")
+    await harness.unit_of_work.create(created)
+    metadata = UpdateDownstreamConnectorMetadata(
+        connector_id="alpha", changes={"display_name": "Renamed Alpha"}, native_identities=(),
+    )
+    replacement = ReplaceDownstreamConnectorAggregate(
+        native_identities=(),
+        definition=created.definition.model_copy(update={"endpoint_url": "https://new.test/mcp"}),
+        credential=created.credential,
+        catalog=created.catalog,
+        health=created.health,
+        activation=created.activation,
+        publication=created.publication,
+    )
+    await harness.unit_of_work.replace(replacement)
+
+    updated = await harness.unit_of_work.update_metadata(metadata)
+
+    assert updated == replacement.definition.model_copy(update={"display_name": "Renamed Alpha"})
 
 
 @pytest.mark.parametrize("factory", (_inmemory, _database_inmemory), ids=("detached-inmemory", "database-inmemory"))

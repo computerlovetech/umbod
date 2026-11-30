@@ -710,9 +710,7 @@ async def patch_connector(
     override_store: OverrideStore,
 ) -> ConnectorResponse:
     try:
-        current = await queries.get(connector_id)
-        definition = current.model_copy(update=request.model_dump(exclude_unset=True))
-        updated = await updater.update(current, definition, "")
+        updated = await updater.update_metadata(connector_id, request.model_dump(exclude_unset=True))
         return await _response(queries, updated, public_mcp_base_url, override_store)
     except (
         DownstreamConnectorNotFoundError,

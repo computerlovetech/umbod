@@ -91,7 +91,7 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     ReplaceDownstreamConnectorAggregate,
     ReplaceHealth,
     UnpublishConnector,
-    UpdatePublishedConnectorPrefix,
+    UpdateDownstreamConnectorMetadata,
 )
 from umbod.core.invocation import (
     delete_connector_invocation_policies,
@@ -446,17 +446,21 @@ async def _publish(
     return True
 
 
-async def _update_published_prefix(
+async def _update_metadata(
     session: DatabaseSession,
-    command: UpdatePublishedConnectorPrefix,
+    command: UpdateDownstreamConnectorMetadata,
     context: MutationContext,
-) -> None:
-    PublicToolNameValidator().validate_unique(tuple(await _published_identities(
-        session, command.definition, command.native_identities, False
-    )))
+) -> ConnectorDefinition:
+    row = await session.find_one(
+        CONNECTOR_DEFINITION_TABLE,
+        Query(filter=Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, command.connector_id), projection=AllFields(), ordering=Unordered()),
+    )
+    if row is None:
+        raise DownstreamConnectorNotFoundError(command.connector_id)
+    definition = command.apply(CONNECTOR_DEFINITION_ADAPTER.validate_python(row.document))
     replacement = ReplaceDownstreamConnectorAggregate(
         native_identities=command.native_identities,
-        definition=command.definition,
+        definition=definition,
         credential=KeepCredential(),
         catalog=KeepCatalog(),
         health=KeepHealth(),
@@ -464,6 +468,7 @@ async def _update_published_prefix(
         publication=PreservePublication(),
     )
     await _replace(session, replacement, context)
+    return definition
 
 
 async def _delete(
@@ -550,9 +555,9 @@ class DownstreamConnectorUnitOfWorkService:
                 await append_event_in_session(session, connector_publication_changed_event(command.connector_id, "published"))
             return changed
 
-    async def update_published_prefix(self, command: UpdatePublishedConnectorPrefix) -> None:
-        await self._run(
-            lambda session: _update_published_prefix(session, command, self._context), command.definition.connector_id
+    async def update_metadata(self, command: UpdateDownstreamConnectorMetadata) -> ConnectorDefinition:
+        return await self._run(
+            lambda session: _update_metadata(session, command, self._context), command.connector_id
         )
 
     async def delete(self, command: DeleteDownstreamConnectorAggregate) -> None:
@@ -603,12 +608,13 @@ class DownstreamConnectorUnitOfWorkService:
 
         await self._run(mutate, command.connector_id)
 
-    async def _run(self, mutation: Callable[[DatabaseSession], Awaitable[None]], connector_id: str) -> None:
+    async def _run[Result](self, mutation: Callable[[DatabaseSession], Awaitable[Result]], connector_id: str) -> Result:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            await mutation(session)
+            result = await mutation(session)
             await advance_discovery_generation(session, connector_id)
             self._context.fault("event")
             await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", connector_id))
+            return result
 
 
 def utc_clock() -> datetime:

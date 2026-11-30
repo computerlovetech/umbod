@@ -26,7 +26,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     PublishDownstreamConnectorAggregate,
     ReplaceCatalog,
     ReplaceDownstreamConnectorAggregate,
-    UpdatePublishedConnectorPrefix,
+    UpdateDownstreamConnectorMetadata,
 )
 from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolPolicyInvalid, ReplacePersonalToolPolicy
@@ -98,8 +98,8 @@ async def test_concurrent_publication_and_prefix_change_commit_only_one_claim(ag
     await aggregate.unit_of_work.publish(_publish("alpha", ()))
     results = await asyncio.gather(
         aggregate.unit_of_work.publish(_publish("beta", ())),
-        aggregate.unit_of_work.update_published_prefix(UpdatePublishedConnectorPrefix(
-            definition=alpha.definition.model_copy(update={"tool_name_prefix": "Shared"}), native_identities=(),
+        aggregate.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(
+            connector_id=alpha.definition.connector_id, changes={"tool_name_prefix": "Shared"}, native_identities=(),
         )),
         return_exceptions=True,
     )
@@ -224,7 +224,7 @@ async def test_personal_policy_publication_and_prefix_race_preserves_unique_publ
     results = await asyncio.gather(
         bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=policy.revision, tools=(initial,), native_identities=())),
         bundle.unit_of_work.publish(_publish("beta", ())),
-        bundle.unit_of_work.update_published_prefix(UpdatePublishedConnectorPrefix(definition=alpha.definition.model_copy(update={"tool_name_prefix": "Shared"}), native_identities=())),
+        bundle.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=alpha.definition.connector_id, changes={"tool_name_prefix": "Shared"}, native_identities=())),
         return_exceptions=True,
     )
     assert isinstance(results[0], PersonalToolPolicyInvalid)
@@ -254,7 +254,7 @@ async def test_personal_tool_replacement_and_published_prefix_change_serialize_n
     await bundle.unit_of_work.publish(_publish("personal", ()))
     await bundle.unit_of_work.publish(_publish("alpha", ()))
     replacement = bundle.personal_tool_policies.replace(ReplacePersonalToolPolicy(connector_id="personal", expected_revision=previous.revision, tools=(tool,), native_identities=()))
-    prefix = bundle.unit_of_work.update_published_prefix(UpdatePublishedConnectorPrefix(definition=alpha.definition.model_copy(update={"tool_name_prefix": "Shared"}), native_identities=()))
+    prefix = bundle.unit_of_work.update_metadata(UpdateDownstreamConnectorMetadata(connector_id=alpha.definition.connector_id, changes={"tool_name_prefix": "Shared"}, native_identities=()))
     operations = (replacement, prefix) if policy_first else (prefix, replacement)
     results = await asyncio.gather(*operations, return_exceptions=True)
     assert sum(isinstance(result, (PersonalToolPolicyInvalid, PublicToolNameConflictError)) for result in results) == 1
