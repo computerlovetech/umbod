@@ -19,7 +19,12 @@ vi.mock('#lib/admin/capability-descriptions-browser-api.js', () => ({
   }
 }));
 vi.mock('$app/state', () => ({ page: { get url(): URL | undefined { return navigation.url; } } }));
-vi.mock('$app/navigation', () => ({ refreshAll: vi.fn() }));
+vi.mock('$app/navigation', () => ({
+  refreshAll: vi.fn(),
+  goto: async (target: URL): Promise<void> => {
+    if (navigation.url) navigation.url.search = target.search;
+  }
+}));
 vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ error: vi.fn() }) }));
 
 const selected = portableRow(submittedConnector);
@@ -52,7 +57,7 @@ afterEach(async (): Promise<void> => {
 
 function show(
   getTools: PortableConnectors['getTools'],
-  capability: 'tools' | 'configuration' = 'tools',
+  capability: 'tools' | 'prompts' | 'resources' | 'configuration' = 'tools',
   apiOverrides: Partial<OptionalApi> = {},
   connector = selected
 ): {
@@ -62,7 +67,7 @@ function show(
   configurationSelection: PortableConnectorConfigurationSelection;
 } {
   const url = new SvelteURL(`https://umbod.test/admin/portable-connectors?connector=${connector.id}`);
-  if (capability === 'tools') url.searchParams.set('capability', 'tools');
+  if (capability !== 'configuration') url.searchParams.set('capability', capability);
   navigation.url = url;
   const getConfiguration = vi.fn<PortableConnectors['getConfiguration']>().mockResolvedValue(unconfiguredConnector);
   const replaceConfiguration: PortableConnectors['replaceConfiguration'] = async (_id, { configuration }) => ({
@@ -124,14 +129,82 @@ test('a Tools deep link loads declarations without configuration and keeps the t
   expect(rawSchema.readOnly).toBe(true);
   expect(JSON.parse(rawSchema.value)).toEqual({ properties: { record: { type: 'string' } }, required: ['record'] });
   expect(document.querySelector('form, input[type="checkbox"]')).toBeNull();
-  expect(document.body.textContent).not.toMatch(/Prompts|Resources|Invoke|Activate|No output schema/);
+  expect(document.body.textContent).not.toMatch(/Invoke|Activate|No output schema/);
+  expect(element('[aria-label="Connector capabilities"] [aria-current="page"]').textContent?.trim()).toBe('Tools 1');
   expect(button('Publish')).toBeUndefined();
-  expect(button('Enable lookup_record')).toBeUndefined();
+  expect(activationToggle()).toBeNull();
 
   const secondButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.includes(second.name));
   if (!secondButton) throw new Error('Missing portable connector selection.');
   secondButton.click();
   expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=tools');
+});
+
+function capabilityLink(capability: 'tools' | 'prompts' | 'resources'): HTMLAnchorElement {
+  return element<HTMLAnchorElement>(`[aria-label="Connector capabilities"] a[href*="capability=${capability}"]`);
+}
+
+test('empty capability tabs preserve the tool count, filters and staged settings without refetching', async (): Promise<void> => {
+  const getTools = vi.fn<PortableConnectors['getTools']>().mockResolvedValue(toolsResponse);
+  const { url, navigate } = show(getTools, 'prompts', { getRuntime: async () => stagedRuntime });
+  await vi.waitFor(() => expect(capabilityLink('tools').querySelector('strong')?.textContent).toBe('1'));
+  expect(capabilityLink('prompts').getAttribute('aria-current')).toBe('page');
+  expect(capabilityLink('prompts').querySelector('strong')?.textContent).toBe('0');
+  expect(document.body.textContent).toContain('Portable connectors do not support prompts.');
+  expect(button('Save tools')).toBeUndefined();
+
+  capabilityLink('tools').click();
+  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
+  const search = element<HTMLInputElement>('input[type="search"]');
+  search.value = 'FIND A RECORD';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  flipActivation();
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+
+  capabilityLink('resources').click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Portable connectors do not support resources.'));
+  expect(capabilityLink('resources').querySelector('strong')?.textContent).toBe('0');
+  expect(url.searchParams.get('capability')).toBe('resources');
+  expect(button('Save tools')).toBeUndefined();
+  const secondButton = Array.from(document.querySelectorAll('button')).find((item) => item.textContent.includes(second.name));
+  if (!secondButton) throw new Error('Missing second portable connector.');
+  secondButton.click();
+  expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=resources');
+
+  capabilityLink('tools').click();
+  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(true));
+  expect(element<HTMLInputElement>('input[type="search"]').value).toBe('FIND A RECORD');
+  expect(button('Save tools')?.disabled).toBe(false);
+  expect(getTools).toHaveBeenCalledTimes(1);
+});
+
+test('paginates portable tools and resets the page when search changes', async (): Promise<void> => {
+  const tools = Array.from({ length: 21 }, (_, index) => ({
+    operation_name: `tool_${index + 1}`, description: `Description ${index + 1}`, input_schema: {}
+  }));
+  show(async () => ({ status: 'available', tools }));
+  await vi.waitFor(() => expect(document.querySelectorAll('h4')).toHaveLength(20));
+  expect(document.body.textContent).toContain('Showing tools 1–20 of 21 matches');
+  press('Next');
+  await vi.waitFor(() => expect(element('h4').textContent).toBe('tool_21'));
+  expect(document.querySelectorAll('h4')).toHaveLength(1);
+  expect(document.body.textContent).toContain('Showing tools 21 of 21 matches');
+  const search = element<HTMLInputElement>('input[type="search"]');
+  search.value = 'description 20';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await vi.waitFor(() => expect(element('h4').textContent).toBe('tool_20'));
+  expect(document.body.textContent).toContain('Showing 1 of 21 tools');
+});
+
+test('searches legacy tool keys without inventing declarations', async (): Promise<void> => {
+  show(async () => ({ status: 'keys_only', tool_keys: ['lookup_record', 'list_records', 'lookup_record'] }));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Showing 2 of 2 tools'));
+  const search = element<HTMLInputElement>('input[type="search"]');
+  search.value = 'lookup';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Showing 1 of 2 tools'));
+  expect(element('li code').textContent).toBe('lookup_record');
+  expect(document.querySelector('h4')).toBeNull();
 });
 
 async function openActions(connector = selected): Promise<void> {
@@ -404,6 +477,16 @@ function press(name: string): void {
   control.click();
 }
 
+function activationToggle(name: string = stagedTool.operation_name): HTMLInputElement | null {
+  return document.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${name} activation"]`);
+}
+
+function flipActivation(): void {
+  const toggle = activationToggle();
+  if (!toggle) throw new Error('Missing tool activation toggle.');
+  toggle.click();
+}
+
 async function requestPublication(action: 'Publish' | 'Unpublish'): Promise<HTMLButtonElement> {
   await openActions();
   expect(button(action)?.getAttribute('role')).toBe('menuitem');
@@ -458,9 +541,8 @@ test('updates publication and activation from returned state without leaving Too
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockResolvedValueOnce(enabled).mockResolvedValueOnce(disabled);
   const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, setPublication, saveToolSettings });
   const detail = element('article[aria-labelledby]');
-  await vi.waitFor(() => expect(button('Enable lookup_record')).toBeDefined());
+  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
   expect(detail.textContent).toContain('Unpublished');
-  expect(detail.textContent).toContain('Disabled');
   expect(button('Publish')).toBeUndefined();
   await openConfiguration();
   const workspace = element<HTMLInputElement>('dialog input[name="workspace"]');
@@ -474,15 +556,21 @@ test('updates publication and activation from returned state without leaving Too
   publish.click();
   await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(detail.textContent).toContain('Published');
-  expect(detail.textContent).toContain('Disabled');
+  expect(activationToggle()?.checked).toBe(false);
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, true, expect.any(AbortSignal));
 
-  press('Enable lookup_record');
-  await vi.waitFor(() => expect(detail.textContent).toContain('Enabled when saved'));
+  flipActivation();
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  expect(activationToggle()?.checked).toBe(true);
+  flipActivation();
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(true));
+  expect(activationToggle()?.checked).toBe(false);
+  flipActivation();
+  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
   expect(saveToolSettings).not.toHaveBeenCalled();
   press('Save tools');
-  await vi.waitFor(() => expect(detail.textContent).not.toContain('Enabled when saved'));
-  expect(detail.textContent).toContain('Enabled');
+  await vi.waitFor(() => expect(detail.textContent).toContain('All tool changes saved'));
+  expect(activationToggle()?.checked).toBe(true);
   expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ tool_id: 'lookup_record', activation_status: 'enabled' }] }, expect.any(AbortSignal));
 
   (await requestPublication('Unpublish')).click();
@@ -493,10 +581,11 @@ test('updates publication and activation from returned state without leaving Too
   expect(setPublication).toHaveBeenLastCalledWith(selected.id, false, expect.any(AbortSignal));
   press(`Open actions for ${selected.name}`);
   await tick();
-  press('Disable lookup_record');
+  flipActivation();
   await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  expect(activationToggle()?.checked).toBe(false);
   press('Save tools');
-  await vi.waitFor(() => expect(button('Disable lookup_record')).toBeUndefined());
+  await vi.waitFor(() => expect(activationToggle()).toBeNull());
   expect(saveToolSettings).toHaveBeenLastCalledWith(selected.id, { tools: [{ tool_id: 'lookup_record', activation_status: 'disabled' }] }, expect.any(AbortSignal));
   expect(navigate).not.toHaveBeenCalled();
   expect(url.searchParams.get('capability')).toBe('tools');
@@ -512,7 +601,7 @@ test('does not confirm publication if authoritative runtime state changes the re
   const saveToolSettings: PortableConnectors['saveToolSettings'] = async () => acknowledgment(enabled);
   show(async () => toolsResponse, 'tools', { getRuntime, setPublication, saveToolSettings });
   const confirm = await requestPublication('Publish');
-  press('Enable lookup_record');
+  flipActivation();
   await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
   press('Save tools');
   await vi.waitFor(() => expect(element('article[aria-labelledby]').textContent).toContain('Published'));
@@ -536,20 +625,20 @@ test('an unsupported runtime still offers withdrawal for existing publication an
   };
   const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValue({ ...unsupported, published: false });
   show(async () => ({ status: 'keys_only', tool_keys: ['lookup_record', 'never_enabled'] }), 'tools', { getRuntime: async () => unsupported, setPublication });
-  await vi.waitFor(() => expect(button('Disable lookup_record')).toBeDefined());
-  expect(button('Enable never_enabled')).toBeUndefined();
-  expect(document.querySelector('[role="combobox"]')).toBeNull();
+  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(true));
+  expect(activationToggle('never_enabled')).toBeNull();
+  expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   (await requestPublication('Unpublish')).click();
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, false, expect.any(AbortSignal));
   await vi.waitFor(() => expect(element('article[aria-labelledby]').textContent).toContain('Unpublished'));
   await openActions();
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
-  expect(button('Disable lookup_record')).toBeDefined();
+  expect(activationToggle()?.checked).toBe(true);
 });
 
 function invocationSelect(): HTMLButtonElement {
-  return element<HTMLButtonElement>('button[role="combobox"]');
+  return element<HTMLButtonElement>('#invocation-lookup_record');
 }
 
 async function chooseInvocationMode(mode: 'direct' | 'ask'): Promise<void> {
@@ -573,7 +662,7 @@ test('stages policy on an unpublished disabled tool without enabling or publishi
   show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings, setPublication });
   await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
   expect(invocationSelect().disabled).toBe(false);
-  expect(button('Enable lookup_record')).toBeUndefined();
+  expect(activationToggle()).toBeNull();
   await chooseInvocationMode('ask');
   await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
   expect(saveToolSettings).not.toHaveBeenCalled();
@@ -582,7 +671,7 @@ test('stages policy on an unpublished disabled tool without enabling or publishi
   expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ tool_id: stagedTool.operation_name, invocation_mode: 'ask', expected_policy_revision: 0 }] }, expect.any(AbortSignal));
   expect(setPublication).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('Ask requires an approval-capable MCP client and cannot run through execute_code.');
-  expect(document.body.textContent).toContain('Disabled');
+  expect(activationToggle()).toBeNull();
   expect(document.body.textContent).toContain('Unpublished');
 });
 
@@ -594,7 +683,7 @@ test('saves a combined tool draft atomically and retries conflicts only on anoth
   show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings });
   await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
   await chooseInvocationMode('ask');
-  press('Enable lookup_record');
+  flipActivation();
   await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
   expect(saveToolSettings).not.toHaveBeenCalled();
   press('Save tools');
@@ -603,10 +692,11 @@ test('saves a combined tool draft atomically and retries conflicts only on anoth
   expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ ...change, expected_policy_revision: 0 }] }, expect.any(AbortSignal));
   await vi.waitFor(() => expect(getRuntime).toHaveBeenCalledTimes(2));
   expect(invocationSelect().disabled).toBe(true);
+  expect(activationToggle()?.disabled).toBe(true);
   refresh.resolve({ ...stagedRuntime, tools: [{ ...stagedTool, policy_revision: 5 }] });
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Policy changed by another administrator'));
   expect(invocationSelect().textContent).toContain('Ask for approval');
-  expect(document.body.textContent).toContain('Enabled when saved');
+  expect(activationToggle()?.checked).toBe(true);
   expect(saveToolSettings).toHaveBeenCalledTimes(1);
 
   press('Save tools');
@@ -630,7 +720,7 @@ test('aborts policy conflict recovery when leaving the selected connector', asyn
   expect(getRuntime.mock.calls[1][1].aborted).toBe(true);
   refresh.resolve(stagedRuntime);
   await vi.waitFor(() => expect(element('h2').textContent).toBe(second.name));
-  expect(document.querySelector('[role="combobox"]')).toBeNull();
+  expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   expect(saveToolSettings).toHaveBeenCalledTimes(1);
 });
 
@@ -650,7 +740,7 @@ test.each([
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain(message));
   expect(document.body.textContent).not.toContain('Raw provider output');
   expect(document.body.textContent).not.toContain('arbitrary provider reason');
-  expect(document.querySelector('[role="combobox"]')).toBeNull();
+  expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   expect(document.body.textContent).toContain('Find a record.');
 });
 
@@ -689,11 +779,11 @@ test('runtime failure leaves declarations and configuration available without of
   show(async () => toolsResponse, 'tools', { getRuntime });
   await vi.waitFor(() => expect(document.body.textContent).toContain('Find a record.'));
   expect(element('[role="alert"]').textContent).toContain('Could not load the runtime state.');
-  expect(document.querySelector('[role="combobox"]')).toBeNull();
+  expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   await openActions();
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
-  expect(button('Enable lookup_record')).toBeUndefined();
+  expect(activationToggle()).toBeNull();
   press('Configure');
   await vi.waitFor(() => expect(document.querySelector('dialog[open] form')).not.toBeNull());
   press('Close');
@@ -724,7 +814,7 @@ test.each([
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain(message));
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
-  expect(button('Enable lookup_record')).toBeUndefined();
+  expect(activationToggle()).toBeNull();
   expect(Boolean(button('Reload runtime'))).toBe(retry);
   if (retry) expect(document.body.textContent).toContain('Unpublished');
   else expect(document.body.textContent).not.toContain('Unpublished');

@@ -21,7 +21,7 @@ export const connectorWorkspacePaths: Readonly<Record<UnifiedConnectorKind, stri
 export function connectorWorkspaceHref(row: Pick<UnifiedConnectorRow, 'kind' | 'id'>, requestedCapability: string | null): string {
   const query = new URLSearchParams({ connector: row.id });
   const capability = connectorCapabilities.find((value) => value === requestedCapability);
-  if (capability && (row.kind !== 'portable' || capability === 'tools')) query.set('capability', capability);
+  if (capability) query.set('capability', capability);
   return `${connectorWorkspacePaths[row.kind]}?${query}`;
 }
 

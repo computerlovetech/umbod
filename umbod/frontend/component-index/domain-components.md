@@ -43,6 +43,7 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 - [ConnectorSidebarList](../src/lib/components/admin/connectors/ConnectorSidebarList.svelte) — Controlled connector rows with optional linked peers; use to combine local selection and navigation in one sidebar.
 - [UnifiedConnectorWorkspace](../src/lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte) — Shared admin connector layout; use for mixed inventories with route-owned selection, details, and actions.
 - [ConnectorDetailSummary](../src/lib/components/admin/connectors/ConnectorDetailSummary.svelte) — Connector header and optional technical-details disclosure; compose the reference list with connector-owned groups.
+- [ConnectorCapabilities](../src/lib/components/admin/connectors/ConnectorCapabilities.svelte) — Tools, Prompts, and Resources navigation with counts and shallow URL updates; callers supply each panel.
 - [PersonalServerPolicyPanel](../src/lib/components/admin/personal-mcp-servers/PersonalServerPolicyPanel.svelte) — Admin-only OAuth configuration and check state alongside private user responsibilities.
 - [ConnectorStatusOverview](../src/lib/components/admin/connectors/ConnectorStatusOverview.svelte) — Icon-led connector indicators with an optional spotlight; use with caller-selected status and context fields.
 - [ConnectorReferenceGroup](../src/lib/components/admin/connectors/ConnectorReferenceGroup.svelte) — Titled definition-list section; use with technical-detail rows inside the connector reference list.

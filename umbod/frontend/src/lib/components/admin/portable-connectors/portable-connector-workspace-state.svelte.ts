@@ -49,7 +49,7 @@ export class PortableConnectorWorkspaceState {
       () => { void runtime.load(); },
       () => runtime.supportsConfigurationCheck
     );
-    this.tools = new PortableToolsState(data.selected.id, api);
+    this.tools = new PortableToolsState(data.selected.id, api, (name) => runtime.toolSettings.activationEnabled(name));
   }
 
   setActionMenuOpen = (connectorId: string, open: boolean): void => {
@@ -90,6 +90,7 @@ export class PortableConnectorWorkspaceState {
 
   initialize = (): (() => void) => {
     void this.runtime?.load();
+    void this.tools?.load();
     return this.dispose;
   };
 
@@ -97,5 +98,6 @@ export class PortableConnectorWorkspaceState {
     this.cancelPublication();
     this.configuration?.dispose();
     this.runtime?.dispose();
+    this.tools?.dispose();
   };
 }

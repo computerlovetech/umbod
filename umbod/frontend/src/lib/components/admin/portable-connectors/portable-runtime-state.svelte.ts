@@ -51,11 +51,6 @@ export class PortableRuntimeState {
     return this.#runtime.can_publish ? 'Publish' : undefined;
   }
 
-  toolStatus(name: string): 'Enabled' | 'Disabled' | undefined {
-    const tool = this.#runtime?.tools.find((item) => item.operation_name === name);
-    return tool && (tool.enabled ? 'Enabled' : 'Disabled');
-  }
-
   isSavingPublication(): boolean { return this.#write === 'publication'; }
 
   load = async (): Promise<void> => {

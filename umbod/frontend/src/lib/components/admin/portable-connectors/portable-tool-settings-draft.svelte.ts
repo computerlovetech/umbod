@@ -34,13 +34,15 @@ export class PortableToolSettingsDraft {
     return { tools: [...tools.values()] };
   }
 
-  activationAction(name: string): 'Enable' | 'Disable' | undefined {
-    const tool = this.#tool(name);
-    if (!tool) return undefined;
-    return (this.#activation.get(name) ?? tool.enabled) ? 'Disable' : tool.enabled || tool.can_enable ? 'Enable' : undefined;
+  activationEnabled(name: string): boolean | undefined {
+    return this.#activation.get(name) ?? this.#tool(name)?.enabled;
   }
 
-  hasActivationChange(name: string): boolean { return this.#activation.has(name); }
+  activationChecked(name: string): boolean | undefined {
+    const tool = this.#tool(name);
+    if (!tool || (!tool.enabled && !tool.can_enable)) return undefined;
+    return this.#activation.get(name) ?? tool.enabled;
+  }
 
   mode(name: string): InvocationPolicyMode | undefined {
     return this.runtime()?.supported ? this.#policies.policy(name)?.mode : undefined;
@@ -49,10 +51,10 @@ export class PortableToolSettingsDraft {
   hasPolicyConflict(name: string): boolean { return this.#policies.hasConflict(name); }
 
   toggleActivation = (name: string): void => {
-    const action = this.activationAction(name);
+    const checked = this.activationChecked(name);
     const tool = this.#tool(name);
-    if (!action || !tool || this.controlsDisabled()) return;
-    const enabled = action === 'Enable';
+    if (checked === undefined || !tool || this.controlsDisabled()) return;
+    const enabled = !checked;
     const drafts = new Map(this.#activation);
     if (enabled === tool.enabled) drafts.delete(name);
     else drafts.set(name, enabled);

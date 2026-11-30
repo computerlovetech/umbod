@@ -1,14 +1,19 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { onMount, tick, untrack } from 'svelte';
+  import { parseConnectorCapability } from '#lib/admin/connector-capabilities.js';
   import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
   import { connectorWorkspaceHref, portableConfigurationStatus, portableDuplicateReference, type PortableConnectorRow } from '#lib/admin/unified-connectors.js';
   import { useToast } from '#lib/components/feedback/index.js';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import CapabilityDescriptionOverrideModal from '../capability-descriptions/CapabilityDescriptionOverrideModal.svelte';
   import type { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
+  import ConnectorCapabilities from '../connectors/ConnectorCapabilities.svelte';
+  import ConnectorDetailItem from '../connectors/ConnectorDetailItem.svelte';
   import ConnectorDetailSummary from '../connectors/ConnectorDetailSummary.svelte';
   import ConnectorKindBadge from '../connectors/ConnectorKindBadge.svelte';
+  import ConnectorReferenceGroup from '../connectors/ConnectorReferenceGroup.svelte';
+  import CopyableValue from '../connectors/CopyableValue.svelte';
   import PublicationConfirmationModal from '../connectors/PublicationConfirmationModal.svelte';
   import UnifiedConnectorWorkspace from '../connectors/UnifiedConnectorWorkspace.svelte';
   import AdminSidebarActionMenu from '../shared/AdminSidebarActionMenu.svelte';
@@ -141,6 +146,7 @@
     {#if state.configuration && state.tools && state.runtime}
       {@const connector = state.configuration.connector}
       {@const runtime = state.runtime}
+      {@const tools = state.tools}
       <ConnectorDetailSummary headingId={heading} title={connector.name} publicationStatus={runtime.publicationStatus}>
         {#snippet description()}<p>{connector.description}</p>{/snippet}
         {#snippet statusOverview()}
@@ -165,7 +171,23 @@
             </div>
           {/if}
         {/snippet}
-        <PortableConnectorTools state={state.tools} {runtime} />
+        {#snippet technicalDetails()}
+          <ConnectorReferenceGroup title="Identity">
+            <ConnectorDetailItem label="Connector ID" variant="detail"><CopyableValue value={connector.id} inlineLabel="connector ID" /></ConnectorDetailItem>
+          </ConnectorReferenceGroup>
+        {/snippet}
+        <ConnectorCapabilities selected={parseConnectorCapability(state.requestedCapability)}
+          counts={{ tools: tools.count, prompts: 0, resources: 0 }} currentUrl={new URL((page.shallow?.url ?? page.url).href)}>
+          {#snippet children(activeCapability)}
+            {#if activeCapability === 'tools'}
+              <PortableConnectorTools state={tools} {runtime} />
+            {:else}
+              {@const label = activeCapability === 'prompts' ? 'Prompts' : 'Resources'}
+              <h3 class="empty-capability-heading">{label}</h3>
+              <p class="empty">Portable connectors do not support {activeCapability}.</p>
+            {/if}
+          {/snippet}
+        </ConnectorCapabilities>
         {#if configurationSelection.connectorId === connector.id}
           <ModalShell title="Configure connector" titleId={`${heading}-configure`}
             close={() => { void closeConfiguration(connector.id); }} closeDisabled={state.configuration.saveStatus === 'saving'} --modal-overflow="auto">
@@ -181,6 +203,7 @@
 
 <style>
   .empty { color: var(--admin-muted); }
+  .empty-capability-heading { font-size: 1rem; margin: 0 0 .875rem; }
   .runtime-feedback { align-items: center; color: var(--admin-muted); display: flex; flex-wrap: wrap; font-size: .8125rem; gap: .75rem; margin-top: .75rem; }
   .error { color: var(--admin-danger); }
   .status a { color: var(--admin-accent); }

@@ -6,7 +6,7 @@
 
   let { selected, counts, currentUrl, children }: {
     selected: ConnectorCapability;
-    counts: Record<ConnectorCapability, number>;
+    counts: Partial<Record<ConnectorCapability, number>>;
     currentUrl: URL;
     children: Snippet<[ConnectorCapability]>;
   } = $props();
@@ -23,6 +23,7 @@
   async function navigate(event: MouseEvent, capability: ConnectorCapability): Promise<void> {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (capability === activeCapability) return;
     try {
       await goto(connectorCapabilityUrl(currentUrl, capability), { shallow: true, state: {} });
       activeCapability = capability;
@@ -49,7 +50,7 @@
         onclick={(event) => navigate(event, capability)}
       >
         <span>{labels[capability]}</span>
-        <strong>{counts[capability]}</strong>
+        {#if counts[capability] !== undefined}<strong>{counts[capability]}</strong>{/if}
       </a>
     {/each}
   </nav>
