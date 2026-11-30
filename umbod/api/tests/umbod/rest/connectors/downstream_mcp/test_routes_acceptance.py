@@ -5,9 +5,12 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.support.activation import InMemoryActivationStore
+from umbod.core.activation.catalog import KeySetActivationCatalog
+from umbod.core.activation.service import CapabilityActivationService, InMemoryActivationNotifier
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, DownstreamConnectorValidationFailed, DownstreamConnectorValidationResult, DownstreamConnectorValidationSucceeded, ProbeCapabilities, ProbeFailed, ScriptedDownstreamMcpProbe
-from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe, get_downstream_tool_activation_port
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -230,6 +233,23 @@ def _downstream_client_with_tool(
     ))
     connector_id = client.post('/api/admin/connectors/mcp', json=_payload()).json()['connector_id']
     return (client, connector_id)
+
+def test_downstream_activation_read_excludes_tools_outside_selected_catalog() -> None:
+    client, connector_id = _downstream_client_with_tool()
+    store = InMemoryActivationStore()
+    newer_catalog = KeySetActivationCatalog(store, 'downstream_mcp', {connector_id: {'tool': ('new-tool', 'echo')}})
+
+    def activation_override() -> CapabilityActivationService:
+        return CapabilityActivationService(newer_catalog, store, InMemoryActivationNotifier())
+
+    admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
+    admin_app.dependency_overrides[get_downstream_tool_activation_port] = activation_override
+
+    response = client.get(f'/api/admin/connectors/mcp/{connector_id}/tools/activation')
+
+    assert response.status_code == 200
+    assert [tool['tool_id'] for tool in response.json()['tools']] == ['echo']
+
 
 @pytest.mark.asyncio
 async def test_downstream_activation_route_supports_partial_combined_and_revision_updates() -> None:

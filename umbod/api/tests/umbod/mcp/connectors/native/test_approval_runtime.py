@@ -28,6 +28,7 @@ from umbod.mcp.connectors.native import (
     McpConnectorInvocationApprovalPolicy,
     ModernConnectorApprovalRequired,
 )
+from umbod.mcp.connectors.native.approval import codemode_invocation_scope
 from umbod.mcp.signals import (
     McpInvocationActor,
     McpInvocationContext,
@@ -414,7 +415,8 @@ async def test_modern_codemode_fails_closed_before_side_effect() -> None:
         state_codec=_approval_codec(lambda: 1000.0),
         caller_capture=CurrentInvocationApprovalCallerCapture(),
     )
-    context.request_data.request = CallToolRequest(params=CallToolRequestParams(name="execute_code"))
+    with codemode_invocation_scope(), pytest.raises(ConnectorInvocationDenied, match="unsupported"):
+        await _with_context(context, lambda: policy.evaluate(_invocation()))
 
-    with pytest.raises(ConnectorInvocationDenied, match="unsupported"):
+    with pytest.raises(ModernConnectorApprovalRequired):
         await _with_context(context, lambda: policy.evaluate(_invocation()))

@@ -9,6 +9,7 @@ from fastmcp.tools import ToolResult
 from pydantic import Field, JsonValue
 
 from umbod.mcp.authorization import agent_platform_tool_auth
+from umbod.mcp.connectors.native.approval import codemode_invocation_scope
 from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import (
     FastMcpMontyCodeModeAdapter,
     OpenApiCodeModeExecutor,
@@ -73,7 +74,8 @@ async def execute_code(
     allowed_tool_refs = get_allowed_connector_tool_refs()
     openapi_executor = get_openapi_codemode_executor(get_server())
     adapter: FastMcpMontyCodeModeAdapter = registry.code_mode_adapter
-    result = await adapter.execute(code, registry, allowed_tool_refs, openapi_executor)
+    with codemode_invocation_scope():
+        result = await adapter.execute(code, registry, allowed_tool_refs, openapi_executor)
     return ToolResult(structured_content=result.model_dump(mode="json"))
 
 

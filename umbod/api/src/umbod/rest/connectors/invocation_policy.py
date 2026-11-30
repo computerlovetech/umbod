@@ -1,44 +1,6 @@
 from fastapi.responses import JSONResponse
 
-from umbod.core.invocation import (
-    ConnectorInvocationPolicyKey,
-    ConnectorInvocationPolicyRevisionConflict,
-    ConnectorInvocationPolicyStore,
-    ConnectorKind,
-)
-from umbod.rest.connectors.schemas import (
-    ConnectorToolInvocationPolicyItemResponse,
-    ConnectorToolInvocationPolicyListResponse,
-)
-
-
-async def list_invocation_policies(
-    connector_kind: ConnectorKind,
-    connector_id: str,
-    operation_names: tuple[str, ...],
-    store: ConnectorInvocationPolicyStore,
-) -> ConnectorToolInvocationPolicyListResponse:
-    keys = tuple(
-        ConnectorInvocationPolicyKey(
-            connector_kind=connector_kind,
-            connector_id=connector_id,
-            operation_name=operation_name,
-        )
-        for operation_name in operation_names
-    )
-    records = await store.list(keys)
-    return ConnectorToolInvocationPolicyListResponse(
-        connector_kind=connector_kind,
-        connector_id=connector_id,
-        tools=[
-            ConnectorToolInvocationPolicyItemResponse(
-                tool_id=key.operation_name,
-                mode="direct" if record is None else record.mode,
-                revision=0 if record is None else record.revision,
-            )
-            for key, record in zip(keys, records, strict=True)
-        ],
-    )
+from umbod.core.invocation import ConnectorInvocationPolicyRevisionConflict
 
 
 def invocation_policy_conflict_response(

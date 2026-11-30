@@ -5,8 +5,9 @@ from uuid import UUID
 
 from umbod.core.activation.domain import ActivationStatus, ActivationStore
 from umbod.core.identity.portable import portable_permission_id
-from umbod.core.invocation import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyStore, InvocationPolicyMode
+from umbod.core.invocation import ConnectorInvocationPolicyStore, InvocationPolicyMode
 from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationSnapshot
+from umbod.core.invocation.tools.configuration_read import read_tool_configuration_snapshots
 
 from .catalog import PortableConnectorCatalog, validate_configuration
 from .catalog_models import (
@@ -142,17 +143,8 @@ class ManagedPortableAdministration:
         names = _operation_names(inventory)
         identity = portable_permission_id(connector_id)
         statuses = await _confirmed(self._activation.get_connector_statuses("portable", identity, "tool"))
-        policies = await _confirmed(self._policies.list(tuple(
-            ConnectorInvocationPolicyKey("portable", identity, name) for name in names
-        )))
-        return tuple(
-            ConnectorToolConfigurationSnapshot(
-                operation_name=name,
-                activation_status=statuses.get(name, ActivationStatus.DISABLED),
-                invocation_mode=policy.mode if policy is not None else "direct",
-                policy_revision=policy.revision if policy is not None else 0,
-            ) for name, policy in zip(names, policies, strict=True)
-        )
+        activations = ((name, statuses.get(name, ActivationStatus.DISABLED)) for name in names)
+        return await _confirmed(read_tool_configuration_snapshots("portable", identity, activations, self._policies))
 
     async def validate_tool_configuration_changes(
         self,

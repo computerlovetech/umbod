@@ -303,7 +303,6 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
         portable_execution = PortableToolExecution(
             persistence_runtime.database, portable_authority, portable_pool, portable_caller,
             mcp.execution_pipelines,
-            code_mode=settings.mcp.connector_tool_exposure_mode == 'codemode',
         )
         portable_provider = ManagedPortableToolProvider(
             DatabasePortableToolProjection(persistence_runtime.database), portable_visibility, portable_execution,

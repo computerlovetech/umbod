@@ -22,7 +22,12 @@ from umbod.core.connectors.portable.draft_validation.models import (
 from umbod.core.connectors.portable.drafts import DatabaseDraftStore, DraftReceipt, DraftRevision
 from umbod.core.connectors.portable.drafts.models import DraftAuthor
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
-from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration
+from umbod.core.connectors.portable.managed.catalog_models import (
+    ManagedToolInventory,
+    ManagedToolInventoryKeysOnly,
+    ManagedToolInventoryUnavailable,
+    SavedConfiguration,
+)
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.configuration_schema import (
     inactive_connector_snapshot,
@@ -33,6 +38,8 @@ from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailab
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_ports import SavedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
+from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
+from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.persistence import DatabaseSession, PersistenceRuntime, TransactionMode
 from umbod.rest.connectors.portable.dependencies import ReadyPortablePublication
 from umbod.rest.connectors.portable.runtime import AdminPortableRuntime
@@ -684,10 +691,64 @@ def test_runtime_reads_do_not_prepare_or_execute_source(
     monkeypatch.setattr(AdminPortableRuntime, "prepare", disallowed_preparation)
 
     runtime = client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
+    activation = client.get(f"{portable_admin.tools_url}/activation", headers=headers)
 
     assert runtime.status_code == 200
     assert runtime.json()["can_publish"] is True
     assert runtime.json()["ready"] is False
+    assert activation.status_code == 200
+    assert activation.json()["tools"] == [
+        {
+            "tool_id": tool["operation_name"],
+            "activation_status": "enabled" if tool["enabled"] else "disabled",
+            "invocation_mode": tool["invocation_mode"],
+            "policy_revision": tool["policy_revision"],
+        }
+        for tool in runtime.json()["tools"]
+    ]
+
+
+@pytest.mark.parametrize(("inventory", "names"), [
+    (ManagedToolInventoryKeysOnly(("legacy-tool",)), ["legacy-tool"]),
+    (ManagedToolInventoryUnavailable.NOT_SAVED, []),
+])
+def test_tool_settings_reads_keep_legacy_inventory_boundaries(
+    portable_admin: PortableAdmin,
+    monkeypatch: pytest.MonkeyPatch,
+    inventory: ManagedToolInventory,
+    names: list[str],
+) -> None:
+    async def read_inventory(_store: DatabaseManagedConnectorCatalogStore, _id: UUID) -> ManagedToolInventory:
+        return inventory
+
+    monkeypatch.setattr(DatabaseManagedConnectorCatalogStore, "read_tool_inventory", read_inventory)
+    headers = _headers("umbod-admins")
+
+    runtime = portable_admin.client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
+    activation = portable_admin.client.get(f"{portable_admin.tools_url}/activation", headers=headers)
+
+    assert runtime.status_code == activation.status_code == 200
+    assert [tool["operation_name"] for tool in runtime.json()["tools"]] == names
+    assert activation.json()["tools"] == [_tool_configuration(name, "disabled", "direct", 0) for name in names]
+
+
+@pytest.mark.parametrize("path", ["runtime", "tools/activation"])
+def test_tool_settings_read_sanitizes_policy_store_failure(
+    portable_admin: PortableAdmin,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    async def unavailable(
+        _store: DatabaseConnectorInvocationPolicyStore,
+        _keys: tuple[ConnectorInvocationPolicyKey, ...],
+    ) -> tuple[ConnectorInvocationPolicyRecord | None, ...]:
+        raise RuntimeError("private policy lookup failure")
+
+    monkeypatch.setattr(DatabaseConnectorInvocationPolicyStore, "list", unavailable)
+    response = portable_admin.client.get(f"{portable_admin.connector_url}/{path}", headers=_headers("umbod-admins"))
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "portable_runtime_unavailable"}}
 
 
 def test_unaddressable_tool_keeps_declaration_but_blocks_publication(settings: APISettings) -> None:

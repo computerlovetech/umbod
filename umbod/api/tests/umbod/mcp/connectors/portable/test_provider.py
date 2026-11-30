@@ -20,6 +20,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken, AuthProvider, TokenVerifier
 from fastmcp.server.auth.providers.google import GoogleProvider
+from fastmcp.server.context import Context
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from fastmcp.tools.base import Tool
@@ -79,6 +80,7 @@ from umbod.core.connectors.portable.managed.tool_names import portable_public_to
 from umbod.core.connectors.portable.validation import json_snapshot
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import (
+    ConnectorInvocationDenied,
     ConnectorInvocationPolicyKey,
     ConnectorInvocationPolicyUpdate,
     InvocationPolicyMode,
@@ -103,7 +105,9 @@ from umbod.mcp.connector_scope import (
     reset_request_connector_scope,
     set_request_connector_scope,
 )
+from umbod.mcp.connectors.native.approval import require_supported_connector_approval_protocol
 from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
+from umbod.mcp.connectors.portable import execution as portable_execution
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
 from umbod.mcp.live_permission_updates import (
     DatabaseGroupPermissionReader,
@@ -620,13 +624,29 @@ async def test_legacy_portable_ask_honors_elicitation_and_readmits(
 
 
 @pytest.mark.asyncio
-async def test_modern_portable_code_mode_ask_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _session(monkeypatch, "exact", exposure="codemode") as session:
-        operation = "hallo_world"
+@pytest.mark.parametrize("arguments", ['{"item-value": "value"}', '{"item-value": 42}'])
+async def test_modern_portable_code_mode_ask_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, arguments: str,
+) -> None:
+    denials: list[str] = []
+
+    def record_shared_denial(context: Context) -> Literal["legacy", "modern"]:
+        try:
+            return require_supported_connector_approval_protocol(context)
+        except ConnectorInvocationDenied as error:
+            denials.append(str(error))
+            raise
+
+    monkeypatch.setattr(portable_execution, "require_supported_connector_approval_protocol", record_shared_denial)
+    async with _session(monkeypatch, "connector", exposure="codemode") as session:
+        operation = "read-item"
         await _set_policy(session, operation, "ask", 0)
-        result = await session.execute_code(f"{session.code_name(operation)}(arguments={{}})")
+        prepared_before_call = list(session.guest.prepared_sources)
+        result = await session.execute_code(f"{session.code_name(operation)}(arguments={arguments})")
         assert result["outcome"] == "failure"
         assert [call["outcome"] for call in result["nested_calls"]] == ["failure"]
+        assert denials == ["Modern codemode approval is unsupported"]
+        assert session.guest.prepared_sources == prepared_before_call
         assert not session.guest.invocations
 
 

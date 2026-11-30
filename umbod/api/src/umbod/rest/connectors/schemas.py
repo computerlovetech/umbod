@@ -3,7 +3,6 @@ from typing import Annotated, Literal, Union
 from pydantic import ConfigDict, Field, model_validator
 
 from umbod.core.capabilities.descriptions import CapabilityDescription
-from umbod.core.invocation import ConnectorKind
 from umbod.proxies import Model
 
 ConnectorPublicationStatus = Literal["unconfigured", "draft", "published", "unpublished"]
@@ -29,18 +28,6 @@ InitialCapabilityDescriptionOverride = Annotated[
 class CapabilityDescriptionOverrideResponse(Model):
     state: Literal["system", "overridden"]
     revision: int
-
-
-class ConnectorToolInvocationPolicyItemResponse(Model):
-    tool_id: str = Field(min_length=1)
-    mode: ConnectorInvocationMode
-    revision: int = Field(ge=0)
-
-
-class ConnectorToolInvocationPolicyListResponse(Model):
-    connector_kind: ConnectorKind
-    connector_id: str = Field(min_length=1)
-    tools: list[ConnectorToolInvocationPolicyItemResponse]
 
 
 class ConnectorToolInvocationPolicyConflictItemResponse(Model):

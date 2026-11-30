@@ -19,10 +19,8 @@ from umbod.core.invocation.tools.configuration import (
 from umbod.core.invocation.tools.configuration_mutation import (
     ConnectorToolConfigurationMutationPort,
 )
-from umbod.rest.connectors.invocation_policy import (
-    invocation_policy_conflict_response,
-    list_invocation_policies,
-)
+from umbod.core.invocation.tools.configuration_read import read_tool_configuration_snapshots
+from umbod.rest.connectors.invocation_policy import invocation_policy_conflict_response
 from umbod.rest.connectors.schemas import (
     ToolActivationBatchRequestItem,
     ToolActivationBatchResponse,
@@ -37,7 +35,7 @@ class ListedActivationNames:
 
 @dataclass(frozen=True)
 class CatalogOperationNames:
-    names: Sequence[str]
+    names: frozenset[str]
 
 
 def default_unknown_tool_error(operation_name: str) -> HTTPException:
@@ -58,23 +56,22 @@ async def list_tool_activations(
         "tool",
         activation_filter,
     )
-    names = (
-        tuple(operation_names.names)
-        if isinstance(operation_names, CatalogOperationNames)
-        else tuple(tool.ref.capability_key for tool in tools)
+    selected = (
+        (tool.ref.capability_key, tool.activation_status)
+        for tool in tools
+        if isinstance(operation_names, ListedActivationNames) or tool.ref.capability_key in operation_names.names
     )
-    policies = await list_invocation_policies(connector_kind, connector_id, names, policy_store)
-    policy_by_name = {item.tool_id: item for item in policies.tools}
+    snapshots = await read_tool_configuration_snapshots(connector_kind, connector_id, selected, policy_store)
     return ToolActivationBatchResponse(
         connector_id=connector_id,
         tools=[
             ToolActivationBatchResponseItem(
-                tool_id=tool.ref.capability_key,
-                activation_status=tool.activation_status.value,
-                invocation_mode=policy_by_name[tool.ref.capability_key].mode,
-                policy_revision=policy_by_name[tool.ref.capability_key].revision,
+                tool_id=snapshot.operation_name,
+                activation_status=snapshot.activation_status.value,
+                invocation_mode=snapshot.invocation_mode,
+                policy_revision=snapshot.policy_revision,
             )
-            for tool in tools
+            for snapshot in snapshots
         ],
     )
 

@@ -55,7 +55,10 @@ from umbod.core.invocation.tools.execution import (
 )
 from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.persistence import Database
-from umbod.mcp.connectors.native.approval import ModernConnectorApprovalRequired
+from umbod.mcp.connectors.native.approval import (
+    ModernConnectorApprovalRequired,
+    require_supported_connector_approval_protocol,
+)
 from umbod.mcp.connectors.portable.permissions import PersistedPortableToolAuthority
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
 from umbod.mcp.signals.execution import McpToolExecutionPipelineFactory
@@ -124,15 +127,12 @@ class PortableToolExecution:
         pool: PortableToolRuntimePool,
         caller: PortableRequestCaller,
         execution_pipelines: McpToolExecutionPipelineFactory,
-        *,
-        code_mode: bool,
     ) -> None:
         self._database = database
         self._authority = authority
         self._pool = pool
         self._caller = caller
         self._execution_pipelines = execution_pipelines
-        self._code_mode = code_mode
 
     async def invoke(
         self, operation: PortableOperation, arguments: dict[str, JsonValue]
@@ -170,8 +170,8 @@ class PortableToolExecution:
         )
         initial = await self._admit(token, operation)
         context = get_context()
-        if initial.policy.mode == "ask" and self._code_mode and context._is_modern_protocol():
-            raise ConnectorInvocationDenied("Modern codemode approval is unsupported")
+        if initial.policy.mode == "ask":
+            require_supported_connector_approval_protocol(context)
         if initial.policy.mode == "direct" and (
             context.request_state is not None or context.input_responses is not None
         ):
