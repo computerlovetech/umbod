@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { InMemoryGroupCatalogue } from '#lib/admin/groups/in-memory.js';
 import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
-import { InMemoryIdentityDirectory } from '#lib/identity-directory/in-memory.test-support.js';
 import { GroupsState } from './groups-state.svelte';
 
 const group: CatalogueGroup = { group_id: ' exact /../ provider ', label: 'Operators', description: 'Manage reports', revision: 1 };
@@ -10,7 +9,7 @@ const group: CatalogueGroup = { group_id: ' exact /../ provider ', label: 'Opera
 describe('central group management', () => {
   it('creates groups with exact IDs and trimmed labels', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue();
-    const state = new GroupsState(api, [], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, []);
     state.create();
     state.setGroupId(group.group_id);
     state.setLabel('  Operators  ');
@@ -23,7 +22,7 @@ describe('central group management', () => {
   it('validates and detects duplicates before dispatch and preserves the draft', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
     const create = vi.spyOn(api, 'create');
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.create();
     state.setGroupId(group.group_id);
     state.setLabel(' ');
@@ -41,7 +40,7 @@ describe('central group management', () => {
   });
   it('preserves a creation draft when a concurrent idempotent registration has different metadata', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue();
-    const state = new GroupsState(api, [], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, []);
     state.create();
     state.setGroupId(group.group_id);
     state.setLabel('My draft');
@@ -58,7 +57,7 @@ describe('central group management', () => {
   });
   it('reconciles a same-metadata concurrent idempotent registration', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue();
-    const state = new GroupsState(api, [], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, []);
     state.create();
     state.setGroupId(group.group_id);
     state.setLabel(group.label);
@@ -71,7 +70,7 @@ describe('central group management', () => {
   });
   it('updates authoritative metadata in place without changing the ID', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.edit(group);
     state.setGroupId('changed');
     state.setLabel(' Reporting ');
@@ -81,7 +80,7 @@ describe('central group management', () => {
   });
   it('preserves conflicting drafts and reloads the revision explicitly before retry', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.edit(group);
     state.setLabel('My draft');
     state.setDescription('My description');
@@ -100,7 +99,7 @@ describe('central group management', () => {
   it.each([404, 500])('preserves the draft on save failure %s', async (status): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
     vi.spyOn(api, 'update').mockRejectedValue(new HttpError(status, '', null));
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.edit(group);
     state.setLabel('Draft');
     await state.save();
@@ -114,7 +113,7 @@ describe('central group management', () => {
     const api = new InMemoryGroupCatalogue([group]);
     let complete!: (result: CatalogueGroup) => void;
     const update = vi.spyOn(api, 'update').mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.edit(group);
     state.setLabel('Draft');
     const saving = state.save();
@@ -132,7 +131,7 @@ describe('central group management', () => {
   it('rejects mismatched authoritative identities without reconciling another group', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
     vi.spyOn(api, 'update').mockResolvedValue({ ...group, group_id: 'different', label: 'Wrong identity', revision: 2 });
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.edit(group);
     state.setLabel('Draft');
     await state.save();
@@ -146,7 +145,7 @@ describe('central group management', () => {
   it('keeps in-use groups and reports conflicts without mutation', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
     vi.spyOn(api, 'delete').mockRejectedValue(new HttpError(409, '', null));
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.requestDelete(group.group_id);
     await state.delete();
     expect(state.error).toContain('in use');
@@ -156,7 +155,7 @@ describe('central group management', () => {
   });
   it('deletes in place only after confirmation and allows cancelling', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.requestDelete(group.group_id);
     state.cancel();
     await state.delete();
@@ -169,7 +168,7 @@ describe('central group management', () => {
   it('hides protected controls and catalogue when authorization is lost', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);
     vi.spyOn(api, 'update').mockRejectedValue(new HttpError(403, '', null));
-    const state = new GroupsState(api, [group], new InMemoryIdentityDirectory());
+    const state = new GroupsState(api, [group]);
     state.edit(group);
     await state.save();
     expect(state.denied).toBe(true);

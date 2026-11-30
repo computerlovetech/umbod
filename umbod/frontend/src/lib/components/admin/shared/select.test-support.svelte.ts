@@ -11,6 +11,18 @@ export class SelectTestModel {
   private blocked = $state(false);
   private inherited = $state(false);
   readonly selections: string[] = [];
+  readonly suggestionsEvents: string[] = [];
+  readonly freeText = {
+    placeholder: 'Type or choose a value',
+    suggestionsLabel: 'choices',
+    status: 'Refine for more choices',
+    onopen: (): void => { this.suggestionsEvents.push('open'); },
+    oninput: (value: string): void => {
+      this.suggestionsEvents.push(`input:${value}`);
+      this.input(value);
+    },
+    onclose: (): void => { this.suggestionsEvents.push('close'); }
+  };
 
   get options(): SelectOption[] { return this.choices; }
   get value(): string { return this.selected; }
