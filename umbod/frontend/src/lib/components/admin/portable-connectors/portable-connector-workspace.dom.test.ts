@@ -8,6 +8,8 @@ import { submittedConnector, unconfiguredConnector } from '#lib/admin/portable-c
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableRow } from '#lib/admin/unified-connectors.js';
 import { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
+import DownstreamMcpWorkspace from '../downstream-mcp-connectors/DownstreamMcpWorkspace.svelte';
+import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downstream-mcp-workspace-state.svelte.js';
 import PortableConnectorWorkspace from './PortableConnectorWorkspace.svelte';
 import { PortableConnectorConfigurationSelection } from './portable-connector-workspace-state.svelte.js';
 
@@ -103,6 +105,28 @@ function element<ElementType extends Element>(selector: string): ElementType {
   if (!match) throw new Error(`Missing element: ${selector}`);
   return match;
 }
+
+test('a Portable connector keeps its sidebar label when opened from the MCP workspace', async (): Promise<void> => {
+  navigation.url = new SvelteURL('https://umbod.test/admin/downstream-mcp-connectors');
+  const state = new DownstreamMcpWorkspaceState();
+  component = mount(DownstreamMcpWorkspace, {
+    target: document.body,
+    props: { connectors: [], state, unifiedRows: [selected] }
+  });
+  const peer = element<HTMLAnchorElement>('ul[aria-label="Connectors"] a');
+  expect(new URL(peer.href, navigation.url).searchParams.get('connector')).toBe(selected.id);
+  const peerLabel = peer.textContent?.replace(/\s+/g, ' ').trim();
+  await unmount(component);
+  component = undefined;
+  state.operations.dispose();
+
+  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValue({ ...stagedRuntime, published: true });
+  show(async () => toolsResponse, 'tools', { getRuntime });
+  const detail = element('article[aria-labelledby]');
+  await vi.waitFor(() => expect(detail.textContent).toContain('Published'));
+  const local = element('ul[aria-label="Connectors"] [aria-pressed="true"]');
+  expect(local.textContent?.replace(/\s+/g, ' ').trim()).toBe(peerLabel);
+});
 
 test('a Tools deep link loads declarations without configuration and keeps the tab when switching connectors', async (): Promise<void> => {
   const pending = Promise.withResolvers<PortableConnectorTools>();
@@ -418,6 +442,8 @@ test('a successful configuration save updates the configuration summary and refr
   const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockReturnValue(pending.promise);
   const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>();
   const { getConfiguration } = show(async () => ({ status: 'unavailable' }), 'configuration', { getRuntime, replaceConfiguration, checkConfiguration });
+  const sidebarMetadata = element('ul[aria-label="Connectors"] [aria-pressed="true"] .connector-meta');
+  expect(sidebarMetadata.textContent).toBe('Not configured');
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration });
   await openConfiguration();
   await vi.waitFor(() => expect(element<HTMLInputElement>('form input[type="text"]').value).toBe('Stored'));
@@ -434,6 +460,7 @@ test('a successful configuration save updates the configuration summary and refr
   const detail = element('article[aria-labelledby]');
   expect(detail.textContent).toContain('Configured');
   expect(detail.textContent).not.toContain('Not configured');
+  expect(sidebarMetadata.textContent).toBe('Configured');
 });
 
 test.each([
@@ -541,8 +568,10 @@ test('updates publication and activation from returned state without leaving Too
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockResolvedValueOnce(enabled).mockResolvedValueOnce(disabled);
   const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, setPublication, saveToolSettings });
   const detail = element('article[aria-labelledby]');
+  const sidebarMetadata = element('ul[aria-label="Connectors"] [aria-pressed="true"] .connector-meta');
   await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
   expect(detail.textContent).toContain('Unpublished');
+  expect(sidebarMetadata.textContent).toBe('Not configured');
   expect(button('Publish')).toBeUndefined();
   await openConfiguration();
   const workspace = element<HTMLInputElement>('dialog input[name="workspace"]');
@@ -556,6 +585,7 @@ test('updates publication and activation from returned state without leaving Too
   publish.click();
   await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(detail.textContent).toContain('Published');
+  expect(sidebarMetadata.textContent).toBe('Not configured');
   expect(activationToggle()?.checked).toBe(false);
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, true, expect.any(AbortSignal));
 

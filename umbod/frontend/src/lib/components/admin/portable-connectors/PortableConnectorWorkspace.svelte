@@ -3,7 +3,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import { parseConnectorCapability } from '#lib/admin/connector-capabilities.js';
   import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
-  import { connectorWorkspaceHref, portableConfigurationStatus, portableDuplicateReference, type PortableConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { connectorWorkspaceHref, portableConfigurationStatus, type PortableConnectorRow } from '#lib/admin/unified-connectors.js';
   import { useToast } from '#lib/components/feedback/index.js';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import CapabilityDescriptionOverrideModal from '../capability-descriptions/CapabilityDescriptionOverrideModal.svelte';
@@ -116,14 +116,9 @@
   unavailableKinds={state.data.unavailableKinds}
   selectedId={state.configuration?.connector.id}
   detailLabel="Portable connector detail"
+  rowForItem={(row) => row}
   onselect={select}
 >
-  {#snippet metadata(row)}
-    {@const reference = portableDuplicateReference(row, state.items)}
-    {@const publication = row.id === state.configuration?.connector.id ? state.runtime?.publicationStatus : undefined}
-    <ConnectorKindBadge label="Portable" />
-    <span class="connector-meta">{publication ? `${publication} · ` : ''}{portableConfigurationStatus(row.configured)}{reference ? ` · ${reference}` : ''}</span>
-  {/snippet}
   {#snippet actions(row)}
     <div id={`${heading}-actions-${row.id}`}>
       <AdminSidebarActionMenu open={state.actionMenuConnectorId === row.id} label={`Open actions for ${row.name}`} tooltip="Connector actions"

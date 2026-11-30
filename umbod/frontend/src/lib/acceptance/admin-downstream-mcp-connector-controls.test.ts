@@ -203,9 +203,9 @@ describe('downstream MCP connector administration', () => {
     expect(sidebar).toBeDefined();
     expect(sidebar).toContain('Shared records');
     expect(sidebar).toContain('Personal server');
-    expect(sidebar).toContain('Shared authorization');
-    expect(sidebar).toContain('Personal authorization');
-    expect(sidebar).toContain('unpublished');
+    expect(sidebar).toContain('MCP · Unpublished');
+    expect(sidebar).not.toContain('Shared authorization');
+    expect(sidebar).not.toContain('Personal authorization');
     expect(sidebar).not.toContain(shared.connector_id);
     expect(sidebar).not.toContain(personal.connector_id);
   });

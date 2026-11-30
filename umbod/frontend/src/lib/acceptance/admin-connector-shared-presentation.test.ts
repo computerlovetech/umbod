@@ -68,7 +68,7 @@ describe('admin connector shared presentation', () => {
     for (const list of [...connectorLists, downstreamMcpWorkspace]) {
       expect(list).toContain('import UnifiedConnectorWorkspace');
       expect(list).toContain('<UnifiedConnectorWorkspace');
-      expect(list).toContain('{#snippet metadata(');
+      expect(list).toContain('rowForItem=');
       expect(list).toContain('{#snippet actions(');
       expect(list).toContain('<AdminSidebarActionMenu');
       expect(list).not.toContain('<ul class="connector-list"');

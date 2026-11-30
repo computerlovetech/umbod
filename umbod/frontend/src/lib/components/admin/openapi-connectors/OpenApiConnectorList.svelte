@@ -20,7 +20,7 @@
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorPublicationMenuAction from '#lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
-  import type { UnifiedConnectorKind, UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { openApiRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
 
@@ -123,10 +123,7 @@
   oncancel={cancelPublication}
 />
 
-  <UnifiedConnectorWorkspace kind="openapi" items={connectors} selectedId={selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected OpenAPI connector detail" onselect={(connector) => state.selectConnector(connector.id)}>
-    {#snippet metadata(connector)}
-      <span class="connector-meta">OpenAPI · {connector.publicationStatus}</span>
-    {/snippet}
+  <UnifiedConnectorWorkspace kind="openapi" items={connectors} selectedId={selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected OpenAPI connector detail" rowForItem={openApiRow} onselect={(connector) => state.selectConnector(connector.id)}>
     {#snippet actions(connector)}
       <AdminSidebarActionMenu open={state.view.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} tooltip="Connector actions" onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
         {#snippet menu()}

@@ -41,7 +41,7 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 - [ConnectorKindBadge](../src/lib/components/admin/connectors/ConnectorKindBadge.svelte) — Compact connector-kind label for sidebar rows and detail headers; use separately from lifecycle and configuration status.
 - [ConnectorIcon](../src/lib/components/admin/connectors/ConnectorIcon.svelte) — Decorative image or initials in standard sizes; use for connector identity, with accessible naming supplied elsewhere.
 - [ConnectorSidebarList](../src/lib/components/admin/connectors/ConnectorSidebarList.svelte) — Controlled connector rows with optional linked peers; use to combine local selection and navigation in one sidebar.
-- [UnifiedConnectorWorkspace](../src/lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte) — Shared admin connector layout; use for mixed inventories with route-owned selection, details, and actions.
+- [UnifiedConnectorWorkspace](../src/lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte) — Mixed admin connector list with consistent inventory labels; routes own selection, details, and actions.
 - [ConnectorDetailSummary](../src/lib/components/admin/connectors/ConnectorDetailSummary.svelte) — Connector header and optional technical-details disclosure; compose the reference list with connector-owned groups.
 - [ConnectorCapabilities](../src/lib/components/admin/connectors/ConnectorCapabilities.svelte) — Tools, Prompts, and Resources navigation with counts and shallow URL updates; callers supply each panel.
 - [PersonalServerPolicyPanel](../src/lib/components/admin/personal-mcp-servers/PersonalServerPolicyPanel.svelte) — Admin-only OAuth configuration and check state alongside private user responsibilities.

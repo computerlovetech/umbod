@@ -15,7 +15,7 @@
   import ConnectorDetailSummary from '#lib/components/admin/connectors/ConnectorDetailSummary.svelte';
   import ConnectorReferenceGroup from '#lib/components/admin/connectors/ConnectorReferenceGroup.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
-  import type { UnifiedConnectorKind, UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { mcpRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
 
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
@@ -34,20 +34,13 @@
   import PersonalOAuthSetupDialog from '../personal-mcp-servers/PersonalOAuthSetupDialog.svelte';
   import { useToast } from '#lib/components/feedback/index.js';
   let { connectors, selected: loadedDetail, catalog, promptCatalog, resourceCatalog, invocationPolicies = [], form, state, unifiedRows, unavailableKinds }: { unifiedRows?: readonly UnifiedConnectorRow[]; unavailableKinds?: readonly UnifiedConnectorKind[]; connectors: DownstreamMcpConnectorSummary[]; selected?: DownstreamMcpConnector; catalog?: DownstreamMcpToolList; promptCatalog?: PromptCatalogData; resourceCatalog?: ResourceCatalogData; invocationPolicies?: InvocationPolicyTool[]; form?: { message?: string; status?: string; mode?: string; values?: DownstreamMcpCreateValues }; state: DownstreamMcpWorkspaceState } = $props();
-  type SidebarConnector = {
-    id: string;
-    name: string;
-    iconDataUrl?: string;
-    connector: DownstreamMcpConnectorSummary;
-  };
-
   const confirmation = $derived(state.modal === 'delete');
   const toast = useToast();
   const currentConnectors = $derived(connectors.map((connector) => ({ ...connector, publication_status: state.operations.publicationStatuses.get(connector.connector_id) ?? connector.publication_status })));
   const detailSelected = $derived(loadedDetail ? { ...loadedDetail, publication_status: state.operations.publicationStatuses.get(loadedDetail.connector_id) ?? loadedDetail.publication_status } : undefined);
   const selected = $derived(currentConnectors.find((connector) => connector.connector_id === state.selectedConnectorId) ?? currentConnectors[0]);
   const selectedDetailReady = $derived(detailSelected?.connector_id === selected?.connector_id && !state.detailLoading && !state.detailFailed);
-  const sidebarConnectors = $derived(currentConnectors.map((connector): SidebarConnector => ({ id: connector.connector_id, name: connector.display_name, iconDataUrl: connector.icon_url || undefined, connector })));
+  const sidebarConnectors = $derived(currentConnectors.map(mcpRow));
   const sharedMcpUri = $derived(detailSelected ? `${new URL(detailSelected.public_url).origin}/mcp` : '');
   const selectedCapability = $derived(parseConnectorCapability((page.shallow?.url ?? page.url).searchParams.get('capability')));
   const capabilityCounts = $derived({
@@ -133,10 +126,7 @@
 {#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href={accessPaths.connectors}>Permissions</a></p>{/if}
 {#if state.operations.blocked}<Button onclick={state.operations.reload}>Reload servers</Button>{/if}
 {#if !state.operations.blocked}
-<UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" onselect={(connector) => state.selectConnector(connector.id)}>
-   {#snippet metadata(item)}
-    <span class="connector-meta">MCP · {item.connector.authorization_mode === 'personal' ? 'Personal authorization' : 'Shared authorization'} · {item.connector.authorization_mode === 'shared' ? `${item.connector.health.status} · ` : ''}{item.connector.publication_status}{#if item.connector.authorization_mode === 'personal'}{' · '}<span role="status">{state.personalSetup.sidebarLabel(item.id)}</span>{/if}</span>
-   {/snippet}
+<UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" rowForItem={(item) => item} onselect={(connector) => state.selectConnector(connector.id)}>
    {#snippet actions(item)}
     {#if selected && item.id === selected.connector_id}
       <AdminSidebarActionMenu open={state.menuOpen} label={`Open actions for ${item.name}`} tooltip="Connector actions" onopenchange={state.setMenuOpen}>

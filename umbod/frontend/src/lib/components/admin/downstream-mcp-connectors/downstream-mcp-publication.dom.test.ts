@@ -250,7 +250,7 @@ describe('personal MCP editing from the action menu', (): void => {
     const { api, composite } = await renderPersonalWorkspace(false);
     expect(document.querySelector('[aria-label="Personal OAuth setup"]')).toBeNull();
     expect(document.querySelector('dialog')).toBeNull();
-    expect(document.querySelector('[aria-pressed="true"]')?.textContent).toContain('Check required');
+    expect(document.querySelector('[aria-label="Managed by admins"]')?.textContent).toContain('Check required');
     expect(composite.personalOAuthSetup.status).toHaveBeenCalledExactlyOnceWith('personal');
     expect(composite.personalOAuthSetup.validate).not.toHaveBeenCalled();
     button('Open actions for Personal server').click();
@@ -270,6 +270,8 @@ describe('personal MCP editing from the action menu', (): void => {
     if (!adminCard) throw new Error('Admin card is missing');
     expect(adminCard.textContent).toContain('OAuth client');
     expect(adminCard.textContent).toContain('Requested scopes');
+    const sidebarMetadata = document.querySelector('[aria-pressed="true"] .connector-meta');
+    expect(sidebarMetadata?.textContent).toBe('MCP · Unpublished');
     button('Check configuration', adminCard).click();
     await tick();
     const dialog = document.querySelector('[role="dialog"]');
@@ -277,7 +279,8 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(dialog.textContent).not.toContain('Discover settings');
     expect(dialog.textContent).not.toContain('Validate setup');
-    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"]')?.textContent).toContain('Configuration ready'));
+    await vi.waitFor(() => expect(adminCard.textContent).toContain('Configuration ready'));
+    expect(sidebarMetadata?.textContent).toBe('MCP · Unpublished');
     expect(dialog.textContent).toContain('Ready to publish');
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
     expect(composite.personalOAuthSetup.discover).not.toHaveBeenCalled();
@@ -326,7 +329,7 @@ describe('personal MCP editing from the action menu', (): void => {
     await tick();
     button('Publish connector', document.querySelector('dialog')!).click();
     await vi.waitFor(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
-    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"]')?.textContent).toContain('· published ·'));
+    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
     expect(document.querySelector('dialog')).toBeNull();
     trigger.click();
     await tick();
@@ -402,10 +405,10 @@ describe('personal MCP editing from the action menu', (): void => {
     confirm.click();
     confirm.click();
     await vi.waitFor(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
-    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"]')?.textContent).toContain('published'));
+    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
     expect(document.querySelector('[aria-label="Connectors workspace"]')).toBe(workspace);
     expect(document.querySelector('[aria-label="Personal authorization"]')).toBe(personalGuidance);
-    expect(document.querySelector('[aria-pressed="true"]')?.textContent).toContain('Configuration ready');
+    expect(personalGuidance?.textContent).toContain('Configuration ready');
     expect(document.querySelector('[aria-label="Personal OAuth setup"]')).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -566,7 +569,7 @@ describe('shared MCP publication from the action menu', (): void => {
     await tick();
 
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"]')?.textContent).toContain(`healthy · ${status}`));
+    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe(status === 'published' ? 'MCP · Published' : 'MCP · Unpublished'));
     expect(document.querySelector('[aria-label="Connectors workspace"]')).toBe(workspace);
     expect(document.querySelector('article')).toBe(detail);
     expect(document.querySelector('input[type="search"]')).toBe(search);
@@ -620,7 +623,7 @@ describe('shared MCP publication from the action menu', (): void => {
 
     complete(grafanaBundle(true).connector);
     await vi.waitFor(() => expect(Array.from(document.querySelectorAll('[role="status"]')).some((status) => status.textContent?.includes('Updating MCP connector'))).toBe(false));
-    expect(document.querySelector('[aria-pressed="true"]')?.textContent).toContain('healthy · published');
+    expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published');
     expect(document.querySelector('article')?.textContent).toContain('Published');
     expect(button('Unpublish', document.querySelector('[role="menu"]')!).disabled).toBe(false);
     expect(api.list).not.toHaveBeenCalled();

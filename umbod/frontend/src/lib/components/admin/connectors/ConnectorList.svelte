@@ -19,7 +19,7 @@
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorPublicationMenuAction from '#lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
-  import type { UnifiedConnectorKind, UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { nativeRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
   import ToolCard from '#lib/components/admin/connectors/ToolCard.svelte';
   import InvocationPolicyControl from '#lib/components/admin/connectors/InvocationPolicyControl.svelte';
@@ -188,11 +188,7 @@
   oncancel={state.cancelPublication}
 />
 
-  <UnifiedConnectorWorkspace kind="native" items={connectors} selectedId={state.selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected connector detail" onselect={(connector) => state.selectConnector(connector.id)}>
-    {#snippet metadata(connector)}
-      <span class="connector-meta">{connector.id}</span>
-      <span class="connector-meta">Native · {connector.publicationStatus}</span>
-    {/snippet}
+  <UnifiedConnectorWorkspace kind="native" items={connectors} selectedId={state.selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected connector detail" rowForItem={nativeRow} onselect={(connector) => state.selectConnector(connector.id)}>
     {#snippet actions(connector)}
       <AdminSidebarActionMenu open={state.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} tooltip="Connector actions" onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
         {#snippet menu()}

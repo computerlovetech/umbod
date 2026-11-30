@@ -7,6 +7,7 @@
   import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
   import { FormPendingState } from '#lib/components/admin/shared/form-pending-state.svelte.js';
   import AdminSplitWorkspace from '#lib/components/admin/shared/AdminSplitWorkspace.svelte';
+  import ConnectorKindBadge from './ConnectorKindBadge.svelte';
   import ConnectorListEmptyState from './ConnectorListEmptyState.svelte';
   import ConnectorSidebarList from './ConnectorSidebarList.svelte';
 
@@ -18,27 +19,32 @@
     selectedId?: string;
     detailLabel: string;
     onselect: (item: Item) => void;
-    metadata: Snippet<[Item]>;
+    rowForItem: (item: Item) => UnifiedConnectorRow;
     actions: Snippet<[Item]>;
     detail: Snippet;
   };
 
-  let { kind, items, unifiedRows, unavailableKinds = [], selectedId, detailLabel, onselect, metadata, actions, detail }: Props = $props();
+  let { kind, items, unifiedRows, unavailableKinds = [], selectedId, detailLabel, onselect, rowForItem, actions, detail }: Props = $props();
 
   const labels = { native: 'Native', openapi: 'OpenAPI', mcp: 'MCP', portable: 'Portable' } satisfies Record<UnifiedConnectorKind, string>;
   const capability = $derived((page.shallow?.url ?? page.url).searchParams.get('capability'));
-  const linkedItems = $derived(unifiedRows?.filter((row) => row.kind !== kind).map((row) => {
-    const reference = row.kind === 'portable' ? portableDuplicateReference(row, unifiedRows ?? []) : undefined;
+  const portableInventory = $derived(kind === 'portable' ? items.map(rowForItem) : unifiedRows ?? []);
+  const peerRows = $derived(unifiedRows?.filter((row) => row.kind !== kind));
+  const linkedItems = $derived(peerRows?.map((row) => ({
+    href: connectorWorkspaceHref(row, capability),
+    name: row.name,
+    iconDataUrl: row.iconDataUrl,
+    ...metadataFor(row)
+  })));
+
+  function metadataFor(row: UnifiedConnectorRow): { badge?: string; label: string } {
+    if (row.kind !== 'portable') return { label: `${labels[row.kind]} · ${row.status}` };
+    const reference = portableDuplicateReference(row, portableInventory);
     return {
-      href: connectorWorkspaceHref(row, capability),
-      name: row.name,
-      iconDataUrl: row.iconDataUrl,
-      badge: row.kind === 'portable' ? labels.portable : undefined,
-      label: row.kind === 'portable'
-        ? `${portableConfigurationStatus(row.configured)}${reference ? ` · ${reference}` : ''}`
-        : `${labels[row.kind]} · ${row.status}`
+      badge: labels.portable,
+      label: `${portableConfigurationStatus(row.configured)}${reference ? ` · ${reference}` : ''}`
     };
-  }));
+  }
   const count = $derived(items.length + (linkedItems?.length ?? 0));
   const unavailableLabels = $derived(unavailableKinds.map((unavailableKind) => labels[unavailableKind]).join(', '));
   const retry = new FormPendingState();
@@ -68,7 +74,13 @@
           <LoadingButton label="Try again" loadingLabel="Reloading connectors" loading={retry.isPending('inventory')} variant="secondary" size="compact" onclick={retryInventory} />
         </div>
       {/if}
-      <ConnectorSidebarList {items} {linkedItems} {selectedId} ariaLabel="Connectors" {onselect} {metadata} {actions} />
+      <ConnectorSidebarList {items} {linkedItems} {selectedId} ariaLabel="Connectors" {onselect} {actions}>
+        {#snippet metadata(item)}
+          {@const { badge, label } = metadataFor(rowForItem(item))}
+          {#if badge}<ConnectorKindBadge label={badge} />{/if}
+          <span class="connector-meta">{label}</span>
+        {/snippet}
+      </ConnectorSidebarList>
     {/snippet}
   </AdminSplitWorkspace>
 {/if}
