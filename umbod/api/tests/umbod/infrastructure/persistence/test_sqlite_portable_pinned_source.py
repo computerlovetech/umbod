@@ -5,8 +5,9 @@ from uuid import UUID, uuid4
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
-from umbod.core.connectors.portable.drafts import DatabaseDraftStore, DraftReceipt, DraftRevision
-from umbod.core.connectors.portable.drafts.models import DraftAuthor
+from umbod.core.connectors.portable.drafts import (
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevision,
+)
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import (
@@ -15,6 +16,9 @@ from umbod.core.connectors.portable.managed.pinned_source import (
     PinnedPortableSourceUnavailable,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
+
+
+_AUTHOR = AdministratorDraftAuthor(DraftAuthor("test-issuer", "author"))
 
 
 def _revision(draft_id: UUID, source: str) -> DraftRevision:
@@ -27,6 +31,7 @@ def _submission(revision: DraftReceipt) -> PortableConnectorSubmission:
             declared_connector_id="greeting", display_name="Greeting", description="A greeting",
             tools=(), configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
         ),
+        submitted_by=_AUTHOR.author,
     )
 
 
@@ -34,14 +39,13 @@ def _submission(revision: DraftReceipt) -> PortableConnectorSubmission:
 async def test_managed_source_uses_the_submitted_revision_after_draft_head_changes(tmp_path: Path) -> None:
     runtime = await prepared_sqlite_runtime(tmp_path / "portable.sqlite")
     try:
-        author = DraftAuthor("test-issuer", "author")
         pinned = _revision(uuid4(), "pinned source")
         head = _revision(pinned.receipt.draft_id, "new source")
         drafts = DatabaseDraftStore(runtime.database)
         managed = DatabaseManagedConnectorStore(runtime.database)
-        await drafts.create(author, pinned)
+        await drafts.create(_AUTHOR, pinned)
         submitted = await managed.submit(_submission(pinned.receipt))
-        await drafts.append(author, pinned.receipt.revision_id, head)
+        await drafts.append(_AUTHOR, pinned.receipt.revision_id, head)
 
         reader = DatabasePinnedPortableSourceReader(runtime.database)
         assert await reader.read_pinned_source(submitted.connector_id) == PinnedPortableSource(
@@ -60,7 +64,7 @@ async def test_missing_or_changed_managed_source_fails_closed(tmp_path: Path, re
     try:
         pinned = _revision(uuid4(), "pinned source")
         if revision_exists:
-            await DatabaseDraftStore(runtime.database).create(DraftAuthor("test-issuer", "author"), DraftRevision(
+            await DatabaseDraftStore(runtime.database).create(_AUTHOR, DraftRevision(
                 pinned.receipt, "different source with the pinned digest stored against it",
             ))
         submitted = await DatabaseManagedConnectorStore(runtime.database).submit(_submission(pinned.receipt))

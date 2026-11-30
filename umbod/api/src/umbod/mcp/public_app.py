@@ -65,8 +65,7 @@ from umbod_sdk.connectors.discovery import load_connector_plugins
 from umbod.mcp.agent_instructions import register_agent_instructions
 from umbod.mcp.agent_behaviour.composition import register_configured_agent_behaviour
 from umbod.mcp.agent_behaviour.reservations import ensure_connector_tool_name_available
-from umbod.mcp.administrator.authorization import current_administrator_is_authorized
-from umbod.mcp.portable_drafts import PortableDraftValidationRuntime, register_portable_drafts
+from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.connectors.portable.execution import PortableToolExecution, PortableToolRuntimePool
 from umbod.mcp.connectors.portable.permissions import CachedPortableToolAuthority, PersistedPortableToolAuthority
@@ -183,7 +182,6 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     signals = create_mcp_signals(invocation_log_sink, metrics_recorder, audit_recorder, telemetry.application_failures)
     usage_runtime = create_mcp_usage_runtime(settings, persistence_runtime.database, signals, telemetry.application_failures)
     publisher = McpInvocationPublisher(signals)
-    draft_validation = PortableDraftValidationRuntime(persistence_runtime.database)
     portable_pool = PortableToolRuntimePool(open_portable_tool_runtime) if (
         auth_provider is not None and group_permission_runtime_state is not None
         and settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
@@ -191,12 +189,12 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
 
     @asynccontextmanager
     async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, object]]:
-        async with usage_runtime.lifespan(server), draft_validation.lifespan(auth_provider is not None), AsyncExitStack() as stack:
+        async with usage_runtime.lifespan(server), AsyncExitStack() as stack:
             if portable_pool is not None:
                 await stack.enter_async_context(portable_pool.lifespan())
             yield {}
 
-    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, clock=time.monotonic), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode)]
+    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, clock=time.monotonic), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=PORTABLE_DRAFT_CHANGE_TOOL_NAMES)]
     approval_state_key = settings.connector_security.approval_state_key
     if not approval_state_key:
         if settings.admin_authentication.environment == 'production':
@@ -278,17 +276,6 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
         mcp, McpObservedToolRegistrar(mcp, publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',
     )
-    if auth_provider is not None:
-        register_portable_drafts(
-            mcp, McpObservedToolRegistrar(mcp, publisher), persistence_runtime.database,
-            partial(create_system_settings_service_with_defaults, persistence_runtime.database, defaults=ConfiguredSystemSettingsDefaults(settings)),
-            draft_validation,
-            partial(
-                current_administrator_is_authorized,
-                settings.admin_authentication.membership_claim,
-                settings.admin_authentication.required_membership,
-            ),
-        )
     await initialize_openapi_discovery(mcp)
     await _register_connector_capabilities(mcp, runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, settings.mcp.connector_tool_exposure_mode, settings.mcp.connector_code_execution_timeout_seconds, settings.mcp.maximum_uploaded_file_bytes)
     mcp.openapi_codemode_executor = build_openapi_codemode_executor(mcp, mcp.execution_pipelines, telemetry.application_failures)

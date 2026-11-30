@@ -53,7 +53,7 @@ test('lists all settings sections and displays only Filesystem by default', asyn
   const sidebar = document.querySelector('aside[aria-label="Settings sections"]');
   expect(sidebar?.querySelectorAll('li')).toHaveLength(4);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=portable-connectors"]')?.textContent).toMatch(/Portable connectors\s*1 setting/);
-  expect(document.querySelector('input[aria-label="Enable portable connectors"]')).toBeNull();
+  expect(document.querySelector('input[aria-label="Enable portable connector authoring"]')).toBeNull();
   expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*1 setting/);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')?.textContent).toMatch(/Agent diagnostics\s*2 settings/);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=provider-group-mappings"]')?.textContent).toMatch(/Group mappings\s*1 setting/);

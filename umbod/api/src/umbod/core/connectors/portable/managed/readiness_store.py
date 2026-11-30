@@ -89,7 +89,7 @@ class DatabaseManagedPortableReadinessStore:
                 previous = await _read_state(session, connector_id)
                 state = await _new_generation(session, connector_id)
                 if previous is not None and previous.ready:
-                    await _emit_discovery_change(session, connector_id)
+                    await emit_discovery_change(session, connector_id)
                 return _snapshot(state, configuration)
         except Exception:
             raise ManagedCatalogUnavailable() from None
@@ -146,7 +146,7 @@ class DatabaseManagedPortableReadinessStore:
                     return False
                 if not state.ready:
                     await _write_state(session, connector_id, checked_generation, ready=True)
-                    await _emit_discovery_change(session, connector_id)
+                    await emit_discovery_change(session, connector_id)
                 return True
         except Exception:
             raise ManagedCatalogUnavailable() from None
@@ -167,7 +167,11 @@ class DatabaseManagedPortableReadinessStore:
 
 async def replace_configuration_generation(session: DatabaseSession, connector_id: UUID) -> None:
     await _new_generation(session, connector_id)
-    await _emit_discovery_change(session, connector_id)
+    await emit_discovery_change(session, connector_id)
+
+
+async def install_ready_generation(session: DatabaseSession, connector_id: UUID) -> None:
+    await _write_state(session, connector_id, uuid4(), ready=True)
 
 
 async def _new_generation(session: DatabaseSession, connector_id: UUID) -> ManagedReadinessRow:
@@ -208,5 +212,5 @@ def _snapshot(state: ManagedReadinessRow, configuration: ManagedConfigurationRow
     return SavedConfigurationGeneration(UUID(state.generation), dict(configuration.configuration.root))
 
 
-async def _emit_discovery_change(session: DatabaseSession, connector_id: UUID) -> None:
+async def emit_discovery_change(session: DatabaseSession, connector_id: UUID) -> None:
     await append_event_in_session(session, connector_discovery_changed_event("portable", portable_permission_id(connector_id)))

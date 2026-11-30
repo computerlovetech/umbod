@@ -88,8 +88,10 @@ Administrators can manage Umbod from an agent through three tools: `admin_discov
 | To | Set |
 | --- | --- |
 | Turn the tools off | `config.features.mcp.administratorEnabled=false` |
-| Serve them on the public MCP endpoint | `core.mcp.administrator.hosting=shared` |
+| Serve the three `admin_*` tools on the public MCP endpoint | `core.mcp.administrator.hosting=shared` |
 | Use another port or origin | `core.mcp.administrator.port` and `.baseUrl`, and register `<baseUrl>/auth/callback` with your OIDC provider |
+
+[Portable connector authoring](../reference/built-in-tools.md#portable-connector-authoring) requires the dedicated listener (`hosting=separate`) and must be enabled under **Administration → System settings → Portable connectors**. It is not available in shared hosting, even to administrators. The setting does not affect access to published portable tools.
 
 Never add a public ingress for the private listener.
 

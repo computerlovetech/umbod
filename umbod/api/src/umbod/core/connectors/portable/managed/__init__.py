@@ -4,6 +4,7 @@ from .ports import ManagedSubmissionConflict, ManagedSubmissionLookupUnavailable
 from .readiness import ManagedPortableReadiness
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration
 from .readiness_store import DatabaseManagedPortableReadinessStore
+from .revision_inspection import PortableRevisionInspection, RevisionInspectionFailure, RevisionInspectionReport
 from .service import ManagedSubmissionInvalidRevision, PortableConnectorSubmit
 from .store import DatabaseManagedConnectorStore
 
@@ -18,6 +19,9 @@ __all__ = [
     "ManagedSubmissionWriteUnconfirmed",
     "PortableConnectorSubmit",
     "PortableReadinessMissing",
+    "PortableRevisionInspection",
+    "RevisionInspectionFailure",
+    "RevisionInspectionReport",
     "SavedConfigurationGeneration",
     "UnsupportedManagedConfiguration",
     "UnsupportedManagedManifest",

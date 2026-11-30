@@ -6,7 +6,7 @@ description: Shared administrator tool composition and the dedicated administrat
 
 # Files
 
-- [application.py](./application.py) — Administrator-only MCP and HTTP factories with caller-owned persistence and telemetry.
+- [application.py](./application.py) — Dedicated MCP and HTTP factories, including portable connector authoring registration and validator lifetime.
 - [composition.py](./composition.py) — Shared persistent administrator configuration assembly for both hosting modes.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.

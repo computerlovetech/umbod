@@ -1,0 +1,326 @@
+from asyncio import Event, create_task, gather, wait_for
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from json import loads
+from typing import Literal
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+
+from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.portable_revision_application import (
+    AUTHOR,
+    BASELINE_SOURCE,
+    CANDIDATE_SOURCE,
+    EDITOR,
+    SAVED_VALUES,
+    RevisionApplyScenario,
+    RevisionTestRuntime,
+    mark_configuration_ready,
+    prepare_apply_scenario,
+)
+from umbod.core.connectors.portable.contracts import PreparedPortableConnector
+from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
+from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
+from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
+from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationRejected, SavedConfiguration
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, read_managed_connector
+from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
+from umbod.core.connectors.portable.managed.revision_application import AppliedPortableRevision, RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.connectors.portable.managed.schema import MANAGED_TOOL_CATALOG_CONNECTOR_ID, MANAGED_TOOL_CATALOG_TABLE
+from umbod.core.connectors.portable.validation import json_snapshot
+from umbod.core.identity.portable import portable_permission_id
+from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
+from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
+from umbod.core.messaging import DatabaseEventStream
+from umbod.core.messaging.discovery_events import connector_discovery_changed_event
+from umbod.core.persistence import DatabaseSession, DeleteQuery, Equals, TransactionMode
+from umbod.core.publishing.factories import create_connector_publishing_store
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def scenario() -> AsyncIterator[RevisionApplyScenario]:
+    persistence = await prepared_inmemory_runtime()
+    try:
+        yield RevisionApplyScenario(persistence.database, RevisionTestRuntime())
+    finally:
+        await persistence.shutdown()
+
+
+async def test_exact_non_head_switch_retains_identity_and_original_receipt(scenario: RevisionApplyScenario) -> None:
+    receipt, original, command = await prepare_apply_scenario(scenario)
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
+    await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "later head")
+    stream = DatabaseEventStream(scenario.database)
+    checkpoint = (await stream.list_after(0, 20))[-1].sequence
+    before = await scenario.readiness.read_ready_configuration(command.connector_id)
+
+    result = await scenario.application.apply(EDITOR, command)
+
+    assert result == AppliedPortableRevision(command.connector_id, original.revision_id, command.candidate_revision_id)
+    current = await scenario.store.read_snapshot(command.connector_id)
+    assert current.active_pin.revision.revision_id == command.candidate_revision_id
+    assert isinstance(before, SavedConfigurationGeneration)
+    assert current.configuration.generation != before.generation
+    assert not await scenario.readiness.record_ready(command.connector_id, before.generation)
+    assert current.configuration.values == SAVED_VALUES
+    assert scenario.runtime.checked == [SAVED_VALUES]
+    assert scenario.runtime.prepared == [CANDIDATE_SOURCE]
+    bundle = await DatabasePinnedPortableSourceReader(scenario.database).read_pinned_bundle(command.connector_id)
+    assert bundle.source.source == CANDIDATE_SOURCE
+    assert bundle.inventory.tools[0].input_schema["required"] == ["recipient"]
+    configured = await scenario.catalog.read_configuration(command.connector_id)
+    assert configured.connector.name == "Candidate"
+    assert {field.name for field in configured.fields} == {"workspace", "language"}
+    assert await scenario.submission.submit(AUTHOR, original.draft_id, original.revision_id) == receipt
+    assert await scenario.store.read_snapshot(command.connector_id) == current
+    event, = await stream.list_after(checkpoint, 20)
+    expected = connector_discovery_changed_event("portable", portable_permission_id(command.connector_id))
+    assert event.event.model_dump(exclude={"occurred_at"}) == expected.model_dump(exclude={"occurred_at"})
+
+
+async def test_old_profile_can_switch_without_changing_original_submission(scenario: RevisionApplyScenario) -> None:
+    scenario.runtime.profile_id = "old-shared-profile"
+    receipt, original, command = await prepare_apply_scenario(scenario)
+    previous = await scenario.store.read_snapshot(command.connector_id)
+    scenario.runtime.profile_id = "current-profile"
+
+    result = await scenario.application.apply(EDITOR, command)
+
+    assert previous.active_pin.profile_id == "old-shared-profile"
+    assert result.previous_active_revision_id == original.revision_id
+    current = await scenario.store.read_snapshot(command.connector_id)
+    assert current.active_pin.profile_id == "current-profile"
+    assert current.active_pin.revision.revision_id == command.candidate_revision_id
+    async with scenario.database.read_session() as session:
+        stored = await read_managed_connector(session, command.connector_id)
+    assert (stored.draft_id, stored.revision_id, stored.source_sha256, stored.profile_id) == (
+        str(original.draft_id), str(original.revision_id), original.source_sha256, "old-shared-profile",
+    )
+    assert await scenario.submission.submit(AUTHOR, original.draft_id, original.revision_id) == receipt
+
+
+async def test_implementation_only_switch_still_emits_one_discovery_event(scenario: RevisionApplyScenario) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    scenario.runtime.manifests[CANDIDATE_SOURCE] = scenario.runtime.manifests[BASELINE_SOURCE]
+    stream = DatabaseEventStream(scenario.database)
+    checkpoint = (await stream.list_after(0, 20))[-1].sequence
+
+    await scenario.application.apply(EDITOR, command)
+
+    current = await scenario.store.read_snapshot(command.connector_id)
+    assert current.active_pin.revision.revision_id == command.candidate_revision_id
+    event, = await stream.list_after(checkpoint, 20)
+    assert event.event.event_type == "connector.discovery.changed"
+
+
+async def test_original_retry_does_not_repair_missing_catalog_after_apply(scenario: RevisionApplyScenario) -> None:
+    receipt, original, command = await prepare_apply_scenario(scenario)
+    await scenario.application.apply(EDITOR, command)
+    async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.delete(
+            MANAGED_TOOL_CATALOG_TABLE,
+            DeleteQuery(Equals(MANAGED_TOOL_CATALOG_CONNECTOR_ID, str(command.connector_id))),
+        )
+
+    assert await scenario.submission.submit(EDITOR, original.draft_id, original.revision_id) == receipt
+    pinned = await DatabasePinnedPortableSourceReader(scenario.database).read_pinned_source(command.connector_id)
+    assert pinned.source == CANDIDATE_SOURCE
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.store.read_snapshot(command.connector_id)
+    assert failure.value.code == RevisionApplyErrorCode.NOT_ELIGIBLE
+
+
+@pytest.mark.parametrize("condition,expected", [
+    ("stale", RevisionApplyErrorCode.STALE),
+    ("same", RevisionApplyErrorCode.ALREADY_ACTIVE),
+    ("foreign", RevisionApplyErrorCode.CANDIDATE_NOT_FOUND),
+    ("unshared", RevisionApplyErrorCode.CANDIDATE_NOT_FOUND),
+    ("unpublished", RevisionApplyErrorCode.NOT_ELIGIBLE),
+    ("unchecked", RevisionApplyErrorCode.NOT_ELIGIBLE),
+    ("invalid", RevisionApplyErrorCode.INVALID),
+    ("inconclusive", RevisionApplyErrorCode.UNAVAILABLE),
+    ("validator_unavailable", RevisionApplyErrorCode.UNAVAILABLE),
+    ("identity", RevisionApplyErrorCode.INCOMPATIBLE),
+    ("operation", RevisionApplyErrorCode.INCOMPATIBLE),
+    ("required", RevisionApplyErrorCode.CONFIGURATION_REJECTED),
+    ("offline", RevisionApplyErrorCode.CONFIGURATION_REJECTED),
+])
+async def test_rejected_application_has_no_discovery_event(
+    scenario: RevisionApplyScenario, condition: str, expected: RevisionApplyErrorCode,
+) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+    match condition:
+        case "stale":
+            command = replace(command, expected_active_revision_id=uuid4())
+        case "same":
+            command = replace(command, candidate_revision_id=original.revision_id)
+        case "foreign":
+            other = await scenario.drafts.create(EDITOR, "different draft")
+            command = replace(command, candidate_revision_id=other.revision_id)
+        case "unshared":
+            async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+                await session.delete(SHARED_DRAFT_TABLE, DeleteQuery(Equals(SHARED_DRAFT_ID, str(original.draft_id))))
+        case "unpublished":
+            publication = await create_connector_publishing_store(scenario.database)
+            await publication.unpublish_connector(portable_permission_id(command.connector_id))
+        case "unchecked":
+            await scenario.readiness.begin_configuration_check(command.connector_id)
+        case "invalid" | "inconclusive":
+            scenario.runtime.validation_overrides[CANDIDATE_SOURCE] = ValidationOutcome(
+                condition, ValidationChecks("failed", "not_checked", "not_checked", "not_checked"), (), False,
+            )
+        case "validator_unavailable":
+            scenario.runtime.validation_overrides[CANDIDATE_SOURCE] = DraftValidationUnavailable("private failure")
+        case "identity" | "operation" | "required":
+            manifest = scenario.runtime.manifests[CANDIDATE_SOURCE]
+            schema = loads(manifest.configuration_schema_json)
+            schema["required"].append("language")
+            updates = {
+                "identity": {"connector_id": "different"},
+                "operation": {"tools": manifest.tools[:1]},
+                "required": {"configuration_schema_json": json_snapshot(schema)},
+            }
+            scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update=updates[condition])
+        case "offline":
+            scenario.runtime.check_result = False
+
+    stream = DatabaseEventStream(scenario.database)
+    checkpoint = (await stream.list_after(0, 20))[-1].sequence
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert failure.value.code == expected
+    assert not await stream.list_after(checkpoint, 20)
+    pinned = await DatabasePinnedPortableSourceReader(scenario.database).read_pinned_source(command.connector_id)
+    assert pinned.source == BASELINE_SOURCE
+
+
+async def test_runtime_manifest_must_match_declared_candidate_output(scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    original_prepare = scenario.runtime.prepare
+
+    async def remove_declared_output(source: str) -> PreparedPortableConnector:
+        prepared = await original_prepare(source)
+        manifest = prepared.manifest
+        del manifest["tools"][0]["output_schema"]
+        return PreparedPortableConnector(prepared.source, bytes.fromhex(prepared.source_sha256), json_snapshot(manifest))
+
+    monkeypatch.setattr(scenario.runtime, "prepare", remove_declared_output)
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert failure.value.code == RevisionApplyErrorCode.INVALID
+    assert scenario.runtime.checked == []
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision.revision_id == command.expected_active_revision_id
+
+
+@pytest.mark.parametrize("race,expected", [
+    ("ask", RevisionApplyErrorCode.ASK_POLICY),
+    ("configuration", RevisionApplyErrorCode.STATE_CHANGED),
+    ("publication", RevisionApplyErrorCode.STATE_CHANGED),
+])
+async def test_apply_checks_current_commit_preconditions_after_offline_validation(
+    scenario: RevisionApplyScenario, race: Literal["ask", "configuration", "publication"], expected: RevisionApplyErrorCode,
+) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    stream = DatabaseEventStream(scenario.database)
+
+    checkpoints: list[int] = []
+
+    async def concurrent_commit() -> None:
+        scoped_id = portable_permission_id(command.connector_id)
+        match race:
+            case "ask":
+                policy = DatabaseConnectorInvocationPolicyStore(scenario.database)
+                await policy.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
+                    ConnectorInvocationPolicyKey("portable", scoped_id, "disabled"), "ask", 0,
+                ),))
+            case "configuration":
+                await scenario.catalog.replace_configuration(command.connector_id, SAVED_VALUES)
+                await mark_configuration_ready(scenario.readiness, command.connector_id)
+            case "publication":
+                publishing = await create_connector_publishing_store(scenario.database)
+                await publishing.unpublish_connector(scoped_id)
+                await publishing.publish_connector(scoped_id)
+        checkpoints.append((await stream.list_after(0, 20))[-1].sequence)
+
+    scenario.runtime.after_check = concurrent_commit
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+    assert failure.value.code == expected
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision.revision_id == command.expected_active_revision_id
+    checkpoint, = checkpoints
+    assert not await stream.list_after(checkpoint, 20)
+
+
+async def test_two_applications_from_the_same_pin_emit_one_event(scenario: RevisionApplyScenario) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    stream = DatabaseEventStream(scenario.database)
+    checkpoint = (await stream.list_after(0, 20))[-1].sequence
+    one_check_entered, both_checks_entered = Event(), Event()
+
+    async def synchronize() -> None:
+        if one_check_entered.is_set():
+            both_checks_entered.set()
+        one_check_entered.set()
+        await both_checks_entered.wait()
+
+    scenario.runtime.after_check = synchronize
+    first = create_task(scenario.application.apply(EDITOR, command))
+    await wait_for(one_check_entered.wait(), timeout=2)
+    second = create_task(scenario.application.apply(AUTHOR, command))
+    results = await wait_for(gather(first, second, return_exceptions=True), timeout=2)
+
+    assert sum(isinstance(result, AppliedPortableRevision) for result in results) == 1
+    failure, = (result for result in results if isinstance(result, RevisionApplyError))
+    assert failure.code == RevisionApplyErrorCode.STALE
+    assert len(await stream.list_after(checkpoint, 20)) == 1
+
+
+async def test_configuration_write_returns_metadata_from_the_revision_at_commit(
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    catalog = PortableConnectorCatalog(scenario.catalog)
+    before = await catalog.read_configuration(command.connector_id)
+    open_session = scenario.database.session
+
+    @asynccontextmanager
+    async def switch_before_write(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        monkeypatch.setattr(scenario.database, "session", open_session)
+        await scenario.application.apply(EDITOR, command)
+        async with open_session(mode=mode) as session:
+            yield session
+
+    monkeypatch.setattr(scenario.database, "session", switch_before_write)
+    updated = await catalog.replace_configuration(command.connector_id, {"workspace": "reviewed"})
+
+    assert before.connector.name == "Original"
+    assert updated.connector.name == "Candidate"
+    assert updated.connector.configured
+    assert {field.name for field in updated.fields} == {"workspace", "language"}
+    assert updated.configuration == SavedConfiguration({"workspace": "reviewed"})
+    assert updated == await catalog.read_configuration(command.connector_id)
+
+
+async def test_configuration_write_rejects_values_validated_against_obsolete_fields(scenario: RevisionApplyScenario) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    catalog = PortableConnectorCatalog(scenario.catalog)
+    manifest = scenario.runtime.manifests[CANDIDATE_SOURCE]
+    schema = loads(manifest.configuration_schema_json)
+    schema["properties"]["workspace"]["enum"] = [SAVED_VALUES["workspace"]]
+    scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={
+        "configuration_schema_json": json_snapshot(schema),
+    })
+    await scenario.application.apply(EDITOR, command)
+
+    with pytest.raises(ManagedConfigurationRejected):
+        await catalog.replace_configuration(command.connector_id, {"workspace": "valid only under the old schema"})
+
+    assert await scenario.readiness.is_ready(command.connector_id)
+    assert (await catalog.read_configuration(command.connector_id)).configuration == SavedConfiguration(SAVED_VALUES)

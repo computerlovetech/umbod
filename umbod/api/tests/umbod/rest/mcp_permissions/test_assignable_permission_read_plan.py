@@ -26,7 +26,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
 )
 from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
-from umbod.core.connectors.portable.drafts import DraftReceipt
+from umbod.core.connectors.portable.drafts import DraftAuthor, DraftReceipt
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, MANAGED_TOOL_CATALOG_TABLE
@@ -247,6 +247,7 @@ def test_portable_tools_are_assignable_without_reading_publication_or_activation
                 for key in ("hallo_world", "hello_world")
             ),
         ),
+        submitted_by=DraftAuthor("https://issuer.example", "submitter"),
     ))
     permission_id = portable_permission_id(receipt.connector_id)
 

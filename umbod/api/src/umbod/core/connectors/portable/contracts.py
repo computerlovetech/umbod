@@ -30,6 +30,10 @@ class PreparedPortableConnector:
     _manifest_json: str = field(repr=False)
 
     @property
+    def source_sha256(self) -> str:
+        return self._source_digest.hex()
+
+    @property
     def manifest(self) -> PortableManifest:
         return loads(self._manifest_json)
 

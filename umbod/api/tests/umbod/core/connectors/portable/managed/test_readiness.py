@@ -17,7 +17,10 @@ from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventoryAvailable,
     ManagedToolInventoryKeysOnly,
 )
-from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSource, PinnedPortableSourceUnavailable
+from umbod.core.connectors.portable.drafts import DraftReceipt
+from umbod.core.connectors.portable.managed.pinned_source import (
+    EffectivePortablePin, PinnedPortableBundle, PinnedPortableSource, PinnedPortableSourceUnavailable,
+)
 from umbod.core.connectors.portable.ports import PortableExecutionError
 from umbod.core.connectors.portable.validation import json_snapshot
 
@@ -26,6 +29,9 @@ class ReadinessScenario:
     def __init__(self) -> None:
         self.connector_id = uuid4()
         self.source = "pinned source"
+        self.pin = EffectivePortablePin(
+            DraftReceipt(uuid4(), uuid4(), sha256(self.source.encode()).hexdigest()), "offline",
+        )
         self.source_available = True
         self.inventory: ManagedToolInventory = ManagedToolInventoryAvailable((
             PortableToolDescription(operation_name="probe", description="Probe", input_schema={"type": "object"}),
@@ -52,11 +58,12 @@ class ReadinessScenario:
         self.checks: list[tuple[dict[str, JsonValue], PortableHttpAccess]] = []
 
     def service(self) -> ManagedPortableReadiness:
-        return ManagedPortableReadiness(self, self, self, self)
+        return ManagedPortableReadiness(self, self, self)
 
-    async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory:
-        assert connector_id == self.connector_id
-        return self.inventory
+    async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle:
+        if not isinstance(self.inventory, ManagedToolInventoryAvailable):
+            raise PinnedPortableSourceUnavailable()
+        return PinnedPortableBundle(self.pin, await self.read_pinned_source(connector_id), self.inventory)
 
     async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
         assert connector_id == self.connector_id

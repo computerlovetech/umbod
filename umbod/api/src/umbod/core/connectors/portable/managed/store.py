@@ -4,6 +4,7 @@ from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals,
 
 from ..drafts import DraftReceipt
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
+from .pinned_source import read_active_revision
 from .ports import (
     ManagedSubmissionConflict,
     ManagedSubmissionLookupUnavailable,
@@ -14,12 +15,14 @@ from .schema import (
     DRAFT_ID,
     MANAGED_CAPABILITY_DESCRIPTION_TABLE,
     MANAGED_CONNECTOR_TABLE,
+    MANAGED_SUBMISSION_ACTOR_TABLE,
     MANAGED_TOOL_CATALOG_CONNECTOR_ID,
     MANAGED_TOOL_CATALOG_TABLE,
     ManagedCapabilityDescriptionKey,
     ManagedCapabilityDescriptionRow,
     ManagedConnectorRow,
     ManagedStoredTools,
+    ManagedSubmissionActorRow,
     ManagedToolCatalogKey,
     ManagedToolCatalogRow,
     ManagedToolDescriptions,
@@ -35,6 +38,8 @@ class DatabaseManagedConnectorStore:
             async with self._database.read_session() as session:
                 receipt = await _find_submission(session, revision)
                 if isinstance(receipt, ManagedConnectorReceipt):
+                    if await read_active_revision(session, str(receipt.connector_id)) is not None:
+                        return receipt
                     catalog = await _read_tool_catalog(session, receipt.connector_id)
                     if catalog is None or not isinstance(catalog.tool_keys.root, ManagedToolDescriptions):
                         return ManagedSubmissionMissing.TOOL_CATALOG_NOT_SAVED
@@ -50,13 +55,13 @@ class DatabaseManagedConnectorStore:
                 receipt = await _find_submission(session, submission.revision)
                 previous = None
                 if isinstance(receipt, ManagedConnectorReceipt):
+                    if await read_active_revision(session, str(receipt.connector_id)) is not None:
+                        return receipt
                     previous = await _read_tool_catalog(session, receipt.connector_id)
                     if previous is not None and isinstance(previous.tool_keys.root, ManagedToolDescriptions):
                         return receipt
                 else:
-                    receipt = ManagedConnectorReceipt(uuid4(), submission.revision.revision_id, "inactive")
-                    if not await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=_new_row(submission, receipt))):
-                        raise ManagedSubmissionWriteUnconfirmed()
+                    receipt = await _insert_submission(session, submission)
                 catalog = ManagedToolCatalogRow(
                     connector_id=str(receipt.connector_id),
                     tool_keys=ManagedStoredTools(ManagedToolDescriptions(tools=list(submission.snapshot.tools))),
@@ -76,6 +81,20 @@ class DatabaseManagedConnectorStore:
             raise
         except Exception:
             raise ManagedSubmissionWriteUnconfirmed() from None
+
+
+async def _insert_submission(
+    session: DatabaseSession, submission: PortableConnectorSubmission,
+) -> ManagedConnectorReceipt:
+    receipt = ManagedConnectorReceipt(uuid4(), submission.revision.revision_id, "inactive")
+    row = _new_row(submission, receipt)
+    if not await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=row)):
+        raise ManagedSubmissionWriteUnconfirmed()
+    submitter = submission.submitted_by
+    actor = ManagedSubmissionActorRow(draft_id=row.draft_id, issuer=submitter.issuer, subject=submitter.subject)
+    if not await session.insert(MANAGED_SUBMISSION_ACTOR_TABLE, InsertCommand(row=actor)):
+        raise ManagedSubmissionWriteUnconfirmed()
+    return receipt
 
 
 async def _save_capability_description(

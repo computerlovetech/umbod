@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import ConfigDict, Field, WithJsonSchema
 
@@ -16,6 +17,17 @@ from umbod.core.connectors.portable.managed.catalog_models import (
 from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_FIELDS,
 )
+
+
+class ApplyRevisionInput(Model):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    candidate_revision_id: UUID = Field(strict=False)
+    expected_active_revision_id: UUID = Field(strict=False)
+
+
+class ActiveRevisionResponse(Model):
+    active_revision_id: UUID
 
 
 class ConnectorList(Model):

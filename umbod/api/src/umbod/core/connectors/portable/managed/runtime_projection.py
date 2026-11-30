@@ -28,6 +28,7 @@ from umbod.core.persistence import (
 from umbod.core.publishing.stores.reads import plan_publication_reads
 
 from ..draft_validation.models import LEGACY_PORTABLE_CAPABILITY_DESCRIPTION, PortableToolDescription
+from .pinned_source import EffectivePortablePin, PinnedPortableSourceUnavailable, read_effective_pin
 from .readiness_ports import SavedConfigurationGeneration
 from .schema import (
     CAPABILITY_DESCRIPTION_CONNECTOR_ID,
@@ -59,8 +60,7 @@ class PortableToolDescriptor:
 
 @dataclass(frozen=True, slots=True)
 class PortableToolAdmission:
-    revision_id: str = field(repr=False)
-    source_sha256: str = field(repr=False)
+    pin: EffectivePortablePin = field(repr=False)
     configuration: SavedConfigurationGeneration
     descriptor: PortableToolDescription
 
@@ -246,9 +246,12 @@ async def read_portable_admission(
     )
     if connector is None or configuration is None:
         return PortableToolIneligible.UNAVAILABLE
+    try:
+        pin, _ = await read_effective_pin(session, connector)
+    except PinnedPortableSourceUnavailable:
+        return PortableToolIneligible.UNAVAILABLE
     return PortableToolAdmission(
-        connector.revision_id,
-        connector.source_sha256,
+        pin,
         SavedConfigurationGeneration(
             UUID(ready.generation), dict(configuration.configuration.root)
         ),

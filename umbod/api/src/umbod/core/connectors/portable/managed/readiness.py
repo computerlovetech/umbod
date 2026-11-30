@@ -3,10 +3,9 @@ from uuid import UUID
 from ..contracts import PortableHttpAccess, PreparedPortableConnector
 from ..ports import PortableExecutionError
 from ..validation import json_snapshot
-from .catalog_models import ManagedToolInventoryAvailable, SavedConfiguration
-from .pinned_source import PinnedPortableSourceReader, PinnedPortableSourceUnavailable
+from .catalog_models import SavedConfiguration
+from .pinned_source import PinnedPortableBundle, PinnedPortableBundleReader, PinnedPortableSourceUnavailable
 from .readiness_ports import (
-    ManagedPortableInventoryReader,
     ManagedPortablePreparationRuntime,
     ManagedPortableReadinessStore,
     PortableReadinessMissing,
@@ -25,12 +24,10 @@ class PortablePinnedInventoryUnsupported(PortableExecutionError):
 class ManagedPortableReadiness:
     def __init__(
         self,
-        catalog: ManagedPortableInventoryReader,
-        source_reader: PinnedPortableSourceReader,
+        source_reader: PinnedPortableBundleReader,
         runtime: ManagedPortablePreparationRuntime,
         store: ManagedPortableReadinessStore,
     ) -> None:
-        self._catalog = catalog
         self._source_reader = source_reader
         self._runtime = runtime
         self._store = store
@@ -71,29 +68,40 @@ class ManagedPortableReadiness:
             return PortableReadinessMissing.NOT_READY
 
     async def _prepare_pinned(self, connector_id: UUID) -> PreparedPortableConnector:
-        inventory = await self._catalog.read_tool_inventory(connector_id)
-        if not isinstance(inventory, ManagedToolInventoryAvailable) or not inventory.tools:
-            raise PortablePinnedInventoryUnsupported("Pinned portable inventory is unavailable")
-        if any(
-            not portable_tool_is_addressable(tool.operation_name) or not portable_runtime_schema_supported(tool.input_schema)
-            for tool in inventory.tools
-        ):
-            raise PortablePinnedInventoryUnsupported("Pinned portable inventory is not supported")
-        source = await self._source_reader.read_pinned_source(connector_id)
-        prepared = await self._runtime.prepare(source.source)
-        manifest = prepared.manifest
-        if manifest["manifest_version"] != 1 or prepared.source != source.source:
-            raise PortablePinnedInventoryUnsupported("Unsupported pinned portable source")
-        expected = sorted(
-            (tool.operation_name, tool.description, json_snapshot(tool.input_schema)) for tool in inventory.tools
-        )
-        actual = sorted(
-            (tool["operation_name"], tool["description"], json_snapshot(tool["input_schema"])) for tool in manifest["tools"]
-        )
-        if actual != expected:
-            raise PortablePinnedInventoryUnsupported("Pinned portable inventory does not match")
-        if not portable_runtime_schema_supported(manifest["configuration_schema"]) or any(
-            not portable_runtime_schema_supported(tool.get("output_schema", {})) for tool in manifest["tools"]
-        ):
-            raise PortablePinnedInventoryUnsupported("Pinned portable runtime schema is not supported")
-        return prepared
+        bundle = await self._source_reader.read_pinned_bundle(connector_id)
+        return await prepare_portable_bundle(self._runtime, bundle)
+
+
+async def prepare_portable_bundle(
+    runtime: ManagedPortablePreparationRuntime, bundle: PinnedPortableBundle,
+) -> PreparedPortableConnector:
+    inventory = bundle.inventory
+    if not inventory.tools:
+        raise PortablePinnedInventoryUnsupported("Pinned portable inventory is unavailable")
+    if any(
+        not portable_tool_is_addressable(tool.operation_name) or not portable_runtime_schema_supported(tool.input_schema)
+        for tool in inventory.tools
+    ):
+        raise PortablePinnedInventoryUnsupported("Pinned portable inventory is not supported")
+    source = bundle.source
+    prepared = await runtime.prepare(source.source)
+    manifest = prepared.manifest
+    if (
+        manifest["manifest_version"] != 1
+        or prepared.source != source.source
+        or prepared.source_sha256 != source.source_sha256
+    ):
+        raise PortablePinnedInventoryUnsupported("Unsupported pinned portable source")
+    expected = sorted(
+        (tool.operation_name, tool.description, json_snapshot(tool.input_schema)) for tool in inventory.tools
+    )
+    actual = sorted(
+        (tool["operation_name"], tool["description"], json_snapshot(tool["input_schema"])) for tool in manifest["tools"]
+    )
+    if actual != expected:
+        raise PortablePinnedInventoryUnsupported("Pinned portable inventory does not match")
+    if not portable_runtime_schema_supported(manifest["configuration_schema"]) or any(
+        not portable_runtime_schema_supported(tool.get("output_schema", {})) for tool in manifest["tools"]
+    ):
+        raise PortablePinnedInventoryUnsupported("Pinned portable runtime schema is not supported")
+    return prepared

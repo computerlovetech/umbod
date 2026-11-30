@@ -1,12 +1,12 @@
 ---
 type: Software Module
 title: Portable connector core
-description: Author-owned portable drafts, exact-revision managed submissions, and bounded offline tool execution.
+description: Shared administrator drafts, exact-revision managed submissions, and bounded offline tool execution.
 ---
 
 # Files
 
-- [drafts/](./drafts/README.md) — Save and read immutable author-owned source revisions without executing them.
+- [drafts/](./drafts/README.md) — Collaborate on immutable source revisions without executing them.
 - [draft_validation/](./draft_validation/README.md) — Inspect a saved revision separately and return author-facing compatibility diagnostics.
 - [managed/](./managed/README.md) — Administrator-owned submission, pinned source, and readiness for portable tools.
 - [runtime.py](./runtime.py) — Offline preparation and invocation with an injected transport; no live egress or catalog publication.

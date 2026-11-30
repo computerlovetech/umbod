@@ -39,7 +39,7 @@ _MAX_MANIFEST_NODES = 2048
 _MAX_MANIFEST_DEPTH = 20
 _MAX_MANIFEST_TEXT = 64 * 1024
 _MAX_GUEST_OUTPUT = 16 * 1024
-_VALIDATION_RULES_VERSION = 1
+_VALIDATION_RULES_VERSION = 2
 _EXPORT_MANIFEST = """from umbod_sdk.connectors import Connector as _UmbodConnector
 if type(connector) is not _UmbodConnector:
     raise TypeError("Expected an SDK Connector")
@@ -229,6 +229,8 @@ def _within_manifest_budget(raw: object) -> bool:
             if 2 * len(value) > remaining_nodes - len(pending):
                 return False
             for key, child in value.items():
+                if not isinstance(key, str):
+                    raise ValueError("Expected a JSON object key")
                 pending.extend(((key, depth + 1), (child, depth + 1)))
         elif isinstance(value, list):
             if len(value) > remaining_nodes - len(pending):

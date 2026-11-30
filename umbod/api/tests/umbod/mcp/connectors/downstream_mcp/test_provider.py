@@ -616,6 +616,33 @@ async def test_shared_inventory_skips_persisted_personal_oauth_catalog() -> None
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["list_drafts", "read_draft"])
+async def test_dedicated_draft_discovery_names_do_not_hide_public_connector_tools(operation: str) -> None:
+    connector_id = "portable_connector"
+    downstream = _downstream()
+
+    @downstream.tool(name=operation)
+    async def lookup(city: str) -> ToolResult:
+        return ToolResult(structured_content={"city": city})
+
+    provider, _, _, activations, catalogs = await _provider({connector_id: downstream})
+    catalog = await catalogs.get(ConnectorIdQuery(connector_id=connector_id))
+    assert isinstance(catalog, ToolCatalogFound)
+    existing = catalog.snapshot.tools[0].model_copy(update={
+        "identity": ToolIdentity(connector_id=connector_id, downstream_name=operation),
+    })
+    await catalogs.replace(ReplaceToolCatalog(snapshot=catalog.snapshot.model_copy(update={"tools": (existing,)})))
+    await activations.set_status(CapabilityRef(
+        connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="tool", capability_key=operation,
+    ), ActivationStatus.ENABLED)
+    await provider.native_capability_projection()
+    name = f"{connector_id}_{operation}"
+    async with Client(FastMCP("public", providers=[provider])) as client:
+        assert name in {tool.name for tool in await client.list_tools()}
+        assert (await client.call_tool(name, {"city": "Copenhagen"})).structured_content == {"city": "Copenhagen"}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("scope", ["", "weather"])
 async def test_diagnostic_name_collision_does_not_hide_unrelated_downstream_tools(scope: str) -> None:
     provider, factory, _, activations, catalogs = await _provider({"weather": _downstream()})

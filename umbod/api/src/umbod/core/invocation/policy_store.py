@@ -120,6 +120,13 @@ async def read_connector_invocation_policy(
     return None if row is None else connector_invocation_policy_record(row)
 
 
+async def read_effective_connector_invocation_policy(
+    session: ReadSession, key: ConnectorInvocationPolicyKey,
+) -> ConnectorInvocationPolicyRecord:
+    record = await read_connector_invocation_policy(session, key)
+    return ConnectorInvocationPolicyRecord(key, "direct", 0) if record is None else record
+
+
 def _policy_conflicts(
     updates: tuple[ConnectorInvocationPolicyUpdate, ...],
     current_rows: list[ConnectorInvocationPolicyRow | None],
@@ -254,4 +261,5 @@ __all__ = [
     "connector_invocation_policy_record",
     "delete_connector_invocation_policies",
     "read_connector_invocation_policy",
+    "read_effective_connector_invocation_policy",
 ]

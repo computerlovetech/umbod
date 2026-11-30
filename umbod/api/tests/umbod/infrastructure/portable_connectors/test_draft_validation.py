@@ -7,10 +7,10 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from pydantic import JsonValue
 from pydantic_monty import AsyncMonty
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.portable.draft_validation import (
     DraftValidationReport,
     DraftValidationUnavailable,
@@ -19,20 +19,18 @@ from umbod.core.connectors.portable.draft_validation import (
     ValidationChecks,
     ValidationOutcome,
 )
-from umbod.core.connectors.portable.drafts import DatabaseDraftStore, DraftRevisionNotFound, PortableConnectorDrafts
+from umbod.core.connectors.portable.draft_validation.models import AbsentOutputSchema, DeclaredOutputSchema, ValidatedSource
+from umbod.core.connectors.portable.drafts import (
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftRevisionNotFound, PortableConnectorDrafts,
+)
 from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, portable_sdk_mount
 from umbod.infrastructure.portable_connectors import draft_validator
 
 pytestmark = pytest.mark.asyncio
 
 _FIXTURES = Path(__file__).with_name("fixtures")
-_AUTHOR = CallerContext(
-    authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
-    subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://accounts.example"), subject="author"),
-)
-_OTHER_AUTHOR = _AUTHOR.model_copy(update={
-    "subject": SubjectIdentity(issuer=DeclaredIssuer(value="https://accounts.example"), subject="other"),
-})
+_AUTHOR = AdministratorDraftAuthor(DraftAuthor("https://accounts.example", "author"))
+_OTHER_AUTHOR = AdministratorDraftAuthor(DraftAuthor("https://accounts.example", "other"))
 
 
 class _GatedValidator:
@@ -196,6 +194,41 @@ async def test_validation_uses_saved_revision_and_never_invokes_handlers(
     assert report.profile_id.startswith("portable-monty-")
 
 
+@pytest.mark.parametrize(
+    "output_option, expected",
+    [("", None), (", output_schema={}", {}), (', output_schema={"type": "array"}', {"type": "array"})],
+)
+async def test_output_schema_survives_offline_manifest_validation(
+    validator: MontyDraftSourceValidator, connector_source: str, output_option: str, expected: dict[str, JsonValue] | None,
+) -> None:
+    source = connector_source.replace('input_schema={"type": "object"})', f'input_schema={{"type": "object"}}{output_option})')
+
+    result = await validator.validate(source)
+
+    assert isinstance(result, ValidatedSource)
+    tool = next(tool for tool in result.manifest.tools if tool.operation_name == "read")
+    output = AbsentOutputSchema(state="absent") if expected is None else DeclaredOutputSchema(state="declared", json_schema=expected)
+    assert tool.output_schema == output
+    assert validator.profile_id.endswith("-rules-2")
+
+
+@pytest.mark.parametrize(
+    ("output_schema", "expected_status"),
+    [("None", "invalid"), ('{"properties": {1: {"type": "string"}}}', "invalid"), ('{"title": "x" * 70000}', "inconclusive")],
+)
+async def test_invalid_or_oversized_output_schema_is_not_silently_dropped(
+    validator: MontyDraftSourceValidator, connector_source: str, output_schema: str, expected_status: str,
+) -> None:
+    source = connector_source.replace(
+        'input_schema={"type": "object"})', f'input_schema={{"type": "object"}}, output_schema={output_schema})',
+    )
+
+    result = await validator.validate(source)
+
+    assert not isinstance(result, ValidatedSource)
+    assert result.status == expected_status
+
+
 async def test_catalog_configuration_probe_is_valid_without_running_its_handlers(
     author_drafts: PortableConnectorDrafts, validation: PortableDraftValidation,
 ) -> None:
@@ -298,10 +331,11 @@ async def test_worker_unavailability_is_not_reported_as_invalid_author_source(au
 async def test_foreign_and_missing_revisions_do_not_start_validation(author_drafts: PortableConnectorDrafts) -> None:
     validator = _GatedValidator()
     validation = PortableDraftValidation(author_drafts, validator, 1)
-    saved = await author_drafts.create(_AUTHOR, "private source")
+    saved = await author_drafts.create(_AUTHOR, "source")
+    foreign = await author_drafts.create(_OTHER_AUTHOR, "another draft")
 
     with pytest.raises(DraftRevisionNotFound):
-        await validation.validate_revision(_OTHER_AUTHOR, saved.draft_id, saved.revision_id)
+        await validation.validate_revision(_OTHER_AUTHOR, saved.draft_id, foreign.revision_id)
     with pytest.raises(DraftRevisionNotFound):
         await validation.validate_revision(_AUTHOR, saved.draft_id, uuid4())
     assert not validator.sources

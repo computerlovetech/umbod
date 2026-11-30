@@ -16,17 +16,19 @@ from tests.support.system_settings import save_raw_settings
 from tests.umbod.infrastructure.portable_connectors.fixtures import configuration_probe
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation.models import (
-    PortableToolDescription,
+    AbsentOutputSchema,
+    DeclaredOutputSchema,
     ValidatedManifestSnapshot,
+    ValidatedToolSnapshot,
 )
-from umbod.core.connectors.portable.drafts import DatabaseDraftStore, DraftReceipt, DraftRevision
-from umbod.core.connectors.portable.drafts.models import DraftAuthor
+from umbod.core.connectors.portable.drafts import (
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevision,
+)
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventory,
     ManagedToolInventoryKeysOnly,
     ManagedToolInventoryUnavailable,
-    SavedConfiguration,
 )
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.configuration_schema import (
@@ -127,7 +129,13 @@ def _portable_admin(
             description=manifest["description"],
             configuration_schema_json=json.dumps(manifest["configuration_schema"]),
             tools=tuple(
-                PortableToolDescription(operation_name=name, description=tool["description"], input_schema=tool["input_schema"])
+                ValidatedToolSnapshot(
+                    operation_name=name, description=tool["description"], input_schema=tool["input_schema"],
+                    output_schema=(
+                        DeclaredOutputSchema(state="declared", json_schema=tool["output_schema"])
+                        if "output_schema" in tool else AbsentOutputSchema(state="absent")
+                    ),
+                )
                 for name in operation_names
             ),
         )
@@ -144,12 +152,13 @@ def _portable_admin(
             "def probe(", f"def {additional_operation}(",
         )
     revision = DraftReceipt(uuid4(), uuid4(), sha256(source.encode()).hexdigest())
-    submission = PortableConnectorSubmission(revision, "private-profile", snapshot)
+    author = DraftAuthor("test-issuer", "private-author")
+    submission = PortableConnectorSubmission(revision, "private-profile", snapshot, submitted_by=author)
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         assert client.portal is not None
         client.portal.call(
             DatabaseDraftStore(runtime.database).create,
-            DraftAuthor("test-issuer", "private-author"),
+            AdministratorDraftAuthor(author),
             DraftRevision(revision, source),
         )
         receipt = client.portal.call(
@@ -933,7 +942,7 @@ def test_publication_guard_rejects_generation_invalidated_before_write(
     async def establish_then_replace(readiness: ManagedPortableReadiness, connector_id: UUID) -> bool:
         established = await establish(readiness, connector_id)
         if established:
-            await catalog.replace_configuration(connector_id, SavedConfiguration({**_VALID, "mode": "review"}))
+            await catalog.replace_configuration(connector_id, {**_VALID, "mode": "review"})
         return established
 
     monkeypatch.setattr(ManagedPortableReadiness, "establish", establish_then_replace)

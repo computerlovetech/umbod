@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from uuid import UUID
 
 from umbod.core.persistence import (
@@ -13,6 +14,7 @@ from umbod.core.persistence import (
 
 from .catalog import validate_configuration
 from .catalog_models import (
+    ManagedConfigurationRejected,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
     ManagedPermissionTarget,
@@ -20,10 +22,10 @@ from .catalog_models import (
     ManagedToolInventoryAvailable,
     ManagedToolInventoryKeysOnly,
     ManagedToolInventoryUnavailable,
-    SavedConfiguration,
     UnsavedConfiguration,
 )
 from .configuration_schema import pinned_configuration_fields
+from .pinned_source import read_effective_pin_metadata, read_managed_connector
 from .ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
@@ -166,9 +168,20 @@ class DatabaseManagedConnectorCatalogStore:
         except Exception:
             raise ManagedCatalogUnavailable() from None
 
+    async def read_active_revision_id(self, connector_id: UUID) -> UUID:
+        try:
+            async with self._database.read_session() as session:
+                managed = await read_managed_connector(session, connector_id)
+                pin = await read_effective_pin_metadata(session, managed)
+                return pin.revision.revision_id
+        except ManagedConnectorNotFound:
+            raise
+        except Exception:
+            raise ManagedCatalogUnavailable() from None
+
     async def replace_configuration(
-        self, connector_id: UUID, configuration: SavedConfiguration
-    ) -> None:
+        self, connector_id: UUID, values: Mapping[str, object],
+    ) -> ManagedConnectorConfiguration:
         try:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
@@ -177,12 +190,15 @@ class DatabaseManagedConnectorCatalogStore:
                     MANAGED_CONNECTOR_TABLE,
                     Query(
                         Equals(CONNECTOR_ID, str(connector_id)),
-                        MANAGED_CATALOG_PROJECTION,
+                        MANAGED_CATALOG_DETAIL_PROJECTION,
                         Unordered(),
                     ),
                 )
                 if connector is None:
                     raise ManagedConnectorNotFound()
+                fields = pinned_configuration_fields(connector.configuration_schema_json)
+                configuration = validate_configuration(fields, values)
+                updated = ManagedConnectorConfiguration(_summary(connector, True), fields, configuration)
                 await session.upsert(
                     MANAGED_CONFIGURATION_TABLE,
                     UpsertCommand(
@@ -194,7 +210,8 @@ class DatabaseManagedConnectorCatalogStore:
                     ),
                 )
                 await replace_configuration_generation(session, connector_id)
-        except ManagedConnectorNotFound:
+            return updated
+        except (ManagedConnectorNotFound, ManagedConfigurationRejected):
             raise
         except Exception:
             raise ManagedConfigurationWriteUnconfirmed() from None

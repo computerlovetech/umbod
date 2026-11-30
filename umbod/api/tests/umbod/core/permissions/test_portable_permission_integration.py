@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinitio
 from umbod.core.connectors.native.models import ConnectorMetadata
 from umbod.core.connectors.openapi.management.models import OpenApiConnector
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
-from umbod.core.connectors.portable.drafts import DraftReceipt
+from umbod.core.connectors.portable.drafts import DraftAuthor, DraftReceipt
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, PortableConnectorSubmission
@@ -62,6 +62,7 @@ async def portable_permissions() -> AsyncIterator[PortablePermissions]:
                 configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
                 tools=(PortableToolDescription(operation_name="hallo_world", description="Greet", input_schema={}),),
             ),
+            submitted_by=DraftAuthor("https://issuer.example", "submitter"),
         ))
         catalog = PortablePermissionCatalog(DatabaseManagedConnectorCatalogStore(database))
         management = GroupPermissionManagementService(await create_group_permission_store(database), catalog, NoopPermissionChangeNotifier())

@@ -1,0 +1,90 @@
+from uuid import UUID
+
+from umbod.core.persistence import AllFields, AllOf, Equals, GreaterThan, NoFilter, OneOf, OrderBy, Predicate, Query, ReadSession, Unordered
+
+from .errors import DraftReadUnavailable, DraftRevisionNotFound
+from .models import DraftAuthor, DraftMetadata, DraftValidationSummary, NoDraftValidation, StartOfDraftList
+from .schema import (
+    ACTOR_DRAFT_ID,
+    ACTOR_REVISION_ID,
+    DRAFT_ID,
+    DRAFT_TABLE,
+    REVISION_ACTOR_TABLE,
+    REVISION_DRAFT_ID,
+    REVISION_ID,
+    REVISION_VALIDATION_TABLE,
+    SHARED_DRAFT_ID,
+    SHARED_DRAFT_TABLE,
+    VALIDATION_DRAFT_ID,
+    VALIDATION_REVISION_ID,
+    DraftKey,
+    DraftRow,
+    RevisionRow,
+)
+
+
+async def shared_draft(session: ReadSession, draft_id: UUID) -> DraftRow:
+    marker = await session.find_one(
+        SHARED_DRAFT_TABLE, Query(Equals(SHARED_DRAFT_ID, str(draft_id)), AllFields(), Unordered())
+    )
+    if marker is None:
+        raise DraftRevisionNotFound("Draft or revision not found")
+    draft = await session.find_one(DRAFT_TABLE, Query(Equals(DRAFT_ID, marker.draft_id), AllFields(), Unordered()))
+    if draft is None:
+        raise DraftReadUnavailable("Could not read the draft revision")
+    return draft
+
+
+async def shared_drafts(
+    session: ReadSession, limit: int, cursor: UUID | StartOfDraftList
+) -> tuple[DraftRow, ...]:
+    markers = await session.find_many(
+        SHARED_DRAFT_TABLE,
+        Query(_shared_cursor(cursor), AllFields(), OrderBy((SHARED_DRAFT_ID,)), limit),
+    )
+    if not markers:
+        return ()
+    ids = tuple(marker.draft_id for marker in markers)
+    rows = await session.find_many(DRAFT_TABLE, Query(OneOf(DRAFT_ID, ids), AllFields(), Unordered()))
+    by_id = {draft.draft_id: draft for draft in rows}
+    return tuple(by_id[draft_id] for draft_id in ids)
+
+
+def _shared_cursor(cursor: UUID | StartOfDraftList) -> Predicate[DraftKey]:
+    return GreaterThan(SHARED_DRAFT_ID, str(cursor)) if isinstance(cursor, UUID) else NoFilter()
+
+
+def revision_filter(draft_id: str, revision_id: str) -> Predicate[RevisionRow]:
+    return AllOf((Equals(REVISION_DRAFT_ID, draft_id), Equals(REVISION_ID, revision_id)))
+
+
+async def draft_metadata(session: ReadSession, draft: DraftRow, source_sha256: str) -> DraftMetadata:
+    actor = await session.find_one(
+        REVISION_ACTOR_TABLE,
+        Query(
+            AllOf((Equals(ACTOR_DRAFT_ID, draft.draft_id), Equals(ACTOR_REVISION_ID, draft.head_revision_id))),
+            AllFields(),
+            Unordered(),
+        ),
+    )
+    if actor is None:
+        raise DraftReadUnavailable("Could not read the draft revision")
+    validation = await session.find_one(
+        REVISION_VALIDATION_TABLE,
+        Query(
+            AllOf((Equals(VALIDATION_DRAFT_ID, draft.draft_id), Equals(VALIDATION_REVISION_ID, draft.head_revision_id))),
+            AllFields(),
+            Unordered(),
+        ),
+    )
+    return DraftMetadata(
+        draft_id=UUID(draft.draft_id),
+        visibility="shared",
+        head_revision_id=UUID(draft.head_revision_id),
+        source_sha256=source_sha256,
+        created_by=DraftAuthor(draft.issuer, draft.subject),
+        head_authored_by=DraftAuthor(actor.issuer, actor.subject),
+        validation=DraftValidationSummary(validation.status, validation.profile_id)
+        if validation is not None
+        else NoDraftValidation(),
+    )

@@ -1,4 +1,4 @@
-from asyncio import Lock
+from asyncio import Lock, Semaphore
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from enum import Enum, auto
@@ -7,7 +7,25 @@ from pydantic import JsonValue
 
 from umbod.core.connectors.portable import PortableConnectorRuntime
 from umbod.core.connectors.portable.contracts import PortableHttpAccess, PreparedPortableConnector
-from umbod.infrastructure import open_portable_tool_runtime
+from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationOutcome
+from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
+from umbod.infrastructure import open_portable_draft_validator, open_portable_tool_runtime
+
+
+class BoundedDraftValidator:
+    def __init__(self, validator: DraftSourceValidator) -> None:
+        self._validator = validator
+        self._slots = Semaphore(1)
+
+    @property
+    def profile_id(self) -> str:
+        return self._validator.profile_id
+
+    async def validate(self, source: str) -> ValidationOutcome:
+        if self._slots.locked():
+            raise DraftValidationUnavailable()
+        async with self._slots:
+            return await self._validator.validate(source)
 
 
 class _RuntimeStartup(Enum):
@@ -19,6 +37,16 @@ class AdminPortableRuntime:
         self._resources = resources
         self._startup = Lock()
         self._runtime_instance: PortableConnectorRuntime | _RuntimeStartup = _RuntimeStartup.NOT_STARTED
+        self._draft_validator: BoundedDraftValidator | _RuntimeStartup = _RuntimeStartup.NOT_STARTED
+
+    async def draft_validator(self) -> BoundedDraftValidator:
+        async with self._startup:
+            if isinstance(self._draft_validator, _RuntimeStartup):
+                validator = await self._resources.enter_async_context(open_portable_draft_validator(
+                    max_processes=1, deadline_seconds=8.0,
+                ))
+                self._draft_validator = BoundedDraftValidator(validator)
+            return self._draft_validator
 
     async def prepare(self, source: str) -> PreparedPortableConnector:
         runtime = await self._runtime()

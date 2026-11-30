@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from dataclasses import replace
 from uuid import UUID
 
 from .catalog_models import (
@@ -29,20 +28,13 @@ class PortableConnectorCatalog:
     ) -> ManagedConnectorConfiguration:
         return await self._store.read_configuration(connector_id)
 
+    async def read_active_revision_id(self, connector_id: UUID) -> UUID:
+        return await self._store.read_active_revision_id(connector_id)
+
     async def replace_configuration(
-        self,
-        connector: ManagedConnectorConfiguration,
-        values: Mapping[str, object],
+        self, connector_id: UUID, values: Mapping[str, object],
     ) -> ManagedConnectorConfiguration:
-        configuration = validate_configuration(connector.fields, values)
-        await self._store.replace_configuration(
-            connector.connector.connector_id, configuration
-        )
-        return replace(
-            connector,
-            connector=replace(connector.connector, configured=True),
-            configuration=configuration,
-        )
+        return await self._store.replace_configuration(connector_id, values)
 
 
 def validate_configuration(

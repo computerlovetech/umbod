@@ -46,6 +46,23 @@ MANAGED_CONNECTOR_TABLE = Table(
 )
 
 
+class ManagedSubmissionActorRow(ManagedConnectorKey):
+    issuer: str = ModelField(repr=False)
+    subject: str = ModelField(repr=False)
+
+
+_SUBMISSION_ACTORS = TableIdentity("portable_managed_submission_actors")
+SUBMISSION_ACTOR_DRAFT_ID = Field[ManagedSubmissionActorRow, str](_SUBMISSION_ACTORS, "draft_id", TextCodec())
+_ACTOR_ISSUER = Field[ManagedSubmissionActorRow, str](_SUBMISSION_ACTORS, "issuer", TextCodec())
+_ACTOR_SUBJECT = Field[ManagedSubmissionActorRow, str](_SUBMISSION_ACTORS, "subject", TextCodec())
+_SUBMISSION_ACTOR_KEY_FIELDS = cast(tuple[Field[ManagedSubmissionActorRow, object], ...], (SUBMISSION_ACTOR_DRAFT_ID,))
+MANAGED_SUBMISSION_ACTOR_TABLE = Table(
+    _SUBMISSION_ACTORS,
+    RowCodec(ManagedSubmissionActorRow, (*_SUBMISSION_ACTOR_KEY_FIELDS, _ACTOR_ISSUER, _ACTOR_SUBJECT)),
+    KeyCodec(ManagedConnectorKey, _SUBMISSION_ACTOR_KEY_FIELDS),
+)
+
+
 class ManagedCapabilityDescriptionKey(Model):
     connector_id: str
 
@@ -182,4 +199,39 @@ MANAGED_CONFIGURATION_REJECTION_TABLE = Table(
     _CONFIGURATION_REJECTIONS,
     RowCodec(ManagedConfigurationRejectionRow, (*_CONFIGURATION_REJECTION_KEY_FIELDS, _CONFIGURATION_REJECTION_GENERATION)),
     KeyCodec(ManagedReadinessKey, _CONFIGURATION_REJECTION_KEY_FIELDS),
+)
+
+
+class ManagedActiveRevisionKey(Model):
+    connector_id: str
+
+
+class ManagedActiveRevision(ManagedActiveRevisionKey):
+    revision_id: str
+    source_sha256: str = ModelField(repr=False)
+    profile_id: str
+
+
+_ACTIVE_REVISION = TableIdentity("portable_managed_active_revisions")
+ACTIVE_REVISION_CONNECTOR_ID = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "connector_id", TextCodec())
+_ACTIVE_REVISION_ID = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "revision_id", TextCodec())
+_ACTIVE_SOURCE_SHA = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "source_sha256", TextCodec())
+_ACTIVE_PROFILE_ID = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "profile_id", TextCodec())
+_ACTIVE_KEY_FIELDS = cast(tuple[Field[ManagedActiveRevision, object], ...], (ACTIVE_REVISION_CONNECTOR_ID,))
+MANAGED_ACTIVE_REVISION_TABLE = Table(
+    _ACTIVE_REVISION,
+    RowCodec(ManagedActiveRevision, (*_ACTIVE_KEY_FIELDS, _ACTIVE_REVISION_ID, _ACTIVE_SOURCE_SHA, _ACTIVE_PROFILE_ID)),
+    KeyCodec(ManagedActiveRevisionKey, _ACTIVE_KEY_FIELDS),
+)
+
+
+PORTABLE_MANAGED_CONNECTOR_TABLES = (
+    MANAGED_ACTIVE_REVISION_TABLE,
+    MANAGED_CONFIGURATION_REJECTION_TABLE,
+    MANAGED_CONNECTOR_TABLE,
+    MANAGED_SUBMISSION_ACTOR_TABLE,
+    MANAGED_CAPABILITY_DESCRIPTION_TABLE,
+    MANAGED_CONFIGURATION_TABLE,
+    MANAGED_READINESS_TABLE,
+    MANAGED_TOOL_CATALOG_TABLE,
 )

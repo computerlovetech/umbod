@@ -4,32 +4,59 @@ from uuid import UUID, uuid4
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 
 from .errors import DraftAuthorRequired, InvalidDraftSource
-from .models import DraftAuthor, DraftReceipt, DraftRevision
+from .models import (
+    AdministratorDraftAuthor,
+    DraftAuthor,
+    DraftHead,
+    DraftPage,
+    DraftReceipt,
+    DraftRevision,
+    DraftValidationSummary,
+    StartOfDraftList,
+)
 from .ports import DraftStore
 
 MAX_DRAFT_SOURCE_BYTES = 64 * 1024
+
+type DraftListCursorInput = UUID | None
 
 
 class PortableConnectorDrafts:
     def __init__(self, store: DraftStore) -> None:
         self._store = store
 
-    async def create(self, caller: CallerContext, source: str) -> DraftReceipt:
-        author = require_draft_author(caller)
+    async def create(self, caller: AdministratorDraftAuthor, source: str) -> DraftReceipt:
         revision = _new_revision(uuid4(), source)
-        await self._store.create(author, revision)
+        await self._store.create(caller, revision)
         return revision.receipt
 
     async def save_revision(
-        self, caller: CallerContext, draft_id: UUID, expected_revision_id: UUID, source: str
+        self, caller: AdministratorDraftAuthor, draft_id: UUID, expected_revision_id: UUID, source: str
     ) -> DraftReceipt:
-        author = require_draft_author(caller)
         revision = _new_revision(draft_id, source)
-        await self._store.append(author, expected_revision_id, revision)
+        await self._store.append(caller, expected_revision_id, revision)
         return revision.receipt
 
-    async def read_revision(self, caller: CallerContext, draft_id: UUID, revision_id: UUID) -> DraftRevision:
-        return await self._store.read(require_draft_author(caller), draft_id, revision_id)
+    async def read_revision(
+        self, caller: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID
+    ) -> DraftRevision:
+        return await self._store.read(caller, draft_id, revision_id)
+
+    async def list_drafts(
+        self, caller: AdministratorDraftAuthor, limit: int, after_draft_id: DraftListCursorInput
+    ) -> DraftPage:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Draft page size must be between 1 and 100")
+        cursor = StartOfDraftList() if after_draft_id is None else after_draft_id
+        return await self._store.list_drafts(caller, limit, cursor)
+
+    async def read_draft(self, caller: AdministratorDraftAuthor, draft_id: UUID) -> DraftHead:
+        return await self._store.read_draft(caller, draft_id)
+
+    async def record_validation(
+        self, caller: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID, validation: DraftValidationSummary
+    ) -> None:
+        await self._store.record_validation(caller, draft_id, revision_id, validation)
 
 
 def require_draft_author(caller: CallerContext) -> DraftAuthor:

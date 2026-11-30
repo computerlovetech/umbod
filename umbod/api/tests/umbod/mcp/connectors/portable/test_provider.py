@@ -55,12 +55,13 @@ from umbod.core.connectors.portable.draft_validation.models import (
     PortableToolDescription,
 )
 from umbod.core.connectors.portable.drafts import (
+    AdministratorDraftAuthor,
     DatabaseDraftStore,
+    DraftAuthor,
     DraftReceipt,
     DraftRevision,
+    PortableConnectorDrafts,
 )
-from umbod.core.connectors.portable.drafts.models import DraftAuthor
-from umbod.core.connectors.portable.managed.catalog_models import SavedConfiguration
 from umbod.core.connectors.portable.managed.catalog_store import (
     DatabaseManagedConnectorCatalogStore,
 )
@@ -70,11 +71,14 @@ from umbod.core.connectors.portable.managed.models import (
 )
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
+    EffectivePortablePin,
 )
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import (
     DatabaseManagedPortableReadinessStore,
 )
+from umbod.core.connectors.portable.managed.revision_application import PreparedRevisionSwitch
+from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
 from umbod.core.connectors.portable.validation import json_snapshot
@@ -94,6 +98,8 @@ from umbod.core.permissions.domain import (
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
+from umbod.core.system_settings import create_system_settings_service
+from umbod.core.system_settings.models import UpdatePortableConnectorSettings
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
@@ -208,7 +214,8 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
     revision = DraftRevision(
         DraftReceipt(uuid4(), uuid4(), sha256(source.encode()).hexdigest()), source
     )
-    await DatabaseDraftStore(database).create(DraftAuthor("issuer", "author"), revision)
+    author = DraftAuthor("issuer", "author")
+    await DatabaseDraftStore(database).create(AdministratorDraftAuthor(author), revision)
     submitted = await DatabaseManagedConnectorStore(database).submit(
         PortableConnectorSubmission(
             revision.receipt,
@@ -221,13 +228,13 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
                 _DESCRIPTORS,
                 capability_description="Authored greeting handbook",
             ),
+            submitted_by=author,
         )
     )
     connector_id = submitted.connector_id
     catalog = DatabaseManagedConnectorCatalogStore(database)
-    await catalog.replace_configuration(connector_id, SavedConfiguration({}))
+    await catalog.replace_configuration(connector_id, {})
     assert await ManagedPortableReadiness(
-        catalog,
         DatabasePinnedPortableSourceReader(database),
         guest,
         DatabaseManagedPortableReadinessStore(database),
@@ -577,7 +584,7 @@ async def _withdraw_invocation(session: _Session, operation: str, revision: int,
         await publication.unpublish_connector(session.permission_id)
     elif withdrawal == "configuration":
         await DatabaseManagedConnectorCatalogStore(session.database).replace_configuration(
-            session.connector_id, SavedConfiguration({}),
+            session.connector_id, {},
         )
     elif withdrawal == "grant":
         grants = await create_group_permission_store(session.database)
@@ -677,17 +684,89 @@ async def test_policy_change_during_preparation_prevents_portable_dispatch(monke
         assert not session.guest.invocations
 
 
+async def _switch_ready_pin(session: _Session) -> None:
+    store = DatabaseRevisionApplicationStore(session.database)
+    current = await store.read_snapshot(session.connector_id)
+    active = current.active_pin
+    candidate = await PortableConnectorDrafts(DatabaseDraftStore(session.database)).save_revision(
+        AdministratorDraftAuthor(DraftAuthor("issuer", "second-admin")), active.revision.draft_id,
+        active.revision.revision_id, "new pinned source",
+    )
+    await store.switch(PreparedRevisionSwitch(
+        current, EffectivePortablePin(candidate, active.profile_id),
+        InactiveConnectorSnapshot(
+            current.declared_connector_id, "New greeting", "Greets the caller", json_snapshot(_SCHEMA),
+            current.tools, "New greeting capability",
+        ),
+    ))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("switch_at", ["prepare", "dispatch"])
+async def test_active_pin_switch_fences_calls_that_have_not_dispatched(
+    monkeypatch: pytest.MonkeyPatch, switch_at: Literal["prepare", "dispatch"],
+) -> None:
+    async with _session(monkeypatch, "exact") as session:
+        operation = "hallo_world"
+
+        async def change_pin() -> None:
+            await _switch_ready_pin(session)
+
+        if switch_at == "prepare":
+            session.guest.before_prepare = change_pin
+            with pytest.raises(ToolError, match="Portable tool is not available"):
+                await session.client.call_tool(session.public_name(operation), {})
+            assert not session.guest.invocations
+        else:
+            session.guest.after_invoke = change_pin
+            result = await session.client.call_tool(session.public_name(operation), {})
+            assert result.structured_content == {"result": "Hallo, world!"}
+            assert session.guest.invocations == [operation]
+        assert session.guest.prepared_sources == ["pinned source"]
+
+
+@pytest.mark.asyncio
+async def test_ask_continuation_does_not_authorize_a_new_pin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _session(monkeypatch, "exact") as session:
+        operation = "hallo_world"
+        name = session.public_name(operation)
+        ask = await _set_policy(session, operation, "ask", 0)
+        pending = await session.client.session.call_tool(name, {}, allow_input_required=True)
+        assert isinstance(pending, mt.InputRequiredResult)
+        approval = {"connector_approval": mt.ElicitResult(action="accept", content={"value": True})}
+        direct = await _set_policy(session, operation, "direct", ask)
+        await _switch_ready_pin(session)
+
+        rejected = await session.client.session.call_tool(
+            name, {}, request_state=pending.request_state, input_responses=approval,
+        )
+        assert isinstance(rejected, mt.CallToolResult) and rejected.is_error
+
+        assert await _set_policy(session, operation, "ask", direct) > ask
+        rejected_again = await session.client.session.call_tool(
+            name, {}, request_state=pending.request_state, input_responses=approval,
+        )
+        assert isinstance(rejected_again, mt.CallToolResult) and rejected_again.is_error
+        assert not session.guest.invocations
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("grant", "caller"),
-    [("exact", "member"), ("connector", "member"), ("connector", "agent")],
+    ("grant", "caller", "authoring_enabled"),
+    [("exact", "member", False), ("exact", "member", True), ("connector", "member", False), ("connector", "agent", False)],
 )
-async def test_flat_tools_use_exact_or_connector_grants_without_preparing_on_discovery(
+async def test_flat_tools_use_exact_or_connector_grants_independent_of_authoring(
     monkeypatch: pytest.MonkeyPatch,
     grant: Literal["exact", "connector"],
     caller: Literal["member", "agent"],
+    authoring_enabled: bool,
 ) -> None:
     async with _session(monkeypatch, grant, caller) as session:
+        await create_system_settings_service(session.database).set_portable_connectors_enabled(
+            "administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=authoring_enabled),
+        )
         listed = {
             tool.name
             for tool in await session.client.list_tools()
@@ -994,7 +1073,7 @@ async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdra
         else:
             await DatabaseManagedConnectorCatalogStore(
                 session.database
-            ).replace_configuration(session.connector_id, SavedConfiguration({}))
+            ).replace_configuration(session.connector_id, {})
 
         names = {tool.name for tool in await session.client.list_tools()} if exposure == "flat" else await _gateway_matches(session)
         assert name in names

@@ -158,10 +158,10 @@ test('loads the portable connectors section on demand and saves both on and off 
   expect(get).not.toHaveBeenCalled();
 
   navigate(link.getAttribute('href') ?? settingsPath);
-  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connectors"]'));
+  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   expect(link.getAttribute('aria-current')).toBe('location');
   expect(toggle.checked).toBe(false);
-  expect(document.body.textContent).toContain('Drafts are not published or run as tools.');
+  expect(document.body.textContent).toContain('on the dedicated administrator MCP endpoint');
 
   toggle.click();
   await tick();
@@ -188,7 +188,7 @@ test('does not show Off while loading portable connector settings has failed', a
   mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
     get, update: async (body) => body
   });
-  const selector = 'input[aria-label="Enable portable connectors"]';
+  const selector = 'input[aria-label="Enable portable connector authoring"]';
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Could not load portable connector settings.'));
   expect(document.querySelector(selector)).toBeNull();
 
@@ -201,7 +201,7 @@ test('retains the portable connector draft after a failed save so it can be retr
   mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
     get: async () => ({ enabled: false }), update
   });
-  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connectors"]'));
+  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   toggle.click();
   await tick();
   button('Save changes').click();

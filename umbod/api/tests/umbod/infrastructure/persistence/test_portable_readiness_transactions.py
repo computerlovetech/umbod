@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from messaging.models import MessagingEvent, StreamEvent
-from umbod.core.connectors.portable.drafts import DraftReceipt
+from umbod.core.connectors.portable.drafts import DraftAuthor, DraftReceipt
 from umbod.core.connectors.portable.managed import (
     DatabaseManagedConnectorStore,
     DatabaseManagedPortableReadinessStore,
@@ -20,11 +20,8 @@ from umbod.core.connectors.portable.managed.catalog_store import DatabaseManaged
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConfigurationWriteUnconfirmed
 from umbod.core.connectors.portable.managed.schema import (
-    MANAGED_CONFIGURATION_REJECTION_TABLE,
     MANAGED_CONFIGURATION_TABLE,
-    MANAGED_CONNECTOR_TABLE,
-    MANAGED_READINESS_TABLE,
-    MANAGED_TOOL_CATALOG_TABLE,
+    PORTABLE_MANAGED_CONNECTOR_TABLES,
     ManagedConfigurationRow,
     ManagedValues,
 )
@@ -39,10 +36,7 @@ from umbod.infrastructure.persistence.inmemory.database import InMemoryDatabase
 @pytest_asyncio.fixture
 async def database() -> Database:
     database = InMemoryDatabase()
-    await database.ensure_schema((
-        MANAGED_CONNECTOR_TABLE, MANAGED_CONFIGURATION_TABLE, MANAGED_TOOL_CATALOG_TABLE, MANAGED_READINESS_TABLE,
-        MANAGED_CONFIGURATION_REJECTION_TABLE, EVENT_TABLE,
-    ))
+    await database.ensure_schema((*PORTABLE_MANAGED_CONNECTOR_TABLES, EVENT_TABLE))
     return database
 
 
@@ -59,6 +53,7 @@ async def _create_connector(database: Database) -> UUID:
                 '{"type":"object","additionalProperties":false,"properties":{"workspace":{"type":"string"}}}'
             ),
         ),
+        submitted_by=DraftAuthor("https://issuer.example", "submitter"),
     ))
     return receipt.connector_id
 
@@ -76,11 +71,10 @@ async def test_replacing_configuration_rotates_readiness_even_when_values_are_un
     connector_id = await _create_connector(database)
     catalog = PortableConnectorCatalog(DatabaseManagedConnectorCatalogStore(database))
     store = DatabaseManagedPortableReadinessStore(database)
-    original = await catalog.read_configuration(connector_id)
     assert await store.read_configuration_generation(connector_id) is PortableReadinessMissing.NOT_READY
     assert not await store.is_ready(connector_id)
 
-    saved = await catalog.replace_configuration(original, {"workspace": "private configuration"})
+    await catalog.replace_configuration(connector_id, {"workspace": "private configuration"})
     initial = await store.read_configuration_generation(connector_id)
     assert isinstance(initial, SavedConfigurationGeneration)
     assert await store.record_ready(connector_id, initial.generation)
@@ -89,9 +83,9 @@ async def test_replacing_configuration_rotates_readiness_even_when_values_are_un
     assert await store.read_ready_configuration(connector_id) == initial
 
     with pytest.raises(ManagedConfigurationRejected):
-        await catalog.replace_configuration(saved, {"undeclared": "invalid"})
+        await catalog.replace_configuration(connector_id, {"undeclared": "invalid"})
     assert await store.read_ready_configuration(connector_id) == initial
-    await catalog.replace_configuration(saved, initial.values)
+    await catalog.replace_configuration(connector_id, initial.values)
 
     current = await store.read_configuration_generation(connector_id)
     assert isinstance(current, SavedConfigurationGeneration)
@@ -161,7 +155,6 @@ async def test_first_legacy_check_uses_replacement_committed_after_its_initial_r
     connector_id = await _create_connector(database)
     await _seed_legacy_configuration(database, connector_id)
     catalog = PortableConnectorCatalog(DatabaseManagedConnectorCatalogStore(database))
-    legacy = await catalog.read_configuration(connector_id)
     read_session = database.read_session
 
     @asynccontextmanager
@@ -169,7 +162,7 @@ async def test_first_legacy_check_uses_replacement_committed_after_its_initial_r
         async with read_session() as session:
             yield session
         monkeypatch.setattr(database, "read_session", read_session)
-        await catalog.replace_configuration(legacy, {"workspace": "new"})
+        await catalog.replace_configuration(connector_id, {"workspace": "new"})
 
     monkeypatch.setattr(database, "read_session", read_session_followed_by_replacement)
     store = DatabaseManagedPortableReadinessStore(database)
@@ -192,8 +185,7 @@ async def test_discovery_event_failure_rolls_back_configuration_write(
 ) -> None:
     connector_id = await _create_connector(database)
     catalog = PortableConnectorCatalog(DatabaseManagedConnectorCatalogStore(database))
-    original = await catalog.read_configuration(connector_id)
-    existing = await catalog.replace_configuration(original, {"workspace": "current"})
+    existing = await catalog.replace_configuration(connector_id, {"workspace": "current"})
     store = DatabaseManagedPortableReadinessStore(database)
     snapshot = await store.read_configuration_generation(connector_id)
     assert isinstance(snapshot, SavedConfigurationGeneration)
@@ -201,7 +193,7 @@ async def test_discovery_event_failure_rolls_back_configuration_write(
     monkeypatch.setattr(readiness_store, "append_event_in_session", _unconfirmed_event)
 
     with pytest.raises(ManagedConfigurationWriteUnconfirmed):
-        await catalog.replace_configuration(existing, {"workspace": "unsaved"})
+        await catalog.replace_configuration(connector_id, {"workspace": "unsaved"})
 
     assert await catalog.read_configuration(connector_id) == existing
     assert await store.read_ready_configuration(connector_id) == snapshot
