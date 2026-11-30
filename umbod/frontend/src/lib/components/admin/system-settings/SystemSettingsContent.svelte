@@ -7,6 +7,7 @@
   import type { PortableConnectorSettingsAdministration } from '#lib/admin/system-settings/portable-connector-settings-port.js';
   import type { ConfigurationPort } from '#lib/agent-behaviour/api.js';
   import { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
+  import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
   import ConfigurationEditor from '../agent-behaviour/ConfigurationEditor.svelte';
   import ProviderGroupMappingsEditor from './ProviderGroupMappingsEditor.svelte';
   import SystemSettingsWorkspace, { type SystemSettingsSection } from './SystemSettingsWorkspace.svelte';
@@ -14,12 +15,13 @@
   import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
   import { ProviderGroupMappingsState } from './provider-group-mappings-state.svelte';
 
-  let { query, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, diagnosticsConfiguration }: {
+  let { query, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
     query: Pick<URLSearchParams, 'get'>;
     filesystemSettings: FilesystemSettingsAdministration;
     portableConnectorSettings: PortableConnectorSettingsAdministration;
     providerGroupMappings: ProviderGroupMappingsAdministration;
     groups: Pick<GroupCatalogue, 'list'>;
+    groupDirectory: IdentityGroupDirectory;
     diagnosticsConfiguration: ConfigurationPort;
   } = $props();
 
@@ -68,7 +70,7 @@
 
 <SystemSettingsWorkspace state={filesystem} {portableConnectors} {section} diagnosticsAllowed={configuration.allowed}>
   {#snippet providerMappings()}
-    <ProviderGroupMappingsEditor state={mappings} />
+    <ProviderGroupMappingsEditor state={mappings} {groupDirectory} />
   {/snippet}
   {#snippet diagnostics()}
     {#if configuration.allowed}

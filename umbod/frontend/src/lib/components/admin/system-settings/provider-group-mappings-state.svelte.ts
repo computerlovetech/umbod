@@ -93,7 +93,7 @@ export class ProviderGroupMappingsState {
         ids: new Set(groups.map(({ group_id }): string => group_id))
       };
     } catch (error) {
-      if (!request.signal.aborted && !this.#revokeAccess(error)) this.#catalogue = { kind: 'failed' };
+      if (!request.signal.aborted && !this.handleAccessLoss(error)) this.#catalogue = { kind: 'failed' };
     } finally {
       if (!request.signal.aborted) this.#catalogueRequest = undefined;
     }
@@ -113,7 +113,11 @@ export class ProviderGroupMappingsState {
 
   change(id: number, field: keyof ProviderGroupMapping, value: string): void {
     if (!this.editable) return;
-    this.#replace(this.rows.map((row): Row => row.id === id ? { ...row, mapping: { ...row.mapping, [field]: value } } : row));
+    const rows = this.rows;
+    const row = rows.find((candidate): boolean => candidate.id === id);
+    if (!row || row.mapping[field] === value) return;
+    const updated = { ...row, mapping: { ...row.mapping, [field]: value } };
+    this.#replace(rows.map((candidate): Row => candidate === row ? updated : candidate));
   }
 
   requestRemoval(id: number): void {
@@ -178,7 +182,7 @@ export class ProviderGroupMappingsState {
       this.#saved = mappings.map((mapping): Row => this.#row(mapping));
       this.#draft = undefined;
     } catch (error) {
-      if (!request.signal.aborted && !this.#revokeAccess(error)) this.#recordFailure(error, operation);
+      if (!request.signal.aborted && !this.handleAccessLoss(error)) this.#recordFailure(error, operation);
     } finally {
       if (!request.signal.aborted) this.#pending = undefined;
     }
@@ -198,7 +202,7 @@ export class ProviderGroupMappingsState {
     if (error instanceof HttpError && error.status === 422) void this.loadGroups();
   }
 
-  #revokeAccess(error: unknown): boolean {
+  handleAccessLoss = (error: unknown): boolean => {
     const signInNeeded = error instanceof AuthenticationRequiredError;
     if (!signInNeeded && !(error instanceof HttpError && error.status === 403)) return false;
     this.dispose();
@@ -210,5 +214,5 @@ export class ProviderGroupMappingsState {
       message: signInNeeded ? 'Sign in again to access system settings.' : 'You do not have permission to access system settings.'
     };
     return true;
-  }
+  };
 }
