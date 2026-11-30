@@ -252,7 +252,9 @@ test('the Configure action preserves the tools inventory and keeps the draft whe
   expect(document.querySelector('form')).toBeNull();
 
   await openConfiguration();
-  expect(element('dialog h2').textContent).toBe('Configure connector');
+  const heading = element('dialog[open] h2');
+  expect(heading.textContent).toBe('Configure connector');
+  expect(document.activeElement).toBe(heading);
   expect(button('Check configuration')).toBeUndefined();
   const workspace = element<HTMLInputElement>('dialog input[name="workspace"]');
   workspace.value = 'Unsaved workspace';
@@ -521,6 +523,9 @@ async function requestPublication(action: 'Publish' | 'Unpublish'): Promise<HTML
   await tick();
   expect(element('dialog[open] h2').textContent).toBe(`${action} ${selected.name}?`);
   expect(button(`Open actions for ${selected.name}`)?.getAttribute('aria-expanded')).toBe('false');
+  const cancel = button('Cancel');
+  expect(cancel?.closest('dialog[open]')).not.toBeNull();
+  expect(document.activeElement).toBe(cancel);
   const confirm = button(action);
   if (!confirm) throw new Error(`Missing ${action} confirmation`);
   expect(confirm.closest('dialog[open]')).not.toBeNull();

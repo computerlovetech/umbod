@@ -2,10 +2,11 @@ import type { Attachment } from 'svelte/attachments';
 
 export function focusDialogControl(dialog: HTMLDialogElement, initialFocus: string = '[data-dialog-cancel]'): void {
   const requested = dialog.querySelector<HTMLElement>(initialFocus);
+  const title = dialog.querySelector<HTMLElement>('[data-dialog-title]');
   const close = dialog.querySelector<HTMLButtonElement>('button[data-dialog-close]:not(:disabled)');
   const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
   const action = buttons.find((button: HTMLButtonElement): boolean => !button.closest('header'));
-  const target = requested ?? close ?? action ?? buttons[0];
+  const target = requested ?? title ?? close ?? action ?? buttons[0];
   target?.focus({ preventScroll: true });
 }
 

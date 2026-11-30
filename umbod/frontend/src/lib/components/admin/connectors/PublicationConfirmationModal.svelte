@@ -24,7 +24,7 @@
   >
     <p id="publication-confirmation-message">{message}</p>
     <div class="actions">
-      <Button variant="secondary" onclick={oncancel}>{cancelLabel}</Button>
+      <Button variant="secondary" data-dialog-cancel onclick={oncancel}>{cancelLabel}</Button>
       <Button onclick={onconfirm}>{confirmLabel}</Button>
     </div>
   </ModalShell>
