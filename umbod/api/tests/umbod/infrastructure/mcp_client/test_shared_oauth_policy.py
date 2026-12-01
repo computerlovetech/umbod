@@ -4,10 +4,12 @@ import pytest
 from pydantic import SecretStr
 
 from umbod.config import OperatorSettings, build_app_config
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.connection import (
+from .client_fakes import shared_http_transport
+
+from umbod.infrastructure.mcp_client.shared_connection import (
     FastMCPDownstreamConnectionFactory,
 )
-from umbod.core.connectors.downstream_mcp.adapters.composition import (
+from umbod.infrastructure import (
     DownstreamMcpConnections,
     create_downstream_mcp_connections,
 )
@@ -91,10 +93,10 @@ def test_disabled_still_constructs_non_oauth_clients(
     configuration: NoAuthConnectionConfiguration | StaticBearerConnectionConfiguration,
 ) -> None:
     strategy = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=False).create(configuration)
-    client = strategy.create_client()
-    assert client.transport.auth is None
+    transport = shared_http_transport(strategy.create_client())
+    assert transport.auth is None
     if configuration.connection_type == "static_bearer":
-        assert client.transport.headers["Authorization"] == "Bearer test"
+        assert transport.headers["Authorization"] == "Bearer test"
 
 
 def test_enabled_wires_oauth_into_validation_and_runtime() -> None:
@@ -106,7 +108,7 @@ def test_enabled_wires_oauth_into_validation_and_runtime() -> None:
         authorization=authorization,
     )
     strategy = bundle.connection.connection_factory.create(configuration)
-    assert isinstance(strategy.create_client().transport.auth, ConnectorOAuth)
+    assert isinstance(shared_http_transport(strategy.create_client()).auth, ConnectorOAuth)
     runtime = bundle.client_factory.create(
         DiscoverDownstreamTools(
             definition=definition(),
@@ -115,4 +117,4 @@ def test_enabled_wires_oauth_into_validation_and_runtime() -> None:
             ),
         )
     )
-    assert isinstance(runtime.transport.auth, ConnectorOAuth)
+    assert isinstance(shared_http_transport(runtime).auth, ConnectorOAuth)

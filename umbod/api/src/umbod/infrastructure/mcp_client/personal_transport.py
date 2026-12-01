@@ -5,12 +5,9 @@ from datetime import datetime
 import anyio
 import httpcore2
 import httpx2
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 from mcp import types
 from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
-from fastmcp.exceptions import ClientError, ToolError
 
 from umbod.core.invocation.failure_evidence import (
     InvocationFailureOrigin,
@@ -32,20 +29,23 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
     contract_fingerprint,
     validate_contract_schema,
 )
+from umbod.core.connectors.downstream_mcp.adapters.tool_mapping import bind_tool, map_sdk_tool
+from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.http import PersonalHttpTransport, ResponseHeaderObserver
+from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.network import PinnedPublicNetworkBackend, PublicAddressResolver
+from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.redaction import contains_secret
+from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.operation import OperationState
+from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.wire_models import StrictCallToolResult
 
+from umbod.core.network import McpAddressPolicy
 
-from ..tool_mapping import bind_tool, map_sdk_tool
-from .http import PersonalHttpTransport, ResponseHeaderObserver
-from .network import PinnedPublicNetworkBackend, PublicAddressResolver
-from .redaction import contains_secret
-from .operation import OperationState
-from .wire_models import StrictCallToolResult
+from .client import create_personal_mcp_client, is_mcp_client_error
+from .ports import DownstreamMcpClient
 
 
 def _transport_failure_origin(error: BaseException) -> InvocationFailureOrigin:
     if isinstance(error, BaseExceptionGroup):
         return InvocationFailureOrigin.MCP if all(_transport_failure_origin(nested) == InvocationFailureOrigin.MCP for nested in error.exceptions) else InvocationFailureOrigin.INTERNAL
-    if isinstance(error, (MCPError, ClientError, ToolError, ValidationError, httpx2.HTTPError, TimeoutError, PersonalRuntimeUnavailable, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError)):
+    if is_mcp_client_error(error) or isinstance(error, (MCPError, ValidationError, httpx2.HTTPError, TimeoutError, PersonalRuntimeUnavailable, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError)):
         return InvocationFailureOrigin.MCP
     return InvocationFailureOrigin.INTERNAL
 
@@ -58,9 +58,11 @@ class FastMCPPersonalMcpTransport:
         resolver: PublicAddressResolver,
         backend_factory: Callable[[], httpcore2.AsyncNetworkBackend],
         ssl_context: ssl.SSLContext,
+        address_policy: McpAddressPolicy,
     ) -> None:
         if not ssl_context.check_hostname or ssl_context.verify_mode != ssl.CERT_REQUIRED:
             raise ValueError("Personal MCP requires verified TLS")
+        self._address_policy = address_policy
         self._ssl_context = ssl_context
         self._limits = limits
         self._clock = clock
@@ -117,21 +119,20 @@ class FastMCPPersonalMcpTransport:
         pool = httpcore2.AsyncConnectionPool(
             ssl_context=self._ssl_context, max_connections=2, max_keepalive_connections=0,
             retries=0, http1=True, http2=False,
-            network_backend=PinnedPublicNetworkBackend(self._resolver, self._backend_factory(), wire.check, wire.target.access_token, lambda: ResponseHeaderObserver(wire)),
+            network_backend=PinnedPublicNetworkBackend(self._resolver, self._backend_factory(), wire.check, wire.target.access_token, lambda: ResponseHeaderObserver(wire), self._address_policy),
         )
         return PersonalHttpTransport(pool, wire)
 
-    def _client(self, bridge: PersonalHttpTransport, target: PersonalRuntimeTarget, budget: float) -> Client:
+    def _client(self, bridge: PersonalHttpTransport, target: PersonalRuntimeTarget, budget: float) -> DownstreamMcpClient:
         def client_factory(**sdk_options: object) -> httpx2.AsyncClient:
             return httpx2.AsyncClient(
                 transport=bridge, trust_env=False, follow_redirects=False, auth=None,
                 timeout=httpx2.Timeout(budget),
                 headers={"Authorization": f"Bearer {target.access_token.get_secret_value()}"},
             )
-        transport = StreamableHttpTransport(target.endpoint_url, httpx_client_factory=client_factory, auth=None)
-        return Client(transport, mode="legacy", timeout=budget, init_timeout=budget, cache=False)
+        return create_personal_mcp_client(target.endpoint_url, client_factory, budget)
 
-    async def _session(self, client: Client, bridge: PersonalHttpTransport, wire: OperationState) -> dict[str, object]:
+    async def _session(self, client: DownstreamMcpClient, bridge: PersonalHttpTransport, wire: OperationState) -> dict[str, object]:
         primary_failed = False
         primary_diagnostics: list[InvocationFailureDiagnostic] = []
         try:
@@ -200,19 +201,21 @@ class FastMCPPersonalMcpTransport:
                 wire.failed = True
                 raise cleanup_errors[0]
 
-    async def _call(self, client: Client, operation: PersonalToolCall) -> dict[str, object]:
-        raw = await client.session.send_request(
+    async def _call(self, client: DownstreamMcpClient, operation: PersonalToolCall) -> dict[str, object]:
+        raw = await client.call_tool_request(
             types.CallToolRequest(params=types.CallToolRequestParams(name=operation.tool_name, arguments=operation.arguments)),
             StrictCallToolResult,
         )
         return PersonalToolResult(result=raw.model_dump(mode="json", by_alias=True, exclude_none=True)).model_dump(mode="json")
 
-    async def _inventory(self, client: Client, state: OperationState) -> dict[str, object]:
+    async def _inventory(self, client: DownstreamMcpClient, state: OperationState) -> dict[str, object]:
         tools: list[DiscoveredTool] = []
         names: set[str] = set()
         for page in range(self._limits.maximum_tool_pages):
-            params = types.PaginatedRequestParams(cursor=state.expected_cursor) if page else None
-            response = await client.session.list_tools(params=params)
+            response = (
+                await client.list_tools_page(types.PaginatedRequestParams(cursor=state.expected_cursor))
+                if page else await client.list_tools_first_page()
+            )
             for tool in response.tools:
                 if len(tools) >= 256 or tool.name in names or len(tool.name) > 128:
                     state.reject("protocol_rejected")

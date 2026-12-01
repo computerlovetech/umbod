@@ -2,10 +2,9 @@ from umbod.core.connectors.downstream_mcp.oauth.provider import InteractiveConne
 import ssl
 from typing import Protocol, TypeAlias
 
-import httpx2
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 from pydantic import SecretStr
+
+from .client import FastMcpClient, create_shared_mcp_client
 
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import (
     SignInRequired,
@@ -36,9 +35,9 @@ class FastMCPConnectionStrategy(Protocol):
     @property
     def configuration(self) -> DownstreamMcpConnectionConfiguration: ...
 
-    def create_client(self) -> Client: ...
+    def create_client(self) -> FastMcpClient: ...
 
-    def export_authorization(self, client: Client) -> SecretStr | None: ...
+    def export_authorization(self) -> SecretStr | None: ...
 
 
 class FastMCPConnectionFactory(Protocol):
@@ -60,42 +59,15 @@ class _FastMCPConnection:
     def configuration(self) -> DownstreamMcpConnectionConfiguration:
         return self._configuration
 
-    def _create_http_client(self, **kwargs: object) -> httpx2.AsyncClient:
-        # Match MCP's streaming transport defaults. HTTPX's implicit 5-second
-        # read timeout can abort valid discovery while other catalogs are loading.
-        # The probe/invocation layer still enforces its overall deadline.
-        kwargs.setdefault("timeout", httpx2.Timeout(30.0, read=300.0))
-        kwargs["follow_redirects"] = False
-        kwargs["verify"] = self._tls_verification
-        return httpx2.AsyncClient(**kwargs)
-
-    def _create_transport(
-        self,
-        *,
-        headers: dict[str, str],
-    ) -> StreamableHttpTransport:
-        return self._configure_transport(
-            StreamableHttpTransport(
-                url=self.configuration.endpoint_url,
-                headers=headers,
-                auth=None,
-                httpx_client_factory=self._create_http_client,
-            )
-        )
-
-    def _configure_transport(
-        self, transport: StreamableHttpTransport
-    ) -> StreamableHttpTransport:
-        transport.verify = self._tls_verification
-        return transport
-
-    def export_authorization(self, client: Client) -> SecretStr | None:
+    def export_authorization(self) -> SecretStr | None:
         return None
 
 
 class FastMCPUnauthenticatedConnection(_FastMCPConnection):
-    def create_client(self) -> Client:
-        return Client(self._create_transport(headers={}))
+    def create_client(self) -> FastMcpClient:
+        return create_shared_mcp_client(
+            self.configuration.endpoint_url, self._tls_verification, headers={},
+        )
 
 
 class FastMCPStaticBearerConnection(_FastMCPConnection):
@@ -107,7 +79,7 @@ class FastMCPStaticBearerConnection(_FastMCPConnection):
         super().__init__(configuration, tls_verification)
         self._bearer_configuration = configuration
 
-    def create_client(self) -> Client:
+    def create_client(self) -> FastMcpClient:
         configuration = self._bearer_configuration
         token = configuration.bearer_token.get_secret_value()
         if configuration.header_type == "bearer":
@@ -118,7 +90,9 @@ class FastMCPStaticBearerConnection(_FastMCPConnection):
             if configuration.custom_header_name is None:
                 raise ValueError("custom header name is required")
             headers = {configuration.custom_header_name: token}
-        return Client(self._create_transport(headers=headers))
+        return create_shared_mcp_client(
+            configuration.endpoint_url, self._tls_verification, headers=headers,
+        )
 
 
 class FastMCPOAuthConnection(_FastMCPConnection):
@@ -136,18 +110,12 @@ class FastMCPOAuthConnection(_FastMCPConnection):
             raise SignInRequired()
         self._oauth = InteractiveConnectorOAuth(storage)
 
-    def create_client(self) -> Client:
-        return Client(
-            self._configure_transport(
-                StreamableHttpTransport(
-                    url=self.configuration.endpoint_url,
-                    auth=self._oauth,
-                    httpx_client_factory=self._create_http_client,
-                )
-            )
+    def create_client(self) -> FastMcpClient:
+        return create_shared_mcp_client(
+            self.configuration.endpoint_url, self._tls_verification, auth=self._oauth,
         )
 
-    def export_authorization(self, client: Client) -> SecretStr | None:
+    def export_authorization(self) -> SecretStr | None:
         return self._oauth.storage.export()
 
 

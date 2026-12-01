@@ -58,8 +58,9 @@ class SetupValidationRoute(APIRoute):
 async def get_setup_provider(
     callback_policy: Annotated[CallbackURLPolicy, Depends(get_personal_callback_policy)],
     enabled: Annotated[None, Depends(require_personal_oauth)],
+    factories: Factories,
 ) -> AsyncIterator[PersonalOAuthSetupProvider]:
-    async with configured_personal_oauth_setup_provider(callback_policy) as provider:
+    async with configured_personal_oauth_setup_provider(callback_policy, require_public_ip=factories.settings.mcp.require_public_ip) as provider:
         yield provider
 
 

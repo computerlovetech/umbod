@@ -9,7 +9,8 @@ import pytest
 from pydantic import SecretStr
 
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.network import SafeOAuthHttpTransport
-from umbod.core.network import PublicAddressNetworkBackend, public_http_connection_pool
+from umbod.core.network import McpAddressPolicy, PublicAddressNetworkBackend, public_http_connection_pool
+from umbod.core.network.adapters import AddressCheckedNetworkBackend
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport import (
     OAuthDestination,
     OAuthHttpRequest,
@@ -72,19 +73,31 @@ def request(url: str) -> OAuthHttpRequest:
     return OAuthHttpRequest(method="POST", url=url, content_type="application/json", body=SecretStr("{}"))
 
 
+@pytest.mark.parametrize(("require_public_ip", "address"), [(True, "93.184.216.34"), (False, "100.84.162.113")])
 @pytest.mark.asyncio
-async def test_connect_time_resolution_pins_literal_address_and_preserves_tls_hostname(public_dns: list[str]) -> None:
+async def test_connect_time_resolution_pins_literal_address_and_preserves_tls_hostname(
+    monkeypatch: pytest.MonkeyPatch, require_public_ip: bool, address: str,
+) -> None:
+    lookups: list[str] = []
+
+    async def resolve(host: str, port: int, *, type: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        lookups.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))]
+
+    monkeypatch.setattr(anyio, "getaddrinfo", resolve)
+    policy = McpAddressPolicy(require_public_ip=require_public_ip)
     stream = MemoryStream(content=b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
     network = MemoryNetwork(stream=stream)
     async with httpcore.AsyncConnectionPool(
-        network_backend=PublicAddressNetworkBackend(backend=network), ssl_context=ssl.create_default_context(), retries=0,
+        network_backend=AddressCheckedNetworkBackend(network, policy.validate), ssl_context=ssl.create_default_context(), retries=0,
     ) as pool:
-        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool)
+        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=policy)
+        await transport.validate_destination(OAuthDestination(url="https://issuer.example/authorize"))
         result = await transport.request(request("https://issuer.example/token"))
     assert result.status == 200
     assert result.body == b"{}"
-    assert public_dns == ["issuer.example"]
-    assert network.targets == [("93.184.216.34", 443)]
+    assert lookups == ["issuer.example", "issuer.example"]
+    assert network.targets == [(address, 443)]
     assert stream.server_hostname == "issuer.example"
     assert stream.ssl_context is not None
     assert stream.ssl_context.verify_mode == ssl.CERT_REQUIRED
@@ -110,6 +123,32 @@ async def test_any_nonpublic_dns_answer_blocks_entire_connection(monkeypatch: py
     backend: httpcore.AsyncNetworkBackend = PublicAddressNetworkBackend(backend=network)
     with pytest.raises(ValueError, match="Nonpublic address"):
         await backend.connect_tcp(host="issuer.example", port=443, timeout=1.0, local_address=None, socket_options=None)
+    assert not network.targets
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked_address", ["127.0.0.1", "169.254.169.254", "100.100.100.200"])
+async def test_private_mode_rejects_mixed_dns_before_oauth_validation_or_dial(
+    monkeypatch: pytest.MonkeyPatch, blocked_address: str,
+) -> None:
+    async def resolve(host: str, port: int, *, type: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("100.84.162.113", port)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (blocked_address, port)),
+        ]
+
+    monkeypatch.setattr(anyio, "getaddrinfo", resolve)
+    policy = McpAddressPolicy(require_public_ip=False)
+    network = MemoryNetwork(stream=MemoryStream(content=b""))
+    async with httpcore.AsyncConnectionPool(
+        network_backend=AddressCheckedNetworkBackend(network, policy.validate), ssl_context=ssl.create_default_context(), retries=0,
+    ) as pool:
+        transport = SafeOAuthHttpTransport(pool=pool, address_policy=policy)
+        with pytest.raises(PersonalOAuthProviderFailure):
+            await transport.validate_destination(OAuthDestination(url="https://issuer.example/authorize"))
+        with pytest.raises(PersonalOAuthProviderFailure):
+            await transport.request(request("https://issuer.example/token"))
+
     assert not network.targets
 
 
@@ -143,7 +182,7 @@ async def test_transport_rejects_redirects_oversized_and_invalid_responses_witho
     stream = MemoryStream(content=content)
     network = MemoryNetwork(stream=stream)
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(backend=network), retries=0) as pool:
-        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool)
+        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
             await transport.request(request("https://issuer.example/token"))
     assert str(caught.value) == "Personal OAuth provider request failed"
@@ -157,7 +196,7 @@ async def test_transport_accepts_exact_body_budget(public_dns: list[str]) -> Non
     stream = MemoryStream(content=b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n" + content)
     network = MemoryNetwork(stream=stream)
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(backend=network)) as pool:
-        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool)
+        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
         result = await transport.request(request("https://issuer.example/token"))
     assert result.body == content
 
@@ -165,7 +204,7 @@ async def test_transport_accepts_exact_body_budget(public_dns: list[str]) -> Non
 @pytest.mark.asyncio
 async def test_authorization_destination_is_public_dns_validated_without_connecting(public_dns: list[str]) -> None:
     async with public_http_connection_pool(max_connections=10) as pool:
-        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool)
+        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
         await transport.validate_destination(OAuthDestination(url="https://issuer.example/authorize"))
     assert public_dns == ["issuer.example"]
 
@@ -177,7 +216,7 @@ async def test_dns_failure_is_fixed_secret_free_provider_failure(monkeypatch: py
 
     monkeypatch.setattr(anyio, "getaddrinfo", resolve)
     async with public_http_connection_pool(max_connections=10) as pool:
-        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool)
+        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
             await transport.validate_destination(OAuthDestination(url="https://issuer.example/authorize"))
     assert str(caught.value) == "Personal OAuth provider request failed"
@@ -186,7 +225,7 @@ async def test_dns_failure_is_fixed_secret_free_provider_failure(monkeypatch: py
 @pytest.mark.asyncio
 async def test_private_literal_fails_without_dns_or_connection(public_dns: list[str]) -> None:
     async with public_http_connection_pool(max_connections=10) as pool:
-        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool)
+        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
         with pytest.raises(PersonalOAuthProviderFailure):
             await transport.request(request("https://127.0.0.1/mcp"))
     assert not public_dns
@@ -224,7 +263,7 @@ async def test_transport_snapshots_failure_before_cleanup(
     network = MemoryNetwork(stream)
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(network), retries=0) as pool:
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
-            await SafeOAuthHttpTransport(pool).request(request("https://issuer.example/token"))
+            await SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)).request(request("https://issuer.example/token"))
     assert caught.value.evidence.reason == reason
     expected = {"kind": "http_response", "status_code": 200} if received else {"kind": "no_response"}
     assert caught.value.evidence.downstream_response.model_dump() == expected

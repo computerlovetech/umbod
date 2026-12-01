@@ -7,7 +7,7 @@
   },
   {
     "name": "existing-native-fastmcp-adapter",
-    "path": "api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/connection.py",
+    "path": "api/src/umbod/infrastructure/mcp_client/shared_connection.py",
     "source": "import httpx2\n",
     "expected": {}
   },

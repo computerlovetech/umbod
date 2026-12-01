@@ -1,6 +1,6 @@
 from tests.umbod.core.connectors.downstream_mcp.adapters.credential_fakes import MemoryCredentialStore
 
-from umbod.core.connectors.downstream_mcp.adapters.composition import create_downstream_mcp_connections
+from umbod.infrastructure import create_downstream_mcp_connections
 from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcpInfrastructureSettings
 
 

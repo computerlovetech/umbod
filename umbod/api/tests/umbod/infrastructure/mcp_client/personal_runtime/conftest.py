@@ -7,7 +7,8 @@ import anyio
 import httpcore2
 import pytest
 
-from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import FastMCPPersonalMcpTransport
+from umbod.core.network import McpAddressPolicy
+from umbod.infrastructure.mcp_client.personal_transport import FastMCPPersonalMcpTransport
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import PersonalMcpTransport
 from pydantic import SecretStr
 
@@ -155,7 +156,7 @@ class ScriptedStream(httpcore2.AsyncNetworkStream):
 
 
 def make_transport(limits: PersonalRuntimeLimits, network: ScriptedNetwork, resolver: ScriptedResolver) -> PersonalMcpTransport:
-    return FastMCPPersonalMcpTransport(limits, lambda: datetime.now(timezone.utc), resolver, lambda: network, ssl.create_default_context())
+    return FastMCPPersonalMcpTransport(limits, lambda: datetime.now(timezone.utc), resolver, lambda: network, ssl.create_default_context(), address_policy=McpAddressPolicy(require_public_ip=True))
 
 
 @pytest.fixture

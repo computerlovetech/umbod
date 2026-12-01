@@ -5,7 +5,8 @@ import httpcore2
 import pytest
 from fastmcp import Client
 
-from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import FastMCPPersonalMcpTransport
+from umbod.core.network import McpAddressPolicy
+from umbod.infrastructure.mcp_client.personal_transport import FastMCPPersonalMcpTransport
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeLimits, PersonalRuntimeTarget, PersonalRuntimeUnavailable
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import PersonalMcpTransport
 
@@ -36,6 +37,7 @@ async def test_bridge_cleanup_runs_even_when_sdk_client_close_raises(target: Per
     network.session = True
     transport: PersonalMcpTransport = FastMCPPersonalMcpTransport(
         limits, lambda: datetime.now(timezone.utc), ScriptedResolver(), lambda: network, ssl.create_default_context(),
+        address_policy=McpAddressPolicy(require_public_ip=True),
     )
     with pytest.raises(PersonalRuntimeUnavailable, match="^Personal MCP unavailable$"):
         await transport.list_tools(target)

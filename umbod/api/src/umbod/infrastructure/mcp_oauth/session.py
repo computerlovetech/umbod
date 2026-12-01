@@ -2,7 +2,7 @@ from contextlib import AbstractAsyncContextManager
 from types import TracebackType
 from typing import Protocol, Self
 
-from fastmcp import Client
+from ..mcp_client.ports import DownstreamMcpClient
 
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage import (
     ConnectorOAuthStorage,
@@ -21,14 +21,14 @@ from umbod.core.connectors.downstream_mcp.oauth.provider import (
 class OAuthClientFactory(Protocol):
     def __call__(
         self, endpoint_url: str, auth: InteractiveConnectorOAuth
-    ) -> AbstractAsyncContextManager[Client]: ...
+    ) -> AbstractAsyncContextManager[DownstreamMcpClient]: ...
 
 
 class FastMCPOAuthSession:
     def __init__(
         self,
         authorization: InteractiveConnectorOAuth,
-        client: AbstractAsyncContextManager[Client],
+        client: AbstractAsyncContextManager[DownstreamMcpClient],
     ) -> None:
         self.authorization = authorization
         self.client_context = client

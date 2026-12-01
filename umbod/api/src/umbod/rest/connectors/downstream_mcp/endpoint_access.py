@@ -14,6 +14,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.metadata import (
 )
 from umbod.infrastructure import open_anonymous_mcp_initialization
 
+from .dependencies import Factories
 from .personal_oauth_metadata import get_metadata_provider
 from .preview_validation import BoundedPreviewRoute
 
@@ -24,10 +25,10 @@ class AccessCheckValidationRoute(BoundedPreviewRoute):
         return {"code": "invalid_mcp_endpoint_access_check"}
 
 
-async def get_anonymous_mcp_initialization() -> AsyncIterator[
+async def get_anonymous_mcp_initialization(factories: Factories) -> AsyncIterator[
     AnonymousMcpInitialization
 ]:
-    async with open_anonymous_mcp_initialization() as initialization:
+    async with open_anonymous_mcp_initialization(require_public_ip=factories.settings.mcp.require_public_ip) as initialization:
         yield initialization
 
 

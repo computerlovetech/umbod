@@ -438,6 +438,7 @@
       "required": [
         "profile",
         "logLevel",
+        "mcp",
         "filesystem",
         "telemetryAnalytics",
         "authentication",
@@ -453,6 +454,19 @@
         "logLevel": {
           "type": "string",
           "minLength": 1
+        },
+        "mcp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requirePublicIp"
+          ],
+          "properties": {
+            "requirePublicIp": {
+              "type": "boolean",
+              "description": "Require public IP addresses for MCP endpoint checks and Personal OAuth and tool calls. Shared connector execution is unchanged."
+            }
+          }
         },
         "filesystem": {
           "type": "object",
@@ -726,6 +740,11 @@
         },
         "env": {
           "type": "object",
+          "propertyNames": {
+            "not": {
+              "const": "UMBOD_MCP_REQUIRE_PUBLIC_IP"
+            }
+          },
           "additionalProperties": {
             "type": [
               "string",

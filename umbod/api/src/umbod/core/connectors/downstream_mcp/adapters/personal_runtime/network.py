@@ -1,7 +1,6 @@
 import socket
 import ssl
 from collections.abc import Callable, Iterable
-from ipaddress import ip_address
 from typing import Protocol
 
 import anyio
@@ -9,6 +8,7 @@ import httpcore2
 from pydantic import SecretStr
 
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRuntimeUnavailable
+from umbod.core.network import McpAddressPolicy
 
 
 class PublicAddressResolver(Protocol):
@@ -22,7 +22,8 @@ class SystemAddressResolver:
 
 
 class PinnedPublicNetworkBackend(httpcore2.AsyncNetworkBackend):
-    def __init__(self, resolver: PublicAddressResolver, backend: httpcore2.AsyncNetworkBackend, check: Callable[[], None], token: SecretStr, observer_factory: Callable[[], Callable[[bytes], None]]) -> None:
+    def __init__(self, resolver: PublicAddressResolver, backend: httpcore2.AsyncNetworkBackend, check: Callable[[], None], token: SecretStr, observer_factory: Callable[[], Callable[[bytes], None]], address_policy: McpAddressPolicy) -> None:
+        self._address_policy = address_policy
         self._observer_factory = observer_factory
         self._resolver = resolver
         self._backend = backend
@@ -42,13 +43,11 @@ class PinnedPublicNetworkBackend(httpcore2.AsyncNetworkBackend):
         self._check()
         if not addresses:
             raise PersonalRuntimeUnavailable("Personal MCP unavailable")
-        for address in addresses:
-            parsed = ip_address(address)
-            if (
-                not parsed.is_global or parsed.is_multicast or parsed.is_reserved
-                or getattr(parsed, "ipv4_mapped", None) is not None or "%" in address
-            ):
-                raise PersonalRuntimeUnavailable("Personal MCP unavailable")
+        try:
+            for address in addresses:
+                self._address_policy.validate(address)
+        except ValueError:
+            raise PersonalRuntimeUnavailable("Personal MCP unavailable") from None
         stream = await self._backend.connect_tcp(
             addresses[0], port, timeout=timeout, local_address=local_address, socket_options=socket_options
         )

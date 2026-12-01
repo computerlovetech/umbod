@@ -4,11 +4,11 @@ from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import cast
 
-from fastmcp.client.transports import StreamableHttpTransport
+from .client_fakes import shared_http_transport
 
 import httpx2
 import pytest
-from fastmcp import Client
+from umbod.infrastructure.mcp_client.client import FastMcpClient
 from pydantic import SecretStr
 
 from umbod.core.connectors.downstream_mcp.connection import (
@@ -16,11 +16,11 @@ from umbod.core.connectors.downstream_mcp.connection import (
     NoAuthConnectionConfiguration,
 )
 from umbod.core.connectors.downstream_mcp.probe import ProbeCapabilities, ProbeFailed
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.connection import (
+from umbod.infrastructure.mcp_client.shared_connection import (
     FastMCPConnectionStrategy,
     FastMCPDownstreamConnectionFactory,
 )
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.probe import FastMCPDownstreamConnection
+from umbod.infrastructure.mcp_client.shared_probe import FastMCPDownstreamConnection
 
 
 class ProbeClient:
@@ -45,10 +45,10 @@ class ProbeStrategy:
         self.configuration = configuration
         self.error = error
 
-    def create_client(self) -> Client:
-        return cast(Client, ProbeClient(self.error))
+    def create_client(self) -> FastMcpClient:
+        return cast(FastMcpClient, ProbeClient(self.error))
 
-    def export_authorization(self, client: Client) -> SecretStr | None:
+    def export_authorization(self) -> SecretStr | None:
         return None
 
 
@@ -189,8 +189,7 @@ async def test_probe_transport_extends_httpx_default_read_timeout() -> None:
     strategy = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=False).create(
         NoAuthConnectionConfiguration(endpoint_url="http://127.0.0.1:8000/mcp")
     )
-    transport = strategy.create_client().transport
-    assert isinstance(transport, StreamableHttpTransport)
+    transport = shared_http_transport(strategy.create_client())
     assert transport.httpx_client_factory is not None
 
     async with transport.httpx_client_factory() as client:
@@ -246,3 +245,38 @@ async def test_catalog_respects_probe_deadline(deadline: float, succeeds: bool) 
         finally:
             server.should_exit = True
             await task
+
+@pytest.mark.asyncio
+async def test_nested_unauthorized_response_is_not_reported_as_invalid_mcp() -> None:
+    response = httpx2.Response(401, request=httpx2.Request("POST", "https://tools.example/mcp"))
+    error = httpx2.HTTPStatusError("unauthorized", request=response.request, response=response)
+
+    class UnauthorizedClient:
+        async def __aenter__(self) -> "UnauthorizedClient":
+            raise ExceptionGroup("transport", [error])
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    class UnauthorizedConnection:
+        def __init__(self) -> None:
+            self.configuration: DownstreamMcpConnectionConfiguration = (
+                NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
+            )
+
+        def create(
+            self, configuration: DownstreamMcpConnectionConfiguration
+        ) -> FastMCPConnectionStrategy:
+            self.configuration = configuration
+            return self
+
+        def create_client(self) -> FastMcpClient:
+            return cast(FastMcpClient, UnauthorizedClient())
+
+        def export_authorization(self) -> SecretStr | None:
+            return None
+
+    failure = await FastMCPDownstreamConnection(True, 1, UnauthorizedConnection()).probe(
+        NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
+    )
+    assert failure == ProbeFailed(code="auth_rejected")

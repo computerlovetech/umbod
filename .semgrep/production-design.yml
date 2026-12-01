@@ -40,13 +40,12 @@ rules:
       include:
         - '**/api/src/umbod/core/**/*.py'
       exclude:
-        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/connection.py'
+        - '**/api/src/umbod/infrastructure/mcp_client/shared_connection.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/oauth.py'
-        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/oauth_client.py'
-        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/fastmcp/probe.py'
+        - '**/api/src/umbod/infrastructure/mcp_client/shared_probe.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/http.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/operation.py'
-        - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/transport.py'
+        - '**/api/src/umbod/infrastructure/mcp_client/personal_transport.py'
         - '**/api/src/umbod/core/connectors/downstream_mcp/adapters/personal_runtime/wire_parsing.py'
     pattern-either:
       - patterns:

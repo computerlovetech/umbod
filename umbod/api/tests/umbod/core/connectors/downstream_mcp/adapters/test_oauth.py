@@ -1,13 +1,11 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator
-from typing import cast
 from urllib.parse import parse_qs
 
 import httpx2
 import pytest
 import pytest_asyncio
-from fastmcp import Client
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 from pydantic import SecretStr
 
@@ -21,13 +19,6 @@ from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import (
     ConnectorOAuth,
     SignInRequired,
 )
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.connection import FastMCPConnectionStrategy
-from umbod.core.connectors.downstream_mcp.connection import (
-    DownstreamMcpConnectionConfiguration,
-    NoAuthConnectionConfiguration,
-)
-from umbod.core.connectors.downstream_mcp.probe import ProbeFailed
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.probe import FastMCPDownstreamConnection
 from umbod.core.connectors.downstream_mcp.models import OAuthCredentialState
 from umbod.core.connectors.downstream_mcp.stores import (
     CONNECTOR_CREDENTIAL_TABLE,
@@ -195,39 +186,3 @@ async def test_runtime_never_starts_browser_authorization() -> None:
             await client.post(authorization.endpoint_url)
     assert requests
     assert str(requests[0].url) == authorization.endpoint_url
-
-
-@pytest.mark.asyncio
-async def test_nested_unauthorized_response_is_not_reported_as_invalid_mcp() -> None:
-    response = httpx2.Response(401, request=httpx2.Request("POST", "https://tools.example/mcp"))
-    error = httpx2.HTTPStatusError("unauthorized", request=response.request, response=response)
-
-    class UnauthorizedClient:
-        async def __aenter__(self) -> "UnauthorizedClient":
-            raise ExceptionGroup("transport", [error])
-
-        async def __aexit__(self, *args: object) -> None:
-            return None
-
-    class UnauthorizedConnection:
-        def __init__(self) -> None:
-            self.configuration: DownstreamMcpConnectionConfiguration = (
-                NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
-            )
-
-        def create(
-            self, configuration: DownstreamMcpConnectionConfiguration
-        ) -> FastMCPConnectionStrategy:
-            self.configuration = configuration
-            return self
-
-        def create_client(self) -> Client:
-            return cast(Client, UnauthorizedClient())
-
-        def export_authorization(self, client: Client) -> SecretStr | None:
-            return None
-
-    failure = await FastMCPDownstreamConnection(True, 1, UnauthorizedConnection()).probe(
-        NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
-    )
-    assert failure == ProbeFailed(code="auth_rejected")

@@ -124,6 +124,8 @@ spec:
               value: {{ $.Values.config.publicOrigins.api | quote }}
             - name: UMBOD_PUBLIC_MCP_ORIGIN
               value: {{ $.Values.config.publicOrigins.mcp | quote }}
+            - name: UMBOD_MCP_REQUIRE_PUBLIC_IP
+              value: {{ $.Values.config.mcp.requirePublicIp | quote }}
             - name: UMBOD_MCP_ADMINISTRATOR_HOSTING
               value: {{ $.Values.core.mcp.administrator.hosting | quote }}
             - name: UMBOD_MCP_ADMINISTRATOR_HOST

@@ -1,4 +1,5 @@
 x-filesystem-preview-limit: &filesystem-preview-limit UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES=${UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES-1048576}
+x-mcp-require-public-ip: &mcp-require-public-ip UMBOD_MCP_REQUIRE_PUBLIC_IP=${UMBOD_MCP_REQUIRE_PUBLIC_IP:-false}
 
 services:
   api:
@@ -27,6 +28,7 @@ services:
       - traefik.http.services.umbod-browser-api.loadbalancer.server.port=8000
     environment:
       - *filesystem-preview-limit
+      - *mcp-require-public-ip
       - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
       - UMBOD_AUTH=${UMBOD_AUTH:-dev}
       - UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED=${UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED:-false}
@@ -121,6 +123,7 @@ services:
       - traefik.http.services.umbod-mcp.loadbalancer.server.port=8011
     environment:
       - *filesystem-preview-limit
+      - *mcp-require-public-ip
       - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
       - UMBOD_AUTH=${UMBOD_AUTH:-dev}
       - UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED=${UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED:-false}

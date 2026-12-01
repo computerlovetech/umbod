@@ -5,19 +5,24 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import SecretStr
 
-from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import FastMCPPersonalMcpTransport
+from umbod.infrastructure.mcp_client.personal_transport import FastMCPPersonalMcpTransport
 from umbod.core.connectors.downstream_mcp.personal.connections.models import CanonicalPrincipal
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeLimits, PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolCall
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import PersonalMcpTransport
+from umbod.core.network import McpAddressPolicy
 
 from .conftest import ScriptedNetwork, ScriptedResolver, make_transport
 
 
+@pytest.mark.parametrize(("require_public_ip", "address"), [(True, "8.8.8.8"), (False, "100.84.162.113")])
 @pytest.mark.asyncio
-async def test_each_owner_gets_fresh_bearer_session_and_dns_pin(target: PersonalRuntimeTarget, limits: PersonalRuntimeLimits, network: ScriptedNetwork, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_each_owner_gets_fresh_bearer_session_and_dns_pin(target: PersonalRuntimeTarget, limits: PersonalRuntimeLimits, network: ScriptedNetwork, monkeypatch: pytest.MonkeyPatch, require_public_ip: bool, address: str) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
-    resolver = ScriptedResolver()
-    transport = make_transport(limits, network, resolver)
+    resolver = ScriptedResolver((address,))
+    transport = FastMCPPersonalMcpTransport(
+        limits, lambda: datetime.now(timezone.utc), resolver, lambda: network, ssl.create_default_context(),
+        address_policy=McpAddressPolicy(require_public_ip=require_public_ip),
+    )
     other = target.model_copy(update={"access_token": SecretStr("bob-secret-token"), "key": target.key.model_copy(update={"principal": CanonicalPrincipal(namespace="test", subject="bob")})})
     for owner in (target, other):
         inventory = await transport.list_tools(owner)
@@ -27,7 +32,7 @@ async def test_each_owner_gets_fresh_bearer_session_and_dns_pin(target: Personal
         assert result.result["content"] == [{"type": "text", "text": "done"}]
     initializations = [headers["authorization"] for _, headers, body in network.requests if body.get("method") == "initialize"]
     assert initializations == ["bearer alice-secret-token"] * 2 + ["bearer bob-secret-token"] * 2
-    assert set(network.connections) == {"8.8.8.8"}
+    assert set(network.connections) == {address}
     assert set(network.sni) == {"public.example"}
     assert len(resolver.lookups) == len(network.connections)
     assert all(headers["host"] == "public.example" for _, headers, _ in network.requests)
@@ -40,6 +45,23 @@ async def test_nonpublic_or_mixed_dns_denied_before_tcp(target: PersonalRuntimeT
     transport = make_transport(limits, network, ScriptedResolver(addresses))
     with pytest.raises(PersonalRuntimeUnavailable, match="^Personal MCP unavailable$"):
         await transport.list_tools(target)
+    assert network.connections == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked_address", ["127.0.0.1", "169.254.169.254", "100.100.100.200"])
+async def test_private_mode_rejects_mixed_dns_before_tcp(
+    target: PersonalRuntimeTarget, limits: PersonalRuntimeLimits, network: ScriptedNetwork,
+    blocked_address: str,
+) -> None:
+    transport = FastMCPPersonalMcpTransport(
+        limits, lambda: datetime.now(timezone.utc), ScriptedResolver(("100.84.162.113", blocked_address)),
+        lambda: network, ssl.create_default_context(), address_policy=McpAddressPolicy(require_public_ip=False),
+    )
+
+    with pytest.raises(PersonalRuntimeUnavailable, match="^Personal MCP unavailable$"):
+        await transport.list_tools(target)
+
     assert network.connections == []
 
 
@@ -58,6 +80,7 @@ async def test_injected_verified_context_reaches_tls_unchanged(target: PersonalR
     monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent/must-not-replace-injected-context")
     transport: PersonalMcpTransport = FastMCPPersonalMcpTransport(
         limits, lambda: datetime.now(timezone.utc), ScriptedResolver(), lambda: network, context,
+        address_policy=McpAddressPolicy(require_public_ip=True),
     )
     await transport.list_tools(target)
     assert network.tls_contexts
@@ -71,4 +94,4 @@ def test_unverified_tls_context_is_rejected(limits: PersonalRuntimeLimits, netwo
     if disable_certificates:
         context.verify_mode = ssl.CERT_NONE
     with pytest.raises(ValueError, match="Personal MCP requires verified TLS"):
-        FastMCPPersonalMcpTransport(limits, lambda: datetime.now(timezone.utc), ScriptedResolver(), lambda: network, context)
+        FastMCPPersonalMcpTransport(limits, lambda: datetime.now(timezone.utc), ScriptedResolver(), lambda: network, context, address_policy=McpAddressPolicy(require_public_ip=True))

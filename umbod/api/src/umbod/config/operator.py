@@ -233,6 +233,11 @@ class OperatorSettings(BaseSettings):
         gt=0,
         validation_alias="UMBOD_MCP_MAXIMUM_UPLOADED_FILE_BYTES",
     )
+    mcp_require_public_ip: bool = Field(
+        default=defaults.MCP_REQUIRE_PUBLIC_IP,
+        validation_alias="UMBOD_MCP_REQUIRE_PUBLIC_IP",
+        description="Require public IP addresses for MCP endpoint checks and personal downstream connections.",
+    )
     mcp_downstream_oauth_enabled: bool = Field(
         default=False,
         validation_alias="UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED",

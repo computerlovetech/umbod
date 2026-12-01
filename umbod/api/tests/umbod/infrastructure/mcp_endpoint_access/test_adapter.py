@@ -46,12 +46,13 @@ async def _initialize(
         ).initialize(_ENDPOINT)
 
 
+@pytest.mark.parametrize(("require_public_ip", "address"), [(True, "1.1.1.1"), (False, "100.84.162.113")])
 @pytest.mark.asyncio
 async def test_factory_pins_connection_and_sends_only_anonymous_initialize(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, require_public_ip: bool, address: str,
 ) -> None:
     resolve = AsyncMock(
-        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))]
+        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
     )
     backend = AsyncMock(spec=httpcore.AsyncNetworkBackend)
     stream = AsyncMock(spec=httpcore.AsyncNetworkStream)
@@ -64,13 +65,13 @@ async def test_factory_pins_connection_and_sends_only_anonymous_initialize(
     monkeypatch.setenv("HTTPS_PROXY", "https://proxy.example")
     monkeypatch.setenv("ALL_PROXY", "https://proxy.example")
 
-    async with open_anonymous_mcp_initialization() as initialization:
+    async with open_anonymous_mcp_initialization(require_public_ip=require_public_ip) as initialization:
         outcome = await initialization.initialize(_ENDPOINT)
 
     assert outcome == AnonymousInitializationSucceeded()
     resolve.assert_awaited_once_with("mcp.example", 443, type=socket.SOCK_STREAM)
     backend.connect_tcp.assert_awaited_once()
-    assert backend.connect_tcp.await_args.kwargs["host"] == "1.1.1.1"
+    assert backend.connect_tcp.await_args.kwargs["host"] == address
     stream.start_tls.assert_awaited_once()
     assert stream.start_tls.await_args.kwargs["server_hostname"] == "mcp.example"
     context = stream.start_tls.await_args.kwargs["ssl_context"]
@@ -92,6 +93,28 @@ async def test_factory_pins_connection_and_sends_only_anonymous_initialize(
             "clientInfo": {"name": "umbod-endpoint-check", "version": "1"},
         },
     }
+
+
+@pytest.mark.parametrize(("require_public_ip", "addresses"), [
+    (True, ("100.84.162.113",)),
+    (False, ("100.84.162.113", "169.254.169.254")),
+])
+@pytest.mark.asyncio
+async def test_factory_rejects_all_dns_answers_if_one_is_disallowed(
+    monkeypatch: pytest.MonkeyPatch, require_public_ip: bool, addresses: tuple[str, ...],
+) -> None:
+    resolve = AsyncMock(return_value=[
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443)) for address in addresses
+    ])
+    backend = AsyncMock(spec=httpcore.AsyncNetworkBackend)
+    monkeypatch.setattr(anyio, "getaddrinfo", resolve)
+    monkeypatch.setattr(httpcore, "AnyIOBackend", lambda: backend)
+
+    async with open_anonymous_mcp_initialization(require_public_ip=require_public_ip) as initialization:
+        outcome = await initialization.initialize(_ENDPOINT)
+
+    assert outcome == EndpointAccessInconclusive(reason="unsafe_destination")
+    backend.connect_tcp.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

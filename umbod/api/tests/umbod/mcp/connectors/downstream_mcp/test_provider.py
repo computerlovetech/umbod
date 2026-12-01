@@ -38,6 +38,9 @@ from tests.support import InMemoryMcpMetricsRecorder
 from umbod.mcp.metrics import McpMetricsRecorder
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 from fastmcp import Client, FastMCP
+
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.tools import InputRequiredToolResult, ToolResult
 from mcp.types import Icon, InputRequiredResult, TextContent, ToolAnnotations
 
@@ -73,10 +76,10 @@ class InMemoryServerClientFactory:
         self._servers = servers
         self.created: list[str] = []
 
-    def create(self, command: DiscoverDownstreamTools) -> Client:
+    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
         connector_id = command.definition.connector_id
         self.created.append(connector_id)
-        return Client(self._servers[connector_id])
+        return wrap_proxy_client(Client(self._servers[connector_id]))
 
 async def _provider(servers: dict[str, FastMCP], options: ProviderOptions=ProviderOptions(None, None), invocation_policy: ConnectorInvocationPolicy=PermitAllConnectorInvocationPolicy(), *, metrics_recorder: Optional[McpMetricsRecorder]=None, personal_runtime: Optional[PersonalToolRuntime]=None) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory, ConnectorPublishingStoreService, ActivationStore, ToolCatalogStoreService]:
     return await _provider_with_dependencies(

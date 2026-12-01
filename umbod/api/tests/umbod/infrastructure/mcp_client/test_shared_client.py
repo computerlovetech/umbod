@@ -3,7 +3,7 @@ from tests.umbod.core.connectors.downstream_mcp.adapters.credential_fakes import
 import httpx2
 import pytest
 from pydantic import SecretStr
-from fastmcp.client.transports import StreamableHttpTransport
+from .client_fakes import shared_http_transport
 
 from umbod.core.connectors.downstream_mcp.models import (
     NoAuthConnectorDefinition,
@@ -16,10 +16,10 @@ from umbod.core.connectors.downstream_mcp.models import (
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage import AuthorizationDocument
 from umbod.core.connectors.downstream_mcp.oauth.provider import InteractiveConnectorOAuth
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.client import (
+from umbod.infrastructure.mcp_client.shared_client import (
     FastMCPDownstreamClientFactory,
 )
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.connection import (
+from umbod.infrastructure.mcp_client.shared_connection import (
     FastMCPDownstreamConnectionFactory,
 )
 
@@ -39,10 +39,10 @@ def test_factory_creates_no_auth_streamable_http_client_with_tls_verification() 
 
     client = factory.create(command)
 
-    assert isinstance(client.transport, StreamableHttpTransport)
-    assert client.transport.verify == "/tmp/test-ca.pem"
-    assert client.transport.auth is None
-    assert client.transport.headers == {}
+    transport = shared_http_transport(client)
+    assert transport.verify == "/tmp/test-ca.pem"
+    assert transport.auth is None
+    assert transport.headers == {}
 
 
 @pytest.mark.asyncio
@@ -66,9 +66,8 @@ async def test_factory_creates_oauth_client_with_isolated_auth_and_network_confi
     )
 
     client = factory.create(command)
-    transport = client.transport
+    transport = shared_http_transport(client)
 
-    assert isinstance(transport, StreamableHttpTransport)
     assert isinstance(transport.auth, InteractiveConnectorOAuth)
     assert transport.auth.storage.connector_id == "weather"
     assert transport.headers == {}
@@ -96,9 +95,9 @@ def test_factory_uses_only_connector_owned_static_bearer_token() -> None:
 
     client = factory.create(command)
 
-    assert isinstance(client.transport, StreamableHttpTransport)
-    assert client.transport.auth is None
-    assert client.transport.headers == {"Authorization": "Bearer connector-secret"}
+    transport = shared_http_transport(client)
+    assert transport.auth is None
+    assert transport.headers == {"Authorization": "Bearer connector-secret"}
 
 
 def test_factory_sends_basic_token_without_transformation() -> None:
@@ -118,7 +117,7 @@ def test_factory_sends_basic_token_without_transformation() -> None:
 
     client = factory.create(command)
 
-    assert client.transport.headers == {"Authorization": "Basic already-encoded"}
+    assert shared_http_transport(client).headers == {"Authorization": "Basic already-encoded"}
 
 
 def test_factory_rejects_definition_credential_authentication_mismatch() -> None:
@@ -160,4 +159,4 @@ def test_factory_sends_custom_token_unchanged() -> None:
 
     client = factory.create(command)
 
-    assert client.transport.headers == {"X-Api-Key": "connector-secret"}
+    assert shared_http_transport(client).headers == {"X-Api-Key": "connector-secret"}

@@ -69,8 +69,14 @@ def main() -> None:
     fixture_pod = json.loads(kubectl("get", "pods", "-l", "app=personal-runtime", "-o", "json"))["items"][0]
     node = fixture_pod["spec"]["nodeName"]
     ip = fixture_pod["status"]["podIP"]
-    subprocess.run(["docker", "exec", node, "iptables", "-t", "nat", "-I", "PREROUTING", "1", "-d", "93.184.216.34/32", "-p", "tcp", "--dport", "443", "-j", "DNAT", "--to-destination", f"{ip}:8443"], check=True, capture_output=True)
-    pod["hostAliases"] = [{"ip": "93.184.216.34", "hostnames": ["personal-runtime.kind.invalid", "identity.personal-runtime.kind.invalid"]}]
+    private_network = os.environ.get("UMBOD_TEST_MCP_PRIVATE_NETWORK") == "true"
+    identity_address = "93.184.216.34"
+    personal_address = "10.253.254.253" if private_network else identity_address
+    hostnames_by_address = {identity_address: ["identity.personal-runtime.kind.invalid"]}
+    hostnames_by_address.setdefault(personal_address, []).insert(0, "personal-runtime.kind.invalid")
+    for address in hostnames_by_address:
+        subprocess.run(["docker", "exec", node, "iptables", "-t", "nat", "-I", "PREROUTING", "1", "-d", f"{address}/32", "-p", "tcp", "--dport", "443", "-j", "DNAT", "--to-destination", f"{ip}:8443"], check=True, capture_output=True)
+    pod["hostAliases"] = [{"ip": address, "hostnames": hostnames} for address, hostnames in hostnames_by_address.items()]
     pod["volumes"].append({"name": "personal-ca", "configMap": {"name": "personal-runtime", "items": [{"key": "ca.crt", "path": "ca.crt"}]}})
     secondary = copy.deepcopy(primary)
     secondary["name"] = "mcp-b"

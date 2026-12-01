@@ -4,13 +4,15 @@ from typing import Self, cast
 
 import httpx2
 import pytest
-from fastmcp import Client
+from umbod.infrastructure.mcp_client.client import FastMcpClient
+
+from .client_fakes import shared_http_transport
 from mcp.shared.auth import OAuthToken
 from pydantic import SecretStr
 
 from tests.umbod.core.connectors.downstream_mcp.adapters.credential_fakes import MemoryCredentialStore
 from tests.umbod.core.connectors.downstream_mcp.adapters.test_oauth import document
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.connection import (
+from umbod.infrastructure.mcp_client.shared_connection import (
     FastMCPDownstreamConnectionFactory,
     FastMCPOAuthConnection,
 )
@@ -20,7 +22,7 @@ from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage_adapter
     DetachedConnectorOAuthStorage,
     PersistedConnectorOAuthStorage,
 )
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.probe import FastMCPDownstreamConnection
+from umbod.infrastructure.mcp_client.shared_probe import FastMCPDownstreamConnection
 from umbod.core.connectors.downstream_mcp.connection import OAuthConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.management.preparation import DownstreamConnectorPreparation
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition, OAuthCredentialState
@@ -35,7 +37,7 @@ def test_factory_selects_explicit_storage_mode(persist_refresh: bool) -> None:
         persist_refresh=persist_refresh,
     )
     strategy = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=True).create(configuration)
-    oauth = strategy.create_client().transport.auth
+    oauth = shared_http_transport(strategy.create_client()).auth
     assert isinstance(oauth, ConnectorOAuth)
     expected_type = PersistedConnectorOAuthStorage if persist_refresh else DetachedConnectorOAuthStorage
     assert isinstance(oauth.storage, expected_type)
@@ -108,11 +110,11 @@ async def test_detached_probe_refresh_exports_into_preparation_without_shared_st
     store.credentials["one"] = shared
     create_client = FastMCPOAuthConnection.create_client
 
-    def refreshing_client(connection: FastMCPOAuthConnection) -> Client:
-        oauth = create_client(connection).transport.auth
+    def refreshing_client(connection: FastMCPOAuthConnection) -> FastMcpClient:
+        oauth = shared_http_transport(create_client(connection)).auth
         assert isinstance(oauth, ConnectorOAuth)
         assert isinstance(oauth.storage, DetachedConnectorOAuthStorage)
-        return cast(Client, RefreshingProbeClient(oauth))
+        return cast(FastMcpClient, RefreshingProbeClient(oauth))
 
     monkeypatch.setattr(FastMCPOAuthConnection, "create_client", refreshing_client)
     factory = FastMCPDownstreamConnectionFactory(True, store, oauth_enabled=True)

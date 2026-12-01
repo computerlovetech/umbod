@@ -3,11 +3,12 @@ from umbod.core.connectors.downstream_mcp.stores.ports import EncryptedCredentia
 from datetime import UTC, datetime
 
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.client import FastMCPDownstreamClientFactory
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.connection import FastMCPDownstreamConnectionFactory
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.discovery import FastMCPDownstreamDiscovery
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.probe import FastMCPDownstreamConnection
 from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcpInfrastructureSettings
+
+from .shared_client import FastMCPDownstreamClientFactory
+from .shared_connection import FastMCPDownstreamConnectionFactory
+from .shared_probe import FastMCPDownstreamConnection
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,6 @@ from unittest.mock import Mock
 import pytest
 
 from tests.persistence_runtime import create_inmemory_runtime
-from umbod.core.connectors.downstream_mcp.adapters import composition
 from umbod.core.connectors.downstream_mcp.models import NoAuthCredentialState
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, SaveCredential, create_downstream_mcp_stores
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
@@ -19,7 +18,10 @@ async def test_configured_downstream_factory_preserves_options_and_shared_creden
     await persistence.readiness.ensure_ready()
     settings = MCPAppSettings(connector_security={'configuration_secret': 'adapter-secret'}, mcp={'downstream_oauth_enabled': oauth_enabled})
     connection_constructor = Mock()
-    monkeypatch.setattr(composition, "FastMCPDownstreamConnectionFactory", connection_constructor)
+    monkeypatch.setattr(
+        "umbod.infrastructure.mcp_client.shared_composition.FastMCPDownstreamConnectionFactory",
+        connection_constructor,
+    )
     try:
         first = await create_configured_downstream_client_factory(settings, persistence.database)
         second = await create_configured_downstream_client_factory(settings, persistence.database)

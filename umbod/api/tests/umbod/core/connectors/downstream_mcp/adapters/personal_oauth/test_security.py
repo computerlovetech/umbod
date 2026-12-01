@@ -10,7 +10,7 @@ import pytest
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_provider
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.network import SafeOAuthHttpTransport
-from umbod.core.network import PublicAddressNetworkBackend
+from umbod.core.network import McpAddressPolicy, PublicAddressNetworkBackend
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.provider import DiscoveredPersonalOAuthProvider
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport import InMemoryOAuthHttpTransport, OAuthHttpTransport
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import (
@@ -67,7 +67,7 @@ async def test_factory_private_endpoint_fails_without_dns(
     from tests.support.personal_oauth_applications import InMemoryPersonalOAuthApplicationStore
     from datetime import UTC, datetime
 
-    async with configured_personal_oauth_provider(CallbackURLPolicy.STRICT, InMemoryPersonalOAuthApplicationStore(lambda: datetime.now(UTC))) as provider:
+    async with configured_personal_oauth_provider(CallbackURLPolicy.STRICT, InMemoryPersonalOAuthApplicationStore(lambda: datetime.now(UTC)), require_public_ip=True) as provider:
         with pytest.raises(PersonalOAuthProviderUnsupported) as caught:
             await provider.prepare(preparation.model_copy(update={"endpoint_url": "https://127.0.0.1/mcp"}))
     assert str(caught.value) == "Personal OAuth provider is unsupported"
@@ -94,7 +94,7 @@ async def test_whole_response_timeout_is_bounded_and_post_is_not_retried(
     monkeypatch.setattr(anyio, "fail_after", short_deadline)
     network = MemoryNetwork(stream=SlowStream(content=b""))
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(backend=network), retries=0) as pool:
-        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool)
+        transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
             await transport.request(request("https://issuer.example/token"))
     assert str(caught.value) == "Personal OAuth provider request failed"

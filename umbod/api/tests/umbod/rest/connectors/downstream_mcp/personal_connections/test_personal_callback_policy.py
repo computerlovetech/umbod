@@ -57,41 +57,53 @@ def test_ineligible_trusted_settings_select_strict_callback_policy(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("policy", tuple(CallbackURLPolicy))
+@pytest.mark.parametrize("require_public_ip", [True, False])
 async def test_authorization_dependency_passes_trusted_policy_to_provider_factory(
     monkeypatch: pytest.MonkeyPatch, policy: CallbackURLPolicy,
+    callback_settings: AppConfig, require_public_ip: bool,
 ) -> None:
-    captured: list[tuple[CallbackURLPolicy, PersonalOAuthApplicationStore]] = []
+    settings = callback_settings.model_copy(update={
+        "mcp": callback_settings.mcp.model_copy(update={"require_public_ip": require_public_ip}),
+    })
+    factories = Mock(spec=ConnectorApiDependencyFactories, settings=settings)
+    captured: list[tuple[CallbackURLPolicy, PersonalOAuthApplicationStore, bool]] = []
     applications = Mock(spec=PersonalOAuthApplicationStore)
     stores = Mock(spec=DownstreamMcpStores, personal_oauth_applications=applications)
     provider: PersonalOAuthProvider = Mock(spec=PersonalOAuthProvider)
 
     @asynccontextmanager
-    async def configured(callback_policy: CallbackURLPolicy, applications: PersonalOAuthApplicationStore) -> AsyncIterator[PersonalOAuthProvider]:
-        captured.append((callback_policy, applications))
+    async def configured(callback_policy: CallbackURLPolicy, applications: PersonalOAuthApplicationStore, *, require_public_ip: bool) -> AsyncIterator[PersonalOAuthProvider]:
+        captured.append((callback_policy, applications, require_public_ip))
         yield provider
 
     monkeypatch.setattr(oauth_dependencies, "configured_personal_oauth_provider", configured)
-    async with aclosing(oauth_dependencies.get_personal_oauth_provider(stores=stores, callback_policy=policy, enabled=None)) as generated:
+    async with aclosing(oauth_dependencies.get_personal_oauth_provider(stores=stores, callback_policy=policy, enabled=None, factories=factories)) as generated:
         assert await anext(generated) is provider
-    assert captured == [(policy, applications)]
+    assert captured == [(policy, applications, require_public_ip)]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("policy", tuple(CallbackURLPolicy))
+@pytest.mark.parametrize("require_public_ip", [True, False])
 async def test_refresh_dependency_passes_trusted_policy_to_provider_factory(
     monkeypatch: pytest.MonkeyPatch, policy: CallbackURLPolicy,
+    callback_settings: AppConfig, require_public_ip: bool,
 ) -> None:
-    captured: list[tuple[CallbackURLPolicy, PersonalOAuthApplicationStore]] = []
+    settings = callback_settings.model_copy(update={
+        "mcp": callback_settings.mcp.model_copy(update={"require_public_ip": require_public_ip}),
+    })
+    factories = Mock(spec=ConnectorApiDependencyFactories, settings=settings)
+    captured: list[tuple[CallbackURLPolicy, PersonalOAuthApplicationStore, bool]] = []
     applications = Mock(spec=PersonalOAuthApplicationStore)
     stores = Mock(spec=DownstreamMcpStores, personal_oauth_applications=applications)
     provider: PersonalOAuthRefreshProvider = Mock(spec=PersonalOAuthRefreshProvider)
 
     @asynccontextmanager
-    async def configured(callback_policy: CallbackURLPolicy, applications: PersonalOAuthApplicationStore) -> AsyncIterator[PersonalOAuthRefreshProvider]:
-        captured.append((callback_policy, applications))
+    async def configured(callback_policy: CallbackURLPolicy, applications: PersonalOAuthApplicationStore, *, require_public_ip: bool) -> AsyncIterator[PersonalOAuthRefreshProvider]:
+        captured.append((callback_policy, applications, require_public_ip))
         yield provider
 
     monkeypatch.setattr(refresh_dependencies, "configured_personal_oauth_refresh_provider", configured)
-    async with aclosing(refresh_dependencies.get_personal_refresh_provider(stores=stores, callback_policy=policy, enabled=None)) as generated:
+    async with aclosing(refresh_dependencies.get_personal_refresh_provider(stores=stores, callback_policy=policy, enabled=None, factories=factories)) as generated:
         assert await anext(generated) is provider
-    assert captured == [(policy, applications)]
+    assert captured == [(policy, applications, require_public_ip)]

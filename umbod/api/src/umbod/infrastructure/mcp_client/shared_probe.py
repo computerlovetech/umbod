@@ -6,7 +6,7 @@ from urllib.parse import SplitResult, urljoin, urlsplit
 import httpx2
 from mcp.types import Prompt, Resource, ResourceTemplate, Tool
 
-from ..tool_mapping import map_sdk_tool
+from umbod.core.connectors.downstream_mcp.adapters.tool_mapping import map_sdk_tool
 
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt,
@@ -25,7 +25,7 @@ from umbod.core.connectors.downstream_mcp.probe import (
 )
 
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import SignInRequired
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.connection import (
+from .shared_connection import (
     FastMCPConnectionFactory,
     FastMCPConnectionStrategy,
     TlsVerification,
@@ -221,7 +221,7 @@ class _DownstreamMcpProbeSession:
         )
         return ProbeCapabilities(
             endpoint_url=connection.configuration.endpoint_url,
-            oauth_authorization=connection.export_authorization(client),
+            oauth_authorization=connection.export_authorization(),
             capabilities=DiscoveredCapabilities(
                 tools=tuple(self._probe._map_tool(tool) for tool in tools),
                 server_icons=tuple(

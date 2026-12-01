@@ -169,6 +169,7 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
         connector_tool_exposure_mode=operator.mcp_tool_exposure,
         connector_code_execution_timeout_seconds=operator.mcp_code_execution_timeout_seconds,
         maximum_uploaded_file_bytes=operator.mcp_maximum_uploaded_file_bytes,
+        require_public_ip=operator.mcp_require_public_ip,
         downstream_oauth_enabled=operator.mcp_downstream_oauth_enabled,
         downstream_discovery_enabled=operator.mcp_downstream_discovery_enabled,
         downstream_discovery_timeout_seconds=operator.mcp_downstream_discovery_timeout_seconds,

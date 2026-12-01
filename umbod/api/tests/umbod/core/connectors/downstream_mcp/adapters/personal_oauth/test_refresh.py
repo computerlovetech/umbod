@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
 from umbod.core.connectors.downstream_mcp.personal.oauth.callback import issuer_callback_uri
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.network import SafeOAuthHttpTransport
-from umbod.core.network import PublicAddressNetworkBackend
+from umbod.core.network import McpAddressPolicy, PublicAddressNetworkBackend
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.refresh import StoredPersonalOAuthRefreshProvider
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport import (
     BasicOAuthHttpAuthentication,
@@ -267,7 +267,7 @@ async def test_reflected_credentials_never_reach_debug_logs(
     async with httpcore.AsyncConnectionPool(
         network_backend=PublicAddressNetworkBackend(network), ssl_context=ssl.create_default_context(), retries=0,
     ) as pool:
-        provider: PersonalOAuthRefreshProvider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+        provider: PersonalOAuthRefreshProvider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
         if status == 200:
             await provider.refresh(command)
         else:

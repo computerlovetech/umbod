@@ -6,12 +6,15 @@ from typing import cast
 
 import pytest
 from fastmcp import Client
+
+from umbod.infrastructure.mcp_client import DownstreamMcpClient
+from umbod.infrastructure.mcp_client.client import FastMcpClient
 from mcp.client.auth import AuthorizationCodeResult
 
 from tests.umbod.core.connectors.downstream_mcp.adapters.test_oauth_service import (
     MemoryHost,
 )
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_session import (
+from umbod.infrastructure.mcp_oauth.session import (
     FastMCPOAuthSession,
     FastMCPOAuthSessionFactory,
 )
@@ -37,8 +40,8 @@ class RecordingClientContext:
             tuple[type[BaseException] | None, BaseException | None, TracebackType | None]
         ] = []
 
-    async def __aenter__(self) -> Client:
-        return Client("https://tools.example/mcp")
+    async def __aenter__(self) -> DownstreamMcpClient:
+        return FastMcpClient(Client("https://tools.example/mcp"))
 
     async def __aexit__(
         self,
@@ -116,7 +119,7 @@ async def test_session_delegates_token_state_and_disposes_transport(
     @asynccontextmanager
     async def client_factory(
         endpoint_url: str, auth: InteractiveConnectorOAuth
-    ) -> AsyncIterator[Client]:
+    ) -> AsyncIterator[DownstreamMcpClient]:
         authorizations.append(auth)
         client = ToolClient(failure)
         clients.append(client)
@@ -124,7 +127,7 @@ async def test_session_delegates_token_state_and_disposes_transport(
             auth.token_received = True
             if failure == "enter":
                 raise ValueError("enter failed")
-            yield cast(Client, client)
+            yield cast(DownstreamMcpClient, client)
         finally:
             disposed.append(endpoint_url)
 

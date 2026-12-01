@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import ConfigDict
 
 from umbod.proxies import Model
-from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.factory import create_personal_mcp_transport
+from umbod.infrastructure import create_personal_mcp_transport
 from umbod.core.connectors.downstream_mcp.management import utc_clock
 from umbod.core.connectors.downstream_mcp.personal.connections import (
     PersonalAuthorizationHealthUnavailable,
@@ -21,7 +21,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 
-from .dependencies import get_personal_caller
+from .dependencies import Factories, get_personal_caller
 from .oauth_policy import OAuthPolicy
 
 
@@ -31,10 +31,11 @@ class DiscoverPersonalToolsRequest(Model):
 
 def get_personal_tool_transport(
     policy: OAuthPolicy,
+    factories: Factories,
 ) -> PersonalMcpTransport:
     if not policy.enabled:
         raise HTTPException(status_code=404, detail={"code": "personal_oauth_unavailable"})
-    return create_personal_mcp_transport()
+    return create_personal_mcp_transport(require_public_ip=factories.settings.mcp.require_public_ip)
 
 
 def get_personal_tool_discovery(

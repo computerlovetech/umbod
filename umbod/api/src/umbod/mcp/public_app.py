@@ -7,10 +7,10 @@ import time
 from umbod.core.diagnostics import PublishingSignalFailureHandler
 from umbod.mcp.middleware.capability_completion import McpCapabilityCompletionMiddleware
 
-from umbod.core.connectors.downstream_mcp.adapters.composition import create_downstream_mcp_discovery, create_downstream_mcp_probe
+from umbod.infrastructure import create_downstream_mcp_discovery, create_downstream_mcp_probe
 from umbod.mcp.connectors.downstream_mcp.ports import DownstreamClientFactory
 from umbod.mcp.runtime_adapters import OpenApiRuntimeAdapters, create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
-from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.factory import create_personal_mcp_transport
+from umbod.infrastructure import create_personal_mcp_transport
 from umbod.core.connectors.downstream_mcp.management import utc_clock
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
@@ -336,7 +336,8 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
     personal_discovery = PersonalDiscoveryOperations(discovery_runtime, callers, stores.personal_tool_discovery, mcp.group_connector_tool_permissions if settings.personal_connections.enabled and settings.personal_connections.oauth_enabled else InMemoryGroupConnectorToolPermissions(group_claim_fields=()), utc_clock, permission_policy)
     personal_runtime: PersonalToolRuntime = DisabledPersonalToolRuntime()
     if settings.personal_connections.enabled and settings.personal_connections.oauth_enabled:
-        personal_runtime = McpPersonalToolRuntime(callers, stores.personal_tool_access, create_personal_mcp_transport(), utc_clock, settings.endpoints.site_base_url)
+        personal_transport = create_personal_mcp_transport(require_public_ip=settings.mcp.require_public_ip)
+        personal_runtime = McpPersonalToolRuntime(callers, stores.personal_tool_access, personal_transport, utc_clock, settings.endpoints.site_base_url)
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_runtime=personal_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=downstream_client_factory, permission_policy=permission_policy, connector_scope='', signals=mcp.invocation_signals, execution_pipelines=mcp.execution_pipelines)
     mcp.invocation_signals.tool_inventory_observed.send(shared_tool_inventory(discovery_runtime.capture().records))
     mcp.downstream_mcp_tool_provider = provider
