@@ -34,7 +34,6 @@
     <p role="alert">Could not load the portable connector configuration.</p>
     <Button variant="secondary" onclick={state.load}>Reload configuration</Button>
   {:else}
-    <p class="guidance">Enter non-secret values only.</p>
     <form aria-labelledby={`${id}-configuration`} aria-busy={state.saveStatus === 'saving' || state.checkStatus === 'checking'} onsubmit={submit} novalidate>
       {#each state.fields as field (field.name)}
         {@const fieldId = `${id}-${field.name}`}
@@ -106,7 +105,6 @@
   section { padding-top: 1rem; }
   .eyebrow { color: var(--admin-accent); font: 11px var(--admin-mono); letter-spacing: .08em; margin: 0 0 .375rem; text-transform: uppercase; }
   h3 { font-size: 1.125rem; margin: 0 0 .875rem; }
-  .guidance { color: var(--admin-muted); font-size: .8125rem; margin: 0 0 .875rem; }
   form { display: grid; gap: 1rem; max-width: 32rem; }
   .field { display: grid; gap: .3rem; }
   .actions { align-items: center; display: flex; flex-wrap: wrap; font-size: .8125rem; gap: .75rem; }

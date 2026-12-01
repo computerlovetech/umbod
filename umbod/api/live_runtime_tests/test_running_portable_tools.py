@@ -159,7 +159,7 @@ def _discovery_checkpoint(api: httpx.Client) -> int:
 
 async def _save_exact_apply_candidate(
     editor: Client[Any], original: dict[str, str], source: str,
-) -> str:
+) -> tuple[str, str]:
     revised = (
         source.replace('name="Hallo World"', 'name="Hallo World revised"')
         .replace('description="Return a greeting."', 'description="Return a personal greeting."')
@@ -180,8 +180,30 @@ async def _save_exact_apply_candidate(
         "draft_id": original["draft_id"], "expected_revision_id": candidate_id, "source": source,
     })
     assert advanced.structured_content is not None
-    assert advanced.structured_content["revision_id"] != candidate_id
-    return candidate_id
+    head_id = advanced.structured_content["revision_id"]
+    assert head_id != candidate_id
+    return candidate_id, head_id
+
+
+def _review_exact_candidate(
+    api: httpx.Client, editor_api: httpx.Client, endpoint: str, original_id: str, candidate_id: str, head_id: str,
+) -> dict[str, str]:
+    status = editor_api.get(f"{endpoint}/revision/status")
+    assert status.headers["Cache-Control"] == "no-store"
+    assert checked(status) == {
+        "active_revision_id": original_id, "candidate_revision_id": head_id,
+        "published": True, "authoring_enabled": True,
+    }
+    pair = {"candidate_revision_id": candidate_id, "expected_active_revision_id": original_id}
+    review = checked(editor_api.post(f"{endpoint}/revision/inspect", json=pair))
+    assert (review["active_revision_id"], review["candidate_revision_id"]) == (original_id, candidate_id)
+    assert review["blockers"] == []
+    assert review["configuration"] == {"schema_changed": True, "saved_configuration": "retained"}
+    changed, = review["tools"]["changed"]
+    assert changed["operation_name"] == _OPERATION
+    assert [field["field"] for field in changed["fields"]] == ["description", "input_schema", "output_schema"]
+    assert checked(api.get(f"{endpoint}/revision")) == {"active_revision_id": original_id}
+    return pair
 
 
 @pytest.mark.asyncio
@@ -245,24 +267,29 @@ async def _exercise_live_apply(
     await access.wait_for_tool(tool_name, visible=True)
     await access.assert_pinned_result(tool_name)
 
-    candidate_id = await _save_exact_apply_candidate(editor, original, source)
+    candidate_id, head_id = await _save_exact_apply_candidate(editor, original, source)
+    checkpoint = _discovery_checkpoint(api)
+    pair = _review_exact_candidate(api, editor_api, endpoint, original["revision_id"], candidate_id, head_id)
 
     def apply_candidate() -> None:
-        switched = checked(editor_api.post(f"{endpoint}/revision/apply", json={
-            "candidate_revision_id": candidate_id, "expected_active_revision_id": original["revision_id"],
-        }))
+        switched = checked(editor_api.post(f"{endpoint}/revision/apply", json=pair))
         assert switched == {
             "connector_id": connector_id, "previous_active_revision_id": original["revision_id"],
             "active_revision_id": candidate_id,
         }
 
-    checkpoint = _discovery_checkpoint(api)
     if exposure == "flat":
         await _assert_flat_refresh(public_url, proxy_token(public_url, admin_token, identity), tool_name, ungranted, apply_candidate)
     else:
         apply_candidate()
         await _assert_search_refresh(access, tool_name)
-    assert checked(api.get(f"{endpoint}/revision")) == {"active_revision_id": candidate_id}
+    assert checked(api.get(f"{endpoint}/revision/status")) == {
+        "active_revision_id": candidate_id, "candidate_revision_id": head_id,
+        "published": True, "authoring_enabled": True,
+    }
+    stale = api.post(f"{endpoint}/revision/inspect", json=pair)
+    assert stale.status_code == 409
+    assert stale.json() == {"detail": {"code": "portable_active_revision_changed"}}
     runtime = checked(api.get(f"{endpoint}/runtime"))
     assert runtime["published"] and runtime["ready"]
     assert checked(api.get(f"{endpoint}/configuration"))["configuration"] == configuration
@@ -490,11 +517,21 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 set_connector_grant(api, connector_id, "enabled")
                 set_grant(api, connector_id, "disabled")
                 await admin_tools.assert_pinned_result(tool_name)
+                blocked = api.delete(endpoint)
+                assert blocked.status_code == 409
+                await second_worker_tools.assert_pinned_result(tool_name)
                 set_connector_grant(api, connector_id, "disabled")
                 await second_worker_tools.assert_denied(tool_name)
                 await admin_tools.wait_for_tool(tool_name, visible=False)
                 await second_worker_tools.wait_for_tool(tool_name, visible=False)
             finally:
-                checked(api.delete(f"{endpoint}/publication"))
                 set_grant(api, connector_id, "disabled")
                 set_connector_grant(api, connector_id, "disabled")
+
+            checkpoint = _discovery_checkpoint(second_api)
+            assert api.delete(endpoint).status_code == 204
+            assert second_api.get(f"{endpoint}/configuration").status_code == 404
+            assert any(
+                event["event"]["metadata"] == {"connector_kind": "portable", "connector_id": f"portable:{connector_id}"}
+                for event in _discovery_events(second_api, checkpoint)
+            )

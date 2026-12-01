@@ -68,15 +68,14 @@
     <p role="alert">This portable connector could not be found.</p>
   {:else if state.inventory.status === 'unavailable'}
     <p role="status">Tool inventory is unavailable for this connector.</p>
-  {:else if state.inventory.status === 'available' || state.inventory.status === 'keys_only'}
-    {#if state.inventory.status === 'keys_only'}<p>Only tool keys are available for this connector.</p>{/if}
+  {:else if state.inventory.status === 'available'}
     <CatalogControls ariaLabel="Tool catalog controls" searchLabel="Search tools" searchPlaceholder="Search by tool name or description"
       searchValue={state.search} onSearchChange={state.setSearch}
       statusOptions={portableToolStatusOptions} statusValue={state.statusFilter} onStatusChange={state.setStatusFilter}
       pageSizeOptions={portableToolPageSizeOptions} pageSizeValue={state.pageSize} onPageSizeChange={state.setPageSize}
       pageSizeLabel="Tools per page" countText={state.countText} />
     {#if !state.count}
-      <p>{state.inventory.status === 'keys_only' ? 'No tool keys are listed for this connector.' : 'No tools are reported for this connector.'}</p>
+      <p>No tools are reported for this connector.</p>
     {:else if !state.paginatedTools.length}
       <p>No tools match your search or filters.</p>
     {:else}
@@ -84,20 +83,16 @@
         <CapabilityCatalogGrid>
           {#each state.paginatedTools as tool (tool.operation_name)}
             <li>
-              {#if 'description' in tool}
-                <ToolCard title={tool.operation_name} name={tool.operation_name}>
-                  {#snippet controls()}{@render activation(tool.operation_name)}{/snippet}
-                  {#snippet description()}
-                    {@render invocation(tool.operation_name)}
-                    <ToolDescription description={tool.description} />
-                  {/snippet}
-                  {#snippet parameters()}
-                    <ToolParameterDetails parameters={mapJsonSchemaToToolParameters(tool.input_schema)} inputSchema={tool.input_schema} />
-                  {/snippet}
-                </ToolCard>
-              {:else}
-                <code>{tool.operation_name}</code>{@render activation(tool.operation_name)}{@render invocation(tool.operation_name)}
-              {/if}
+              <ToolCard title={tool.operation_name} name={tool.operation_name}>
+                {#snippet controls()}{@render activation(tool.operation_name)}{/snippet}
+                {#snippet description()}
+                  {@render invocation(tool.operation_name)}
+                  <ToolDescription description={tool.description} />
+                {/snippet}
+                {#snippet parameters()}
+                  <ToolParameterDetails parameters={mapJsonSchemaToToolParameters(tool.input_schema)} inputSchema={tool.input_schema} />
+                {/snippet}
+              </ToolCard>
             </li>
           {/each}
         </CapabilityCatalogGrid>

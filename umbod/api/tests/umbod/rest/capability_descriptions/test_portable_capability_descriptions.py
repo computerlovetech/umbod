@@ -34,8 +34,8 @@ def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_wri
     assert base.json() == {
         "connector_kind": "portable",
         "connector_id": namespace,
-        "base_description": "Connector capabilities",
-        "effective_description": "Connector capabilities",
+        "base_description": "Provides a probe operation that must remain inactive.",
+        "effective_description": "Provides a probe operation that must remain inactive.",
         "override": {"state": "system", "revision": 0},
     }
 

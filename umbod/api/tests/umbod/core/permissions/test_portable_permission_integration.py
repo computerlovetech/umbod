@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinitio
 from umbod.core.connectors.native.models import ConnectorMetadata
 from umbod.core.connectors.openapi.management.models import OpenApiConnector
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
-from umbod.core.connectors.portable.drafts import DraftAuthor, DraftReceipt
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, PortableConnectorSubmission
@@ -53,16 +53,19 @@ async def portable_permissions() -> AsyncIterator[PortablePermissions]:
     runtime = await prepared_inmemory_runtime()
     try:
         database = runtime.database
-        revision = DraftReceipt(uuid4(), uuid4(), "a" * 64)
+        author = DraftAuthor("https://issuer.example", "submitter")
+        drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+        revision = await drafts.create(AdministratorDraftAuthor(author), "greeting")
         receipt = await DatabaseManagedConnectorStore(database).submit(PortableConnectorSubmission(
             revision=revision,
             profile_id="validation-profile",
             snapshot=InactiveConnectorSnapshot(
                 declared_connector_id="greeting", display_name="Greeting", description="Returns a greeting.",
+                capability_description="Greet the caller",
                 configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
                 tools=(PortableToolDescription(operation_name="hallo_world", description="Greet", input_schema={}),),
             ),
-            submitted_by=DraftAuthor("https://issuer.example", "submitter"),
+            submitted_by=author,
         ))
         catalog = PortablePermissionCatalog(DatabaseManagedConnectorCatalogStore(database))
         management = GroupPermissionManagementService(await create_group_permission_store(database), catalog, NoopPermissionChangeNotifier())

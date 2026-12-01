@@ -131,7 +131,7 @@ test('MCP refreshed data for A reloads shallow-selected B without seeding A cata
       resourceCatalog: bundle('a').resourceCatalog, invocationPolicies: [{ tool_id: 'a-tool', mode: 'ask', revision: 1 }]
     } } });
     await vi.waitFor(() => expect(document.querySelector('#selected-mcp-connector-heading')?.textContent).toBe('MCP b'));
-    expect(document.body.textContent).toContain('b-prompt');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('b-prompt'));
     expect(document.body.textContent).not.toContain('a-prompt');
     const disclosure = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')).find((candidate) => candidate.textContent?.trim() === 'Technical details');
     if (!disclosure) throw new Error('Technical details disclosure is missing');

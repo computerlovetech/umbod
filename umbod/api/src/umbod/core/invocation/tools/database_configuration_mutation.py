@@ -1,3 +1,4 @@
+from umbod.core.connectors.portable.managed.pinned_source import require_managed_permission_target
 from umbod.core.activation.events import connector_capability_activation_changed_event
 from umbod.core.invocation.events import connector_invocation_policy_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
@@ -79,6 +80,8 @@ class DatabaseConnectorToolConfigurationMutationAdapter:
         activation_states = _activation_states(mutation)
         policy_updates = _policy_updates(mutation)
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            if mutation.connector_kind == "portable":
+                await require_managed_permission_target(session, mutation.connector_id)
             records = await compare_and_set_invocation_policies(session, policy_updates)
             changed_activations = await _changed_activations(
                 session, mutation, activation_states

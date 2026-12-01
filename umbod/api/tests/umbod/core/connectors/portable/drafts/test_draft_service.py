@@ -63,6 +63,16 @@ async def test_anonymous_caller_cannot_resolve_a_draft_author() -> None:
         require_draft_author(_UNAUTHENTICATED)
 
 
+async def test_strict_draft_author_rejects_stable_local_simulated_identity() -> None:
+    caller = CallerContext(
+        authentication=AuthenticationProvenance.LOCAL_SIMULATION,
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value="urn:umbod:local"), subject="admin"),
+    )
+
+    with pytest.raises(DraftAuthorRequired):
+        require_draft_author(caller)
+
+
 async def test_unknown_draft_cannot_be_read_or_revised(drafts: PortableConnectorDrafts) -> None:
     created = await drafts.create(_AUTHOR, "original")
     with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):

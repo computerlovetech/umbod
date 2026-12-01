@@ -1,6 +1,5 @@
 from collections import Counter
 from datetime import UTC, datetime
-from uuid import uuid4
 
 from tests.umbod.rest.mcp_permissions.assignable_support import (
     AdminPermissionHttp,
@@ -26,7 +25,8 @@ from umbod.core.connectors.downstream_mcp.stores import (
 )
 from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
-from umbod.core.connectors.portable.drafts import DraftAuthor, DraftReceipt
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
+from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, MANAGED_TOOL_CATALOG_TABLE
@@ -235,19 +235,24 @@ def test_portable_tools_are_assignable_without_reading_publication_or_activation
     admin_permission_http: AdminPermissionHttp,
 ) -> None:
     client, _, factories, counts = admin_permission_http
-    store = DatabaseManagedConnectorStore(factories.persistence_runtime.database)
+    database = factories.persistence_runtime.database
+    store = DatabaseManagedConnectorStore(database)
+    author = DraftAuthor("https://issuer.example", "submitter")
+    drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+    revision = client.portal.call(drafts.create, AdministratorDraftAuthor(author), "greeting")
     receipt = client.portal.call(store.submit, PortableConnectorSubmission(
-        DraftReceipt(uuid4(), uuid4(), "a" * 64),
+        revision,
         "validation-profile",
         InactiveConnectorSnapshot(
             declared_connector_id="greeting", display_name="Greeting", description="Returns a greeting.",
+            capability_description="Greet the caller",
             configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
             tools=tuple(
                 PortableToolDescription(operation_name=key, description=key, input_schema={})
                 for key in ("hallo_world", "hello_world")
             ),
         ),
-        submitted_by=DraftAuthor("https://issuer.example", "submitter"),
+        submitted_by=author,
     ))
     permission_id = portable_permission_id(receipt.connector_id)
 
@@ -263,4 +268,5 @@ def test_portable_tools_are_assignable_without_reading_publication_or_activation
     assert counts.reads == Counter({
         CONNECTOR_TABLE.name: 1, CONNECTOR_DEFINITION_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1, MANAGED_TOOL_CATALOG_TABLE.name: 1,
+        DRAFT_TABLE.name: 1, SHARED_DRAFT_TABLE.name: 1,
     })

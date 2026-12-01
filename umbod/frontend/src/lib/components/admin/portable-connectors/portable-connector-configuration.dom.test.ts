@@ -50,7 +50,6 @@ test('validates the submitted fields, saves only configuration and reloads the s
   const api = { getConfiguration, replaceConfiguration };
   show(api);
   await vi.waitFor(() => expect(document.querySelector('form')).not.toBeNull());
-  expect(document.body.textContent).toContain('Enter non-secret values only.');
   expect(document.body.textContent).not.toMatch(/Credentials|Publish|Activate|Configuration check/i);
   submit();
   await tick();

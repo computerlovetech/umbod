@@ -237,8 +237,8 @@ describe('downstream MCP connector administration', () => {
   });
 
   test('resets connector-specific tool catalog state when selection changes', (): void => {
-    expect(controls).toContain('{#key detailSelected.connector_id}');
-    expect(controls).toContain('connectorId={detailSelected.connector_id} tools={catalog?.tools ?? []}');
+    expect(controls).toContain('{#key readyDetail.connector_id}');
+    expect(controls).toContain('connectorId={readyDetail.connector_id} tools={catalog?.tools ?? []}');
   });
 
   test('recreates page state only when server data changes', (): void => {

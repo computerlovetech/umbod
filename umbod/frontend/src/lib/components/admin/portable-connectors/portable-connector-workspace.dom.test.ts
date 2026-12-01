@@ -3,8 +3,9 @@ import { SvelteURL } from 'svelte/reactivity';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { ConnectorConfigurationCheckResult } from '#lib/admin/connectors.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
+import { portableRevisionReportSchema } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectorRuntime, PortableConnectorTools, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
-import { submittedConnector, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
+import { appliedRevision, availableRevision, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableRow } from '#lib/admin/unified-connectors.js';
 import { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
@@ -23,6 +24,7 @@ vi.mock('#lib/admin/capability-descriptions-browser-api.js', () => ({
 vi.mock('$app/state', () => ({ page: { get url(): URL | undefined { return navigation.url; } } }));
 vi.mock('$app/navigation', () => ({
   refreshAll: vi.fn(),
+  beforeNavigate: vi.fn(),
   goto: async (target: URL): Promise<void> => {
     if (navigation.url) navigation.url.search = target.search;
   }
@@ -30,6 +32,7 @@ vi.mock('$app/navigation', () => ({
 vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ error: vi.fn() }) }));
 
 const selected = portableRow(submittedConnector);
+const activeRevision = revisionPair.expected_active_revision_id;
 const second = { ...selected, id: 'second', name: 'Second portable connector' };
 const toolsResponse: PortableConnectorTools = {
   status: 'available',
@@ -43,7 +46,7 @@ const stagedRuntime: PortableConnectorRuntime = {
   tools: [stagedTool]
 };
 
-type OptionalApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'saveToolSettings' | 'checkConfiguration' | 'replaceConfiguration'>;
+type OptionalApi = Omit<PortableConnectors, 'getTools' | 'getConfiguration'>;
 
 function acknowledgment(runtime: PortableConnectorRuntime): PortableToolActivationBatchResponse {
   return { connector_id: selected.id, tools: runtime.tools.map((tool) => ({ tool_id: tool.operation_name, activation_status: tool.enabled ? 'enabled' : 'disabled', invocation_mode: tool.invocation_mode, policy_revision: tool.policy_revision })) };
@@ -65,7 +68,7 @@ function show(
 ): {
   url: SvelteURL;
   getConfiguration: ReturnType<typeof vi.fn<PortableConnectors['getConfiguration']>>;
-  navigate: ReturnType<typeof vi.fn<(href: string) => Promise<void>>>;
+  navigate: ReturnType<typeof vi.fn<(href: string, options?: { invalidateAll: true; replaceState: true }) => Promise<void>>>;
   configurationSelection: PortableConnectorConfigurationSelection;
 } {
   const url = new SvelteURL(`https://umbod.test/admin/portable-connectors?connector=${connector.id}`);
@@ -75,7 +78,7 @@ function show(
   const replaceConfiguration: PortableConnectors['replaceConfiguration'] = async (_id, { configuration }) => ({
     ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration
   });
-  const navigate = vi.fn<(href: string) => Promise<void>>().mockResolvedValue(undefined);
+  const navigate = vi.fn<(href: string, options?: { invalidateAll: true; replaceState: true }) => Promise<void>>().mockResolvedValue(undefined);
   const configurationSelection = new PortableConnectorConfigurationSelection();
   component = mount(PortableConnectorWorkspace, {
     target: document.body,
@@ -85,7 +88,12 @@ function show(
       api: {
         getTools, getConfiguration, list: async () => ({ connectors: [submittedConnector] }), replaceConfiguration,
         getRuntime: async () => inactiveRuntime,
+        getActiveRevision: async () => ({ active_revision_id: activeRevision }),
+        getRevisionStatus: async () => ({ active_revision_id: activeRevision, candidate_revision_id: null, published: false, authoring_enabled: true }),
+        inspectRevision: async () => { throw new Error('Unexpected revision inspection'); },
+        applyRevision: async () => { throw new Error('Unexpected revision write'); },
         setPublication: async () => { throw new Error('Unexpected publication write'); },
+        delete: async () => { throw new Error('Unexpected connector deletion'); },
         saveToolSettings: async () => { throw new Error('Unexpected tool settings write'); },
         checkConfiguration: async () => { throw new Error('Unexpected configuration check'); },
         ...apiOverrides
@@ -116,6 +124,7 @@ test('a Portable connector keeps its sidebar label when opened from the MCP work
   const peer = element<HTMLAnchorElement>('ul[aria-label="Connectors"] a');
   expect(new URL(peer.href, navigation.url).searchParams.get('connector')).toBe(selected.id);
   const peerLabel = peer.textContent?.replace(/\s+/g, ' ').trim();
+  expect(peer.querySelector('.connector-meta')?.textContent).toBe('Portable · Not configured');
   await unmount(component);
   component = undefined;
   state.operations.dispose();
@@ -134,7 +143,7 @@ test('a Tools deep link loads declarations without configuration and keeps the t
   const { getConfiguration, navigate } = show(getTools);
   expect(document.body.textContent).toContain('Loading tools');
   expect(getConfiguration).not.toHaveBeenCalled();
-  expect(element('a[href*="access/permissions/connectors"]').textContent).toBe('Manage access');
+  expect(document.querySelector('article a[href*="access/permissions/connectors"]')).toBeNull();
   expect(element('a[href*="openapi-connectors"]').getAttribute('href')).toBe('/admin/openapi-connectors?connector=other&capability=tools');
   await vi.waitFor(() => expect(getTools).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal)));
   expect(getConfiguration).not.toHaveBeenCalled();
@@ -218,17 +227,6 @@ test('paginates portable tools and resets the page when search changes', async (
   search.dispatchEvent(new Event('input', { bubbles: true }));
   await vi.waitFor(() => expect(element('h4').textContent).toBe('tool_20'));
   expect(document.body.textContent).toContain('Showing 1 of 21 tools');
-});
-
-test('searches legacy tool keys without inventing declarations', async (): Promise<void> => {
-  show(async () => ({ status: 'keys_only', tool_keys: ['lookup_record', 'list_records', 'lookup_record'] }));
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Showing 2 of 2 tools'));
-  const search = element<HTMLInputElement>('input[type="search"]');
-  search.value = 'lookup';
-  search.dispatchEvent(new Event('input', { bubbles: true }));
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Showing 1 of 2 tools'));
-  expect(element('li code').textContent).toBe('lookup_record');
-  expect(document.querySelector('h4')).toBeNull();
 });
 
 async function openActions(connector = selected): Promise<void> {
@@ -445,7 +443,7 @@ test('a successful configuration save updates the configuration summary and refr
   const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>();
   const { getConfiguration } = show(async () => ({ status: 'unavailable' }), 'configuration', { getRuntime, replaceConfiguration, checkConfiguration });
   const sidebarMetadata = element('ul[aria-label="Connectors"] [aria-pressed="true"] .connector-meta');
-  expect(sidebarMetadata.textContent).toBe('Not configured');
+  expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration });
   await openConfiguration();
   await vi.waitFor(() => expect(element<HTMLInputElement>('form input[type="text"]').value).toBe('Stored'));
@@ -462,17 +460,15 @@ test('a successful configuration save updates the configuration summary and refr
   const detail = element('article[aria-labelledby]');
   expect(detail.textContent).toContain('Configured');
   expect(detail.textContent).not.toContain('Not configured');
-  expect(sidebarMetadata.textContent).toBe('Configured');
+  expect(sidebarMetadata.textContent).toBe('Portable · Configured');
 });
 
 test.each([
-  { response: { status: 'keys_only', tool_keys: ['lookup_record'] }, message: 'Only tool keys are available' },
   { response: { status: 'available', tools: [] }, message: 'No tools are reported' },
   { response: { status: 'unavailable' }, message: 'Tool inventory is unavailable' }
 ] satisfies { response: PortableConnectorTools; message: string }[])('renders $response.status inventory without inventing metadata', async ({ response, message }): Promise<void> => {
   show(async () => response);
   await vi.waitFor(() => expect(document.body.textContent).toContain(message));
-  if (response.status === 'keys_only') expect(element('li code').textContent).toBe('lookup_record');
   expect(document.querySelector('textarea, [role="alert"]')).toBeNull();
   expect(document.body.textContent).not.toMatch(/No parameters|description provided|Could not load/);
 });
@@ -563,6 +559,52 @@ test('only the selected row offers publication after its runtime loads, and canc
   expect(url.searchParams.get('capability')).toBe('tools');
 });
 
+async function requestDeletion(): Promise<void> {
+  await openActions();
+  expect(button('Delete')?.getAttribute('role')).toBe('menuitem');
+  press('Delete');
+  await tick();
+  expect(element('dialog[open][role="alertdialog"] h2').textContent).toBe(`Delete ${selected.name}?`);
+}
+
+test('canceling portable connector deletion keeps the selected connector and restores focus', async (): Promise<void> => {
+  const remove = vi.fn<PortableConnectors['delete']>();
+  const { navigate } = show(async () => toolsResponse, 'tools', { delete: remove });
+  await requestDeletion();
+  expect(document.activeElement).toBe(button('Cancel'));
+  press('Cancel');
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
+  expect(remove).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('confirmed deletion removes a configured portable connector and selects the next connector', async (): Promise<void> => {
+  const deletion = Promise.withResolvers<void>();
+  const remove = vi.fn<PortableConnectors['delete']>().mockReturnValue(deletion.promise);
+  const { navigate } = show(async () => toolsResponse, 'tools', { delete: remove }, { ...selected, configured: true });
+  await requestDeletion();
+  press('Delete connector');
+  await tick();
+  expect(button('Cancel')?.disabled).toBe(true);
+  expect(button('Delete connector')?.disabled).toBe(true);
+  expect(element('ul[aria-label="Connectors"] [aria-pressed="true"]').textContent).toContain('Portable · Configured');
+  expect(remove).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal));
+  deletion.resolve();
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=tools', { invalidateAll: true, replaceState: true }));
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(document.querySelector('ul[aria-label="Connectors"]')?.textContent).not.toContain(selected.name);
+});
+
+test('a connector with grants remains selected when deletion is rejected', async (): Promise<void> => {
+  const remove = vi.fn<PortableConnectors['delete']>().mockRejectedValue(new HttpError(409, 'Conflict', { detail: { code: 'portable_connector_has_grants' } }));
+  const { navigate } = show(async () => toolsResponse, 'tools', { delete: remove });
+  await requestDeletion();
+  press('Delete connector');
+  await vi.waitFor(() => expect(element('dialog[open] [role="alert"]').textContent).toContain('in Permissions'));
+  expect(element('ul[aria-label="Connectors"] [aria-pressed="true"]').textContent).toContain(selected.name);
+  expect(navigate).not.toHaveBeenCalled();
+});
+
 test('updates publication and activation from returned state without leaving Tools or clearing the configuration draft', async (): Promise<void> => {
   const published: PortableConnectorRuntime = { ...stagedRuntime, published: true, ready: true, diagnostic: 'ready', can_publish: false };
   const enabled = { ...published, tools: [{ ...stagedTool, enabled: true, can_enable: false }] };
@@ -576,7 +618,7 @@ test('updates publication and activation from returned state without leaving Too
   const sidebarMetadata = element('ul[aria-label="Connectors"] [aria-pressed="true"] .connector-meta');
   await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
   expect(detail.textContent).toContain('Unpublished');
-  expect(sidebarMetadata.textContent).toBe('Not configured');
+  expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
   expect(button('Publish')).toBeUndefined();
   await openConfiguration();
   const workspace = element<HTMLInputElement>('dialog input[name="workspace"]');
@@ -590,7 +632,7 @@ test('updates publication and activation from returned state without leaving Too
   publish.click();
   await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(detail.textContent).toContain('Published');
-  expect(sidebarMetadata.textContent).toBe('Not configured');
+  expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
   expect(activationToggle()?.checked).toBe(false);
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, true, expect.any(AbortSignal));
 
@@ -650,18 +692,13 @@ test('does not confirm publication if authoritative runtime state changes the re
   expect(button('Unpublish')).toBeDefined();
 });
 
-test('an unsupported runtime still offers withdrawal for existing publication and activation', async (): Promise<void> => {
-  const unsupported = {
-    ...inactiveRuntime, published: true,
-    tools: [
-      { ...stagedTool, enabled: true, can_enable: false },
-      { ...stagedTool, operation_name: 'never_enabled', can_enable: false }
-    ]
-  };
+test('unavailable inventory offers withdrawal without exposing tool controls', async (): Promise<void> => {
+  const unsupported = { ...inactiveRuntime, published: true, tools: [] };
   const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValue({ ...unsupported, published: false });
-  show(async () => ({ status: 'keys_only', tool_keys: ['lookup_record', 'never_enabled'] }), 'tools', { getRuntime: async () => unsupported, setPublication });
-  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(true));
-  expect(activationToggle('never_enabled')).toBeNull();
+  show(async () => ({ status: 'unavailable' }), 'tools', { getRuntime: async () => unsupported, setPublication });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Tool inventory is unavailable'));
+  expect(activationToggle()).toBeNull();
+  expect(document.querySelector('input[type="search"]')).toBeNull();
   expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   (await requestPublication('Unpublish')).click();
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, false, expect.any(AbortSignal));
@@ -669,7 +706,7 @@ test('an unsupported runtime still offers withdrawal for existing publication an
   await openActions();
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
-  expect(activationToggle()?.checked).toBe(true);
+  expect(activationToggle()).toBeNull();
 });
 
 function invocationSelect(): HTMLButtonElement {
@@ -870,4 +907,313 @@ test('ignores a pending runtime write after changing selected connectors', async
   expect(signal.aborted).toBe(true);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Unpublished'));
   expect(button('Unpublish')).toBeUndefined();
+});
+
+test.each([
+  { name: 'unpublished', published: false, authoring_enabled: true },
+  { name: 'authoring disabled', published: true, authoring_enabled: false },
+  { name: 'no different shared head', published: true, authoring_enabled: true }
+])('shows the active pin but offers no review when $name', async ({ published, authoring_enabled }): Promise<void> => {
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
+  const getRevisionStatus = vi.fn<PortableConnectors['getRevisionStatus']>().mockResolvedValue({
+    active_revision_id: activeRevision, candidate_revision_id: null, published, authoring_enabled
+  });
+  show(async () => toolsResponse, 'tools', { getRevisionStatus, applyRevision });
+
+  await vi.waitFor(() => expect(element(`code[title="${activeRevision}"]`).textContent).toBe('ab131e80'));
+  expect(document.body.textContent).not.toContain('New revision available');
+  expect(button('Review update')).toBeUndefined();
+  expect(button('Apply revision')).toBeUndefined();
+  expect(applyRevision).not.toHaveBeenCalled();
+});
+
+test('status errors keep live capabilities usable and reload only revision reads', async (): Promise<void> => {
+  const pending = Promise.withResolvers<typeof availableRevision>();
+  const getRevisionStatus = vi.fn<PortableConnectors['getRevisionStatus']>().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(availableRevision);
+  const getTools = vi.fn<PortableConnectors['getTools']>().mockResolvedValue(toolsResponse);
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
+  show(getTools, 'tools', { getRevisionStatus, applyRevision });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Find a record.'));
+  expect(document.body.textContent).toContain('Loading revision status');
+  expect(button('Review update')).toBeUndefined();
+  pending.reject(new HttpError(503, 'Secret service diagnostic', {}));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Revision information is unavailable'));
+  expect(document.body.textContent).not.toContain('Secret service diagnostic');
+  press('Reload revision status');
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  expect(getTools).toHaveBeenCalledTimes(1);
+  expect(applyRevision).not.toHaveBeenCalled();
+});
+
+test('compares exact definitions in scoped tabs without changing the live capability or opening a write', async (): Promise<void> => {
+  const inspectRevision = vi.fn<PortableConnectors['inspectRevision']>().mockResolvedValue(revisionReport);
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
+  const { url } = show(async () => toolsResponse, 'prompts', {
+    getRevisionStatus: async () => availableRevision, inspectRevision, applyRevision
+  });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(element('[role="tablist"]').textContent).toContain('1 changed'));
+
+  expect(inspectRevision).toHaveBeenCalledExactlyOnceWith(selected.id, revisionPair, expect.any(AbortSignal));
+  const live = element('nav[aria-label="Connector capabilities"]');
+  expect(live.closest('[hidden], [inert]')).toBeNull();
+  const review = element('dialog[open][aria-labelledby$="-review"]');
+  expect(review.getAttribute('aria-modal')).toBe('true');
+  expect(document.activeElement).toBe(element('dialog h2'));
+  expect(review.textContent).toContain('Find a <b>localized</b> record.');
+  expect(review.querySelector('b')).toBeNull();
+  expect(review.textContent).toContain('existing workflows may need updates');
+  press('Compare input schema for lookup_record');
+  await tick();
+  expect(element('pre').textContent).toContain('object');
+  expect(review.querySelector('pre')?.closest('[hidden]')).toBeNull();
+  expect(review.textContent).toContain('"language"');
+  press('Compare output schema for lookup_record');
+  expect(review.textContent).toContain('No output schema declared.');
+  const tabs = [...review.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false']);
+  expect(new Set(tabs.map((tab) => tab.id)).size).toBe(3);
+  for (const tab of tabs) expect(document.getElementById(tab.getAttribute('aria-controls') ?? '')?.getAttribute('aria-labelledby')).toBe(tab.id);
+  tabs[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  await tick();
+  expect(tabs[1]?.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(tabs[1]);
+  expect(review.textContent).toContain('Portable connectors do not support prompts.');
+  tabs[2]?.click();
+  await tick();
+  expect(review.textContent).toContain('Portable connectors do not support resources.');
+  expect(review.textContent).toContain('The configuration schema is unchanged.');
+  expect(url.searchParams.get('capability')).toBe('prompts');
+  expect(applyRevision).not.toHaveBeenCalled();
+
+  press('Close review');
+  await vi.waitFor(() => expect(document.activeElement).toBe(button('Review update')));
+  expect(review.isConnected).toBe(false);
+  expect(element('nav[aria-label="Connector capabilities"]')).toBe(live);
+  expect(live.querySelector('[aria-current="page"]')?.textContent).toContain('Prompts');
+});
+
+test('preserves every schema key from revision decoding through the before and after disclosures', async (): Promise<void> => {
+  const before = { type: 'object', ['__proto__']: 'top-level keyword' };
+  const after = {
+    type: 'object',
+    properties: { ['__proto__']: { type: 'string' } },
+    examples: [{ ['__proto__']: ['text', false, null, 2] }]
+  };
+  const fields = [
+    { field: 'input_schema', before, after },
+    { field: 'output_schema', before: after, after: before }
+  ];
+  const payload: unknown = JSON.parse(JSON.stringify({
+    ...revisionReport, tools: { ...revisionReport.tools, changed: [{ operation_name: 'lookup_record', fields }] }
+  }));
+  const report = portableRevisionReportSchema.parse(payload);
+  expect(JSON.stringify(report.tools.changed[0]?.fields)).toBe(JSON.stringify(fields));
+
+  show(async () => toolsResponse, 'tools', {
+    getRevisionStatus: async () => availableRevision, inspectRevision: async () => report
+  });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(button('Compare input schema for lookup_record')).toBeDefined());
+  press('Compare input schema for lookup_record');
+  await tick();
+  const visibleSchemas = (): (string | null)[] => [...document.querySelectorAll('pre')]
+    .filter((element) => !element.closest('[hidden]'))
+    .map((element) => element.textContent);
+  expect(visibleSchemas()).toEqual([JSON.stringify(before, null, 2), JSON.stringify(after, null, 2)]);
+  press('Compare output schema for lookup_record');
+  await tick();
+  expect(visibleSchemas()).toEqual([before, after, after, before].map((schema) => JSON.stringify(schema, null, 2)));
+});
+
+test('explains why an unchanged configuration schema still blocks applying the candidate', async (): Promise<void> => {
+  show(async () => toolsResponse, 'tools', {
+    getRevisionStatus: async () => availableRevision,
+    inspectRevision: async () => portableRevisionReportSchema.parse(unchangedRejectedRevisionReport)
+  });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('This revision cannot be applied'));
+  expect(document.body.textContent).toContain('The configuration schema is unchanged, but the saved values do not match it.');
+  expect(document.body.textContent).not.toContain('The configuration schema changed');
+  expect(button('Apply revision')).toBeUndefined();
+});
+
+test('shows blocker explanations in unsupported panes and never offers an apply action', async (): Promise<void> => {
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
+  show(async () => toolsResponse, 'tools', {
+    getRevisionStatus: async () => availableRevision, applyRevision,
+    inspectRevision: async () => ({
+      ...revisionReport,
+      tools: { added: ['replacement'], removed: ['obsolete'], changed: [] },
+      configuration: { schema_changed: true, saved_configuration: 'rejected' },
+      blockers: [{ code: 'operation_set_changed' }, { code: 'ask_policy', operation_name: 'lookup_record' }]
+    })
+  });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('This revision cannot be applied'));
+  expect(document.body.textContent).toContain('replacement');
+  expect(document.body.textContent).toContain('obsolete');
+  press('Prompts');
+  await tick();
+  expect(document.body.textContent).toContain('This tool uses the Ask invocation policy.');
+  expect(document.body.textContent).toContain('the saved values cannot be retained unchanged');
+  expect(button('Apply revision')).toBeUndefined();
+  expect(applyRevision).not.toHaveBeenCalled();
+});
+
+test('cancels without writing, then upgrades once and rebases live data and staged tool changes in place', async (): Promise<void> => {
+  const published = { ...stagedRuntime, published: true };
+  const pending = Promise.withResolvers<typeof revisionReceipt>();
+  const getRevisionStatus = vi.fn<PortableConnectors['getRevisionStatus']>().mockResolvedValueOnce(availableRevision).mockResolvedValue(appliedRevision);
+  const getTools = vi.fn<PortableConnectors['getTools']>().mockResolvedValueOnce(toolsResponse).mockResolvedValue({
+    status: 'available', tools: [{ operation_name: 'lookup_record', description: 'Find a localized record.', input_schema: {} }]
+  });
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>().mockReturnValue(pending.promise);
+  const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>();
+  const updated = { ...submittedConnector, name: 'Localized connector', description: 'Updated connector description.' };
+  const { getConfiguration, url, navigate } = show(getTools, 'tools', {
+    list: async () => ({ connectors: [updated] }), getRuntime: async () => published,
+    getRevisionStatus, inspectRevision: async () => revisionReport, applyRevision, saveToolSettings
+  });
+  getConfiguration.mockResolvedValueOnce(unconfiguredConnector).mockResolvedValue({ ...unconfiguredConnector, connector: updated, fields: [] });
+  await openConfiguration();
+  press('Close');
+  await tick();
+  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
+  flipActivation();
+  const search = element<HTMLInputElement>('input[type="search"]');
+  search.value = 'lookup';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+
+  press('Review update');
+  await vi.waitFor(() => expect(button('Apply revision')).toBeDefined());
+  press('Apply revision');
+  await vi.waitFor(() => expect(document.activeElement).toBe(element('dialog [data-dialog-cancel]')));
+  const confirmation = element('dialog[open][aria-labelledby$="-confirm"]');
+  expect(confirmation.textContent).toContain(`Update ${selected.name}?`);
+  expect(confirmation.textContent).toContain(`New revision ID: ${revisionPair.candidate_revision_id}`);
+  expect(confirmation.textContent).toContain('The connector will stay published, and existing access permissions won’t change.');
+  expect(confirmation.textContent).toContain('existing workflows may need updates');
+  expect(applyRevision).not.toHaveBeenCalled();
+
+  press('Cancel');
+  await vi.waitFor(() => expect(document.activeElement).toBe(button('Apply revision')));
+  expect(confirmation.isConnected).toBe(false);
+  expect(element('dialog[open][aria-labelledby$="-review"]').contains(document.activeElement)).toBe(true);
+  expect(applyRevision).not.toHaveBeenCalled();
+  press('Apply revision');
+  await tick();
+  const apply = element<HTMLButtonElement>('dialog button[aria-label="Apply update"]');
+  apply.click();
+  apply.click();
+  await tick();
+  expect(apply.disabled).toBe(true);
+  expect(element<HTMLButtonElement>('dialog [data-dialog-cancel]').disabled).toBe(true);
+  expect(button('Close review')?.disabled).toBe(true);
+  expect(applyRevision).toHaveBeenCalledExactlyOnceWith(selected.id, revisionPair, expect.any(AbortSignal));
+  pending.resolve(revisionReceipt);
+
+  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe(updated.name));
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(element(`code[title="${appliedRevision.active_revision_id}"]`).textContent).toBe('bb231e80');
+  expect(document.body.textContent).toContain('Updated connector description.');
+  expect(document.body.textContent).toContain('Find a localized record.');
+  expect(search.value).toBe('lookup');
+  expect(activationToggle()?.checked).toBe(true);
+  expect(button('Save tools')?.disabled).toBe(false);
+  expect(saveToolSettings).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(url.searchParams.get('capability')).toBe('tools');
+  await openConfiguration({ ...selected, name: updated.name });
+  expect(getConfiguration).toHaveBeenCalledTimes(2);
+  expect(element('dialog').textContent).toContain('No configuration fields.');
+});
+
+test('a local publication change invalidates a reviewed revision and reloads eligibility', async (): Promise<void> => {
+  const published = { ...stagedRuntime, published: true };
+  const getRevisionStatus = vi.fn<PortableConnectors['getRevisionStatus']>()
+    .mockResolvedValueOnce(availableRevision)
+    .mockResolvedValue({ ...availableRevision, published: false, candidate_revision_id: null });
+  const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValue({ ...published, published: false });
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
+  show(async () => toolsResponse, 'tools', {
+    getRuntime: async () => published, getRevisionStatus, setPublication, applyRevision,
+    inspectRevision: async () => revisionReport
+  });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(button('Apply revision')).toBeDefined());
+  const unpublish = await requestPublication('Unpublish');
+  expect(button('Apply revision')?.disabled).toBe(true);
+  unpublish.click();
+
+  await vi.waitFor(() => expect(getRevisionStatus).toHaveBeenCalledTimes(2));
+  expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, false, expect.any(AbortSignal));
+  expect(button('Apply revision')).toBeUndefined();
+  expect(button('Review update')).toBeUndefined();
+  expect(applyRevision).not.toHaveBeenCalled();
+});
+
+test('an implementation-only revision still offers an explicit apply action', async (): Promise<void> => {
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
+  show(async () => toolsResponse, 'tools', {
+    getRevisionStatus: async () => availableRevision,
+    inspectRevision: async () => ({ ...revisionReport, tools: { added: [], removed: [], changed: [] } }),
+    applyRevision
+  });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(button('Apply revision')).toBeDefined());
+  expect(document.body.textContent).toContain('Applying this revision still replaces the live code.');
+  expect(document.body.textContent).not.toContain('Tool schemas changed.');
+  expect(applyRevision).not.toHaveBeenCalled();
+});
+
+test('Escape dismisses a pending review, restores trigger focus and drops its late response', async (): Promise<void> => {
+  const pending = Promise.withResolvers<typeof revisionReport>();
+  const inspectRevision = vi.fn<PortableConnectors['inspectRevision']>().mockReturnValue(pending.promise);
+  show(async () => toolsResponse, 'tools', { getRevisionStatus: async () => availableRevision, inspectRevision });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Loading revision comparison'));
+
+  element('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }));
+  await vi.waitFor(() => expect(document.activeElement).toBe(button('Review update')));
+  expect(inspectRevision.mock.calls[0]?.[2].aborted).toBe(true);
+  pending.resolve(revisionReport);
+  await pending.promise;
+  await tick();
+
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(button('Apply revision')).toBeUndefined();
+});
+
+test('selecting another connector closes pending review and cannot expose a late report', async (): Promise<void> => {
+  const pending = Promise.withResolvers<typeof revisionReport>();
+  const inspectRevision = vi.fn<PortableConnectors['inspectRevision']>().mockReturnValue(pending.promise);
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
+  const { navigate } = show(async () => toolsResponse, 'tools', {
+    getRevisionStatus: async () => availableRevision, inspectRevision, applyRevision
+  });
+  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Loading revision comparison'));
+  const other = [...document.querySelectorAll('ul[aria-label="Connectors"] button')].find((item) => item.textContent?.includes(second.name));
+  if (!other) throw new Error('Second Portable connector is not selectable.');
+  (other as HTMLButtonElement).click();
+  expect(inspectRevision.mock.calls[0]?.[2].aborted).toBe(true);
+  if (!component) throw new Error('Missing portable workspace.');
+  await unmount(component);
+  show(async () => ({ status: 'unavailable' }), 'tools', {}, second);
+  pending.resolve(revisionReport);
+
+  await vi.waitFor(() => expect(element('h2').textContent).toBe(second.name));
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).not.toContain('Loading revision comparison');
+  expect(button('Apply revision')).toBeUndefined();
+  expect(applyRevision).not.toHaveBeenCalled();
 });

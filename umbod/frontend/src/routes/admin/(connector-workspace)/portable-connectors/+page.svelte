@@ -13,5 +13,5 @@
 </script>
 
 {#key data}
-  <PortableConnectorWorkspace {data} {api} {addConnector} {configurationSelection} navigate={(href) => goto(href, { reset: false })} />
+  <PortableConnectorWorkspace {data} {api} {addConnector} {configurationSelection} navigate={(href, options) => goto(href, { reset: false, ...options })} />
 {/key}

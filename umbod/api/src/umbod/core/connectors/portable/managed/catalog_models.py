@@ -27,18 +27,11 @@ class ManagedToolInventoryAvailable:
     tools: tuple[PortableToolDescription, ...]
 
 
-@dataclass(frozen=True, slots=True)
-class ManagedToolInventoryKeysOnly:
-    tool_keys: tuple[str, ...]
-
-
 class ManagedToolInventoryUnavailable(Enum):
     NOT_SAVED = auto()
 
 
-type ManagedToolInventory = (
-    ManagedToolInventoryAvailable | ManagedToolInventoryKeysOnly | ManagedToolInventoryUnavailable
-)
+type ManagedToolInventory = ManagedToolInventoryAvailable | ManagedToolInventoryUnavailable
 
 
 @dataclass(frozen=True, slots=True)

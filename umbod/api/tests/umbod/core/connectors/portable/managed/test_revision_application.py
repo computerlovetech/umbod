@@ -21,14 +21,16 @@ from tests.support.portable_revision_application import (
     mark_configuration_ready,
     prepare_apply_scenario,
 )
+from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
 from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationRejected, SavedConfiguration
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, read_managed_connector
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable, read_managed_connector
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
 from umbod.core.connectors.portable.managed.revision_application import AppliedPortableRevision, RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.core.connectors.portable.managed.schema import MANAGED_TOOL_CATALOG_CONNECTOR_ID, MANAGED_TOOL_CATALOG_TABLE
 from umbod.core.connectors.portable.validation import json_snapshot
 from umbod.core.identity.portable import portable_permission_id
@@ -81,6 +83,26 @@ async def test_exact_non_head_switch_retains_identity_and_original_receipt(scena
     event, = await stream.list_after(checkpoint, 20)
     expected = connector_discovery_changed_event("portable", portable_permission_id(command.connector_id))
     assert event.event.model_dump(exclude={"occurred_at"}) == expected.model_dump(exclude={"occurred_at"})
+
+
+async def test_switch_adds_tools_to_the_catalog_without_enabling_them(scenario: RevisionApplyScenario) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    manifest = scenario.runtime.manifests[BASELINE_SOURCE]
+    added = manifest.tools[0].model_copy(update={"operation_name": "new_tool"})
+    scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={"tools": (*manifest.tools, added)})
+    projection = DatabasePortableToolProjection(scenario.database)
+
+    await scenario.application.apply(EDITOR, command)
+
+    current = await scenario.store.read_snapshot(command.connector_id)
+    assert current.active_pin.revision.revision_id == command.candidate_revision_id
+    assert {tool.operation_name for tool in current.tools} == {"greet", "disabled", "new_tool"}
+    assert {entry.tool.operation_name for entry in await projection.read_tools()} == {"greet"}
+
+    activation = await create_capability_activation_store(scenario.database)
+    capability = CapabilityRef("portable", portable_permission_id(command.connector_id), "tool", "new_tool")
+    await activation.set_status(capability, ActivationStatus.ENABLED)
+    assert {entry.tool.operation_name for entry in await projection.read_tools()} == {"greet", "new_tool"}
 
 
 async def test_old_profile_can_switch_without_changing_original_submission(scenario: RevisionApplyScenario) -> None:
@@ -139,7 +161,7 @@ async def test_original_retry_does_not_repair_missing_catalog_after_apply(scenar
     ("stale", RevisionApplyErrorCode.STALE),
     ("same", RevisionApplyErrorCode.ALREADY_ACTIVE),
     ("foreign", RevisionApplyErrorCode.CANDIDATE_NOT_FOUND),
-    ("unshared", RevisionApplyErrorCode.CANDIDATE_NOT_FOUND),
+    ("unshared", RevisionApplyErrorCode.UNAVAILABLE),
     ("unpublished", RevisionApplyErrorCode.NOT_ELIGIBLE),
     ("unchecked", RevisionApplyErrorCode.NOT_ELIGIBLE),
     ("invalid", RevisionApplyErrorCode.INVALID),
@@ -196,8 +218,12 @@ async def test_rejected_application_has_no_discovery_event(
 
     assert failure.value.code == expected
     assert not await stream.list_after(checkpoint, 20)
-    pinned = await DatabasePinnedPortableSourceReader(scenario.database).read_pinned_source(command.connector_id)
-    assert pinned.source == BASELINE_SOURCE
+    reader = DatabasePinnedPortableSourceReader(scenario.database)
+    if condition == "unshared":
+        with pytest.raises(PinnedPortableSourceUnavailable):
+            await reader.read_pinned_source(command.connector_id)
+    else:
+        assert (await reader.read_pinned_source(command.connector_id)).source == BASELINE_SOURCE
 
 
 async def test_runtime_manifest_must_match_declared_candidate_output(scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch) -> None:

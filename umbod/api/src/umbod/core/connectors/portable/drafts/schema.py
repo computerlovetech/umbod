@@ -32,6 +32,10 @@ class RevisionDigest(Model):
     source_sha256: str
 
 
+class KeyedRevisionDigest(RevisionKey):
+    source_sha256: str
+
+
 class RevisionActorRow(RevisionKey):
     issuer: str = ModelField(repr=False)
     subject: str = ModelField(repr=False)
@@ -55,6 +59,8 @@ DRAFT_TABLE = Table(
     KeyCodec(DraftKey, cast(tuple[Field[DraftRow, object], ...], (DRAFT_ID,))),
 )
 
+DRAFT_KEY_PROJECTION = Fields(DraftKey, (cast(Field[DraftRow, object], DRAFT_ID),))
+
 _REVISION = TableIdentity("portable_connector_revisions")
 REVISION_DRAFT_ID = Field[RevisionRow, str](_REVISION, "draft_id", TextCodec())
 REVISION_ID = Field[RevisionRow, str](_REVISION, "revision_id", TextCodec())
@@ -67,6 +73,10 @@ REVISION_TABLE = Table(
 )
 
 REVISION_DIGEST = Fields(RevisionDigest, (cast(Field[RevisionRow, object], _HASH),))
+REVISION_KEYED_DIGEST = Fields(
+    KeyedRevisionDigest,
+    cast(tuple[Field[RevisionRow, object], ...], (REVISION_DRAFT_ID, REVISION_ID, _HASH)),
+)
 
 _SHARED = TableIdentity("portable_connector_shared_drafts")
 SHARED_DRAFT_ID = Field[DraftKey, str](_SHARED, "draft_id", TextCodec())

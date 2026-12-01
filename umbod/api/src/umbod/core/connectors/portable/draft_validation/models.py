@@ -75,9 +75,6 @@ class ValidatedToolSnapshot(Model):
     output_schema: Annotated[AbsentOutputSchema | DeclaredOutputSchema, Field(discriminator="state")]
 
 
-LEGACY_PORTABLE_CAPABILITY_DESCRIPTION: CapabilityDescription = "Connector capabilities"
-
-
 class ValidatedManifestSnapshot(Model):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -87,7 +84,7 @@ class ValidatedManifestSnapshot(Model):
     description: str
     configuration_schema_json: str = Field(repr=False)
     tools: tuple[ValidatedToolSnapshot, ...]
-    capability_description: CapabilityDescription = LEGACY_PORTABLE_CAPABILITY_DESCRIPTION
+    capability_description: CapabilityDescription
 
 
 @dataclass(frozen=True, slots=True)

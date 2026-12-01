@@ -99,6 +99,36 @@ test('shallow capability navigation uses the selected connector URL rather than 
   expect(goto).toHaveBeenCalledWith(new URL('http://localhost/admin/downstream-mcp-connectors?connector=grafana&capability=resources'), { shallow: true, state: {} });
 });
 
+test('keeps the detail header mounted while a newly selected MCP connector loads', async (): Promise<void> => {
+  const first = grafanaBundle(true);
+  const next = { ...first, connector: { ...first.connector, connector_id: 'svelte', display_name: 'Svelte MCP' } };
+  const pending = Promise.withResolvers<DownstreamMcpWorkspaceBundle>();
+  const connectors = [first.connector, next.connector];
+  const state = new DownstreamMcpWorkspaceState(undefined, undefined, first, () => pending.promise, undefined, undefined, connectors);
+  const target = document.createElement('div');
+  document.body.append(target);
+  component = mount(DownstreamMcpWorkspace, {
+    target,
+    props: { connectors, state, get selected() { return state.bundle?.connector; } }
+  });
+  await tick();
+  const heading = target.querySelector<HTMLHeadingElement>('h2');
+  expect(heading?.textContent).toBe('Grafana');
+  const row = Array.from(target.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')).find((candidate) => candidate.textContent?.includes('Svelte MCP'));
+  expect(row).toBeInstanceOf(HTMLButtonElement);
+  row?.click();
+  await tick();
+
+  expect(target.querySelector('h2')).toBe(heading);
+  expect(heading?.textContent).toBe('Svelte MCP');
+  expect(target.querySelector('nav[aria-label="Connector capabilities"]')).toBeNull();
+
+  pending.resolve(next);
+  await vi.waitFor(() => expect(target.querySelector('nav[aria-label="Connector capabilities"]')).not.toBeNull());
+  expect(target.querySelector('h2')).toBe(heading);
+  expect(heading?.textContent).toBe('Svelte MCP');
+});
+
 async function openConfirmation(label: string): Promise<HTMLElement> {
   button('Open actions for Grafana').click();
   await tick();

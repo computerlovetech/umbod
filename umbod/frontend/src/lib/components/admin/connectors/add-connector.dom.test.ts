@@ -103,9 +103,11 @@ test('keeps the selected type and re-enables Next when navigation fails', async 
   expect(toastError).toHaveBeenCalledTimes(1);
 });
 
-async function choosePortable(rows: readonly ReturnType<typeof portableRow>[]): Promise<void> {
-  const state = new AddConnectorState();
-  state.registerSetup({ kind: 'mcp', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create: vi.fn() });
+function registerPortableWorkspace(state: AddConnectorState, connectorId: string, configureSelected: () => boolean): void {
+  state.registerSetup({ kind: 'portable', selectedConnectorId: connectorId, configureSelected, nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false });
+}
+
+async function choosePortable(rows: readonly ReturnType<typeof portableRow>[], state: AddConnectorState): Promise<void> {
   component = mount(AddConnector, { target: document.body, props: { state, unifiedRows: rows } });
   await tick();
   button('Add connector').click();
@@ -121,24 +123,83 @@ async function choosePortable(rows: readonly ReturnType<typeof portableRow>[]): 
   expect(pickerDialog()?.textContent).toContain('Choose a submitted portable connector');
 }
 
-test('opens the existing configuration route from the portable submission picker', async (): Promise<void> => {
-  await choosePortable([portableRow(submittedConnector)]);
-  expect(pickerDialog()?.textContent).not.toMatch(/Source|Publish|Activate|Check & save|Credentials/i);
-  const submission = document.querySelector<HTMLButtonElement>('[aria-label="Submitted portable connectors"] button');
+const unconfigured = portableRow({ ...submittedConnector, configured: false });
+const configured = portableRow({ ...submittedConnector, connector_id: 'configured-portable', name: 'Already configured', configured: true });
+
+function submittedButton(): HTMLButtonElement {
+  const submission = pickerDialog()?.querySelector<HTMLButtonElement>('[aria-label="Submitted portable connectors"] button');
   if (!submission) throw new Error('Missing submitted connector');
-  expect(submission.textContent).toContain(submittedConnector.name);
+  expect(submission.textContent).toContain(unconfigured.name);
+  return submission;
+}
+
+function downstreamSetup(): AddConnectorState {
+  const state = new AddConnectorState();
+  state.registerSetup({ kind: 'mcp', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create: vi.fn() });
+  return state;
+}
+
+test('requests configuration from the matching Portable workspace after navigation', async (): Promise<void> => {
+  const state = downstreamSetup();
+  navigation.url.searchParams.set('capability', 'tools');
+  await choosePortable([unconfigured], state);
+  const submission = submittedButton();
   const navigationComplete = Promise.withResolvers<void>();
   vi.mocked(goto).mockReturnValue(navigationComplete.promise);
   submission.click();
   await tick();
-  expect(goto).toHaveBeenCalledExactlyOnceWith(`/admin/portable-connectors?connector=${submittedConnector.connector_id}`, { reset: false });
+  expect(goto).toHaveBeenCalledExactlyOnceWith(`/admin/portable-connectors?connector=${unconfigured.id}&capability=tools`, { reset: false });
   expect(submission.disabled).toBe(true);
+  const configureSelected = vi.fn((): boolean => true);
+  registerPortableWorkspace(state, unconfigured.id, configureSelected);
+  expect(configureSelected).not.toHaveBeenCalled();
   navigationComplete.resolve();
   await vi.waitFor(() => expect(pickerDialog()).toBeNull());
+  expect(configureSelected).toHaveBeenCalledOnce();
+});
+
+test('opens configuration for the already selected connector without navigating', async (): Promise<void> => {
+  const state = new AddConnectorState();
+  const configureSelected = vi.fn((): boolean => true);
+  registerPortableWorkspace(state, unconfigured.id, configureSelected);
+  await choosePortable([unconfigured], state);
+  submittedButton().click();
+  await tick();
+
+  expect(configureSelected).toHaveBeenCalledOnce();
+  expect(goto).not.toHaveBeenCalled();
+  expect(pickerDialog()).toBeNull();
+});
+
+test('keeps the picker open when navigation does not select the requested connector', async (): Promise<void> => {
+  const state = downstreamSetup();
+  const configureSelected = vi.fn((): boolean => true);
+  vi.mocked(goto).mockImplementation(async (): Promise<void> => {
+    registerPortableWorkspace(state, 'other', configureSelected);
+  });
+  await choosePortable([unconfigured], state);
+  submittedButton().click();
+
+  await vi.waitFor(() => expect(toastError).toHaveBeenCalledOnce());
+  expect(configureSelected).not.toHaveBeenCalled();
+  expect(pickerDialog()).not.toBeNull();
+  expect(submittedButton().disabled).toBe(false);
+});
+
+test('lists unconfigured portable connectors but hides configured ones', async (): Promise<void> => {
+  await choosePortable([configured, unconfigured], downstreamSetup());
+  expect(submittedButton().textContent).toContain(unconfigured.name);
+  expect(pickerDialog()?.textContent).not.toContain(configured.name);
+});
+
+test('explains why the list is empty when every submission is configured', async (): Promise<void> => {
+  await choosePortable([configured], downstreamSetup());
+  expect(pickerDialog()?.textContent).toContain('All submitted portable connectors are already configured.');
+  expect(pickerDialog()?.querySelector('[aria-label="Submitted portable connectors"]')).toBeNull();
 });
 
 test('offers no create action when no portable connectors have been submitted', async (): Promise<void> => {
-  await choosePortable([]);
+  await choosePortable([], downstreamSetup());
   expect(pickerDialog()?.textContent).toContain('No portable connectors have been submitted yet.');
   expect(pickerDialog()?.querySelectorAll('button')).toHaveLength(2);
   button('Back').click();

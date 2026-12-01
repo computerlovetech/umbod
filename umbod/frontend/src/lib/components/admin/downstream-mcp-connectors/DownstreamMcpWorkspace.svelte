@@ -157,26 +157,26 @@
    {/snippet}
 
  {#snippet detail()}
- {#if state.detailLoading}<div class="feedback"><DelayedSpinner active label="Loading MCP connector details" /></div>
- {:else if state.detailFailed}<div class="feedback" role="alert"><p>Connector details are unavailable.</p><Button onclick={state.retrySelected}>Try again</Button></div>
- {:else if selectedDetailReady && detailSelected}<ConnectorDetailSummary headingId="selected-mcp-connector-heading" title={detailSelected.display_name} iconDataUrl={detailSelected.icon_url || undefined} publicationStatus={detailSelected.publication_status}>
-  {#snippet description()}{#if detailSelected.authorization_mode === 'shared'}<p>{detailSelected.capability_description}</p>{/if}{/snippet}
+ {#if selected}
+  {@const readyDetail = selectedDetailReady ? detailSelected : undefined}
+  {@const identity = readyDetail ?? selected}
+  {#snippet description()}{#if readyDetail?.authorization_mode === 'shared'}<p>{readyDetail.capability_description}</p>{/if}{/snippet}
   {#snippet statusOverview()}
-   {#if detailSelected.authorization_mode === 'shared'}
-    {@const authenticationRequired = detailSelected.auth_mode === 'static_bearer'}
-    {@const missingCredential = authenticationRequired && !detailSelected.credential_configured}
-    {@const credentialName = credentialNames[detailSelected.header_type]}
+   {#if readyDetail?.authorization_mode === 'shared'}
+    {@const authenticationRequired = readyDetail.auth_mode === 'static_bearer'}
+    {@const missingCredential = authenticationRequired && !readyDetail.credential_configured}
+    {@const credentialName = credentialNames[readyDetail.header_type]}
     {@const authentication = {
       label: 'Authentication',
       value: authenticationRequired ? `${credentialName} ${missingCredential ? 'missing' : 'configured'}` : 'Not required',
       icon: missingCredential ? 'warning' : authenticationRequired ? 'lock' : 'open',
       tone: missingCredential ? 'warning' : 'neutral'
     } satisfies ConnectorStatusSpotlight}
-    {@const discoveryStatus = detailSelected.health.status}
+    {@const discoveryStatus = readyDetail.health.status}
     {@const discovery = {
       label: 'Discovery health',
       ...discoveryIndicators[discoveryStatus],
-      value: discoveryStatus === 'unknown' && !detailSelected.health.checked_at ? 'Not checked' : discoveryIndicators[discoveryStatus].value
+      value: discoveryStatus === 'unknown' && !readyDetail.health.checked_at ? 'Not checked' : discoveryIndicators[discoveryStatus].value
     } satisfies ConnectorStatusSpotlight}
     {@const toolCount = catalog?.tools.length ?? 0}
     <ConnectorStatusOverview spotlight={missingCredential ? authentication : discovery} entries={[
@@ -184,55 +184,62 @@
       missingCredential ? discovery : authentication,
       { label: 'Discovered tools', value: toolCount === 1 ? '1 tool' : `${toolCount} tools`, icon: 'tools' }
     ]} />
-   {:else}
-    {#key detailSelected.connector_id}
+   {:else if readyDetail}
+    {#key readyDetail.connector_id}
       <PersonalMcpDetails
         state={state.personalSetup}
-        connectorId={detailSelected.connector_id}
+        connectorId={readyDetail.connector_id}
         locked={state.operations.locked}
-        oncheck={(trigger) => state.checkConfiguration(trigger, detailSelected)}
-        onreview={(trigger) => state.open('personal-setup', trigger, detailSelected)}
+        oncheck={(trigger) => state.checkConfiguration(trigger, readyDetail)}
+        onreview={(trigger) => state.open('personal-setup', trigger, readyDetail)}
       />
     {/key}
    {/if}
   {/snippet}
   {#snippet technicalDetails()}
-   {@const personal = detailSelected.authorization_mode === 'personal'}
+   {#if readyDetail}
+   {@const personal = readyDetail.authorization_mode === 'personal'}
    <ConnectorReferenceGroup title={personal ? 'Connection' : 'Endpoints'}>
     {#if personal}
-     <ConnectorDetailItem label="Registration path" variant="detail"><CopyableValue value={detailSelected.public_path} inlineLabel="registration path" /></ConnectorDetailItem>
+     <ConnectorDetailItem label="Registration path" variant="detail"><CopyableValue value={readyDetail.public_path} inlineLabel="registration path" /></ConnectorDetailItem>
     {:else}
      <ConnectorDetailItem label="Shared endpoint" variant="detail"><CopyableValue value={sharedMcpUri} inlineLabel="shared endpoint" /></ConnectorDetailItem>
-     <ConnectorDetailItem label="Dedicated endpoint" variant="detail"><CopyableValue value={detailSelected.public_url} inlineLabel="dedicated endpoint" /></ConnectorDetailItem>
+     <ConnectorDetailItem label="Dedicated endpoint" variant="detail"><CopyableValue value={readyDetail.public_url} inlineLabel="dedicated endpoint" /></ConnectorDetailItem>
     {/if}
-    <ConnectorDetailItem label="Downstream endpoint" variant="detail"><CopyableValue value={detailSelected.endpoint_url} inlineLabel="downstream endpoint" /></ConnectorDetailItem>
+    <ConnectorDetailItem label="Downstream endpoint" variant="detail"><CopyableValue value={readyDetail.endpoint_url} inlineLabel="downstream endpoint" /></ConnectorDetailItem>
    </ConnectorReferenceGroup>
    {#if !personal}
     <ConnectorReferenceGroup title="Discovery">
-     <ConnectorDetailItem label="Discovery detail" variant="detail">{detailSelected.health.reason || 'No discovery issue reported'}</ConnectorDetailItem>
-     <ConnectorDetailItem label="Last attempt" variant="detail">{#if detailSelected.health.checked_at}<DateTimeView value={detailSelected.health.checked_at} />{:else}Not attempted{/if}</ConnectorDetailItem>
+     <ConnectorDetailItem label="Discovery detail" variant="detail">{readyDetail.health.reason || 'No discovery issue reported'}</ConnectorDetailItem>
+     <ConnectorDetailItem label="Last attempt" variant="detail">{#if readyDetail.health.checked_at}<DateTimeView value={readyDetail.health.checked_at} />{:else}Not attempted{/if}</ConnectorDetailItem>
      <ConnectorDetailItem label="Last success" variant="detail">{#if catalog?.discovered_at}<DateTimeView value={catalog.discovered_at} />{:else}No successful discovery{/if}</ConnectorDetailItem>
     </ConnectorReferenceGroup>
    {/if}
    <ConnectorReferenceGroup title="Identity">
-    <ConnectorDetailItem label={personal ? 'Server ID' : 'Connector ID'} variant="detail"><CopyableValue value={detailSelected.connector_id} inlineLabel={personal ? 'server ID' : 'connector ID'} /></ConnectorDetailItem>
-    <ConnectorDetailItem label="Tool name prefix" variant="detail"><CopyableValue value={detailSelected.tool_name_prefix} inlineLabel="tool name prefix" /></ConnectorDetailItem>
+    <ConnectorDetailItem label={personal ? 'Server ID' : 'Connector ID'} variant="detail"><CopyableValue value={readyDetail.connector_id} inlineLabel={personal ? 'server ID' : 'connector ID'} /></ConnectorDetailItem>
+    <ConnectorDetailItem label="Tool name prefix" variant="detail"><CopyableValue value={readyDetail.tool_name_prefix} inlineLabel="tool name prefix" /></ConnectorDetailItem>
    </ConnectorReferenceGroup>
+   {/if}
   {/snippet}
-  {#if detailSelected.authorization_mode === 'shared'}
+  <ConnectorDetailSummary headingId="selected-mcp-connector-heading" title={identity.display_name} iconDataUrl={identity.icon_url || undefined} publicationStatus={identity.publication_status} description={readyDetail?.authorization_mode === 'shared' ? description : undefined} {statusOverview} technicalDetails={readyDetail ? technicalDetails : undefined}>
+  {#if state.detailLoading}
+   <div class="feedback"><DelayedSpinner active label="Loading MCP connector details" /></div>
+  {:else if state.detailFailed}
+   <div class="feedback" role="alert"><p>Connector details are unavailable.</p><Button onclick={state.retrySelected}>Try again</Button></div>
+  {:else if readyDetail?.authorization_mode === 'shared'}
   <ConnectorCapabilities selected={selectedCapability} counts={capabilityCounts} currentUrl={new URL((page.shallow?.url ?? page.url).href)}>
    {#snippet children(activeCapability)}
    {#if activeCapability === 'tools'}
     <section class="tools" aria-labelledby="mcp-tools-heading">
       <h3 id="mcp-tools-heading">Tools</h3>
-      {#key detailSelected.connector_id}
-        <DownstreamMcpToolCatalog connectorId={detailSelected.connector_id} tools={catalog?.tools ?? []} policies={invocationPolicies} onsaved={state.reconcileTools} onpoliciessaved={state.reconcileInvocationPolicies} />
+      {#key readyDetail.connector_id}
+        <DownstreamMcpToolCatalog connectorId={readyDetail.connector_id} tools={catalog?.tools ?? []} policies={invocationPolicies} onsaved={state.reconcileTools} onpoliciessaved={state.reconcileInvocationPolicies} />
       {/key}
     </section>
    {:else if activeCapability === 'prompts'}
-    {#key detailSelected.connector_id}<DownstreamMcpPromptCatalog connectorId={detailSelected.connector_id} catalog={promptCatalog ?? emptyPromptCatalog()} onsaved={(connectorId, nextCatalog) => state.reconcilePrompts(connectorId, nextCatalog)} />{/key}
+    {#key readyDetail.connector_id}<DownstreamMcpPromptCatalog connectorId={readyDetail.connector_id} catalog={promptCatalog ?? emptyPromptCatalog()} onsaved={(connectorId, nextCatalog) => state.reconcilePrompts(connectorId, nextCatalog)} />{/key}
    {:else}
-    {#key detailSelected.connector_id}<DownstreamMcpResourceCatalog connectorId={detailSelected.connector_id} catalog={resourceCatalog ?? emptyResourceCatalog()} onsaved={(connectorId, nextCatalog) => state.reconcileResources(connectorId, nextCatalog)} />{/key}
+    {#key readyDetail.connector_id}<DownstreamMcpResourceCatalog connectorId={readyDetail.connector_id} catalog={resourceCatalog ?? emptyResourceCatalog()} onsaved={(connectorId, nextCatalog) => state.reconcileResources(connectorId, nextCatalog)} />{/key}
    {/if}
    {/snippet}
   </ConnectorCapabilities>

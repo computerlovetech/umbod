@@ -34,6 +34,7 @@ class _SourceValidator:
             connector_id="connector",
             display_name="Connector",
             description="Portable connector",
+            capability_description="Tools for offline connector validation",
             configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
             tools=(),
         )

@@ -16,6 +16,9 @@ from umbod.core.connectors.portable.managed.pinned_source import (
     PinnedPortableSourceUnavailable,
 )
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
+from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
+from umbod.core.connectors.portable.drafts.queries import revision_filter
+from umbod.core.persistence import DeleteQuery, TransactionMode
 
 
 _AUTHOR = AdministratorDraftAuthor(DraftAuthor("test-issuer", "author"))
@@ -29,6 +32,7 @@ def _submission(revision: DraftReceipt) -> PortableConnectorSubmission:
     return PortableConnectorSubmission(
         revision, "portable-profile", InactiveConnectorSnapshot(
             declared_connector_id="greeting", display_name="Greeting", description="A greeting",
+            capability_description="Greet the caller",
             tools=(), configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
         ),
         submitted_by=_AUTHOR.author,
@@ -63,11 +67,12 @@ async def test_missing_or_changed_managed_source_fails_closed(tmp_path: Path, re
     runtime = await prepared_sqlite_runtime(tmp_path / "portable.sqlite")
     try:
         pinned = _revision(uuid4(), "pinned source")
-        if revision_exists:
-            await DatabaseDraftStore(runtime.database).create(_AUTHOR, DraftRevision(
-                pinned.receipt, "different source with the pinned digest stored against it",
-            ))
+        stored = DraftRevision(pinned.receipt, "different source with the pinned digest stored against it")
+        await DatabaseDraftStore(runtime.database).create(_AUTHOR, stored)
         submitted = await DatabaseManagedConnectorStore(runtime.database).submit(_submission(pinned.receipt))
+        if not revision_exists:
+            async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+                await session.delete(REVISION_TABLE, DeleteQuery(revision_filter(str(pinned.receipt.draft_id), str(pinned.receipt.revision_id))))
         with pytest.raises(PinnedPortableSourceUnavailable):
             await DatabasePinnedPortableSourceReader(runtime.database).read_pinned_source(submitted.connector_id)
     finally:

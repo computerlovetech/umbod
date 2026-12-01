@@ -29,6 +29,7 @@ function checkFailureMessage(error: unknown): string {
 }
 
 export class PortableConfigurationState {
+  #connector: PortableConnectorRow;
   #configuration = $state.raw<ConfigurationState>({ status: 'loading' });
   #draft = $state.raw<Readonly<Record<string, string>>>({});
   #submitted = $state(false);
@@ -39,17 +40,20 @@ export class PortableConfigurationState {
   #checkRequest: AbortController | undefined;
 
   constructor(
-    private readonly initial: PortableConnectorRow,
+    initial: PortableConnectorRow,
     private readonly api: ConfigurationApi,
     private readonly runtimeWriting: () => boolean = () => false,
     private readonly onSaveSettled: () => void = () => {},
-    private readonly runtimeSupportsCheck: () => boolean = () => false
-  ) {}
+    private readonly runtimeSupportsCheck: () => boolean = () => false,
+    private readonly onSaveStart: () => void = () => {}
+  ) {
+    this.#connector = $state.raw(initial);
+  }
 
   get status(): ConfigurationState['status'] { return this.#configuration.status; }
 
   get connector(): PortableConnectorRow {
-    return this.#configuration.status === 'ready' ? portableRow(this.#configuration.detail.connector) : this.initial;
+    return this.#connector;
   }
 
   get saveStatus(): SaveStatus {
@@ -102,7 +106,7 @@ export class PortableConfigurationState {
     this.#request = request;
     this.#configuration = { status: 'loading' };
     try {
-      const detail = await this.api.getConfiguration(this.initial.id, request.signal);
+      const detail = await this.api.getConfiguration(this.#connector.id, request.signal);
       if (!request.signal.aborted) this.#accept(detail, 'idle');
     } catch {
       if (!request.signal.aborted) this.#configuration = { status: 'load-error' };
@@ -120,7 +124,7 @@ export class PortableConfigurationState {
     this.#checkRequest = request;
     this.#checkStatus = 'checking';
     try {
-      const result = await this.api.checkConfiguration(this.initial.id, input, request.signal);
+      const result = await this.api.checkConfiguration(this.#connector.id, input, request.signal);
       if (!request.signal.aborted && draft === this.#draft) this.#checkStatus = result.valid ? 'passed' : 'rejected';
     } catch (error) {
       if (!request.signal.aborted && draft === this.#draft) {
@@ -149,8 +153,9 @@ export class PortableConfigurationState {
     const request = new AbortController();
     this.#request = request;
     this.#configuration = { ...current, save: 'saving' };
+    this.onSaveStart();
     try {
-      const detail = await this.api.replaceConfiguration(this.initial.id, input, request.signal);
+      const detail = await this.api.replaceConfiguration(this.#connector.id, input, request.signal);
       if (request.signal.aborted) return false;
       this.#accept(detail, 'saved');
       return true;
@@ -173,6 +178,18 @@ export class PortableConfigurationState {
     }
   };
 
+  invalidate(): void {
+    this.dispose();
+    this.#initialized = false;
+    this.#configuration = { status: 'loading' };
+    this.#draft = {};
+    this.#submitted = false;
+  }
+
+  updateConnector(connector: PortableConnectorRow): void {
+    this.#connector = connector;
+  }
+
   dispose = (): void => {
     this.resetCheck();
     this.#request?.abort();
@@ -190,6 +207,7 @@ export class PortableConfigurationState {
   }
 
   #accept(detail: PortableConnectorConfiguration, save: 'idle' | 'saved'): void {
+    this.updateConnector(portableRow(detail.connector));
     this.#draft = detail.configuration ?? {};
     this.#submitted = false;
     this.#configuration = { status: 'ready', detail, save };

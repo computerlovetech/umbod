@@ -29,7 +29,7 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.drafts import store as draft_store_module
 from umbod.core.connectors.portable.drafts.schema import DraftRow
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSource
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable
 from umbod.core.persistence import ReadSession
 
 pytestmark = pytest.mark.asyncio
@@ -179,7 +179,8 @@ async def test_sqlite_upgrade_hides_unmarked_drafts_from_all_authoring_and_prese
     runtime = await prepared_sqlite_runtime(database_path)
     try:
         reader = DatabasePinnedPortableSourceReader(runtime.database)
-        assert await reader.read_pinned_source(connector_id) == PinnedPortableSource(source, digest)
+        with pytest.raises(PinnedPortableSourceUnavailable):
+            await reader.read_pinned_source(connector_id)
     finally:
         await runtime.shutdown()
 

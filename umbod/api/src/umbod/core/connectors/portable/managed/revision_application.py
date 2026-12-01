@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from json import loads
 from typing import Protocol
@@ -20,8 +20,14 @@ from .models import InactiveConnectorSnapshot
 from .pinned_source import EffectivePortablePin
 from .readiness import OFFLINE_PORTABLE_HTTP_ACCESS
 from .readiness_ports import ManagedPortablePreparationRuntime, SavedConfigurationGeneration
-from .revision_comparison import compare_revision_contracts
-from .revision_inspection import CheckedRevision, PortableRevisionInspection, RevisionInspectionFailure
+from .revision_comparison import RevisionContractComparison, compare_revision_contracts
+from .revision_inspection import CheckedRevision, CheckedRevisionPair, RevisionInspectionFailure
+
+
+class ExactRevisionInspection(Protocol):
+    async def check_exact_pair(
+        self, author: AdministratorDraftAuthor, draft_id: UUID, baseline_revision_id: UUID, candidate_revision_id: UUID,
+    ) -> CheckedRevisionPair | RevisionInspectionFailure: ...
 
 
 class RevisionApplyErrorCode(StrEnum):
@@ -31,6 +37,7 @@ class RevisionApplyErrorCode(StrEnum):
     ALREADY_ACTIVE = "portable_candidate_already_active"
     NOT_ELIGIBLE = "portable_revision_apply_not_eligible"
     STATE_CHANGED = "portable_revision_apply_state_changed"
+    DRAFTS_DISABLED = "portable_drafts_disabled"
     ASK_POLICY = "portable_revision_apply_ask_policy"
     INCOMPATIBLE = "portable_candidate_incompatible"
     INVALID = "portable_candidate_invalid"
@@ -86,7 +93,7 @@ class PortableRevisionApplication:
     def __init__(
         self,
         store: RevisionApplicationStore,
-        inspection: PortableRevisionInspection,
+        inspection: ExactRevisionInspection,
         runtime: ManagedPortablePreparationRuntime,
     ) -> None:
         self._store = store
@@ -95,26 +102,16 @@ class PortableRevisionApplication:
 
     async def apply(self, author: AdministratorDraftAuthor, command: ApplyPortableRevision) -> AppliedPortableRevision:
         snapshot = await self._store.read_snapshot(command.connector_id)
-        active = snapshot.active_pin.revision
-        if active.revision_id != command.expected_active_revision_id:
-            raise RevisionApplyError(RevisionApplyErrorCode.STALE)
-        if active.revision_id == command.candidate_revision_id:
-            raise RevisionApplyError(RevisionApplyErrorCode.ALREADY_ACTIVE)
-        evidence = await self._inspection.check_exact_pair(
-            author, active.draft_id, active.revision_id, command.candidate_revision_id,
-        )
-        if isinstance(evidence, RevisionInspectionFailure):
-            raise RevisionApplyError(_inspection_error(evidence))
-        if evidence.baseline.revision.receipt != active:
-            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
+        evidence = await check_revision_evidence(self._inspection, author, command, snapshot)
         baseline, candidate = evidence.baseline.manifest, evidence.candidate.manifest
         configuration = SavedConfiguration(snapshot.configuration.values)
-        catalog = _checked_catalog(snapshot, baseline, candidate, configuration)
+        check_baseline_catalog(snapshot, baseline)
+        catalog = _checked_catalog(baseline, candidate, configuration)
         await self._check_runtime(evidence.candidate, configuration)
         await self._store.switch(PreparedRevisionSwitch(
             snapshot, EffectivePortablePin(evidence.candidate.revision.receipt, evidence.profile_id), catalog,
         ))
-        return AppliedPortableRevision(command.connector_id, active.revision_id, command.candidate_revision_id)
+        return AppliedPortableRevision(command.connector_id, command.expected_active_revision_id, command.candidate_revision_id)
 
     async def _check_runtime(self, candidate: CheckedRevision, configuration: SavedConfiguration) -> None:
         try:
@@ -133,6 +130,25 @@ class PortableRevisionApplication:
             raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
 
 
+async def check_revision_evidence(
+    inspection: ExactRevisionInspection,
+    author: AdministratorDraftAuthor,
+    command: ApplyPortableRevision,
+    snapshot: RevisionApplySnapshot,
+) -> CheckedRevisionPair:
+    active = snapshot.active_pin.revision
+    if active.revision_id != command.expected_active_revision_id:
+        raise RevisionApplyError(RevisionApplyErrorCode.STALE)
+    if active.revision_id == command.candidate_revision_id:
+        raise RevisionApplyError(RevisionApplyErrorCode.ALREADY_ACTIVE)
+    evidence = await inspection.check_exact_pair(author, active.draft_id, active.revision_id, command.candidate_revision_id)
+    if isinstance(evidence, RevisionInspectionFailure):
+        raise RevisionApplyError(_inspection_error(evidence))
+    if evidence.baseline.revision.receipt != active:
+        raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
+    return evidence
+
+
 def _inspection_error(failure: RevisionInspectionFailure) -> RevisionApplyErrorCode:
     if failure.code == "revision_not_found" and failure.side == "candidate":
         return RevisionApplyErrorCode.CANDIDATE_NOT_FOUND
@@ -141,11 +157,8 @@ def _inspection_error(failure: RevisionInspectionFailure) -> RevisionApplyErrorC
     return RevisionApplyErrorCode.UNAVAILABLE
 
 
-def _checked_catalog(
-    snapshot: RevisionApplySnapshot,
-    baseline: ValidatedManifestSnapshot,
-    candidate: ValidatedManifestSnapshot,
-    configuration: SavedConfiguration,
+def check_baseline_catalog(
+    snapshot: RevisionApplySnapshot, baseline: ValidatedManifestSnapshot,
 ) -> InactiveConnectorSnapshot:
     try:
         baseline_catalog = inactive_connector_snapshot(baseline)
@@ -155,19 +168,38 @@ def _checked_catalog(
         baseline_catalog.tools, key=lambda tool: tool.operation_name,
     ) != sorted(snapshot.tools, key=lambda tool: tool.operation_name):
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
+    return baseline_catalog
+
+
+def compare_checked_configuration(
+    baseline: ValidatedManifestSnapshot,
+    candidate: ValidatedManifestSnapshot,
+    configuration: SavedConfiguration,
+) -> RevisionContractComparison:
     comparison = compare_revision_contracts(baseline, candidate, configuration)
+    if comparison.configuration.saved_configuration != "not_required" or not comparison.no_static_blockers:
+        return comparison
+    catalog = inactive_connector_snapshot(candidate)
+    try:
+        if validate_configuration(pinned_configuration_fields(catalog.configuration_schema_json), configuration.values) == configuration:
+            return comparison
+    except ManagedConfigurationRejected:
+        pass
+    return replace(
+        comparison, configuration=replace(comparison.configuration, saved_configuration="rejected"),
+        blockers=("saved_configuration_rejected",),
+    )
+
+
+def _checked_catalog(
+    baseline: ValidatedManifestSnapshot, candidate: ValidatedManifestSnapshot, configuration: SavedConfiguration,
+) -> InactiveConnectorSnapshot:
+    comparison = compare_checked_configuration(baseline, candidate, configuration)
     if "saved_configuration_rejected" in comparison.blockers:
         raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
     if not comparison.no_static_blockers:
         raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
-    catalog = inactive_connector_snapshot(candidate)
-    try:
-        retained = validate_configuration(pinned_configuration_fields(catalog.configuration_schema_json), configuration.values)
-    except ManagedConfigurationRejected:
-        raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED) from None
-    if retained != configuration:
-        raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
-    return catalog
+    return inactive_connector_snapshot(candidate)
 
 
 def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRevision) -> bool:

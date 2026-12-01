@@ -13,15 +13,13 @@ from .catalog import PortableConnectorCatalog, validate_configuration
 from .catalog_models import (
     ManagedToolInventory,
     ManagedToolInventoryAvailable,
-    ManagedToolInventoryKeysOnly,
     SavedConfiguration,
 )
+from .evidence import runtime_inventory_tools
 from .pinned_source import PinnedPortableSourceUnavailable
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .readiness import PortablePinnedInventoryUnsupported
 from .readiness_ports import SavedPortableReadiness
-from .runtime_schema import portable_runtime_schema_supported
-from .tool_names import portable_tool_is_addressable
 
 
 type PortableRuntimeBlocker = Literal[
@@ -32,7 +30,9 @@ type PortableRuntimeDiagnostic = PortableRuntimeBlocker | SavedPortableReadiness
 
 
 class PortableRuntimeReadiness(Protocol):
-    async def pinned_source_is_available(self, connector_id: UUID) -> bool: ...
+    async def pin_is_available(self, connector_id: UUID) -> bool: ...
+
+    async def has_authored_description(self, connector_id: UUID) -> bool: ...
 
     async def configuration_state(self, connector_id: UUID) -> SavedPortableReadiness: ...
 
@@ -130,7 +130,7 @@ class ManagedPortableAdministration:
         await self._publish(connector_id, inventory)
 
     async def unpublish(self, connector_id: UUID) -> None:
-        await self._catalog.read_tool_inventory(connector_id)
+        await self._catalog.require_connector(connector_id)
         await _confirmed(self._publication.unpublish(connector_id))
 
     async def list_tool_configuration(self, connector_id: UUID) -> tuple[ConnectorToolConfigurationSnapshot, ...]:
@@ -141,6 +141,8 @@ class ManagedPortableAdministration:
         self, connector_id: UUID, inventory: ManagedToolInventory,
     ) -> tuple[ConnectorToolConfigurationSnapshot, ...]:
         names = _operation_names(inventory)
+        if not names:
+            return ()
         identity = portable_permission_id(connector_id)
         statuses = await _confirmed(self._activation.get_connector_statuses("portable", identity, "tool"))
         activations = ((name, statuses.get(name, ActivationStatus.DISABLED)) for name in names)
@@ -201,10 +203,12 @@ class ManagedPortableAdministration:
     async def _runtime_support(self, connector_id: UUID, inventory: ManagedToolInventory) -> PortableRuntimeSupport:
         if not self._supported_deployment:
             return "unsupported_deployment"
-        if not _inventory_has_addressable_tools(inventory):
-            return "unsupported_inventory"
         try:
-            return "supported" if await self._readiness.pinned_source_is_available(connector_id) else "pinned_source_unavailable"
+            if not await self._readiness.pin_is_available(connector_id):
+                return "pinned_source_unavailable"
+            if not runtime_inventory_tools(inventory) or not await self._readiness.has_authored_description(connector_id):
+                return "unsupported_inventory"
+            return "supported"
         except ManagedCatalogUnavailable:
             return "temporarily_unavailable"
 
@@ -222,18 +226,9 @@ class ManagedPortableAdministration:
             return "temporarily_unavailable"
 
 
-def _inventory_has_addressable_tools(inventory: ManagedToolInventory) -> bool:
-    return isinstance(inventory, ManagedToolInventoryAvailable) and bool(inventory.tools) and all(
-        portable_tool_is_addressable(tool.operation_name) and portable_runtime_schema_supported(tool.input_schema)
-        for tool in inventory.tools
-    )
-
-
 def _operation_names(inventory: ManagedToolInventory) -> tuple[str, ...]:
     if isinstance(inventory, ManagedToolInventoryAvailable):
         return tuple(tool.operation_name for tool in inventory.tools)
-    if isinstance(inventory, ManagedToolInventoryKeysOnly):
-        return inventory.tool_keys
     return ()
 
 

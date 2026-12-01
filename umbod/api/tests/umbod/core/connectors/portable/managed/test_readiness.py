@@ -15,7 +15,7 @@ from umbod.core.connectors.portable.managed import (
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventory,
     ManagedToolInventoryAvailable,
-    ManagedToolInventoryKeysOnly,
+    ManagedToolInventoryUnavailable,
 )
 from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.managed.pinned_source import (
@@ -64,6 +64,12 @@ class ReadinessScenario:
         if not isinstance(self.inventory, ManagedToolInventoryAvailable):
             raise PinnedPortableSourceUnavailable()
         return PinnedPortableBundle(self.pin, await self.read_pinned_source(connector_id), self.inventory)
+
+    async def read_pin_metadata(self, connector_id: UUID) -> EffectivePortablePin:
+        assert connector_id == self.connector_id
+        if not self.source_available:
+            raise PinnedPortableSourceUnavailable()
+        return self.pin
 
     async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
         assert connector_id == self.connector_id
@@ -136,14 +142,14 @@ async def test_missing_saved_configuration_does_not_prepare_guest_source() -> No
 
 
 @pytest.mark.asyncio
-async def test_keys_only_catalog_and_unavailable_source_cannot_prepare_guest_source() -> None:
+async def test_unavailable_catalog_and_source_cannot_prepare_guest_source() -> None:
     scenario = ReadinessScenario()
     service = scenario.service()
     scenario.source_available = False
     assert not await service.establish(scenario.connector_id)
 
     scenario.source_available = True
-    scenario.inventory = ManagedToolInventoryKeysOnly(("probe",))
+    scenario.inventory = ManagedToolInventoryUnavailable.NOT_SAVED
     assert not await service.establish(scenario.connector_id)
     assert await service.prepare_pinned(scenario.connector_id) is PortableReadinessMissing.NOT_READY
     assert scenario.prepared_sources == []

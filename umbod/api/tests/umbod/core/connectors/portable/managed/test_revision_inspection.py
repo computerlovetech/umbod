@@ -153,6 +153,7 @@ def _manifest() -> ValidatedManifestSnapshot:
         connector_id="portable",
         display_name="Portable",
         description="Connector",
+        capability_description="Read portable data",
         configuration_schema_json=_config({}, []),
         tools=(_tool("operation", "Read", {}, None),),
     )

@@ -3,7 +3,7 @@ import type { PortableConnectorTools } from '#lib/admin/portable-connectors/doma
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 
 type ToolsInventory = PortableConnectorTools | { status: 'loading' | 'missing' | 'failed' };
-type CatalogTool = Extract<PortableConnectorTools, { status: 'available' }>['tools'][number] | { operation_name: string };
+type CatalogTool = Extract<PortableConnectorTools, { status: 'available' }>['tools'][number];
 const activationStatuses = ['all', 'enabled', 'disabled'] as const;
 const pageSizes = [20, 50, 100] as const;
 type ActivationStatus = typeof activationStatuses[number];
@@ -30,23 +30,19 @@ export class PortableToolsState {
     private readonly activationEnabled: (name: string) => boolean | undefined
   ) {}
 
-  #tools = $derived.by((): CatalogTool[] => {
-    if (this.#inventory.status === 'available') return this.#inventory.tools;
-    if (this.#inventory.status === 'keys_only') return [...new Set(this.#inventory.tool_keys)].map((operation_name) => ({ operation_name }));
-    return [];
-  });
+  #tools: CatalogTool[] = $derived(this.#inventory.status === 'available' ? this.#inventory.tools : []);
   #filteredTools = $derived.by(() => {
     const query = this.#search.trim().toLowerCase();
     return this.#tools.filter((tool) => {
       if (this.#statusFilter !== 'all' && this.activationEnabled(tool.operation_name) !== (this.#statusFilter === 'enabled')) return false;
-      return !query || tool.operation_name.toLowerCase().includes(query) || ('description' in tool && tool.description.toLowerCase().includes(query));
+      return !query || tool.operation_name.toLowerCase().includes(query) || tool.description.toLowerCase().includes(query);
     });
   });
   paginatedTools = $derived(this.#filteredTools.slice((this.page - 1) * this.#pageSize, this.page * this.#pageSize));
 
   get inventory(): ToolsInventory { return this.#inventory; }
   get count(): number | undefined {
-    return this.#inventory.status === 'available' || this.#inventory.status === 'keys_only' ? this.#tools.length : undefined;
+    return this.#inventory.status === 'available' ? this.#tools.length : undefined;
   }
   get countText(): string {
     if (this.pageCount === 1) return `Showing ${this.#filteredTools.length} of ${this.#tools.length} tools`;
@@ -95,6 +91,12 @@ export class PortableToolsState {
       if (this.#request === request) this.#request = undefined;
     }
   };
+
+  async refresh(): Promise<boolean> {
+    this.dispose();
+    await this.load();
+    return this.inventory.status === 'available';
+  }
 
   dispose = (): void => {
     this.#request?.abort();

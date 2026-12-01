@@ -159,6 +159,6 @@ async def prepare_apply_scenario(
 
 
 async def mark_configuration_ready(readiness: DatabaseManagedPortableReadinessStore, connector_id: UUID) -> None:
-    saved = await readiness.read_configuration_generation(connector_id)
+    saved = await readiness.begin_configuration_check(connector_id)
     assert isinstance(saved, SavedConfigurationGeneration)
     assert await readiness.record_ready(connector_id, saved.generation)

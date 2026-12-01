@@ -15,7 +15,9 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 
-from .ports import ManagedCatalogUnavailable
+from .evidence import read_authored_description, read_tool_inventory, runtime_inventory_tools
+from .pinned_source import PinnedPortableSourceUnavailable, read_effective_pin_metadata, read_managed_connector
+from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration, SavedPortableReadiness
 from .schema import (
     CONFIGURATION_CONNECTOR_ID,
@@ -23,10 +25,8 @@ from .schema import (
     MANAGED_CONFIGURATION_KEY_PROJECTION,
     MANAGED_CONFIGURATION_REJECTION_TABLE,
     MANAGED_CONFIGURATION_TABLE,
-    MANAGED_READINESS_KEY_PROJECTION,
     MANAGED_READINESS_TABLE,
     READINESS_CONNECTOR_ID,
-    READINESS_READY,
     ManagedConfigurationRejectionRow,
     ManagedConfigurationRow,
     ManagedReadinessKey,
@@ -47,7 +47,18 @@ class DatabaseManagedPortableReadinessStore:
 
     async def is_ready_in_session(self, session: ReadSession, connector_id: UUID) -> bool:
         state = await _read_state(session, connector_id)
-        return state is not None and state.ready and await _configuration_exists(session, connector_id)
+        return (
+            state is not None and state.ready
+            and await _configuration_exists(session, connector_id)
+            and await _has_runtime_evidence(session, connector_id)
+        )
+
+    async def has_authored_description(self, connector_id: UUID) -> bool:
+        try:
+            async with self._database.read_session() as session:
+                return await read_authored_description(session, str(connector_id)) is not None
+        except Exception:
+            raise ManagedCatalogUnavailable() from None
 
     async def read_status(self, connector_id: UUID) -> SavedPortableReadiness:
         try:
@@ -67,24 +78,13 @@ class DatabaseManagedPortableReadinessStore:
         except Exception:
             raise ManagedCatalogUnavailable() from None
 
-    async def list_ready_connector_ids(self) -> frozenset[UUID]:
-        try:
-            async with self._database.read_session() as session:
-                rows = await session.find_many(
-                    MANAGED_READINESS_TABLE,
-                    Query(Equals(READINESS_READY, True), MANAGED_READINESS_KEY_PROJECTION, Unordered()),
-                )
-                return frozenset(UUID(row.connector_id) for row in rows)
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
-
     async def begin_configuration_check(
         self, connector_id: UUID,
     ) -> SavedConfigurationGeneration | PortableReadinessMissing:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 configuration = await _read_configuration(session, connector_id)
-                if configuration is None:
+                if configuration is None or not await _has_runtime_evidence(session, connector_id):
                     return PortableReadinessMissing.NOT_READY
                 previous = await _read_state(session, connector_id)
                 state = await _new_generation(session, connector_id)
@@ -93,33 +93,6 @@ class DatabaseManagedPortableReadinessStore:
                 return _snapshot(state, configuration)
         except Exception:
             raise ManagedCatalogUnavailable() from None
-
-    async def read_configuration_generation(
-        self, connector_id: UUID,
-    ) -> SavedConfigurationGeneration | PortableReadinessMissing:
-        try:
-            async with self._database.read_session() as session:
-                configuration = await _read_configuration(session, connector_id)
-                if configuration is None:
-                    return PortableReadinessMissing.NOT_READY
-                state = await _read_state(session, connector_id)
-                if state is not None:
-                    return _snapshot(state, configuration)
-            return await self._initialize_legacy_generation(connector_id)
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
-
-    async def _initialize_legacy_generation(
-        self, connector_id: UUID,
-    ) -> SavedConfigurationGeneration | PortableReadinessMissing:
-        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            configuration = await _read_configuration(session, connector_id)
-            if configuration is None:
-                return PortableReadinessMissing.NOT_READY
-            state = await _read_state(session, connector_id)
-            if state is None:
-                state = await _new_generation(session, connector_id)
-            return _snapshot(state, configuration)
 
     async def read_ready_configuration(
         self, connector_id: UUID,
@@ -142,7 +115,7 @@ class DatabaseManagedPortableReadinessStore:
                 state = await _read_state(session, connector_id)
                 if state is None or UUID(state.generation) != checked_generation:
                     return False
-                if not await _configuration_exists(session, connector_id):
+                if not await _configuration_exists(session, connector_id) or not await _has_runtime_evidence(session, connector_id):
                     return False
                 if not state.ready:
                     await _write_state(session, connector_id, checked_generation, ready=True)
@@ -163,6 +136,19 @@ class DatabaseManagedPortableReadinessStore:
                 await session.upsert(MANAGED_CONFIGURATION_REJECTION_TABLE, UpsertCommand(key=key, row=rejection))
         except Exception:
             raise ManagedCatalogUnavailable() from None
+
+
+async def _has_runtime_evidence(session: ReadSession, connector_id: UUID) -> bool:
+    try:
+        connector = await read_managed_connector(session, connector_id)
+        await read_effective_pin_metadata(session, connector)
+    except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
+        return False
+    inventory = await read_tool_inventory(session, connector.connector_id)
+    return (
+        bool(runtime_inventory_tools(inventory))
+        and await read_authored_description(session, connector.connector_id) is not None
+    )
 
 
 async def replace_configuration_generation(session: DatabaseSession, connector_id: UUID) -> None:

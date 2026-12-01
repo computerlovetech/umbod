@@ -4,6 +4,7 @@ from ..contracts import PortableHttpAccess, PreparedPortableConnector
 from ..ports import PortableExecutionError
 from ..validation import json_snapshot
 from .catalog_models import SavedConfiguration
+from .evidence import runtime_inventory_tools
 from .pinned_source import PinnedPortableBundle, PinnedPortableBundleReader, PinnedPortableSourceUnavailable
 from .readiness_ports import (
     ManagedPortablePreparationRuntime,
@@ -12,7 +13,6 @@ from .readiness_ports import (
     SavedConfigurationGeneration,
 )
 from .runtime_schema import portable_runtime_schema_supported
-from .tool_names import portable_tool_is_addressable
 
 OFFLINE_PORTABLE_HTTP_ACCESS = PortableHttpAccess(frozenset(), frozenset())
 
@@ -32,9 +32,9 @@ class ManagedPortableReadiness:
         self._runtime = runtime
         self._store = store
 
-    async def pinned_source_is_available(self, connector_id: UUID) -> bool:
+    async def pin_is_available(self, connector_id: UUID) -> bool:
         try:
-            await self._source_reader.read_pinned_source(connector_id)
+            await self._source_reader.read_pin_metadata(connector_id)
             return True
         except PinnedPortableSourceUnavailable:
             return False
@@ -78,10 +78,7 @@ async def prepare_portable_bundle(
     inventory = bundle.inventory
     if not inventory.tools:
         raise PortablePinnedInventoryUnsupported("Pinned portable inventory is unavailable")
-    if any(
-        not portable_tool_is_addressable(tool.operation_name) or not portable_runtime_schema_supported(tool.input_schema)
-        for tool in inventory.tools
-    ):
+    if not runtime_inventory_tools(inventory):
         raise PortablePinnedInventoryUnsupported("Pinned portable inventory is not supported")
     source = bundle.source
     prepared = await runtime.prepare(source.source)

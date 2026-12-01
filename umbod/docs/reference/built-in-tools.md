@@ -178,11 +178,11 @@ These tools are available only on the [dedicated administrator MCP endpoint](../
 | `portable_connector_create_draft` | Create a shared draft and save its first source revision. |
 | `portable_connector_save_revision` | Save a complete replacement against the current head. If someone else saved first, read the new head and reconcile before retrying. |
 | `portable_connector_validate_revision` | Check an exact saved revision offline and record its validation status. No tool handler runs. |
-| `portable_connector_submit_revision` | Submit an accessible revision for offline validation and create an inactive managed connector. This does not publish it or update an existing connector. |
+| `portable_connector_submit_revision` | Submit an exact shared revision for offline validation and create an inactive managed connector with its tool inventory and authored description. An exact retry returns the original receipt without changing the connector. |
 
 ### Reconcile a portable revision application
 
-A verified administrator can read the effective active pin at `GET /api/admin/connectors/portable/{connector_id}/revision`. It returns only `active_revision_id` and remains available when draft authoring is disabled or the connector is unpublished. The draft head is not the active pin.
+The portable revision REST endpoints require administrator access and a stable issuer and subject from REST authentication. Read the effective active pin at `GET /api/admin/connectors/portable/{connector_id}/revision`. For a supported pin, it returns only `active_revision_id`, even when draft authoring is disabled or the connector is unpublished. The draft head is not the active pin.
 
 If `POST /api/admin/connectors/portable/{connector_id}/revision/apply` times out or returns `portable_revision_apply_write_unconfirmed`, read the active pin before retrying. If it is the requested candidate, no retry is needed. If it is still the expected baseline, review current eligibility before retrying with the same exact IDs. If it is another revision or the read fails, stop and reconcile before attempting another write.
 

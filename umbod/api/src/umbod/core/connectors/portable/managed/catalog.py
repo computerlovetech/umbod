@@ -20,6 +20,9 @@ class PortableConnectorCatalog:
     async def list_connectors(self) -> tuple[ManagedConnectorSummary, ...]:
         return await self._store.list_connectors()
 
+    async def require_connector(self, connector_id: UUID) -> None:
+        await self._store.require_connector(connector_id)
+
     async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory:
         return await self._store.read_tool_inventory(connector_id)
 

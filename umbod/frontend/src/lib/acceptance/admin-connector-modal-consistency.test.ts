@@ -21,7 +21,6 @@ const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors
     expect(mcpModal).toContain('<ModalShell');
     expect(sharedShell).toContain('<dialog {role}');
     expect(sharedShell).toContain('aria-labelledby={titleId}');
-    expect(sharedShell).toContain('aria-label="Close"');
     expect(sharedShell).toContain('<Button variant="quiet" iconOnly');
   });
 

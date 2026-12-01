@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto, replaceState } from '$app/navigation';
   import { page } from '$app/state';
+  import { tick } from 'svelte';
   import Button from '../shared/Button.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import SetupProgress from '../shared/SetupProgress.svelte';
@@ -16,7 +17,7 @@
     unifiedRows?: readonly UnifiedConnectorRow[];
     unavailableKinds?: readonly UnifiedConnectorKind[];
   } = $props();
-  const portableRows = $derived(unifiedRows.filter(isPortableRow));
+  const availablePortableRows = $derived(picker.availablePortableRows(unifiedRows));
   const entry = $derived(picker.entry);
   const nativeAvailable = $derived(entry?.nativeAvailable() ?? false);
   const nativeUnavailable = $derived(entry?.nativeUnavailable() ?? false);
@@ -86,12 +87,23 @@
 
   async function openPortable(row: PortableConnectorRow): Promise<void> {
     if (picker.handingOff) return;
+    const failureMessage = 'Could not open this portable connector’s configuration. Try again.';
     picker.beginHandoff();
     try {
-      await goto(connectorWorkspaceHref(row, null), { reset: false });
-      picker.close();
+      const current = picker.entry;
+      if (current?.kind !== 'portable' || current.selectedConnectorId !== row.id) {
+        const capability = (page.shallow?.url ?? page.url).searchParams.get('capability');
+        await goto(connectorWorkspaceHref(row, capability), { reset: false });
+        await tick();
+      }
+      const destination = picker.entry;
+      if (destination?.kind === 'portable' && destination.selectedConnectorId === row.id && destination.configureSelected()) {
+        picker.close();
+        return;
+      }
+      toast.error(failureMessage);
     } catch {
-      toast.error('Could not open this portable connector. Try again.');
+      toast.error(failureMessage);
     } finally {
       picker.endHandoff();
     }
@@ -107,10 +119,10 @@
     {#if picker.choosingPortable}
       <SetupProgress {steps} current={2} />
       <h3>Choose a submitted portable connector</h3>
-      {#if portableRows.length}
+      {#if availablePortableRows.length}
         <ul class="submitted" aria-label="Submitted portable connectors">
-          {#each portableRows as row (row.id)}
-            {@const reference = portableDuplicateReference(row, portableRows)}
+          {#each availablePortableRows as row (row.id)}
+            {@const reference = portableDuplicateReference(row, unifiedRows)}
             <li>
               <Button variant="secondary" disabled={picker.handingOff} onclick={() => openPortable(row)}>
                 <ConnectorIcon label={row.name} />
@@ -120,7 +132,7 @@
           {/each}
         </ul>
       {:else}
-        <p role="status" class="description">{unavailableKinds.includes('portable') ? 'Could not load submitted portable connectors.' : 'No portable connectors have been submitted yet.'}</p>
+        <p role="status" class="description">{unavailableKinds.includes('portable') ? 'Could not load submitted portable connectors.' : unifiedRows.some(isPortableRow) ? 'All submitted portable connectors are already configured.' : 'No portable connectors have been submitted yet.'}</p>
       {/if}
       <footer class="choose-actions"><Button variant="soft" disabled={picker.handingOff} onclick={picker.backToType}>Back</Button></footer>
     {:else}
@@ -174,7 +186,7 @@
   .icon { display: grid; place-items: center; width: 2.1rem; aspect-ratio: 1; border: 1px solid var(--admin-accent-border); border-radius: 30%; background: var(--admin-panel); color: var(--admin-accent); }
   footer { display: flex; justify-content: flex-end; margin-top: 1rem; padding-top: .875rem; border-top: 1px solid var(--admin-border); }
   .submitted { display: grid; gap: .5rem; list-style: none; padding: 0; }
-  .submitted :global(button) { align-items: flex-start; display: flex; gap: .75rem; height: auto; padding: .75rem; text-align: start; white-space: normal; width: 100%; }
+  .submitted :global(button) { align-items: flex-start; display: flex; gap: .75rem; height: auto; justify-content: flex-start; padding: .75rem; text-align: start; white-space: normal; width: 100%; }
   .submitted-copy { display: grid; gap: .25rem; }
   .choose-actions { justify-content: flex-start; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

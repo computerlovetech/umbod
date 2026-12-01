@@ -8,6 +8,7 @@ from .schema import (
     ACTOR_DRAFT_ID,
     ACTOR_REVISION_ID,
     DRAFT_ID,
+    DRAFT_KEY_PROJECTION,
     DRAFT_TABLE,
     REVISION_ACTOR_TABLE,
     REVISION_DRAFT_ID,
@@ -33,6 +34,21 @@ async def shared_draft(session: ReadSession, draft_id: UUID) -> DraftRow:
     if draft is None:
         raise DraftReadUnavailable("Could not read the draft revision")
     return draft
+
+
+async def shared_draft_ids(session: ReadSession, draft_ids: tuple[str, ...]) -> frozenset[str]:
+    confirmed: set[str] = set()
+    for start in range(0, len(draft_ids), 200):
+        batch = draft_ids[start : start + 200]
+        markers = await session.find_many(
+            SHARED_DRAFT_TABLE, Query(OneOf(SHARED_DRAFT_ID, batch), AllFields(), Unordered()),
+        )
+        if markers:
+            drafts = await session.find_many(
+                DRAFT_TABLE, Query(OneOf(DRAFT_ID, tuple(marker.draft_id for marker in markers)), DRAFT_KEY_PROJECTION, Unordered()),
+            )
+            confirmed.update(draft.draft_id for draft in drafts)
+    return frozenset(confirmed)
 
 
 async def shared_drafts(

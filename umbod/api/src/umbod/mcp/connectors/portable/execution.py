@@ -18,7 +18,9 @@ from umbod.core.connectors.portable.contracts import (
 )
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
+    PinnedPortableSourceUnavailable,
 )
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.readiness import (
     OFFLINE_PORTABLE_HTTP_ACCESS,
     prepare_portable_bundle,
@@ -244,6 +246,8 @@ class PortableToolExecution:
             return await prepare_portable_bundle(runtime, bundle)
         except _PortableAdmissionDenied:
             raise
+        except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
+            raise _PortableAdmissionDenied() from None
         except Exception:
             raise _PortableRuntimeFailed() from None
 

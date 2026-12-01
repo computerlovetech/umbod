@@ -12,7 +12,9 @@ from messaging.models import MessagingEvent
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
+from umbod.core.identity.portable import portable_permission_id
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.persistence import InsertCommand, TransactionMode
 from umbod.infrastructure.persistence.sqlite.database import SQLiteDatabase
@@ -96,9 +98,17 @@ async def test_legacy_description_override_upgrade_preserves_values_and_revision
 
     database = await _prepared_database(path)
     store = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+    connector_id = uuid4()
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=ManagedConnectorRow(
+            draft_id=str(uuid4()), connector_id=str(connector_id), revision_id=str(uuid4()), source_sha256="a" * 64,
+            profile_id="offline", status="inactive", declared_connector_id="probe", display_name="Portable probe",
+            description="Portable connector used to verify override migration",
+            configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
+        )))
     command = SetCapabilityDescriptionOverride(
         key=ConnectorCapabilityDescriptionKey(
-            kind="portable", connector_id="portable:3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189",
+            kind="portable", connector_id=portable_permission_id(connector_id),
         ),
         description="New Portable override",
         expected_revision=0,
@@ -118,7 +128,7 @@ async def test_legacy_description_override_upgrade_preserves_values_and_revision
 
 
 @pytest.mark.asyncio
-async def test_legacy_portable_submission_without_authored_description_uses_system_fallback(tmp_path: Path) -> None:
+async def test_portable_submission_without_authored_description_is_unavailable_after_schema_preparation(tmp_path: Path) -> None:
     path = tmp_path / "legacy-portable.sqlite"
     earlier = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
     await earlier.ensure_schema((MANAGED_CONNECTOR_TABLE,))
@@ -132,7 +142,8 @@ async def test_legacy_portable_submission_without_authored_description_uses_syst
         )))
 
     upgraded = await _prepared_database(path)
-    assert await DatabaseManagedCapabilityDescriptionReader(upgraded).read(connector_id) == "Connector capabilities"
+    with pytest.raises(ManagedCatalogUnavailable):
+        await DatabaseManagedCapabilityDescriptionReader(upgraded).read(connector_id)
 
 
 @pytest.mark.parametrize(

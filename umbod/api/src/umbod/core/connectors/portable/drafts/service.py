@@ -1,7 +1,7 @@
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
+from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
 
 from .errors import DraftAuthorRequired, InvalidDraftSource
 from .models import (
@@ -60,13 +60,17 @@ class PortableConnectorDrafts:
 
 
 def require_draft_author(caller: CallerContext) -> DraftAuthor:
-    subject = caller.subject
+    if caller.authentication not in (
+        AuthenticationProvenance.UPSTREAM_VERIFIED,
+        AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED,
+    ):
+        raise DraftAuthorRequired("An authenticated author is required")
+    return draft_author_from_identity(caller.subject)
+
+
+def draft_author_from_identity(subject: SubjectIdentity | UnavailableSubject) -> DraftAuthor:
     if (
-        caller.authentication not in (
-            AuthenticationProvenance.UPSTREAM_VERIFIED,
-            AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED,
-        )
-        or not isinstance(subject, SubjectIdentity)
+        not isinstance(subject, SubjectIdentity)
         or not isinstance(subject.issuer, DeclaredIssuer)
         or not subject.issuer.value.strip()
         or not subject.subject.strip()

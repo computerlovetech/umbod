@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { beforeNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import { onMount, tick, untrack } from 'svelte';
   import { parseConnectorCapability } from '#lib/admin/connector-capabilities.js';
@@ -11,8 +12,8 @@
   import ConnectorCapabilities from '../connectors/ConnectorCapabilities.svelte';
   import ConnectorDetailItem from '../connectors/ConnectorDetailItem.svelte';
   import ConnectorDetailSummary from '../connectors/ConnectorDetailSummary.svelte';
-  import ConnectorKindBadge from '../connectors/ConnectorKindBadge.svelte';
   import ConnectorReferenceGroup from '../connectors/ConnectorReferenceGroup.svelte';
+  import ConnectorStatusOverview from '../connectors/ConnectorStatusOverview.svelte';
   import CopyableValue from '../connectors/CopyableValue.svelte';
   import PublicationConfirmationModal from '../connectors/PublicationConfirmationModal.svelte';
   import UnifiedConnectorWorkspace from '../connectors/UnifiedConnectorWorkspace.svelte';
@@ -21,21 +22,28 @@
   import LoadingButton from '../shared/LoadingButton.svelte';
   import PortableConnectorConfiguration from './PortableConnectorConfiguration.svelte';
   import PortableConnectorTools from './PortableConnectorTools.svelte';
+  import PortableConnectorRevisions from './PortableConnectorRevisions.svelte';
   import { PortableCapabilityDescriptionSelection } from './portable-capability-description-selection.svelte.js';
   import { PortableConnectorWorkspaceState, type PortableConnectorConfigurationSelection, type PortableConnectorWorkspaceData } from './portable-connector-workspace-state.svelte.js';
+  import { portableDiagnosticMessage } from './portable-runtime-feedback.js';
 
   let { data, api, addConnector, configurationSelection, navigate }: {
     data: PortableConnectorWorkspaceData;
     api: PortableConnectors;
     addConnector: AddConnectorState;
     configurationSelection: PortableConnectorConfigurationSelection;
-    navigate: (href: string) => Promise<void>;
+    navigate: (href: string, options?: { invalidateAll: true; replaceState: true }) => Promise<void>;
   } = $props();
 
   const state = untrack(() => new PortableConnectorWorkspaceState(data, api, () => (page.shallow?.url ?? page.url).href));
   const descriptionSelection = new PortableCapabilityDescriptionSelection();
   const toast = useToast();
   const heading = $props.id();
+
+  beforeNavigate(({ from, to }) => {
+    if (!to || to.url.pathname !== from?.url.pathname ||
+      to.url.searchParams.get('connector') !== from.url.searchParams.get('connector')) state.revision?.closeReview();
+  });
 
   onMount(() => {
     const dispose = state.initialize();
@@ -49,6 +57,8 @@
 
   onMount(() => addConnector.registerSetup({
     kind: 'portable',
+    selectedConnectorId: state.configuration?.connector.id,
+    configureSelected,
     nativeAvailable: () => state.data.nativeAvailable,
     nativeUnavailable: () => state.data.unavailableKinds.includes('native'),
     disabled: () => false
@@ -56,6 +66,7 @@
 
   async function select(row: PortableConnectorRow): Promise<void> {
     if (row.id === state.configuration?.connector.id) return;
+    state.revision?.closeReview();
     try {
       await navigate(connectorWorkspaceHref(row, state.requestedCapability));
     } catch {
@@ -63,12 +74,22 @@
     }
   }
 
+  function configureSelected(): boolean {
+    const connectorId = state.configuration?.connector.id;
+    if (!connectorId || state.revision?.busy) return false;
+    configurationSelection.open(connectorId);
+    return true;
+  }
+
   async function configure(row: PortableConnectorRow): Promise<void> {
     state.closeActionMenu();
+    if (row.id === state.configuration?.connector.id) {
+      configureSelected();
+      return;
+    }
+    state.revision?.closeReview();
     try {
-      if (row.id !== state.configuration?.connector.id) {
-        await navigate(connectorWorkspaceHref(row, state.requestedCapability));
-      }
+      await navigate(connectorWorkspaceHref(row, state.requestedCapability));
       configurationSelection.open(row.id);
     } catch {
       toast.error('Could not open this portable connector. Try again.');
@@ -78,6 +99,16 @@
   function editCapabilityDescription(connectorId: string): void {
     state.closeActionMenu();
     descriptionSelection.open(connectorId);
+  }
+
+  async function deleteConnector(): Promise<void> {
+    const href = await state.confirmDeletion();
+    if (!href) return;
+    try {
+      await navigate(href, { invalidateAll: true, replaceState: true });
+    } catch {
+      toast.error('The connector was deleted, but the workspace could not refresh.');
+    }
   }
 
   async function closeConfiguration(connectorId: string): Promise<void> {
@@ -109,48 +140,80 @@
   />
 {/if}
 
+{#if state.pendingDeletion}
+  <ModalShell title={`Delete ${state.pendingDeletion.name}?`} titleId={`${heading}-delete`}
+    descriptionId={`${heading}-delete-description`} close={() => { void focusActionMenu(state.cancelDeletion()); }}
+    closeDisabled={state.deleting} role="alertdialog" --modal-width="28rem" --modal-overflow="auto">
+    <p id={`${heading}-delete-description`} class="deletion-description">This permanently removes the connector and its saved configuration. Its source draft is kept.</p>
+    {#if state.deletionError}
+      <p class="error" role="alert">{state.deletionError}</p>
+    {/if}
+    <div class="deletion-actions">
+      <Button variant="secondary" data-dialog-cancel disabled={state.deleting}
+        onclick={() => { void focusActionMenu(state.cancelDeletion()); }}>Cancel</Button>
+      <LoadingButton variant="danger" label="Delete connector" loading={state.deleting} loadingLabel="Deleting connector"
+        onclick={deleteConnector} />
+    </div>
+  </ModalShell>
+{/if}
+
 <UnifiedConnectorWorkspace
   kind="portable"
   items={state.items}
   unifiedRows={state.data.unifiedRows}
   unavailableKinds={state.data.unavailableKinds}
-  selectedId={state.configuration?.connector.id}
+  selectedId={state.selectedId}
   detailLabel="Portable connector detail"
   rowForItem={(row) => row}
   onselect={select}
 >
   {#snippet actions(row)}
-    <div id={`${heading}-actions-${row.id}`}>
+    <div class="portable-actions" id={`${heading}-actions-${row.id}`}>
       <AdminSidebarActionMenu open={state.actionMenuConnectorId === row.id} label={`Open actions for ${row.name}`} tooltip="Connector actions"
         onopenchange={(open) => state.setActionMenuOpen(row.id, open)}>
         {#snippet menu()}
           {@const runtime = state.publicationRuntimeFor(row.id)}
           {@const action = runtime?.publicationAction}
-          <Button variant="unstyled" type="button" role="menuitem" onclick={() => configure(row)}>Configure</Button>
+          <Button variant="unstyled" type="button" role="menuitem"
+            disabled={row.id === state.configuration?.connector.id && state.revision?.busy}
+            onclick={() => configure(row)}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => editCapabilityDescription(row.id)}>Edit capability description</Button>
           {#if runtime && action}
             <LoadingButton variant="unstyled" type="button" role="menuitem" label={action}
               loading={runtime.isSavingPublication()} loadingLabel="Updating publication"
               disabled={runtime.controlsDisabled} onclick={() => state.requestPublication(row, action)} />
           {/if}
+          {#if row.id === state.selectedId}
+            <Button variant="unstyled" class="portable-delete" type="button" role="menuitem" disabled={!state.canDelete}
+              onclick={() => state.requestDeletion(row)}>Delete</Button>
+          {/if}
         {/snippet}
       </AdminSidebarActionMenu>
     </div>
   {/snippet}
   {#snippet detail()}
-    {#if state.configuration && state.tools && state.runtime}
+    {#if state.selectedId && state.configuration && state.tools && state.runtime}
       {@const connector = state.configuration.connector}
       {@const runtime = state.runtime}
       {@const tools = state.tools}
       <ConnectorDetailSummary headingId={heading} title={connector.name} publicationStatus={runtime.publicationStatus}>
         {#snippet description()}<p>{connector.description}</p>{/snippet}
         {#snippet statusOverview()}
-          <div class="status">
-            <ConnectorKindBadge label="Portable" />
-            <span>{portableConfigurationStatus(connector.configured)}</span>
-            {#if runtime.readiness}<span>{runtime.readiness}</span>{/if}
-            <a href="/admin/access/permissions/connectors">Manage access</a>
-          </div>
+          {@const readiness = runtime.readiness}
+          {@const toolCount = tools.count}
+          <ConnectorStatusOverview
+            spotlight={{
+              label: 'Runtime readiness',
+              value: readiness ? portableDiagnosticMessage(readiness) : runtime.status === 'loading' ? 'Loading…' : 'Unavailable',
+              icon: readiness === 'ready' ? 'check' : readiness ? 'warning' : 'unknown',
+              tone: readiness === 'ready' ? 'success' : readiness ? 'warning' : 'neutral'
+            }}
+            entries={[
+              { label: 'Connector type', value: 'Portable', icon: 'source' },
+              { label: 'Configuration', value: portableConfigurationStatus(connector.configured), icon: connector.configured ? 'check' : 'unknown' },
+              { label: 'Tool inventory', value: toolCount === undefined ? (tools.inventory.status === 'loading' ? 'Loading…' : 'Unavailable') : (toolCount === 1 ? '1 tool' : `${toolCount} tools`), icon: 'tools' }
+            ]}
+          />
           {#if runtime.status === 'loading'}
             <p class="runtime-feedback" role="status">Loading runtime state…</p>
           {:else if runtime.status === 'expired'}
@@ -171,6 +234,9 @@
             <ConnectorDetailItem label="Connector ID" variant="detail"><CopyableValue value={connector.id} inlineLabel="connector ID" /></ConnectorDetailItem>
           </ConnectorReferenceGroup>
         {/snippet}
+        {#if state.revision}
+          <PortableConnectorRevisions state={state.revision} connectorName={connector.name} detailHeadingId={heading} />
+        {/if}
         <ConnectorCapabilities selected={parseConnectorCapability(state.requestedCapability)}
           counts={{ tools: tools.count, prompts: 0, resources: 0 }} currentUrl={new URL((page.shallow?.url ?? page.url).href)}>
           {#snippet children(activeCapability)}
@@ -200,7 +266,8 @@
   .empty { color: var(--admin-muted); }
   .empty-capability-heading { font-size: 1rem; margin: 0 0 .875rem; }
   .runtime-feedback { align-items: center; color: var(--admin-muted); display: flex; flex-wrap: wrap; font-size: .8125rem; gap: .75rem; margin-top: .75rem; }
+  .portable-actions :global(.portable-delete[role='menuitem']) { color: var(--admin-danger-text); }
   .error { color: var(--admin-danger); }
-  .status a { color: var(--admin-accent); }
-  .status { align-items: center; color: var(--admin-muted); display: flex; flex-wrap: wrap; font-size: .8125rem; gap: .5rem 1rem; margin-top: 1rem; }
+  .deletion-description { color: var(--admin-muted); }
+  .deletion-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin-top: 1.5rem; }
 </style>

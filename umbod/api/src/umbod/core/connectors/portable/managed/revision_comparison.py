@@ -126,7 +126,7 @@ def _manifest_blockers(
     blockers: list[ContractBlocker] = []
     if baseline.connector_id != candidate.connector_id:
         blockers.append("connector_identity_changed")
-    if tools.added or tools.removed:
+    if tools.removed:
         blockers.append("operation_set_changed")
     try:
         check_managed_manifest_metadata(candidate)

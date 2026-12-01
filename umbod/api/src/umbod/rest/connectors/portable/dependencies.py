@@ -6,7 +6,7 @@ from fastapi import Depends, HTTPException, Request
 from umbod.core.callers import CallerContext
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
 from umbod.core.connectors.portable.drafts import (
-    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthorRequired, PortableConnectorDrafts, require_draft_author,
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthorRequired, PortableConnectorDrafts, draft_author_from_identity,
 )
 
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
@@ -19,20 +19,26 @@ from umbod.core.connectors.portable.managed.catalog_models import SavedConfigura
 from umbod.core.connectors.portable.managed.catalog_store import (
     DatabaseManagedConnectorCatalogStore,
 )
+from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL_EXPOSURE_MODES
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_ports import SavedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.revision_application import (
     PortableRevisionApplication, RevisionApplyError, RevisionApplyErrorCode,
 )
-from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
-from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
+from umbod.core.connectors.portable.managed.revision_application_store import (
+    DatabaseRevisionApplicationStore, DatabaseRevisionReviewStore,
+)
+from umbod.core.connectors.portable.managed.revision_inspection import (
+    CheckedRevisionPair, PortableRevisionInspection, RevisionInspectionFailure,
+)
+from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReview, RevisionStatusReader
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
-from umbod.core.persistence import ReadSession
+from umbod.core.persistence import Database, ReadSession
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.rest.authentication.deps import get_caller_context
@@ -70,6 +76,21 @@ PortableCatalogAccess = Annotated[
 ]
 
 
+async def get_portable_connector_deletion(
+    _administrator: Annotated[AdministratorRole, Depends(require_settings_administrator)],
+    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+) -> ManagedConnectorDeletion:
+    runtime = factories.persistence_runtime
+    try:
+        await runtime.readiness.ensure_ready()
+    except Exception:
+        raise ManagedCatalogUnavailable() from None
+    return DatabaseManagedConnectorDeletion(runtime.database)
+
+
+PortableDeletionAccess = Annotated[ManagedConnectorDeletion, Depends(get_portable_connector_deletion)]
+
+
 class ConfiguredPortableReadiness:
     def __init__(
         self,
@@ -82,8 +103,11 @@ class ConfiguredPortableReadiness:
     async def configuration_state(self, connector_id: UUID) -> SavedPortableReadiness:
         return await self._store.read_status(connector_id)
 
-    async def pinned_source_is_available(self, connector_id: UUID) -> bool:
-        return await self._readiness.pinned_source_is_available(connector_id)
+    async def pin_is_available(self, connector_id: UUID) -> bool:
+        return await self._readiness.pin_is_available(connector_id)
+
+    async def has_authored_description(self, connector_id: UUID) -> bool:
+        return await self._store.has_authored_description(connector_id)
 
     async def establish(self, connector_id: UUID) -> bool:
         return await self._readiness.establish(connector_id)
@@ -159,7 +183,7 @@ def require_portable_apply_author(
     caller: Annotated[CallerContext, Depends(get_caller_context)],
 ) -> AdministratorDraftAuthor:
     try:
-        return AdministratorDraftAuthor(require_draft_author(caller))
+        return AdministratorDraftAuthor(draft_author_from_identity(caller.subject))
     except DraftAuthorRequired:
         raise HTTPException(status_code=401, detail="Unauthorized") from None
 
@@ -167,31 +191,102 @@ def require_portable_apply_author(
 PortableApplyAuthor = Annotated[AdministratorDraftAuthor, Depends(require_portable_apply_author)]
 
 
-async def get_portable_revision_application(
-    request: Request,
+class PortableRevisionAuthoring:
+    def __init__(self, settings: SystemSettingsAccess) -> None:
+        self._settings = settings
+
+    async def enabled(self) -> bool:
+        await self._ensure_ready()
+        try:
+            return await self._settings.service.get_portable_connectors_enabled(self._settings.actor)
+        except Exception:
+            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+
+    async def allows_application(self) -> bool:
+        await self._ensure_ready()
+        try:
+            return await self._settings.service.allows_portable_connector_drafts()
+        except Exception:
+            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+
+    async def _ensure_ready(self) -> None:
+        try:
+            await self._settings.ensure_ready()
+        except Exception:
+            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+
+
+def get_portable_revision_authoring(_author: PortableApplyAuthor, settings: SystemSettingsAccess) -> PortableRevisionAuthoring:
+    return PortableRevisionAuthoring(settings)
+
+
+PortableRevisionAuthoringAccess = Annotated[PortableRevisionAuthoring, Depends(get_portable_revision_authoring)]
+
+
+def get_portable_revision_status_reader(
     _author: PortableApplyAuthor,
-    settings: SystemSettingsAccess,
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> PortableRevisionApplication:
+) -> RevisionStatusReader:
+    return DatabaseRevisionReviewStore(factories.persistence_runtime.database)
+
+
+PortableRevisionStatusAccess = Annotated[RevisionStatusReader, Depends(get_portable_revision_status_reader)]
+
+
+def _portable_revision_runtime(request: Request) -> AdminPortableRuntime:
+    runtime = getattr(request.state, "admin_portable_runtime", None)
+    if not isinstance(runtime, AdminPortableRuntime):
+        raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
+    return runtime
+
+
+async def _open_revision_inspection(database: Database, runtime: AdminPortableRuntime) -> PortableRevisionInspection:
     try:
-        await settings.ensure_ready()
-        enabled = await settings.service.allows_portable_connector_drafts()
-    except Exception:
-        raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
-    if not enabled:
-        raise HTTPException(409, detail={"code": "portable_drafts_disabled"})
-    try:
-        runtime = request.state.admin_portable_runtime
-        if not isinstance(runtime, AdminPortableRuntime):
-            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
         validator = await runtime.draft_validator()
     except Exception:
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
-    database = factories.persistence_runtime.database
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
     validation = PortableDraftValidation(drafts, validator, max_concurrent_validations=1)
+    return PortableRevisionInspection(drafts, validation)
+
+
+class DeferredPortableRevisionInspection:
+    def __init__(self, database: Database, request: Request) -> None:
+        self._database = database
+        self._request = request
+
+    async def check_exact_pair(
+        self, author: AdministratorDraftAuthor, draft_id: UUID, baseline_revision_id: UUID, candidate_revision_id: UUID,
+    ) -> CheckedRevisionPair | RevisionInspectionFailure:
+        inspection = await _open_revision_inspection(self._database, _portable_revision_runtime(self._request))
+        return await inspection.check_exact_pair(author, draft_id, baseline_revision_id, candidate_revision_id)
+
+
+def get_portable_revision_review(
+    request: Request,
+    authoring: PortableRevisionAuthoringAccess,
+    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+) -> PortableRevisionReview:
+    database = factories.persistence_runtime.database
+    return PortableRevisionReview(
+        DatabaseRevisionReviewStore(database), DeferredPortableRevisionInspection(database, request), authoring.enabled,
+    )
+
+
+PortableRevisionReviewAccess = Annotated[PortableRevisionReview, Depends(get_portable_revision_review)]
+
+
+async def get_portable_revision_application(
+    request: Request,
+    authoring: PortableRevisionAuthoringAccess,
+    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+) -> PortableRevisionApplication:
+    if not await authoring.allows_application():
+        raise RevisionApplyError(RevisionApplyErrorCode.DRAFTS_DISABLED)
+    runtime = _portable_revision_runtime(request)
+    database = factories.persistence_runtime.database
     return PortableRevisionApplication(
-        DatabaseRevisionApplicationStore(database), PortableRevisionInspection(drafts, validation), runtime,
+        DatabaseRevisionApplicationStore(database), await _open_revision_inspection(database, runtime), runtime,
     )
 
 
