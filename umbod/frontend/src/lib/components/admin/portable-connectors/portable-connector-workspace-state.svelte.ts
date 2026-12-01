@@ -115,13 +115,13 @@ export class PortableConnectorWorkspaceState {
 
   closeActionMenu = (): void => { this.#actionMenuConnectorId = undefined; };
 
-  publicationRuntimeFor(connectorId: string): PortableRuntimeState | undefined {
-    if (connectorId !== this.data.selected?.id || connectorId !== this.configuration?.connector.id) return undefined;
+  #publicationRuntimeFor(connectorId: string): PortableRuntimeState | undefined {
+    if (connectorId !== this.selectedId) return undefined;
     return this.runtime;
   }
 
   requestPublication = (row: PortableConnectorRow, action: PublicationAction): void => {
-    const runtime = this.publicationRuntimeFor(row.id);
+    const runtime = this.#publicationRuntimeFor(row.id);
     if (this.#pendingPublication || !runtime || runtime.controlsDisabled || runtime.publicationAction !== action) return;
     this.#pendingPublication = { connectorId: row.id, connectorName: row.name, action };
     this.closeActionMenu();
@@ -137,7 +137,7 @@ export class PortableConnectorWorkspaceState {
     const pending = this.#pendingPublication;
     if (!pending) return undefined;
     this.cancelPublication();
-    const runtime = this.publicationRuntimeFor(pending.connectorId);
+    const runtime = this.#publicationRuntimeFor(pending.connectorId);
     if (runtime && !runtime.controlsDisabled && runtime.publicationAction === pending.action) {
       void runtime.changePublication();
     }

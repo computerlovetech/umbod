@@ -58,7 +58,10 @@
   const toast = useToast();
   const toolsRoute = new OpenApiConnectorToolsBrowserRoute();
   const detailsRoute = new OpenApiConnectorDetailsBrowserRoute();
-  const initialSelectionId = untrack(() => (page.shallow?.url ?? page.url).searchParams.get('connector') ?? data.selectedConnectorId ?? connectors[0]?.id);
+  const initialSelectionId = untrack(() => {
+    const requested = (page.shallow?.url ?? page.url).searchParams.get('connector');
+    return connectors.find((connector) => connector.id === requested)?.id ?? data.selectedConnectorId ?? connectors[0]?.id;
+  });
   const state = new OpenApiConnectorListState({
     connectors: untrack(() => connectors),
     initialConnectorId: initialSelectionId,

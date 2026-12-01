@@ -294,25 +294,13 @@ test('leaving a connector clears its configuration dialog and aborts its check',
   expect(element('dialog form').textContent).not.toContain('Configuration check passed.');
 });
 
-test('Configure on another connector selects it without opening the wrong configuration', async (): Promise<void> => {
-  const { configurationSelection, getConfiguration, navigate } = show(async () => toolsResponse);
-  await tick();
-  press(`Open actions for ${second.name}`);
-  await tick();
-  press('Configure');
-  await vi.waitFor(() => expect(configurationSelection.connectorId).toBe(second.id));
-  expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=tools');
-  expect(document.querySelector('dialog')).toBeNull();
-  expect(getConfiguration).not.toHaveBeenCalled();
-});
-
-test('edits the clicked Portable row using the shared modal without leaving the Tools deep link', async (): Promise<void> => {
+test('edits the selected Portable connector without leaving its Tools deep link', async (): Promise<void> => {
   overrideApi.get.mockResolvedValue({
     connector_kind: 'portable', connector_id: second.id,
     base_description: 'Submitted search description', effective_description: 'Submitted search description',
     override: { state: 'system', revision: 0 }
   });
-  const { url, navigate, getConfiguration } = show(async () => toolsResponse);
+  const { url, navigate, getConfiguration } = show(async () => toolsResponse, 'tools', {}, second);
   await openActions(second);
   press('Edit capability description');
   await vi.waitFor(() => expect(element<HTMLTextAreaElement>('dialog textarea[readonly]').value).toBe('Submitted search description'));
@@ -325,7 +313,7 @@ test('edits the clicked Portable row using the shared modal without leaving the 
   expect(navigate).not.toHaveBeenCalled();
   expect(getConfiguration).not.toHaveBeenCalled();
   expect(url.searchParams.get('capability')).toBe('tools');
-  expect(url.searchParams.get('connector')).toBe(selected.id);
+  expect(url.searchParams.get('connector')).toBe(second.id);
 });
 
 test('checks current unsaved values when a runtime is loaded and supported, without saving or refreshing', async (): Promise<void> => {
@@ -528,25 +516,23 @@ async function requestPublication(action: 'Publish' | 'Unpublish'): Promise<HTML
   return confirm;
 }
 
-test('only the selected row offers publication after its runtime loads, and cancel restores focus without writing', async (): Promise<void> => {
+test('only the selected row has a menu, with publication available once its runtime loads', async (): Promise<void> => {
   const runtime = Promise.withResolvers<PortableConnectorRuntime>();
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockReturnValue(runtime.promise);
   const setPublication = vi.fn<PortableConnectors['setPublication']>();
   const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, setPublication });
   await openActions();
+  expect(button(`Open actions for ${second.name}`)).toBeUndefined();
+  expect(button('Configure')).toBeDefined();
+  expect(button('Edit capability description')).toBeDefined();
+  expect(button('Delete')).toBeDefined();
   expect(button('Publish')).toBeUndefined();
 
   runtime.resolve(stagedRuntime);
   await vi.waitFor(() => expect(button('Publish')).toBeDefined());
   press(`Open actions for ${selected.name}`);
   await tick();
-  await openActions(second);
-  expect(button('Configure')).toBeDefined();
-  expect(button('Publish')).toBeUndefined();
-  expect(button('Unpublish')).toBeUndefined();
   expect(getRuntime).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal));
-  press(`Open actions for ${second.name}`);
-  await tick();
 
   await requestPublication('Publish');
   expect(setPublication).not.toHaveBeenCalled();

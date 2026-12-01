@@ -17,16 +17,17 @@ afterEach(async (): Promise<void> => {
 test('keeps the same icon mounted when a connector becomes a peer or its link changes', async (): Promise<void> => {
   const mcp: UnifiedConnectorRow = { kind: 'mcp', id: 'mcp-id', name: 'Svelte', status: 'Published', iconDataUrl: '/svelte.svg' };
   const portable: UnifiedConnectorRow = { kind: 'portable', id: 'portable-id', name: 'Svelte', description: '', configured: true };
-  const inventory = [mcp, portable];
+  const unselectedMcp: UnifiedConnectorRow = { ...mcp, id: 'other-mcp-id', name: 'Other MCP' };
+  const inventory = [mcp, portable, unselectedMcp];
   const inventoryByPage = new SvelteMap([['current', inventory]]);
   const currentInventory = (): readonly UnifiedConnectorRow[] => inventoryByPage.get('current') ?? inventory;
   const sidebar = new ConnectorWorkspaceSidebarState();
   const url = new SvelteURL('https://umbod.test/admin/downstream-mcp-connectors');
   const onselectMcp = vi.fn<(id: string) => void>();
   const onselectPortable = vi.fn<(id: string) => void>();
-  const mcpActions = createRawSnippet<[string]>(() => ({ render: (): string => '<button>MCP actions</button>' }));
+  const mcpActions = createRawSnippet<[string]>((id) => ({ render: (): string => `<button>Actions for ${id()}</button>` }));
   const portableActions = createRawSnippet<[string]>(() => ({ render: (): string => '<button>Portable actions</button>' }));
-  const unregisterMcp = sidebar.register(inventory, { kind: 'mcp', items: [mcp], selectedId: mcp.id, detailLabel: 'MCP detail', onselect: onselectMcp, actions: mcpActions });
+  const unregisterMcp = sidebar.register(inventory, { kind: 'mcp', items: [mcp, unselectedMcp], selectedId: mcp.id, detailLabel: 'MCP detail', onselect: onselectMcp, actions: mcpActions });
   const target = document.createElement('div');
   document.body.append(target);
   const frame = mount(ConnectorWorkspaceFrame, { target, props: {
@@ -39,26 +40,28 @@ test('keeps the same icon mounted when a connector becomes a peer or its link ch
   await tick();
 
   const list = target.querySelector<HTMLUListElement>('ul[aria-label="Connectors"]');
-  const firstRow = list?.firstElementChild;
-  const image = firstRow?.querySelector('img');
+  const iconRow = list?.children[1];
+  const image = iconRow?.querySelector('img');
   expect(image).toBeInstanceOf(HTMLImageElement);
   expect(list?.querySelector('button[aria-pressed="true"]')?.textContent).toContain(mcp.name);
-  expect(list?.textContent).toContain('MCP actions');
+  expect(list?.textContent).toContain('Actions for mcp-id');
+  expect(list?.textContent).not.toContain('Actions for other-mcp-id');
+  expect(list?.textContent).not.toContain('Portable actions');
 
-  const nextInventory = [{ ...mcp }, { ...portable }];
+  const nextInventory = inventory.map((row) => ({ ...row }));
   inventoryByPage.set('current', nextInventory);
   await tick();
-  expect(list?.textContent).not.toContain('MCP actions');
-  expect(list?.querySelector('img')).toBe(image);
+  expect(list?.textContent).not.toContain('Actions for mcp-id');
+  expect(iconRow?.querySelector('img')).toBe(image);
 
   sidebar.register(nextInventory, { kind: 'portable', items: [portable], selectedId: portable.id, detailLabel: 'Portable detail', onselect: onselectPortable, actions: portableActions });
   unregisterMcp();
   await tick();
 
   expect(target.querySelector('ul[aria-label="Connectors"]')).toBe(list);
-  expect(list?.firstElementChild).toBe(firstRow);
-  expect(list?.querySelector('img')).toBe(image);
-  expect(list?.textContent).not.toContain('MCP actions');
+  expect(list?.children[1]).toBe(iconRow);
+  expect(iconRow?.querySelector('img')).toBe(image);
+  expect(list?.textContent).not.toContain('Actions for mcp-id');
   expect(list?.textContent).toContain('Portable actions');
   const selected = list?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
   expect(selected?.textContent).toContain(portable.name);
@@ -69,6 +72,6 @@ test('keeps the same icon mounted when a connector becomes a peer or its link ch
   url.searchParams.set('capability', 'prompts');
   await tick();
 
-  expect(list?.querySelector('a')?.getAttribute('href')).toBe('/admin/downstream-mcp-connectors?connector=mcp-id&capability=prompts');
-  expect(list?.querySelector('img')).toBe(image);
+  expect(iconRow?.querySelector('a')?.getAttribute('href')).toBe('/admin/downstream-mcp-connectors?connector=mcp-id&capability=prompts');
+  expect(iconRow?.querySelector('img')).toBe(image);
 });

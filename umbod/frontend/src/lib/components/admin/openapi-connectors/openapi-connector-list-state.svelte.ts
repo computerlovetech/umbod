@@ -85,8 +85,7 @@ export class OpenApiConnectorListState {
   };
 
   setMenuOpen = (connectorId: string, open: boolean): void => {
-    this.view.setMenuOpen(connectorId, open);
-    if (open) this.selectConnector(connectorId);
+    if (connectorId === this.selectedConnectorId) this.view.setMenuOpen(connectorId, open);
   };
 
   loadOperations = async (connector: OpenApiConnectorListItem): Promise<void> => {

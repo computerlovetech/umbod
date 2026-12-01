@@ -151,6 +151,8 @@ export class ConnectorListState {
         : undefined,
       url: options.selectionUrl ?? new InMemorySelectionUrlAdapter(),
       onSelectionChange: () => {
+        this.closeMenu();
+        this.cancelPublication();
         this.visibleAction = null;
         this.capabilityDescriptionConnectorId = null;
         this.resetToolActivationDrafts();
@@ -185,8 +187,7 @@ export class ConnectorListState {
   };
 
   setMenuOpen = (connectorId: string, open: boolean): void => {
-    this.openMenuConnectorId = open ? connectorId : null;
-    if (open) this.selectConnector(connectorId);
+    if (connectorId === this.selectedConnectorId) this.openMenuConnectorId = open ? connectorId : null;
   };
 
   showConfiguration = (connectorId: string): void => {

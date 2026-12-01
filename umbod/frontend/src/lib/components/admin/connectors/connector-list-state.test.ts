@@ -74,12 +74,17 @@ describe('connector list state', () => {
     expect(state.selectedConnector?.id).toBe('connector-b');
   });
 
-  test('opens row actions and preserves explicit panel behavior', () => {
+  test('opens actions only for the selected connector and preserves explicit panel behavior', () => {
     const state = new ConnectorListState([
       createConnector({ id: 'connector-a', name: 'Connector A' }),
       createConnector({ id: 'connector-b', name: 'Connector B' })
     ]);
 
+    state.setMenuOpen('connector-b', true);
+    expect(state.selectedConnector?.id).toBe('connector-a');
+    expect(state.openMenuConnectorId).toBeNull();
+
+    state.selectConnector('connector-b');
     state.setMenuOpen('connector-b', true);
 
     expect(state.selectedConnector?.id).toBe('connector-b');

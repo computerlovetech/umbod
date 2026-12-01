@@ -16,12 +16,12 @@ import DownstreamMcpPageContent from '../downstream-mcp-connectors/DownstreamMcp
 import ConnectorList from './ConnectorList.svelte';
 import OpenApiConnectorList from '../openapi-connectors/OpenApiConnectorList.svelte';
 
-const navigation = vi.hoisted(() => ({ path: '/admin/connectors', capability: 'tools' }));
+const navigation = vi.hoisted(() => ({ path: '/admin/connectors', capability: 'tools', shallowSelection: 'b' }));
 const submission = vi.hoisted(() => ({ update: vi.fn<BrowserSubmitUpdate>().mockResolvedValue(undefined) }));
 vi.mock('$app/state', () => ({ navigating: { to: null, from: null }, page: {
   state: {},
   get url(): URL { return new URL(`${navigation.path}?connector=a&capability=${navigation.capability}`, 'https://umbod.test'); },
-  get shallow(): { url: URL } { return { url: new URL(`${navigation.path}?connector=b&capability=${navigation.capability}`, 'https://umbod.test') }; }
+  get shallow(): { url: URL } { return { url: new URL(`${navigation.path}?connector=${navigation.shallowSelection}&capability=${navigation.capability}`, 'https://umbod.test') }; }
 } }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), refreshAll: vi.fn(), replaceState: vi.fn() }));
 vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }) }));
@@ -51,6 +51,7 @@ afterEach(async (): Promise<void> => {
   document.body.replaceChildren();
   navigation.path = '/admin/connectors';
   navigation.capability = 'tools';
+  navigation.shallowSelection = 'b';
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
@@ -161,6 +162,25 @@ test('MCP refreshed data for A reloads shallow-selected B without seeding A cata
 function openApiConnector(id: string): OpenApiConnectorListItem {
   return { id, name: `OpenAPI ${id}`, toolNamePrefix: id, capabilityDescription: `Description ${id}`, publicationStatus: 'Draft', canPublish: true, canUnpublish: false, canImport: true, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', tools: [] };
 }
+
+test('an outdated OpenAPI bookmark still offers actions for the fallback connector', async (): Promise<void> => {
+  navigation.path = '/admin/openapi-connectors';
+  navigation.capability = 'prompts';
+  navigation.shallowSelection = 'removed';
+  component = mount(OpenApiConnectorList, { target: document.body, props: {
+    data: { status: 'ready', connectors: [openApiConnector('a'), openApiConnector('b')], selectedConnectorId: 'a', selectedDetail: openApiConnector('a') },
+    onconfigure: vi.fn()
+  } });
+  await tick();
+  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Open actions for OpenAPI a"]');
+  if (!trigger) throw new Error('Missing actions for the selected connector');
+  expect(document.querySelector('button[aria-label="Open actions for OpenAPI b"]')).toBeNull();
+  trigger.click();
+  await tick();
+  expect(trigger.getAttribute('aria-expanded')).toBe('true');
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('Configure');
+  expect(document.querySelector('[aria-current="page"]')?.textContent).toContain('Prompts');
+});
 
 test.each(['tools', 'prompts'])('OpenAPI refreshed data for A reloads shallow-selected B on %s without changing the URL', async (capability): Promise<void> => {
   navigation.path = '/admin/openapi-connectors';

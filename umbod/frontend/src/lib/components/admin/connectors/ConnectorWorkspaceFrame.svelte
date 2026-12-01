@@ -73,7 +73,9 @@
           <span class="connector-meta">{metadataFor(item)}</span>
         {/snippet}
         {#snippet actions(item)}
-          {@render active?.actions(item.id)}
+          {#if active && item.id === active.selectedId}
+            {@render active.actions(item.id)}
+          {/if}
         {/snippet}
       </ConnectorSidebarList>
     {/if}

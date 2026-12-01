@@ -81,19 +81,9 @@
     return true;
   }
 
-  async function configure(row: PortableConnectorRow): Promise<void> {
+  function configure(): void {
     state.closeActionMenu();
-    if (row.id === state.configuration?.connector.id) {
-      configureSelected();
-      return;
-    }
-    state.revision?.closeReview();
-    try {
-      await navigate(connectorWorkspaceHref(row, state.requestedCapability));
-      configurationSelection.open(row.id);
-    } catch {
-      toast.error('Could not open this portable connector. Try again.');
-    }
+    configureSelected();
   }
 
   function editCapabilityDescription(connectorId: string): void {
@@ -172,21 +162,18 @@
       <AdminSidebarActionMenu open={state.actionMenuConnectorId === row.id} label={`Open actions for ${row.name}`} tooltip="Connector actions"
         onopenchange={(open) => state.setActionMenuOpen(row.id, open)}>
         {#snippet menu()}
-          {@const runtime = state.publicationRuntimeFor(row.id)}
+          {@const runtime = state.runtime}
           {@const action = runtime?.publicationAction}
           <Button variant="unstyled" type="button" role="menuitem"
-            disabled={row.id === state.configuration?.connector.id && state.revision?.busy}
-            onclick={() => configure(row)}>Configure</Button>
+            disabled={state.revision?.busy} onclick={configure}>Configure</Button>
           <Button variant="unstyled" type="button" role="menuitem" onclick={() => editCapabilityDescription(row.id)}>Edit capability description</Button>
           {#if runtime && action}
             <LoadingButton variant="unstyled" type="button" role="menuitem" label={action}
               loading={runtime.isSavingPublication()} loadingLabel="Updating publication"
               disabled={runtime.controlsDisabled} onclick={() => state.requestPublication(row, action)} />
           {/if}
-          {#if row.id === state.selectedId}
-            <Button variant="unstyled" class="portable-delete" type="button" role="menuitem" disabled={!state.canDelete}
-              onclick={() => state.requestDeletion(row)}>Delete</Button>
-          {/if}
+          <Button variant="unstyled" class="portable-delete" type="button" role="menuitem" disabled={!state.canDelete}
+            onclick={() => state.requestDeletion(row)}>Delete</Button>
         {/snippet}
       </AdminSidebarActionMenu>
     </div>
