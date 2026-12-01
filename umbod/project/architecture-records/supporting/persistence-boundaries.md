@@ -1,6 +1,6 @@
 # Backend-Neutral Persistence Module Boundaries — supporting detail
 
-Preserved from [ADR-001: Backend-Neutral Persistence Module Boundaries](../ADR-001-backend-neutral-persistence.md). These details remain part of the accepted record; relocation does not change their authority or claim that implementation or verification is complete.
+Supporting details for [ADR-001: Backend-Neutral Persistence Module Boundaries](../ADR-001-backend-neutral-persistence.md). These details describe the accepted boundaries, not implementation or verification status.
 
 ## Detailed decision constraints
 
@@ -52,9 +52,7 @@ api/src/
 │   │       │   ├── compiler.py
 │   │       │   ├── value_mapping.py
 │   │       │   ├── readiness.py
-│   │       │   └── migrations/
-│   │       │       ├── plan.py
-│   │       │       └── versions/
+│   │       │   └── schema_preparation.py
 │   │       └── postgresql/
 │   │           └── README.md
 │   ├── rest/
@@ -68,7 +66,7 @@ api/src/
     └── ports.py
 ```
 
-The PostgreSQL directory is an architectural placeholder only. It must not contain a partial driver, compiler, migration implementation, or runtime branch before PostgreSQL work begins.
+The PostgreSQL directory is an architectural placeholder only. It must not contain a partial driver, compiler, schema preparation, or runtime branch before PostgreSQL work begins.
 
 ### Target architecture
 
@@ -116,7 +114,7 @@ flowchart TB
             SQLiteDatabase[SQLiteDatabase]
             SQLiteCompiler[Compiler and value mapping]
             SQLiteReadiness[SQLite readiness]
-            SQLiteMigrations["migrations/<br/>ordered legacy-safe plan"]
+            SQLiteSchemaPreparation["Current schema preparation"]
         end
 
         subgraph PostgreSQL["postgresql/ — future sibling"]
@@ -135,7 +133,7 @@ flowchart TB
     Provider -. future .-> PostgreSQLDriver
     Readiness --> InMemoryReadiness
     Readiness --> SQLiteReadiness
-    SQLiteReadiness --> SQLiteMigrations
+    SQLiteReadiness --> SQLiteSchemaPreparation
 
     InMemoryDatabase -. implements .-> Database
     SQLiteDatabase -. implements .-> Database
@@ -184,33 +182,22 @@ Arrows represent allowed compile-time or composition dependencies. Dashed `imple
 6. Store constructors accept `Database`; they do not accept paths, backend names, or backend configuration.
 7. In-memory stores never create an implicit `InMemoryDatabase` in production composition.
 8. SQLite stores never create an implicit `SQLiteDatabase` from a path.
-9. Schema preparation and legacy migrations run through runtime readiness, not individual store constructors.
-10. Backend-specific migrations may use backend-specific APIs and SQL, but remain under that backend's migration package.
-11. Messaging uses neutral ports backed by the runtime database while preserving SQLite ordering, `AUTOINCREMENT`, index, checkpoint, transaction, and JSON representation semantics.
-12. PostgreSQL will implement the same neutral contracts with an independent compiler and migration plan; it will not branch inside the SQLite implementation.
+9. Current schema preparation runs through runtime readiness, not individual store constructors.
+10. Backend-specific schema preparation may use backend-specific APIs and SQL, and stays within that backend's driver package.
+11. Messaging uses neutral ports backed by the runtime database while preserving SQLite ordering, `AUTOINCREMENT`, index, checkpoint, transaction, and JSON representation semantics for the current schema.
+12. PostgreSQL will implement the same neutral contracts with an independent compiler and schema preparation; it will not branch inside the SQLite implementation.
 
-### Migration ownership
+### Schema preparation ownership
 
-The SQLite readiness plan owns ordered, idempotent preparation for:
+SQLite runtime readiness owns idempotent preparation of the current application schema, including the tables used for messaging events and checkpoints. Neutral schema declarations describe desired structures; the SQLite driver owns any SQLite-specific constraints, indexes, and compatibility checks. Schema preparation receives the runtime's existing `SQLiteDatabase` and does not create its own database or instantiate operational stores.
 
-- Connector configuration.
-- Connector publishing, including the legacy `revision` migration.
-- Connector tool activation.
-- Capability-description overrides.
-- Group permissions.
-- OpenAPI normalized catalogs and legacy backfills.
-- Downstream MCP definitions, credentials, health, catalogs, and publication state.
-- Messaging events and checkpoints after messaging joins the shared runtime.
+Release-to-release database compatibility is not guaranteed. Operators must back up and reset incompatible storage before reuse; startup must not reset it automatically. Legacy upgrades and backfills are not an architectural requirement.
 
-Neutral schema declarations describe desired structures. They do not replace backend-specific inspection, alteration, backfill, or compatibility migrations.
+## Implementation sequence
 
-`SQLitePersistencePlan` is the sole production orchestrator and executes the safe neutral schema phase, connector publishing, OpenAPI, capability overrides, downstream MCP, and messaging exactly once in that order. Migration units receive an existing `SQLiteDatabase`; they neither construct databases from paths nor instantiate operational stores. Migration units may call low-level schema preparation when required for standalone correctness. Adapter-specific tests may invoke an individual migration unit directly.
-
-## Migration sequence
-
-1. Add the missing connector-publication migration to SQLite runtime readiness.
+1. Move connector-publication schema preparation to SQLite runtime readiness.
 2. Make REST and MCP permission composition consume the runtime database.
-3. Move all SQLite migration orchestration into SQLite readiness.
+3. Centralize current SQLite schema preparation in runtime readiness.
 4. Integrate messaging through neutral ports and the runtime-owned database.
 5. Remove backend branching and SQLite paths from REST and MCP modules.
 6. Remove path-compatible and implicit-database store constructors.

@@ -56,6 +56,18 @@ async def test_empty_sqlite_database_gets_current_schema_and_indexes(tmp_path: P
 
 
 @pytest.mark.asyncio
+async def test_fresh_messaging_checkpoints_reject_negative_sequences(tmp_path: Path) -> None:
+    path = tmp_path / "checkpoints.sqlite3"
+    await _prepared_database(path)
+
+    with closing(sqlite3.connect(path)) as connection, connection:
+        statement = "INSERT INTO messaging_checkpoints (consumer_id, sequence) VALUES (?, ?)"
+        connection.execute(statement, ("valid", 0))
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            connection.execute(statement, ("invalid", -1))
+
+
+@pytest.mark.asyncio
 async def test_current_schema_preparation_is_safe_during_concurrent_startup(tmp_path: Path) -> None:
     path = tmp_path / "concurrent.sqlite3"
     first = SQLiteCurrentSchemaPreparation(create_unpooled_sqlite_database(str(path), create_parent_dirs=True))

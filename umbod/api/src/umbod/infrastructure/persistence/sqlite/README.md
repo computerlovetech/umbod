@@ -12,7 +12,9 @@ description: SQLite query adaptation, provider-injected database operations and 
 - [compiler.py](./compiler.py) — Typed persistence query compilation to SQLite statements.
 - [identifiers.py](./identifiers.py) — SQLite identifier validation and quoting.
 - [value_mapping.py](./value_mapping.py) — Typed column encoding and SQLite value decoding.
-- [schema_preparation.py](./schema_preparation.py) — Application schema upgrades, personal usage retention indexes, and legacy metadata preparation.
+- [schema_preparation.py](./schema_preparation.py) — Readiness orchestration for base tables, transactional schema preparation, and reconciliation.
+- [current_schema.py](./current_schema.py) — SQLite tables, constraints, and indexes required by the current application schema.
+- [legacy_schema.py](./legacy_schema.py) — SQLite-specific upgrades and backfills for existing application data.
 - [schema_validation.py](./schema_validation.py) — Validation of non-reusing generated integer key schemas.
 - [__init__.py](./__init__.py) — SQLite adapter exports.
 

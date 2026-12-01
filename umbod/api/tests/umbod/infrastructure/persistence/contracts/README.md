@@ -7,7 +7,7 @@ description: Shared database-port behavior verified against real memory and SQLi
 # Files
 
 - [__init__.py](./__init__.py) — Keeps relocated adapter tests in a distinct collection namespace.
-- [conftest.py](./conftest.py) — Two-driver adapter selection for physical contract coverage.
+- [conftest.py](./conftest.py) — Shared fixture that enters and exits each backend's async lifecycle around a contract test.
 - [test_database_contract_atomicity.py](./test_database_contract_atomicity.py) — Concurrent writes and transactional failure isolation.
 - [test_database_contract_codec_failures.py](./test_database_contract_codec_failures.py) — Codec rejection, unchanged records and recovery.
 - [test_database_contract_queries.py](./test_database_contract_queries.py) — Typed predicates, scoped ordering and projections.
