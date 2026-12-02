@@ -1,16 +1,27 @@
 ---
-description: Run Umbod on your own computer with kind and Helm in about five minutes.
+description: Try Umbod on your own computer with pip or on a disposable Kubernetes cluster.
 ---
 
 # Try it locally
 
-Run Umbod in a disposable Kubernetes cluster on your computer. This setup uses development sign-in and is for evaluation only.
+## Run the app locally
 
-## Before you start
+Once a stable app release is available on PyPI, run in a fresh Python 3.14 virtual environment:
+
+```bash
+pip install umbod
+umbod local serve
+```
+
+For a beta, pin `umbod` to the exact app version listed in the release announcement. Older `umbod` versions contain the SDK, not the app. If you reuse an environment that contains the old SDK, uninstall the old `umbod` package before installing the app; do not upgrade it in place.
+
+Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in. The workspace and MCP endpoint listen only on `127.0.0.1`, and this setup is for evaluation only. Stop the app with Ctrl+C; local data is kept in `~/.umbod/local` unless you pass `--data-dir`.
+
+To connect an agent, use the MCP endpoint printed at startup. See [Connect an agent](../use/connect-agents.md).
+
+## Try it on Kubernetes instead
 
 You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenSSL.
-
-## Install
 
 1. Create a cluster:
 
@@ -58,7 +69,7 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenS
 
 Agents on other machines cannot reach your `localhost`. For that, [install for a team](install.md).
 
-## Remove
+## Remove the Kubernetes cluster
 
 ```bash
 kind delete cluster --name umbod

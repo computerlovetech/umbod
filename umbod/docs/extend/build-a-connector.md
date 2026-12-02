@@ -29,7 +29,7 @@ Use the same release for the builder image, the Umbod images, and the chart. Ima
 ## 1. Create the project
 
 ```bash
-uv tool install --python 3.14 --prerelease allow umbod
+uv tool install --python 3.14 --prerelease allow umbod-sdk
 uv init --lib --build-backend hatch --python 3.14 my-umbod-connector
 cd my-umbod-connector
 ```
@@ -42,11 +42,11 @@ name = "my-umbod-connector"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
-  "umbod>={{ release.sdkVersion }}",
+  "umbod-sdk>={{ release.sdkVersion }}",
 ]
 
 [tool.uv.sources]
-umbod = { path = "/opt/umbod-connector-sdk" }
+umbod-sdk = { path = "/opt/umbod-connector-sdk" }
 
 [build-system]
 requires = ["hatchling>=1.27.0,<2"]
@@ -56,12 +56,12 @@ build-backend = "hatchling.build"
 packages = ["src/my_umbod_connector"]
 ```
 
-The SDK path exists inside the builder image, which is where the build runs.
+The SDK path exists inside the builder image, which is where the build runs. If you have an older connector that depends on `umbod`, change the dependency and source key to `umbod-sdk`, then regenerate the lock and rebuild the image. Keep the `umbod_sdk` Python imports and `umbod.connectors` entry-point group.
 
 ## 2. Generate the connector
 
 ```bash
-umbod connectors init --name my-connector --module my_umbod_connector.hello_world --apply
+umbod-sdk connectors init --name my-connector --module my_umbod_connector.hello_world --apply
 ```
 
 Without `--apply`, the command only previews. It creates `src/my_umbod_connector/hello_world.py` and adds the entry point to `pyproject.toml`:
@@ -110,12 +110,12 @@ The connector ID (`my-connector`) must be the same in the code, the entry point,
 **Check:**
 
 ```bash
-umbod connectors check --target "$UMBOD_RELEASE"
+umbod-sdk connectors check --target "$UMBOD_RELEASE"
 ```
 
-This confirms the entry point and that your `umbod` dependency matches the release.
+This confirms the entry point and that your `umbod-sdk` dependency matches the release.
 
-Working with a coding agent? `umbod skills install draft-agent-connector --harness agents` adds connector-writing guidance to your project. Use `--harness claude` or `--harness codex` for those agents.
+Working with a coding agent? `umbod-sdk skills install draft-agent-connector --harness agents` adds connector-writing guidance to your project. Use `--harness claude` or `--harness codex` for those agents.
 
 ## 3. Build the image
 
@@ -143,7 +143,7 @@ RUN uv export \
       --frozen \
       --no-dev \
       --no-emit-project \
-      --no-emit-package umbod \
+      --no-emit-package umbod-sdk \
       --output-file /tmp/runtime-requirements.txt \
     && uv pip install \
       --target /plugin-bundle \

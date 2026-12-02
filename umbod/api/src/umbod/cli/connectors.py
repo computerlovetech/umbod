@@ -14,6 +14,7 @@ from umbod_sdk.connectors.discovery import CONNECTOR_PLUGIN_ENTRY_POINT_GROUP
 from umbod_sdk.connectors.types import ConnectorPlugin
 
 app = typer.Typer(help="Connector plugin inspection commands.", no_args_is_help=True)
+SDK_DISTRIBUTION = "umbod-sdk"
 
 
 class ValidateCommand:
@@ -38,14 +39,14 @@ class ValidateCommand:
             plugin_path = kwargs.get("plugin_path")
             if plugin_path is not None:
                 _add_plugin_path(Path(plugin_path))
-            sdk_version = version(canonicalize_name("umbod"))
+            sdk_version = version(SDK_DISTRIBUTION)
             plugins = _load_and_validate_plugins(sdk_version)
         except typer.Exit:
             raise
         except Exception as error:
             _fail(f"Connector plugin validation failed: {error}")
         typer.echo(f"Connector plugins valid: {len(plugins)} loaded.")
-        typer.echo(f"Validation environment: Python {sys.version.split()[0]}; SDK umbod {sdk_version}; interpreter {sys.executable}")
+        typer.echo(f"Validation environment: Python {sys.version.split()[0]}; SDK {SDK_DISTRIBUTION} {sdk_version}; interpreter {sys.executable}")
         typer.echo("Structural validation only in this environment; other runtimes, credentials, and live services were not verified.")
 
 
@@ -53,9 +54,8 @@ def _add_plugin_path(plugin_path: Path) -> None:
     resolved_path = plugin_path.resolve(strict=True)
     if (resolved_path / "umbod_sdk").exists():
         raise ValueError("plugin bundle must not contain the connector SDK package")
-    sdk_name = canonicalize_name("umbod")
     if any(
-        canonicalize_name(distribution.metadata["Name"]) == sdk_name
+        canonicalize_name(distribution.metadata["Name"]) == SDK_DISTRIBUTION
         for distribution in distributions(path=[str(resolved_path)])
     ):
         raise ValueError("plugin bundle must not contain connector SDK metadata")
@@ -64,11 +64,10 @@ def _add_plugin_path(plugin_path: Path) -> None:
 
 
 def _load_and_validate_plugins(sdk_version: str) -> list[ConnectorPlugin]:
-    sdk_name = canonicalize_name("umbod")
     plugins: list[ConnectorPlugin] = []
     connector_ids: set[str] = set()
     for entry_point in entry_points(group=CONNECTOR_PLUGIN_ENTRY_POINT_GROUP):
-        _validate_sdk_requirement(entry_point.dist, sdk_name, sdk_version)
+        _validate_sdk_requirement(entry_point.dist, sdk_version)
         plugin = _coerce_plugin(entry_point.load())
         if plugin is None:
             raise ValueError(f"entry point did not provide a connector plugin: {entry_point}")
@@ -81,13 +80,13 @@ def _load_and_validate_plugins(sdk_version: str) -> list[ConnectorPlugin]:
     return plugins
 
 
-def _validate_sdk_requirement(distribution: Any, sdk_name: str, sdk_version: str) -> None:
+def _validate_sdk_requirement(distribution: Any, sdk_version: str) -> None:
     if distribution is None:
         raise ValueError("connector entry point has no distribution metadata")
     distribution_name = canonicalize_name(distribution.metadata["Name"])
     for requirement_text in distribution.requires or []:
         requirement = Requirement(requirement_text)
-        if canonicalize_name(requirement.name) != sdk_name:
+        if canonicalize_name(requirement.name) != SDK_DISTRIBUTION:
             continue
         if requirement.marker is not None and not requirement.marker.evaluate():
             continue
@@ -97,7 +96,7 @@ def _validate_sdk_requirement(distribution: Any, sdk_name: str, sdk_version: str
             )
         return
     raise ValueError(
-        f"{distribution_name} must declare an umbod requirement"
+        f"{distribution_name} must declare an {SDK_DISTRIBUTION} requirement"
     )
 
 

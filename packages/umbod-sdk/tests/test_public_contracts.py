@@ -70,7 +70,7 @@ def test_wheel_contains_connector_authoring_skill(tmp_path: Path) -> None:
 
 
 def test_distribution_does_not_expose_legacy_connectors_namespace() -> None:
-    installed_files = distribution("umbod").files or []
+    installed_files = distribution("umbod-sdk").files or []
 
     assert not any(str(installed_file).startswith("connectors/") for installed_file in installed_files)
 

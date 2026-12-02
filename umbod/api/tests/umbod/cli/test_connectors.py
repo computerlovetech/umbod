@@ -74,7 +74,7 @@ def _configure_metadata(
     distribution = FakeDistribution("example-plugins", requirements)
     entry_point_values = [FakeEntryPoint(distribution, plugin) for plugin in plugins]
     monkeypatch.setattr(connectors, "entry_points", lambda **kwargs: entry_point_values)
-    monkeypatch.setattr(connectors, "version", lambda name: "0.1.0")
+    monkeypatch.setattr(connectors, "version", {"umbod-sdk": "0.1.0"}.__getitem__)
 
 
 def test_validate_accepts_compatible_structurally_valid_plugins_without_registration(
@@ -84,7 +84,7 @@ def test_validate_accepts_compatible_structurally_valid_plugins_without_registra
     plugin = FakePlugin("valid")
     _configure_metadata(
         monkeypatch,
-        ["umbod>=0.1,<0.2"],
+        ["umbod-sdk>=0.1,<0.2"],
         [plugin],
     )
 
@@ -93,7 +93,7 @@ def test_validate_accepts_compatible_structurally_valid_plugins_without_registra
     assert plugin.registration_calls == 0
     output = capsys.readouterr().out
     assert "Connector plugins valid: 1 loaded." in output
-    assert f"Validation environment: Python {sys.version.split()[0]}; SDK umbod 0.1.0; interpreter {sys.executable}" in output
+    assert f"Validation environment: Python {sys.version.split()[0]}; SDK umbod-sdk 0.1.0; interpreter {sys.executable}" in output
     assert "Structural validation only in this environment; other runtimes, credentials, and live services were not verified." in output
 
 
@@ -103,7 +103,7 @@ def test_validate_rejects_incompatible_sdk_requirement(
 ) -> None:
     _configure_metadata(
         monkeypatch,
-        ["umbod>=0.2,<0.3"],
+        ["umbod-sdk>=0.2,<0.3"],
         [FakePlugin("invalid")],
     )
 
@@ -120,7 +120,7 @@ def test_validate_rejects_duplicate_connector_ids(
 ) -> None:
     _configure_metadata(
         monkeypatch,
-        ["umbod>=0.1,<0.2"],
+        ["umbod-sdk>=0.1,<0.2"],
         [FakePlugin("duplicate"), FakePlugin("duplicate")],
     )
 
@@ -143,3 +143,18 @@ def test_validate_rejects_bundled_connector_sdk_package(
 
     assert raised.value.exit_code == 1
     assert "must not contain the connector SDK package" in capsys.readouterr().err
+
+
+def test_validate_rejects_bundled_connector_sdk_metadata(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    metadata = tmp_path / "umbod_sdk-0.1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text("Name: umbod-sdk\nVersion: 0.1.0\n")
+
+    with pytest.raises(typer.Exit) as raised:
+        connectors.ValidateCommand()(plugin_path=tmp_path)
+
+    assert raised.value.exit_code == 1
+    assert "must not contain connector SDK metadata" in capsys.readouterr().err

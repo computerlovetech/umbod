@@ -20,7 +20,6 @@ env:
   CONNECTOR_BUILDER_IMAGE: ghcr.io/computerlovetech/umbod-connector-builder
   CORE_IMAGE: ghcr.io/computerlovetech/umbod
   FRONTEND_IMAGE: ghcr.io/computerlovetech/umbod-frontend
-  SDK_DIRECTORY: packages/umbod-sdk
 
 jobs:
   plan:
@@ -95,54 +94,211 @@ jobs:
           done
           chart_tags="$(package_tags 'charts/umbod')"
           ! grep -Fxq "${CHART_VERSION}" <<< "${chart_tags}" || { echo "Chart ${CHART_VERSION} already exists" >&2; exit 1; }
-          sdk_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "https://pypi.org/pypi/umbod/${SDK_VERSION}/json")"
-          [[ "${sdk_status}" == "404" ]] || { [[ "${sdk_status}" != "200" ]] || echo "SDK ${SDK_VERSION} already exists" >&2; [[ "${sdk_status}" == "200" ]] || echo "PyPI preflight failed with HTTP ${sdk_status}" >&2; exit 1; }
+          for project in umbod-sdk umbod; do
+            status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "https://pypi.org/pypi/${project}/${SDK_VERSION}/json")"
+            case "${status}" in
+              404) ;;
+              200) echo "PyPI ${project} ${SDK_VERSION} already exists" >&2; exit 1 ;;
+              *) echo "PyPI preflight failed for ${project} with HTTP ${status}" >&2; exit 1 ;;
+            esac
+          done
 
-  sdk-publish:
-    name: Build and publish SDK
+  python-build:
+    name: Build and verify Python distributions
     needs: plan
     runs-on: blacksmith-4vcpu-ubuntu-2404
-    environment: umbod-pypi
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: useblacksmith/checkout@v1
         with:
           ref: ${{ needs.plan.outputs.release_sha }}
       - uses: astral-sh/setup-uv@v7
-      - name: Build isolated SDK source
-        shell: bash
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+      - name: Build SDK wheel and source distribution
+        working-directory: packages/umbod-sdk
         env:
           VERSION: ${{ needs.plan.outputs.sdk_version }}
         run: |
+          uv version --frozen "${VERSION}"
+          uv build --no-sources --out-dir "${RUNNER_TEMP}/sdk-dist"
+      - name: Build bundled frontend
+        working-directory: umbod/frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Build app wheel with bundled frontend
+        working-directory: umbod/api
+        env:
+          VERSION: ${{ needs.plan.outputs.sdk_version }}
+          IMAGE_VERSION: ${{ needs.plan.outputs.image_version }}
+          RELEASE_SHA: ${{ needs.plan.outputs.release_sha }}
+        run: |
+          uv version --frozen "${VERSION}"
+          uv add --frozen "umbod-sdk==${VERSION}"
+          python3 -c 'from pathlib import Path; import sys; Path("src/umbod/build_identity.py").write_text(f"from typing import Final\n\nUMBOD_RELEASE: Final[str] = {sys.argv[1]!r}\nUMBOD_REVISION: Final[str] = {sys.argv[2]!r}\n", encoding="utf-8")' "${IMAGE_VERSION}" "${RELEASE_SHA}"
+          UMBOD_FRONTEND_BUILD_DIR="${GITHUB_WORKSPACE}/umbod/frontend/build" \
+            uv build --wheel --no-sources --out-dir "${RUNNER_TEMP}/app-dist"
+      - name: Verify release artifacts and installed CLIs
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.sdk_version }}
+          IMAGE_VERSION: ${{ needs.plan.outputs.image_version }}
+          RELEASE_SHA: ${{ needs.plan.outputs.release_sha }}
+        run: |
           set -euo pipefail
-          cp -R "${SDK_DIRECTORY}" "${RUNNER_TEMP}/sdk"
-          cd "${RUNNER_TEMP}/sdk"
-          uv version --no-sync "${VERSION}"
-          uv build --no-sources --out-dir "${GITHUB_WORKSPACE}/dist"
-          python3 - "${GITHUB_WORKSPACE}/dist" "${VERSION}" <<'PY'
-          import pathlib
+          unset PYTHONPATH
+          cd "${RUNNER_TEMP}"
+          shopt -s nullglob
+          sdk_wheels=(sdk-dist/*.whl)
+          sdk_archives=(sdk-dist/*.tar.gz)
+          app_wheels=(app-dist/*.whl)
+          [[ "${#sdk_wheels[@]}" == 1 && "${#sdk_archives[@]}" == 1 && "${#app_wheels[@]}" == 1 ]]
+          uv venv --python 3.14 release-smoke
+          uv pip install --python release-smoke/bin/python "${sdk_wheels[0]}" "${app_wheels[0]}"
+          release-smoke/bin/python - "${VERSION}" "${sdk_archives[0]}" "${IMAGE_VERSION}" "${RELEASE_SHA}" <<'PY'
           import sys
           import tarfile
-          import zipfile
-          directory = pathlib.Path(sys.argv[1])
-          expected = f"Version: {sys.argv[2]}"
-          wheel = next(directory.glob("*.whl"))
-          archive = next(directory.glob("*.tar.gz"))
-          with zipfile.ZipFile(wheel) as contents:
-              metadata = next(name for name in contents.namelist() if name.endswith(".dist-info/METADATA"))
-              assert expected in contents.read(metadata).decode().splitlines()
-              assert "umbod_sdk/connectors/__init__.py" in contents.namelist()
+          from email.parser import BytesParser
+          from importlib.metadata import distribution
+
+          from packaging.requirements import Requirement
+          from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
+          from umbod.hosting.frontend import validate_frontend_assets
+          from umbod_sdk import connectors
+
+          version, archive, release, revision = sys.argv[1:]
+          assert (UMBOD_RELEASE, UMBOD_REVISION) == (release, revision)
+          app = distribution("umbod")
+          sdk = distribution("umbod-sdk")
+          assert app.version == sdk.version == version, (app.version, sdk.version, version)
+          sdk_dependencies = [
+              requirement for entry in app.requires or []
+              if (requirement := Requirement(entry)).name == "umbod-sdk"
+          ]
+          assert sdk_dependencies == [Requirement(f"umbod-sdk=={version}")], sdk_dependencies
+          assert connectors.__file__, "Missing installed SDK connectors package"
+          assert any(validate_frontend_assets().glob("_app/immutable/**/*.js")), "Missing built JavaScript assets"
+          sdk_scripts = {entry.name for entry in sdk.entry_points if entry.group == "console_scripts"}
+          app_scripts = {entry.name for entry in app.entry_points if entry.group == "console_scripts"}
+          assert "umbod-sdk" in sdk_scripts and "umbod" in app_scripts and not sdk_scripts & app_scripts
           with tarfile.open(archive, "r:gz") as contents:
-              metadata = next(member for member in contents if member.name.endswith("/PKG-INFO"))
-              assert expected in contents.extractfile(metadata).read().decode().splitlines()
+              metadata = BytesParser().parse(contents.extractfile(f"umbod_sdk-{version}/PKG-INFO"))
+              assert metadata["Name"] == "umbod-sdk" and metadata["Version"] == version
           PY
+          release-smoke/bin/umbod-sdk --help
+          release-smoke/bin/umbod local serve --help
+      - name: Smoke test local service from the installed wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset PYTHONPATH
+          cd "${RUNNER_TEMP}"
+          release-smoke/bin/python - <<'PY'
+          import json
+          import socket
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from urllib.error import URLError
+          from urllib.request import urlopen
+
+          from umbod.hosting.frontend import validate_frontend_assets
+
+          def fetch_when_ready(url: str, server: subprocess.Popen[str], deadline: float) -> bytes:
+              while server.poll() is None:
+                  try:
+                      with urlopen(url, timeout=1) as response:
+                          return response.read()
+                  except (URLError, TimeoutError) as error:
+                      if time.monotonic() >= deadline:
+                          raise RuntimeError(f"Timed out waiting for {url}") from error
+                      time.sleep(0.25)
+              raise RuntimeError(f"Local service exited with status {server.returncode}")
+
+          with socket.socket() as ui, socket.socket() as mcp:
+              ui.bind(("127.0.0.1", 0))
+              mcp.bind(("127.0.0.1", 0))
+              ui_port, mcp_port = ui.getsockname()[1], mcp.getsockname()[1]
+          ui_origin = f"http://127.0.0.1:{ui_port}"
+          mcp_origin = f"http://127.0.0.1:{mcp_port}"
+          with tempfile.TemporaryDirectory() as data_directory, tempfile.TemporaryFile(mode="w+") as log:
+              with subprocess.Popen(
+                  ["release-smoke/bin/umbod", "local", "serve", "--data-dir", data_directory,
+                   "--ui-port", str(ui_port), "--mcp-port", str(mcp_port)],
+                  stdout=log, stderr=subprocess.STDOUT, text=True,
+              ) as server:
+                  try:
+                      deadline = time.monotonic() + 30
+                      shell = fetch_when_ready(f"{ui_origin}/", server, deadline)
+                      assert shell == (validate_frontend_assets() / "200.html").read_bytes()
+                      config = json.loads(fetch_when_ready(f"{ui_origin}/app-config.json", server, deadline))
+                      assert config["apiBaseUrl"] == "/api" and config["mcpBaseUrl"] == mcp_origin, config
+                      profile = json.loads(fetch_when_ready(f"{ui_origin}/api/me/profile", server, deadline))
+                      assert profile["user"]["email"] == "test-user@example.com", profile
+                      health = json.loads(fetch_when_ready(f"{mcp_origin}/system/health", server, deadline))
+                      assert health["status"] == "ok", health
+                  except Exception:
+                      log.seek(0)
+                      sys.stderr.write(log.read())
+                      raise
+                  finally:
+                      server.terminate()
+                      try:
+                          server.wait(timeout=10)
+                      except subprocess.TimeoutExpired:
+                          server.kill()
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-dist
+          path: |
+            ${{ runner.temp }}/sdk-dist/*.whl
+            ${{ runner.temp }}/sdk-dist/*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: app-dist
+          path: ${{ runner.temp }}/app-dist/*.whl
+          if-no-files-found: error
+
+  sdk-publish:
+    name: Publish SDK to PyPI
+    needs: python-build
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    environment: umbod-pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sdk-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  app-publish:
+    name: Publish app to PyPI
+    needs: sdk-publish
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    environment: umbod-pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: app-dist
+          path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
 
   images:
     name: Publish ${{ matrix.name }} image
-    needs: [plan, sdk-publish]
+    needs: [plan, app-publish]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -178,7 +334,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build --file "${{ matrix.file }}" --build-arg "UMBOD_RELEASE=${IMAGE_VERSION}" --build-arg "UMBOD_REVISION=${RELEASE_SHA}" --tag umbod-sdk-release-check .
-          actual="$(docker run --rm --entrypoint python umbod-sdk-release-check -c 'from importlib.metadata import version; print(version("umbod"))')"
+          actual="$(docker run --rm --entrypoint python umbod-sdk-release-check -c 'from importlib.metadata import version; print(version("umbod-sdk"))')"
           [[ "${actual}" == "${SDK_VERSION}" ]] || { echo "Image SDK version ${actual} differs from ${SDK_VERSION}" >&2; exit 1; }
       - uses: useblacksmith/build-push-action@v2
         with:

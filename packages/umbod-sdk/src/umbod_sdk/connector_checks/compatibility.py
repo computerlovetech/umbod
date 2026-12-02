@@ -71,30 +71,30 @@ def _sdk_requirement(project: dict[str, object], path: str) -> Requirement:
     if not isinstance(dynamic, list) or any(not isinstance(item, str) for item in dynamic):
         raise MetadataCheckError(f"{path}: [project].dynamic must be a list of strings")
     if "dependencies" in dynamic:
-        raise MetadataCheckError(f"{path}: dynamic dependencies are unsupported; declare umbod in [project].dependencies")
+        raise MetadataCheckError(f"{path}: dynamic dependencies are unsupported; declare umbod-sdk in [project].dependencies")
     dependencies = project.get("dependencies")
     if not isinstance(dependencies, list) or any(not isinstance(item, str) for item in dependencies):
-        raise MetadataCheckError(f"{path}: [project].dependencies must be a static list of requirement strings including umbod")
+        raise MetadataCheckError(f"{path}: [project].dependencies must be a static list of requirement strings including umbod-sdk")
     requirements: list[Requirement] = []
     for item in dependencies:
         try:
             requirement = Requirement(item)
         except InvalidRequirement as error:
             raise MetadataCheckError(f"{path}: malformed dependency {item!r}: {error}") from error
-        if canonicalize_name(requirement.name) == "umbod":
+        if canonicalize_name(requirement.name) == "umbod-sdk":
             requirements.append(requirement)
     if len(requirements) != 1:
-        raise MetadataCheckError(f"{path}: declare exactly one direct umbod dependency; missing or duplicate declarations cannot be checked")
+        raise MetadataCheckError(f"{path}: declare exactly one direct umbod-sdk dependency; missing or duplicate declarations cannot be checked")
     return requirements[0]
 
 
 def _validate_requirement(requirement: Requirement, path: str) -> None:
     if requirement.url:
-        raise MetadataCheckError(f"{path}: direct URL umbod requirement is unsupported; declare a version range")
+        raise MetadataCheckError(f"{path}: direct URL umbod-sdk requirement is unsupported; declare a version range")
     if requirement.marker:
-        raise MetadataCheckError(f"{path}: conditional umbod requirement is unsupported for target platforms; declare an unconditional range")
+        raise MetadataCheckError(f"{path}: conditional umbod-sdk requirement is unsupported for target platforms; declare an unconditional range")
     if not requirement.specifier:
-        raise MetadataCheckError(f"{path}: umbod needs a version specifier for a meaningful check")
+        raise MetadataCheckError(f"{path}: umbod-sdk needs a version specifier for a meaningful check")
 
 
 class ConnectorCompatibilityChecker:

@@ -198,10 +198,9 @@ async def test_occupied_second_port_releases_first_and_sanitizes_error(
                 "second", FastAPI(), "127.0.0.1", occupied.getsockname()[1], "warning"
             ),
         )
-        with pytest.raises(
-            RuntimeError, match="^Unable to bind HTTP listeners$"
-        ) as failure:
+        with pytest.raises(RuntimeError, match="^Unable to bind HTTP listeners:") as failure:
             await serve_listeners(listeners, asyncio.Event())
+        assert str(failure.value) == f"Unable to bind HTTP listeners: second at 127.0.0.1:{occupied.getsockname()[1]}"
         assert failure.value.__suppress_context__
         monkeypatch.setattr(socket.socket, "bind", original_bind)
         assert len(captured) == 1

@@ -21,16 +21,16 @@ def stamp_versions(project_text: str, lock_text: str, version: str) -> tuple[str
     project_data = project.get("project", {})
     if not isinstance(project_data, dict):
         raise TypeError("SDK project section must be a table")
-    if project_data.get("name") != "umbod" or "version" not in project_data:
-        raise ValueError("SDK project must contain umbod name and version")
+    if project_data.get("name") != "umbod-sdk" or "version" not in project_data:
+        raise ValueError("SDK project must contain umbod-sdk name and version")
     if not isinstance(project_data["version"], str):
         raise TypeError("SDK project version must be a string")
     lock_packages = lock.get("package", [])
     if not isinstance(lock_packages, list) or any(not isinstance(package, dict) for package in lock_packages):
         raise TypeError("API lock package entries must be tables")
-    packages = [package for package in lock_packages if package.get("name") == "umbod"]
+    packages = [package for package in lock_packages if package.get("name") == "umbod-sdk"]
     if len(packages) != 1 or packages[0].get("source") != {"editable": "../../packages/umbod-sdk"}:
-        raise ValueError("API lock must contain exactly one local editable umbod SDK package")
+        raise ValueError("API lock must contain exactly one local editable umbod-sdk package")
     if "version" not in packages[0]:
         raise ValueError("API lock SDK package must contain a version")
     if not isinstance(packages[0]["version"], str):
@@ -54,7 +54,7 @@ def stamp_versions(project_text: str, lock_text: str, version: str) -> tuple[str
 
     def replace_package(match: re.Match[str]) -> str:
         section = match.group(2)
-        if not re.search(r'(?m)^name = "umbod"(?=\r?$)', section):
+        if not re.search(r'(?m)^name = "umbod-sdk"(?=\r?$)', section):
             return match.group(0)
         return match.group(1) + replace_field(section, packages[0]["version"], "version")
 
@@ -63,7 +63,7 @@ def stamp_versions(project_text: str, lock_text: str, version: str) -> tuple[str
         raise ValueError("Malformed API lock package sections")
     if tomllib.loads(updated_project)["project"]["version"] != version:
         raise ValueError("SDK project version stamp failed")
-    stamped_packages = [package for package in tomllib.loads(updated_lock)["package"] if package["name"] == "umbod"]
+    stamped_packages = [package for package in tomllib.loads(updated_lock)["package"] if package["name"] == "umbod-sdk"]
     if len(stamped_packages) != 1 or stamped_packages[0]["version"] != version:
         raise ValueError("API lock SDK version stamp failed")
     return updated_project, updated_lock

@@ -304,7 +304,8 @@ jobs:
       - name: Verify SDK and build tools
         run: |
           docker run --rm ghcr.io/computerlovetech/umbod-connector-builder:ci \
-            python -c 'import umbod_sdk.connectors; import os; assert os.environ["UMBOD_RELEASE"] == "ci"'
+            python -c 'import umbod_sdk.connectors; import os; from importlib.metadata import version; assert version("umbod-sdk"); assert os.environ["UMBOD_RELEASE"] == "ci"'
+          docker run --rm ghcr.io/computerlovetech/umbod-connector-builder:ci umbod-sdk --help
           docker run --rm ghcr.io/computerlovetech/umbod-connector-builder:ci uv --version
 
   frontend:
