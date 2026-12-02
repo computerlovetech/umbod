@@ -235,6 +235,60 @@ MANAGED_ACTIVE_REVISION_TABLE = Table(
 )
 
 
+class ManagedHttpTargetKey(Model):
+    connector_id: str
+    revision_id: str
+    target_id: str
+
+
+class ManagedHttpTargetRow(ManagedHttpTargetKey):
+    description: str
+
+
+_HTTP_TARGETS = TableIdentity("portable_managed_http_targets")
+HTTP_TARGET_CONNECTOR_ID = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "connector_id", TextCodec())
+HTTP_TARGET_REVISION_ID = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "revision_id", TextCodec())
+_HTTP_TARGET_ID = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "target_id", TextCodec())
+_HTTP_TARGET_DESCRIPTION = Field[ManagedHttpTargetRow, str](_HTTP_TARGETS, "description", TextCodec())
+_HTTP_TARGET_KEY_FIELDS = cast(
+    tuple[Field[ManagedHttpTargetRow, object], ...], (HTTP_TARGET_CONNECTOR_ID, HTTP_TARGET_REVISION_ID, _HTTP_TARGET_ID),
+)
+MANAGED_HTTP_TARGET_TABLE = Table(
+    _HTTP_TARGETS,
+    RowCodec(ManagedHttpTargetRow, (*_HTTP_TARGET_KEY_FIELDS, _HTTP_TARGET_DESCRIPTION)),
+    KeyCodec(ManagedHttpTargetKey, _HTTP_TARGET_KEY_FIELDS),
+)
+
+
+class ManagedHttpAuthenticationRow(ManagedHttpTargetKey):
+    origin: str
+    authentication_type: str
+    encrypted_bearer_token: str
+    version: str
+
+
+_HTTP_AUTHENTICATION = TableIdentity("portable_managed_http_authentication")
+HTTP_AUTHENTICATION_CONNECTOR_ID = Field[ManagedHttpAuthenticationRow, str](_HTTP_AUTHENTICATION, "connector_id", TextCodec())
+HTTP_AUTHENTICATION_REVISION_ID = Field[ManagedHttpAuthenticationRow, str](_HTTP_AUTHENTICATION, "revision_id", TextCodec())
+HTTP_AUTHENTICATION_TARGET_ID = Field[ManagedHttpAuthenticationRow, str](_HTTP_AUTHENTICATION, "target_id", TextCodec())
+_HTTP_AUTHENTICATION_ORIGIN = Field[ManagedHttpAuthenticationRow, str](_HTTP_AUTHENTICATION, "origin", TextCodec())
+_HTTP_AUTHENTICATION_TYPE = Field[ManagedHttpAuthenticationRow, str](_HTTP_AUTHENTICATION, "authentication_type", TextCodec())
+_HTTP_AUTHENTICATION_ENCRYPTED_TOKEN = Field[ManagedHttpAuthenticationRow, str](_HTTP_AUTHENTICATION, "encrypted_bearer_token", TextCodec())
+_HTTP_AUTHENTICATION_VERSION = Field[ManagedHttpAuthenticationRow, str](_HTTP_AUTHENTICATION, "version", TextCodec())
+_HTTP_AUTHENTICATION_KEY_FIELDS = cast(
+    tuple[Field[ManagedHttpAuthenticationRow, object], ...],
+    (HTTP_AUTHENTICATION_CONNECTOR_ID, HTTP_AUTHENTICATION_REVISION_ID, HTTP_AUTHENTICATION_TARGET_ID),
+)
+MANAGED_HTTP_AUTHENTICATION_TABLE = Table(
+    _HTTP_AUTHENTICATION,
+    RowCodec(ManagedHttpAuthenticationRow, (
+        *_HTTP_AUTHENTICATION_KEY_FIELDS, _HTTP_AUTHENTICATION_ORIGIN, _HTTP_AUTHENTICATION_TYPE,
+        _HTTP_AUTHENTICATION_ENCRYPTED_TOKEN, _HTTP_AUTHENTICATION_VERSION,
+    )),
+    KeyCodec(ManagedHttpTargetKey, _HTTP_AUTHENTICATION_KEY_FIELDS),
+)
+
+
 PORTABLE_MANAGED_CONNECTOR_TABLES = (
     MANAGED_ACTIVE_REVISION_TABLE,
     MANAGED_CONFIGURATION_REJECTION_TABLE,
@@ -242,6 +296,8 @@ PORTABLE_MANAGED_CONNECTOR_TABLES = (
     MANAGED_SUBMISSION_ACTOR_TABLE,
     MANAGED_CAPABILITY_DESCRIPTION_TABLE,
     MANAGED_CONFIGURATION_TABLE,
+    MANAGED_HTTP_TARGET_TABLE,
+    MANAGED_HTTP_AUTHENTICATION_TABLE,
     MANAGED_READINESS_TABLE,
     MANAGED_TOOL_CATALOG_TABLE,
 )

@@ -1,4 +1,4 @@
-from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 
 
 connector = Connector(
@@ -15,8 +15,10 @@ connector = Connector(
 
 
 @connector.configuration_check
-def check(*, configuration: dict[str, str]) -> bool:
-    return configuration.get("mode", "ready") == "ready"
+def check(*, configuration: dict[str, str]) -> ConfigurationCheckResult:
+    if configuration.get("mode", "ready") == "ready":
+        return ConfigurationCheckResult.valid()
+    return ConfigurationCheckResult.invalid(field_messages={"mode": "Choose the active mode."})
 
 
 @connector.tool(

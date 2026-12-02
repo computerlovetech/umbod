@@ -72,6 +72,7 @@ from umbod.mcp.connectors.portable.permissions import CachedPortableToolAuthorit
 from umbod.mcp.connectors.portable.provider import ManagedPortableToolProvider, PortableToolVisibility
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
 from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL_EXPOSURE_MODES
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
 from umbod.mcp.administrator.composition import register_configured_administrator_tools
@@ -287,12 +288,16 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
         portable_authority = PersistedPortableToolAuthority(mcp, membership_source, group_permission_runtime_state.group_claim_fields)
+        portable_http_authentication = DatabasePortableHttpAuthenticationStore(
+            persistence_runtime.database, settings.connector_security.configuration_secret,
+        )
         portable_execution = PortableToolExecution(
             persistence_runtime.database, portable_authority, portable_pool, portable_caller,
-            mcp.execution_pipelines,
+            mcp.execution_pipelines, portable_http_authentication,
         )
         portable_provider = ManagedPortableToolProvider(
-            DatabasePortableToolProjection(persistence_runtime.database), portable_visibility, portable_execution,
+            DatabasePortableToolProjection(persistence_runtime.database, portable_http_authentication),
+            portable_visibility, portable_execution,
             code_mode=settings.mcp.connector_tool_exposure_mode == 'codemode',
         )
         mcp.managed_portable_tool_provider = portable_provider

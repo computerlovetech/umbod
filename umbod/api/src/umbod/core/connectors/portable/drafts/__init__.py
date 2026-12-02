@@ -18,7 +18,7 @@ from .models import (
     EndOfDraftPage,
     NoDraftValidation,
 )
-from .service import MAX_DRAFT_SOURCE_BYTES, PortableConnectorDrafts, draft_author_from_identity, require_draft_author
+from .service import MAX_DRAFT_SOURCE_BYTES, PortableConnectorDrafts, require_draft_author
 from .store import DatabaseDraftStore
 
 __all__ = [
@@ -41,6 +41,5 @@ __all__ = [
     "InvalidDraftSource",
     "NoDraftValidation",
     "PortableConnectorDrafts",
-    "draft_author_from_identity",
     "require_draft_author",
 ]

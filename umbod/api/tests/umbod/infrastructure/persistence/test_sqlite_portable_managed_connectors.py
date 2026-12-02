@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from umbod.core.activation import ActivationStatus
@@ -14,7 +15,8 @@ from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCa
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed import (
-    DatabaseManagedConnectorStore, ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed,
+    DatabaseManagedConnectorStore, ManagedHttpTargetDeclaration, ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed,
+    PinnedPortableHttpTargetReader, PinnedPortableHttpTargets,
 )
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventoryAvailable,
@@ -22,16 +24,26 @@ from umbod.core.connectors.portable.managed.catalog_models import (
 from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
+from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, PortableHttpAuthenticationKey
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, EffectivePortablePin
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound, ManagedConnectorStore, ManagedSubmissionMissing
-from umbod.core.connectors.portable.managed.schema import MANAGED_SUBMISSION_ACTOR_TABLE, SUBMISSION_ACTOR_DRAFT_ID, ManagedSubmissionActorRow
+from umbod.core.connectors.portable.managed.schema import (
+    MANAGED_ACTIVE_REVISION_TABLE, MANAGED_HTTP_TARGET_TABLE, MANAGED_SUBMISSION_ACTOR_TABLE,
+    SUBMISSION_ACTOR_DRAFT_ID, ManagedActiveRevision, ManagedSubmissionActorRow,
+)
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.tools.configuration_mutation import ConnectorToolActivationChange, ConnectorToolConfigurationMutation
 from umbod.core.invocation.tools.database_configuration_mutation import DatabaseConnectorToolConfigurationMutationAdapter
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.persistence import AllFields, Database, Equals, Query, Unordered
+from umbod.core.persistence import AllFields, Database, Equals, InsertCommand, NoFilter, Query, TransactionMode, Unordered
+
+
+_ISSUE_TRACKER = ManagedHttpTargetDeclaration(target_id="tracker", description="Read issues")
+_PROJECT_DIRECTORY = ManagedHttpTargetDeclaration(target_id="projects", description="Find projects")
 
 
 async def _read_submission_actor(database: Database, revision: DraftReceipt) -> ManagedSubmissionActorRow | None:
@@ -42,7 +54,9 @@ async def _read_submission_actor(database: Database, revision: DraftReceipt) -> 
         )
 
 
-async def _new_submission(database: Database, submitter: DraftAuthor, source: str) -> PortableConnectorSubmission:
+async def _new_submission(
+    database: Database, submitter: DraftAuthor, source: str, *, targets: tuple[ManagedHttpTargetDeclaration, ...] = (),
+) -> PortableConnectorSubmission:
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
     return PortableConnectorSubmission(
         revision=await drafts.create(AdministratorDraftAuthor(submitter), source),
@@ -50,6 +64,7 @@ async def _new_submission(database: Database, submitter: DraftAuthor, source: st
         snapshot=InactiveConnectorSnapshot(
             declared_connector_id="probe", display_name="Probe", description="Inactive probe",
             capability_description="Run an offline probe",
+            http_targets=targets,
             tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
         ),
@@ -64,8 +79,11 @@ async def test_managed_submission_is_atomic_and_survives_runtime_reopen(tmp_path
     first_runtime = await prepared_sqlite_runtime(path)
     second_runtime = await prepared_sqlite_runtime(path)
     try:
-        submission = await _new_submission(first_runtime.database, submitter, "probe")
-        retry = replace(submission, submitted_by=DraftAuthor("https://other.example", "other-admin"))
+        submission = await _new_submission(first_runtime.database, submitter, "probe", targets=(_ISSUE_TRACKER,))
+        retry = replace(
+            submission, submitted_by=DraftAuthor("https://other.example", "other-admin"),
+            snapshot=replace(submission.snapshot, http_targets=(_PROJECT_DIRECTORY,)),
+        )
         competing_revision = replace(retry, revision=replace(retry.revision, revision_id=uuid4()))
         independent_draft = await _new_submission(first_runtime.database, submitter, "another probe")
         store: ManagedConnectorStore = DatabaseManagedConnectorStore(first_runtime.database)
@@ -88,6 +106,13 @@ async def test_managed_submission_is_atomic_and_survives_runtime_reopen(tmp_path
         assert await store.find_submission(submission.revision) == first
         assert await store.find_submission(independent_draft.revision) == distinct
         assert await store.submit(retry) == first
+        reader: PinnedPortableHttpTargetReader = DatabasePinnedPortableSourceReader(reopened.database)
+        assert await reader.read_pinned_http_targets(first.connector_id) == PinnedPortableHttpTargets(
+            EffectivePortablePin(submission.revision, submission.profile_id), (_ISSUE_TRACKER,),
+        )
+        assert await reader.read_pinned_http_targets(distinct.connector_id) == PinnedPortableHttpTargets(
+            EffectivePortablePin(independent_draft.revision, independent_draft.profile_id), (),
+        )
         assert await _read_submission_actor(reopened.database, submission.revision) == ManagedSubmissionActorRow(
             draft_id=str(submission.revision.draft_id), issuer=submitter.issuer, subject=submitter.subject,
         )
@@ -102,13 +127,76 @@ async def test_managed_submission_is_atomic_and_survives_runtime_reopen(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_http_authentication_metadata_and_encrypted_token_survive_sqlite_runtime_reopen(tmp_path: Path) -> None:
+    path = tmp_path / "portable.sqlite"
+    storage = await prepared_sqlite_runtime(path)
+    try:
+        database = storage.database
+        author = DraftAuthor("https://issuer.example", "admin")
+        submission = await _new_submission(database, author, "probe", targets=(_ISSUE_TRACKER,))
+        managed = await DatabaseManagedConnectorStore(database).submit(submission)
+        store = DatabasePortableHttpAuthenticationStore(database, "shared-configuration-secret")
+        key = PortableHttpAuthenticationKey(managed.connector_id, submission.revision.revision_id, _ISSUE_TRACKER.target_id)
+        token = "test-token-must-not-be-in-sqlite"
+        selection = BearerPortableHttp(
+            origin="https://tracker.example", authentication_type="bearer", bearer_token=SecretStr(token),
+        )
+        await store.put(key, selection)
+        saved = (await store.read(managed.connector_id)).configured[_ISSUE_TRACKER.target_id]
+    finally:
+        await storage.shutdown()
+
+    reopened = await prepared_sqlite_runtime(path)
+    try:
+        store = DatabasePortableHttpAuthenticationStore(reopened.database, "shared-configuration-secret")
+        snapshot = await store.read(managed.connector_id)
+        assert snapshot.active_revision_id == submission.revision.revision_id
+        assert snapshot.configured == {_ISSUE_TRACKER.target_id: saved}
+        assert snapshot.ready
+        assert saved.authentication.origin == selection.origin
+        assert saved.authentication.authentication_type == "bearer"
+        assert (await store.bearer_token_for(key, saved.version)).get_secret_value() == token
+        assert token.encode() not in path.read_bytes()
+    finally:
+        await reopened.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_http_target_reader_only_returns_declarations_of_effective_pin(tmp_path: Path) -> None:
+    runtime = await prepared_sqlite_runtime(tmp_path / "portable.sqlite")
+    try:
+        database = runtime.database
+        author = DraftAuthor("https://issuer.example", "admin")
+        submission = await _new_submission(database, author, "probe", targets=(_ISSUE_TRACKER,))
+        managed = await DatabaseManagedConnectorStore(database).submit(submission)
+        original = submission.revision
+        drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+        next_pin = await drafts.save_revision(AdministratorDraftAuthor(author), original.draft_id, original.revision_id, "offline probe")
+        reader = DatabasePinnedPortableSourceReader(database)
+        assert await reader.read_pinned_http_targets(managed.connector_id) == PinnedPortableHttpTargets(
+            EffectivePortablePin(original, submission.profile_id), (_ISSUE_TRACKER,),
+        )
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            assert await session.insert(MANAGED_ACTIVE_REVISION_TABLE, InsertCommand(row=ManagedActiveRevision(
+                connector_id=str(managed.connector_id), revision_id=str(next_pin.revision_id),
+                source_sha256=next_pin.source_sha256, profile_id="next-profile",
+            )))
+
+        assert await reader.read_pinned_http_targets(managed.connector_id) == PinnedPortableHttpTargets(
+            EffectivePortablePin(next_pin, "next-profile"), (),
+        )
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submission(tmp_path: Path) -> None:
     runtime = await prepared_sqlite_runtime(tmp_path / "portable.sqlite")
     try:
         database = runtime.database
         author = DraftAuthor("https://issuer.example", "admin")
         draft_author = AdministratorDraftAuthor(author)
-        submission = await _new_submission(database, author, "probe")
+        submission = await _new_submission(database, author, "probe", targets=(_ISSUE_TRACKER,))
         original = submission.revision
         drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
         revised = await drafts.save_revision(draft_author, original.draft_id, original.revision_id, "revised probe")
@@ -119,6 +207,8 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
 
         assert await store.find_submission(original) is ManagedSubmissionMissing.NOT_SUBMITTED
         assert await _read_submission_actor(database, original) is None
+        async with database.read_session() as session:
+            assert not await session.find_many(MANAGED_HTTP_TARGET_TABLE, Query(NoFilter(), AllFields(), Unordered()))
         original_source = await drafts.read_revision(draft_author, original.draft_id, original.revision_id)
         revised_source = await drafts.read_revision(draft_author, revised.draft_id, revised.revision_id)
         assert original_source.source == "probe"
@@ -188,5 +278,32 @@ async def test_catalog_write_failure_rolls_back_managed_pin_and_submission_actor
 
         assert await store.find_submission(submission.revision) is ManagedSubmissionMissing.NOT_SUBMITTED
         assert await _read_submission_actor(runtime.database, submission.revision) is None
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_http_target_write_failure_rolls_back_submission_and_all_declarations(tmp_path: Path) -> None:
+    path = tmp_path / "portable.sqlite"
+    runtime = await prepared_sqlite_runtime(path)
+    try:
+        database = runtime.database
+        store = DatabaseManagedConnectorStore(database)
+        submission = await _new_submission(
+            database, DraftAuthor("https://issuer.example", "admin"), "probe", targets=(_ISSUE_TRACKER, _PROJECT_DIRECTORY),
+        )
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(
+                "CREATE TRIGGER reject_projects_target BEFORE INSERT ON portable_managed_http_targets "
+                "WHEN NEW.target_id = 'projects' BEGIN SELECT RAISE(ABORT, 'target rejected'); END"
+            )
+
+        with pytest.raises(ManagedSubmissionWriteUnconfirmed):
+            await store.submit(submission)
+
+        assert await store.find_submission(submission.revision) is ManagedSubmissionMissing.NOT_SUBMITTED
+        assert await _read_submission_actor(database, submission.revision) is None
+        async with database.read_session() as session:
+            assert not await session.find_many(MANAGED_HTTP_TARGET_TABLE, Query(NoFilter(), AllFields(), Unordered()))
     finally:
         await runtime.shutdown()

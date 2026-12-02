@@ -225,6 +225,9 @@ test('workspace interlocks an open publication confirmation and configuration ch
   } as const;
   const api: PortableConnectors = {
     ...revision,
+    getHttpAuthentication: async () => ({ active_revision_id: revisionPair.expected_active_revision_id, targets: [] }),
+    saveHttpAuthentication: vi.fn(),
+    removeHttpAuthentication: vi.fn(),
     list: async () => ({ connectors: [submittedConnector] }),
     delete: vi.fn(),
     getRuntime: async () => ({ ...runtime, tools: [...runtime.tools] }),

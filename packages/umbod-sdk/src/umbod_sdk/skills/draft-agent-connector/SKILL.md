@@ -33,7 +33,7 @@ A connector in the requested format, with passing offline tests.
 
 | Condition | Action |
 |---|---|
-| The user is unsure about the format | Explain that portable is a single file with explicit schemas and offline-only HTTP today. For live Umbod execution, choose a trusted installed Pydantic plugin with its own client. Ask which they need. |
+| The user is unsure about the format | Explain that portable is a sandboxed single file with explicit schemas and optional live HTTPS GET and POST against an administrator-bound origin; draft validation and configuration checks stay offline. Ask which they need. |
 | A portable connector does not call an API | Read only the portable connector reference. |
 | A test fails | Fix the connector or its offline fixture, then rerun the tests. |
 | An upstream contract cannot be confirmed | Report the missing information; do not invent endpoints or fields. |
@@ -47,11 +47,11 @@ Return:
 
 ## Completion criteria
 
-- The connector matches the selected authoring format and requested tools.
+- The connector matches the selected format and requested tools; its check returns an SDK configuration result.
 - Its offline tests pass without credentials or network access, or the blocker is reported.
 
 ## References
 
 - Read `references/portable-connector.md` when authoring a single-file connector with explicit JSON schemas.
-- Read `references/portable-http.md` when a portable connector needs GET, POST, or an HTTP configuration check.
+- Read `references/portable-http.md` when a portable connector declares HTTP targets or uses the SDK's HTTP test boundary.
 - Read `references/trusted-plugin.md` when authoring or editing an installed Pydantic plugin.

@@ -36,8 +36,10 @@ from umbod.core.connectors.portable.managed.catalog_store import DatabaseManaged
 from umbod.core.connectors.portable.managed.configuration_schema import (
     inactive_connector_snapshot,
 )
+from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationKey
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import PortableConnectorSubmission
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, EffectivePortablePin, PinnedPortableSourceUnavailable
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableHttpTargets, PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_ports import SavedPortableReadiness
@@ -58,6 +60,17 @@ from umbod.rest.settings import APISettings
 _BASE = "/api/admin/connectors/portable"
 _SETTINGS = "/api/admin/system-settings/portable-connectors"
 _VALID = {"workspace": "demo", "mode": "preview"}
+_HTTP_SECRET = "test-portable-configuration-secret"
+_HTTP_TOKEN = "private-tracker-token"
+_CONFIGURATION_CHECK = (
+    'if configuration["mode"] == "preview":\n'
+    '        return ConfigurationCheckResult.valid()\n'
+    '    return ConfigurationCheckResult.invalid(message="Correct the highlighted setting.", field_messages={\n'
+    '        "mode": "Choose an allowed operating mode.",\n'
+    '        "workspace": "Use " + configuration["workspace"],\n'
+    '        "unknown": "Choose a known field.",\n'
+    '    })'
+)
 
 
 def _activation(tool_id: str, status: str) -> dict[str, object]:
@@ -108,6 +121,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> APISettings:
             "jwt_header_name": "Authorization",
         },
         endpoints={"site_base_url": "https://site.example.com"},
+        connector_security={"configuration_secret": _HTTP_SECRET},
     )
 
 
@@ -120,7 +134,8 @@ def portable_admin(settings: APISettings) -> Iterator[PortableAdmin]:
 @contextmanager
 def _portable_admin(
     settings: APISettings, operation_name: str = "probe", *, additional_operation: str | None = None,
-    unsupported_output_schema: bool = False,
+    unsupported_output_schema: bool = False, http_targets: dict[str, str] | None = None,
+    check_body: str = _CONFIGURATION_CHECK,
 ) -> Iterator[PortableAdmin]:
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
@@ -129,7 +144,8 @@ def _portable_admin(
     operation_names = (operation_name, additional_operation) if additional_operation else (operation_name,)
     snapshot = inactive_connector_snapshot(
         ValidatedManifestSnapshot(
-            manifest_version=manifest["manifest_version"],
+            manifest_version=2 if http_targets else manifest["manifest_version"],
+            http_targets=http_targets if http_targets is not None else manifest.get("http_targets", {}),
             connector_id=manifest["connector_id"],
             display_name=manifest["display_name"],
             description=manifest["description"],
@@ -149,8 +165,14 @@ def _portable_admin(
     )
     source = getsource(configuration_probe).replace(
         'raise RuntimeError("Configuration check must not run for the inactive fixture")',
-        'return configuration["mode"] == "preview"',
+        check_body,
     ).replace('name="probe"', f'name="{operation_name}"')
+    if http_targets:
+        source = "from umbod_sdk.connectors.http import HttpContext\n" + source.replace(
+            "    configuration={", f"    http_targets={http_targets!r},\n    configuration={{",
+        ).replace(
+            "(*, configuration: dict[str, str])", "(*, configuration: dict[str, str], context: HttpContext)",
+        )
     if unsupported_output_schema:
         source = source.replace('    name="probe",', '    name="probe",\n    output_schema={"type": "string", "pattern": "^probe$"},')
     if additional_operation:
@@ -172,6 +194,155 @@ def _portable_admin(
             DatabaseManagedConnectorStore(runtime.database).submit, submission
         )
         yield PortableAdmin(client, runtime, receipt.connector_id, revision)
+
+
+@pytest.fixture
+def portable_http_admin(settings: APISettings) -> Iterator[PortableAdmin]:
+    with _portable_admin(settings, http_targets={"issues": "Find issues"}) as admin:
+        yield admin
+
+
+def _authentication_body(admin: PortableAdmin, **overrides: str) -> dict[str, str]:
+    return {
+        "expected_active_revision_id": str(admin.private_revision.revision_id),
+        "origin": "HTTPS://Tracker.Example/",
+        "authentication_type": "bearer",
+        "bearer_token": _HTTP_TOKEN,
+        **overrides,
+    }
+
+
+def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_http_admin: PortableAdmin) -> None:
+    admin = portable_http_admin
+    url = f"{admin.connector_url}/http-authentication"
+    headers = _headers("umbod-admins")
+    target = {"target_id": "issues", "description": "Find issues"}
+    metadata = {"origin": "https://tracker.example", "authentication_type": "bearer"}
+    expected = {"active_revision_id": str(admin.private_revision.revision_id)}
+
+    initial = admin.client.get(url, headers=headers)
+    saved = admin.client.put(f"{url}/issues", json=_authentication_body(admin), headers=headers)
+    bearer = admin.client.get(url, headers=headers)
+    none_body = _authentication_body(admin, authentication_type="none")
+    del none_body["bearer_token"]
+    updated = admin.client.put(f"{url}/issues", json=none_body, headers=headers)
+    unauthenticated = admin.client.get(url, headers=headers)
+    deleted = admin.client.delete(
+        f"{url}/issues", params={"expected_active_revision_id": str(admin.private_revision.revision_id)}, headers=headers,
+    )
+
+    assert saved.status_code == updated.status_code == deleted.status_code == 204
+    assert saved.content == updated.content == deleted.content == b""
+    assert initial.status_code == bearer.status_code == unauthenticated.status_code == 200
+    assert initial.json() == {**expected, "targets": [{**target, "authentication": None}]}
+    assert bearer.json() == {**expected, "targets": [{**target, "authentication": metadata}]}
+    assert unauthenticated.json() == {
+        **expected, "targets": [{**target, "authentication": {**metadata, "authentication_type": "none"}}],
+    }
+    assert admin.client.get(url, headers=headers).json() == initial.json()
+    assert all(r.headers["Cache-Control"] == "no-store" for r in (initial, saved, bearer, updated, unauthenticated, deleted))
+
+
+@pytest.mark.parametrize(
+    ("target_id", "changes", "status_code", "code"),
+    [
+        ("issues", {"authentication_type": "none"}, 422, "invalid_portable_request"),
+        ("issues", {"authentication_type": "invalid"}, 422, "invalid_portable_request"),
+        ("issues", {"bearer_token": _HTTP_TOKEN + "\r\n"}, 422, "invalid_portable_request"),
+        ("issues", {"bearer_token": ""}, 422, "invalid_portable_request"),
+        ("issues", {"expected_active_revision_id": "not-a-uuid"}, 422, "invalid_portable_request"),
+        ("issues", {"origin": "https://secret-user@tracker.example"}, 422, "invalid_portable_request"),
+        ("issues", {"origin": "https://127.0.0.1"}, 422, "invalid_portable_request"),
+        ("issues", {"expected_active_revision_id": str(uuid4())}, 409, "portable_http_authentication_revision_stale"),
+        ("not_declared", {}, 404, "portable_http_target_undeclared"),
+    ],
+)
+def test_http_authentication_rejects_bad_requests_without_echoing_bearer_token(
+    portable_http_admin: PortableAdmin, target_id: str, changes: dict[str, str], status_code: int, code: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    admin = portable_http_admin
+    url = f"{admin.connector_url}/http-authentication"
+    headers = _headers("umbod-admins")
+    response = admin.client.put(f"{url}/{target_id}", json=_authentication_body(admin, **changes), headers=headers)
+
+    assert response.status_code == status_code
+    assert response.json() == {"detail": {"code": code}}
+    assert response.headers["Cache-Control"] == "no-store"
+    assert _HTTP_TOKEN not in response.text
+    assert _HTTP_TOKEN not in caplog.text
+    assert admin.client.get(url, headers=headers).json()["targets"][0]["authentication"] is None
+
+
+def test_bearer_update_requires_replacement_token_and_keeps_saved_configuration(portable_http_admin: PortableAdmin) -> None:
+    admin = portable_http_admin
+    url = f"{admin.connector_url}/http-authentication/issues"
+    headers = _headers("umbod-admins")
+    body = _authentication_body(admin)
+    assert admin.client.put(url, json=body, headers=headers).status_code == 204
+    del body["bearer_token"]
+
+    response = admin.client.put(url, json={**body, "origin": "https://other.example"}, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_portable_request"}}
+    listed = admin.client.get(f"{admin.connector_url}/http-authentication", headers=headers)
+    assert listed.json()["targets"][0]["authentication"] == {
+        "authentication_type": "bearer", "origin": "https://tracker.example",
+    }
+
+
+def test_http_authentication_routes_require_verified_administrator(portable_http_admin: PortableAdmin) -> None:
+    admin = portable_http_admin
+    url = f"{admin.connector_url}/http-authentication"
+    user = _headers("umbod-users")
+    assert admin.client.get(url, headers=user).status_code == 403
+    assert admin.client.put(f"{url}/issues", json=_authentication_body(admin), headers=user).status_code == 403
+    assert admin.client.delete(
+        f"{url}/issues", params={"expected_active_revision_id": str(admin.private_revision.revision_id)}, headers=user,
+    ).status_code == 403
+
+
+def test_http_authentication_block_publication_but_not_offline_configuration_check(
+    portable_http_admin: PortableAdmin, settings: APISettings,
+) -> None:
+    settings.mcp.connector_tool_exposure_mode = "flat"
+    admin = portable_http_admin
+    headers = _headers("umbod-admins")
+
+    checked = admin.client.post(f"{admin.url}/validations", headers=headers, json={"configuration": _VALID})
+    publish = admin.client.put(f"{admin.connector_url}/publication", headers=headers)
+
+    assert checked.status_code == 200
+    assert checked.json()["valid"] is True
+    assert publish.status_code == 409
+    assert publish.json()["detail"]["reason"] == "missing_http_authentication"
+
+
+def test_publication_guard_rejects_authentication_revoked_between_preparation_and_write(
+    portable_http_admin: PortableAdmin, settings: APISettings, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings.mcp.connector_tool_exposure_mode = "flat"
+    admin = portable_http_admin
+    headers = _headers("umbod-admins")
+    authentication_url = f"{admin.connector_url}/http-authentication/issues"
+    assert admin.client.put(authentication_url, json=_authentication_body(admin), headers=headers).status_code == 204
+    assert admin.client.put(admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
+    establish = ManagedPortableReadiness.establish
+    store = DatabasePortableHttpAuthenticationStore(admin.runtime.database, _HTTP_SECRET)
+
+    async def establish_then_revoke(readiness: ManagedPortableReadiness, connector_id: UUID) -> bool:
+        established = await establish(readiness, connector_id)
+        if established:
+            await store.delete(PortableHttpAuthenticationKey(connector_id, admin.private_revision.revision_id, "issues"))
+        return established
+
+    monkeypatch.setattr(ManagedPortableReadiness, "establish", establish_then_revoke)
+
+    response = admin.client.put(f"{admin.connector_url}/publication", headers=headers)
+
+    assert response.status_code == 409
+    assert admin.client.get(f"{admin.connector_url}/runtime", headers=headers).json()["published"] is False
 
 
 def test_existing_submission_exposes_only_admin_summary_and_pinned_fields(
@@ -383,6 +554,18 @@ def test_unconfirmed_write_returns_safe_reload_guidance_and_no_success(
     assert client.get(portable_admin.url, headers=headers).json() == saved.json()
 
 
+def test_http_authentication_listing_returns_the_pinned_revision_without_targets_for_version_one(
+    portable_admin: PortableAdmin,
+) -> None:
+    response = portable_admin.client.get(
+        f"{portable_admin.connector_url}/http-authentication", headers=_headers("umbod-admins"),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"active_revision_id": str(portable_admin.private_revision.revision_id), "targets": []}
+
+
 @pytest.mark.parametrize(("group", "status"), [("umbod-users", 403), ("", 401)])
 def test_non_admin_is_denied_at_every_route(
     portable_admin: PortableAdmin, group: str, status: int
@@ -395,6 +578,7 @@ def test_non_admin_is_denied_at_every_route(
     assert client.get(portable_admin.url, headers=headers).status_code == status
     assert client.get(portable_admin.tools_url, headers=headers).status_code == status
     assert client.get(f"{portable_admin.connector_url}/runtime", headers=headers).status_code == status
+    assert client.get(f"{portable_admin.connector_url}/http-authentication", headers=headers).status_code == status
     assert client.get(f"{portable_admin.tools_url}/activation", headers=headers).status_code == status
     assert client.delete(f"{portable_admin.connector_url}/publication", headers=headers).status_code == status
     assert client.put(
@@ -684,10 +868,31 @@ def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_
     before_generation = client.portal.call(readiness.read_ready_configuration, portable_admin.connector_id)
 
     rejected = client.post(check, json={"configuration": {**_VALID, "mode": "review"}}, headers=headers)
-    assert rejected.json() == {"valid": False, "message": "The connector rejected this configuration.", "field_messages": {}}
+    assert rejected.status_code == 200
+    assert rejected.json() == {
+        "valid": False,
+        "message": "Correct the highlighted setting.",
+        "field_messages": {"mode": "Choose an allowed operating mode."},
+    }
     assert client.get(portable_admin.url, headers=headers).json()["configuration"] == _VALID
     assert client.get(runtime, headers=headers).json() == before
     assert client.portal.call(readiness.read_ready_configuration, portable_admin.connector_id) == before_generation
+
+
+def test_proposed_configuration_rejection_without_diagnostics_has_no_backend_fallback(settings: APISettings) -> None:
+    with _portable_admin(settings, check_body="return ConfigurationCheckResult.invalid()") as admin:
+        response = admin.client.post(f"{admin.url}/validations", json={"configuration": _VALID}, headers=_headers("umbod-admins"))
+        assert response.status_code == 200
+        assert response.json() == {"valid": False, "message": None, "field_messages": {}}
+
+
+def test_proposed_configuration_check_maps_unsupported_handler_return_to_unavailable(settings: APISettings) -> None:
+    with _portable_admin(settings, check_body="return False") as admin:
+        headers = _headers("umbod-admins")
+        response = admin.client.post(f"{admin.url}/validations", json={"configuration": _VALID}, headers=headers)
+        assert response.status_code == 503
+        assert response.json() == {"detail": {"code": "portable_runtime_unavailable"}}
+        assert admin.client.get(admin.url, headers=headers).json()["configuration"] is None
 
 
 def test_proposed_configuration_check_uses_admin_boundary_and_sanitized_validation(
@@ -754,10 +959,12 @@ def test_published_configuration_replacement_rechecks_without_resetting_activati
     )
 
     assert replacement.status_code == 200
-    unavailable = client.get(runtime, headers=headers).json()
-    assert unavailable["published"] is True
-    assert unavailable["ready"] is False
-    assert unavailable["tools"][0]["enabled"] is True
+    rejected = client.get(runtime, headers=headers)
+    assert "Correct the highlighted setting." not in rejected.text
+    assert rejected.json()["diagnostic"] == "rejected"
+    assert rejected.json()["published"] is True
+    assert rejected.json()["ready"] is False
+    assert rejected.json()["tools"][0]["enabled"] is True
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     restored = client.get(runtime, headers=headers).json()
     assert restored["published"] is True
@@ -773,10 +980,10 @@ def test_missing_pinned_source_reports_safe_guidance_without_hiding_tools(
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     assert client.put(f"{portable_admin.connector_url}/publication", headers=headers).status_code == 200
 
-    async def absent(_reader: DatabasePinnedPortableSourceReader, _connector_id: UUID) -> EffectivePortablePin:
+    async def absent(_reader: DatabasePinnedPortableSourceReader, _connector_id: UUID) -> PinnedPortableHttpTargets:
         raise PinnedPortableSourceUnavailable("private revision provenance")
 
-    monkeypatch.setattr(DatabasePinnedPortableSourceReader, "read_pin_metadata", absent)
+    monkeypatch.setattr(DatabasePinnedPortableSourceReader, "read_pinned_http_targets", absent)
     state = client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
     assert state.json()["diagnostic"] == "pinned_source_unavailable"
     assert state.json()["published"] is True and state.json()["ready"] is False

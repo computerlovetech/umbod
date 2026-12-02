@@ -4,8 +4,9 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from pydantic import JsonValue
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
-from ..contracts import PortableHttpAccess, PreparedPortableConnector
+from ..contracts import PreparedPortableConnector
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,5 +36,5 @@ class ManagedPortablePreparationRuntime(Protocol):
     async def prepare(self, source: str) -> PreparedPortableConnector: ...
 
     async def check_configuration(
-        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue], access: PortableHttpAccess,
-    ) -> bool: ...
+        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue],
+    ) -> ConnectorConfigurationCheckResult: ...

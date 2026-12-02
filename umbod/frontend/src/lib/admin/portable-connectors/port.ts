@@ -3,7 +3,12 @@ import type { PortableConnectorConfiguration, PortableConnectorList, PortableCon
 
 import type { PortableActiveRevision, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from './domain/revision.js';
 
+import type { PortableHttpAuthentication, PortableHttpAuthenticationUpdate } from './domain/http-authentication.js';
+
 export interface PortableConnectors {
+  getHttpAuthentication(id: string, signal: AbortSignal): Promise<PortableHttpAuthentication>;
+  saveHttpAuthentication(id: string, targetId: string, value: PortableHttpAuthenticationUpdate, signal: AbortSignal): Promise<void>;
+  removeHttpAuthentication(id: string, targetId: string, expectedActiveRevisionId: string, signal: AbortSignal): Promise<void>;
   list(signal?: AbortSignal): Promise<PortableConnectorList>;
   delete(id: string, signal: AbortSignal): Promise<void>;
   getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision>;

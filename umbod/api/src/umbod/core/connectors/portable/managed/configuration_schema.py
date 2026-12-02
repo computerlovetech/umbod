@@ -1,12 +1,12 @@
 from re import fullmatch, sub
 from typing import Annotated, Literal, NotRequired, TypedDict
 
-from pydantic import ConfigDict, Field, TypeAdapter, with_config
+from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
 from ..draft_validation.models import PortableToolDescription, ValidatedManifestSnapshot
 from ..validation import json_snapshot
 from .catalog_models import ManagedConfigurationField
-from .models import InactiveConnectorSnapshot
+from .models import InactiveConnectorSnapshot, ManagedHttpTargetDeclaration
 
 MAX_CONFIGURATION_FIELDS = 16
 MAX_CONFIGURATION_VALUE_LENGTH = 1024
@@ -57,9 +57,13 @@ class UnsupportedManagedManifest(ValueError):
     pass
 
 
-def check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None:
-    if manifest.manifest_version != 1:
+def check_offline_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None:
+    if manifest.manifest_version != 1 or manifest.http_targets:
         raise UnsupportedManagedManifest()
+    _check_managed_manifest_metadata(manifest)
+
+
+def _check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None:
     if not (
         _valid_display_text(manifest.connector_id, 100)
         and _valid_display_text(manifest.display_name, _MAX_LABEL_LENGTH)
@@ -69,7 +73,8 @@ def check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None
 
 
 def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> InactiveConnectorSnapshot:
-    check_managed_manifest_metadata(manifest)
+    _check_managed_manifest_metadata(manifest)
+    http_targets = _managed_http_targets(manifest)
     return InactiveConnectorSnapshot(
         declared_connector_id=manifest.connector_id,
         display_name=manifest.display_name,
@@ -82,7 +87,23 @@ def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> Inactive
             for tool in manifest.tools
         ),
         capability_description=manifest.capability_description,
+        http_targets=http_targets,
     )
+
+
+def _managed_http_targets(manifest: ValidatedManifestSnapshot) -> tuple[ManagedHttpTargetDeclaration, ...]:
+    targets = manifest.http_targets
+    if manifest.manifest_version == 1 and not targets:
+        return ()
+    if manifest.manifest_version != 2 or not 1 <= len(targets) <= 16:
+        raise UnsupportedManagedManifest()
+    try:
+        return tuple(
+            ManagedHttpTargetDeclaration(target_id=target_id, description=description)
+            for target_id, description in sorted(targets.items())
+        )
+    except ValidationError:
+        raise UnsupportedManagedManifest() from None
 
 
 def pinned_configuration_fields(raw_json: str) -> tuple[ManagedConfigurationField, ...]:

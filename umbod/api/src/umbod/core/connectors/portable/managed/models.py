@@ -1,6 +1,11 @@
 from dataclasses import dataclass, field
 from typing import Literal
+from typing import Annotated
 from uuid import UUID
+
+from pydantic import ConfigDict, Field, StringConstraints
+
+from umbod.proxies import Model
 
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 
@@ -15,6 +20,13 @@ class ManagedConnectorReceipt:
     status: Literal["inactive"]
 
 
+class ManagedHttpTargetDeclaration(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    target_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+
+
 @dataclass(frozen=True, slots=True)
 class InactiveConnectorSnapshot:
     declared_connector_id: str
@@ -23,6 +35,7 @@ class InactiveConnectorSnapshot:
     configuration_schema_json: str = field(repr=False)
     tools: tuple[PortableToolDescription, ...]
     capability_description: CapabilityDescription
+    http_targets: tuple[ManagedHttpTargetDeclaration, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

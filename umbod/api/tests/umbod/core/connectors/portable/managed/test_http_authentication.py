@@ -1,0 +1,201 @@
+from asyncio import Event, create_task
+from dataclasses import dataclass
+from uuid import UUID
+
+import pytest
+from pydantic import SecretStr
+
+from tests.persistence_runtime import create_inmemory_runtime
+from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
+from umbod.core.connectors.portable.drafts import (
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts,
+)
+from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
+from umbod.core.connectors.portable.managed.http_authentication import (
+    BearerPortableHttp, PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
+    PortableHttpAuthorizationUnavailable, UnauthenticatedPortableHttp,
+)
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.managed.models import (
+    InactiveConnectorSnapshot, ManagedHttpTargetDeclaration, PortableConnectorSubmission,
+)
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
+from umbod.core.connectors.portable.managed.schema import (
+    MANAGED_ACTIVE_REVISION_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
+    ManagedActiveRevision, ManagedHttpTargetRow,
+)
+from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
+from umbod.core.persistence import AllFields, Database, InsertCommand, NoFilter, Query, TransactionMode, Unordered
+
+_SECRET = "test-portable-configuration-secret"
+_TOKEN = "private-tracker-token"
+_AUTHENTICATION = BearerPortableHttp(
+    origin="https://tracker.example", authentication_type="bearer", bearer_token=SecretStr(_TOKEN),
+)
+_TARGET = "issues"
+
+
+@dataclass(frozen=True)
+class ManagedHttpFixture:
+    database: Database
+    connector_id: UUID
+    author: AdministratorDraftAuthor
+    receipt: DraftReceipt
+
+    @property
+    def key(self) -> PortableHttpAuthenticationKey:
+        return PortableHttpAuthenticationKey(self.connector_id, self.receipt.revision_id, _TARGET)
+
+
+async def _prepare(database: Database) -> ManagedHttpFixture:
+    author = DraftAuthor("test-issuer", "test-admin")
+    admin = AdministratorDraftAuthor(author)
+    drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+    receipt = await drafts.create(admin, "original source")
+    managed = await DatabaseManagedConnectorStore(database).submit(PortableConnectorSubmission(
+        receipt,
+        "offline-profile",
+        InactiveConnectorSnapshot(
+            declared_connector_id="probe",
+            display_name="Probe",
+            description="Probe external data",
+            configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
+            tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
+            capability_description="Read issue data",
+            http_targets=(ManagedHttpTargetDeclaration(target_id=_TARGET, description="Read issues"),),
+        ),
+        author,
+    ))
+    return ManagedHttpFixture(database, managed.connector_id, admin, receipt)
+
+
+@pytest.mark.asyncio
+async def test_identical_authentication_put_and_reapproval_each_get_a_new_version() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    await authentication.put(fixture.key, _AUTHENTICATION)
+    first = (await authentication.read(fixture.connector_id)).configured[_TARGET]
+    await authentication.put(fixture.key, _AUTHENTICATION)
+    replaced = (await authentication.read(fixture.connector_id)).configured[_TARGET]
+    await authentication.delete(fixture.key)
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await authentication.bearer_token_for(fixture.key, replaced.version)
+    assert not (await authentication.read(fixture.connector_id)).configured
+    await authentication.put(fixture.key, _AUTHENTICATION)
+    reapproved = (await authentication.read(fixture.connector_id)).configured[_TARGET]
+
+    assert len({first.version, replaced.version, reapproved.version}) == 3
+    assert reapproved.authentication.origin == _AUTHENTICATION.origin
+    assert reapproved.authentication.authentication_type == "bearer"
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await authentication.bearer_token_for(fixture.key, first.version)
+    assert (await authentication.bearer_token_for(fixture.key, reapproved.version)).get_secret_value() == _TOKEN
+
+
+@pytest.mark.asyncio
+async def test_authentication_settings_do_not_follow_revision_switch_and_waiting_write_rechecks_pin() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    await authentication.put(fixture.key, _AUTHENTICATION)
+    next_revision = await PortableConnectorDrafts(DatabaseDraftStore(fixture.database)).save_revision(
+        fixture.author, fixture.receipt.draft_id, fixture.receipt.revision_id, "new source",
+    )
+    started = Event()
+
+    async def write_previous_revision() -> None:
+        started.set()
+        await authentication.put(fixture.key, _AUTHENTICATION)
+
+    async with fixture.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        queued = create_task(write_previous_revision())
+        await started.wait()
+        await session.insert(MANAGED_ACTIVE_REVISION_TABLE, InsertCommand(row=ManagedActiveRevision(
+            connector_id=str(fixture.connector_id), revision_id=str(next_revision.revision_id),
+            source_sha256=next_revision.source_sha256, profile_id="offline-profile",
+        )))
+        await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedHttpTargetRow(
+            connector_id=str(fixture.connector_id), revision_id=str(next_revision.revision_id),
+            target_id=_TARGET, description="Read issues",
+        )))
+        snapshot = await authentication.read_in_session(session, fixture.connector_id)
+
+    with pytest.raises(PortableHttpAuthenticationError) as rejected_write:
+        await queued
+    with pytest.raises(PortableHttpAuthenticationError) as rejected_delete:
+        await authentication.delete(fixture.key)
+
+    assert snapshot.active_revision_id == next_revision.revision_id
+    assert [target.target_id for target in snapshot.targets] == [_TARGET]
+    assert not snapshot.configured
+    assert rejected_write.value.code == rejected_delete.value.code == PortableHttpAuthenticationErrorCode.STALE
+
+
+@pytest.mark.asyncio
+async def test_authentication_store_rejects_undeclared_target_mutations() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    undeclared = PortableHttpAuthenticationKey(fixture.connector_id, fixture.receipt.revision_id, "not_declared")
+
+    with pytest.raises(PortableHttpAuthenticationError) as rejected_write:
+        await authentication.put(undeclared, _AUTHENTICATION)
+    with pytest.raises(PortableHttpAuthenticationError) as rejected_delete:
+        await authentication.delete(undeclared)
+
+    assert rejected_write.value.code == rejected_delete.value.code == PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED
+    assert not (await authentication.read(fixture.connector_id)).configured
+
+
+@pytest.mark.asyncio
+async def test_connector_deletion_removes_stored_authentication() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    await authentication.put(fixture.key, _AUTHENTICATION)
+    await DatabaseManagedConnectorDeletion(fixture.database).delete(fixture.connector_id)
+
+    with pytest.raises(ManagedConnectorNotFound):
+        await authentication.read(fixture.connector_id)
+    async with fixture.database.read_session() as session:
+        assert not await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+
+@pytest.mark.asyncio
+async def test_bearer_authentication_fails_closed_with_the_wrong_key() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    await authentication.put(fixture.key, _AUTHENTICATION)
+    saved = await authentication.read(fixture.connector_id)
+    wrong_key = DatabasePortableHttpAuthenticationStore(fixture.database, "wrong-key")
+
+    assert saved.ready
+    unreadable = await wrong_key.read(fixture.connector_id)
+    assert not unreadable.ready
+    assert unreadable.configured[_TARGET].authentication.authentication_type == "bearer"
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await wrong_key.bearer_token_for(fixture.key, saved.configured[_TARGET].version)
+
+
+@pytest.mark.asyncio
+async def test_bearer_requires_a_configured_secret_but_none_does_not() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, "")
+
+    with pytest.raises(PortableHttpAuthenticationError) as failure:
+        await authentication.put(fixture.key, _AUTHENTICATION)
+    assert failure.value.code == PortableHttpAuthenticationErrorCode.SECRET_UNAVAILABLE
+    assert not (await authentication.read(fixture.connector_id)).ready
+
+    await authentication.put(
+        fixture.key, UnauthenticatedPortableHttp(origin=_AUTHENTICATION.origin, authentication_type="none"),
+    )
+    assert (await authentication.read(fixture.connector_id)).ready

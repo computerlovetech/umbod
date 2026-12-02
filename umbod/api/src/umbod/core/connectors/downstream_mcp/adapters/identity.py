@@ -1,18 +1,16 @@
 from collections.abc import Mapping
 
-from umbod.config.app import AppConfig
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 
-from ..personal.connections.development_identity import local_personal_identity_enabled
-from ..personal.connections.development_identity_models import SimulatedUserIdentity
 from ..personal.connections import (
     AbsentIssuer,
     DeclaredIssuer,
     MalformedIssuer,
     ObservedIdentityString,
     PersonalIdentityFacts,
-    PersonalIdentityPolicy,
     UnavailableIdentityString,
 )
+from ..personal.connections.development_identity_models import SimulatedUserIdentity
 
 
 def observed_identity_string(value: object) -> ObservedIdentityString | UnavailableIdentityString:
@@ -51,26 +49,9 @@ def personal_identity_facts(claims: Mapping[str, object]) -> PersonalIdentityFac
 
 def simulated_user_claims(identity: SimulatedUserIdentity) -> dict[str, object]:
     claims: dict[str, object] = {
+        "iss": LOCAL_DEVELOPMENT_ISSUER,
         "sub": identity.user_id, "email": identity.email, "name": identity.name,
     }
     if identity.simulated_admin:
         claims[identity.membership_claim] = [identity.required_membership]
     return claims
-
-
-def authenticated_personal_mcp_claims(
-    settings: AppConfig, policy: PersonalIdentityPolicy, claims: Mapping[str, object],
-) -> Mapping[str, object]:
-    if machine_identity(claims):
-        return claims
-    if not (local_personal_identity_enabled(policy) and settings.mcp.auth_mode == "single_test_user"):
-        return claims
-    authentication = settings.admin_authentication
-    return simulated_user_claims(SimulatedUserIdentity(
-        user_id=authentication.simulated_user_id,
-        email=authentication.simulated_user_email,
-        name=authentication.simulated_user_name,
-        membership_claim=authentication.membership_claim,
-        required_membership=authentication.required_membership,
-        simulated_admin=authentication.simulated_admin,
-    ))

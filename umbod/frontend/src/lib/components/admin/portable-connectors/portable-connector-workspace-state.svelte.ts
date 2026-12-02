@@ -3,9 +3,11 @@ import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js'
 import { connectorWorkspaceHref, connectorWorkspacePaths, portableRow, type PortableConnectorRow, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
 import { portableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolsState } from './portable-tools-state.svelte.js';
+import { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 import { PortableConfigurationState } from './portable-configuration-state.svelte.js';
 import { PortableRuntimeState } from './portable-runtime-state.svelte.js';
 import { PortableRevisionState } from './portable-revision-state.svelte.js';
+import { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
 export type PortableConnectorWorkspaceData = UnifiedConnectorInventory & {
   connectors: readonly PortableConnectorRow[];
@@ -30,9 +32,11 @@ export class PortableConnectorWorkspaceState {
   #deletionError = $state<string>();
   #deletedId = $state<string>();
   readonly configuration: PortableConfigurationState | undefined;
+  readonly configurationWizard: PortableConfigurationWizardState | undefined;
   readonly tools: PortableToolsState | undefined;
   readonly runtime: PortableRuntimeState | undefined;
   readonly revision: PortableRevisionState | undefined;
+  readonly httpAuthentication: PortableHttpAuthenticationState | undefined;
 
   get actionMenuConnectorId(): string | undefined { return this.#actionMenuConnectorId; }
   get pendingPublication(): PendingPublication | undefined { return this.#pendingPublication; }
@@ -41,7 +45,7 @@ export class PortableConnectorWorkspaceState {
   get deletionError(): string | undefined { return this.#deletionError; }
   get canDelete(): boolean {
     return this.selectedId !== undefined && !this.deleting && !this.#pendingPublication &&
-      !this.#configurationBusy && !this.runtime?.writing && !this.revision?.busy;
+      !this.configurationWizard?.saving && !this.#configurationBusy && !this.runtime?.writing && !this.revision?.busy && !this.httpAuthentication?.pending;
   }
   get selectedId(): string | undefined {
     return this.configuration?.connector.id === this.#deletedId ? undefined : this.configuration?.connector.id;
@@ -65,7 +69,7 @@ export class PortableConnectorWorkspaceState {
     if (!data.selected) return;
     const id = data.selected.id;
     const runtime = new PortableRuntimeState(
-      id, api, () => this.#configurationBusy || this.revision?.busy === true || this.#pendingDeletion !== undefined,
+      id, api, () => this.configurationWizard?.saving === true || this.#configurationBusy || this.revision?.busy === true || this.#pendingDeletion !== undefined || this.httpAuthentication?.pending === true,
       () => this.revision?.invalidate(),
       () => { void this.revision?.reload(); }
     );
@@ -73,17 +77,27 @@ export class PortableConnectorWorkspaceState {
     this.configuration = new PortableConfigurationState(
       data.selected,
       api,
-      () => runtime.writing || this.revision?.busy === true || this.#pendingDeletion !== undefined,
-      () => { void runtime.refresh(); void this.revision?.reload(); },
-      () => runtime.supportsConfigurationCheck,
-      () => this.revision?.invalidate()
+      () => runtime.writing || this.revision?.busy === true || this.#pendingDeletion !== undefined || this.httpAuthentication?.pending === true,
+      () => runtime.requiresConfigurationCheck
     );
     this.tools = new PortableToolsState(id, api, (name) => runtime.toolSettings.activationEnabled(name));
     this.revision = new PortableRevisionState(
       id, api,
-      () => this.#configurationBusy || runtime.writing || this.#pendingPublication !== undefined || this.#pendingDeletion !== undefined,
+      () => this.configurationWizard?.saving === true || this.#configurationBusy || runtime.writing || this.#pendingPublication !== undefined ||
+        this.#pendingDeletion !== undefined || this.httpAuthentication?.pending === true,
       (signal) => this.#refreshDetail(signal)
     );
+    this.httpAuthentication = new PortableHttpAuthenticationState(
+      id, api,
+      () => this.#configurationBusy || runtime.writing || this.revision?.busy === true || this.#pendingPublication !== undefined || this.#pendingDeletion !== undefined,
+      () => this.configurationWizard?.revisionChanged()
+    );
+    this.configurationWizard = new PortableConfigurationWizardState(this.configuration, this.httpAuthentication, async () => {
+      const revision = this.revision;
+      revision?.invalidate();
+      const [runtimeCurrent] = await Promise.all([runtime.refresh(), revision?.reload()]);
+      return runtimeCurrent && revision?.availability.phase === 'current';
+    }, () => runtime.status === 'loading');
   }
 
   get #configurationBusy(): boolean {
@@ -92,6 +106,7 @@ export class PortableConnectorWorkspaceState {
 
   async #refreshDetail(signal: AbortSignal): Promise<boolean> {
     this.configuration?.invalidate();
+    void this.httpAuthentication?.load();
     const results = await Promise.allSettled([
       this.runtime?.refresh(), this.tools?.refresh(), this.#refreshSummary(signal)
     ]);
@@ -177,6 +192,7 @@ export class PortableConnectorWorkspaceState {
     }
     if (request.signal.aborted) return undefined;
     this.cancelDeletion();
+    this.httpAuthentication?.dispose();
     this.#deletedId = pending.id;
     const next = this.items[0] ?? this.data.unifiedRows.find((row) => row.kind !== 'portable');
     return next ? connectorWorkspaceHref(next, this.requestedCapability) : connectorWorkspacePaths.portable;
@@ -196,6 +212,7 @@ export class PortableConnectorWorkspaceState {
     this.configuration?.dispose();
     this.runtime?.dispose();
     this.tools?.dispose();
+    this.httpAuthentication?.dispose();
   };
 }
 

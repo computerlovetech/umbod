@@ -1,4 +1,4 @@
-from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 from umbod_sdk.connectors.http import HttpContext
 
 connector = Connector(
@@ -12,9 +12,10 @@ connector = Connector(
 
 
 @connector.configuration_check
-async def check_tracker(*, configuration: dict[str, str], context: HttpContext) -> bool:
-    result = await context.request_status("issue_tracker", path=["projects", configuration["project"]], query=[])
-    return result == {"status": 200, "body": {"kind": "no_content"}}
+async def check_tracker(*, configuration: dict[str, str], context: HttpContext) -> ConfigurationCheckResult:
+    if configuration["project"].strip():
+        return ConfigurationCheckResult.valid()
+    return ConfigurationCheckResult.invalid(field_messages={"project": "Enter a project identifier."})
 
 
 @connector.tool(name="read_issues", description="Read issue titles.", input_schema={"type": "object"})

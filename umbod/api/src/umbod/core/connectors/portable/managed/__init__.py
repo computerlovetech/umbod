@@ -1,5 +1,6 @@
 from .configuration_schema import UnsupportedManagedConfiguration, UnsupportedManagedManifest
-from .models import ManagedConnectorReceipt
+from .models import ManagedConnectorReceipt, ManagedHttpTargetDeclaration
+from .pinned_source import PinnedPortableHttpTargetReader, PinnedPortableHttpTargets
 from .ports import ManagedSubmissionConflict, ManagedSubmissionLookupUnavailable, ManagedSubmissionWriteUnconfirmed
 from .readiness import ManagedPortableReadiness
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration
@@ -12,11 +13,14 @@ __all__ = [
     "DatabaseManagedConnectorStore",
     "DatabaseManagedPortableReadinessStore",
     "ManagedConnectorReceipt",
+    "ManagedHttpTargetDeclaration",
     "ManagedPortableReadiness",
     "ManagedSubmissionConflict",
     "ManagedSubmissionInvalidRevision",
     "ManagedSubmissionLookupUnavailable",
     "ManagedSubmissionWriteUnconfirmed",
+    "PinnedPortableHttpTargetReader",
+    "PinnedPortableHttpTargets",
     "PortableConnectorSubmit",
     "PortableReadinessMissing",
     "PortableRevisionInspection",

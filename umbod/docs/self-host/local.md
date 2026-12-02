@@ -62,6 +62,10 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenS
 
 **Check:** `helm test umbod --logs --timeout 2m` passes, and [http://localhost:3000](http://localhost:3000) opens the workspace.
 
+## Local administrator identity
+
+With `UMBOD_PROFILE=local` and `UMBOD_AUTH=dev`, the workspace and public MCP use the same simulated user as the administrator MCP endpoint when it is enabled. By default this user is an administrator. Set `UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN=false` for both backends to test as a non-admin. This identity is not available in other profiles or authentication modes. Keep these development endpoints private. If you switch to OIDC locally, configure the real issuer and audience; Umbod does not fall back to simulated authentication.
+
 ## Next
 
 1. [Add a connector](../use/connectors.md) and grant a group access.

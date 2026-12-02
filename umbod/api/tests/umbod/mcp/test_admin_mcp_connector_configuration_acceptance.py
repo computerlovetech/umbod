@@ -140,7 +140,8 @@ def principal_without_membership_claim() -> AdministratorPrincipal:
 
 def settings(
     token: str,
-    mcp_administrator_enabled: bool = True,
+    mcp_administrator_enabled: bool,
+    *, simulated_admin: bool,
 ) -> AppConfig:
     return AppConfig(
         connector_store={"type": "inmemory"},
@@ -159,7 +160,7 @@ def settings(
         feature_toggles={"mcp_administrator_enabled": mcp_administrator_enabled},
         admin_authentication={
             "mode": "simulation",
-            "simulated_admin": True,
+            "simulated_admin": simulated_admin,
             "membership_claim": "groups",
             "required_membership": ADMINISTRATOR_GROUP,
         },
@@ -308,7 +309,10 @@ class AdminConnectorConfigurationJourneyFactory:
         availability_path.write_text('{"connectors": []}', encoding="utf-8")
         monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
         token = token_for(principal, include_memberships)
-        app_settings = settings(token, mcp_administrator_enabled)
+        app_settings = settings(
+            token, mcp_administrator_enabled,
+            simulated_admin=include_memberships and ADMINISTRATOR_GROUP in principal.memberships,
+        )
         return app_settings, token
 
     async def prepare_config(
@@ -333,9 +337,9 @@ class AdminConnectorConfigurationJourneyFactory:
         runtime = AppPersistenceRuntime(
             database=config.persistence_runtime.database, readiness=config.persistence_runtime.readiness,
         )
-        factories = ConnectorApiDependencyFactories.from_settings(
-            APISettings.model_validate(config.settings.model_dump()), runtime, [],
-        )
+        seed_settings = APISettings.model_validate(config.settings.model_dump())
+        seed_settings.admin_authentication.simulated_admin = True
+        factories = ConnectorApiDependencyFactories.from_settings(seed_settings, runtime, [])
         app = create_app_with_dependency_factories(factories)
         async with app.router.lifespan_context(app), httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://testserver",

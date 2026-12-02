@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, JsonValue, WithJsonSchema
+from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, WithJsonSchema
 
 from umbod.core.connectors.portable.draft_validation.models import (
     AbsentOutputSchema, DeclaredOutputSchema, PortableToolDescription,
@@ -18,6 +18,10 @@ from umbod.core.connectors.portable.managed.catalog_models import (
 from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_FIELDS,
 )
+from umbod.core.connectors.portable.managed.http_authentication import (
+    BearerPortableHttp, PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, UnauthenticatedPortableHttp,
+)
+from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.revision_comparison import (
     ConfigurationRetention, ContractBlocker, ToolBlockerCode, ToolContractChange, ToolContractField,
     ToolPolicyBlocker, UnchangedConfigurationSchema,
@@ -34,6 +38,45 @@ class ApplyRevisionInput(Model):
 
 class ActiveRevisionResponse(Model):
     active_revision_id: UUID
+
+
+class PutUnauthenticatedPortableHttpInput(UnauthenticatedPortableHttp):
+    expected_active_revision_id: UUID = Field(strict=False)
+
+
+class PutBearerPortableHttpInput(BearerPortableHttp):
+    expected_active_revision_id: UUID = Field(strict=False)
+
+
+PORTABLE_HTTP_AUTHENTICATION_INPUT = TypeAdapter(Annotated[
+    PutUnauthenticatedPortableHttpInput | PutBearerPortableHttpInput,
+    Field(discriminator="authentication_type"),
+])
+
+
+class PortableHttpAuthenticationTargetResponse(ManagedHttpTargetDeclaration):
+    authentication: PortableHttpAuthenticationMetadata | Literal[None]
+
+
+class PortableHttpAuthenticationResponse(Model):
+    active_revision_id: UUID
+    targets: tuple[PortableHttpAuthenticationTargetResponse, ...]
+
+
+def http_authentication_response(snapshot: PortableHttpAuthenticationSnapshot) -> PortableHttpAuthenticationResponse:
+    return PortableHttpAuthenticationResponse(
+        active_revision_id=snapshot.active_revision_id,
+        targets=tuple(
+            PortableHttpAuthenticationTargetResponse(
+                target_id=target.target_id, description=target.description,
+                authentication=(
+                    snapshot.configured[target.target_id].authentication
+                    if target.target_id in snapshot.configured else None
+                ),
+            )
+            for target in snapshot.targets
+        ),
+    )
 
 
 class RevisionStatusResponse(Model):

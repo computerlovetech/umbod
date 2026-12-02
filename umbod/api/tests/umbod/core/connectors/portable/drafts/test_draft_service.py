@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
 from umbod.core.connectors.portable.drafts import (
     MAX_DRAFT_SOURCE_BYTES,
     AdministratorDraftAuthor,
@@ -27,7 +27,9 @@ def _caller(issuer: str, subject: str) -> CallerContext:
     )
 
 
-_AUTHOR = AdministratorDraftAuthor(require_draft_author(_caller("https://accounts.example", "author")))
+_AUTHOR = AdministratorDraftAuthor(require_draft_author(
+    _caller("https://accounts.example", "author"), allow_local_development=False,
+))
 _UNAUTHENTICATED = CallerContext(
     authentication=AuthenticationProvenance.UNAVAILABLE,
     subject=UnavailableSubject(kind="unavailable"),
@@ -60,17 +62,48 @@ async def test_invalid_source_is_rejected(drafts: PortableConnectorDrafts, sourc
 
 async def test_anonymous_caller_cannot_resolve_a_draft_author() -> None:
     with pytest.raises(DraftAuthorRequired):
-        require_draft_author(_UNAUTHENTICATED)
+        require_draft_author(_UNAUTHENTICATED, allow_local_development=False)
 
 
 async def test_strict_draft_author_rejects_stable_local_simulated_identity() -> None:
     caller = CallerContext(
         authentication=AuthenticationProvenance.LOCAL_SIMULATION,
-        subject=SubjectIdentity(issuer=DeclaredIssuer(value="urn:umbod:local"), subject="admin"),
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject="admin"),
     )
 
     with pytest.raises(DraftAuthorRequired):
-        require_draft_author(caller)
+        require_draft_author(caller, allow_local_development=False)
+
+
+@pytest.mark.parametrize("provenance", [AuthenticationProvenance.LOCAL_SIMULATION, AuthenticationProvenance.LOCAL_TEST])
+async def test_explicit_development_policy_accepts_stable_local_author(provenance: AuthenticationProvenance) -> None:
+    caller = CallerContext(
+        authentication=provenance,
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject="admin"),
+    )
+
+    author = require_draft_author(caller, allow_local_development=True)
+
+    assert (author.issuer, author.subject) == (LOCAL_DEVELOPMENT_ISSUER, "admin")
+
+
+@pytest.mark.parametrize("provenance,issuer,subject", [
+    (AuthenticationProvenance.LOCAL_TEST, "https://outside.example", "admin"),
+    (AuthenticationProvenance.LOCAL_TEST, LOCAL_DEVELOPMENT_ISSUER, " admin"),
+    (AuthenticationProvenance.LOCAL_TEST, LOCAL_DEVELOPMENT_ISSUER, ""),
+    (AuthenticationProvenance.LOCAL_SEMANTIC, LOCAL_DEVELOPMENT_ISSUER, "admin"),
+    (AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED, LOCAL_DEVELOPMENT_ISSUER, "admin"),
+])
+async def test_explicit_development_policy_does_not_accept_other_identities(
+    provenance: AuthenticationProvenance, issuer: str, subject: str,
+) -> None:
+    caller = CallerContext(
+        authentication=provenance,
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value=issuer), subject=subject),
+    )
+
+    with pytest.raises(DraftAuthorRequired):
+        require_draft_author(caller, allow_local_development=True)
 
 
 async def test_unknown_draft_cannot_be_read_or_revised(drafts: PortableConnectorDrafts) -> None:

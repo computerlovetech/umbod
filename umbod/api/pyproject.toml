@@ -28,6 +28,7 @@ dependencies = [
     "protobuf>=7.36.2,<8",
     "googleapis-common-protos>=1.76.0,<2",
     "aiobotocore>=3.10.0,<4",
+    "h11>=0.16,<0.17",
     "umbod-sdk",
 ]
 

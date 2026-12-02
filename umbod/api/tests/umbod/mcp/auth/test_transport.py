@@ -32,6 +32,7 @@ async def test_authenticated_transport_preserves_configured_token_verification()
     token = jwt.encode({"email": "member@example.test"}, "transport-authentication-test-key-32-bytes", algorithm="HS256")
     settings = MCPAppSettings(
         mcp=MCPSettings(auth_mode="single_test_user", test_bearer_token=token, _env_file=None),
+        admin_authentication={"simulated_user_email": "member@example.test"},
         _env_file=None,
     )
 

@@ -1,4 +1,4 @@
-from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 from umbod_sdk.connectors.http import HttpContext
 
 
@@ -13,9 +13,11 @@ connector = Connector(
 
 
 @connector.configuration_check
-async def check(*, configuration: dict[str, str], context: HttpContext) -> bool:
+async def check(*, configuration: dict[str, str], context: HttpContext) -> ConfigurationCheckResult:
     result = await context.request_status("tracker", path=["projects", configuration["project"]], query=[])
-    return result.get("status") == 200
+    if result.get("status") == 200:
+        return ConfigurationCheckResult.valid()
+    return ConfigurationCheckResult.invalid(message="The project could not be verified.")
 
 
 @connector.tool(name="read", description="List issues.", input_schema={"type": "object"})

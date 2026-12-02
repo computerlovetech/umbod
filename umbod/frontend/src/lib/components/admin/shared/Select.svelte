@@ -12,8 +12,8 @@
     onclose?: () => void;
   };
 
-  let { options, label, value, onchange, disabled = false, compact = false, inline = false, id, name, accessibleName, search, freeText, emptyMessage = 'No options found' }: {
-    options: readonly Readonly<SelectOption>[]; label: string; value: string; onchange: (value: string) => void; disabled?: boolean; compact?: boolean; inline?: boolean; id?: string; name?: string; accessibleName?: string;
+  let { options, label, value, onchange, disabled = false, compact = false, inline = false, id, name, accessibleName, invalid = false, describedBy, search, freeText, emptyMessage = 'No options found' }: {
+    options: readonly Readonly<SelectOption>[]; label: string; value: string; onchange: (value: string) => void; disabled?: boolean; compact?: boolean; inline?: boolean; id?: string; name?: string; accessibleName?: string; invalid?: boolean; describedBy?: string;
     search?: { value: string; oninput: (value: string) => void; placeholder: string }; freeText?: FreeText; emptyMessage?: string;
   } = $props();
 
@@ -218,16 +218,16 @@
   {#if freeText}
     <div class="free-text-field">
       <div role="combobox" aria-label={accessibleName ?? label} aria-expanded={expanded} aria-controls={expanded ? listboxId : undefined}>
-        <textarea {@attach attachTrigger} {disabled} id={selectId} rows={Math.min(4, textareaValue.split('\n').length)} class="trigger searchable free-text-input" aria-label={accessibleName} aria-autocomplete="list" aria-controls={expanded ? listboxId : undefined} aria-activedescendant={activeOptionId} value={textareaValue} placeholder={freeText.placeholder} oninput={handleTextInput} onfocus={openSuggestions} onclick={openSuggestions} onblur={dismiss}></textarea>
+        <textarea {@attach attachTrigger} {disabled} id={selectId} rows={Math.min(4, textareaValue.split('\n').length)} class="trigger searchable free-text-input" aria-label={accessibleName} aria-invalid={invalid || undefined} aria-describedby={describedBy} aria-autocomplete="list" aria-controls={expanded ? listboxId : undefined} aria-activedescendant={activeOptionId} value={textareaValue} placeholder={freeText.placeholder} oninput={handleTextInput} onfocus={openSuggestions} onclick={openSuggestions} onblur={dismiss}></textarea>
       </div>
       <button type="button" class="chevron suggestions-trigger" {disabled} tabindex="-1" aria-label={`Show ${freeText.suggestionsLabel ?? 'suggestions'}`} aria-expanded={expanded} aria-controls={expanded ? listboxId : undefined} onpointerdown={(event) => event.preventDefault()} onclick={toggleSuggestions}>
         <span aria-hidden="true">⌄</span>
       </button>
     </div>
   {:else if search}
-    <input {@attach attachTrigger} type="text" {disabled} id={selectId} class="trigger searchable" role="combobox" aria-label={accessibleName} aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={expanded} aria-controls={listboxId} aria-activedescendant={activeOptionId} value={search.value} placeholder={search.placeholder} oninput={handleInput} onfocus={open} onclick={open} onblur={state.close} />
+    <input {@attach attachTrigger} type="text" {disabled} id={selectId} class="trigger searchable" role="combobox" aria-label={accessibleName} aria-invalid={invalid || undefined} aria-describedby={describedBy} aria-autocomplete="list" aria-haspopup="listbox" aria-expanded={expanded} aria-controls={listboxId} aria-activedescendant={activeOptionId} value={search.value} placeholder={search.placeholder} oninput={handleInput} onfocus={open} onclick={open} onblur={state.close} />
   {:else}
-    <button {@attach attachTrigger} type="button" {disabled} id={selectId} class="trigger" role="combobox" aria-label={accessibleName} aria-haspopup="listbox" aria-expanded={expanded} aria-controls={listboxId} aria-activedescendant={activeOptionId} value={state.selectedValue} onclick={() => { if (!unavailable()) state.toggle(); }} onblur={state.close}>
+    <button {@attach attachTrigger} type="button" {disabled} id={selectId} class="trigger" role="combobox" aria-label={accessibleName} aria-invalid={invalid || undefined} aria-describedby={describedBy} aria-haspopup="listbox" aria-expanded={expanded} aria-controls={listboxId} aria-activedescendant={activeOptionId} value={state.selectedValue} onclick={() => { if (!unavailable()) state.toggle(); }} onblur={state.close}>
       <span>{state.selectedOption?.label ?? state.selectedValue}</span><span class="chevron" aria-hidden="true">⌄</span>
     </button>
   {/if}
@@ -263,6 +263,7 @@
   .select.inline .trigger { max-width: 100%; overflow-wrap: anywhere; width: auto; }
   .trigger:not(:disabled) { cursor: pointer; }
   .trigger:focus-visible { border-color: var(--admin-accent); outline: 3px solid var(--admin-focus); outline-offset: 2px; }
+  .trigger[aria-invalid='true'] { border-color: var(--admin-danger); }
   .trigger:disabled { background: var(--admin-soft); color: var(--admin-muted); cursor: not-allowed; }
   .trigger.searchable { box-sizing: border-box; cursor: text; }
   .free-text-field { min-width: 0; position: relative; }

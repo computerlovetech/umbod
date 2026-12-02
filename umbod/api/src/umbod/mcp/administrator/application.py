@@ -10,6 +10,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from umbod.build_identity import UMBOD_RELEASE
+from umbod.config.identity_policy import local_development_identity_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.persistence import PersistenceRuntime
@@ -84,6 +85,7 @@ async def build_administrator_mcp(
                 settings.admin_authentication.membership_claim,
                 settings.admin_authentication.required_membership,
             ),
+            allow_local_development=local_development_identity_enabled(settings),
         )
     return mcp
 

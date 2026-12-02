@@ -10,12 +10,15 @@ from fastmcp.server.auth import AccessToken
 from fastmcp.server.dependencies import get_context
 from fastmcp.tools import InputRequiredToolResult
 from pydantic import JsonValue
+from umbod_sdk.connectors.api.http import HttpPolicyDenied, HttpTransport
 
 from umbod.core.capabilities import CapabilityIdentity
 from umbod.core.connectors.portable.contracts import (
     PortableHttpAccess,
     PreparedPortableConnector,
 )
+from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationSnapshot
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
     PinnedPortableSourceUnavailable,
@@ -54,6 +57,7 @@ from umbod.mcp.connectors.native.approval import (
     ModernConnectorApprovalRequired,
     require_supported_connector_approval_protocol,
 )
+from umbod.mcp.connectors.portable.http_execution import AdmittedPortableHttpsTransport
 from umbod.mcp.connectors.portable.permissions import PersistedPortableToolAuthority
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
 from umbod.mcp.signals.execution import McpToolExecutionPipelineFactory
@@ -67,6 +71,16 @@ class OfflinePortableToolRuntime(ManagedPortablePreparationRuntime, Protocol):
         configuration: dict[str, JsonValue],
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
+    ) -> JsonValue: ...
+
+    async def invoke_tool_with_transport(
+        self,
+        connector: PreparedPortableConnector,
+        operation: str,
+        configuration: dict[str, JsonValue],
+        arguments: dict[str, JsonValue],
+        access: PortableHttpAccess,
+        transport: HttpTransport,
     ) -> JsonValue: ...
 
 
@@ -112,6 +126,17 @@ class PortableOperation:
 class _PortableInvocationAdmission:
     tool: PortableToolAdmission
     policy: ConnectorInvocationPolicyRecord
+    http: PortableHttpAuthenticationSnapshot
+
+    def approval_arguments(self, arguments: dict[str, JsonValue]) -> dict[str, object]:
+        if not self.http.targets or self.policy.mode != "ask":
+            return dict(arguments)
+        return {
+            "arguments": arguments,
+            "portable_revision": str(self.http.active_revision_id),
+            "configuration_generation": str(self.tool.configuration.generation),
+            "http_authentication_versions": {target: str(entry.version) for target, entry in self.http.configured.items()},
+        }
 
 
 class PortableToolExecution:
@@ -122,8 +147,10 @@ class PortableToolExecution:
         pool: PortableToolRuntimePool,
         caller: PortableRequestCaller,
         execution_pipelines: McpToolExecutionPipelineFactory,
+        http_authentication: DatabasePortableHttpAuthenticationStore,
     ) -> None:
         self._database = database
+        self._http_authentication = http_authentication
         self._authority = authority
         self._pool = pool
         self._caller = caller
@@ -180,7 +207,7 @@ class PortableToolExecution:
             return prepare_tool_execution(
                 validated,
                 partial(self._dispatch, runtime, token, operation, initial, validated),
-                invocation_arguments=validated,
+                invocation_arguments=initial.approval_arguments(validated),
             )
 
         try:
@@ -202,15 +229,24 @@ class PortableToolExecution:
         final = await self._admit(token, operation)
         if final != initial or self._pool.runtime is not runtime:
             raise _PortableAdmissionDenied()
+        parameters = (connector, operation.operation_name, dict(final.tool.configuration.values), arguments)
+
+        async def revalidate() -> None:
+            try:
+                current = await self._admit(token, operation)
+            except _PortableAdmissionDenied:
+                raise HttpPolicyDenied("Portable HTTP access denied") from None
+            if current != initial or self._pool.runtime is not runtime:
+                raise HttpPolicyDenied("Portable HTTP access denied")
+
         try:
-            result = await runtime.invoke_tool(
-                connector,
-                operation.operation_name,
-                dict(final.tool.configuration.values),
-                arguments,
-                OFFLINE_PORTABLE_HTTP_ACCESS,
-            )
-            return checked_result(result)
+            if final.http.targets:
+                transport = AdmittedPortableHttpsTransport(
+                    operation.connector_id, final.http, self._http_authentication, revalidate,
+                )
+                access = PortableHttpAccess(frozenset(final.http.configured))
+                return checked_result(await runtime.invoke_tool_with_transport(*parameters, access, transport))
+            return checked_result(await runtime.invoke_tool(*parameters, OFFLINE_PORTABLE_HTTP_ACCESS))
         except Exception:
             raise _PortableRuntimeFailed() from None
 
@@ -228,10 +264,13 @@ class PortableToolExecution:
             )
             if isinstance(admission, PortableToolIneligible):
                 raise _PortableAdmissionDenied()
+            http_authentication = await self._http_authentication.read_in_session(session, operation.connector_id)
+            if http_authentication.pin != admission.pin or not http_authentication.ready:
+                raise _PortableAdmissionDenied()
             policy = await read_effective_connector_invocation_policy(session, key)
         if self._caller.current_token() is not token:
             raise _PortableAdmissionDenied()
-        return _PortableInvocationAdmission(admission, policy)
+        return _PortableInvocationAdmission(admission, policy, http_authentication)
 
     async def _prepare(
         self,

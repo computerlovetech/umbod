@@ -1,11 +1,13 @@
 from collections.abc import Callable
+from dataclasses import replace
 from hashlib import sha256
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import JsonValue
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
-from umbod.core.connectors.portable.contracts import PortableHttpAccess, PortableManifest, PreparedPortableConnector
+from umbod.core.connectors.portable.contracts import PortableManifest, PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.managed import (
     ManagedPortableReadiness,
@@ -16,10 +18,12 @@ from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventory,
     ManagedToolInventoryAvailable,
     ManagedToolInventoryUnavailable,
+    SavedConfiguration,
 )
 from umbod.core.connectors.portable.drafts import DraftReceipt
+from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.pinned_source import (
-    EffectivePortablePin, PinnedPortableBundle, PinnedPortableSource, PinnedPortableSourceUnavailable,
+    EffectivePortablePin, PinnedPortableBundle, PinnedPortableHttpTargets, PinnedPortableSource, PinnedPortableSourceUnavailable,
 )
 from umbod.core.connectors.portable.ports import PortableExecutionError
 from umbod.core.connectors.portable.validation import json_snapshot
@@ -33,6 +37,7 @@ class ReadinessScenario:
             DraftReceipt(uuid4(), uuid4(), sha256(self.source.encode()).hexdigest()), "offline",
         )
         self.source_available = True
+        self.http_targets: tuple[ManagedHttpTargetDeclaration, ...] = ()
         self.inventory: ManagedToolInventory = ManagedToolInventoryAvailable((
             PortableToolDescription(operation_name="probe", description="Probe", input_schema={"type": "object"}),
         ))
@@ -51,11 +56,11 @@ class ReadinessScenario:
         }
         self.saved: SavedConfigurationGeneration | PortableReadinessMissing = SavedConfigurationGeneration(uuid4(), {})
         self.ready: SavedConfigurationGeneration | PortableReadinessMissing = PortableReadinessMissing.NOT_READY
-        self.checked_result: bool | PortableExecutionError = True
+        self.checked_result: ConnectorConfigurationCheckResult | PortableExecutionError = ConnectorConfigurationCheckResult(valid=True)
         self.on_check: Callable[[], None] = lambda: None
         self.rejected_generations: list[UUID] = []
         self.prepared_sources: list[str] = []
-        self.checks: list[tuple[dict[str, JsonValue], PortableHttpAccess]] = []
+        self.checks: list[dict[str, JsonValue]] = []
 
     def service(self) -> ManagedPortableReadiness:
         return ManagedPortableReadiness(self, self, self)
@@ -63,13 +68,13 @@ class ReadinessScenario:
     async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle:
         if not isinstance(self.inventory, ManagedToolInventoryAvailable):
             raise PinnedPortableSourceUnavailable()
-        return PinnedPortableBundle(self.pin, await self.read_pinned_source(connector_id), self.inventory)
+        return PinnedPortableBundle(self.pin, await self.read_pinned_source(connector_id), self.inventory, self.http_targets)
 
-    async def read_pin_metadata(self, connector_id: UUID) -> EffectivePortablePin:
+    async def read_pinned_http_targets(self, connector_id: UUID) -> PinnedPortableHttpTargets:
         assert connector_id == self.connector_id
         if not self.source_available:
             raise PinnedPortableSourceUnavailable()
-        return self.pin
+        return PinnedPortableHttpTargets(self.pin, self.http_targets)
 
     async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
         assert connector_id == self.connector_id
@@ -82,10 +87,10 @@ class ReadinessScenario:
         return PreparedPortableConnector(source, sha256(source.encode()).digest(), json_snapshot(self.manifest))
 
     async def check_configuration(
-        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue], access: PortableHttpAccess,
-    ) -> bool:
+        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue],
+    ) -> ConnectorConfigurationCheckResult:
         assert connector.source == self.source
-        self.checks.append((configuration, access))
+        self.checks.append(configuration)
         self.on_check()
         if isinstance(self.checked_result, PortableExecutionError):
             raise self.checked_result
@@ -122,13 +127,30 @@ async def test_readiness_checks_explicit_empty_configuration_with_no_http_grants
     service = scenario.service()
 
     assert await service.establish(scenario.connector_id)
-    assert scenario.checks == [({}, PortableHttpAccess(frozenset(), frozenset()))]
+    assert scenario.checks == [{}]
     assert scenario.ready == scenario.saved
     prepared = await service.prepare_pinned(scenario.connector_id)
     assert isinstance(prepared, PreparedPortableConnector)
     assert prepared.source == scenario.source
     assert scenario.prepared_sources == [scenario.source, scenario.source]
     assert len(scenario.checks) == 1
+
+
+@pytest.mark.asyncio
+async def test_v2_readiness_requires_exact_pinned_targets_and_checks_without_http_access() -> None:
+    scenario = ReadinessScenario()
+    scenario.http_targets = (ManagedHttpTargetDeclaration(target_id="tracker", description="Read tracker"),)
+    service = scenario.service()
+
+    assert not await service.establish(scenario.connector_id)
+    scenario.manifest["manifest_version"] = 2
+    scenario.manifest["http_targets"] = {"tracker": "Different purpose"}
+    assert not await service.establish(scenario.connector_id)
+    assert scenario.checks == []
+
+    scenario.manifest["http_targets"] = {"tracker": "Read tracker"}
+    assert await service.establish(scenario.connector_id)
+    assert scenario.checks == [{}]
 
 
 @pytest.mark.asyncio
@@ -179,6 +201,7 @@ async def test_prepared_manifest_must_match_supported_pinned_tool_catalog(mismat
     match mismatch:
         case "version":
             scenario.manifest["manifest_version"] = 2
+            scenario.manifest["http_targets"] = {"tracker": "Read issues"}
         case "name":
             tool["operation_name"] = "other"
         case "description":
@@ -190,15 +213,21 @@ async def test_prepared_manifest_must_match_supported_pinned_tool_catalog(mismat
     assert scenario.checks == []
 
 
-@pytest.mark.parametrize("failure", [False, PortableExecutionError("configuration check timed out")])
+@pytest.mark.parametrize(("failure", "is_rejection"), [
+    (ConnectorConfigurationCheckResult(valid=False, message="Enter a workspace identifier"), True),
+    (PortableExecutionError("configuration check timed out"), False),
+])
 @pytest.mark.asyncio
-async def test_rejected_or_unavailable_check_never_records_readiness(failure: bool | PortableExecutionError) -> None:
+async def test_rejected_or_unavailable_check_never_records_readiness(
+    failure: ConnectorConfigurationCheckResult | PortableExecutionError, is_rejection: bool,
+) -> None:
     scenario = ReadinessScenario()
     scenario.checked_result = failure
-    service = scenario.service()
 
-    assert not await service.establish(scenario.connector_id)
+    assert not await scenario.service().establish(scenario.connector_id)
     assert scenario.ready is PortableReadinessMissing.NOT_READY
+    assert isinstance(scenario.saved, SavedConfigurationGeneration)
+    assert scenario.rejected_generations == ([scenario.saved.generation] if is_rejection else [])
 
 
 @pytest.mark.asyncio
@@ -206,7 +235,7 @@ async def test_failed_recheck_withdraws_previous_readiness() -> None:
     scenario = ReadinessScenario()
     service = scenario.service()
     assert await service.establish(scenario.connector_id)
-    scenario.checked_result = False
+    scenario.checked_result = ConnectorConfigurationCheckResult(valid=False)
 
     assert not await service.establish(scenario.connector_id)
     assert scenario.ready is PortableReadinessMissing.NOT_READY
@@ -236,3 +265,16 @@ async def test_check_result_cannot_mark_a_replacement_generation_ready() -> None
 
     assert not await scenario.service().establish(scenario.connector_id)
     assert scenario.ready is PortableReadinessMissing.NOT_READY
+
+
+@pytest.mark.asyncio
+async def test_proposed_check_discards_result_after_revision_changes() -> None:
+    scenario = ReadinessScenario()
+
+    def switch_revision() -> None:
+        scenario.pin = replace(scenario.pin, revision=replace(scenario.pin.revision, revision_id=uuid4()))
+
+    scenario.on_check = switch_revision
+
+    with pytest.raises(PortableExecutionError, match="revision changed during configuration check"):
+        await scenario.service().check_proposed(scenario.connector_id, SavedConfiguration({}))

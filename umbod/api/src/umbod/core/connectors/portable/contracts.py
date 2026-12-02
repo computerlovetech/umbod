@@ -41,7 +41,6 @@ class PreparedPortableConnector:
 @dataclass(frozen=True, slots=True)
 class PortableHttpAccess:
     approved_targets: frozenset[str]
-    approved_post_paths: frozenset[tuple[str, tuple[str, ...]]]
 
 
 @dataclass(frozen=True, slots=True)

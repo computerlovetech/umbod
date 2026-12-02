@@ -9,7 +9,7 @@ from .catalog_models import ManagedConfigurationRejected, SavedConfiguration, Un
 from .configuration_schema import (
     UnsupportedManagedConfiguration,
     UnsupportedManagedManifest,
-    check_managed_manifest_metadata,
+    check_offline_managed_manifest_metadata,
     normalize_configuration_schema,
     pinned_configuration_fields,
 )
@@ -129,7 +129,7 @@ def _manifest_blockers(
     if tools.removed:
         blockers.append("operation_set_changed")
     try:
-        check_managed_manifest_metadata(candidate)
+        check_offline_managed_manifest_metadata(candidate)
     except UnsupportedManagedManifest:
         blockers.append("unsupported_candidate_manifest")
     if not candidate.tools:

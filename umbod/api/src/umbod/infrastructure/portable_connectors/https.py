@@ -1,0 +1,223 @@
+import asyncio
+import json
+import re
+import socket
+import ssl
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
+from unicodedata import category
+from urllib.parse import quote, urlencode
+
+import h11
+from umbod_sdk.connectors.api.http import HttpPolicyDenied, HttpPostRequest, HttpRequest, HttpTransport, RawHttpResponse
+
+from umbod.core.connectors.http_authorization import (
+    TrustedAuthorization,
+    TrustedBearerAuthorization,
+    apply_trusted_authorization,
+    is_bearer_token68,
+)
+from umbod.core.network import resolve_public_addresses
+
+
+__all__ = ["BoundPortableHttpsTransport", "PortableHttpsDestination", "create_bound_portable_https_transport"]
+
+_DEADLINE_SECONDS = 3.0
+_MAX_BODY_BYTES = 1024 * 1024
+_MAX_WIRE_BYTES = _MAX_BODY_BYTES + 64 * 1024
+_READ_BYTES = 16 * 1024
+_DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+_NUMERIC_DNS_LABEL = re.compile(r"(?:[0-9]+|0x[0-9a-f]*)")
+_GLOBAL_IPV6_UNICAST = ip_network("2000::/3")
+_PATH_DELIMITERS = frozenset("/\\%:?#")
+
+
+@dataclass(frozen=True, slots=True)
+class PortableHttpsDestination:
+    host: str
+    authorize: Callable[[], Awaitable[TrustedAuthorization]] = field(repr=False)
+
+    def __post_init__(self) -> None:
+        labels = self.host.split(".")
+        if (
+            len(self.host) > 253
+            or len(labels) < 2
+            or _NUMERIC_DNS_LABEL.fullmatch(labels[-1])
+            or not all(_DNS_LABEL.fullmatch(label) for label in labels)
+        ):
+            raise ValueError("Invalid portable HTTPS host")
+
+
+class BoundPortableHttpsTransport(HttpTransport):
+    def __init__(self, destinations: Mapping[str, PortableHttpsDestination]) -> None:
+        self._destinations = dict(destinations)
+        self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self._tls.load_default_certs()
+        self._tls.set_alpn_protocols(["http/1.1"])
+
+    async def send(self, request: HttpRequest) -> RawHttpResponse:
+        body = _request_body(request)
+        if type(request.target) is not str or request.target not in self._destinations:
+            raise HttpPolicyDenied("Portable HTTPS request denied")
+        destination = self._destinations[request.target]
+        target = _request_target(request)
+        deadline = asyncio.get_running_loop().time() + _DEADLINE_SECONDS
+        try:
+            async with asyncio.timeout_at(deadline):
+                address = await _resolve_address(destination.host)
+                response = await self._exchange(destination, address, target, request, body)
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise TimeoutError
+                return response
+        except TimeoutError:
+            failure = TimeoutError("Portable HTTPS request timed out")
+        except HttpPolicyDenied:
+            failure = HttpPolicyDenied("Portable HTTPS request denied")
+        except Exception:
+            failure = RuntimeError("Portable HTTPS request failed")
+        raise failure
+
+    async def _exchange(
+        self, destination: PortableHttpsDestination, address: IPv4Address | IPv6Address,
+        target: str, request: HttpRequest, body: bytes,
+    ) -> RawHttpResponse:
+        reader, writer = await asyncio.open_connection(
+            str(address), 443, ssl=self._tls, server_hostname=destination.host,
+            family=socket.AF_INET if address.version == 4 else socket.AF_INET6,
+            flags=socket.AI_NUMERICHOST,
+        )
+        try:
+            authorization = await destination.authorize()
+            credential = ""
+            if isinstance(authorization, TrustedBearerAuthorization):
+                credential = authorization.token.get_secret_value()
+                if not is_bearer_token68(credential):
+                    raise HttpPolicyDenied("Portable HTTPS credential unavailable")
+            protocol = h11.Connection(h11.CLIENT)
+            headers = _request_headers(destination.host, authorization, body)
+            message = h11.Request(method=request.method, target=target, headers=headers.items())
+            writer.write(_encode_request(protocol, message, body))
+            await writer.drain()
+            return await _read_response(reader, protocol, request.response_mode, credential)
+        finally:
+            writer.transport.abort()
+
+
+def create_bound_portable_https_transport(
+    target: str, host: str, authorize: Callable[[], Awaitable[TrustedAuthorization]],
+) -> HttpTransport:
+    return BoundPortableHttpsTransport({target: PortableHttpsDestination(host, authorize)})
+
+
+async def _resolve_address(host: str) -> IPv4Address | IPv6Address:
+    try:
+        addresses = [ip_address(literal) for literal in await resolve_public_addresses(host + ".", 443)]
+        if any(isinstance(address, IPv6Address) and address not in _GLOBAL_IPV6_UNICAST for address in addresses):
+            raise ValueError
+        return addresses[0]
+    except ValueError:
+        raise HttpPolicyDenied("Portable HTTPS destination denied") from None
+
+
+def _request_body(request: HttpRequest) -> bytes:
+    if type(request) is HttpRequest and type(request.method) is str and request.method == "GET":
+        return b""
+    if type(request) is HttpPostRequest and type(request.method) is str and request.method == "POST":
+        if type(request.body) is bytes and 0 < len(request.body) <= _MAX_BODY_BYTES:
+            return request.body
+    raise HttpPolicyDenied("Portable HTTPS request denied")
+
+
+def _request_headers(host: str, authorization: TrustedAuthorization, body: bytes) -> dict[str, str]:
+    headers = apply_trusted_authorization({"Host": host}, authorization)
+    headers.update({"Accept-Encoding": "identity", "Connection": "close"})
+    if body:
+        headers.update({"Content-Type": "application/json", "Content-Length": str(len(body))})
+    return headers
+
+
+def _encode_request(protocol: h11.Connection, message: h11.Request, body: bytes) -> bytes:
+    start = protocol.send(message) or b""
+    data = (protocol.send(h11.Data(data=body)) or b"") if body else b""
+    return start + data + (protocol.send(h11.EndOfMessage()) or b"")
+
+
+def _request_target(request: HttpRequest) -> str:
+    try:
+        if request.response_mode not in ("json", "status") or len(request.query) > 32:
+            raise ValueError
+        if not all(_is_path_segment(segment) for segment in request.path):
+            raise ValueError
+        if len("/".join(request.path).encode("utf-8")) > 2048:
+            raise ValueError
+        if not all(key and isinstance(key, str) and isinstance(value, str) for key, value in request.query):
+            raise ValueError
+        query = urlencode(request.query)
+        if len(query) > 4096:
+            raise ValueError
+        path = "/" + "/".join(quote(segment, safe="") for segment in request.path)
+        return f"{path}?{query}" if query else path
+    except (TypeError, ValueError):
+        pass
+    raise HttpPolicyDenied("Portable HTTPS request denied")
+
+
+def _is_path_segment(segment: str) -> bool:
+    return isinstance(segment, str) and bool(segment) and segment not in (".", "..") and not any(
+        character in _PATH_DELIMITERS or character.isspace() or category(character) in ("Cc", "Cf")
+        for character in segment
+    )
+
+
+async def _read_response(
+    reader: asyncio.StreamReader, protocol: h11.Connection, response_mode: str, credential: str,
+) -> RawHttpResponse:
+    received = 0
+    status = 0
+    body = bytearray()
+    while True:
+        event = protocol.next_event()
+        if event is h11.NEED_DATA:
+            chunk = await reader.read(_READ_BYTES)
+            received += len(chunk)
+            if received > _MAX_WIRE_BYTES:
+                raise ValueError
+            protocol.receive_data(chunk)
+        elif isinstance(event, h11.Response):
+            status = event.status_code
+            if not 200 <= status <= 599:
+                raise ValueError
+            if response_mode == "status" or status in (204, 205) or status >= 300:
+                return RawHttpResponse(status, b"")
+            _check_response_headers(event.headers)
+        elif isinstance(event, h11.Data):
+            if len(body) + len(event.data) > _MAX_BODY_BYTES:
+                raise ValueError
+            body.extend(event.data)
+        elif isinstance(event, h11.EndOfMessage):
+            return RawHttpResponse(status, _checked_body(bytes(body), credential))
+        elif not isinstance(event, h11.InformationalResponse) or event.status_code == 101:
+            raise ValueError
+
+
+def _check_response_headers(headers: Iterable[tuple[bytes, bytes]]) -> None:
+    for name, value in headers:
+        if name == b"content-encoding" and value.lower() != b"identity":
+            raise ValueError
+        if name == b"content-length" and int(value) > _MAX_BODY_BYTES:
+            raise ValueError
+
+
+def _checked_body(body: bytes, credential: str) -> bytes:
+    if not credential:
+        return body
+    if credential.encode("ascii") in body:
+        raise ValueError
+    try:
+        normalized = json.dumps(json.loads(body.decode("utf-8")), ensure_ascii=False)
+    except (ValueError, RecursionError):
+        return body
+    if credential in normalized:
+        raise ValueError
+    return body

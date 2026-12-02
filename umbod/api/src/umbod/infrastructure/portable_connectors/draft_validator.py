@@ -32,7 +32,7 @@ from umbod.core.connectors.portable.draft_validation.models import (
 from umbod.core.connectors.portable.drafts import MAX_DRAFT_SOURCE_BYTES
 from .draft_imports import inspect_handler_imports, module_on_import_line
 from .draft_manifest_worker import INVALID_MANIFEST_EXIT_CODE, MAX_MANIFEST_FRAME_BYTES
-from .sandbox import PORTABLE_LIMITS, bootstrap_portable_sdk
+from .sandbox import PORTABLE_LIMITS, PORTABLE_SDK_MOUNT_FILES, bootstrap_portable_sdk
 
 _SOURCE_FEED = "<python-input-1>"
 _MAX_MANIFEST_NODES = 2048
@@ -187,7 +187,7 @@ class MontyDraftSourceValidator:
 def _profile_id(mount: MountDir) -> str:
     connectors = Path(mount.host_path) / "umbod_sdk" / "connectors"
     digest = sha256()
-    for name in ("__init__.py", "http.py"):
+    for name in PORTABLE_SDK_MOUNT_FILES:
         digest.update(sha256((connectors / name).read_bytes()).digest())
     return f"portable-monty-{__version__}-{digest.hexdigest()}-rules-{_VALIDATION_RULES_VERSION}"
 

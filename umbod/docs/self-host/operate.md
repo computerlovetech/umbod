@@ -95,6 +95,14 @@ Administrators can manage Umbod from an agent through three tools: `admin_discov
 
 Never add a public ingress for the private listener.
 
+## Portable connector HTTP credentials
+
+In the Portable Connector workspace, open **Configuration** and enter the HTTPS origin under **HTTP authentication**. Choose **No authentication** for a public API or **Bearer token** and enter the token. These settings are available automatically for each HTTP target declared by the connector. The origin must be a public HTTPS DNS name without a port, path, query, or fragment. Even when no token is needed, save the origin with **No authentication** before publishing.
+
+Umbod encrypts the token at rest using the same key as native connector configuration and does not display it after saving. To rotate it, enter the replacement in the same form. No restart is required. Removing the HTTP configuration blocks subsequent use of the target; the configuration applies only to the current connector revision.
+
+Approve only origins you trust with the credential. The broker supplies it to the upstream, and the connector can read validated response data. An upstream can disclose the credential in a response even though Umbod never gives the connector the Authorization header.
+
 ## Services and ports
 
 | Service | Port | Exposure |

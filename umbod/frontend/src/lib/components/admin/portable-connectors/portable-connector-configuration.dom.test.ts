@@ -6,6 +6,7 @@ import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js'
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { portableRow } from '#lib/admin/unified-connectors.js';
 import PortableConnectorConfiguration from './PortableConnectorConfiguration.svelte';
+import { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 import { PortableConfigurationState } from './portable-configuration-state.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -20,10 +21,10 @@ function show(api: Pick<PortableConnectors, 'getConfiguration' | 'replaceConfigu
   component = mount(PortableConnectorConfiguration, {
     target: document.body,
     props: {
-      state: new PortableConfigurationState(portableRow(submittedConnector), {
+      wizard: new PortableConfigurationWizardState(new PortableConfigurationState(portableRow(submittedConnector), {
         ...api,
         checkConfiguration: api.checkConfiguration ?? (async () => { throw new Error('Unexpected configuration check'); })
-      }, undefined, undefined, () => api.checkConfiguration !== undefined)
+      }, undefined, () => api.checkConfiguration !== undefined), undefined, async () => true, () => false)
     }
   });
 }
@@ -94,12 +95,14 @@ test.each([
   const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>();
   show({ getConfiguration: async () => detail, replaceConfiguration, checkConfiguration: async () => { throw error; } });
   await vi.waitFor(() => expect(document.querySelector('form')).not.toBeNull());
-  const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Check configuration');
-  if (!button) throw new Error('Missing check button');
-  button.click();
+  const workspace = control<HTMLInputElement>('input[type="text"]');
+  workspace.value = 'Draft';
+  workspace.dispatchEvent(new Event('input', { bubbles: true }));
+  submit();
   await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain(message));
   expect(document.body.textContent).not.toContain('raw server detail');
   expect(replaceConfiguration).not.toHaveBeenCalled();
+  expect(workspace.value).toBe('Draft');
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
 });
 
@@ -132,6 +135,9 @@ test('requires a reload before retrying a write whose result was not confirmed',
     .mockRejectedValue(new HttpError(503, 'Unavailable', { detail: { code: 'configuration_write_unconfirmed' } }));
   show({ getConfiguration, replaceConfiguration });
   await vi.waitFor(() => expect(control<HTMLInputElement>('input[type="text"]').value).toBe('Stored'));
+  const workspace = control<HTMLInputElement>('input[type="text"]');
+  workspace.value = 'Changed';
+  workspace.dispatchEvent(new Event('input', { bubbles: true }));
   submit();
   await vi.waitFor(() => expect(document.body.textContent).toContain('Could not confirm the save.'));
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
@@ -141,5 +147,5 @@ test('requires a reload before retrying a write whose result was not confirmed',
   if (!reload) throw new Error('Missing reload control');
   reload.click();
   await vi.waitFor(() => expect(control<HTMLInputElement>('input[type="text"]').value).toBe('Committed'));
-  expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
+  expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
 });

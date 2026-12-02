@@ -70,6 +70,6 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 - [Getting started composition](../src/lib/components/getting-started/README.md) — Feature-owned harness installer wizard and optional private script preparation.
 - [Account settings composition](../src/lib/components/settings/README.md) — Feature-owned profile and personal access navigation, token management, and telemetry setup.
 - [Files compositions](../src/lib/components/files/README.md) — Feature-owned Locations navigation, details, sharing and mutation workflows; reuse neutral layouts and controls, not these compositions.
-- [Portable connector composition](../src/lib/components/admin/portable-connectors/README.md) — Owns Portable configuration, publication, tool settings, revision upgrades, and deletion; reuse the shared controls, not this workflow.
+- [Portable connector composition](../src/lib/components/admin/portable-connectors/README.md) — Owns the Portable setup wizard, publication, tool settings, revision upgrades, and deletion; reuse the shared controls, not this workflow.
 - [Component modules](../src/lib/components/README.md) — Browse all presentation modules; this index selects reusable building blocks rather than feature screens or actor-owned workflows.
 - [Shared UI boundaries](../../project/architecture-records/ADR-007-actor-specific-ui-composition.md) — Use shared presentation for common mechanics; keep actor-specific policy and data loading in feature compositions.

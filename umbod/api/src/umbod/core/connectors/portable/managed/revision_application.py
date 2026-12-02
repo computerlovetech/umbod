@@ -13,12 +13,12 @@ from .catalog_models import ManagedConfigurationRejected, SavedConfiguration
 from .configuration_schema import (
     UnsupportedManagedConfiguration,
     UnsupportedManagedManifest,
+    check_offline_managed_manifest_metadata,
     inactive_connector_snapshot,
     pinned_configuration_fields,
 )
 from .models import InactiveConnectorSnapshot
 from .pinned_source import EffectivePortablePin
-from .readiness import OFFLINE_PORTABLE_HTTP_ACCESS
 from .readiness_ports import ManagedPortablePreparationRuntime, SavedConfigurationGeneration
 from .revision_comparison import RevisionContractComparison, compare_revision_contracts
 from .revision_inspection import CheckedRevision, CheckedRevisionPair, RevisionInspectionFailure
@@ -121,12 +121,10 @@ class PortableRevisionApplication:
         if not _matches_candidate(prepared, candidate):
             raise RevisionApplyError(RevisionApplyErrorCode.INVALID)
         try:
-            checked = await self._runtime.check_configuration(
-                prepared, dict(configuration.values), OFFLINE_PORTABLE_HTTP_ACCESS,
-            )
+            checked = await self._runtime.check_configuration(prepared, dict(configuration.values))
         except Exception:
             raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
-        if checked is not True:
+        if not checked.valid:
             raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
 
 
@@ -161,6 +159,7 @@ def check_baseline_catalog(
     snapshot: RevisionApplySnapshot, baseline: ValidatedManifestSnapshot,
 ) -> InactiveConnectorSnapshot:
     try:
+        check_offline_managed_manifest_metadata(baseline)
         baseline_catalog = inactive_connector_snapshot(baseline)
     except (UnsupportedManagedManifest, UnsupportedManagedConfiguration):
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None

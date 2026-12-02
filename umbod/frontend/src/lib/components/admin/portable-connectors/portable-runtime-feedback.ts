@@ -6,6 +6,7 @@ export type PortableAccessFailure = 'expired' | 'denied';
 const diagnosticCopy: Readonly<Record<PortableRuntimeDiagnostic, string>> = {
   ready: 'Runtime ready',
   not_configured: 'Runtime not configured',
+  missing_http_authentication: 'HTTP authentication needs configuration',
   unchecked: 'Runtime configuration has not passed a check yet',
   rejected: 'Runtime configuration was rejected',
   unsupported_deployment: 'Runtime unsupported in this deployment',

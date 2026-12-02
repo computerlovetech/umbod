@@ -84,6 +84,7 @@ class ValidatedManifestSnapshot(Model):
     description: str
     configuration_schema_json: str = Field(repr=False)
     tools: tuple[ValidatedToolSnapshot, ...]
+    http_targets: dict[str, str]
     capability_description: CapabilityDescription
 
 

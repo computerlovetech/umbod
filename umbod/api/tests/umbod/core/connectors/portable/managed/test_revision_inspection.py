@@ -150,6 +150,7 @@ def _config(properties: dict[str, JsonValue], required: list[str]) -> str:
 def _manifest() -> ValidatedManifestSnapshot:
     return ValidatedManifestSnapshot(
         manifest_version=1,
+        http_targets={},
         connector_id="portable",
         display_name="Portable",
         description="Connector",

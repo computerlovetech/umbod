@@ -10,6 +10,7 @@ description: Actor-owned administration views and shared administration controls
 - [Agent behaviour](./agent-behaviour/README.md) — Definition forms and self-reported diagnostic report inspection.
 - [Log analytics](./analytics/README.md) — Administrator query form and results table.
 - [MCP connectors](./downstream-mcp-connectors/README.md) — Shared and personal MCP workspaces and capability controls.
+- [OpenAPI connectors](./openapi-connectors/README.md) — OpenAPI setup, connector administration, and write-only bearer authentication.
 - [Portable connectors](./portable-connectors/README.md) — Portable connector workspace with configuration, publication, and tool activation.
 - [Personal MCP administration](./personal-mcp-servers/README.md) — Policy editing and pre-publication OAuth setup.
 - [Group management](./groups/README.md) — Central administrator group catalogue forms.

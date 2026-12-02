@@ -6,6 +6,8 @@ from typing import Any, Protocol
 import pytest
 from fastapi.testclient import TestClient
 
+from umbod.rest.authentication import JwtVerifier
+from umbod.rest.authentication.verifiers import SemanticJwtVerifier
 from umbod.rest.main import create_app
 from umbod.rest.user_catalogue.identity import catalogue_identity_key
 from umbod.rest.settings import APISettings
@@ -61,13 +63,15 @@ def tokens() -> JwtTokenFactory:
 
 
 def create_current_user_api(
-    settings: APISettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    settings: APISettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    *, user_verifier: JwtVerifier | None = None,
 ) -> CurrentUserApiBoundary:
     availability_path = tmp_path / "connector-availability.json"
     availability_path.write_text(json.dumps({"connectors": []}), encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
     return FastApiCurrentUserApiBoundary(
-        TestClient(create_app(settings=settings, connector_registrations=[])), "X-Forwarded-Access-Token"
+        TestClient(create_app(settings=settings, connector_registrations=[], user_verifier=user_verifier)),
+        "X-Forwarded-Access-Token",
     )
 
 
@@ -348,6 +352,7 @@ def test_disabled_admin_authentication_keeps_profile_authenticated(
         APISettings(admin_authentication={"mode": "disabled"}),
         tmp_path,
         monkeypatch,
+        user_verifier=SemanticJwtVerifier(),
     )
     request = CurrentUserRequest(tokens.trusted_token({
         "sub": "ordinary-user", "groups": ["member"],

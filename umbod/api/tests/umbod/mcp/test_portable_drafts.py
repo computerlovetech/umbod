@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx2
+import jwt
 import pytest
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
@@ -17,12 +18,15 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.providers.google import GoogleProvider
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
-from mcp.types import TextContent
+from mcp.shared.exceptions import MCPError
+from mcp.types import TextContent, TextResourceContents
 from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
+from umbod.config import load_app_config_without_env_file
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition
 from umbod.core.connectors.native.runtime import ConnectorRuntime
@@ -50,6 +54,7 @@ from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, StoreBackedC
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from umbod.mcp.telemetry import McpTelemetryDependencies
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
+from umbod.rest.main import create_app
 
 pytestmark = pytest.mark.asyncio
 
@@ -60,6 +65,7 @@ _SUBMIT = "portable_connector_submit_revision"
 _LIST = "portable_connector_list_drafts"
 _READ = "portable_connector_read_draft"
 _NAMES = {_CREATE, _SAVE, _VALIDATE, _SUBMIT, _LIST, _READ}
+_AUTHORING_GUIDE = "umbod://admin/portable-connectors/authoring"
 _ISSUER = "https://private-identity.example"
 _AUTHOR = "private-author-subject"
 _CLIENT_ID = "private-agent-client"
@@ -116,9 +122,10 @@ async def _harness(
     surface: Literal["administrator", "public", "proxy"] = "administrator",
     mode: Literal["flat", "gateway", "codemode"] = "flat",
     google: GoogleProvider | None = None,
+    configured_settings: MCPAppSettings | None = None,
 ) -> AsyncIterator[_Harness]:
     persistence = await prepared_inmemory_runtime()
-    settings = MCPAppSettings(
+    settings = configured_settings or MCPAppSettings(
         mcp=MCPSettings(connector_tool_exposure_mode=mode, metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None),
         mcp_administrator={"hosting": "separate" if surface == "administrator" else "shared"},
         _env_file=None,
@@ -142,13 +149,16 @@ async def _harness(
     )
     try:
         if surface == "administrator":
-            def create_provider(_factory: MCPAuthProviderFactory, _settings: MCPAppSettings, _base_url: str) -> MCPAuthProvider:
-                return provider
+            if configured_settings is None:
+                def create_provider(_factory: MCPAuthProviderFactory, _settings: MCPAppSettings, _base_url: str) -> MCPAuthProvider:
+                    return provider
 
-            monkeypatch.setattr(MCPAuthProviderFactory, "create_for_base_url", create_provider)
+                monkeypatch.setattr(MCPAuthProviderFactory, "create_for_base_url", create_provider)
             app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry)
         else:
-            app = await _public_app(settings, runtime, persistence, provider, telemetry, with_proxy=surface == "proxy")
+            public_provider = provider if configured_settings is None else MCPAuthProviderFactory().create(settings)
+            assert public_provider is not None
+            app = await _public_app(settings, runtime, persistence, public_provider, telemetry, with_proxy=surface == "proxy")
         service = create_system_settings_service_with_defaults(persistence.database, defaults=ConfiguredSystemSettingsDefaults(settings))
         async with app.router.lifespan_context(app):
             yield _Harness(app, service, logs, persistence.database)
@@ -223,6 +233,55 @@ async def test_shared_public_mcp_never_exposes_authoring_when_enabled(
         assert await harness.authoring_state() == ([], [], [])
 
 
+@pytest.mark.parametrize("simulated_admin", [False, True])
+async def test_local_dev_http_profile_and_mcp_draft_author_agree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, simulated_admin: bool,
+) -> None:
+    token = jwt.encode({
+        "sub": "compose-author", "email": "raw@example.com", "groups": ["umbod-admins", "engineering"],
+    }, "", algorithm="none")
+    deployment = tmp_path / "availability.json"
+    deployment.write_text('{"connectors":[]}', encoding="utf-8")
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+    monkeypatch.setenv("UMBOD_PROFILE", "local")
+    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "inmemory")
+    monkeypatch.setenv("UMBOD_MCP_TEST_BEARER_TOKEN", token)
+    monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN", str(simulated_admin))
+    monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME", "Configured Name")
+    monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_EMAIL", "configured@example.com")
+    settings = load_app_config_without_env_file()
+    settings.rest.metrics_enabled = False
+    settings.mcp.metrics_enabled = False
+    app = create_app(settings, [])
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as rest:
+        profile = await rest.get("/api/me/profile", headers={"Authorization": f"Bearer {token}"})
+    assert profile.status_code == 200
+    assert profile.json()["user"] == {
+        "id": "compose-author", "email": "configured@example.com", "name": "Configured Name", "picture": None,
+    }
+    assert profile.json()["capabilities"]["administration"] is simulated_admin
+
+    shared = settings.model_copy(update={
+        "mcp_administrator": settings.mcp_administrator.model_copy(update={"hosting": "shared"}),
+    })
+    async with _harness(monkeypatch, surface="public", configured_settings=shared) as public, public.connect(token) as client:
+        tools = {tool.name for tool in await client.list_tools()}
+        assert ("admin_discover" in tools) is simulated_admin
+        assert _CREATE not in tools
+
+    async with _harness(monkeypatch, configured_settings=settings) as administrator, administrator.connect(token) as client:
+        await administrator.set_enabled(True)
+        assert (_CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
+        result = await client.call_tool(_CREATE, {"source": "local source"}, raise_on_error=False)
+        if simulated_admin:
+            head = _payload(await client.call_tool(_READ, {"draft_id": _payload(result)["draft_id"]}))
+            assert head["head_authored_by"] == {"issuer": LOCAL_DEVELOPMENT_ISSUER, "subject": profile.json()["user"]["id"]}
+        else:
+            assert result.is_error
+            assert await administrator.authoring_state() == ([], [], [])
+
+
 @pytest.mark.parametrize("surface", ["administrator", "public"])
 async def test_disabled_setting_hides_and_denies_all_authoring_tools(
     surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch,
@@ -233,6 +292,39 @@ async def test_disabled_setting_hides_and_denies_all_authoring_tools(
         for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items():
             assert (await client.call_tool(name, arguments, raise_on_error=False)).is_error, name
         assert await harness.authoring_state() == ([], [], [])
+
+
+async def test_administrator_discovers_and_reads_portable_authoring_guide(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        resources = await client.list_resources()
+        guide = next(resource for resource in resources if str(resource.uri) == _AUTHORING_GUIDE)
+        assert guide.mime_type == "text/markdown"
+        create = next(tool for tool in await client.list_tools() if tool.name == _CREATE)
+        assert str(guide.uri) in (create.description or "")
+        content, = await client.read_resource(str(guide.uri))
+        assert isinstance(content, TextResourceContents)
+        assert content.mime_type == "text/markdown"
+        assert "umbod_sdk.connectors" in content.text
+        assert all(f"`{name}`" in content.text for name in _NAMES)
+
+        await harness.set_enabled(False)
+        assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
+        with pytest.raises(MCPError, match="Resource not found"):
+            await client.read_resource(_AUTHORING_GUIDE)
+
+
+@pytest.mark.parametrize(("surface", "token"), [
+    ("public", "admin"), ("administrator", "member"), ("administrator", "missing_issuer"),
+])
+async def test_authoring_guide_is_unavailable_outside_verified_administrator_access(
+    surface: Literal["public", "administrator"], token: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _harness(monkeypatch, surface=surface) as harness, harness.connect(token) as client:
+        await harness.set_enabled(True)
+        assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
+        with pytest.raises(MCPError, match="not found"):
+            await client.read_resource(_AUTHORING_GUIDE)
 
 
 async def test_same_administrator_session_observes_portable_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -576,6 +668,24 @@ async def test_administrator_submits_exact_revision_without_publishing(monkeypat
             assert forbidden not in repr(private_logs)
 
 
+async def test_submitting_a_portable_http_revision_keeps_it_inactive(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _FIXTURE.read_text(encoding="utf-8").replace(
+        'configuration={"type": "object",',
+        'configuration={"type": "object", "additionalProperties": False,',
+    )
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as admin:
+        await harness.set_enabled(True)
+        saved = _payload(await admin.call_tool(_CREATE, {"source": source}))
+        revision = {key: saved[key] for key in ("draft_id", "revision_id")}
+        submitted = _payload(await admin.call_tool(_SUBMIT, revision))
+
+        assert submitted["revision_id"] == saved["revision_id"]
+        assert submitted["status"] == "inactive"
+        assert _payload(await admin.call_tool(_SUBMIT, revision)) == submitted
+        published = await create_connector_publishing_store(harness.database)
+        assert not await published.is_published(portable_permission_id(UUID(submitted["connector_id"])))
+
+
 async def test_saving_and_validating_a_new_revision_does_not_change_the_published_pin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -623,8 +733,8 @@ async def test_saving_and_validating_a_new_revision_does_not_change_the_publishe
         ('"title": "Workspace"', '"$ref": "#"', "portable_submission_unsupported_configuration"),
         ('"title": "Workspace"', '"default": "private-source-marker"', "portable_submission_unsupported_configuration"),
         ('"additionalProperties": False', '"additionalProperties": True', "portable_submission_unsupported_configuration"),
-        ('    configuration={', '    http_targets={"api": "https://example.invalid"},\n    configuration={', "portable_submission_unsupported_manifest"),
-        ('from umbod_sdk.connectors import Connector', 'def broken(:', "portable_submission_invalid_revision"),
+        ('from umbod_sdk.connectors import ConfigurationCheckResult, Connector', 'def broken(:',
+         "portable_submission_invalid_revision"),
     ],
 )
 async def test_submit_refuses_ineligible_revision_without_writing(

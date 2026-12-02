@@ -46,7 +46,7 @@ export const portableConnectorToolsSchema = z.discriminatedUnion('status', [
 ]);
 
 const portableRuntimeDiagnosticSchema = z.enum([
-  'ready', 'not_configured', 'unchecked', 'rejected', 'unsupported_deployment', 'unsupported_inventory',
+  'ready', 'not_configured', 'missing_http_authentication', 'unchecked', 'rejected', 'unsupported_deployment', 'unsupported_inventory',
   'pinned_source_unavailable', 'temporarily_unavailable', 'preparation_failed'
 ]);
 

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.portable_revision_application import (
@@ -27,11 +28,13 @@ from umbod.core.connectors.portable.draft_validation import DraftValidationUnava
 from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationRejected, SavedConfiguration
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable, read_managed_connector
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
 from umbod.core.connectors.portable.managed.revision_application import AppliedPortableRevision, RevisionApplyError, RevisionApplyErrorCode
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.core.connectors.portable.managed.schema import MANAGED_TOOL_CATALOG_CONNECTOR_ID, MANAGED_TOOL_CATALOG_TABLE
+from umbod.core.connectors.portable.ports import PortableExecutionError
 from umbod.core.connectors.portable.validation import json_snapshot
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
@@ -90,7 +93,7 @@ async def test_switch_adds_tools_to_the_catalog_without_enabling_them(scenario: 
     manifest = scenario.runtime.manifests[BASELINE_SOURCE]
     added = manifest.tools[0].model_copy(update={"operation_name": "new_tool"})
     scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={"tools": (*manifest.tools, added)})
-    projection = DatabasePortableToolProjection(scenario.database)
+    projection = DatabasePortableToolProjection(scenario.database, DatabasePortableHttpAuthenticationStore(scenario.database, ""))
 
     await scenario.application.apply(EDITOR, command)
 
@@ -171,6 +174,7 @@ async def test_original_retry_does_not_repair_missing_catalog_after_apply(scenar
     ("operation", RevisionApplyErrorCode.INCOMPATIBLE),
     ("required", RevisionApplyErrorCode.CONFIGURATION_REJECTED),
     ("offline", RevisionApplyErrorCode.CONFIGURATION_REJECTED),
+    ("check_unavailable", RevisionApplyErrorCode.UNAVAILABLE),
 ])
 async def test_rejected_application_has_no_discovery_event(
     scenario: RevisionApplyScenario, condition: str, expected: RevisionApplyErrorCode,
@@ -209,13 +213,18 @@ async def test_rejected_application_has_no_discovery_event(
             }
             scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update=updates[condition])
         case "offline":
-            scenario.runtime.check_result = False
+            scenario.runtime.check_result = ConnectorConfigurationCheckResult(
+                valid=False, message="Enter another workspace identifier", field_messages={"workspace": "Use the assigned identifier"},
+            )
+        case "check_unavailable":
+            scenario.runtime.after_check = _malformed_configuration_check
 
     stream = DatabaseEventStream(scenario.database)
     checkpoint = (await stream.list_after(0, 20))[-1].sequence
     with pytest.raises(RevisionApplyError) as failure:
         await scenario.application.apply(EDITOR, command)
 
+    assert str(failure.value) == expected.value
     assert failure.value.code == expected
     assert not await stream.list_after(checkpoint, 20)
     reader = DatabasePinnedPortableSourceReader(scenario.database)
@@ -224,6 +233,25 @@ async def test_rejected_application_has_no_discovery_event(
             await reader.read_pinned_source(command.connector_id)
     else:
         assert (await reader.read_pinned_source(command.connector_id)).source == BASELINE_SOURCE
+
+
+async def _malformed_configuration_check() -> None:
+    raise PortableExecutionError("Private contract failure")
+
+
+async def test_http_target_candidate_cannot_be_applied(scenario: RevisionApplyScenario) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+    manifest = scenario.runtime.manifests[CANDIDATE_SOURCE]
+    scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={
+        "manifest_version": 2, "http_targets": {"tracker": "Read issues"},
+    })
+
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert failure.value.code == RevisionApplyErrorCode.INCOMPATIBLE
+    assert not scenario.runtime.prepared
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
 
 
 async def test_runtime_manifest_must_match_declared_candidate_output(scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch) -> None:

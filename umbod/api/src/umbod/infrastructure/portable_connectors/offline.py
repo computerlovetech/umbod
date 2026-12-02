@@ -21,5 +21,5 @@ async def open_portable_tool_runtime() -> AsyncIterator[PortableConnectorRuntime
             yield PortableConnectorRuntime(
                 MontyPortableSandbox(pool, mount),
                 DeniedPortableHttpTransport(),
-                PortableExecutionLimits(deadline_seconds=5, max_http_calls=0),
+                PortableExecutionLimits(deadline_seconds=5, max_http_calls=5),
             )

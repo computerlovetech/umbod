@@ -1,3 +1,7 @@
+from umbod.core.connectors.http_authorization import (
+    NoTrustedAuthorization,
+    apply_trusted_authorization,
+)
 from umbod.core.network.http import (
     AsyncHttpClient,
     HttpRedirectPolicy,
@@ -19,7 +23,6 @@ from umbod.core.connectors.openapi.execution.service import (
     OpenApiExecutionResponse,
     OutboundRequest,
     OutboundTransportError,
-    TrustedBearerAuthorization,
 )
 
 
@@ -50,7 +53,6 @@ class StreamingOutboundOperationAdapter:
 
     _forbidden_request_headers = frozenset(
         {
-            "authorization",
             "cookie",
             "proxy-authorization",
             "host",
@@ -84,16 +86,13 @@ class StreamingOutboundOperationAdapter:
             for name, value in request.headers.items()
             if name.lower() not in self._forbidden_request_headers
         }
-        if isinstance(request, AuthenticatedOutboundRequest) and isinstance(
-            request.authorization, TrustedBearerAuthorization
-        ):
-            safe_request_headers["Authorization"] = (
-                f"Bearer {request.authorization.token.get_secret_value()}"
-            )
+        authorization = (
+            request.authorization if isinstance(request, AuthenticatedOutboundRequest) else NoTrustedAuthorization()
+        )
         outgoing = HttpRequest(
             method=request.method,
             url=destination,
-            headers=safe_request_headers,
+            headers=apply_trusted_authorization(safe_request_headers, authorization),
             query={},
             body=JsonHttpBody(request.json_body) if request.has_json_body else NoHttpBody(),
             timeout=request.timeout_seconds,

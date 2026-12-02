@@ -28,7 +28,7 @@ _AUTHOR_CONTEXT = CallerContext(
     authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
     subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://first.example"), subject="first"),
 )
-_CREATOR = AdministratorDraftAuthor(require_draft_author(_AUTHOR_CONTEXT))
+_CREATOR = AdministratorDraftAuthor(require_draft_author(_AUTHOR_CONTEXT, allow_local_development=False))
 _EDITOR = AdministratorDraftAuthor(DraftAuthor("https://first.example", "second"))
 
 

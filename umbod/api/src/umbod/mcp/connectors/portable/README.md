@@ -11,6 +11,7 @@ description: Authenticated flat, gateway and code-mode MCP discovery and admissi
 - [Shared reconciliation](../../public_app.py) — Durable events refresh the snapshot on a one-second poll, plus reconciliation time; calls do not trust that snapshot.
 - [Authoritative state](../../../core/connectors/portable/managed/runtime_projection.py) — Coherent bulk discovery and fresh per-call gates for pinned managed tools.
 - [Permissions](./permissions.py) — Cached group grants for discovery and persisted grants and membership for invocation.
-- [Execution](./execution.py) — Lifespan-owned offline runtime, pinned preparation and final admission before guest execution.
+- [Execution](./execution.py) — Pinned preparation, version-scoped Ask approval, and final admission before guest execution.
+- [HTTP access](./http_execution.py) — Pins requests to configured origins and rechecks authentication and admission before sending.
 - [Shared approval](../native/approval.py) — Applies the MCP approval protocol, including denial for modern code-mode Ask calls.
 - [Request scope](./request.py) — Authenticated foreground requests on the shared endpoint only.

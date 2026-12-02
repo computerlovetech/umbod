@@ -6,9 +6,9 @@ description: Administrator inventory, configuration checks, publication, revisio
 
 # REST interface
 
-- [Canonical routes](./routes.py) — Exposes managed deletion, revision status, exact-pair review and application, unsaved validations, publication, tool configuration, and runtime diagnostics.
+- [Canonical routes](./routes.py) — Manages connector configuration and HTTP authentication, revision review and application, publication, and tool activation.
 
 # Files
 - [dependencies.py](./dependencies.py) — Administrator authorization, stable caller identity for revision routes, and request-scoped catalog, readiness, and state composition.
-- [models.py](./models.py) — Inventory, tool declarations, and allowlisted revision review responses without submission provenance, source, or saved values.
+- [models.py](./models.py) — Inventory, tool declarations, revision reviews, and HTTP authentication metadata with write-only bearer tokens.
 - [runtime.py](./runtime.py) — Owns the lazy bounded draft validator and offline runtime pools for the application lifespan.

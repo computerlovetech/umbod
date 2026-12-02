@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from ..contracts import PortableHttpAccess, PreparedPortableConnector
 from ..ports import PortableExecutionError
 from ..validation import json_snapshot
@@ -14,7 +15,7 @@ from .readiness_ports import (
 )
 from .runtime_schema import portable_runtime_schema_supported
 
-OFFLINE_PORTABLE_HTTP_ACCESS = PortableHttpAccess(frozenset(), frozenset())
+OFFLINE_PORTABLE_HTTP_ACCESS = PortableHttpAccess(frozenset())
 
 
 class PortablePinnedInventoryUnsupported(PortableExecutionError):
@@ -32,13 +33,6 @@ class ManagedPortableReadiness:
         self._runtime = runtime
         self._store = store
 
-    async def pin_is_available(self, connector_id: UUID) -> bool:
-        try:
-            await self._source_reader.read_pin_metadata(connector_id)
-            return True
-        except PinnedPortableSourceUnavailable:
-            return False
-
     async def establish(self, connector_id: UUID) -> bool:
         try:
             configuration = await self._store.begin_configuration_check(connector_id)
@@ -46,20 +40,25 @@ class ManagedPortableReadiness:
                 return False
             prepared = await self._prepare_pinned(connector_id)
             checked = await self._runtime.check_configuration(
-                prepared, dict(configuration.values), OFFLINE_PORTABLE_HTTP_ACCESS,
+                prepared, dict(configuration.values),
             )
-            if checked is not True:
+            if not checked.valid:
                 await self._store.record_rejected(connector_id, configuration.generation)
                 return False
             return await self._store.record_ready(connector_id, configuration.generation)
         except (PinnedPortableSourceUnavailable, PortableExecutionError):
             return False
 
-    async def check_proposed(self, connector_id: UUID, configuration: SavedConfiguration) -> bool:
-        prepared = await self._prepare_pinned(connector_id)
-        return await self._runtime.check_configuration(
-            prepared, dict(configuration.values), OFFLINE_PORTABLE_HTTP_ACCESS,
-        ) is True
+    async def check_proposed(
+        self, connector_id: UUID, configuration: SavedConfiguration,
+    ) -> ConnectorConfigurationCheckResult:
+        bundle = await self._source_reader.read_pinned_bundle(connector_id)
+        prepared = await prepare_portable_bundle(self._runtime, bundle)
+        result = await self._runtime.check_configuration(prepared, dict(configuration.values))
+        current = await self._source_reader.read_pinned_http_targets(connector_id)
+        if current.pin != bundle.pin:
+            raise PortableExecutionError("Portable connector revision changed during configuration check")
+        return result
 
     async def prepare_pinned(self, connector_id: UUID) -> PreparedPortableConnector | PortableReadinessMissing:
         try:
@@ -83,8 +82,11 @@ async def prepare_portable_bundle(
     source = bundle.source
     prepared = await runtime.prepare(source.source)
     manifest = prepared.manifest
+    expected_targets = {target.target_id: target.description for target in bundle.http_targets}
+    expected_version = 2 if expected_targets else 1
     if (
-        manifest["manifest_version"] != 1
+        manifest["manifest_version"] != expected_version
+        or manifest.get("http_targets", {}) != expected_targets
         or prepared.source != source.source
         or prepared.source_sha256 != source.source_sha256
     ):

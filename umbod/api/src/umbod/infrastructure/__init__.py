@@ -37,6 +37,7 @@ if TYPE_CHECKING:
         install_telemetry_receiver,
     )
     from umbod.infrastructure.portable_connectors import open_portable_draft_validator
+    from umbod.infrastructure.portable_connectors.https import create_bound_portable_https_transport
     from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
 
 from umbod.infrastructure.key_value import create_inmemory_key_value_driver, create_request_cache
@@ -126,6 +127,7 @@ __all__ = [
     "create_content_driver",
     "create_namespace_driver",
     "create_filesystem",
+    "create_bound_portable_https_transport",
     "open_portable_draft_validator",
     "open_portable_tool_runtime",
 ]
@@ -157,6 +159,7 @@ _EXPORTS: dict[str, str] = {
     "create_telemetry_app": ".metrics.collector.composition",
     "create_receiver_app_with_registry": ".metrics.collector.composition",
     "install_telemetry_receiver": ".metrics.collector.composition",
+    "create_bound_portable_https_transport": ".portable_connectors.https",
     "open_portable_draft_validator": ".portable_connectors",
     "open_portable_tool_runtime": ".portable_connectors.offline",
 }

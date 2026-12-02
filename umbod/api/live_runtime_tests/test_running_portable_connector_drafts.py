@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
+from mcp.types import TextResourceContents
 
 from conftest import RuntimeEndpoints
 from test_running_personal_mcp_execution import checked, mcp_client, proxy_token
@@ -115,6 +116,11 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
             try:
                 assert checked(admin.patch(_SETTINGS, json={"enabled": True})) == {"enabled": True}
                 assert await listed_draft_tools(author) == _DRAFT_TOOLS
+                guide = next(resource for resource in await author.list_resources()
+                             if str(resource.uri) == "umbod://admin/portable-connectors/authoring")
+                content, = await author.read_resource(str(guide.uri))
+                assert isinstance(content, TextResourceContents)
+                assert content.mime_type == "text/markdown" and "umbod_sdk.connectors" in content.text
 
                 created = await author.call_tool(_CREATE, {"source": "def invalid(:\n"})
                 assert not created.is_error
@@ -151,6 +157,83 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
             await assert_draft_tools_hidden(
                 author, draft_tool_arguments(draft_id, replacement, source), "portable_drafts_disabled",
             )
+
+
+@pytest.mark.asyncio
+async def test_portable_http_target_binding_is_required_to_publish(
+    runtime_endpoints: RuntimeEndpoints,
+) -> None:
+    if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
+        pytest.skip("Requires the runner's signed personal-runtime phase")
+    tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    source = _SOURCE_FIXTURE.read_text(encoding="utf-8").replace(
+        'configuration={"type": "object",', 'configuration={"type": "object", "additionalProperties": False,',
+    ).replace(
+        '    result = await context.request_status("tracker", path=["projects", configuration["project"]], query=[])\n'
+        '    if result.get("status") == 200:', '    if configuration.get("project"):',
+    )
+    with (
+        httpx.Client(base_url=runtime_endpoints.api_base_url,
+                     headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as admin,
+        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+    ):
+        assert checked(admin.get(_SETTINGS)) == {"enabled": False}
+        admin_url = runtime_endpoints.admin_mcp_url
+        async with mcp_client(admin_url, proxy_token(admin_url, runtime_endpoints.bearer_token, identity)) as author:
+            assert checked(admin.patch(_SETTINGS, json={"enabled": True})) == {"enabled": True}
+            try:
+                created = await author.call_tool(_CREATE, {"source": source})
+                assert created.structured_content is not None
+                receipt = await author.call_tool(_SUBMIT, {
+                    key: created.structured_content[key] for key in ("draft_id", "revision_id")
+                })
+                assert receipt.structured_content is not None
+                assert receipt.structured_content["status"] == "inactive"
+                connector = f'{_CATALOG}/{receipt.structured_content["connector_id"]}'
+                revision_id = receipt.structured_content["revision_id"]
+                authentication_url = f"{connector}/http-authentication"
+                target_url = f"{authentication_url}/tracker"
+                assert checked(admin.get(authentication_url)) == {
+                    "active_revision_id": revision_id,
+                    "targets": [{
+                        "target_id": "tracker", "description": "Read and create project issues", "authentication": None,
+                    }],
+                }
+                saved = checked(admin.put(f"{connector}/configuration", json={"configuration": {"project": "kind"}}))
+                assert saved["connector"]["configured"]
+                assert admin.put(f"{connector}/publication").status_code == 409
+                runtime = checked(admin.get(f"{connector}/runtime"))
+                assert not any(runtime[key] for key in ("supported", "published", "ready", "can_publish"))
+                assert runtime["diagnostic"] == "missing_http_authentication"
+
+                metadata = {"origin": "https://tracker.example", "authentication_type": "bearer"}
+                payload = {
+                    "expected_active_revision_id": revision_id, **metadata,
+                    "bearer_token": "kind-portable-bearer-not-for-egress",
+                }
+                invalid = admin.put(target_url, json={**payload, "origin": "http://tracker.example"})
+                assert invalid.status_code == 422
+                assert invalid.json() == {"detail": {"code": "invalid_portable_request"}}
+                assert admin.put(target_url, json=payload).status_code == 204
+                assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == metadata
+                assert checked(admin.get(f"{connector}/configuration"))["configuration"] == {"project": "kind"}
+                assert admin.put(f"{connector}/publication").status_code == 200
+                assert checked(admin.get(f"{connector}/runtime"))["ready"]
+
+                assert admin.put(target_url, json={
+                    "expected_active_revision_id": revision_id, **metadata, "authentication_type": "none",
+                }).status_code == 204
+                assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == {
+                    **metadata, "authentication_type": "none",
+                }
+                assert checked(admin.get(f"{connector}/runtime"))["ready"]
+                assert admin.delete(target_url, params={"expected_active_revision_id": revision_id}).status_code == 204
+                revoked = checked(admin.get(f"{connector}/runtime"))
+                assert revoked["published"] and not revoked["ready"]
+                assert revoked["diagnostic"] == "missing_http_authentication"
+                assert admin.delete(f"{connector}/publication").status_code == 200
+            finally:
+                assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
 
 
 async def _find_listed_draft(client: Client[Any], draft_id: str) -> dict[str, Any]:

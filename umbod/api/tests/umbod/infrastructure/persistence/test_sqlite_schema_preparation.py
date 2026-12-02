@@ -11,7 +11,12 @@ from messaging.models import MessagingEvent
 
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
+from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
 from umbod.core.connectors.portable.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
+from umbod.core.connectors.portable.managed.pinned_source import (
+    DatabasePinnedPortableSourceReader, EffectivePortablePin, PinnedPortableHttpTargets,
+)
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
 from umbod.core.identity.portable import portable_permission_id
@@ -156,6 +161,30 @@ async def test_portable_submission_without_authored_description_is_unavailable_a
     upgraded = await _prepared_database(path)
     with pytest.raises(ManagedCatalogUnavailable):
         await DatabaseManagedCapabilityDescriptionReader(upgraded).read(connector_id)
+
+
+@pytest.mark.asyncio
+async def test_schema_preparation_preserves_legacy_portable_pins_without_http_targets(tmp_path: Path) -> None:
+    path = tmp_path / "legacy-portable.sqlite"
+    earlier = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
+    await earlier.ensure_schema((*PORTABLE_CONNECTOR_DRAFT_TABLES, MANAGED_CONNECTOR_TABLE))
+    author = AdministratorDraftAuthor(DraftAuthor("test-issuer", "author"))
+    receipt = await PortableConnectorDrafts(DatabaseDraftStore(earlier)).create(author, "legacy source")
+    connector_id = uuid4()
+    async with earlier.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        assert await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=ManagedConnectorRow(
+            draft_id=str(receipt.draft_id), connector_id=str(connector_id), revision_id=str(receipt.revision_id),
+            source_sha256=receipt.source_sha256, profile_id="offline", status="inactive",
+            declared_connector_id="legacy", display_name="Legacy connector", description="An offline connector",
+            configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
+        )))
+
+    upgraded = await _prepared_database(path)
+
+    reader = DatabasePinnedPortableSourceReader(upgraded)
+    assert await reader.read_pinned_http_targets(connector_id) == PinnedPortableHttpTargets(
+        EffectivePortablePin(receipt, "offline"), (),
+    )
 
 
 @pytest.mark.parametrize(

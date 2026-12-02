@@ -1,4 +1,4 @@
-from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 
 
 connector = Connector(
@@ -19,7 +19,7 @@ connector = Connector(
 
 
 @connector.configuration_check
-async def check(*, configuration: dict[str, str]) -> bool:
+async def check(*, configuration: dict[str, str]) -> ConfigurationCheckResult:
     raise RuntimeError("Configuration check must not run for the inactive fixture")
 
 

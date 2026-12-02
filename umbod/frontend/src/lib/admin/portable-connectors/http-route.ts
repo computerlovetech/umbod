@@ -1,5 +1,9 @@
 import { connectorConfigurationCheckResultSchema, connectorPublicationResponseSchema, type ConnectorConfigurationCheckResult } from '../connectors.js';
-import type { Transport } from '../infrastructure/transport.js';
+import { SchemaValidationError, type Transport } from '../infrastructure/transport.js';
+import {
+  portableHttpAuthenticationSchema, portableHttpAuthenticationRemoveSchema, portableHttpAuthenticationUpdateSchema,
+  type PortableHttpAuthentication, type PortableHttpAuthenticationUpdate
+} from './domain/http-authentication.js';
 import {
   portableConnectorConfigurationSchema,
   portableConnectorListSchema,
@@ -30,6 +34,10 @@ function connectorPath(id: string): string {
   return `${path}/${encodeURIComponent(id)}`;
 }
 
+function httpAuthenticationPath(id: string, targetId: string): string {
+  return `${connectorPath(id)}/http-authentication/${encodeURIComponent(targetId)}`;
+}
+
 export class PortableConnectorsRoute implements PortableConnectors {
   constructor(private readonly transport: Transport) {}
 
@@ -39,6 +47,27 @@ export class PortableConnectorsRoute implements PortableConnectors {
 
   delete(id: string, signal: AbortSignal): Promise<void> {
     return this.transport.request({ method: 'DELETE', path: connectorPath(id), signal, expectedStatus: 204 });
+  }
+
+  getHttpAuthentication(id: string, signal: AbortSignal): Promise<PortableHttpAuthentication> {
+    return this.transport.request({
+      method: 'GET', path: `${connectorPath(id)}/http-authentication`, signal, outputSchema: portableHttpAuthenticationSchema
+    });
+  }
+
+  saveHttpAuthentication(id: string, targetId: string, value: PortableHttpAuthenticationUpdate, signal: AbortSignal): Promise<void> {
+    return this.transport.request({
+      method: 'PUT', path: httpAuthenticationPath(id, targetId), signal, expectedStatus: 204,
+      requestBody: { kind: 'json', value, schema: portableHttpAuthenticationUpdateSchema }
+    });
+  }
+
+  async removeHttpAuthentication(id: string, targetId: string, expectedActiveRevisionId: string, signal: AbortSignal): Promise<void> {
+    const query = portableHttpAuthenticationRemoveSchema.safeParse({ expected_active_revision_id: expectedActiveRevisionId });
+    if (!query.success) throw new SchemaValidationError('outbound', query.error.issues);
+    return this.transport.request({
+      method: 'DELETE', path: `${httpAuthenticationPath(id, targetId)}?${new URLSearchParams(query.data)}`, signal, expectedStatus: 204
+    });
   }
 
   getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision> {

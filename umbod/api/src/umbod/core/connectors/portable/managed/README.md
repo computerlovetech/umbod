@@ -30,6 +30,8 @@ description: Exact-revision submission, review, and application, administrator-o
 - [capability_descriptions.py](./capability_descriptions.py) — Reads the authored capability description without loading pinned source.
 - [evidence.py](./evidence.py) — Interprets stored tool inventories per connector and reads authored capability descriptions.
 - [catalog_store.py](./catalog_store.py) — Reads inventory and active revision metadata; validates, saves, and returns configuration against the fields in the write transaction.
+- [http_authentication.py](./http_authentication.py) — Canonical HTTPS origins, authentication modes, revision-scoped versions, and store contracts.
+- [http_authentication_store.py](./http_authentication_store.py) — Stores protected per-target credentials separately and checks the active revision when writing or revoking them.
 - [configuration_schema.py](./configuration_schema.py) — Admits the supported noncredential schema subset and projects pinned field descriptors.
 - [ports.py](./ports.py) — Persistence contracts and safe failure states for submission and administration.
 - [schema.py](./schema.py) — Neutral schemas for immutable submissions, active pins, live catalog, saved configuration, and readiness.

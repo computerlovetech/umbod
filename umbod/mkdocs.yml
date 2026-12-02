@@ -56,6 +56,7 @@ nav:
       - Troubleshooting: self-host/troubleshooting.md
   - Extend:
       - Build a connector: extend/build-a-connector.md
+      - HTTP in portable connectors: extend/portable-connector-http.md
   - Reference:
       - Helm values: reference/helm-values.md
       - Built-in MCP tools: reference/built-in-tools.md

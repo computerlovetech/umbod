@@ -4,9 +4,10 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from enum import Enum, auto
 
 from pydantic import JsonValue
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.portable import PortableConnectorRuntime
-from umbod.core.connectors.portable.contracts import PortableHttpAccess, PreparedPortableConnector
+from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationOutcome
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
 from umbod.infrastructure import open_portable_draft_validator, open_portable_tool_runtime
@@ -53,10 +54,10 @@ class AdminPortableRuntime:
         return await runtime.prepare(source)
 
     async def check_configuration(
-        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue], access: PortableHttpAccess,
-    ) -> bool:
+        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue],
+    ) -> ConnectorConfigurationCheckResult:
         runtime = await self._runtime()
-        return await runtime.check_configuration(connector, configuration, access)
+        return await runtime.check_configuration(connector, configuration)
 
     async def _runtime(self) -> PortableConnectorRuntime:
         async with self._startup:

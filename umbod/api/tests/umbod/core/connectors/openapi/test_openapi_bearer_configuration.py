@@ -16,16 +16,17 @@ def _adapter() -> tuple[OpenApiConfigurationAdapter, EncryptedConnectorConfigura
     service = ConnectorConfigurationService(registry=ConnectorConfigurationRegistry({'openapi': OpenApiBearerConfiguration}), store=store, secret=EnvironmentConnectorConfigurationSecret.from_value('test-secret'))
     return (OpenApiConfigurationAdapter(service), store)
 
-async def test_configuration_encrypts_token_and_resolves_secret_value() -> None:
+@pytest.mark.parametrize('token', ['token-value', 'token with spaces'])
+async def test_configuration_encrypts_token_and_resolves_secret_value(token: str) -> None:
     (adapter, store) = _adapter()
-    await adapter.configure('billing', SecretStr('  token-value  '))
+    await adapter.configure('billing', SecretStr(f'  {token}  '))
     encrypted = await store.get_encrypted_configuration('billing')
     assert encrypted is not None
-    assert 'token-value' not in encrypted.ciphertext
+    assert token not in encrypted.ciphertext
     resolved = await adapter.resolve('billing')
     assert resolved is not None
-    assert resolved.bearer_token.get_secret_value() == 'token-value'
-    assert 'token-value' not in repr(resolved)
+    assert resolved.bearer_token.get_secret_value() == token
+    assert token not in repr(resolved)
 
 async def test_blank_configuration_preserves_existing_token() -> None:
     (adapter, _) = _adapter()

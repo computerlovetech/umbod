@@ -17,6 +17,10 @@ class PortableSession(Protocol):
 
     async def run(self, handler_id: str, arguments: dict[str, JsonValue], *, use_http: bool) -> object: ...
 
+    async def run_configuration_check(
+        self, handler_id: str, arguments: dict[str, JsonValue], *, use_http: bool,
+    ) -> object: ...
+
 
 class PortableSandbox(Protocol):
     def open(self, source: str, dispatch: HttpDispatch) -> AbstractAsyncContextManager[PortableSession]: ...

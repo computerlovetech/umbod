@@ -8,8 +8,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.responses import JSONResponse
 from messaging.ports import EventStream
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
-from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.core.connectors.portable.managed.administration import (
     PortableConnectorRuntimeState,
     PortableRuntimeConflict,
@@ -24,6 +24,11 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_FIELDS,
     MAX_CONFIGURATION_VALUE_LENGTH,
 )
+from umbod.core.connectors.portable.managed.http_authentication import (
+    MAX_PORTABLE_BEARER_TOKEN_LENGTH, PortableHttpAuthenticationError,
+    PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
+)
+from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
@@ -50,6 +55,7 @@ from umbod.rest.connectors.tool_activation import default_unknown_tool_error, pu
 
 from .dependencies import (
     PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableDeletionAccess, PortableRevisionApplicationAccess,
+    PortableHttpAuthenticationAccess,
     PortableRevisionAuthoringAccess, PortableRevisionReviewAccess, PortableRevisionStatusAccess,
 )
 from .models import (
@@ -59,9 +65,14 @@ from .models import (
     ConnectorConfigurationResponse,
     ConnectorList,
     ConnectorToolsResponse,
+    PORTABLE_HTTP_AUTHENTICATION_INPUT,
+    PortableHttpAuthenticationResponse,
+    PutBearerPortableHttpInput,
+    PutUnauthenticatedPortableHttpInput,
     RevisionReviewResponse,
     RevisionStatusResponse,
     configuration_response,
+    http_authentication_response,
     revision_review_response,
     revision_status_response,
     tool_inventory_response,
@@ -101,6 +112,27 @@ _APPLY_ERROR_STATUS = {
 }
 
 
+_HTTP_AUTHENTICATION_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "application/json": {
+                "schema": {"oneOf": [
+                    PutUnauthenticatedPortableHttpInput.model_json_schema(),
+                    PutBearerPortableHttpInput.model_json_schema(),
+                ]},
+            },
+        },
+    },
+}
+_HTTP_AUTHENTICATION_ERROR_STATUS = {
+    PortableHttpAuthenticationErrorCode.STALE: 409,
+    PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED: 404,
+    PortableHttpAuthenticationErrorCode.SECRET_UNAVAILABLE: 503,
+    PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED: 503,
+}
+
+
 class PortableCatalogRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
@@ -115,6 +147,8 @@ class PortableCatalogRoute(APIRoute):
                 if error.code == RevisionApplyErrorCode.WRITE_UNCONFIRMED:
                     detail["message"] = "The switch may have committed. Read the connector's revision endpoint before retrying."
                 raise HTTPException(_APPLY_ERROR_STATUS[error.code], detail=detail) from None
+            except PortableHttpAuthenticationError as error:
+                raise HTTPException(_HTTP_AUTHENTICATION_ERROR_STATUS[error.code], detail={"code": error.code.value}) from None
             except ManagedConnectorNotFound:
                 raise HTTPException(
                     404, detail={"code": "portable_connector_not_found"}
@@ -222,6 +256,50 @@ async def _revision_pair(connector_id: str, request: Request) -> ApplyPortableRe
     return ApplyPortableRevision(managed_id, body.candidate_revision_id, body.expected_active_revision_id)
 
 
+@router.get("/{connector_id}/http-authentication")
+async def read_portable_http_authentication(
+    connector_id: str, authentication: PortableHttpAuthenticationAccess,
+) -> PortableHttpAuthenticationResponse:
+    try:
+        snapshot = await authentication.read(_managed_id(connector_id))
+    except PinnedPortableSourceUnavailable:
+        raise ManagedCatalogUnavailable() from None
+    return http_authentication_response(snapshot)
+
+
+@router.put(
+    "/{connector_id}/http-authentication/{target_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    openapi_extra=_HTTP_AUTHENTICATION_BODY,
+)
+async def put_portable_http_authentication(
+    connector_id: str, target_id: str, request: Request,
+    authentication: PortableHttpAuthenticationAccess,
+) -> Response:
+    managed_id = _managed_id(connector_id)
+    try:
+        body = PORTABLE_HTTP_AUTHENTICATION_INPUT.validate_python(
+            await _json_object(request, 6 * MAX_PORTABLE_BEARER_TOKEN_LENGTH + 1024),
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
+    await authentication.put(
+        PortableHttpAuthenticationKey(managed_id, body.expected_active_revision_id, target_id), body,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/{connector_id}/http-authentication/{target_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_portable_http_authentication(
+    connector_id: str, target_id: str, expected_active_revision_id: UUID,
+    authentication: PortableHttpAuthenticationAccess,
+) -> Response:
+    await authentication.delete(
+        PortableHttpAuthenticationKey(_managed_id(connector_id), expected_active_revision_id, target_id),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/{connector_id}/runtime")
 async def read_portable_runtime(
     connector_id: str, administration: PortableAdministrationAccess,
@@ -309,10 +387,7 @@ async def check_portable_configuration(
 ) -> ConnectorConfigurationCheckResult:
     managed_id = _managed_id(connector_id)
     body = await _configuration_input(request)
-    valid = await administration.check_configuration(managed_id, body.configuration)
-    return ConnectorConfigurationCheckResult(
-        valid=valid, message=None if valid else "The connector rejected this configuration.",
-    )
+    return await administration.check_configuration(managed_id, body.configuration)
 
 
 @router.put("/{connector_id}/configuration", openapi_extra=_CONFIGURATION_BODY)

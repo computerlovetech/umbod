@@ -5,7 +5,13 @@ import { portableRow, type PortableConnectorRow } from '#lib/admin/unified-conne
 import { portableAccessFailure, portableEligibilityMessage } from './portable-runtime-feedback.js';
 
 type ConfigurationApi = Pick<PortableConnectors, 'getConfiguration' | 'replaceConfiguration' | 'checkConfiguration'>;
-type CheckStatus = 'idle' | 'checking' | 'passed' | 'rejected' | 'failed';
+type CheckState =
+  | { status: 'idle' | 'checking' }
+  | { status: 'rejected'; message: string | undefined; fieldMessages: Readonly<Record<string, string>> }
+  | { status: 'failed'; message: string };
+const rejectedConfiguration = 'The connector rejected this configuration.';
+const rejectedFieldsFallback = `${rejectedConfiguration} Review the settings and try again.`;
+const rejectedDefaultFallback = 'The connector rejected its default configuration. Contact the connector author.';
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'save-error' | 'write-unconfirmed';
 type ConfigurationState =
   | { status: 'loading' | 'load-error' }
@@ -33,8 +39,7 @@ export class PortableConfigurationState {
   #configuration = $state.raw<ConfigurationState>({ status: 'loading' });
   #draft = $state.raw<Readonly<Record<string, string>>>({});
   #submitted = $state(false);
-  #checkStatus = $state<CheckStatus>('idle');
-  #checkFailure = $state('');
+  #check = $state.raw<CheckState>({ status: 'idle' });
   #initialized = false;
   #request: AbortController | undefined;
   #checkRequest: AbortController | undefined;
@@ -43,9 +48,7 @@ export class PortableConfigurationState {
     initial: PortableConnectorRow,
     private readonly api: ConfigurationApi,
     private readonly runtimeWriting: () => boolean = () => false,
-    private readonly onSaveSettled: () => void = () => {},
-    private readonly runtimeSupportsCheck: () => boolean = () => false,
-    private readonly onSaveStart: () => void = () => {}
+    private readonly runtimeRequiresCheck: () => boolean = () => false
   ) {
     this.#connector = $state.raw(initial);
   }
@@ -60,17 +63,34 @@ export class PortableConfigurationState {
     return this.#configuration.status === 'ready' ? this.#configuration.save : 'idle';
   }
 
+  get changed(): boolean {
+    if (this.#configuration.status !== 'ready') return false;
+    const saved = this.#configuration.detail.configuration;
+    return saved === null || this.fields.some((field) => (saved?.[field.name] ?? undefined) !== this.value(field));
+  }
+
+  validate = (): boolean => this.#validatedInput() !== undefined;
+
   get editingDisabled(): boolean { return this.saveStatus === 'saving' || this.saveStatus === 'write-unconfirmed'; }
 
-  get checkStatus(): CheckStatus { return this.#checkStatus; }
+  get checkStatus(): CheckState['status'] { return this.#check.status; }
 
-  get checkFailure(): string { return this.#checkFailure; }
+  get checkFeedback(): string | undefined {
+    const check = this.#check;
+    if (check.status === 'failed') return check.message;
+    if (check.status !== 'rejected') return undefined;
+    const { message, fieldMessages } = check;
+    if (!this.fields.length) {
+      if (!message || message === rejectedConfiguration || message === rejectedDefaultFallback) return rejectedDefaultFallback;
+      return `${message} Contact the connector author.`;
+    }
+    const fieldErrors = Object.values(fieldMessages);
+    if (!fieldErrors.length) return message || rejectedFieldsFallback;
+    if (!message || message === rejectedConfiguration || message === rejectedFieldsFallback || fieldErrors.includes(message)) return undefined;
+    return message;
+  }
 
-  get checkAvailable(): boolean { return this.runtimeSupportsCheck(); }
-
-  get checkingDisabled(): boolean { return this.savingDisabled || !this.checkAvailable; }
-
-  get savingDisabled(): boolean { return this.editingDisabled || this.runtimeWriting() || this.#checkStatus === 'checking'; }
+  get savingDisabled(): boolean { return this.editingDisabled || this.runtimeWriting() || this.checkStatus === 'checking'; }
 
   get fields(): readonly Readonly<PortableConnectorField>[] {
     return this.#configuration.status === 'ready' ? this.#configuration.detail.fields : [];
@@ -82,7 +102,11 @@ export class PortableConfigurationState {
   }
 
   errorFor(field: PortableConnectorField): string | undefined {
-    return this.#submitted ? fieldError(field, this.value(field)) : undefined;
+    const schemaError = this.#submitted ? fieldError(field, this.value(field)) : undefined;
+    if (schemaError) return schemaError;
+    const check = this.#check;
+    return check.status === 'rejected' && Object.hasOwn(check.fieldMessages, field.name)
+      ? check.fieldMessages[field.name] : undefined;
   }
 
   change = (field: PortableConnectorField, value: string | undefined): void => {
@@ -90,7 +114,7 @@ export class PortableConfigurationState {
     const { [field.name]: _, ...remaining } = this.#draft;
     this.#draft = value === undefined ? remaining : { ...remaining, [field.name]: value };
     this.#configuration = { ...this.#configuration, save: 'idle' };
-    if (!this.#checkRequest) this.#checkStatus = 'idle';
+    if (!this.#checkRequest) this.#check = { status: 'idle' };
   };
 
   initialize = (): void => {
@@ -101,7 +125,7 @@ export class PortableConfigurationState {
 
   load = async (): Promise<void> => {
     if (this.#request || this.#checkRequest) return;
-    this.#checkStatus = 'idle';
+    this.#check = { status: 'idle' };
     const request = new AbortController();
     this.#request = request;
     this.#configuration = { status: 'loading' };
@@ -115,26 +139,35 @@ export class PortableConfigurationState {
     }
   };
 
-  check = async (): Promise<void> => {
-    if (this.status !== 'ready' || this.#request || this.checkingDisabled) return;
+  check = async (): Promise<boolean> => {
+    if (this.status !== 'ready' || this.#request || this.savingDisabled) return false;
+    if (!this.runtimeRequiresCheck()) return true;
     const input = this.#validatedInput();
-    if (!input) return;
+    if (!input) return false;
     const draft = this.#draft;
     const request = new AbortController();
     this.#checkRequest = request;
-    this.#checkStatus = 'checking';
+    this.#check = { status: 'checking' };
     try {
       const result = await this.api.checkConfiguration(this.#connector.id, input, request.signal);
-      if (!request.signal.aborted && draft === this.#draft) this.#checkStatus = result.valid ? 'passed' : 'rejected';
+      if (request.signal.aborted || draft !== this.#draft) return false;
+      if (!result.valid) {
+        const messages = result.field_messages;
+        const fieldMessages = Object.fromEntries(this.fields.flatMap(({ name }) =>
+          messages && Object.hasOwn(messages, name) && messages[name] ? [[name, messages[name]] as const] : []
+        ));
+        this.#check = { status: 'rejected', message: result.message, fieldMessages };
+      }
+      return result.valid;
     } catch (error) {
       if (!request.signal.aborted && draft === this.#draft) {
-        this.#checkFailure = checkFailureMessage(error);
-        this.#checkStatus = 'failed';
+        this.#check = { status: 'failed', message: checkFailureMessage(error) };
       }
+      return false;
     } finally {
       if (this.#checkRequest === request) {
         this.#checkRequest = undefined;
-        if (this.#checkStatus === 'checking') this.#checkStatus = 'idle';
+        if (this.checkStatus === 'checking') this.#check = { status: 'idle' };
       }
     }
   };
@@ -142,7 +175,7 @@ export class PortableConfigurationState {
   resetCheck = (): void => {
     this.#checkRequest?.abort();
     this.#checkRequest = undefined;
-    this.#checkStatus = 'idle';
+    this.#check = { status: 'idle' };
   };
 
   save = async (): Promise<boolean> => {
@@ -153,7 +186,6 @@ export class PortableConfigurationState {
     const request = new AbortController();
     this.#request = request;
     this.#configuration = { ...current, save: 'saving' };
-    this.onSaveStart();
     try {
       const detail = await this.api.replaceConfiguration(this.#connector.id, input, request.signal);
       if (request.signal.aborted) return false;
@@ -171,10 +203,7 @@ export class PortableConfigurationState {
       }
       return false;
     } finally {
-      if (this.#request === request) {
-        this.#request = undefined;
-        this.onSaveSettled();
-      }
+      if (this.#request === request) this.#request = undefined;
     }
   };
 
@@ -198,7 +227,7 @@ export class PortableConfigurationState {
 
   #validatedInput(): PortableConfigurationInput | undefined {
     this.#submitted = true;
-    if (this.fields.some((field) => this.errorFor(field))) return undefined;
+    if (this.fields.some((field) => fieldError(field, this.value(field)))) return undefined;
     const configuration = Object.fromEntries(this.fields.flatMap((field) => {
       const value = this.value(field);
       return value === undefined ? [] : [[field.name, value] as const];

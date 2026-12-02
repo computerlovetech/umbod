@@ -485,6 +485,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 proposal = {"configuration": {"mode": "offline"}}
                 rejected = checked(api.post(f"{endpoint}/configuration/validations", json=proposal))
                 assert rejected["valid"] is False
+                assert rejected["field_messages"] == {"mode": "Choose the active mode."}
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
                 await second_worker_tools.assert_pinned_result(tool_name)
 
@@ -513,6 +514,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 republished = checked(api.get(f"{endpoint}/runtime"))
                 assert republished["tools"][0]["enabled"] is True
                 await admin_tools.wait_for_tool(tool_name, visible=True)
+                await second_worker_tools.wait_for_tool(tool_name, visible=True)
 
                 set_connector_grant(api, connector_id, "enabled")
                 set_grant(api, connector_id, "disabled")

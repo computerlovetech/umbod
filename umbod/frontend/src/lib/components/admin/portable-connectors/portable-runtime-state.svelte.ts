@@ -32,7 +32,10 @@ export class PortableRuntimeState {
 
   get status(): RuntimeStatus { return this.#status; }
   get error(): string | undefined { return this.#error; }
-  get supportsConfigurationCheck(): boolean { return this.#status === 'current' && this.#runtime?.supported === true; }
+  get requiresConfigurationCheck(): boolean {
+    const diagnostic = this.#status === 'current' ? this.#runtime?.diagnostic : undefined;
+    return diagnostic !== 'unsupported_deployment' && diagnostic !== 'unsupported_inventory';
+  }
   get writing(): boolean { return this.#write !== undefined; }
   get savingTools(): boolean { return this.#write === 'tools'; }
   get controlsDisabled(): boolean { return this.writing || this.localBusy(); }

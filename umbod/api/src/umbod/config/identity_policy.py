@@ -1,15 +1,19 @@
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 
-from .app import AppConfig
+from .app import AppConfig, RuntimeConfig
+
+
+def local_development_runtime(runtime: RuntimeConfig) -> bool:
+    return runtime.profile == "local" and runtime.auth == "dev"
 
 
 def local_development_identity_enabled(settings: AppConfig) -> bool:
     return (
-        settings.runtime.profile == "local"
-        and settings.runtime.auth == "dev"
+        local_development_runtime(settings.runtime)
         and settings.admin_authentication.mode == "simulation"
         and settings.admin_authentication.environment == "development"
-        and bool(settings.admin_authentication.simulated_user_id.strip())
+        and bool(settings.admin_authentication.simulated_user_id)
+        and settings.admin_authentication.simulated_user_id == settings.admin_authentication.simulated_user_id.strip()
     )
 
 

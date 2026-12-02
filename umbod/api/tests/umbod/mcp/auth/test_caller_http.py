@@ -93,7 +93,7 @@ def test_concurrent_http_requests_keep_caller_contexts_isolated() -> None:
 @pytest.mark.parametrize("local_test", [False, True])
 def test_http_absence_and_local_test_authentication_have_explicit_provenance(local_test: bool) -> None:
     token = jwt.encode({"email": "local@example.com", "sub": "local-user"}, "local-test-secret-for-caller-context-only")
-    provider = SingleTestUserOAuthProvider(token, "http://localhost") if local_test else None
+    provider = SingleTestUserOAuthProvider(token, "http://localhost", verified_claims=dict) if local_test else None
     server = FastMCP("caller-test", auth=provider)
 
     @server.tool

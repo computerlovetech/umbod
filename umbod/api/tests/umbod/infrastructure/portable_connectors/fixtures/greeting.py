@@ -1,4 +1,4 @@
-from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 
 
 connector = Connector(
@@ -11,8 +11,10 @@ connector = Connector(
 
 
 @connector.configuration_check
-def check(*, configuration: dict[str, str]) -> bool:
-    return bool(configuration["prefix"])
+def check(*, configuration: dict[str, str]) -> ConfigurationCheckResult:
+    if configuration["prefix"]:
+        return ConfigurationCheckResult.valid()
+    return ConfigurationCheckResult.invalid(field_messages={"prefix": "Enter a greeting prefix."})
 
 
 @connector.tool(

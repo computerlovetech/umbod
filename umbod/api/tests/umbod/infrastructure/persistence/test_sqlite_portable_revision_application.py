@@ -9,6 +9,7 @@ from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.portable_revision_application import EDITOR, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from umbod.core.connectors.portable.drafts.schema import DraftRow
 from umbod.core.connectors.portable.managed import readiness_store, revision_application_store
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
 from umbod.core.connectors.portable.managed.revision_application import RevisionApplyError, RevisionApplyErrorCode
@@ -33,7 +34,7 @@ async def test_failed_discovery_append_rolls_back_the_switch(tmp_path: Path, mon
         _, _, command = await prepare_apply_scenario(scenario)
         connector_id = command.connector_id
         reader = DatabasePinnedPortableSourceReader(scenario.database)
-        projection = DatabasePortableToolProjection(scenario.database)
+        projection = DatabasePortableToolProjection(scenario.database, DatabasePortableHttpAuthenticationStore(scenario.database, ""))
         old_bundle = await reader.read_pinned_bundle(connector_id)
         old_catalog = await projection.read_tools()
         old_configuration = await scenario.catalog.read_configuration(connector_id)

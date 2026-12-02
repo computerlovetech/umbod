@@ -26,6 +26,7 @@ description: Reusable administration presentation and interaction controls.
 - [Button test harness](button.test-support.svelte) — Mounted button, loading button, and link compositions for native behavior checks.
 - [Shared modal shell](../../shared/ModalShell.svelte) — Actor-independent native dialog surface with guarded dismissal and initial-focus integration.
 - [Configuration field](AdminConfigurationField.svelte) — Configuration input rendering.
+- [Write-only bearer token field](WriteOnlyBearerTokenField.svelte) — Shared password entry for OpenAPI and Portable connector authentication with explicit blank-entry guidance.
 - [Split workspace](AdminSplitWorkspace.svelte) — Shared master-detail layout.
 
 # Architecture

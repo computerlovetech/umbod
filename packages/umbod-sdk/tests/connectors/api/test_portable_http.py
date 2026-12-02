@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic_monty import AsyncMonty, ExternalModule, MountDir
 
-from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 from umbod_sdk.connectors.api.http import HttpPolicyDenied, HttpPostRequest, HttpRequest, HttpRequestBoundary, RawHttpResponse
 from umbod_sdk.connectors.api.http_scope import HttpInvocation
 from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
@@ -19,7 +19,6 @@ CONNECTOR_FILE = Path(__file__).with_name("fixtures") / "portable_http.py"
 CONFIGURATION = {"project": "42"}
 TARGETS = {"issue_tracker": "Read and create issues in a configured tracker."}
 POST_PATH = ("projects", "42", "issues")
-POST_APPROVAL = (("issue_tracker", POST_PATH),)
 
 
 class RecordedTransport:
@@ -46,8 +45,8 @@ def _connector(*, http_targets: dict[str, str], input_schema: dict[str, Any]) ->
     )
 
     @connector.configuration_check
-    def check_configuration() -> bool:
-        return True
+    def check_configuration() -> ConfigurationCheckResult:
+        return ConfigurationCheckResult.valid()
 
     @connector.tool(name="read", description="Read a record.", input_schema=input_schema)
     def read_record() -> str:
@@ -136,7 +135,6 @@ def test_same_http_connector_validates_contract_and_runs_in_cpython_and_monty(sd
     connector = namespace["connector"]
     manifest = connector.manifest()
     replies = [
-        RawHttpResponse(status=200, body=b"not JSON; status checks never disclose the body"),
         RawHttpResponse(status=200, body=b'[{"id":1,"title":"A report","future_field":true}]'),
         RawHttpResponse(status=200, body=b'[{"id":"wrong","title":"A report"}]'),
     ]
@@ -164,29 +162,31 @@ def test_same_http_connector_validates_contract_and_runs_in_cpython_and_monty(sd
                 check_id = manifest["configuration_check_handler_id"]
                 tool_id = manifest["tools"][0]["handler_id"]
                 invocation = "await connector._handler(handler_id)(configuration=configuration, context=context)"
-                sandbox_check = await session.feed_run(invocation, inputs={"handler_id": check_id, "configuration": CONFIGURATION})
+                sandbox_check = await session.feed_run(
+                    "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
+                    f"result = {invocation}\n"
+                    "_export_configuration_check_result(result)",
+                    inputs={"handler_id": check_id, "configuration": CONFIGURATION},
+                )
                 sandbox_results = [
                     await session.feed_run(invocation, inputs={"handler_id": tool_id, "configuration": CONFIGURATION})
                     for _ in range(2)
                 ]
 
-        assert local_check is sandbox_check is True
+        assert local_check.model_dump() == sandbox_check == {"valid": True, "message": None, "field_messages": {}}
         assert local_results == sandbox_results == [
             {"status": 200, "body": {"kind": "json", "value": [{"id": 1, "title": "A report", "future_field": True}]}},
             {"error": "response_contract_mismatch"},
         ]
         assert local_transport.requests == sandbox_transport.requests == [
-            HttpRequest(target="issue_tracker", method="GET", path=("projects", "42"), query=(), response_mode="status"),
-            *[
-                HttpRequest(
-                    target="issue_tracker",
-                    method="GET",
-                    path=("projects", "42", "issues"),
-                    query=(("label", "open"), ("label", "customer support")),
-                    response_mode="json",
-                )
-            ] * 2,
-        ]
+            HttpRequest(
+                target="issue_tracker",
+                method="GET",
+                path=("projects", "42", "issues"),
+                query=(("label", "open"), ("label", "customer support")),
+                response_mode="json",
+            )
+        ] * 2
 
     asyncio.run(verify())
 
@@ -301,17 +301,11 @@ def _post_request() -> dict[str, Any]:
     return _request() | {"method": "POST", "json_body": {"title": "Issue"}, "request_schema": {"type": "object"}}
 
 
-@pytest.mark.parametrize(
-    "path,approvals",
-    [(POST_PATH, ()), ((*POST_PATH, "extra"), POST_APPROVAL), (POST_PATH, (("other_target", POST_PATH),))],
-)
-def test_post_requires_explicit_exact_path_approval(
-    path: tuple[str, ...], approvals: tuple[tuple[str, tuple[str, ...]], ...]
-) -> None:
+def test_post_to_undeclared_target_never_reaches_transport() -> None:
     transport = RecordedTransport([])
-    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport, approved_post_paths=approvals)
+    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport)
 
-    assert asyncio.run(boundary.dispatch(_post_request() | {"path": list(path)})) == {"error": "policy_denied"}
+    assert asyncio.run(boundary.dispatch(_post_request() | {"target": "undeclared"})) == {"error": "unknown_target"}
     assert not transport.requests
 
 
@@ -328,7 +322,7 @@ def test_post_requires_explicit_exact_path_approval(
 )
 def test_invalid_post_body_never_reaches_transport(updates: dict[str, Any], error: str) -> None:
     transport = RecordedTransport([])
-    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport, approved_post_paths=POST_APPROVAL)
+    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport)
 
     assert asyncio.run(boundary.dispatch(_post_request() | updates)) == {"error": error}
     assert not transport.requests
@@ -347,7 +341,7 @@ def test_invalid_post_body_never_reaches_transport(updates: dict[str, Any], erro
 )
 def test_post_reply_is_handled_without_replay(reply: RawHttpResponse | Exception, expected: dict[str, Any]) -> None:
     transport = RecordedTransport([reply])
-    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport, approved_post_paths=POST_APPROVAL)
+    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport)
 
     assert asyncio.run(boundary.dispatch(_post_request())) == expected
     assert len(transport.requests) == 1
@@ -355,7 +349,7 @@ def test_post_reply_is_handled_without_replay(reply: RawHttpResponse | Exception
 
 def test_status_only_post_can_send_json_null_without_exposing_response_body() -> None:
     transport = RecordedTransport([RawHttpResponse(201, b"ignored")])
-    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport, approved_post_paths=POST_APPROVAL)
+    boundary = HttpRequestBoundary(targets=TARGETS, transport=transport)
     context = HttpContext(dispatch=boundary.dispatch)
 
     result = asyncio.run(context.post_status(
@@ -375,8 +369,8 @@ def test_same_post_tool_runs_in_cpython_and_monty(sdk_mount: MountDir) -> None:
     sandbox_transport = RecordedTransport([reply])
 
     async def verify() -> None:
-        local = HttpRequestBoundary(targets=manifest["http_targets"], transport=local_transport, approved_post_paths=POST_APPROVAL)
-        sandbox = HttpRequestBoundary(targets=manifest["http_targets"], transport=sandbox_transport, approved_post_paths=POST_APPROVAL)
+        local = HttpRequestBoundary(targets=manifest["http_targets"], transport=local_transport)
+        sandbox = HttpRequestBoundary(targets=manifest["http_targets"], transport=sandbox_transport)
         inputs = {"configuration": CONFIGURATION, "title": "Café"}
         local_context = HttpContext(dispatch=local.dispatch)
         local_result = await namespace["create_issue"](context=local_context, **inputs)
@@ -432,7 +426,7 @@ def test_monty_invocation_cancels_its_host_request_without_cancelling_another(
         active_transport = GatedTransport()
         async with AsyncMonty(max_processes=2) as pool:
             async def invoke(transport: GatedTransport) -> dict[str, Any]:
-                boundary = HttpRequestBoundary(targets=TARGETS, transport=transport, approved_post_paths=POST_APPROVAL)
+                boundary = HttpRequestBoundary(targets=TARGETS, transport=transport)
                 async with HttpInvocation(boundary) as invocation:
                     modules = {"http_binding": ExternalModule({"dispatch": invocation.dispatch})}
                     async with pool.checkout(external_modules=modules) as session:

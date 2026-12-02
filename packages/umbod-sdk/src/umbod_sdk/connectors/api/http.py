@@ -3,7 +3,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
 from math import isfinite
-from typing import Any, Protocol, TypedDict, Unpack
+from typing import Any, Protocol
 from unicodedata import category
 from urllib.parse import urlencode
 
@@ -70,33 +70,18 @@ class _BoundaryError(ValueError):
         self.code = code
 
 
-class _BoundaryOptions(TypedDict, total=False):
-    approved_post_paths: tuple[tuple[str, tuple[str, ...]], ...]
-
-
 class HttpRequestBoundary:
-    def __init__(
-        self,
-        *,
-        targets: Mapping[str, str],
-        transport: HttpTransport,
-        **options: Unpack[_BoundaryOptions],
-    ) -> None:
-        if options.keys() - {"approved_post_paths"}:
-            raise TypeError("Unexpected HTTP request boundary option")
-        self._targets = frozenset(targets)
+    def __init__(self, *, targets: Mapping[str, str], transport: HttpTransport) -> None:
+        self._declared_targets = frozenset(targets)
         self._transport = transport
-        self._approved_post_paths = frozenset(options.get("approved_post_paths", ()))
 
     async def dispatch(self, request: object) -> dict[str, Any]:
         try:
             if not isinstance(request, Mapping):
                 raise _BoundaryError("invalid_request")
             outgoing = _prepare_request(request)
-            if outgoing.target not in self._targets:
+            if outgoing.target not in self._declared_targets:
                 raise _BoundaryError("unknown_target")
-            if outgoing.method == "POST" and (outgoing.target, outgoing.path) not in self._approved_post_paths:
-                raise _BoundaryError("policy_denied")
             decode_body = _body_decoder(outgoing, request)
             response = await self._send(_attach_request_body(outgoing, request))
             return _response_result(response, decode_body)

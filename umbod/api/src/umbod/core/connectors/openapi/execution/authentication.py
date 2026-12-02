@@ -1,7 +1,12 @@
-from typing import Literal, Protocol, TypeAlias
+from typing import Protocol
 
 from pydantic import ConfigDict, JsonValue, PositiveFloat, PositiveInt, SecretStr
 
+from umbod.core.connectors.http_authorization import (
+    NoTrustedAuthorization,
+    TrustedAuthorization,
+    TrustedBearerAuthorization,
+)
 from umbod.proxies import Model
 
 
@@ -16,22 +21,6 @@ class OutboundRequest(Model):
     timeout_seconds: PositiveFloat
     maximum_response_bytes: PositiveInt
     approved_hosts: tuple[str, ...]
-
-
-class NoTrustedAuthorization(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["none"] = "none"
-
-
-class TrustedBearerAuthorization(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    kind: Literal["bearer"] = "bearer"
-    token: SecretStr
-
-
-TrustedAuthorization: TypeAlias = NoTrustedAuthorization | TrustedBearerAuthorization
 
 
 class AuthenticatedOutboundRequest(OutboundRequest):

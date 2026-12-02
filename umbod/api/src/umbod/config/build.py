@@ -185,7 +185,7 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
             else "oidc"
         ),
         test_user_email=operator.mcp_test_user_email,
-        test_bearer_token=operator.mcp_test_bearer_token,
+        test_bearer_token=operator.mcp_test_bearer_token if auth_recipe == "dev" else "",
         test_user_group=operator.mcp_test_user_group,
         permission_group_claim=_mcp_permission_claim(operator, auth_recipe),
         auth_debug_enabled=operator.mcp_auth_debug_enabled,

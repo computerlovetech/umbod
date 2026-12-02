@@ -13,7 +13,7 @@ from fastmcp.server.auth import AuthContext
 from fastmcp.server.dependencies import get_access_token
 
 from umbod.config.app import AppConfig
-from umbod.core.connectors.downstream_mcp.adapters.identity import authenticated_personal_mcp_claims, personal_identity_facts
+from umbod.core.connectors.downstream_mcp.adapters.identity import personal_identity_facts
 from umbod.core.connectors.downstream_mcp.adapters.settings import personal_identity_policy_from_app_config
 from umbod.core.callers import AuthenticationProvenance, GroupMembership, LegacyGroupClaimPolicy
 from umbod.core.callers.groups import resolve_legacy_group_membership
@@ -56,7 +56,7 @@ class McpPersonalCallerProvider:
             AuthenticationProvenance.AGENT_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE,
         } or token is None or not isinstance(token.claims, Mapping):
             return UnavailablePersonalCaller(kind="unavailable")
-        claims = authenticated_personal_mcp_claims(self._settings, self._policy, token.claims)
+        claims = token.claims
         resolution = canonical_principal(self._policy, personal_identity_facts(claims))
         if not isinstance(resolution, ResolvedPersonalIdentity):
             return UnavailablePersonalCaller(kind="unavailable")

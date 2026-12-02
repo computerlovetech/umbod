@@ -49,6 +49,69 @@ test('deletes the connector resource and expects an empty 204 response', async (
   await expect(new PortableConnectorsRoute({ request }).delete('connector/id', signal)).resolves.toBeUndefined();
 });
 
+test('reads HTTP authentication metadata and uses revision-guarded PUT and DELETE with empty acknowledgments', async (): Promise<void> => {
+  const requests: TransportRequest<unknown>[] = [];
+  const updates: unknown[] = [];
+  const { signal } = new AbortController();
+  const id = 'connector/id';
+  const root = '/admin/connectors/portable/connector%2Fid/http-authentication';
+  const revision = revisionPair.expected_active_revision_id;
+  const origin = 'https://tracker.example';
+  const scope = { expected_active_revision_id: revision, origin };
+  const target = { target_id: 'tracker', description: 'Read tracker items.', authentication: null };
+  const bearer = { ...scope, authentication_type: 'bearer', bearer_token: 'abc-123=' } as const;
+  const noAuthentication = { ...scope, authentication_type: 'none' } as const;
+  const metadata = { origin, authentication_type: 'bearer' };
+  const payload = {
+    active_revision_id: revision,
+    targets: [target, { ...target, target_id: 'other', authentication: metadata }]
+  };
+  const transport: Transport = {
+    request: async <T>(request: TransportRequest<T>): Promise<T> => {
+      requests.push(request);
+      if (request.method === 'GET') {
+        if (!request.outputSchema) throw new Error('Expected HTTP authentication response validation');
+        expect(request.outputSchema.safeParse({ ...payload, active_revision_id: 'invalid' }).success).toBe(false);
+        expect(request.outputSchema.safeParse({
+          ...payload, targets: [{ ...target, authentication: { ...metadata, bearer_token: 'unexpected' } }]
+        }).success).toBe(false);
+        return request.outputSchema.parse(payload);
+      }
+      expect(request.expectedStatus).toBe(204);
+      if (request.method === 'PUT') {
+        if (request.requestBody?.kind !== 'json') throw new Error('Expected HTTP authentication request validation');
+        const { schema, value } = request.requestBody;
+        updates.push(schema.parse(value));
+        for (const origin of ['http://tracker.example', 'https://tracker.example:443', 'https://127.0.0.1',
+          'https://tracker.example/records', 'https://tracker.example?', 'https://name@tracker.example', 'https://tracker.example#']) {
+          expect(schema.safeParse({ ...noAuthentication, origin }).success).toBe(false);
+        }
+        expect(schema.safeParse({ ...noAuthentication, bearer_token: 'unexpected' }).success).toBe(false);
+        expect(schema.safeParse({ ...bearer, bearer_token: undefined }).success).toBe(false);
+        expect(schema.safeParse({ ...bearer, bearer_token: 'a b' }).success).toBe(false);
+        expect(schema.safeParse({ ...bearer, bearer_token: 'abc\n' }).success).toBe(false);
+        expect(schema.safeParse({ ...bearer, bearer_token: 'a'.repeat(4097) }).success).toBe(false);
+      } else {
+        expect(request.requestBody).toBeUndefined();
+      }
+      return undefined as T;
+    }
+  };
+  const api = new PortableConnectorsRoute(transport);
+  await expect(api.getHttpAuthentication(id, signal)).resolves.toStrictEqual(payload);
+  await expect(api.saveHttpAuthentication(id, 'tracker', { ...bearer, origin: 'https://TRACKER.example/' }, signal)).resolves.toBeUndefined();
+  await expect(api.saveHttpAuthentication(id, 'tracker', noAuthentication, signal)).resolves.toBeUndefined();
+  await expect(api.removeHttpAuthentication(id, 'tracker', revision, signal)).resolves.toBeUndefined();
+  await expect(api.removeHttpAuthentication(id, 'tracker', 'invalid', signal)).rejects.toMatchObject({ direction: 'outbound' });
+  expect(updates).toEqual([bearer, noAuthentication]);
+  expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
+    { method: 'GET', path: root, signal },
+    { method: 'PUT', path: `${root}/tracker`, signal },
+    { method: 'PUT', path: `${root}/tracker`, signal },
+    { method: 'DELETE', path: `${root}/tracker?expected_active_revision_id=${revision}`, signal }
+  ]);
+});
+
 test('checks candidate configuration with the bounded shape and shared result schema', async (): Promise<void> => {
   const { signal } = new AbortController();
   const input = { configuration: { workspace: 'Unsaved', mode: 'preview' } };

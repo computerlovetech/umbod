@@ -4,9 +4,10 @@ from json import loads
 from uuid import UUID
 
 from pydantic import JsonValue
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
-from umbod.core.connectors.portable.contracts import PortableHttpAccess, PortableManifest, PreparedPortableConnector
+from umbod.core.connectors.portable.contracts import PortableManifest, PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, PortableDraftValidation, ValidationChecks, ValidationOutcome
 from umbod.core.connectors.portable.draft_validation.models import (
     AbsentOutputSchema,
@@ -20,7 +21,6 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
-from umbod.core.connectors.portable.managed.readiness import OFFLINE_PORTABLE_HTTP_ACCESS
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision, PortableRevisionApplication
@@ -59,6 +59,7 @@ def _manifest(*, updated: bool) -> ValidatedManifestSnapshot:
         properties["language"] = {"type": "string"}
     return ValidatedManifestSnapshot(
         manifest_version=1,
+        http_targets={},
         connector_id="greeting",
         display_name="Candidate" if updated else "Original",
         description="Greets a visitor" if updated else "Greets the world",
@@ -77,7 +78,7 @@ class RevisionTestRuntime:
         self.validation_overrides: dict[str, ValidationOutcome | DraftValidationUnavailable] = {}
         self.prepared: list[str] = []
         self.checked: list[dict[str, JsonValue]] = []
-        self.check_result = True
+        self.check_result = ConnectorConfigurationCheckResult(valid=True)
         self.after_check: Callable[[], Awaitable[None]] = self._complete_check
 
     async def _complete_check(self) -> None:
@@ -116,10 +117,9 @@ class RevisionTestRuntime:
         return PreparedPortableConnector(source, sha256(source.encode()).digest(), json_snapshot(prepared))
 
     async def check_configuration(
-        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue], access: PortableHttpAccess,
-    ) -> bool:
+        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue],
+    ) -> ConnectorConfigurationCheckResult:
         assert connector.source == CANDIDATE_SOURCE
-        assert access == OFFLINE_PORTABLE_HTTP_ACCESS
         self.checked.append(configuration)
         await self.after_check()
         return self.check_result

@@ -241,6 +241,17 @@ async def test_catalog_configuration_probe_is_valid_without_running_its_handlers
     assert not report.outcome.diagnostics
 
 
+async def test_offline_manifest_validation_preserves_declared_http_targets(
+    validator: MontyDraftSourceValidator, connector_source: str,
+) -> None:
+    result = await validator.validate(connector_source)
+
+    assert isinstance(result, ValidatedSource)
+    assert result.manifest.manifest_version == 2
+    assert result.manifest.http_targets == {"tracker": "Read and create project issues"}
+    assert result.checks.handler_execution == "not_checked"
+
+
 async def test_validation_has_no_http_binding(
     author_drafts: PortableConnectorDrafts, validation: PortableDraftValidation, connector_source: str,
 ) -> None:

@@ -158,6 +158,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'create_filesystem_creation',
         'create_filesystem_uploads',
         'create_filesystem_sharing',
+        'create_bound_portable_https_transport',
         'open_portable_draft_validator',
         'open_portable_tool_runtime',
     }

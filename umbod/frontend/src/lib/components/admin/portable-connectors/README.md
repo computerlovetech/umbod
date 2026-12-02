@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Portable connector administration
-description: Configuration, publication, tool invocation policy, revision upgrades, and deletion for submitted Portable connectors.
+description: Configuration, HTTP authentication, publication, tool invocation policy, revision upgrades, and deletion for submitted Portable connectors.
 ---
 
 # Workspace
@@ -9,8 +9,12 @@ description: Configuration, publication, tool invocation policy, revision upgrad
 - [Portable connector workspace](./PortableConnectorWorkspace.svelte) — Shows capability tabs and runtime status. The row menu opens configuration, description, publication, and deletion dialogs.
 - [Description editor selection](./portable-capability-description-selection.svelte.ts) — Keeps the shared editor tied to the clicked row without changing the Tools deep link.
 - [Workspace state](./portable-connector-workspace-state.svelte.ts) — Coordinates selected connector state, local mutation interlocks, and in-place detail refresh.
-- [Configuration editor](./PortableConnectorConfiguration.svelte) — Uses shared admin form fields for non-secret values and closes the dialog only after a confirmed save.
-- [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, read-only checks, and independent saves for the selected connector.
+- [Configuration wizard](./PortableConnectorConfiguration.svelte) — Shows applicable connector setup steps with one final Save action.
+- [Wizard state](./portable-configuration-wizard-state.svelte.ts) — Plans steps, runs the connector's offline check before saving when supported, and coordinates staged writes.
+- [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, read-only checks, and configuration writes for the selected connector.
+- [HTTP authentication](./PortableConnectorHttpAuthentication.svelte) — Edits HTTPS origins and auth for declared targets, requiring a fresh bearer token when saving bearer changes.
+- [Write-only bearer token field](../shared/WriteOnlyBearerTokenField.svelte) — Shared with OpenAPI; Portable selects fresh-token guidance when a target already has bearer authentication.
+- [HTTP authentication state](./portable-http-authentication-state.svelte.ts) — Owns staged target edits and removals, secret clearing, revision guards, and recovery.
 - [Tools inventory](./PortableConnectorTools.svelte) — Pinned tool declarations and a shared Save tools action for staged settings.
 - [Tool settings draft](./portable-tool-settings-draft.svelte.ts) — Stages eligible activation and revisioned Direct/Ask changes for one atomic save.
 - [Tools state](./portable-tools-state.svelte.ts) — Loads, filters, and pages the selected connector inventory across capability-tab changes.

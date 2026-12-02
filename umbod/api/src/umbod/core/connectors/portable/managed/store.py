@@ -16,9 +16,11 @@ from .schema import (
     DRAFT_ID,
     MANAGED_CAPABILITY_DESCRIPTION_TABLE,
     MANAGED_CONNECTOR_TABLE,
+    MANAGED_HTTP_TARGET_TABLE,
     MANAGED_SUBMISSION_ACTOR_TABLE,
     MANAGED_TOOL_CATALOG_TABLE,
     ManagedConnectorRow,
+    ManagedHttpTargetRow,
     ManagedSubmissionActorRow,
     ManagedToolCatalogRow,
     ManagedToolDescriptions,
@@ -47,6 +49,7 @@ class DatabaseManagedConnectorStore:
                 await shared_draft(session, submission.revision.draft_id)
                 receipt = await _insert_submission(session, submission)
                 await _insert_submission_evidence(session, str(receipt.connector_id), submission)
+                await _insert_http_targets(session, receipt, submission)
                 return receipt
         except (ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed):
             raise
@@ -80,6 +83,18 @@ async def _insert_submission_evidence(
     description = authored_description_row(connector_id, snapshot.capability_description)
     if not await session.insert(MANAGED_CAPABILITY_DESCRIPTION_TABLE, InsertCommand(row=description)):
         raise ManagedSubmissionWriteUnconfirmed()
+
+
+async def _insert_http_targets(
+    session: DatabaseSession, receipt: ManagedConnectorReceipt, submission: PortableConnectorSubmission,
+) -> None:
+    for target in submission.snapshot.http_targets:
+        row = ManagedHttpTargetRow(
+            connector_id=str(receipt.connector_id), revision_id=str(receipt.revision_id),
+            target_id=target.target_id, description=target.description,
+        )
+        if not await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=row)):
+            raise ManagedSubmissionWriteUnconfirmed()
 
 
 async def _find_submission(

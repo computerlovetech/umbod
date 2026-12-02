@@ -8,7 +8,7 @@ import pytest
 from jsonschema.exceptions import SchemaError
 from pydantic_monty import Monty, MontySession, MountDir
 
-from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
 
 
@@ -51,6 +51,55 @@ def test_same_connector_source_invokes_exported_tool_in_cpython_and_monty(
     host_result = connector._handler(invocation["handler_id"])(configuration=configuration, **invocation["arguments"])
 
     assert sandbox_result == host_result == "Hello, Ada"
+
+
+@pytest.mark.parametrize(
+    "prefix,expected",
+    [
+        ("Hello", {"valid": True, "message": None, "field_messages": {}}),
+        (" ", {
+            "valid": False,
+            "message": "Check the greeting settings.",
+            "field_messages": {"prefix": "Enter a greeting prefix."},
+        }),
+    ],
+)
+def test_same_configuration_check_factories_in_cpython_and_monty(
+    connector: Connector,
+    monty_session: MontySession,
+    prefix: str,
+    expected: dict[str, object],
+) -> None:
+    handler_id = connector.manifest()["configuration_check_handler_id"]
+    configuration = {"prefix": prefix}
+
+    sandbox_result = monty_session.feed_run(
+        "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
+        "_export_configuration_check_result(connector._handler(handler_id)(configuration=configuration))",
+        inputs={"handler_id": handler_id, "configuration": configuration},
+    )
+    host_result = connector._handler(handler_id)(configuration=configuration)
+
+    assert type(host_result) is ConfigurationCheckResult
+    assert sandbox_result == host_result.model_dump() == expected
+
+
+@pytest.mark.parametrize(
+    "expression",
+    ["True", "False", "{'valid': True, 'message': None, 'field_messages': {}}", "ConfigurationCheckResult()"],
+)
+def test_mounted_check_export_rejects_non_sdk_results(monty_session: MontySession, expression: str) -> None:
+    result = monty_session.feed_run(
+        "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
+        "class ConfigurationCheckResult:\n"
+        "    def __init__(self):\n"
+        "        self.valid = True\n"
+        "        self.message = None\n"
+        "        self.field_messages = {}\n"
+        f"_export_configuration_check_result({expression})"
+    )
+
+    assert result is None
 
 
 def test_connector_metadata_is_readable_in_cpython_and_monty(
@@ -179,8 +228,8 @@ def _connector(*, configuration: dict[str, Any]) -> Connector:
     )
 
 
-def _check_configuration(configuration: dict[str, Any]) -> bool:
-    return True
+def _check_configuration(configuration: dict[str, Any]) -> ConfigurationCheckResult:
+    return ConfigurationCheckResult.valid()
 
 
 def _read_value() -> str:

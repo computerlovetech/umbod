@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
   import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
+  import WriteOnlyBearerTokenField from '#lib/components/admin/shared/WriteOnlyBearerTokenField.svelte';
   import AdminFileUpload from '#lib/components/admin/shared/AdminFileUpload.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
@@ -80,7 +81,8 @@
         <Select id="openapi-setup-authentication" label="Authentication" accessibleName="Authentication" options={authenticationOptions} value={state.authenticationType} onchange={state.setAuthentication} />
         <input type="hidden" name="authenticationType" value={state.authenticationType} />
         {#if state.authenticationType === 'bearer'}
-          <AdminConfigurationField id="openapi-setup-bearer" name="bearerToken" label="Bearer token" type="password" autocomplete="new-password" required={state.mode === 'create'} configuredSecret={state.mode === 'configure' && state.configuredBearer} />
+          <WriteOnlyBearerTokenField id="openapi-setup-bearer" name="bearerToken"
+            entry={state.mode === 'create' ? 'required' : state.configuredBearer ? 'retain' : 'optional'} />
         {/if}
       {/snippet}
       {#snippet sourceFields()}

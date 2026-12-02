@@ -40,9 +40,17 @@
   const toast = useToast();
   const heading = $props.id();
 
-  beforeNavigate(({ from, to }) => {
-    if (!to || to.url.pathname !== from?.url.pathname ||
-      to.url.searchParams.get('connector') !== from.url.searchParams.get('connector')) state.revision?.closeReview();
+  beforeNavigate(({ from, to, cancel }) => {
+    if (!from || !to || to.url.pathname !== from.url.pathname ||
+      to.url.searchParams.get('connector') !== from.url.searchParams.get('connector')) {
+      if (state.configurationWizard?.saving) {
+        cancel();
+        return;
+      }
+      state.revision?.closeReview();
+      state.httpAuthentication?.close();
+      configurationSelection.close();
+    }
   });
 
   onMount(() => {
@@ -236,10 +244,10 @@
             {/if}
           {/snippet}
         </ConnectorCapabilities>
-        {#if configurationSelection.connectorId === connector.id}
+        {#if configurationSelection.connectorId === connector.id && state.configurationWizard}
           <ModalShell title="Configure connector" titleId={`${heading}-configure`}
-            close={() => { void closeConfiguration(connector.id); }} closeDisabled={state.configuration.saveStatus === 'saving'} --modal-overflow="auto">
-            <PortableConnectorConfiguration state={state.configuration} onsaved={() => { void closeConfiguration(connector.id); }} />
+            close={() => { void closeConfiguration(connector.id); }} closeDisabled={state.configurationWizard.saving} --modal-overflow="auto">
+            <PortableConnectorConfiguration wizard={state.configurationWizard} />
           </ModalShell>
         {/if}
       </ConnectorDetailSummary>

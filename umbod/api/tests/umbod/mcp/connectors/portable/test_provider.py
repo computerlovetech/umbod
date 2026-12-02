@@ -25,9 +25,11 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from fastmcp.tools.base import Tool
 from mcp.shared.exceptions import MCPError
-from pydantic import JsonValue
+from pydantic import JsonValue, SecretStr
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from starlette.applications import Starlette
 from starlette.types import Receive, Scope, Send
+from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, HttpTransport, RawHttpResponse
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
@@ -46,6 +48,11 @@ from umbod.core.capabilities.descriptions import (
     SetCapabilityDescriptionOverride,
 )
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from umbod.core.connectors.http_authorization import (
+    NoTrustedAuthorization,
+    TrustedAuthorization,
+    TrustedBearerAuthorization,
+)
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.portable.contracts import (
     PortableHttpAccess,
@@ -65,8 +72,15 @@ from umbod.core.connectors.portable.drafts import (
 from umbod.core.connectors.portable.managed.catalog_store import (
     DatabaseManagedConnectorCatalogStore,
 )
+from umbod.core.connectors.portable.managed.http_authentication import (
+    BearerPortableHttp,
+    PortableHttpAuthenticationKey,
+    UnauthenticatedPortableHttp,
+)
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot,
+    ManagedHttpTargetDeclaration,
     PortableConnectorSubmission,
 )
 from umbod.core.connectors.portable.managed.pinned_source import (
@@ -113,7 +127,7 @@ from umbod.mcp.connector_scope import (
 )
 from umbod.mcp.connectors.native.approval import require_supported_connector_approval_protocol
 from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
-from umbod.mcp.connectors.portable import execution as portable_execution
+from umbod.mcp.connectors.portable import execution as portable_execution, http_execution
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
 from umbod.mcp.live_permission_updates import (
     DatabaseGroupPermissionReader,
@@ -128,6 +142,13 @@ from umbod.mcp.settings import MCPAppSettings, MCPSettings, OIDCSettings
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 
 
+_HTTP_TARGET = ManagedHttpTargetDeclaration(target_id="slack", description="Read membership")
+_HTTP_SECRET = "test-shared-portable-configuration-secret"
+_HTTP_TOKEN = "test-bot-token"
+_HTTP_AUTHENTICATION = BearerPortableHttp(
+    origin="https://slack.com", authentication_type="bearer", bearer_token=SecretStr(_HTTP_TOKEN),
+)
+_HTTP_REQUEST = HttpPostRequest("slack", "POST", ("api", "chat.postMessage"), (), "status", b'{"channel":"C123","text":"Hello"}')
 _GROUP = "greetings"
 _ISSUER = "https://accounts.google.com"
 _PARAMETERIZED_OPERATIONS = ("read-item", "read_item", "Read_item")
@@ -148,7 +169,8 @@ type Exposure = Literal["flat", "gateway", "codemode"]
 
 
 class _Runtime:
-    def __init__(self) -> None:
+    def __init__(self, targets: tuple[ManagedHttpTargetDeclaration, ...]) -> None:
+        self.targets = targets
         self.prepared_sources: list[str] = []
         self.invocations: list[str] = []
         self.before_prepare: Callable[[], Awaitable[None]] | None = None
@@ -163,7 +185,8 @@ class _Runtime:
         if self.before_prepare is not None:
             await self.before_prepare()
         manifest = {
-            "manifest_version": 1,
+            "manifest_version": 2 if self.targets else 1,
+            **({"http_targets": {target.target_id: target.description for target in self.targets}} if self.targets else {}),
             "configuration_schema": _SCHEMA,
             "tools": [
                 {**tool.model_dump(), "handler_id": f"tool:{tool.operation_name}"}
@@ -178,9 +201,8 @@ class _Runtime:
         self,
         connector: PreparedPortableConnector,
         configuration: dict[str, JsonValue],
-        access: PortableHttpAccess,
-    ) -> bool:
-        return not configuration
+    ) -> ConnectorConfigurationCheckResult:
+        return ConnectorConfigurationCheckResult(valid=not configuration)
 
     async def invoke_tool(
         self,
@@ -190,13 +212,29 @@ class _Runtime:
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
     ) -> JsonValue:
-        assert not access.approved_targets and not access.approved_post_paths
+        assert not access.approved_targets
         self.invocations.append(operation)
         if self.after_invoke is not None:
             await self.after_invoke()
         if operation in _PARAMETERIZED_OPERATIONS:
             return {"operation": operation, "arguments": arguments}
         return "Hallo, world!"
+
+    async def invoke_tool_with_transport(
+        self,
+        connector: PreparedPortableConnector,
+        operation: str,
+        configuration: dict[str, JsonValue],
+        arguments: dict[str, JsonValue],
+        access: PortableHttpAccess,
+        transport: HttpTransport,
+    ) -> JsonValue:
+        assert access.approved_targets == {target.target_id for target in self.targets}
+        assert configuration == {}
+        self.invocations.append(operation)
+        if self.after_invoke is not None:
+            await self.after_invoke()
+        return (await transport.send(_HTTP_REQUEST)).status
 
 
 class _BearerVerifier(TokenVerifier):
@@ -227,11 +265,16 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
                 json_snapshot(_SCHEMA),
                 _DESCRIPTORS,
                 capability_description="Authored greeting handbook",
+                http_targets=guest.targets,
             ),
             submitted_by=author,
         )
     )
     connector_id = submitted.connector_id
+    if guest.targets:
+        await DatabasePortableHttpAuthenticationStore(database, _HTTP_SECRET).put(
+            PortableHttpAuthenticationKey(connector_id, revision.receipt.revision_id, _HTTP_TARGET.target_id), _HTTP_AUTHENTICATION,
+        )
     catalog = DatabaseManagedConnectorCatalogStore(database)
     await catalog.replace_configuration(connector_id, {})
     assert await ManagedPortableReadiness(
@@ -361,11 +404,12 @@ async def _session(
     anonymous: bool = False,
     mode: Literal["auto", "legacy"] = "auto",
     elicitation_handler: ElicitationHandler | None = None,
+    live_http: bool = False,
 ) -> AsyncIterator[_Session]:
     persistence = await prepared_inmemory_runtime()
     try:
         database = persistence.database
-        guest = _Runtime()
+        guest = _Runtime((_HTTP_TARGET,) if live_http else ())
         monkeypatch.setattr(
             "umbod.mcp.public_app.open_portable_tool_runtime", guest.open
         )
@@ -384,12 +428,16 @@ async def _session(
         oauth = _BearerVerifier(base_url="http://localhost")
         auth: AuthProvider = oauth
         bearer = "verified-member"
-        settings = MCPAppSettings(mcp=MCPSettings(permission_group_claim="groups", connector_tool_exposure_mode=exposure))
+        settings = MCPAppSettings(
+            mcp=MCPSettings(permission_group_claim="groups", connector_tool_exposure_mode=exposure),
+            connector_security={"configuration_secret": _HTTP_SECRET},
+        )
         if caller == "oidc":
             auth = _oidc_verifier(monkeypatch)
             settings = MCPAppSettings(
                 mcp=MCPSettings(auth_mode="oidc", permission_group_claim="groups", connector_tool_exposure_mode=exposure),
                 oidc=OIDCSettings(issuer_url=_ISSUER),
+                connector_security={"configuration_secret": _HTTP_SECRET},
             )
             mappings = create_provider_group_mappings_service(database)
             await mappings.replace(
@@ -667,6 +715,160 @@ async def test_portable_ask_cannot_be_approved_with_an_agent_credential(monkeypa
         )
         assert isinstance(result, mt.CallToolResult) and result.is_error
         assert not session.guest.invocations
+
+
+@pytest.fixture
+def portable_http_upstream(monkeypatch: pytest.MonkeyPatch) -> list[HttpRequest]:
+    requests: list[HttpRequest] = []
+
+    def create_transport(
+        target: str, host: str, authorize: Callable[[], Awaitable[TrustedAuthorization]],
+    ) -> HttpTransport:
+        class RecordingTransport:
+            async def send(self, request: HttpRequest) -> RawHttpResponse:
+                assert target == request.target and host == "slack.com"
+                authorization = await authorize()
+                assert isinstance(authorization, TrustedBearerAuthorization)
+                assert authorization.token.get_secret_value() == _HTTP_TOKEN
+                requests.append(request)
+                return RawHttpResponse(200, b"")
+
+        return RecordingTransport()
+
+    monkeypatch.setattr(http_execution, "create_bound_portable_https_transport", create_transport)
+    return requests
+
+
+@pytest.mark.asyncio
+async def test_portable_http_post_rechecks_revoked_authentication_before_sending(
+    monkeypatch: pytest.MonkeyPatch, portable_http_upstream: list[HttpRequest],
+) -> None:
+    async with _session(monkeypatch, "exact", live_http=True) as session:
+        name = session.public_name("hallo_world")
+        result = await session.client.call_tool(name, {})
+        assert result.structured_content == {"result": 200}
+        assert portable_http_upstream == [_HTTP_REQUEST]
+        authentication = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        pin = await authentication.read(session.connector_id)
+
+        create_transport = http_execution.create_bound_portable_https_transport
+        entered_authorization = False
+
+        def revoke_before_authorizing(
+            target: str, host: str, authorize: Callable[[], Awaitable[TrustedAuthorization]],
+        ) -> HttpTransport:
+            async def revoke_then_authorize() -> TrustedAuthorization:
+                nonlocal entered_authorization
+                entered_authorization = True
+                await authentication.delete(PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, target))
+                return await authorize()
+
+            return create_transport(target, host, revoke_then_authorize)
+
+        monkeypatch.setattr(http_execution, "create_bound_portable_https_transport", revoke_before_authorizing)
+        rejected = await session.client.call_tool(name, {}, raise_on_error=False)
+        assert entered_authorization
+        assert rejected.is_error
+        assert portable_http_upstream == [_HTTP_REQUEST]
+        denied = await session.client.call_tool(name, {}, raise_on_error=False)
+        assert denied.is_error
+        assert portable_http_upstream == [_HTTP_REQUEST]
+
+        provider = session.server.managed_portable_tool_provider
+        assert provider is not None
+        await provider.reconcile()
+        assert name not in {tool.name for tool in await session.client.list_tools()}
+
+        key = PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, "slack")
+        await authentication.put(key, _HTTP_AUTHENTICATION)
+        await provider.reconcile()
+        assert name in {tool.name for tool in await session.client.list_tools()}
+
+
+@pytest.mark.asyncio
+async def test_portable_http_only_sends_anonymous_requests_for_explicitly_configured_targets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[HttpRequest] = []
+
+    def create_transport(
+        target: str, host: str, authorize: Callable[[], Awaitable[TrustedAuthorization]],
+    ) -> HttpTransport:
+        class RecordingTransport:
+            async def send(self, request: HttpRequest) -> RawHttpResponse:
+                assert target == request.target and host == "slack.com"
+                assert isinstance(await authorize(), NoTrustedAuthorization)
+                requests.append(request)
+                return RawHttpResponse(200, b"")
+
+        return RecordingTransport()
+
+    monkeypatch.setattr(http_execution, "create_bound_portable_https_transport", create_transport)
+    async with _session(monkeypatch, "exact", live_http=True) as session:
+        name = session.public_name("hallo_world")
+        authentication = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        pin = await authentication.read(session.connector_id)
+        key = PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, "slack")
+        await authentication.put(key, UnauthenticatedPortableHttp(
+            origin=_HTTP_AUTHENTICATION.origin, authentication_type="none",
+        ))
+        result = await session.client.call_tool(name, {})
+        assert result.structured_content == {"result": 200}
+        assert requests == [_HTTP_REQUEST]
+
+        await authentication.delete(key)
+        assert (await session.client.call_tool(name, {}, raise_on_error=False)).is_error
+        assert requests == [_HTTP_REQUEST]
+
+
+@pytest.mark.asyncio
+async def test_portable_http_wrong_key_denies_invocation_without_egress(
+    monkeypatch: pytest.MonkeyPatch, portable_http_upstream: list[HttpRequest],
+) -> None:
+    async with _session(monkeypatch, "connector", live_http=True) as session:
+        name = session.public_name("hallo_world")
+        store = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        snapshot = await store.read(session.connector_id)
+        key = PortableHttpAuthenticationKey(session.connector_id, snapshot.active_revision_id, "slack")
+        await DatabasePortableHttpAuthenticationStore(session.database, "wrong-key").put(key, _HTTP_AUTHENTICATION)
+
+        rejected = await session.client.call_tool(name, {}, raise_on_error=False)
+
+        assert rejected.is_error
+        assert not session.guest.invocations
+        assert not portable_http_upstream
+        assert _HTTP_TOKEN not in str(rejected.content)
+
+
+@pytest.mark.asyncio
+async def test_portable_http_ask_cannot_be_replayed_after_authentication_replacement(
+    monkeypatch: pytest.MonkeyPatch, portable_http_upstream: list[HttpRequest],
+) -> None:
+    async with _session(monkeypatch, "exact", live_http=True) as session:
+        operation = "hallo_world"
+        name = session.public_name(operation)
+        await _set_policy(session, operation, "ask", 0)
+        pending = await session.client.session.call_tool(name, {}, allow_input_required=True)
+        assert isinstance(pending, mt.InputRequiredResult)
+        assert not portable_http_upstream
+        authentication = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        pin = await authentication.read(session.connector_id)
+        await authentication.put(PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, "slack"), _HTTP_AUTHENTICATION)
+        approval = {"connector_approval": mt.ElicitResult(action="accept", content={"value": True})}
+
+        rejected = await session.client.session.call_tool(
+            name, {}, request_state=pending.request_state, input_responses=approval,
+        )
+        assert isinstance(rejected, mt.CallToolResult) and rejected.is_error
+        assert not portable_http_upstream
+
+        current = await session.client.session.call_tool(name, {}, allow_input_required=True)
+        assert isinstance(current, mt.InputRequiredResult)
+        accepted = await session.client.session.call_tool(
+            name, {}, request_state=current.request_state, input_responses=approval,
+        )
+        assert isinstance(accepted, mt.CallToolResult) and not accepted.is_error
+        assert portable_http_upstream == [_HTTP_REQUEST]
 
 
 @pytest.mark.asyncio

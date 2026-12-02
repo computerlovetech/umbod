@@ -10,12 +10,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import JsonValue
 from starlette.routing import Mount
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.portable_revision_application import CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from tests.umbod.rest.connectors.portable.test_portable_connector_routes import _headers
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
-from umbod.core.connectors.portable.contracts import PortableHttpAccess, PreparedPortableConnector
+from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
 from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision
 from umbod.core.system_settings import SettingsStorageUnavailable
@@ -87,9 +88,8 @@ def _revision_client(
 
     async def check_configuration(
         self: AdminPortableRuntime, connector: PreparedPortableConnector, configuration: dict[str, JsonValue],
-        access: PortableHttpAccess,
-    ) -> bool:
-        return await runtime.check_configuration(connector, configuration, access)
+    ) -> ConnectorConfigurationCheckResult:
+        return await runtime.check_configuration(connector, configuration)
 
     monkeypatch.setattr(AdminPortableRuntime, "draft_validator", open_validator)
     monkeypatch.setattr(AdminPortableRuntime, "prepare", prepare)
