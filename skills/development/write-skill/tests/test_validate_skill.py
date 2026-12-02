@@ -152,19 +152,134 @@ class TestValidateSkill(unittest.TestCase):
             with self.subTest(length=len(content)):
                 self.assertTrue(VALIDATOR.validate_skill(content))
 
-    def test_missing_sections_and_extra_items_are_rejected(self) -> None:
-        for content in (
-            self.content[: self.content.index("## References")],
-            self.content.replace(
-                "## Workflow", "- R4: Extra constraint.\n\n## Workflow"
+    def section(self, name: str) -> str:
+        start = self.content.index(f"## {name}\n")
+        end = self.content.find("\n## ", start)
+        return self.content[start:] if end == -1 else self.content[start : end + 1]
+
+    def test_any_section_except_workflow_can_be_omitted(self) -> None:
+        for name in VALIDATOR.SECTION_NAMES:
+            content = self.content.replace(self.section(name), "")
+            if name == "References":
+                content = content.rstrip("\n") + "\n"
+            with self.subTest(name=name):
+                errors = VALIDATOR.validate_skill(content)
+                if name == "Workflow":
+                    self.assertEqual(errors, ["Workflow: required section is missing."])
+                else:
+                    self.assertEqual(errors, [])
+
+    def test_only_frontmatter_title_and_workflow_are_required(self) -> None:
+        content = (
+            self.content[: self.content.index("## Outcome")] + self.section("Workflow")
+        ).rstrip("\n") + "\n"
+        self.assertEqual(VALIDATOR.validate_skill(content), [])
+
+    def test_sections_accept_a_single_item(self) -> None:
+        for name, body in (
+            ("Inputs", "- Required: A destination."),
+            ("Rules", "- R1: One constraint."),
+            ("Workflow", "1. Perform the only step."),
+            (
+                "Decisions",
+                "| Condition | Action |\n|---|---|\n| Validation fails | Fix and rerun. |",
             ),
-            self.content.replace("## Decisions", "5. Extra step.\n\n## Decisions"),
+            ("Output", "Return:\n- The authored file."),
+            ("Completion criteria", "- The check exits successfully."),
+        ):
+            content = self.content.replace(
+                self.section(name), f"## {name}\n\n{body}\n\n"
+            )
+            with self.subTest(name=name):
+                self.assertEqual(VALIDATOR.validate_skill(content), [])
+
+    def test_sections_accept_more_items_than_the_template(self) -> None:
+        for content in (
             self.content.replace(
-                "## References", "- Extra acceptance condition.\n\n## References"
+                "\n\n## Workflow", "\n- R4: Extra constraint.\n\n## Workflow"
+            ),
+            self.content.replace(
+                "\n\n## Decisions", "\n5. Extra step.\n\n## Decisions"
+            ),
+            self.content.replace(
+                "\n\n## Output",
+                "\n| Another condition | Another action. |\n\n## Output",
+            ),
+            self.content.replace(
+                "\n\n## References", "\n- Extra acceptance condition.\n\n## References"
             ),
         ):
             with self.subTest(length=len(content)):
-                self.assertTrue(VALIDATOR.validate_skill(content))
+                self.assertEqual(VALIDATOR.validate_skill(content, len(content)), [])
+
+    def test_inputs_accept_required_and_optional_combinations(self) -> None:
+        for labels in (
+            ("Required",),
+            ("Optional",),
+            ("Required", "Optional"),
+            ("Optional", "Default"),
+        ):
+            body = "\n".join(f"- {label}: Something." for label in labels)
+            content = self.content.replace(
+                self.section("Inputs"), f"## Inputs\n\n{body}\n\n"
+            )
+            with self.subTest(labels=labels):
+                self.assertEqual(VALIDATOR.validate_skill(content), [])
+
+    def test_default_without_optional_is_rejected(self) -> None:
+        content = self.content.replace(
+            self.section("Inputs"),
+            "## Inputs\n\n- Required: A destination.\n- Default: Use the budget.\n\n",
+        )
+        self.assertEqual(
+            VALIDATOR.validate_skill(content),
+            ["Inputs: Default is only valid when Optional is present."],
+        )
+
+    def test_repeated_or_misordered_input_labels_are_rejected(self) -> None:
+        for labels in (
+            ("Required", "Required"),
+            ("Optional", "Optional", "Default"),
+            ("Optional", "Required"),
+            ("Default", "Optional"),
+        ):
+            body = "\n".join(f"- {label}: Something." for label in labels)
+            content = self.content.replace(
+                self.section("Inputs"), f"## Inputs\n\n{body}\n\n"
+            )
+            with self.subTest(labels=labels):
+                results = {
+                    result.name: result for result in VALIDATOR.report_skill(content)
+                }
+                self.assertFalse(results["Inputs structure"].passed)
+
+    def test_empty_sections_and_malformed_items_are_rejected(self) -> None:
+        for name, body in (
+            ("Outcome", "First line.\nSecond line."),
+            ("Rules", "- R2: Numbering must start at R1."),
+            ("Workflow", "1. First step.\n\n2. Blank lines split the list."),
+            ("Decisions", "| Condition | Action |\n|---|---|"),
+            ("Output", "Return:"),
+            ("Output", "- The authored file."),
+            ("Completion criteria", "The check exits successfully."),
+        ):
+            content = self.content.replace(
+                self.section(name), f"## {name}\n\n{body}\n\n"
+            )
+            with self.subTest(name=name, body=body):
+                results = {
+                    result.name: result for result in VALIDATOR.report_skill(content)
+                }
+                self.assertFalse(results[f"{name} structure"].passed)
+
+    def test_filled_template_passes(self) -> None:
+        template = (
+            SKILL_DIRECTORY / "references" / "templates" / "SKILL.md"
+        ).read_text(encoding="utf-8")
+        filled = VALIDATOR.PLACEHOLDER.sub("Filled text.", template).replace(
+            "Filled text.. Use when Filled text..", "Do a thing. Use when asked."
+        )
+        self.assertEqual(VALIDATOR.validate_skill(filled), [])
 
     def test_self_contained_skill_can_declare_no_references(self) -> None:
         content = self.content[: self.content.index("## References")] + (
@@ -252,8 +367,6 @@ class TestValidateSkill(unittest.TestCase):
             "final newline",
             "frontmatter format",
             "heading order",
-            "Inputs spacing",
-            "Inputs structure",
             "Rules structure",
             "Workflow structure",
         ):
@@ -263,6 +376,10 @@ class TestValidateSkill(unittest.TestCase):
                 self.assertTrue(results[name].guidance)
         self.assertTrue(results["Outcome structure"].passed)
         self.assertTrue(results["Rules spacing"].passed)
+        self.assertTrue(results["Inputs structure"].passed)
+        self.assertEqual(
+            results["Inputs structure"].details, ("Inputs: section omitted.",)
+        )
 
     def test_description_trigger_is_independent_of_frontmatter_format(self) -> None:
         for description in (

@@ -1,91 +1,96 @@
 {
-  "version": 2,
   "skills": {
     "agent-browser-ui-check": {
+      "computedHash": "de786b66f38f2f859ec3985be655aa32cd6f6167f14c6db461cdd438e79bb4e8",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "de786b66f38f2f859ec3985be655aa32cd6f6167f14c6db461cdd438e79bb4e8"
+      "sourceType": "local"
     },
     "api-client-architecture": {
+      "computedHash": "8afbeac9ac2d7a64444cb754666fbdb8d5a90e5692cbc6391f53a3bc74f2d2b0",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "8afbeac9ac2d7a64444cb754666fbdb8d5a90e5692cbc6391f53a3bc74f2d2b0"
+      "sourceType": "local"
     },
     "choose-design-pattern": {
+      "computedHash": "ae5e29124f7a02b5d18d4bbb82b6040c532578c6392667e17bdfb07df90e1e18",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "ae5e29124f7a02b5d18d4bbb82b6040c532578c6392667e17bdfb07df90e1e18"
+      "sourceType": "local"
     },
     "create-state-class": {
+      "computedHash": "952828a1b5dfe23e9423a773fd0f096e6045e111dc3b719656398a01ef0da182",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "952828a1b5dfe23e9423a773fd0f096e6045e111dc3b719656398a01ef0da182"
+      "sourceType": "local"
     },
     "effect-usage-guard": {
+      "computedHash": "0c3824028479ee82095e69ec1d4df5589126c9e180933d88ead6f596d5591722",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "0c3824028479ee82095e69ec1d4df5589126c9e180933d88ead6f596d5591722"
+      "sourceType": "local"
     },
     "fastapi-dependency-lifetime": {
+      "computedHash": "321ae33f2a2730b6c8364246639676310b2fd20e5b3674e9ae807afa0bfc6ff4",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "321ae33f2a2730b6c8364246639676310b2fd20e5b3674e9ae807afa0bfc6ff4"
+      "sourceType": "local"
     },
     "frontend-package-manager": {
+      "computedHash": "35fdf4afc8377ec82f538539761d2c9f4fc46f13e5028f19562257fe9b8bd87a",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "35fdf4afc8377ec82f538539761d2c9f4fc46f13e5028f19562257fe9b8bd87a"
+      "sourceType": "local"
     },
     "improve-testability": {
+      "computedHash": "5fae0e0610b9e765701d843445389612377a473f9c5b38d8f40bbcf8bb0a0d1a",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "5fae0e0610b9e765701d843445389612377a473f9c5b38d8f40bbcf8bb0a0d1a"
+      "sourceType": "local"
     },
     "ports-adapters-io": {
+      "computedHash": "1a9870d98ec9c26300260c668b43c679951f5875c138ac6f763969bf75c497be",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "1a9870d98ec9c26300260c668b43c679951f5875c138ac6f763969bf75c497be"
+      "sourceType": "local"
     },
     "python-domain-model-none-design": {
+      "computedHash": "d1ac9dbfbe1cd3dc80281529dd7c48754c2025ed54aafc4624d47a80a633d6ed",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "d1ac9dbfbe1cd3dc80281529dd7c48754c2025ed54aafc4624d47a80a633d6ed"
+      "sourceType": "local"
     },
     "release-umbod": {
-      "source": "./skills",
-      "sourceType": "local",
       "computedHash": "cb6ed75ba2370af2920a2fe61c381e5dda7a4a90b7721d74c6188f8f63e4b2c2",
-      "installMode": "copy"
+      "installMode": "copy",
+      "source": "./skills",
+      "sourceType": "local"
     },
     "reusable-components": {
+      "computedHash": "37aae3b269d85102a9aa89d5c4a9d5dac06a96fd51be192426d37f45b5f00ff5",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "37aae3b269d85102a9aa89d5c4a9d5dac06a96fd51be192426d37f45b5f00ff5"
+      "sourceType": "local"
     },
     "svelte-docs-best-practices": {
+      "computedHash": "546210dfdd1136647658355d29f8d3e881fe71fca165b5986b24e8a2c80626fa",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "546210dfdd1136647658355d29f8d3e881fe71fca165b5986b24e8a2c80626fa"
+      "sourceType": "local"
     },
     "test-writing": {
+      "computedHash": "448ce18dbb68f8468e29095c8b9e7ce3a72901c02f5af0f0d4e7f6975b220d17",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "448ce18dbb68f8468e29095c8b9e7ce3a72901c02f5af0f0d4e7f6975b220d17"
+      "sourceType": "local"
+    },
+    "verify-mcp": {
+      "computedHash": "75be420a3a167bf2f3ac90ce051b797a81c0c6021697d77e281d64a2756892d5",
+      "source": "./skills",
+      "sourceType": "local"
     },
     "write-adr": {
+      "computedHash": "9d17d290d71f5234e5e58fd43c1f8ed39bb32e3506035f3311285d4ac86ca91a",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "9d17d290d71f5234e5e58fd43c1f8ed39bb32e3506035f3311285d4ac86ca91a"
+      "sourceType": "local"
     },
     "write-module-readme": {
+      "computedHash": "f629700ed5a7283938788798f0f75a7fe4f6bb5348f834de1b0ad30a6da135c5",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "f629700ed5a7283938788798f0f75a7fe4f6bb5348f834de1b0ad30a6da135c5"
+      "sourceType": "local"
     },
     "write-skill": {
+      "computedHash": "1103bbe6ae58ecdfea833224e318e74fa6ace49f194ffb1bba0852a51bde2f79",
       "source": "./skills",
-      "sourceType": "local",
-      "computedHash": "6fd15ad57a7ace41b4511a8e8fa905fa498c9e74595ad6452ddd09145775406b"
+      "sourceType": "local"
     }
-  }
+  },
+  "version": 2
 }
