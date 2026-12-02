@@ -132,11 +132,11 @@ def on_post_build(config: MkDocsConfig, **kwargs: Any) -> None:
         title, description, markdown = _rendered_pages[src_uri]
         target = site_directory / src_uri
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(markdown.strip() + "\n")
+        target.write_text(markdown.strip() + "\n", encoding="utf-8", newline="\n")
         index.append(f"- [{title}]({src_uri}): {description}" if description else f"- [{title}]({src_uri})")
         full.append(markdown.strip())
-    (site_directory / "llms.txt").write_text("\n".join(index) + "\n")
-    (site_directory / "llms-full.txt").write_text("\n\n---\n\n".join(full) + "\n")
+    (site_directory / "llms.txt").write_text("\n".join(index) + "\n", encoding="utf-8", newline="\n")
+    (site_directory / "llms-full.txt").write_text("\n\n---\n\n".join(full) + "\n", encoding="utf-8", newline="\n")
 
 
 def on_config(config: MkDocsConfig) -> MkDocsConfig:
@@ -181,5 +181,5 @@ def on_config(config: MkDocsConfig) -> MkDocsConfig:
         ]
     )
     output_path = app_directory / "docs" / "reference" / "helm-values.md"
-    output_path.write_text(content)
+    output_path.write_text(content, encoding="utf-8", newline="\n")
     return config
