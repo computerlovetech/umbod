@@ -26,14 +26,14 @@ Connect your internal APIs and MCP servers to the agents your teams use. Umbod g
 
 ## Get started
 
-Once an Umbod app release is available on PyPI, try it in a fresh Python 3.14 virtual environment:
+Once `0.1.0b2` is published to PyPI, try the Umbod beta in a fresh Python 3.14 virtual environment:
 
 ```bash
-pip install umbod
+pip install 'umbod==0.1.0b2'
 umbod local serve
 ```
 
-If you want a beta, install the exact version listed in the app release announcement. Older `umbod` releases contain the SDK, not the app. Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in and listens only on your computer. The separate `umbod-sdk` package is for connector authors.
+Older `umbod` releases contain the SDK, not the app. Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in and listens only on your computer. The separate `umbod-sdk` package is for connector authors.
 
 ### Try it on Kubernetes
 
@@ -48,7 +48,7 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
 
 helm upgrade --install umbod \
   oci://ghcr.io/computerlovetech/charts/umbod \
-  --version 0.1.0-beta.1 \
+  --version 0.1.0-beta.2 \
   --kube-context kind-umbod \
   --set existingSecret=umbod-secrets \
   --set config.profile=local \

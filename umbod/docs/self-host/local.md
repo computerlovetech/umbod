@@ -6,14 +6,14 @@ description: Try Umbod on your own computer with pip or on a disposable Kubernet
 
 ## Run the app locally
 
-Once a stable app release is available on PyPI, run in a fresh Python 3.14 virtual environment:
+Once this version is published to PyPI, run in a fresh Python 3.14 virtual environment:
 
 ```bash
-pip install umbod
+pip install 'umbod=={{ release.sdkVersion }}'
 umbod local serve
 ```
 
-For a beta, pin `umbod` to the exact app version listed in the release announcement. Older `umbod` versions contain the SDK, not the app. If you reuse an environment that contains the old SDK, uninstall the old `umbod` package before installing the app; do not upgrade it in place.
+Older `umbod` versions contain the SDK, not the app. If you reuse an environment that contains the old SDK, uninstall the old `umbod` package before installing the app; do not upgrade it in place.
 
 Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in. The workspace and MCP endpoint listen only on `127.0.0.1`, and this setup is for evaluation only. Stop the app with Ctrl+C; local data is kept in `~/.umbod/local` unless you pass `--data-dir`.
 

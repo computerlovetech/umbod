@@ -33,7 +33,7 @@ description: Kubernetes workloads, private listeners, networking, storage, and c
 
 ## Release policy
 
-Canonical `umbod-v` tag pushes publish the SDK, then all three images, then this chart at one synchronized version. Stable three-component versions and `-beta.N` prereleases without leading zeros are accepted; the SDK uses PEP 440 beta spelling. The tag commit must be on `main` with successful exact-commit main-push CI. Chart version, appVersion, and core/frontend image tags are stamped together. Exact registry collisions stop publication; chart-only releases are not supported. Desktop releases remain independent.
+Canonical `umbod-v` tag pushes publish the SDK and standalone app, then all three images, then this chart at one synchronized version. Stable three-component versions and `-beta.N` prereleases without leading zeros are accepted; the SDK uses PEP 440 beta spelling. The tag commit must be on `main` with successful exact-commit main-push CI. Chart version, appVersion, and core/frontend image tags are stamped together. Exact registry collisions stop publication; chart-only releases are not supported. Desktop releases remain independent.
 
 ## Deployment model
 
