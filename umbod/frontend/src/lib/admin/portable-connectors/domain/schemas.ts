@@ -42,7 +42,6 @@ export const portableConnectorToolsSchema = z.discriminatedUnion('status', [
       input_schema: z.record(z.string(), z.json())
     }))
   }),
-  z.object({ status: z.literal('keys_only'), tool_keys: z.array(z.string()) }),
   z.object({ status: z.literal('unavailable') })
 ]);
 

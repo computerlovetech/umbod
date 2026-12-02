@@ -1,8 +1,8 @@
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { acknowledgesToolSettings, decodeInvocationPolicyConflicts } from '#lib/admin/tool-activation-reconciliation.js';
-import type { PortableConnectorRuntime, PortableToolActivationBatchRequest, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
+import type { PortableConnectorRuntime, PortableRuntimeDiagnostic, PortableToolActivationBatchRequest, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
-import { portableAccessFailure, portableDiagnosticMessage, portableEligibilityMessage, type PortableAccessFailure } from './portable-runtime-feedback.js';
+import { portableAccessFailure, portableEligibilityMessage, type PortableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolSettingsDraft } from './portable-tool-settings-draft.svelte.js';
 
 type RuntimeApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'saveToolSettings'>;
@@ -25,7 +25,9 @@ export class PortableRuntimeState {
   constructor(
     private readonly id: string,
     private readonly api: RuntimeApi,
-    private readonly configurationSaving: () => boolean
+    private readonly localBusy: () => boolean,
+    private readonly onWriteStart: () => void,
+    private readonly onWriteSettled: () => void
   ) {}
 
   get status(): RuntimeStatus { return this.#status; }
@@ -33,16 +35,16 @@ export class PortableRuntimeState {
   get supportsConfigurationCheck(): boolean { return this.#status === 'current' && this.#runtime?.supported === true; }
   get writing(): boolean { return this.#write !== undefined; }
   get savingTools(): boolean { return this.#write === 'tools'; }
-  get controlsDisabled(): boolean { return this.writing || this.configurationSaving(); }
+  get controlsDisabled(): boolean { return this.writing || this.localBusy(); }
 
   get publicationStatus(): 'Published' | 'Unpublished' | undefined {
     if (!this.#runtime) return undefined;
     return this.#runtime.published ? 'Published' : 'Unpublished';
   }
 
-  get readiness(): string | undefined {
-    if (!this.#runtime || this.#status !== 'current' || this.configurationSaving()) return undefined;
-    return portableDiagnosticMessage(this.#runtime.diagnostic);
+  get readiness(): PortableRuntimeDiagnostic | undefined {
+    if (!this.#runtime || this.#status !== 'current' || this.localBusy()) return undefined;
+    return this.#runtime.diagnostic;
   }
 
   get publicationAction(): 'Publish' | 'Unpublish' | undefined {
@@ -51,16 +53,10 @@ export class PortableRuntimeState {
     return this.#runtime.can_publish ? 'Publish' : undefined;
   }
 
-  toolStatus(name: string): 'Enabled' | 'Disabled' | undefined {
-    const tool = this.#runtime?.tools.find((item) => item.operation_name === name);
-    return tool && (tool.enabled ? 'Enabled' : 'Disabled');
-  }
-
   isSavingPublication(): boolean { return this.#write === 'publication'; }
 
   load = async (): Promise<void> => {
-    if (this.writing) return;
-    this.#request?.abort();
+    if (this.#request) return;
     const request = new AbortController();
     this.#request = request;
     this.#status = 'loading';
@@ -76,6 +72,13 @@ export class PortableRuntimeState {
       if (this.#request === request) this.#request = undefined;
     }
   };
+
+  async refresh(): Promise<boolean> {
+    if (this.writing) return false;
+    this.dispose();
+    await this.load();
+    return this.status === 'current';
+  }
 
   changePublication = async (): Promise<void> => {
     const action = this.publicationAction;
@@ -99,7 +102,7 @@ export class PortableRuntimeState {
           changes.tools.some((tool) => tool.tool_id === tool_id && tool.invocation_mode !== undefined)
         );
         if (!conflicts?.length) throw error;
-        if (await this.#refresh(signal, 'Could not reload the current invocation policy.') && !signal.aborted) {
+        if (await this.#refreshAfterWrite(signal, 'Could not reload the current invocation policy.') && !signal.aborted) {
           this.toolSettings.recordConflicts(conflicts);
         }
         return;
@@ -111,7 +114,7 @@ export class PortableRuntimeState {
       }
       this.toolSettings.accept(response);
       for (const tool of response.tools) this.#confirmedPolicies.set(tool.tool_id, tool);
-      await this.#refresh(signal, 'Tool changes saved, but could not reload the runtime state.');
+      await this.#refreshAfterWrite(signal, 'Tool changes saved, but could not reload the runtime state.');
     });
   };
 
@@ -132,10 +135,12 @@ export class PortableRuntimeState {
   }
 
   async #mutate(write: RuntimeWrite, save: (signal: AbortSignal) => Promise<void>): Promise<void> {
+    this.#request?.abort();
     const request = new AbortController();
     this.#request = request;
     this.#write = write;
     this.#error = undefined;
+    this.onWriteStart();
     try {
       await save(request.signal);
     } catch (error) {
@@ -144,11 +149,12 @@ export class PortableRuntimeState {
       if (this.#request === request) {
         this.#request = undefined;
         this.#write = undefined;
+        this.onWriteSettled();
       }
     }
   }
 
-  async #refresh(signal: AbortSignal, failureMessage: string): Promise<boolean> {
+  async #refreshAfterWrite(signal: AbortSignal, failureMessage: string): Promise<boolean> {
     try {
       const runtime = await this.api.getRuntime(this.id, signal);
       if (signal.aborted) return false;

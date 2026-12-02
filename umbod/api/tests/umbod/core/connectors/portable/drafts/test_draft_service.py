@@ -7,12 +7,14 @@ import pytest
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
 from umbod.core.connectors.portable.drafts import (
     MAX_DRAFT_SOURCE_BYTES,
+    AdministratorDraftAuthor,
     DraftAuthorRequired,
     DraftHeadChanged,
     DraftReceipt,
     DraftRevisionNotFound,
     InvalidDraftSource,
     PortableConnectorDrafts,
+    require_draft_author,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -25,9 +27,7 @@ def _caller(issuer: str, subject: str) -> CallerContext:
     )
 
 
-_AUTHOR = _caller("https://accounts.example", "author")
-_OTHER_SUBJECT = _caller("https://accounts.example", "other")
-_OTHER_ISSUER = _caller("https://different.example", "author")
+_AUTHOR = AdministratorDraftAuthor(require_draft_author(_caller("https://accounts.example", "author")))
 _UNAUTHENTICATED = CallerContext(
     authentication=AuthenticationProvenance.UNAVAILABLE,
     subject=UnavailableSubject(kind="unavailable"),
@@ -58,21 +58,23 @@ async def test_invalid_source_is_rejected(drafts: PortableConnectorDrafts, sourc
         await drafts.create(_AUTHOR, source)
 
 
-async def test_anonymous_caller_cannot_create_a_draft(drafts: PortableConnectorDrafts) -> None:
+async def test_anonymous_caller_cannot_resolve_a_draft_author() -> None:
     with pytest.raises(DraftAuthorRequired):
-        await drafts.create(_UNAUTHENTICATED, "source")
+        require_draft_author(_UNAUTHENTICATED)
 
 
-@pytest.mark.parametrize("other", [_OTHER_SUBJECT, _OTHER_ISSUER], ids=["different-subject", "different-issuer"])
-async def test_other_author_cannot_read_or_append_and_gets_the_missing_result(
-    drafts: PortableConnectorDrafts, other: CallerContext
-) -> None:
+async def test_strict_draft_author_rejects_stable_local_simulated_identity() -> None:
+    caller = CallerContext(
+        authentication=AuthenticationProvenance.LOCAL_SIMULATION,
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value="urn:umbod:local"), subject="admin"),
+    )
+
+    with pytest.raises(DraftAuthorRequired):
+        require_draft_author(caller)
+
+
+async def test_unknown_draft_cannot_be_read_or_revised(drafts: PortableConnectorDrafts) -> None:
     created = await drafts.create(_AUTHOR, "original")
-
-    with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
-        await drafts.read_revision(other, created.draft_id, created.revision_id)
-    with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
-        await drafts.save_revision(other, created.draft_id, created.revision_id, "replacement")
     with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
         await drafts.read_revision(_AUTHOR, uuid4(), created.revision_id)
     with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):

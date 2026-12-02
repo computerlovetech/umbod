@@ -21,7 +21,7 @@ export const connectorWorkspacePaths: Readonly<Record<UnifiedConnectorKind, stri
 export function connectorWorkspaceHref(row: Pick<UnifiedConnectorRow, 'kind' | 'id'>, requestedCapability: string | null): string {
   const query = new URLSearchParams({ connector: row.id });
   const capability = connectorCapabilities.find((value) => value === requestedCapability);
-  if (capability && (row.kind !== 'portable' || capability === 'tools')) query.set('capability', capability);
+  if (capability) query.set('capability', capability);
   return `${connectorWorkspacePaths[row.kind]}?${query}`;
 }
 
@@ -122,15 +122,15 @@ export function isPortableRow(row: UnifiedConnectorRow): row is PortableConnecto
   return row.kind === 'portable';
 }
 
-function nativeRow({ id, name, publicationStatus, iconDataUrl }: ConnectorListItem): UnifiedConnectorRow {
+export function nativeRow({ id, name, publicationStatus, iconDataUrl }: ConnectorListItem): UnifiedConnectorRow {
   return { kind: 'native', id, name, status: publicationStatus, iconDataUrl };
 }
 
-function openApiRow({ id, name, publicationStatus }: OpenApiConnectorListItem): UnifiedConnectorRow {
+export function openApiRow({ id, name, publicationStatus }: OpenApiConnectorListItem): UnifiedConnectorRow {
   return { kind: 'openapi', id, name, status: publicationStatus };
 }
 
-function mcpRow(connector: DownstreamMcpConnectorSummary): UnifiedConnectorRow {
+export function mcpRow(connector: DownstreamMcpConnectorSummary): UnifiedConnectorRow {
   return {
     kind: 'mcp', id: connector.connector_id, name: connector.display_name,
     status: connector.publication_status === 'published' ? 'Published' : 'Unpublished',

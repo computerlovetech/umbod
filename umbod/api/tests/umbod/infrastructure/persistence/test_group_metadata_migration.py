@@ -15,7 +15,7 @@ from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
 )
-from umbod.infrastructure.persistence.sqlite import schema_preparation
+from umbod.infrastructure.persistence.sqlite import legacy_schema
 
 
 _LEGACY_IDS = ("", " ", "provider/team", "x" * 201)
@@ -170,7 +170,7 @@ async def test_failed_instance_backfill_rolls_back_and_can_be_retried(
     runtime = create_sqlite_runtime(path)
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(schema_preparation, "uuid4", lambda: repeated_id)
+            patch.setattr(legacy_schema, "uuid4", lambda: repeated_id)
             with pytest.raises(
                 aiosqlite.IntegrityError, match="mcp_permission_groups.instance_id"
             ):

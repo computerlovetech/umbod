@@ -37,17 +37,17 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 
 ## Connector and catalogue presentation
 
-- [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Persistent setup picker; routes supply creation actions for other kinds, while Portable opens an existing submission’s configuration.
-- [ConnectorKindBadge](../src/lib/components/admin/connectors/ConnectorKindBadge.svelte) — Compact connector-kind label for sidebar rows and detail headers; use separately from lifecycle and configuration status.
+- [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Persistent setup picker; routes supply creation actions for other kinds, while Portable lists only unconfigured submissions.
 - [ConnectorIcon](../src/lib/components/admin/connectors/ConnectorIcon.svelte) — Decorative image or initials in standard sizes; use for connector identity, with accessible naming supplied elsewhere.
-- [ConnectorSidebarList](../src/lib/components/admin/connectors/ConnectorSidebarList.svelte) — Controlled connector rows with optional linked peers; use to combine local selection and navigation in one sidebar.
-- [UnifiedConnectorWorkspace](../src/lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte) — Shared admin connector layout; use for mixed inventories with route-owned selection, details, and actions.
-- [ConnectorDetailSummary](../src/lib/components/admin/connectors/ConnectorDetailSummary.svelte) — Connector header and optional technical-details disclosure; compose the reference list with connector-owned groups.
+- [ConnectorSidebarList](../src/lib/components/admin/connectors/ConnectorSidebarList.svelte) — Controlled connector rows with stable icons; use to combine local selection and peer navigation in one sidebar.
+- [ConnectorWorkspaceFrame](../src/lib/components/admin/connectors/ConnectorWorkspaceFrame.svelte) — Persistent split workspace for mixed admin connector inventory; shows actions on the selected row only, with actions supplied by the owning route.
+- [ConnectorDetailSummary](../src/lib/components/admin/connectors/ConnectorDetailSummary.svelte) — Connector header with focusable heading and optional technical-details disclosure; compose the reference list with connector-owned groups.
+- [ConnectorCapabilities](../src/lib/components/admin/connectors/ConnectorCapabilities.svelte) — Tools, Prompts, and Resources navigation with counts; use shallow URL links for live views or local keyboard tabs for isolated comparisons.
 - [PersonalServerPolicyPanel](../src/lib/components/admin/personal-mcp-servers/PersonalServerPolicyPanel.svelte) — Admin-only OAuth configuration and check state alongside private user responsibilities.
-- [ConnectorStatusOverview](../src/lib/components/admin/connectors/ConnectorStatusOverview.svelte) — Icon-led connector indicators with an optional spotlight; use with caller-selected status and context fields.
+- [ConnectorStatusOverview](../src/lib/components/admin/connectors/ConnectorStatusOverview.svelte) — Icon-led status bar with an optional spotlight; use for caller-owned facts such as MCP discovery health or Portable runtime readiness.
 - [ConnectorReferenceGroup](../src/lib/components/admin/connectors/ConnectorReferenceGroup.svelte) — Titled definition-list section; use with technical-detail rows inside the connector reference list.
 - [ConnectorDetailItem](../src/lib/components/admin/connectors/ConnectorDetailItem.svelte) — Definition-list label/value row with indicator tones; use for connector summary or technical-detail properties.
-- [ConnectorListEmptyState](../src/lib/components/admin/connectors/ConnectorListEmptyState.svelte) — Empty connector split workspace with a centred sidebar icon, accessible message and blank detail pane; use for empty connector inventories.
+- [ConnectorListEmptyState](../src/lib/components/admin/connectors/ConnectorListEmptyState.svelte) — Centred, accessible placeholder icon for an empty connector inventory.
 - [AdminPublicationStatus](../src/lib/components/admin/shared/AdminPublicationStatus.svelte) — Publication-status pill; use for published, draft, or unconfigured states, not as a general-purpose badge.
 - [CatalogControls](../src/lib/components/admin/shared/CatalogControls.svelte) — Controlled search/filter/page-size toolbar; use for tool or operation catalogues with parent-owned filtering and counts.
 - [CatalogPagination](../src/lib/components/admin/shared/CatalogPagination.svelte) — Controlled previous/next navigation with page count; use for paged catalogues while the parent owns navigation.
@@ -70,6 +70,6 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 - [Getting started composition](../src/lib/components/getting-started/README.md) — Feature-owned harness installer wizard and optional private script preparation.
 - [Account settings composition](../src/lib/components/settings/README.md) — Feature-owned profile and personal access navigation, token management, and telemetry setup.
 - [Files compositions](../src/lib/components/files/README.md) — Feature-owned Locations navigation, details, sharing and mutation workflows; reuse neutral layouts and controls, not these compositions.
-- [Portable connector composition](../src/lib/components/admin/portable-connectors/README.md) — Feature-owned configuration and publication plus staged tool settings; reuse the shared save bar, controls, and presenters.
+- [Portable connector composition](../src/lib/components/admin/portable-connectors/README.md) — Owns Portable configuration, publication, tool settings, revision upgrades, and deletion; reuse the shared controls, not this workflow.
 - [Component modules](../src/lib/components/README.md) — Browse all presentation modules; this index selects reusable building blocks rather than feature screens or actor-owned workflows.
 - [Shared UI boundaries](../../project/architecture-records/ADR-007-actor-specific-ui-composition.md) — Use shared presentation for common mechanics; keep actor-specific policy and data loading in feature compositions.

@@ -56,10 +56,10 @@ Run the checks applicable to the changed area.
 
 ### Semgrep
 
-- Final check: `bash umbod/scripts/run_semgrep.sh`
+- Full check: `bash umbod/scripts/run_semgrep.sh`
 - Quick check: `bash umbod/scripts/run_semgrep.sh <path> [more paths]`
 - Run from the repo root. Add `--json` for JSON output. Fix reported errors and warnings.
 
 ## Review
 
-After work is done, review the changes against the specification (if created) and relevant ADRs
+Review any changes against the specification (if created) and relevant ADRs

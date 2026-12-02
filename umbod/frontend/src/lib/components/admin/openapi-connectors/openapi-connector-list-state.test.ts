@@ -263,11 +263,16 @@ describe('OpenAPI connector list state', () => {
     expect(selected?.id).toBe('connector-c');
   });
 
-  test('opens row actions without loading operations until requested', () => {
+  test('opens actions only for the selected connector without loading operations', () => {
     const loader = vi.fn(async () => []);
-    const state = new OpenApiConnectorListState({ loadTools: loader });
+    const state = new OpenApiConnectorListState({ initialConnectorId: 'connector-a', loadTools: loader });
     const connector = createConnector({ id: 'connector-b' });
 
+    state.setMenuOpen(connector.id, true);
+    expect(state.selectedConnectorId).toBe('connector-a');
+    expect(state.view.openMenuConnectorId).toBeNull();
+
+    state.selectConnector(connector.id);
     state.setMenuOpen(connector.id, true);
 
     expect(state.selectedConnectorId).toBe(connector.id);

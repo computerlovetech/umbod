@@ -3,15 +3,18 @@ from uuid import UUID
 
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
-from pydantic import ConfigDict, Field, TypeAdapter
+from pydantic import MISSING, ConfigDict, Field, TypeAdapter
 
 from umbod.proxies import Model
 from umbod.core.connectors.portable.draft_validation import DraftDiagnostic, DraftValidationReport, ValidationChecks
 from umbod.core.connectors.portable.draft_validation.models import DiagnosticStage, ValidationStatus
-from umbod.core.connectors.portable.drafts import MAX_DRAFT_SOURCE_BYTES, DraftReceipt
+from umbod.core.connectors.portable.drafts import (
+    MAX_DRAFT_SOURCE_BYTES, DraftAuthor, DraftHead, DraftMetadata, DraftPage, DraftReceipt, DraftValidationSummary,
+)
 from umbod.core.connectors.portable.managed import ManagedConnectorReceipt
 
 SOURCE_GUIDANCE = "Provide complete, nonblank Python source as text (maximum 64 KiB in UTF-8). Do not include secrets."
+DRAFT_ID_GUIDANCE = "Draft UUID returned by portable_connector_list_drafts or portable_connector_create_draft."
 
 
 class CreateDraftInput(Model):
@@ -21,22 +24,64 @@ class CreateDraftInput(Model):
 
 
 class SaveRevisionInput(CreateDraftInput):
-    draft_id: Annotated[UUID, Field(description="Draft UUID returned by portable_connector_create_draft.")]
-    expected_revision_id: Annotated[UUID, Field(description="Current head revision UUID from the most recent successful write; stale revisions cannot be overwritten.")]
+    draft_id: Annotated[UUID, Field(description=DRAFT_ID_GUIDANCE)]
+    expected_revision_id: Annotated[UUID, Field(description="Head revision UUID from portable_connector_read_draft or a successful save. Stale revisions cannot be overwritten.")]
 
 
 class ValidateRevisionInput(Model):
     model_config = ConfigDict(extra="forbid")
 
-    draft_id: Annotated[UUID, Field(description="Draft UUID returned by portable_connector_create_draft.")]
+    draft_id: Annotated[UUID, Field(description=DRAFT_ID_GUIDANCE)]
     revision_id: Annotated[UUID, Field(description="Exact saved revision UUID to check, even if the head has moved.")]
 
 
 class SubmitRevisionInput(Model):
     model_config = ConfigDict(extra="forbid")
 
-    draft_id: Annotated[UUID, Field(description="Private draft UUID you own, returned by portable_connector_create_draft.")]
+    draft_id: Annotated[UUID, Field(description=DRAFT_ID_GUIDANCE)]
     revision_id: Annotated[UUID, Field(description="Exact saved revision UUID to submit, even if the head has moved.")]
+
+
+class ListDraftsInput(Model):
+    model_config = ConfigDict(extra="forbid")
+
+    limit: Annotated[int, Field(strict=True, ge=1, le=100, description="Maximum drafts per page. Defaults to 50.")] = 50
+    after_draft_id: Annotated[UUID | MISSING, Field(description="Exclusive continuation UUID from next_after_draft_id. Omit for the first page.")] = MISSING
+
+
+class ReadDraftInput(Model):
+    model_config = ConfigDict(extra="forbid")
+
+    draft_id: Annotated[UUID, Field(description=DRAFT_ID_GUIDANCE)]
+
+
+class DraftAuthorOutput(TypedDict):
+    issuer: str
+    subject: str
+
+
+class DraftValidationOutput(TypedDict):
+    status: ValidationStatus
+    profile_id: str
+
+
+class DraftMetadataOutput(TypedDict):
+    draft_id: UUID
+    visibility: Literal["shared"]
+    head_revision_id: UUID
+    source_sha256: str
+    created_by: DraftAuthorOutput
+    head_authored_by: DraftAuthorOutput
+    validation: DraftValidationOutput | None
+
+
+class DraftHeadOutput(DraftMetadataOutput):
+    source: Annotated[str, Field(max_length=MAX_DRAFT_SOURCE_BYTES)]
+
+
+class DraftPageOutput(TypedDict):
+    drafts: Annotated[list[DraftMetadataOutput], Field(max_length=100)]
+    next_after_draft_id: UUID | None
 
 
 class ValidationDiagnosticOutput(TypedDict):
@@ -62,6 +107,37 @@ class ValidationReportOutput(TypedDict):
 RECEIPT_OUTPUT = TypeAdapter(DraftReceipt)
 REPORT_OUTPUT = TypeAdapter(ValidationReportOutput)
 SUBMIT_OUTPUT = TypeAdapter(ManagedConnectorReceipt)
+DRAFT_HEAD_OUTPUT = TypeAdapter(DraftHeadOutput)
+DRAFT_PAGE_OUTPUT = TypeAdapter(DraftPageOutput)
+
+
+def _author_output(author: DraftAuthor) -> DraftAuthorOutput:
+    return DraftAuthorOutput(issuer=author.issuer, subject=author.subject)
+
+
+def _draft_output(metadata: DraftMetadata) -> DraftMetadataOutput:
+    validation = metadata.validation
+    return DraftMetadataOutput(
+        draft_id=metadata.draft_id, visibility=metadata.visibility, head_revision_id=metadata.head_revision_id,
+        source_sha256=metadata.source_sha256, created_by=_author_output(metadata.created_by),
+        head_authored_by=_author_output(metadata.head_authored_by),
+        validation=DraftValidationOutput(status=validation.status, profile_id=validation.profile_id)
+        if isinstance(validation, DraftValidationSummary) else None,
+    )
+
+
+def draft_head_result(head: DraftHead) -> ToolResult:
+    payload = DraftHeadOutput(**_draft_output(head.metadata), source=head.source)
+    return ToolResult(structured_content=DRAFT_HEAD_OUTPUT.dump_python(payload, mode="json"))
+
+
+def draft_page_result(page: DraftPage) -> ToolResult:
+    cursor = page.next_after_draft_id
+    payload = DraftPageOutput(
+        drafts=[_draft_output(draft) for draft in page.drafts],
+        next_after_draft_id=cursor if isinstance(cursor, UUID) else None,
+    )
+    return ToolResult(structured_content=DRAFT_PAGE_OUTPUT.dump_python(payload, mode="json"))
 
 
 def submit_result(receipt: ManagedConnectorReceipt) -> ToolResult:

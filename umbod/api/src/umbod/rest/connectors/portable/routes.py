@@ -3,7 +3,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.responses import JSONResponse
@@ -27,9 +27,14 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
+    ManagedConnectorDeletionUnconfirmed,
+    ManagedConnectorHasGrants,
     ManagedConnectorNotFound,
 )
 
+from umbod.core.connectors.portable.managed.revision_application import (
+    AppliedPortableRevision, ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
+)
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.tools.configuration import AlwaysPublishActivationEvents
 from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationMutationPort
@@ -43,13 +48,22 @@ from umbod.rest.connectors.schemas import (
 )
 from umbod.rest.connectors.tool_activation import default_unknown_tool_error, put_tool_activations
 
-from .dependencies import PortableAdministrationAccess, PortableCatalogAccess
+from .dependencies import (
+    PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableDeletionAccess, PortableRevisionApplicationAccess,
+    PortableRevisionAuthoringAccess, PortableRevisionReviewAccess, PortableRevisionStatusAccess,
+)
 from .models import (
+    ActiveRevisionResponse,
+    ApplyRevisionInput,
     ConfigurationInput,
     ConnectorConfigurationResponse,
     ConnectorList,
     ConnectorToolsResponse,
+    RevisionReviewResponse,
+    RevisionStatusResponse,
     configuration_response,
+    revision_review_response,
+    revision_status_response,
     tool_inventory_response,
 )
 
@@ -64,6 +78,29 @@ _CONFIGURATION_BODY = {
 }
 
 
+_REVISION_PAIR_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": ApplyRevisionInput.model_json_schema()}},
+    },
+}
+_APPLY_ERROR_STATUS = {
+    RevisionApplyErrorCode.CONNECTOR_NOT_FOUND: 404,
+    RevisionApplyErrorCode.CANDIDATE_NOT_FOUND: 404,
+    RevisionApplyErrorCode.STALE: 409,
+    RevisionApplyErrorCode.ALREADY_ACTIVE: 409,
+    RevisionApplyErrorCode.NOT_ELIGIBLE: 409,
+    RevisionApplyErrorCode.STATE_CHANGED: 409,
+    RevisionApplyErrorCode.DRAFTS_DISABLED: 409,
+    RevisionApplyErrorCode.ASK_POLICY: 409,
+    RevisionApplyErrorCode.INCOMPATIBLE: 422,
+    RevisionApplyErrorCode.INVALID: 422,
+    RevisionApplyErrorCode.CONFIGURATION_REJECTED: 422,
+    RevisionApplyErrorCode.UNAVAILABLE: 503,
+    RevisionApplyErrorCode.WRITE_UNCONFIRMED: 503,
+}
+
+
 class PortableCatalogRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
@@ -73,6 +110,11 @@ class PortableCatalogRoute(APIRoute):
                 return await handler(request)
             except RequestValidationError:
                 raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
+            except RevisionApplyError as error:
+                detail = {"code": error.code.value}
+                if error.code == RevisionApplyErrorCode.WRITE_UNCONFIRMED:
+                    detail["message"] = "The switch may have committed. Read the connector's revision endpoint before retrying."
+                raise HTTPException(_APPLY_ERROR_STATUS[error.code], detail=detail) from None
             except ManagedConnectorNotFound:
                 raise HTTPException(
                     404, detail={"code": "portable_connector_not_found"}
@@ -119,12 +161,65 @@ async def list_portable_connectors(catalog: PortableCatalogAccess) -> ConnectorL
     return ConnectorList(connectors=await catalog.list_connectors())
 
 
+@router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_portable_connector(connector_id: str, deletion: PortableDeletionAccess) -> Response:
+    try:
+        await deletion.delete(_managed_id(connector_id))
+    except ManagedConnectorHasGrants:
+        raise HTTPException(409, detail={"code": "portable_connector_has_grants"}) from None
+    except ManagedConnectorDeletionUnconfirmed:
+        raise HTTPException(503, detail={"code": "portable_connector_deletion_unconfirmed"}) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/{connector_id}/tools")
 async def list_portable_tools(
     connector_id: str, catalog: PortableCatalogAccess,
 ) -> ConnectorToolsResponse:
     inventory = await catalog.read_tool_inventory(_managed_id(connector_id))
     return tool_inventory_response(inventory)
+
+
+@router.get("/{connector_id}/revision")
+async def read_active_portable_revision(
+    connector_id: str, _author: PortableApplyAuthor, catalog: PortableCatalogAccess,
+) -> ActiveRevisionResponse:
+    return ActiveRevisionResponse(active_revision_id=await catalog.read_active_revision_id(_managed_id(connector_id)))
+
+
+@router.get("/{connector_id}/revision/status")
+async def read_portable_revision_status(
+    connector_id: str, _author: PortableApplyAuthor, authoring: PortableRevisionAuthoringAccess, status: PortableRevisionStatusAccess,
+) -> RevisionStatusResponse:
+    managed_id = _managed_id(connector_id)
+    return revision_status_response(await status.read_status(managed_id, authoring_enabled=await authoring.enabled()))
+
+
+@router.post("/{connector_id}/revision/inspect", openapi_extra=_REVISION_PAIR_BODY)
+async def inspect_portable_revision(
+    connector_id: str, request: Request, author: PortableApplyAuthor, review: PortableRevisionReviewAccess,
+) -> RevisionReviewResponse:
+    report = await review.inspect(author, await _revision_pair(connector_id, request))
+    return revision_review_response(report)
+
+
+@router.post("/{connector_id}/revision/apply", openapi_extra=_REVISION_PAIR_BODY)
+async def apply_portable_revision(
+    connector_id: str,
+    request: Request,
+    author: PortableApplyAuthor,
+    application: PortableRevisionApplicationAccess,
+) -> AppliedPortableRevision:
+    return await application.apply(author, await _revision_pair(connector_id, request))
+
+
+async def _revision_pair(connector_id: str, request: Request) -> ApplyPortableRevision:
+    managed_id = _managed_id(connector_id)
+    try:
+        body = ApplyRevisionInput.model_validate(await _json_object(request, 1024))
+    except ValueError, RecursionError:
+        raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
+    return ApplyPortableRevision(managed_id, body.candidate_revision_id, body.expected_active_revision_id)
 
 
 @router.get("/{connector_id}/runtime")
@@ -228,9 +323,8 @@ async def replace_portable_configuration(
     administration: PortableAdministrationAccess,
 ) -> ConnectorConfigurationResponse:
     managed_id = _managed_id(connector_id)
-    managed = await catalog.read_configuration(managed_id)
     body = await _configuration_input(request)
-    updated = await catalog.replace_configuration(managed, body.configuration)
+    updated = await catalog.replace_configuration(managed_id, body.configuration)
     try:
         await administration.recheck_published_configuration(managed_id)
     except PortableRuntimeUnavailable:
@@ -245,21 +339,30 @@ def _managed_id(connector_id: str) -> UUID:
         raise ManagedConnectorNotFound() from None
 
 
+class _PortableRequestTooLarge(ValueError):
+    pass
+
+
 async def _configuration_input(request: Request) -> ConfigurationInput:
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > _MAX_REQUEST_BYTES:
-            raise ManagedConfigurationRejected("configuration_too_large")
-        body.extend(chunk)
     try:
-        payload: object = json.loads(
-            body.decode("utf-8"),
-            object_pairs_hook=_unique_fields,
-            parse_constant=_reject_constant,
-        )
-        return ConfigurationInput.model_validate(payload)
+        return ConfigurationInput.model_validate(await _json_object(request, _MAX_REQUEST_BYTES))
+    except _PortableRequestTooLarge:
+        raise ManagedConfigurationRejected("configuration_too_large") from None
     except ValueError, RecursionError:
         raise ManagedConfigurationRejected("invalid_configuration") from None
+
+
+async def _json_object(request: Request, maximum_bytes: int) -> object:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > maximum_bytes:
+            raise _PortableRequestTooLarge()
+        body.extend(chunk)
+    return json.loads(
+        body.decode("utf-8"),
+        object_pairs_hook=_unique_fields,
+        parse_constant=_reject_constant,
+    )
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:

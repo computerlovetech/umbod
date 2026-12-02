@@ -16,6 +16,12 @@ import {
   type PortableToolActivationBatchRequest,
   type PortableToolActivationBatchResponse
 } from './domain/schemas.js';
+import {
+  portableActiveRevisionSchema, portableRevisionPairSchema, portableRevisionReceiptSchema,
+  portableRevisionReportSchema, portableRevisionStatusSchema,
+  type PortableActiveRevision, type PortableRevisionPair, type PortableRevisionReceipt,
+  type PortableRevisionReport, type PortableRevisionStatus
+} from './domain/revision.js';
 import type { PortableConnectors } from './port.js';
 
 const path = '/admin/connectors/portable';
@@ -27,8 +33,40 @@ function connectorPath(id: string): string {
 export class PortableConnectorsRoute implements PortableConnectors {
   constructor(private readonly transport: Transport) {}
 
-  list(): Promise<PortableConnectorList> {
-    return this.transport.request({ method: 'GET', path, outputSchema: portableConnectorListSchema });
+  list(signal?: AbortSignal): Promise<PortableConnectorList> {
+    return this.transport.request({ method: 'GET', path, signal, outputSchema: portableConnectorListSchema });
+  }
+
+  delete(id: string, signal: AbortSignal): Promise<void> {
+    return this.transport.request({ method: 'DELETE', path: connectorPath(id), signal, expectedStatus: 204 });
+  }
+
+  getActiveRevision(id: string, signal: AbortSignal): Promise<PortableActiveRevision> {
+    return this.transport.request({
+      method: 'GET', path: `${connectorPath(id)}/revision`, signal, outputSchema: portableActiveRevisionSchema
+    });
+  }
+
+  getRevisionStatus(id: string, signal: AbortSignal): Promise<PortableRevisionStatus> {
+    return this.transport.request({
+      method: 'GET', path: `${connectorPath(id)}/revision/status`, signal, outputSchema: portableRevisionStatusSchema
+    });
+  }
+
+  inspectRevision(id: string, value: PortableRevisionPair, signal: AbortSignal): Promise<PortableRevisionReport> {
+    return this.transport.request({
+      method: 'POST', path: `${connectorPath(id)}/revision/inspect`, signal,
+      requestBody: { kind: 'json', value, schema: portableRevisionPairSchema },
+      outputSchema: portableRevisionReportSchema
+    });
+  }
+
+  applyRevision(id: string, value: PortableRevisionPair, signal: AbortSignal): Promise<PortableRevisionReceipt> {
+    return this.transport.request({
+      method: 'POST', path: `${connectorPath(id)}/revision/apply`, signal,
+      requestBody: { kind: 'json', value, schema: portableRevisionPairSchema },
+      outputSchema: portableRevisionReceiptSchema
+    });
   }
 
   getRuntime(id: string, signal: AbortSignal): Promise<PortableConnectorRuntime> {

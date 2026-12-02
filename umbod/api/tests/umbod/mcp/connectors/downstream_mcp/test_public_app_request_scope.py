@@ -26,6 +26,9 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastmcp import Client, FastMCP
+
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.client.client import CallToolResult
 from fastmcp.client.elicitation import ElicitResult
 from fastmcp.client.transports import FastMCPTransport
@@ -53,8 +56,8 @@ class InMemoryServerClientFactory:
     def __init__(self, server: FastMCP) -> None:
         self._server = server
 
-    def create(self, command: DiscoverDownstreamTools) -> Client:
-        return Client(self._server)
+    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
+        return wrap_proxy_client(Client(self._server))
 
 async def _persist_catalog(database: Database) -> None:
     await ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE).save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(connector_id=CONNECTOR_ID, display_name='Scope test', tool_name_prefix='scope_test', endpoint_url='https://scope.example.test/mcp', public_path=PUBLIC_PATH)))

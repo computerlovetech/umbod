@@ -1,14 +1,15 @@
-from pathlib import Path
+from collections.abc import AsyncIterator
 from typing import cast
 
 import pytest
+import pytest_asyncio
 
 from umbod.core.persistence import Database
 from tests.umbod.infrastructure.persistence.adapters import DATABASE_ADAPTERS, DatabaseAdapter
 
 
-@pytest.fixture(params=DATABASE_ADAPTERS, ids=lambda adapter: cast(DatabaseAdapter, adapter).name)
-def database(request: pytest.FixtureRequest) -> Database:
+@pytest_asyncio.fixture(params=DATABASE_ADAPTERS, ids=[adapter.name for adapter in DATABASE_ADAPTERS])
+async def database(request: pytest.FixtureRequest) -> AsyncIterator[Database]:
     adapter = cast(DatabaseAdapter, request.param)
-    path = request.getfixturevalue("tmp_path") if adapter.name == "sqlite" else Path()
-    return adapter.factory(path)
+    async with adapter.open_database(request) as database:
+        yield database

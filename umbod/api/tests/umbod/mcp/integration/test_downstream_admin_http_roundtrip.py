@@ -14,6 +14,9 @@ import jwt
 import pytest
 from fastapi import FastAPI
 from fastmcp import Client, FastMCP
+
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.tools import ToolResult
 from starlette.applications import Starlette
@@ -40,8 +43,8 @@ class DeterministicDownstream:
         self.server = FastMCP('deterministic-downstream')
         self.server.tool(name=TOOL_NAME)(self._lookup_record)
 
-    def create(self, command: DiscoverDownstreamTools) -> Client:
-        return Client(self.server)
+    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
+        return wrap_proxy_client(Client(self.server))
 
     async def _lookup_record(self, record_id: int) -> ToolResult:
         self.invocations.append({'record_id': record_id})

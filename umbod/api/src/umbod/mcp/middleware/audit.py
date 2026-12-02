@@ -18,7 +18,6 @@ from umbod.mcp.logging import (
     McpAuditCorrelation,
     McpAuditIdentitySource,
 )
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 from umbod.mcp.signals import (
     McpInvocationActor,
     McpInvocationContext,
@@ -45,9 +44,12 @@ class McpAuditMiddleware(Middleware):
         recorder: McpAuditRecorder,
         identity_source: McpAuditIdentitySource,
         exposure_mode: str,
+        *,
+        sensitive_tool_names: frozenset[str],
     ) -> None:
         self._recorder = recorder
         self._identity_source = identity_source
+        self._sensitive_tool_names = sensitive_tool_names
         self._exposure_mode = exposure_mode if exposure_mode in {"flat", "gateway", "codemode"} else "other"
 
     async def on_initialize(
@@ -97,7 +99,7 @@ class McpAuditMiddleware(Middleware):
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
         correlation = _new_correlation()
-        private = context.message.name in PORTABLE_DRAFT_TOOL_NAMES
+        private = context.message.name in self._sensitive_tool_names
         token = set_mcp_invocation_context(
             McpInvocationContext(
                 actor=McpInvocationActor() if private else self._identity_source.invocation_actor(context.fastmcp_context),

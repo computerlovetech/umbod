@@ -73,7 +73,7 @@ describe('personal form native invalid capture', () => {
 });
 
 describe('personal modal native dialog lifecycle', () => {
-  test('opens modally without preselecting a field and restores its opener after teardown', async (): Promise<void> => {
+  test('focuses the heading on open and restores its opener after teardown', async (): Promise<void> => {
     const { dialog, opener } = dialogFixture();
     const input = document.createElement('input');
     const close = document.createElement('button');
@@ -81,7 +81,7 @@ describe('personal modal native dialog lifecycle', () => {
     dialog.append(close, input);
     const cleanup = modalDialog(vi.fn(), 'mcp-workspace-heading')(dialog);
     expect(dialog.showModal).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(close);
+    expect(document.activeElement).toBe(dialog.querySelector('h2'));
     if (typeof cleanup === 'function') cleanup();
     await Promise.resolve();
     expect(dialog.close).toHaveBeenCalledTimes(1);

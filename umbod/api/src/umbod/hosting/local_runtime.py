@@ -1,0 +1,104 @@
+import asyncio
+import os
+from collections.abc import Callable
+from pathlib import Path
+from secrets import token_urlsafe
+from tempfile import NamedTemporaryFile
+
+from fastapi import FastAPI
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
+from starlette.applications import Starlette
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from umbod.config import AppConfig
+from umbod.config.derive import build_app_config
+from umbod.config.operator import OperatorSettings
+from umbod.hosting.api_server import serve_configured_api, validate_listener_ports
+from umbod.hosting.listeners import capture_shutdown_signals
+from umbod.hosting.local_browser import LocalBrowserOriginMiddleware
+from umbod.hosting.mcp_server import serve_configured_mcp
+
+LOOPBACK = "127.0.0.1"
+
+
+class LocalOperatorSettings(OperatorSettings):
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings,)
+
+
+def _initialize_file(path: Path, content: str) -> None:
+    if path.exists():
+        return
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete_on_close=False) as pending:
+        pending.write(content)
+        pending.close()
+        try:
+            os.link(pending.name, path)
+        except FileExistsError:
+            pass
+
+
+def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int) -> AppConfig:
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    secret_path = data_dir / "root-secret"
+    _initialize_file(secret_path, token_urlsafe(48))
+    root_secret = secret_path.read_text(encoding="utf-8").strip()
+    if not root_secret:
+        raise ValueError(f"Local root secret is empty: {secret_path}")
+    ui_origin = f"http://{LOOPBACK}:{ui_port}"
+    settings = build_app_config(LocalOperatorSettings(
+        _env_file=None,
+        profile="local",
+        auth="dev",
+        admin_simulated_admin=True,
+        root_secret=root_secret,
+        data_dir=str(data_dir),
+        connector_store="sqlite",
+        mcp_messaging_transport="sql",
+        public_site_origin=ui_origin,
+        public_api_origin=ui_origin,
+        internal_api_origin=ui_origin,
+        public_mcp_origin=f"http://{LOOPBACK}:{mcp_port}",
+        rest_port=ui_port,
+        mcp_port=mcp_port,
+        feature_mcp_administrator_enabled=False,
+    ))
+    settings.rest.metrics_enabled = False
+    settings.mcp.metrics_enabled = False
+    validate_listener_ports(settings, ui_port)
+    return settings
+
+
+def prepare_local_connectors(data_dir: Path) -> Path:
+    deployment = data_dir / "connectors.json"
+    _initialize_file(deployment, '{"connectors":[]}\n')
+    return deployment
+
+
+def _restrict_local_host(app: Starlette) -> None:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[LOOPBACK])
+
+
+async def serve_local_runtime(settings: AppConfig, configure_frontend: Callable[[FastAPI], None]) -> None:
+    def configure_rest(app: FastAPI) -> None:
+        app.add_middleware(LocalBrowserOriginMiddleware, site_origin=settings.endpoints.site_base_url)
+        _restrict_local_host(app)
+        configure_frontend(app)
+
+    shutdown_requested = asyncio.Event()
+    with capture_shutdown_signals(shutdown_requested):
+        async with asyncio.TaskGroup() as services:
+            services.create_task(serve_configured_api(
+                settings, LOOPBACK, settings.rest.port, shutdown_requested, configure_app=configure_rest,
+            ))
+            services.create_task(serve_configured_mcp(
+                settings, LOOPBACK, settings.mcp.port, shutdown_requested, configure_app=_restrict_local_host,
+            ))

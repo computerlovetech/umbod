@@ -7,6 +7,7 @@ from umbod.core.agent_tokens import (
     AgentCredentialService,
     AgentNotFound,
     CreateAgent,
+    DeleteAgentCredential,
     RotateAgentCredential,
 )
 from umbod.core.agent_tokens.models import UuidHex
@@ -72,4 +73,18 @@ async def revoke_agent(
 ) -> Response:
     if not await service.revoke(administrator, agent_id):
         raise AgentNotFound("Agent credential not found")
+    return Response(status_code=204)
+
+
+@router.delete("/{agent_id}/credentials/{credential_id}", status_code=204)
+async def delete_revoked_agent_credential(
+    agent_id: UuidHex,
+    credential_id: UuidHex,
+    administrator: AgentTokenAdministratorDependency,
+    service: AgentTokenServiceDependency,
+) -> Response:
+    await service.delete_revoked(
+        administrator,
+        DeleteAgentCredential(agent_id=agent_id, credential_id=credential_id),
+    )
     return Response(status_code=204)

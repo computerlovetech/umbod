@@ -203,9 +203,9 @@ describe('downstream MCP connector administration', () => {
     expect(sidebar).toBeDefined();
     expect(sidebar).toContain('Shared records');
     expect(sidebar).toContain('Personal server');
-    expect(sidebar).toContain('Shared authorization');
-    expect(sidebar).toContain('Personal authorization');
-    expect(sidebar).toContain('unpublished');
+    expect(sidebar).toContain('MCP · Unpublished');
+    expect(sidebar).not.toContain('Shared authorization');
+    expect(sidebar).not.toContain('Personal authorization');
     expect(sidebar).not.toContain(shared.connector_id);
     expect(sidebar).not.toContain(personal.connector_id);
   });
@@ -237,8 +237,8 @@ describe('downstream MCP connector administration', () => {
   });
 
   test('resets connector-specific tool catalog state when selection changes', (): void => {
-    expect(controls).toContain('{#key detailSelected.connector_id}');
-    expect(controls).toContain('connectorId={detailSelected.connector_id} tools={catalog?.tools ?? []}');
+    expect(controls).toContain('{#key readyDetail.connector_id}');
+    expect(controls).toContain('connectorId={readyDetail.connector_id} tools={catalog?.tools ?? []}');
   });
 
   test('recreates page state only when server data changes', (): void => {

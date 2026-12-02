@@ -1,10 +1,9 @@
-from typing import cast
+from typing import Self, cast
 
 from pydantic import ConfigDict, Field as ModelField, RootModel
 
-from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.proxies import Model
-from umbod.core.persistence import BooleanCodec, Field, Fields, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec
+from umbod.core.persistence import BooleanCodec, Field, Fields, JsonValueCodec, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec
 
 from ..draft_validation.models import PortableToolDescription
 
@@ -13,14 +12,17 @@ class ManagedConnectorKey(Model):
     draft_id: str = ModelField(repr=False)
 
 
-class ManagedConnectorRow(ManagedConnectorKey):
+class ManagedPinRow(ManagedConnectorKey):
     connector_id: str
     revision_id: str = ModelField(repr=False)
     source_sha256: str = ModelField(repr=False)
     profile_id: str
+    display_name: str
+
+
+class ManagedConnectorRow(ManagedPinRow):
     status: str
     declared_connector_id: str
-    display_name: str
     description: str
     configuration_schema_json: str = ModelField(repr=False)
 
@@ -46,12 +48,35 @@ MANAGED_CONNECTOR_TABLE = Table(
 )
 
 
+MANAGED_PIN_PROJECTION = Fields(
+    ManagedPinRow,
+    cast(tuple[Field[ManagedConnectorRow, object], ...], (DRAFT_ID, CONNECTOR_ID, _REVISION_ID, _SOURCE_SHA, _PROFILE_ID, _NAME)),
+)
+
+
+class ManagedSubmissionActorRow(ManagedConnectorKey):
+    issuer: str = ModelField(repr=False)
+    subject: str = ModelField(repr=False)
+
+
+_SUBMISSION_ACTORS = TableIdentity("portable_managed_submission_actors")
+SUBMISSION_ACTOR_DRAFT_ID = Field[ManagedSubmissionActorRow, str](_SUBMISSION_ACTORS, "draft_id", TextCodec())
+_ACTOR_ISSUER = Field[ManagedSubmissionActorRow, str](_SUBMISSION_ACTORS, "issuer", TextCodec())
+_ACTOR_SUBJECT = Field[ManagedSubmissionActorRow, str](_SUBMISSION_ACTORS, "subject", TextCodec())
+_SUBMISSION_ACTOR_KEY_FIELDS = cast(tuple[Field[ManagedSubmissionActorRow, object], ...], (SUBMISSION_ACTOR_DRAFT_ID,))
+MANAGED_SUBMISSION_ACTOR_TABLE = Table(
+    _SUBMISSION_ACTORS,
+    RowCodec(ManagedSubmissionActorRow, (*_SUBMISSION_ACTOR_KEY_FIELDS, _ACTOR_ISSUER, _ACTOR_SUBJECT)),
+    KeyCodec(ManagedConnectorKey, _SUBMISSION_ACTOR_KEY_FIELDS),
+)
+
+
 class ManagedCapabilityDescriptionKey(Model):
     connector_id: str
 
 
 class ManagedCapabilityDescriptionRow(ManagedCapabilityDescriptionKey):
-    description: CapabilityDescription
+    description: str
 
 
 _CAPABILITY_DESCRIPTIONS = TableIdentity("portable_managed_capability_descriptions")
@@ -79,12 +104,19 @@ class ManagedCatalogRow(Model):
     description: str
 
 
+class ManagedCatalogDraftRow(ManagedCatalogRow):
+    draft_id: str = ModelField(repr=False)
+
+
 class ManagedCatalogDetailRow(ManagedCatalogRow):
     configuration_schema_json: str = ModelField(repr=False)
 
 
 _CATALOG_FIELDS = cast(tuple[Field[ManagedConnectorRow, object], ...], (CONNECTOR_ID, _STATUS, _NAME, _DESCRIPTION))
 MANAGED_CATALOG_PROJECTION = Fields(ManagedCatalogRow, _CATALOG_FIELDS)
+MANAGED_CATALOG_DRAFT_PROJECTION = Fields(
+    ManagedCatalogDraftRow, (*_CATALOG_FIELDS, cast(Field[ManagedConnectorRow, object], DRAFT_ID)),
+)
 MANAGED_CATALOG_DETAIL_PROJECTION = Fields(
     ManagedCatalogDetailRow, (*_CATALOG_FIELDS, cast(Field[ManagedConnectorRow, object], _CONFIGURATION_SCHEMA)),
 )
@@ -96,26 +128,21 @@ class ManagedToolDescriptions(Model):
     tools: list[PortableToolDescription]
 
 
-class ManagedStoredTools(RootModel[list[str] | ManagedToolDescriptions]):
-    model_config = ConfigDict(strict=True)
-
-    def keys(self) -> tuple[str, ...]:
-        if isinstance(self.root, ManagedToolDescriptions):
-            return tuple(tool.operation_name for tool in self.root.tools)
-        return tuple(self.root)
-
-
 class ManagedToolCatalogKey(Model):
     connector_id: str
 
 
 class ManagedToolCatalogRow(ManagedToolCatalogKey):
-    tool_keys: ManagedStoredTools
+    tool_keys: object
+
+    @classmethod
+    def from_descriptions(cls, connector_id: str, descriptions: ManagedToolDescriptions) -> Self:
+        return cls(connector_id=connector_id, tool_keys=descriptions.model_dump(mode="json"))
 
 
 _TOOL_CATALOG = TableIdentity("portable_managed_tool_catalogs")
 MANAGED_TOOL_CATALOG_CONNECTOR_ID = Field[ManagedToolCatalogRow, str](_TOOL_CATALOG, "connector_id", TextCodec())
-_TOOL_KEYS = Field(_TOOL_CATALOG, "tool_keys", PydanticJsonCodec(ManagedStoredTools))
+_TOOL_KEYS = Field(_TOOL_CATALOG, "tool_keys", JsonValueCodec[object]())
 _TOOL_CATALOG_KEY_FIELDS = cast(tuple[Field[ManagedToolCatalogRow, object], ...], (MANAGED_TOOL_CATALOG_CONNECTOR_ID,))
 MANAGED_TOOL_CATALOG_TABLE = Table(
     _TOOL_CATALOG,
@@ -182,4 +209,39 @@ MANAGED_CONFIGURATION_REJECTION_TABLE = Table(
     _CONFIGURATION_REJECTIONS,
     RowCodec(ManagedConfigurationRejectionRow, (*_CONFIGURATION_REJECTION_KEY_FIELDS, _CONFIGURATION_REJECTION_GENERATION)),
     KeyCodec(ManagedReadinessKey, _CONFIGURATION_REJECTION_KEY_FIELDS),
+)
+
+
+class ManagedActiveRevisionKey(Model):
+    connector_id: str
+
+
+class ManagedActiveRevision(ManagedActiveRevisionKey):
+    revision_id: str
+    source_sha256: str = ModelField(repr=False)
+    profile_id: str
+
+
+_ACTIVE_REVISION = TableIdentity("portable_managed_active_revisions")
+ACTIVE_REVISION_CONNECTOR_ID = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "connector_id", TextCodec())
+_ACTIVE_REVISION_ID = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "revision_id", TextCodec())
+_ACTIVE_SOURCE_SHA = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "source_sha256", TextCodec())
+_ACTIVE_PROFILE_ID = Field[ManagedActiveRevision, str](_ACTIVE_REVISION, "profile_id", TextCodec())
+_ACTIVE_KEY_FIELDS = cast(tuple[Field[ManagedActiveRevision, object], ...], (ACTIVE_REVISION_CONNECTOR_ID,))
+MANAGED_ACTIVE_REVISION_TABLE = Table(
+    _ACTIVE_REVISION,
+    RowCodec(ManagedActiveRevision, (*_ACTIVE_KEY_FIELDS, _ACTIVE_REVISION_ID, _ACTIVE_SOURCE_SHA, _ACTIVE_PROFILE_ID)),
+    KeyCodec(ManagedActiveRevisionKey, _ACTIVE_KEY_FIELDS),
+)
+
+
+PORTABLE_MANAGED_CONNECTOR_TABLES = (
+    MANAGED_ACTIVE_REVISION_TABLE,
+    MANAGED_CONFIGURATION_REJECTION_TABLE,
+    MANAGED_CONNECTOR_TABLE,
+    MANAGED_SUBMISSION_ACTOR_TABLE,
+    MANAGED_CAPABILITY_DESCRIPTION_TABLE,
+    MANAGED_CONFIGURATION_TABLE,
+    MANAGED_READINESS_TABLE,
+    MANAGED_TOOL_CATALOG_TABLE,
 )

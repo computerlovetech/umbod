@@ -2,7 +2,6 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
-from hashlib import sha256
 from typing import Protocol
 from uuid import UUID
 
@@ -17,21 +16,17 @@ from umbod.core.connectors.portable.contracts import (
     PortableHttpAccess,
     PreparedPortableConnector,
 )
-from umbod.core.connectors.portable.managed.catalog_store import (
-    DatabaseManagedConnectorCatalogStore,
-)
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
+    PinnedPortableSourceUnavailable,
 )
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.readiness import (
     OFFLINE_PORTABLE_HTTP_ACCESS,
-    ManagedPortableReadiness,
+    prepare_portable_bundle,
 )
 from umbod.core.connectors.portable.managed.readiness_ports import (
     ManagedPortablePreparationRuntime,
-)
-from umbod.core.connectors.portable.managed.readiness_store import (
-    DatabaseManagedPortableReadinessStore,
 )
 from umbod.core.connectors.portable.managed.runtime_projection import (
     PortableToolAdmission,
@@ -47,7 +42,7 @@ from umbod.core.invocation.policy import (
     ConnectorInvocationPolicyKey,
     ConnectorInvocationPolicyRecord,
 )
-from umbod.core.invocation.policy_store import read_connector_invocation_policy
+from umbod.core.invocation.policy_store import read_effective_connector_invocation_policy
 from umbod.core.invocation.tools.execution import (
     PreparedToolExecution,
     ToolExecutionRequest,
@@ -233,13 +228,10 @@ class PortableToolExecution:
             )
             if isinstance(admission, PortableToolIneligible):
                 raise _PortableAdmissionDenied()
-            policy = await read_connector_invocation_policy(session, key)
+            policy = await read_effective_connector_invocation_policy(session, key)
         if self._caller.current_token() is not token:
             raise _PortableAdmissionDenied()
-        return _PortableInvocationAdmission(
-            admission,
-            policy if policy is not None else ConnectorInvocationPolicyRecord(key, "direct", 0),
-        )
+        return _PortableInvocationAdmission(admission, policy)
 
     async def _prepare(
         self,
@@ -247,23 +239,17 @@ class PortableToolExecution:
         operation: PortableOperation,
         admission: PortableToolAdmission,
     ) -> PreparedPortableConnector:
-        readiness = ManagedPortableReadiness(
-            DatabaseManagedConnectorCatalogStore(self._database),
-            DatabasePinnedPortableSourceReader(self._database),
-            runtime,
-            DatabaseManagedPortableReadinessStore(self._database),
-        )
         try:
-            connector = await readiness.prepare_pinned(operation.connector_id)
+            bundle = await DatabasePinnedPortableSourceReader(self._database).read_pinned_bundle(operation.connector_id)
+            if bundle.pin != admission.pin or admission.descriptor not in bundle.inventory.tools:
+                raise _PortableAdmissionDenied()
+            return await prepare_portable_bundle(runtime, bundle)
+        except _PortableAdmissionDenied:
+            raise
+        except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
+            raise _PortableAdmissionDenied() from None
         except Exception:
             raise _PortableRuntimeFailed() from None
-        if (
-            not isinstance(connector, PreparedPortableConnector)
-            or sha256(connector.source.encode("utf-8")).hexdigest()
-            != admission.source_sha256
-        ):
-            raise _PortableAdmissionDenied()
-        return connector
 
 
 def _validate_portable_arguments(

@@ -2,11 +2,7 @@ import type { GroupCatalogue } from '#lib/admin/groups/port.js';
 import { createGroupSchema, updateGroupSchema, type CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 
-import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
-import { GroupSuggestions } from './group-suggestions.svelte';
-
 export class GroupsState {
-  readonly suggestions: GroupSuggestions;
   private entries = $state.raw<CatalogueGroup[]>([]);
   private editing = $state.raw<CatalogueGroup | null>(null);
   private disposed = false;
@@ -23,8 +19,7 @@ export class GroupsState {
   private _denied = $state(false);
   private _deleting = $state<string | null>(null);
 
-  constructor(private readonly catalogue: GroupCatalogue, groups: CatalogueGroup[], directory: IdentityGroupDirectory) {
-    this.suggestions = new GroupSuggestions(directory);
+  constructor(private readonly catalogue: GroupCatalogue, groups: CatalogueGroup[]) {
     this.entries = groups.map((group) => ({ ...group }));
   }
   get groupId(): string { return this._groupId; }
@@ -44,7 +39,6 @@ export class GroupsState {
   setGroupId = (value: string): void => {
     if (this.editing || this._pending) return;
     this._groupId = value;
-    this.suggestions.search(value);
   };
   setLabel = (value: string): void => { if (!this._pending) this._label = value; };
   setDescription = (value: string): void => { if (!this._pending) this._description = value; };
@@ -52,8 +46,6 @@ export class GroupsState {
   edit = (group: CatalogueGroup): void => { if (this._pending || this._denied) return; this.open(group); };
   private open(group: CatalogueGroup | null): void {
     ++this.generation;
-    this.suggestions.close();
-    if (!group) this.suggestions.open();
     this.editing = group ? { ...group } : null;
     this._groupId = group?.group_id ?? '';
     this._label = group?.label ?? '';
@@ -69,7 +61,6 @@ export class GroupsState {
     if (this._pending) return;
     ++this.generation;
     this._formOpen = false;
-    this.suggestions.close();
     this._deleting = null;
     this._error = '';
     this._conflict = false;
@@ -110,7 +101,6 @@ export class GroupsState {
         }
       }
       this._formOpen = false;
-      this.suggestions.close();
       this._message = 'Group saved. Permissions are unchanged.';
     } catch (error) { if (this.active(generation)) this.fail(error, 'save'); }
     finally { if (this.active(generation)) this._pending = false; }
@@ -151,7 +141,6 @@ export class GroupsState {
   private fail(error: unknown, operation: 'save' | 'delete' | 'reload'): void {
     if (error instanceof AuthenticationRequiredError || (error instanceof HttpError && [401, 403].includes(error.status))) {
       this._denied = true;
-      this.suggestions.close();
       this._formOpen = false;
       this._deleting = null;
       this._error = 'Administration access is no longer available. Sign in with an authorized account.';
@@ -163,5 +152,5 @@ export class GroupsState {
       this._error = 'This group no longer exists. Your draft is preserved.';
     } else this._error = 'The operation could not be completed. Your draft is preserved; try again.';
   }
-  dispose = (): void => { this.disposed = true; ++this.generation; this.suggestions.close(); };
+  dispose = (): void => { this.disposed = true; ++this.generation; };
 }

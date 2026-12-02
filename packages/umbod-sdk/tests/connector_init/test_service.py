@@ -9,7 +9,7 @@ from umbod_sdk.connector_init import (
     InMemoryProjectFiles,
 )
 
-METADATA = b'''# preserve this comment\n[project]\nname = "sample"\ndependencies = ["umbod"]\n\n[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n\n[tool.hatch.build.targets.wheel]\npackages = ["src/my_package"]\n'''
+METADATA = b'''# preserve this comment\n[project]\nname = "sample"\ndependencies = ["umbod-sdk"]\n\n[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n\n[tool.hatch.build.targets.wheel]\npackages = ["src/my_package"]\n'''
 REQUEST = InitRequest(project_directory=".", name="my-connector", module="my_package.hello_world")
 
 

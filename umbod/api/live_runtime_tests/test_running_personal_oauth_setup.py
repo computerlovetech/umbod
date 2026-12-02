@@ -11,6 +11,21 @@ from conftest import RuntimeEndpoints
 ISSUER = "https://personal-runtime.kind.invalid"
 
 
+def test_check_access_reports_oauth_with_anonymous_initialization_rejected(runtime_endpoints: RuntimeEndpoints) -> None:
+    headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
+    endpoint = ISSUER + "/mcp"
+    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
+        response = client.post("/api/admin/connectors/mcp/check-access", json={"endpoint_url": endpoint})
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    result = response.json()
+    assert result["anonymous_initialization"] == {"kind": "anonymous_access_rejected", "status_code": 401}
+    assert result["oauth"]["kind"] == "oauth_discovered"
+    assert result["oauth"]["metadata"]["endpoint_url"] == endpoint
+    assert result["oauth"]["metadata"]["issuer_url"] == ISSUER
+
+
 @pytest.mark.parametrize("metadata_mode,automatic_registration,methods,proposal_kind,proposal_method", [
     ("preview_oauth", "available", ["none", "client_secret_basic"], "dynamic_public", ""),
     ("preview_openid", "available", ["none", "client_secret_basic"], "dynamic_public", ""),

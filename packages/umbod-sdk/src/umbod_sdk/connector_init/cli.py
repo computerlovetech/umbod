@@ -29,4 +29,4 @@ def init(
         typer.echo(f"Applied connector initialization to {plan.module_path} and {plan.metadata_path}.")
     else:
         typer.echo("Preview only; use --apply to write.")
-    typer.echo("Manage dependencies with uv yourself, then run umbod connectors check for static metadata checks.")
+    typer.echo("Manage dependencies with uv yourself, then run umbod-sdk connectors check for static metadata checks.")

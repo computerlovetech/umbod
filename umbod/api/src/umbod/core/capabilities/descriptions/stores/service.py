@@ -1,3 +1,5 @@
+from umbod.core.connectors.portable.managed.pinned_source import require_managed_permission_target
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.capabilities.descriptions.events import connector_capability_description_override_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from pydantic import ConfigDict
@@ -6,6 +8,7 @@ from umbod.proxies import Model
 from umbod.core.capabilities.descriptions.overrides import (
     CapabilityDescriptionOverrideCorruptionError,
     CapabilityDescriptionOverrideState,
+    CapabilityDescriptionTargetNotFoundError,
     ClearCapabilityDescriptionOverride,
     ConnectorCapabilityDescriptionKey,
     ConnectorKindMismatchError,
@@ -185,6 +188,11 @@ class ConnectorCapabilityDescriptionOverrideStoreService:
         description: str,
         expected_revision: int,
     ) -> int:
+        if key.kind == "portable":
+            try:
+                await require_managed_permission_target(session, key.connector_id)
+            except ManagedConnectorNotFound as error:
+                raise CapabilityDescriptionTargetNotFoundError(key.connector_id) from error
         mutation = _OverrideMutation(
             key=key,
             state=state,

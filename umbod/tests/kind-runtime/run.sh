@@ -266,7 +266,7 @@ check_core_logs() {
 check_core_logs
 
 for exposure in gateway codemode; do
-    for forward_pid in "${api_forward_pid}" "${api_b_forward_pid}" "${mcp_forward_pid}" "${mcp_b_forward_pid}"; do
+    for forward_pid in "${api_forward_pid}" "${api_b_forward_pid}" "${mcp_forward_pid}" "${mcp_b_forward_pid}" "${admin_mcp_forward_pid}"; do
         kill "${forward_pid}" 2>/dev/null || true
         wait "${forward_pid}" 2>/dev/null || true
     done
@@ -274,6 +274,7 @@ for exposure in gateway codemode; do
     api_b_forward_pid=""
     mcp_forward_pid=""
     mcp_b_forward_pid=""
+    admin_mcp_forward_pid=""
     kubectl --context "${kube_context}" set env deployment/umbod-core "UMBOD_MCP_TOOL_EXPOSURE=${exposure}"
     kubectl --context "${kube_context}" rollout status deployment/umbod-core --timeout=3m
     kubectl --context "${kube_context}" port-forward service/umbod-api "${api_port}:8000" --address 127.0.0.1 &
@@ -282,12 +283,15 @@ for exposure in gateway codemode; do
     api_b_forward_pid=$!
     kubectl --context "${kube_context}" port-forward service/umbod-mcp "${mcp_port}:8011" --address 127.0.0.1 &
     mcp_forward_pid=$!
+    kubectl --context "${kube_context}" port-forward service/umbod-mcp-administrator "${admin_mcp_port}:8017" --address 127.0.0.1 &
+    admin_mcp_forward_pid=$!
     kubectl --context "${kube_context}" port-forward deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" --address 127.0.0.1 &
     mcp_b_forward_pid=$!
     for attempt in $(seq 1 60); do
         if curl --fail --silent "${UMBOD_TEST_API_BASE_URL}/system/health" >/dev/null \
             && curl --fail --silent "${UMBOD_TEST_API_B_BASE_URL}/system/health" >/dev/null \
             && curl --fail --silent "${UMBOD_TEST_MCP_URL%/mcp}/system/health" >/dev/null \
+            && curl --fail --silent "${UMBOD_TEST_ADMIN_MCP_URL%/mcp}/system/health" >/dev/null \
             && curl --fail --silent "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health" >/dev/null; then
             break
         fi

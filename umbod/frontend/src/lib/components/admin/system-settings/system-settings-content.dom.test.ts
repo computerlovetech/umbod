@@ -3,7 +3,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { GroupCatalogue } from '#lib/admin/groups/port.js';
-import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { FilesystemSettings } from '#lib/admin/system-settings/domain/filesystem-settings.js';
 import type { FilesystemSettingsAdministration } from '#lib/admin/system-settings/filesystem-settings-port.js';
 import type { PortableConnectorSettingsAdministration } from '#lib/admin/system-settings/portable-connector-settings-port.js';
@@ -11,6 +11,9 @@ import type { ProviderGroupMappings } from '#lib/admin/system-settings/domain/pr
 import type { ProviderGroupMappingsAdministration } from '#lib/admin/system-settings/provider-group-mappings-port.js';
 import { deferred, InMemoryAgentBehaviourApi } from '#lib/agent-behaviour/in-memory.test-support.js';
 import type { Configuration } from '#lib/agent-behaviour/domain/schemas.js';
+import type { DirectoryGroups } from '#lib/identity-directory/domain/schemas.js';
+import { InMemoryIdentityDirectory } from '#lib/identity-directory/in-memory.test-support.js';
+import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
 import SystemSettingsContent from './SystemSettingsContent.svelte';
 
 type BeforeNavigate = Parameters<Parameters<typeof registerBeforeNavigate>[0]>[0];
@@ -49,7 +52,11 @@ function configuredDiagnostics(): InMemoryAgentBehaviourApi {
 
 const filesystemValue: FilesystemSettings = { require_mcp_file_deletion_approval: { value: true, source: 'built_in_default' } };
 
-type MappingsDependencies = { providerGroupMappings: ProviderGroupMappingsAdministration; groups: Pick<GroupCatalogue, 'list'> };
+type MappingsDependencies = {
+  providerGroupMappings: ProviderGroupMappingsAdministration;
+  groups: Pick<GroupCatalogue, 'list'>;
+  groupDirectory?: IdentityGroupDirectory;
+};
 
 const builtInMappings: ProviderGroupMappings = { mappings: [], source: 'built_in_default' };
 
@@ -62,7 +69,7 @@ function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: Filesy
   const filesystemSettings: FilesystemSettingsAdministration = { get, update: async () => filesystemValue };
   component = mount(SystemSettingsContent, {
     target: document.body,
-    props: { get query(): URLSearchParams { return query.current; }, filesystemSettings, portableConnectorSettings, ...mappings, diagnosticsConfiguration: api.configuration }
+    props: { get query(): URLSearchParams { return query.current; }, filesystemSettings, portableConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
   });
   return (nextPath: string): void => current.set(new URL(nextPath, origin).searchParams);
 }
@@ -151,10 +158,10 @@ test('loads the portable connectors section on demand and saves both on and off 
   expect(get).not.toHaveBeenCalled();
 
   navigate(link.getAttribute('href') ?? settingsPath);
-  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connectors"]'));
+  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   expect(link.getAttribute('aria-current')).toBe('location');
   expect(toggle.checked).toBe(false);
-  expect(document.body.textContent).toContain('Drafts are not published or run as tools.');
+  expect(document.body.textContent).toContain('on the dedicated administrator MCP endpoint');
 
   toggle.click();
   await tick();
@@ -181,7 +188,7 @@ test('does not show Off while loading portable connector settings has failed', a
   mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
     get, update: async (body) => body
   });
-  const selector = 'input[aria-label="Enable portable connectors"]';
+  const selector = 'input[aria-label="Enable portable connector authoring"]';
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Could not load portable connector settings.'));
   expect(document.querySelector(selector)).toBeNull();
 
@@ -194,7 +201,7 @@ test('retains the portable connector draft after a failed save so it can be retr
   mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
     get: async () => ({ enabled: false }), update
   });
-  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connectors"]'));
+  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   toggle.click();
   await tick();
   button('Save changes').click();
@@ -381,8 +388,8 @@ function mappingsAdministration(initial: ProviderGroupMappings): ProviderGroupMa
   };
 }
 
-function providerValueField(): HTMLTextAreaElement {
-  const fieldset = [...document.querySelectorAll('fieldset')].find((candidate): boolean => candidate.querySelector('legend')?.textContent === 'Mapping 1');
+function providerValueField(mapping = 1): HTMLTextAreaElement {
+  const fieldset = [...document.querySelectorAll('fieldset')].find((candidate): boolean => candidate.querySelector('legend')?.textContent === `Mapping ${mapping}`);
   const field = [...(fieldset?.querySelectorAll('label') ?? [])].find((label): boolean => label.textContent === 'Provider value')?.control;
   if (!(field instanceof HTMLTextAreaElement)) throw new Error('Missing provider value field');
   return field;
@@ -393,6 +400,142 @@ function changeProviderValue(value: string): void {
   field.value = value;
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+function observedGroups(values: string[], hasMore = false): DirectoryGroups {
+  const seenAt = '2026-01-01T00:00:00Z';
+  return { issuer: 'issuer', claim: 'groups', groups: values.map((value) => ({ value, first_seen_at: seenAt, last_seen_at: seenAt })), has_more: hasMore };
+}
+
+function observedList(mapping = 1): HTMLElement | null {
+  const id = providerValueField(mapping).getAttribute('aria-controls');
+  return id ? document.getElementById(id) : null;
+}
+
+function observedOption(value: string, mapping = 1): HTMLElement {
+  const option = [...(observedList(mapping)?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
+    .find((entry): boolean => entry.textContent === value);
+  if (!option) throw new Error(`Missing observed provider value: ${value}`);
+  return option;
+}
+
+function dismissObservedList(mapping = 1): void {
+  providerValueField(mapping).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+}
+
+test('applies an exact observed provider value only to the selected mapping draft', async (): Promise<void> => {
+  const exactValue = ' / Support\r\nTier 2 ';
+  const directory = new InMemoryIdentityDirectory(observedGroups([exactValue]));
+  const list = vi.spyOn(directory, 'list');
+  const first = savedMappings.mappings[0];
+  const second = { external_value: 'Old provider value', group_id: registeredGroup.group_id };
+  const providerGroupMappings = mappingsAdministration({ ...savedMappings, mappings: [first, second] });
+  const update = vi.spyOn(providerGroupMappings, 'update');
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    groupDirectory: directory, providerGroupMappings, groups: { list: async () => [registeredGroup] }
+  });
+  await vi.waitFor(() => expect(providerValueField(2).disabled).toBe(false));
+  expect(list).not.toHaveBeenCalled();
+  providerValueField(2).focus();
+  const option = await vi.waitFor(() => observedOption(exactValue, 2));
+  expect(observedList(2)?.textContent).toContain('Observed from logins');
+  expect(option.textContent).toBe(exactValue);
+  option.click();
+  await tick();
+  expect(observedList(2)).toBeNull();
+  expect(providerValueField().value).toBe(first.external_value);
+  expect(providerValueField(2).value).toBe(' / Support\nTier 2 ');
+  expect(update).not.toHaveBeenCalled();
+  button('Save changes').click();
+  await tick();
+  expect(update).not.toHaveBeenCalled();
+  button('Save group mappings').click();
+  await vi.waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith({
+    operation: 'set', mappings: [first, { ...second, external_value: exactValue }]
+  }, expect.any(AbortSignal)));
+});
+
+test('filters the observed list as the provider draft changes and ignores obsolete results', async (): Promise<void> => {
+  const initial = deferred<DirectoryGroups>();
+  const latest = deferred<DirectoryGroups>();
+  const list = vi.fn<IdentityGroupDirectory['list']>().mockReturnValueOnce(initial.promise).mockReturnValueOnce(latest.promise);
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    groupDirectory: { list }, providerGroupMappings: mappingsAdministration(savedMappings), groups: { list: async () => [registeredGroup] }
+  });
+  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  providerValueField().focus();
+  await tick();
+  expect(list).toHaveBeenNthCalledWith(1, { query: '', limit: 50 });
+  changeProviderValue('New');
+  await vi.waitFor(() => expect(list).toHaveBeenNthCalledWith(2, { query: 'New', limit: 50 }));
+  latest.resolve(observedGroups(['New exact'], true));
+  await vi.waitFor(() => expect(observedOption('New exact')).toBeTruthy());
+  expect(observedList()?.textContent).toMatch(/narrow/i);
+  initial.resolve(observedGroups(['Obsolete']));
+  await tick();
+  expect(observedList()?.textContent).not.toContain('Obsolete');
+  expect(observedOption('New exact')).toBeTruthy();
+  expect(providerValueField().value).toBe('New');
+});
+
+test('ignores a dismissed lookup after opening the picker for another mapping', async (): Promise<void> => {
+  const first = deferred<DirectoryGroups>();
+  const list = vi.fn<IdentityGroupDirectory['list']>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(observedGroups(['Current']));
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    groupDirectory: { list }, providerGroupMappings: mappingsAdministration(savedMappings), groups: { list: async () => [registeredGroup] }
+  });
+  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  button('Add mapping').click();
+  await tick();
+  providerValueField().focus();
+  await tick();
+  dismissObservedList();
+  await tick();
+  expect(observedList()).toBeNull();
+  providerValueField(2).focus();
+  await vi.waitFor(() => expect(observedOption('Current', 2)).toBeTruthy());
+  first.resolve(observedGroups(['Dismissed']));
+  await tick();
+  expect(observedList(2)?.textContent).not.toContain('Dismissed');
+  observedOption('Current', 2).click();
+  await tick();
+  expect(providerValueField().value).toBe(savedMappings.mappings[0].external_value);
+  expect(providerValueField(2).value).toBe('Current');
+  expect(button('Save changes').disabled).toBe(true);
+});
+
+test.each([new AuthenticationRequiredError(), new HttpError(403, '', null)])('hides mapping controls if the observed group lookup reports lost access: %s', async (error): Promise<void> => {
+  const list = vi.fn<IdentityGroupDirectory['list']>().mockRejectedValue(error);
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    groupDirectory: { list }, providerGroupMappings: mappingsAdministration(savedMappings), groups: { list: async () => [registeredGroup] }
+  });
+  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  providerValueField().focus();
+  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toMatch(/sign in again|do not have permission/i));
+  expect(document.querySelector('[role="listbox"]')).toBeNull();
+  expect(findButton('Add mapping')).toBeUndefined();
+});
+
+test('keeps manual provider entry and confirmed save available after a directory failure', async (): Promise<void> => {
+  const list = vi.fn<IdentityGroupDirectory['list']>().mockRejectedValue(new Error('Directory unavailable'));
+  const providerGroupMappings = mappingsAdministration(savedMappings);
+  const update = vi.spyOn(providerGroupMappings, 'update');
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    groupDirectory: { list }, providerGroupMappings, groups: { list: async () => [registeredGroup] }
+  });
+  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  providerValueField().focus();
+  await vi.waitFor(() => expect(observedList()?.textContent).toMatch(/could not load/i));
+  expect(providerValueField().disabled).toBe(false);
+  changeProviderValue('Not observed');
+  dismissObservedList();
+  await tick();
+  button('Save changes').click();
+  await tick();
+  button('Save group mappings').click();
+  await vi.waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith({
+    operation: 'set', mappings: [{ ...savedMappings.mappings[0], external_value: 'Not observed' }]
+  }, expect.any(AbortSignal)));
+});
 
 test('warns before deleting a mapping and applies the confirmed deletion only on save', async (): Promise<void> => {
   const providerGroupMappings = mappingsAdministration(savedMappings);
@@ -507,7 +650,7 @@ test('warns about instance-wide authorization before saving an edited mapping an
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings, groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().readOnly).toBe(false));
+  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
   changeProviderValue('Edited provider value');
   await tick();
 
@@ -560,7 +703,7 @@ test('keeps rules visible after a catalogue failure and lets an unavailable grou
   const selector = element<HTMLButtonElement>('button[role="combobox"]');
   expect(selector.textContent).toContain('removed-team');
   expect(selector.disabled).toBe(true);
-  expect(providerValueField().readOnly).toBe(true);
+  expect(providerValueField().disabled).toBe(true);
   expect(button('Save changes').disabled).toBe(true);
 
   button('Retry loading groups').click();
@@ -606,7 +749,7 @@ test('refreshes mappings when returning without replacing an unsaved draft', asy
   const navigate = mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings, groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().readOnly).toBe(false));
+  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
   changeProviderValue('unsaved provider value');
   await providerGroupMappings.update({
     operation: 'set', mappings: [{ ...savedMappings.mappings[0], external_value: 'another admin’s provider value' }]

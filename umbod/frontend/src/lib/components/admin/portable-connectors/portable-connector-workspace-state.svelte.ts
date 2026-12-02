@@ -1,8 +1,11 @@
+import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
-import type { PortableConnectorRow, UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
+import { connectorWorkspaceHref, connectorWorkspacePaths, portableRow, type PortableConnectorRow, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
+import { portableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolsState } from './portable-tools-state.svelte.js';
 import { PortableConfigurationState } from './portable-configuration-state.svelte.js';
 import { PortableRuntimeState } from './portable-runtime-state.svelte.js';
+import { PortableRevisionState } from './portable-revision-state.svelte.js';
 
 export type PortableConnectorWorkspaceData = UnifiedConnectorInventory & {
   connectors: readonly PortableConnectorRow[];
@@ -22,12 +25,27 @@ type PendingPublication = Readonly<{ connectorId: string; connectorName: string;
 export class PortableConnectorWorkspaceState {
   #actionMenuConnectorId = $state<string>();
   #pendingPublication = $state.raw<PendingPublication>();
+  #pendingDeletion = $state.raw<PortableConnectorRow>();
+  #deletionRequest = $state.raw<AbortController>();
+  #deletionError = $state<string>();
+  #deletedId = $state<string>();
   readonly configuration: PortableConfigurationState | undefined;
   readonly tools: PortableToolsState | undefined;
   readonly runtime: PortableRuntimeState | undefined;
+  readonly revision: PortableRevisionState | undefined;
 
   get actionMenuConnectorId(): string | undefined { return this.#actionMenuConnectorId; }
   get pendingPublication(): PendingPublication | undefined { return this.#pendingPublication; }
+  get pendingDeletion(): PortableConnectorRow | undefined { return this.#pendingDeletion; }
+  get deleting(): boolean { return this.#deletionRequest !== undefined; }
+  get deletionError(): string | undefined { return this.#deletionError; }
+  get canDelete(): boolean {
+    return this.selectedId !== undefined && !this.deleting && !this.#pendingPublication &&
+      !this.#configurationBusy && !this.runtime?.writing && !this.revision?.busy;
+  }
+  get selectedId(): string | undefined {
+    return this.configuration?.connector.id === this.#deletedId ? undefined : this.configuration?.connector.id;
+  }
 
   get requestedCapability(): string | null {
     return new URL(this.readUrl()).searchParams.get('capability');
@@ -35,21 +53,59 @@ export class PortableConnectorWorkspaceState {
 
   get items(): readonly PortableConnectorRow[] {
     const selected = this.configuration?.connector;
-    return this.data.connectors.map((connector) => selected?.id === connector.id ? selected : connector);
+    return this.data.connectors.filter((connector) => connector.id !== this.#deletedId)
+      .map((connector) => selected?.id === connector.id ? selected : connector);
   }
 
-  constructor(readonly data: PortableConnectorWorkspaceData, api: PortableConnectors, private readonly readUrl: () => string) {
+  constructor(
+    readonly data: PortableConnectorWorkspaceData,
+    private readonly api: PortableConnectors,
+    private readonly readUrl: () => string
+  ) {
     if (!data.selected) return;
-    const runtime = new PortableRuntimeState(data.selected.id, api, () => this.configuration?.saveStatus === 'saving');
+    const id = data.selected.id;
+    const runtime = new PortableRuntimeState(
+      id, api, () => this.#configurationBusy || this.revision?.busy === true || this.#pendingDeletion !== undefined,
+      () => this.revision?.invalidate(),
+      () => { void this.revision?.reload(); }
+    );
     this.runtime = runtime;
     this.configuration = new PortableConfigurationState(
       data.selected,
       api,
-      () => runtime.writing,
-      () => { void runtime.load(); },
-      () => runtime.supportsConfigurationCheck
+      () => runtime.writing || this.revision?.busy === true || this.#pendingDeletion !== undefined,
+      () => { void runtime.refresh(); void this.revision?.reload(); },
+      () => runtime.supportsConfigurationCheck,
+      () => this.revision?.invalidate()
     );
-    this.tools = new PortableToolsState(data.selected.id, api);
+    this.tools = new PortableToolsState(id, api, (name) => runtime.toolSettings.activationEnabled(name));
+    this.revision = new PortableRevisionState(
+      id, api,
+      () => this.#configurationBusy || runtime.writing || this.#pendingPublication !== undefined || this.#pendingDeletion !== undefined,
+      (signal) => this.#refreshDetail(signal)
+    );
+  }
+
+  get #configurationBusy(): boolean {
+    return this.configuration?.saveStatus === 'saving' || this.configuration?.checkStatus === 'checking';
+  }
+
+  async #refreshDetail(signal: AbortSignal): Promise<boolean> {
+    this.configuration?.invalidate();
+    const results = await Promise.allSettled([
+      this.runtime?.refresh(), this.tools?.refresh(), this.#refreshSummary(signal)
+    ]);
+    return results.every((result) => result.status === 'fulfilled' && result.value === true);
+  }
+
+  async #refreshSummary(signal: AbortSignal): Promise<boolean> {
+    const configuration = this.configuration;
+    if (!configuration) return false;
+    const { connectors } = await this.api.list(signal);
+    const selected = connectors.find((connector) => connector.connector_id === configuration.connector.id);
+    if (!selected || signal.aborted) return false;
+    configuration.updateConnector(portableRow(selected));
+    return true;
   }
 
   setActionMenuOpen = (connectorId: string, open: boolean): void => {
@@ -59,13 +115,13 @@ export class PortableConnectorWorkspaceState {
 
   closeActionMenu = (): void => { this.#actionMenuConnectorId = undefined; };
 
-  publicationRuntimeFor(connectorId: string): PortableRuntimeState | undefined {
-    if (connectorId !== this.data.selected?.id || connectorId !== this.configuration?.connector.id) return undefined;
+  #publicationRuntimeFor(connectorId: string): PortableRuntimeState | undefined {
+    if (connectorId !== this.selectedId) return undefined;
     return this.runtime;
   }
 
   requestPublication = (row: PortableConnectorRow, action: PublicationAction): void => {
-    const runtime = this.publicationRuntimeFor(row.id);
+    const runtime = this.#publicationRuntimeFor(row.id);
     if (this.#pendingPublication || !runtime || runtime.controlsDisabled || runtime.publicationAction !== action) return;
     this.#pendingPublication = { connectorId: row.id, connectorName: row.name, action };
     this.closeActionMenu();
@@ -81,21 +137,74 @@ export class PortableConnectorWorkspaceState {
     const pending = this.#pendingPublication;
     if (!pending) return undefined;
     this.cancelPublication();
-    const runtime = this.publicationRuntimeFor(pending.connectorId);
+    const runtime = this.#publicationRuntimeFor(pending.connectorId);
     if (runtime && !runtime.controlsDisabled && runtime.publicationAction === pending.action) {
       void runtime.changePublication();
     }
     return pending.connectorId;
   };
 
+  requestDeletion = (row: PortableConnectorRow): void => {
+    if (!this.canDelete || this.#pendingDeletion || row.id !== this.selectedId) return;
+    this.#pendingDeletion = row;
+    this.closeActionMenu();
+  };
+
+  cancelDeletion = (): string | undefined => {
+    if (this.deleting) return undefined;
+    const id = this.#pendingDeletion?.id;
+    this.#pendingDeletion = undefined;
+    this.#deletionError = undefined;
+    return id;
+  };
+
+  confirmDeletion = async (): Promise<string | undefined> => {
+    const pending = this.#pendingDeletion;
+    if (!pending || !this.canDelete) return undefined;
+    const request = new AbortController();
+    this.#deletionRequest = request;
+    this.#deletionError = undefined;
+    try {
+      await this.api.delete(pending.id, request.signal);
+    } catch (error) {
+      if (request.signal.aborted) return undefined;
+      if (!(error instanceof HttpError && error.status === 404)) {
+        this.#deletionError = deletionFailureMessage(error);
+        return undefined;
+      }
+    } finally {
+      this.#deletionRequest = undefined;
+    }
+    if (request.signal.aborted) return undefined;
+    this.cancelDeletion();
+    this.#deletedId = pending.id;
+    const next = this.items[0] ?? this.data.unifiedRows.find((row) => row.kind !== 'portable');
+    return next ? connectorWorkspaceHref(next, this.requestedCapability) : connectorWorkspacePaths.portable;
+  };
+
   initialize = (): (() => void) => {
     void this.runtime?.load();
+    void this.tools?.load();
+    void this.revision?.reload();
     return this.dispose;
   };
 
   dispose = (): void => {
     this.cancelPublication();
+    this.#deletionRequest?.abort();
+    this.revision?.dispose();
     this.configuration?.dispose();
     this.runtime?.dispose();
+    this.tools?.dispose();
   };
+}
+
+function deletionFailureMessage(error: unknown): string {
+  const accessFailure = portableAccessFailure(error);
+  if (accessFailure === 'expired') return 'Sign in again to delete this connector.';
+  if (accessFailure === 'denied') return 'You do not have permission to delete this connector.';
+  if (error instanceof HttpError && error.status === 409) {
+    return 'Remove this connector’s connector and tool grants in Permissions before deleting it.';
+  }
+  return 'Could not confirm deletion. Try again.';
 }

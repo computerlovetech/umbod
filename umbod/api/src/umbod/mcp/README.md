@@ -23,8 +23,8 @@ description: "MCP application composition, capability exposure, authentication a
 - [messaging/](./messaging/README.md) — Event replay and runtime synchronization.
 - [metrics/](./metrics/README.md) — Invocation and protocol metrics.
 - [middleware/](./middleware/README.md) — Protocol middleware.
-- [portable_drafts.py](./portable_drafts.py) — Private draft authoring, offline validation, and administrator-only submission of an owned revision.
-- [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft and submission command schemas, receipts, and model-readable validation reports.
+- [portable_drafts.py](./portable_drafts.py) — Shared draft authoring, offline validation, and submission on the dedicated administrator MCP listener.
+- [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft, discovery, and submission schemas, receipts, and model-readable validation reports.
 - [portable_draft_names.py](./portable_draft_names.py) — Reserved private names for portable authoring and submission.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — Startup-scoped compatibility adapter for bounded HTTP bodies, preserving FastMCP authentication and sessions.

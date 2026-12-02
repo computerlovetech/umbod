@@ -1,14 +1,12 @@
 from uuid import UUID
 
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
-from umbod.core.persistence import AllFields, Database, Equals, Query, Unordered
+from umbod.core.persistence import Database, Equals, Query, Unordered
 
-from ..draft_validation.models import LEGACY_PORTABLE_CAPABILITY_DESCRIPTION
+from .evidence import read_authored_description
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .schema import (
-    CAPABILITY_DESCRIPTION_CONNECTOR_ID,
     CONNECTOR_ID,
-    MANAGED_CAPABILITY_DESCRIPTION_TABLE,
     MANAGED_CATALOG_PROJECTION,
     MANAGED_CONNECTOR_TABLE,
 )
@@ -28,16 +26,11 @@ class DatabaseManagedCapabilityDescriptionReader:
                 )
                 if connector is None:
                     raise ManagedConnectorNotFound()
-                description = await session.find_one(
-                    MANAGED_CAPABILITY_DESCRIPTION_TABLE,
-                    Query(Equals(CAPABILITY_DESCRIPTION_CONNECTOR_ID, identifier), AllFields(), Unordered()),
-                )
-                return (
-                    LEGACY_PORTABLE_CAPABILITY_DESCRIPTION
-                    if description is None
-                    else description.description
-                )
-        except ManagedConnectorNotFound:
+                description = await read_authored_description(session, identifier)
+                if description is None:
+                    raise ManagedCatalogUnavailable()
+                return description
+        except (ManagedConnectorNotFound, ManagedCatalogUnavailable):
             raise
         except Exception:
             raise ManagedCatalogUnavailable() from None

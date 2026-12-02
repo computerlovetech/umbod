@@ -30,6 +30,9 @@ from umbod.mcp.connectors.downstream_mcp.capability_notifications import Capabil
 from umbod.mcp.connectors.downstream_mcp.coordinator import DownstreamDiscoveryAdapters, DownstreamDiscoveryCoordinator, DownstreamDiscoveryCoordinatorOptions, DownstreamDiscoveryStores, create_downstream_discovery_coordinator
 from tests.support import InMemoryMcpMetricsRecorder
 from fastmcp import Client, FastMCP
+
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.client.messages import MessageHandler
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -102,8 +105,8 @@ class InMemoryClientFactory:
     def __init__(self, server: FastMCP) -> None:
         self._server = server
 
-    def create(self, command: DiscoverDownstreamTools) -> Client:
-        return Client(self._server)
+    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
+        return wrap_proxy_client(Client(self._server))
 
 class CoordinatorFixture:
 

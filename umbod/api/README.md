@@ -1,6 +1,6 @@
-# Umbod API
+# Umbod
 
-Minimal FastAPI, FastMCP, and Typer scaffold for Umbod.
+Try the Umbod workspace, REST API, and MCP server locally. Install `umbod` in a fresh Python 3.14 virtual environment, then run `umbod local serve`. Open the workspace URL printed at startup. The local service listens on loopback and uses the built-in Test User without a browser sign-in. See the [local installation guide](https://umbod.ai/docs/self-host/local/) for beta installs and migration from the old SDK.
 
 ## Hosting boundary
 
@@ -26,17 +26,6 @@ See [backend tests](tests/README.md) for the full-suite command and shared persi
 
 # Python distribution
 
-This application is distributed as `umbod` (Python 3.14+). The public
-`connectors` imports and discovery contract are provided by the
-`umbod` workspace package. Bundled implementations are provided by
-the `umbod-connectors` workspace package under `umbod_connectors`.
-The core image contains `umbod` and the connector SDK only. Docker Compose
-materializes the separately built plugin bundle into a named volume and mounts the
-same volume read-only at `/plugins` in API and MCP with `PYTHONPATH=/plugins`.
-The one-shot initializer clears the volume before copying the current bundle, so
-removed plugin distributions cannot persist across deployments.
+The app distribution is `umbod`. It includes the built workspace and depends on `umbod-sdk`, which provides the `umbod_sdk` imports and the separate `umbod-sdk` command. Connector plugins are distributed separately.
 
-The core project keeps bundled connectors in its development dependency group for
-tests and local development. Runtime groups remain plugin-free.
-
-Build with `uv build --wheel`.
+The release workflow builds the workspace before building the app wheel. A direct backend-only wheel build does not bundle the workspace.

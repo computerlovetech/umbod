@@ -1,9 +1,7 @@
 from asyncio import Semaphore
 from uuid import UUID
 
-from umbod.core.callers import CallerContext
-
-from ..drafts import DraftRevision, PortableConnectorDrafts
+from ..drafts import AdministratorDraftAuthor, DraftRevision, DraftValidationSummary, PortableConnectorDrafts
 from .models import DraftValidationReport
 from .ports import DraftSourceValidator, DraftValidationUnavailable
 
@@ -18,11 +16,19 @@ class PortableDraftValidation:
         self._validator = validator
         self._slots = Semaphore(max_concurrent_validations)
 
+    @property
+    def profile_id(self) -> str:
+        return self._validator.profile_id
+
     async def validate_revision(
-        self, caller: CallerContext, draft_id: UUID, revision_id: UUID
+        self, caller: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID
     ) -> DraftValidationReport:
         revision = await self._drafts.read_revision(caller, draft_id, revision_id)
-        return await self.validate_saved_revision(revision)
+        report = await self.validate_saved_revision(revision)
+        await self._drafts.record_validation(
+            caller, report.draft_id, report.revision_id, DraftValidationSummary(report.outcome.status, report.profile_id),
+        )
+        return report
 
     async def validate_saved_revision(self, revision: DraftRevision) -> DraftValidationReport:
         if self._slots.locked():
@@ -30,4 +36,4 @@ class PortableDraftValidation:
         async with self._slots:
             outcome = await self._validator.validate(revision.source)
         receipt = revision.receipt
-        return DraftValidationReport(receipt.draft_id, receipt.revision_id, self._validator.profile_id, outcome)
+        return DraftValidationReport(receipt.draft_id, receipt.revision_id, self.profile_id, outcome)

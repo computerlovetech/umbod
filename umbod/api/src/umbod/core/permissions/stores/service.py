@@ -5,6 +5,7 @@ from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.groups.stores.registration import register_group_in_session
 from umbod.core.capabilities.domain import CapabilityKind
+from umbod.core.connectors.portable.managed.pinned_source import require_managed_permission_target
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
@@ -195,6 +196,7 @@ class GroupPermissionStoreService:
     async def _insert_connector_permission(
         self, session: DatabaseSession, group_id: str, connector_id: str
     ) -> None:
+        await require_managed_permission_target(session, connector_id)
         await session.insert(
             self._connector_permissions,
             InsertCommand(
@@ -205,6 +207,7 @@ class GroupPermissionStoreService:
     async def _insert_capability_permission(
         self, session: DatabaseSession, group_id: str, capability: ConnectorCapabilityRef
     ) -> None:
+        await require_managed_permission_target(session, capability.connector_id)
         await session.insert(
             self._capability_permissions,
             InsertCommand(

@@ -7,13 +7,13 @@ import anyio
 import httpcore2
 import pytest
 
-from tests.umbod.core.connectors.downstream_mcp.adapters.personal_runtime.conftest import ScriptedNetwork, ScriptedResolver, ScriptedStream
+from tests.umbod.infrastructure.mcp_client.personal_runtime.conftest import FastMCPPersonalMcpTransport, ScriptedNetwork, ScriptedResolver, ScriptedStream
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.mcp.connectors.downstream_mcp.test_failure_logging import SENSITIVE, assert_failure, completion_records, configured_signals
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import provider_for
-from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import FastMCPPersonalMcpTransport
+from umbod.core.network import McpAddressPolicy
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.http import PersonalHttpTransport
 from umbod.core.connectors.downstream_mcp.models import DiscoveredTool
 from mcp import types
@@ -123,7 +123,7 @@ async def test_scripted_network_failures_reach_public_tool_and_serialized_stdout
     if scenario in {"inventory_snapshot", "inventory_cleanup_timeout"}:
         def fail_inventory_mapping(tool: types.Tool) -> DiscoveredTool:
             raise RuntimeError(SENSITIVE)
-        monkeypatch.setattr("umbod.core.connectors.downstream_mcp.adapters.personal_runtime.transport.map_sdk_tool", fail_inventory_mapping)
+        monkeypatch.setattr("umbod.infrastructure.mcp_client.personal_transport.map_sdk_tool", fail_inventory_mapping)
     if scenario in {"inventory_cleanup_timeout", "cleanup_timeout"}:
         original_close = PersonalHttpTransport.aclose
         async def stall_cleanup(bridge: PersonalHttpTransport) -> None:
@@ -133,7 +133,7 @@ async def test_scripted_network_failures_reach_public_tool_and_serialized_stdout
             finally:
                 cleanup_cancellations.append(True)
         monkeypatch.setattr(PersonalHttpTransport, "aclose", stall_cleanup)
-    transport = FastMCPPersonalMcpTransport(limits, clock, ScriptedResolver(), lambda: network, ssl.create_default_context())
+    transport = FastMCPPersonalMcpTransport(limits, clock, ScriptedResolver(), lambda: network, ssl.create_default_context(), address_policy=McpAddressPolicy(require_public_ip=True))
     runtime = McpPersonalToolRuntime(execution.contexts, runtime_case.bundle.personal_tool_access, transport, lambda: runtime_case.query.now, "https://umbod.example")
     execution = replace(execution, runtime=runtime)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), configured_signals.invocation_completed.send)

@@ -58,10 +58,14 @@
       </div>
     {/snippet}
     {#snippet actions(agent)}
-      <Button variant="secondary" iconOnly disabled={state.pending} aria-label={`Rotate token for ${agent.display_name}`} tooltip="Rotate token" onclick={() => state.openRotate(agent)}>
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v5h-5M4 20v-5h5M5 9a7.5 7.5 0 0 1 12.6-3L20 9M4 15l2.4 3A7.5 7.5 0 0 0 19 15" /></svg>
-      </Button>
-      {#if agent.status !== 'revoked'}
+      {#if state.canDelete(agent)}
+        <Button variant="danger" iconOnly disabled={state.pending} aria-label={`Delete token for ${agent.display_name}`} tooltip="Delete token" onclick={() => state.openDelete(agent)}>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
+        </Button>
+      {:else}
+        <Button variant="secondary" iconOnly disabled={state.pending} aria-label={`Rotate token for ${agent.display_name}`} tooltip="Rotate token" onclick={() => state.openRotate(agent)}>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v5h-5M4 20v-5h5M5 9a7.5 7.5 0 0 1 12.6-3L20 9M4 15l2.4 3A7.5 7.5 0 0 0 19 15" /></svg>
+        </Button>
         <Button variant="danger" iconOnly disabled={state.pending} aria-label={`Revoke token for ${agent.display_name}`} tooltip="Revoke token" onclick={() => state.openRevoke(agent)}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="8" /><path d="m6.5 6.5 11 11" /></svg>
         </Button>

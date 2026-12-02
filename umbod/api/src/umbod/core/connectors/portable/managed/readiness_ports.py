@@ -6,7 +6,6 @@ from uuid import UUID
 from pydantic import JsonValue
 
 from ..contracts import PortableHttpAccess, PreparedPortableConnector
-from .catalog_models import ManagedToolInventory
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,10 +29,6 @@ class ManagedPortableReadinessStore(Protocol):
     async def record_ready(self, connector_id: UUID, checked_generation: UUID) -> bool: ...
 
     async def record_rejected(self, connector_id: UUID, checked_generation: UUID) -> None: ...
-
-
-class ManagedPortableInventoryReader(Protocol):
-    async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory: ...
 
 
 class ManagedPortablePreparationRuntime(Protocol):

@@ -60,7 +60,7 @@ async def _audited_gateway() -> tuple[FastMCP, StringIO]:
     await publications.publish_connector('slack')
     stream = StringIO()
     audit_recorder = McpAuditRecorder(StdoutMcpAuditEventSink(StructuredMcpAuditFormatter(), stream), 'test', application_failures=application_failures)
-    mcp = FastMCP(name='test', middleware=[McpAuditMiddleware(audit_recorder, McpAuditIdentityAdapter(), exposure_mode='gateway')])
+    mcp = FastMCP(name='test', middleware=[McpAuditMiddleware(audit_recorder, McpAuditIdentityAdapter(), exposure_mode='gateway', sensitive_tool_names=frozenset())])
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), audit_recorder, application_failures=application_failures)
     await register_connector_tools(
         mcp,

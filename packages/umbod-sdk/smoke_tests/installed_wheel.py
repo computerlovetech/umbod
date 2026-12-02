@@ -1,6 +1,7 @@
 import importlib
 import subprocess
 import sys
+from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -10,7 +11,7 @@ from umbod_sdk.connectors.plugin_api import ConfigurationCheckResult
 
 def invoke(project: Path, arguments: list[str], expected_code: int) -> str:
     result = subprocess.run(
-        [str(Path(sys.executable).with_name("umbod")), "connectors", *arguments, "--project", str(project)],
+        [str(Path(sys.executable).with_name("umbod-sdk")), "connectors", *arguments, "--project", str(project)],
         cwd=project,
         capture_output=True,
         text=True,
@@ -26,7 +27,7 @@ def verify_project(project: Path) -> None:
     (package / "__init__.py").write_text("")
     (project / "pyproject.toml").write_text(
         '[project]\nname = "wheel-smoke-connector"\nversion = "0.1.0"\n'
-        'requires-python = ">=3.14"\ndependencies = ["umbod>=0.1.0,<0.2.0"]\n'
+        'requires-python = ">=3.14"\ndependencies = ["umbod-sdk>=0.1.0,<0.2.0"]\n'
         '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
         '[tool.hatch.build.targets.wheel]\npackages = ["src/wheel_smoke_connector"]\n'
     )
@@ -49,6 +50,8 @@ def verify_project(project: Path) -> None:
 
 
 def main() -> None:
+    assert distribution("umbod-sdk").metadata["Name"] == "umbod-sdk"
+    assert not Path(sys.executable).with_name("umbod").exists()
     assert Path(umbod_sdk.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
     assert ConfigurationCheckResult.valid().valid is True
     assert ConfigurationCheckResult.invalid("Invalid credentials").valid is False

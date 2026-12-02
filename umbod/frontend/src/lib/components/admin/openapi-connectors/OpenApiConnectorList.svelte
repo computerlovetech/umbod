@@ -20,7 +20,7 @@
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorPublicationMenuAction from '#lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
-  import type { UnifiedConnectorKind, UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { openApiRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
 
@@ -58,7 +58,10 @@
   const toast = useToast();
   const toolsRoute = new OpenApiConnectorToolsBrowserRoute();
   const detailsRoute = new OpenApiConnectorDetailsBrowserRoute();
-  const initialSelectionId = untrack(() => (page.shallow?.url ?? page.url).searchParams.get('connector') ?? data.selectedConnectorId ?? connectors[0]?.id);
+  const initialSelectionId = untrack(() => {
+    const requested = (page.shallow?.url ?? page.url).searchParams.get('connector');
+    return connectors.find((connector) => connector.id === requested)?.id ?? data.selectedConnectorId ?? connectors[0]?.id;
+  });
   const state = new OpenApiConnectorListState({
     connectors: untrack(() => connectors),
     initialConnectorId: initialSelectionId,
@@ -123,10 +126,7 @@
   oncancel={cancelPublication}
 />
 
-  <UnifiedConnectorWorkspace kind="openapi" items={connectors} selectedId={selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected OpenAPI connector detail" onselect={(connector) => state.selectConnector(connector.id)}>
-    {#snippet metadata(connector)}
-      <span class="connector-meta">OpenAPI · {connector.publicationStatus}</span>
-    {/snippet}
+  <UnifiedConnectorWorkspace kind="openapi" items={connectors} selectedId={selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected OpenAPI connector detail" rowForItem={openApiRow} onselect={(connector) => state.selectConnector(connector.id)}>
     {#snippet actions(connector)}
       <AdminSidebarActionMenu open={state.view.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} tooltip="Connector actions" onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
         {#snippet menu()}

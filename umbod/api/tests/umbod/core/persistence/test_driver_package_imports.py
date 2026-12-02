@@ -77,19 +77,26 @@ def test_downstream_mcp_core_contracts_do_not_import_fastmcp() -> None:
     assert violations == []
 
 
-def test_downstream_mcp_fastmcp_implementations_are_encapsulated() -> None:
-    root = (
-        Path(__file__).parents[4]
-        / "src"
-        / "umbod"
-        / "core"
-        / "connectors"
-        / "downstream_mcp"
-        / "adapters"
-    )
-    assert (root / "composition.py").exists()
-    assert all((root / "fastmcp" / f"{name}.py").exists() for name in ("client", "connection", "discovery", "oauth", "probe"))
-    assert all(not (root / f"{name}.py").exists() for name in ("client", "connection", "connections", "discovery", "oauth", "probe"))
+def test_outbound_fastmcp_client_imports_are_only_in_infrastructure() -> None:
+    root = Path(__file__).parents[4] / "src" / "umbod"
+    client_root = root / "infrastructure" / "mcp_client"
+    violations: list[str] = []
+    for path in root.rglob("*.py"):
+        if path.is_relative_to(client_root):
+            continue
+        for node in ast.walk(_parse_source(path)):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                outbound_import = module.startswith("fastmcp.client") or (
+                    module == "fastmcp" and any(alias.name == "Client" for alias in node.names)
+                )
+            elif isinstance(node, ast.Import):
+                outbound_import = any(alias.name.startswith("fastmcp.client") for alias in node.names)
+            else:
+                continue
+            if outbound_import:
+                violations.append(f"{path}:{node.lineno}")
+    assert violations == []
 
 
 def test_infrastructure_package_exports_public_kernel() -> None:
@@ -101,6 +108,18 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'OutboundHttpBackend',
         'OutboundHttpClientFactory',
         'OutboundHttpClientOptions',
+        'DownstreamMcpProxyClient',
+        'create_proxy_prompt',
+        'create_proxy_resource',
+        'create_proxy_template',
+        'create_proxy_tool',
+        'DownstreamMcpConnections',
+        'create_downstream_mcp_client_factory',
+        'create_downstream_mcp_connections',
+        'create_downstream_mcp_discovery',
+        'create_downstream_mcp_probe',
+        'create_personal_mcp_transport',
+        'is_mcp_client_error',
         'open_anonymous_mcp_initialization',
         'open_official_mcp_registry',
         'migrate_local_content',
@@ -353,6 +372,7 @@ def test_infrastructure_contains_only_approved_io_composition_and_drivers() -> N
         'filesystem',
         'http',
         'key_value',
+        'mcp_client',
         'mcp_endpoint_access',
         'mcp_oauth',
         'mcp_registry',

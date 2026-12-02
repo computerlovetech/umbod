@@ -14,33 +14,41 @@ from fastapi.testclient import TestClient
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.infrastructure.portable_connectors.fixtures import configuration_probe
+from umbod.core.activation.factories import create_capability_activation_store
+from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SystemCapabilityDescription
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation.models import (
-    PortableToolDescription,
+    AbsentOutputSchema,
+    DeclaredOutputSchema,
     ValidatedManifestSnapshot,
+    ValidatedToolSnapshot,
 )
-from umbod.core.connectors.portable.drafts import DatabaseDraftStore, DraftReceipt, DraftRevision
-from umbod.core.connectors.portable.drafts.models import DraftAuthor
-from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
+from umbod.core.connectors.portable.drafts import (
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevision,
+)
+from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, deletion_store
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventory,
-    ManagedToolInventoryKeysOnly,
     ManagedToolInventoryUnavailable,
-    SavedConfiguration,
 )
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.configuration_schema import (
     inactive_connector_snapshot,
 )
 from umbod.core.connectors.portable.managed.models import PortableConnectorSubmission
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSource, PinnedPortableSourceUnavailable
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, EffectivePortablePin, PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_ports import SavedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
+from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
-from umbod.core.persistence import DatabaseSession, PersistenceRuntime, TransactionMode
+from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, SaveGroupPermissionsRequest
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.persistence import Database, DatabaseSession, PersistenceRuntime, TransactionMode
+from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.rest.connectors.portable.dependencies import ReadyPortablePublication
 from umbod.rest.connectors.portable.runtime import AdminPortableRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -125,9 +133,16 @@ def _portable_admin(
             connector_id=manifest["connector_id"],
             display_name=manifest["display_name"],
             description=manifest["description"],
+            capability_description=manifest["capability_description"],
             configuration_schema_json=json.dumps(manifest["configuration_schema"]),
             tools=tuple(
-                PortableToolDescription(operation_name=name, description=tool["description"], input_schema=tool["input_schema"])
+                ValidatedToolSnapshot(
+                    operation_name=name, description=tool["description"], input_schema=tool["input_schema"],
+                    output_schema=(
+                        DeclaredOutputSchema(state="declared", json_schema=tool["output_schema"])
+                        if "output_schema" in tool else AbsentOutputSchema(state="absent")
+                    ),
+                )
                 for name in operation_names
             ),
         )
@@ -144,12 +159,13 @@ def _portable_admin(
             "def probe(", f"def {additional_operation}(",
         )
     revision = DraftReceipt(uuid4(), uuid4(), sha256(source.encode()).hexdigest())
-    submission = PortableConnectorSubmission(revision, "private-profile", snapshot)
+    author = DraftAuthor("test-issuer", "private-author")
+    submission = PortableConnectorSubmission(revision, "private-profile", snapshot, submitted_by=author)
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         assert client.portal is not None
         client.portal.call(
             DatabaseDraftStore(runtime.database).create,
-            DraftAuthor("test-issuer", "private-author"),
+            AdministratorDraftAuthor(author),
             DraftRevision(revision, source),
         )
         receipt = client.portal.call(
@@ -375,6 +391,7 @@ def test_non_admin_is_denied_at_every_route(
     headers = _headers(group) if group else {}
 
     assert client.get(_BASE, headers=headers).status_code == status
+    assert client.delete(portable_admin.connector_url, headers=headers).status_code == status
     assert client.get(portable_admin.url, headers=headers).status_code == status
     assert client.get(portable_admin.tools_url, headers=headers).status_code == status
     assert client.get(f"{portable_admin.connector_url}/runtime", headers=headers).status_code == status
@@ -551,6 +568,100 @@ def test_publication_requires_saved_configuration_and_preserves_disabled_default
     assert runtime["tools"][0]["enabled"] is False
 
 
+def test_delete_removes_a_configured_published_connector_without_drafts_or_mcp_auth(
+    portable_admin: PortableAdmin, settings: APISettings,
+) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
+    assert client.put(f"{portable_admin.connector_url}/publication", headers=headers).status_code == 200
+    assert client.put(f"{portable_admin.tools_url}/activation", headers=headers, json={"tools": [{
+        "tool_id": "probe", "activation_status": "enabled", "invocation_mode": "ask", "expected_policy_revision": 0,
+    }]}).status_code == 200
+    assert client.put(
+        f"/api/admin/connector-capability-descriptions/portable/{portable_admin.connector_id}",
+        headers=headers, json={"action": "set", "description": "Curated probe", "expected_revision": 0},
+    ).status_code == 200
+    assert client.patch(_SETTINGS, json={"enabled": False}, headers=headers).status_code == 200
+    settings.mcp.auth_mode = "none"
+
+    deleted = client.delete(portable_admin.connector_url, headers=headers)
+
+    assert deleted.status_code == 204
+    assert deleted.content == b""
+    assert client.get(_BASE, headers=headers).json() == {"connectors": []}
+    assert client.get(portable_admin.url, headers=headers).status_code == 404
+    missing = client.delete(portable_admin.connector_url, headers=headers)
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": {"code": "portable_connector_not_found"}}
+    assert client.portal is not None
+    client.portal.call(_assert_shared_state_removed, portable_admin.runtime.database, portable_admin.connector_id)
+
+
+async def _assert_shared_state_removed(database: Database, connector_id: UUID) -> None:
+    permission_id = portable_permission_id(connector_id)
+    publication = await create_connector_publishing_store(database)
+    assert not await publication.was_previously_published(permission_id)
+    activation = await create_capability_activation_store(database)
+    assert await activation.get_connector_statuses("portable", permission_id, "tool") == {}
+    policy = DatabaseConnectorInvocationPolicyStore(database)
+    assert await policy.get(ConnectorInvocationPolicyKey("portable", permission_id, "probe")) is None
+    override = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+    key = ConnectorCapabilityDescriptionKey(kind="portable", connector_id=permission_id)
+    assert await override.get(key) == SystemCapabilityDescription(key=key, revision=0)
+
+
+def test_delete_returns_503_and_retains_connector_when_event_write_fails(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    saved = client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers)
+    assert saved.status_code == 200
+
+    async def fail_event(_session: DatabaseSession, _connector_id: UUID) -> None:
+        raise OSError("private storage details")
+
+    monkeypatch.setattr(deletion_store, "emit_discovery_change", fail_event)
+    refused = client.delete(portable_admin.connector_url, headers=headers)
+
+    assert refused.status_code == 503
+    assert refused.json() == {"detail": {"code": "portable_connector_deletion_unconfirmed"}}
+    assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+
+
+@pytest.mark.parametrize("grant_kind", ["connector", "tool"])
+def test_delete_rejects_existing_grants_without_removing_them(portable_admin: PortableAdmin, grant_kind: str) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    permission_id = portable_permission_id(portable_admin.connector_id)
+    grant = SaveGroupPermissionsRequest(
+        group_id="operators",
+        connector_ids=(permission_id,) if grant_kind == "connector" else (),
+        capabilities=(ConnectorCapabilityRef(permission_id, "tool", "probe"),) if grant_kind == "tool" else (),
+    )
+    assert client.portal is not None
+    permissions = client.portal.call(_save_portable_grant, portable_admin.runtime.database, grant)
+
+    refused = client.delete(portable_admin.connector_url, headers=headers)
+
+    assert refused.status_code == 409
+    assert refused.json() == {"detail": {"code": "portable_connector_has_grants"}}
+    assert client.get(portable_admin.url, headers=headers).status_code == 200
+    assert client.portal.call(_read_portable_grant, portable_admin.runtime.database, grant.group_id) == permissions
+
+
+async def _save_portable_grant(database: Database, grant: SaveGroupPermissionsRequest) -> GroupPermissionSet:
+    store = await create_group_permission_store(database)
+    await store.save_group_permissions(grant)
+    return GroupPermissionSet(grant.group_id, grant.connector_ids, grant.capabilities)
+
+
+async def _read_portable_grant(database: Database, group_id: str) -> GroupPermissionSet:
+    store = await create_group_permission_store(database)
+    return await store.list_group_permissions(group_id)
+
+
 def test_proposed_configuration_check_uses_unsaved_values_without_touching_live_state(
     portable_admin: PortableAdmin,
 ) -> None:
@@ -662,10 +773,10 @@ def test_missing_pinned_source_reports_safe_guidance_without_hiding_tools(
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     assert client.put(f"{portable_admin.connector_url}/publication", headers=headers).status_code == 200
 
-    async def absent(_reader: DatabasePinnedPortableSourceReader, _connector_id: UUID) -> PinnedPortableSource:
+    async def absent(_reader: DatabasePinnedPortableSourceReader, _connector_id: UUID) -> EffectivePortablePin:
         raise PinnedPortableSourceUnavailable("private revision provenance")
 
-    monkeypatch.setattr(DatabasePinnedPortableSourceReader, "read_pinned_source", absent)
+    monkeypatch.setattr(DatabasePinnedPortableSourceReader, "read_pin_metadata", absent)
     state = client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
     assert state.json()["diagnostic"] == "pinned_source_unavailable"
     assert state.json()["published"] is True and state.json()["ready"] is False
@@ -708,28 +819,24 @@ def test_runtime_reads_do_not_prepare_or_execute_source(
     ]
 
 
-@pytest.mark.parametrize(("inventory", "names"), [
-    (ManagedToolInventoryKeysOnly(("legacy-tool",)), ["legacy-tool"]),
-    (ManagedToolInventoryUnavailable.NOT_SAVED, []),
-])
-def test_tool_settings_reads_keep_legacy_inventory_boundaries(
+def test_unavailable_inventory_exposes_no_tools_or_publication_action(
     portable_admin: PortableAdmin,
     monkeypatch: pytest.MonkeyPatch,
-    inventory: ManagedToolInventory,
-    names: list[str],
 ) -> None:
     async def read_inventory(_store: DatabaseManagedConnectorCatalogStore, _id: UUID) -> ManagedToolInventory:
-        return inventory
+        return ManagedToolInventoryUnavailable.NOT_SAVED
 
     monkeypatch.setattr(DatabaseManagedConnectorCatalogStore, "read_tool_inventory", read_inventory)
     headers = _headers("umbod-admins")
+    client = portable_admin.client
+    runtime = client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
+    activation = client.get(f"{portable_admin.tools_url}/activation", headers=headers)
+    inventory = client.get(portable_admin.tools_url, headers=headers)
 
-    runtime = portable_admin.client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
-    activation = portable_admin.client.get(f"{portable_admin.tools_url}/activation", headers=headers)
-
+    assert inventory.json() == {"status": "unavailable"}
     assert runtime.status_code == activation.status_code == 200
-    assert [tool["operation_name"] for tool in runtime.json()["tools"]] == names
-    assert activation.json()["tools"] == [_tool_configuration(name, "disabled", "direct", 0) for name in names]
+    assert runtime.json()["tools"] == activation.json()["tools"] == []
+    assert runtime.json()["can_publish"] is False
 
 
 @pytest.mark.parametrize("path", ["runtime", "tools/activation"])
@@ -933,7 +1040,7 @@ def test_publication_guard_rejects_generation_invalidated_before_write(
     async def establish_then_replace(readiness: ManagedPortableReadiness, connector_id: UUID) -> bool:
         established = await establish(readiness, connector_id)
         if established:
-            await catalog.replace_configuration(connector_id, SavedConfiguration({**_VALID, "mode": "review"}))
+            await catalog.replace_configuration(connector_id, {**_VALID, "mode": "review"})
         return established
 
     monkeypatch.setattr(ManagedPortableReadiness, "establish", establish_then_replace)

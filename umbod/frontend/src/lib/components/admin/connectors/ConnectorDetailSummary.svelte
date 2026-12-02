@@ -23,7 +23,7 @@
       <ConnectorIcon label={title} dataUrl={iconDataUrl} size="medium" />
       <div class="identity">
         <p class="eyebrow">Connector detail</p>
-        <h2 id={headingId}>{title}</h2>
+        <h2 id={headingId} tabindex="-1">{title}</h2>
       </div>
     </div>
     {#if publicationStatus !== undefined}

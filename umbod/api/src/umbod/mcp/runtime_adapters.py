@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from umbod.core.connectors.downstream_mcp.adapters.composition import create_downstream_mcp_client_factory
+from umbod.infrastructure import create_downstream_mcp_client_factory
 from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.infrastructure import OutboundHttpClientFactory

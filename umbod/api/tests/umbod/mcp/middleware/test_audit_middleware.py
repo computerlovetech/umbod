@@ -88,6 +88,7 @@ def _middleware(sink: RecordingSink) -> McpAuditMiddleware:
         recorder=McpAuditRecorder(sink, "umbod", application_failures=create_application_failure_signal()),
         identity_source=FakeIdentitySource(),
         exposure_mode="flat",
+        sensitive_tool_names=frozenset(),
     )
 
 
@@ -164,7 +165,10 @@ async def test_debug_output_keeps_privacy_and_does_not_change_audit_identity(
     method: str, exposure_mode: str, caplog: pytest.LogCaptureFixture,
 ) -> None:
     sink = RecordingSink()
-    middleware = McpAuditMiddleware(McpAuditRecorder(sink, "umbod", application_failures=create_application_failure_signal()), CanaryIdentitySource(), exposure_mode)
+    middleware = McpAuditMiddleware(
+        McpAuditRecorder(sink, "umbod", application_failures=create_application_failure_signal()),
+        CanaryIdentitySource(), exposure_mode, sensitive_tool_names=frozenset(),
+    )
 
     async def private_tool() -> str:
         return "unused"

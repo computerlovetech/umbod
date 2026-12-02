@@ -73,8 +73,8 @@ describe('loadUnifiedConnectorInventory', () => {
     const configuration = `/admin/portable-connectors?connector=${submittedConnector.connector_id}`;
     expect(connectorWorkspaceHref(row, null)).toBe(configuration);
     expect(connectorWorkspaceHref(row, 'tools')).toBe(`${configuration}&capability=tools`);
-    expect(connectorWorkspaceHref(row, 'prompts')).toBe(configuration);
-    expect(connectorWorkspaceHref(row, 'resources')).toBe(configuration);
+    expect(connectorWorkspaceHref(row, 'prompts')).toBe(`${configuration}&capability=prompts`);
+    expect(connectorWorkspaceHref(row, 'resources')).toBe(`${configuration}&capability=resources`);
   });
 
   test('a portable connector lookup failure leaves the available kinds intact', async (): Promise<void> => {

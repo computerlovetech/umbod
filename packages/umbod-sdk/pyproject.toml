@@ -1,5 +1,5 @@
 [project]
-name = "umbod"
+name = "umbod-sdk"
 version = "0.1.0"
 description = "Public connector authoring and discovery SDK for Umbod"
 readme = "README.md"
@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-umbod = "umbod_sdk.cli:app"
+umbod-sdk = "umbod_sdk.cli:app"
 
 [build-system]
 requires = ["hatchling>=1.27.0,<2"]

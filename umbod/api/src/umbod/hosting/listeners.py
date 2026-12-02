@@ -84,7 +84,9 @@ def _bind(listeners: tuple[HttpListener, ...]) -> list[socket.socket]:
     except OSError:
         for bound in sockets:
             bound.close()
-        raise RuntimeError("Unable to bind HTTP listeners") from None
+        raise RuntimeError(
+            f"Unable to bind HTTP listeners: {listener.name} at {listener.host}:{listener.port}"
+        ) from None
     return sockets
 
 

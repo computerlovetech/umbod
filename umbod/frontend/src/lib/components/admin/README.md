@@ -21,5 +21,7 @@ description: Actor-owned administration views and shared administration controls
 # Shared controls
 
 - [Administration controls](./shared/README.md) — Reusable selection, form and layout controls.
-- [Connector list empty state](./connectors/ConnectorListEmptyState.svelte) — Empty state for the mixed connector inventory.
+- [Connector workspace frame](./connectors/ConnectorWorkspaceFrame.svelte) — Persistent connector sidebar and route-owned detail pane.
+- [Unified connector workspace](./connectors/UnifiedConnectorWorkspace.svelte) — Connects each connector kind's selection and actions to the shared workspace.
+- [Connector list empty state](./connectors/ConnectorListEmptyState.svelte) — Sidebar placeholder for an empty mixed connector inventory.
 - [Invocation policy drafts](./connectors/invocation-policy-draft-state.svelte.ts) — Shared revisioned Direct/Ask drafts for connector catalogs with an explicit Save action.

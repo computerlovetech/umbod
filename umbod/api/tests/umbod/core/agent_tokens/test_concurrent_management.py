@@ -14,6 +14,7 @@ from umbod.core.agent_tokens import (
     AgentCredentialStatus,
     AgentGroupNotFound,
     CreateAgent,
+    DeleteAgentCredential,
     InvalidAgentCredential,
     IssuedAgentCredential,
     RotateAgentCredential,
@@ -142,6 +143,45 @@ async def test_stale_management_cannot_replace_the_winning_credential_state(
                 update={"status": AgentCredentialStatus.REVOKED}
             ),
         )
+
+
+async def test_deletion_prevents_a_stale_rotation_from_restoring_the_row(
+    database: Database,
+    service: AgentCredentialService,
+    access: AdministratorAccess,
+    administrator: AdministratorPrincipal,
+    groups: MutableGroups,
+    clock: MutableClock,
+    issued: IssuedAgentCredential,
+) -> None:
+    assert await service.revoke(administrator, issued.metadata.agent_id)
+    store = PausedFirstReplacementStore(database)
+    stale_service = AgentCredentialService(
+        access, groups, store, clock, SecureAgentCredentialGenerator()
+    )
+    pending = asyncio.create_task(
+        stale_service.rotate(
+            administrator,
+            RotateAgentCredential(agent_id=issued.metadata.agent_id, expires_at=None),
+        )
+    )
+    try:
+        await asyncio.wait_for(store.waiting.wait(), timeout=3)
+        await service.delete_revoked(
+            administrator,
+            DeleteAgentCredential(
+                agent_id=issued.metadata.agent_id,
+                credential_id=issued.metadata.credential_id,
+            ),
+        )
+    finally:
+        store.resume.set()
+        with pytest.raises(AgentCredentialConflict, match="changed concurrently"):
+            await pending
+
+    assert await service.list_agents(administrator) == ()
+    with pytest.raises(InvalidAgentCredential):
+        await service.verify_for_public_mcp(issued.token)
 
 
 async def test_rotation_preserves_the_bearer_when_replacement_expires_before_writing(

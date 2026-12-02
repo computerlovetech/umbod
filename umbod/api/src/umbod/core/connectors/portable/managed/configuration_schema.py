@@ -3,7 +3,7 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 
 from pydantic import ConfigDict, Field, TypeAdapter, with_config
 
-from ..draft_validation.models import ValidatedManifestSnapshot
+from ..draft_validation.models import PortableToolDescription, ValidatedManifestSnapshot
 from ..validation import json_snapshot
 from .catalog_models import ManagedConfigurationField
 from .models import InactiveConnectorSnapshot
@@ -57,7 +57,7 @@ class UnsupportedManagedManifest(ValueError):
     pass
 
 
-def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> InactiveConnectorSnapshot:
+def check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None:
     if manifest.manifest_version != 1:
         raise UnsupportedManagedManifest()
     if not (
@@ -66,12 +66,21 @@ def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> Inactive
         and _valid_display_text(manifest.description, 1024)
     ):
         raise UnsupportedManagedManifest()
+
+
+def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> InactiveConnectorSnapshot:
+    check_managed_manifest_metadata(manifest)
     return InactiveConnectorSnapshot(
         declared_connector_id=manifest.connector_id,
         display_name=manifest.display_name,
         description=manifest.description,
-        configuration_schema_json=_configuration_schema(manifest.configuration_schema_json),
-        tools=manifest.tools,
+        configuration_schema_json=normalize_configuration_schema(manifest.configuration_schema_json),
+        tools=tuple(
+            PortableToolDescription(
+                operation_name=tool.operation_name, description=tool.description, input_schema=tool.input_schema,
+            )
+            for tool in manifest.tools
+        ),
         capability_description=manifest.capability_description,
     )
 
@@ -92,7 +101,7 @@ def pinned_configuration_fields(raw_json: str) -> tuple[ManagedConfigurationFiel
     )
 
 
-def _configuration_schema(raw_json: str) -> str:
+def normalize_configuration_schema(raw_json: str) -> str:
     return json_snapshot(_read_configuration_schema(raw_json, _MAX_CONFIGURATION_SCHEMA_BYTES))
 
 

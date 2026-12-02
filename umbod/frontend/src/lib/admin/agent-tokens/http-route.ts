@@ -14,10 +14,14 @@ import type { AgentTokens } from './port';
 
 const path = '/admin/tokens/agents';
 
-function agentPath(agentId: string): string {
-  const parsed = agentIdSchema.safeParse(agentId);
+function tokenIdSegment(id: string): string {
+  const parsed = agentIdSchema.safeParse(id);
   if (!parsed.success) throw new SchemaValidationError('outbound', parsed.error.issues);
-  return `${path}/${parsed.data}`;
+  return parsed.data;
+}
+
+function agentPath(agentId: string): string {
+  return `${path}/${tokenIdSegment(agentId)}`;
 }
 
 export class AgentTokensRoute implements AgentTokens {
@@ -47,5 +51,14 @@ export class AgentTokensRoute implements AgentTokens {
 
   async revoke(agentId: string): Promise<void> {
     return this.transport.request({ method: 'DELETE', path: agentPath(agentId) });
+  }
+
+  async deleteRevoked(agentId: string, credentialId: string): Promise<void> {
+    return this.transport.request({
+      method: 'DELETE',
+      path: `${agentPath(agentId)}/credentials/${tokenIdSegment(credentialId)}`,
+      expectedStatus: 204,
+      redirect: 'error'
+    });
   }
 }

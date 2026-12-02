@@ -137,7 +137,7 @@
     <Button variant="secondary" onclick={portableConnectors.load}>Try again</Button>
   {/if}
   {#if portableConnectors.ready}
-    <AdminToggleSetting title="Enable portable connectors" description="Let authenticated MCP authors create, revise, and validate their own drafts. Drafts are not published or run as tools." checked={portableConnectors.checked} disabled={portableConnectors.busy} onChange={portableConnectors.change} />
+    <AdminToggleSetting title="Enable portable connector authoring" description="Let administrators collaborate on drafts and submit revisions on the dedicated administrator MCP endpoint. This does not affect published tools." checked={portableConnectors.checked} disabled={portableConnectors.busy} onChange={portableConnectors.change} />
     <AdminSettingsActions busy={portableConnectors.busy} dirty={portableConnectors.dirty} onDiscard={portableConnectors.discard} onSave={portableConnectors.save} />
   {/if}
 {/snippet}

@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, JsonValue
@@ -53,7 +53,26 @@ class PortableToolDescription(Model):
     input_schema: dict[str, JsonValue]
 
 
-LEGACY_PORTABLE_CAPABILITY_DESCRIPTION: CapabilityDescription = "Connector capabilities"
+class AbsentOutputSchema(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    state: Literal["absent"]
+
+
+class DeclaredOutputSchema(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    state: Literal["declared"]
+    json_schema: dict[str, JsonValue]
+
+
+class ValidatedToolSnapshot(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    operation_name: str
+    description: str
+    input_schema: dict[str, JsonValue]
+    output_schema: Annotated[AbsentOutputSchema | DeclaredOutputSchema, Field(discriminator="state")]
 
 
 class ValidatedManifestSnapshot(Model):
@@ -64,8 +83,8 @@ class ValidatedManifestSnapshot(Model):
     display_name: str
     description: str
     configuration_schema_json: str = Field(repr=False)
-    tools: tuple[PortableToolDescription, ...]
-    capability_description: CapabilityDescription = LEGACY_PORTABLE_CAPABILITY_DESCRIPTION
+    tools: tuple[ValidatedToolSnapshot, ...]
+    capability_description: CapabilityDescription
 
 
 @dataclass(frozen=True, slots=True)

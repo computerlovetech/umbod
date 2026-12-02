@@ -3,14 +3,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.metadata import DiscoveredPersonalOAuthMetadataProvider
-from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.network import SafeOAuthHttpTransport
+from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_metadata_provider
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import (
     PersonalOAuthProviderFailure,
     PersonalOAuthProviderUnsupported,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.metadata import DiscoverPersonalOAuthMetadata, PersonalOAuthMetadataProvider, PersonalOAuthMetadataResult
-from umbod.core.network import public_http_connection_pool
 from .dependencies import Factories
 from .preview_validation import BoundedPreviewRoute
 
@@ -26,9 +24,9 @@ def require_metadata_registration(factories: Factories) -> None:
         raise HTTPException(status_code=404, detail={"code": "personal_connections_unavailable"})
 
 
-async def get_metadata_provider() -> AsyncIterator[PersonalOAuthMetadataProvider]:
-    async with public_http_connection_pool(max_connections=10) as pool:
-        yield DiscoveredPersonalOAuthMetadataProvider(SafeOAuthHttpTransport(pool=pool))
+async def get_metadata_provider(factories: Factories) -> AsyncIterator[PersonalOAuthMetadataProvider]:
+    async with configured_personal_oauth_metadata_provider(require_public_ip=factories.settings.mcp.require_public_ip) as provider:
+        yield provider
 
 
 router = APIRouter(route_class=MetadataValidationRoute, dependencies=[Depends(require_metadata_registration)])
