@@ -4,7 +4,6 @@ import { InMemoryGroupCatalogue } from '#lib/admin/groups/in-memory.js';
 import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
 import GroupsManager from './GroupsManager.svelte';
 import GroupsWorkspace from './GroupsWorkspace.svelte';
-import { InMemoryIdentityDirectory } from '#lib/identity-directory/in-memory.test-support.js';
 import { GroupsState } from './groups-state.svelte';
 
 const group: CatalogueGroup = { group_id: ' claim /../ group ', label: 'Operators', description: 'Report administrators', revision: 1 };
@@ -28,9 +27,9 @@ function input(id: string, value: string): void {
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-function renderGroups(directory = new InMemoryIdentityDirectory()): { api: InMemoryGroupCatalogue; state: GroupsState } {
+function renderGroups(): { api: InMemoryGroupCatalogue; state: GroupsState } {
   const api = new InMemoryGroupCatalogue([group]);
-  const state = new GroupsState(api, [group], directory);
+  const state = new GroupsState(api, [group]);
   const target = document.createElement('div');
   document.body.append(target);
   component = mount(GroupsManager, { target, props: { state } });
@@ -68,73 +67,16 @@ describe('group management form wiring', () => {
     expect(confirmation?.querySelector('code')?.textContent).toBe(group.group_id);
   });
 
-  it('shows login-observed groups during creation and selects their exact provider values', async (): Promise<void> => {
-    const value = ' / Exact Team ';
-    const directory = new InMemoryIdentityDirectory({ issuer: 'issuer', claim: 'teams', groups: [{ value, first_seen_at: '2026-01-01T00:00:00Z', last_seen_at: '2026-01-01T00:00:00Z' }], has_more: false });
-    const list = vi.spyOn(directory, 'list');
-    const { api } = renderGroups(directory);
-    expect(list).not.toHaveBeenCalled();
+  it('opens creation with a blank Group ID and no provider suggestions', async (): Promise<void> => {
+    renderGroups();
     const addGroup = button('Add Group');
     expect(addGroup.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     addGroup.click();
-    await vi.waitFor(() => expect(document.querySelector('.observed-groups button')?.textContent).toBe(value));
-    expect(document.querySelector('label[for="provider-group-id"]')?.textContent).toContain('Group ID');
-    expect(document.body.textContent).toContain('Groups observed from logins');
-    expect(document.body.textContent).toContain('Select a value to fill in the Group ID. This does not create a mapping.');
-    (document.querySelector('.observed-groups button') as HTMLButtonElement).click();
     await tick();
-    expect((document.getElementById('provider-group-id') as HTMLInputElement).value).toBe(value);
-    expect(document.querySelector('.observed-groups button')?.getAttribute('aria-pressed')).toBe('true');
-    input('group-label', 'Selected');
-    const saveGroup = button('Save group');
-    expect(saveGroup.querySelector('svg')).toBeNull();
-    saveGroup.click();
-    await vi.waitFor(() => expect(document.querySelector('form')).toBeNull());
-    expect((await api.list()).some((entry) => entry.group_id === value)).toBe(true);
-    const calls = list.mock.calls.length;
-    button('Edit Operators').click();
-    await tick();
-    expect(document.querySelector('.observed-groups')).toBeNull();
-    expect((document.getElementById('provider-group-id') as HTMLInputElement).readOnly).toBe(true);
-    expect(list).toHaveBeenCalledTimes(calls);
-  });
-
-  it.each(['empty', 'failed'])('keeps manual creation available with %s suggestions without an alert', async (result: string): Promise<void> => {
-    const directory = new InMemoryIdentityDirectory();
-    if (result === 'failed') vi.spyOn(directory, 'list').mockRejectedValue(new Error('unavailable'));
-    const { api } = renderGroups(directory);
-    button('Add Group').click();
-    await tick();
-    input('provider-group-id', ' Manual Exact ');
-    input('group-label', 'Manual');
-    await tick();
-    expect(document.querySelector('[role="alert"]')).toBeNull();
-    expect(document.body.textContent).toContain('You can enter the group ID manually.');
-    expect((document.getElementById('provider-group-id') as HTMLInputElement).readOnly).toBe(false);
-    expect(button('Save group').disabled).toBe(false);
-    button('Save group').click();
-    await vi.waitFor(() => expect(document.querySelector('form')).toBeNull());
-    expect((await api.list()).some((entry) => entry.group_id === ' Manual Exact ')).toBe(true);
-  });
-
-  it('ignores obsolete suggestion responses while keeping the typed creation draft', async (): Promise<void> => {
-    const directory = new InMemoryIdentityDirectory();
-    type Result = Awaited<ReturnType<InMemoryIdentityDirectory['list']>>;
-    const pending: Array<(value: Result) => void> = [];
-    vi.spyOn(directory, 'list').mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
-    renderGroups(directory);
-    button('Add Group').click();
-    await tick();
-    input('provider-group-id', 'new');
-    input('group-label', 'Draft');
-    const response = (value: string): Result => ({ issuer: 'issuer', claim: 'groups', groups: [{ value, first_seen_at: '2026-01-01T00:00:00Z', last_seen_at: '2026-01-01T00:00:00Z' }], has_more: false });
-    pending[1](response('new exact'));
-    await vi.waitFor(() => expect(document.querySelector('.observed-groups button')?.textContent).toBe('new exact'));
-    pending[0](response('obsolete'));
-    await tick();
-    expect(document.querySelector('.observed-groups button')?.textContent).toBe('new exact');
-    expect((document.getElementById('provider-group-id') as HTMLInputElement).value).toBe('new');
-    expect((document.getElementById('group-label') as HTMLInputElement).value).toBe('Draft');
+    expect(document.body.textContent).not.toContain('Groups observed from logins');
+    expect(document.body.textContent).not.toContain('Browse observed groups');
+    expect((document.getElementById('group-id') as HTMLInputElement).value).toBe('');
+    expect(button('Save group').querySelector('svg')).toBeNull();
   });
 
   it.each(['Cancel', 'Close', 'Escape', 'backdrop'])('dismisses the creation modal through %s without creating a group', async (dismissal: string): Promise<void> => {
@@ -147,8 +89,8 @@ describe('group management form wiring', () => {
     expect(dialog.getAttribute('aria-modal')).toBe('true');
     expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)?.textContent).toBe('Create group');
     expect(dialog.querySelector('form')).not.toBeNull();
-    expect((document.getElementById('provider-group-id') as HTMLInputElement).readOnly).toBe(false);
-    input('provider-group-id', 'new-team');
+    expect((document.getElementById('group-id') as HTMLInputElement).readOnly).toBe(false);
+    input('group-id', 'new-team');
     input('group-label', 'New team');
     if (dismissal === 'Escape') dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     else if (dismissal === 'backdrop') dialog.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: -10, clientY: -10 }));
@@ -187,7 +129,7 @@ describe('group management form wiring', () => {
     const eligibility = vi.spyOn(GroupsState.prototype, 'canSave', 'get');
     const target = document.createElement('div');
     document.body.append(target);
-    component = mount(GroupsWorkspace, { target, props: { groups: [group], catalogue: api, directory: new InMemoryIdentityDirectory() } });
+    component = mount(GroupsWorkspace, { target, props: { groups: [group], catalogue: api } });
     flushSync();
     button('Edit Operators').click();
     await tick();
@@ -211,8 +153,8 @@ describe('group management form wiring', () => {
     expect(list).not.toBeNull();
     button('Add Group').click();
     await tick();
-    for (const id of ['provider-group-id', 'group-label', 'group-description']) expect(document.querySelector(`label[for="${id}"]`)).not.toBeNull();
-    input('provider-group-id', ' /./new ');
+    for (const id of ['group-id', 'group-label', 'group-description']) expect(document.querySelector(`label[for="${id}"]`)).not.toBeNull();
+    input('group-id', ' /./new ');
     input('group-label', ' New label ');
     input('group-description', 'New description');
     button('Save group').click();
@@ -226,7 +168,7 @@ describe('group management form wiring', () => {
     const { api } = renderGroups();
     button('Edit Operators').click();
     await tick();
-    const id = document.getElementById('provider-group-id') as HTMLInputElement;
+    const id = document.getElementById('group-id') as HTMLInputElement;
     expect(id.readOnly).toBe(true);
     expect(id.value).toBe(group.group_id);
     input('group-label', 'My draft');

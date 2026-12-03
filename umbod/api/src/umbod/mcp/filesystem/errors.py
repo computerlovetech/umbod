@@ -30,6 +30,10 @@ from umbod.core.filesystem.errors import (
     WrongNodeKind,
 )
 
+class ReplacementTooLarge(Exception):
+    pass
+
+
 class ReadTooLarge(Exception):
     pass
 
@@ -44,6 +48,7 @@ FILESYSTEM_ACCESS_DENIED = "filesystem_permission_denied: Filesystem access deni
 _ERROR_MESSAGES: dict[type[Exception], str] = {
     InvalidSharingPolicy: "filesystem_invalid_sharing_policy: Invalid filesystem sharing policy. Select valid recipients and permissions, then retry.",
     SharingPolicyUnavailable: "filesystem_policy_unavailable: Filesystem sharing configuration unavailable. Ask an administrator to check the sharing configuration.",
+    ReplacementTooLarge: "filesystem_replacement_too_large: Replacement exceeds the inline or configured server byte limit. Submit complete content within both limits.",
     ReadTooLarge: "filesystem_read_too_large: Filesystem file exceeds read limit. Use an authorized HTTP download instead of resources/read.",
     InvalidReadEncoding: "filesystem_read_invalid_encoding: File is not valid UTF-8. Use an authorized HTTP download to retrieve the original bytes.",
     UploadTooLarge: "filesystem_upload_too_large: Filesystem upload too large. Use filesystem_begin_upload for files above the 10 MiB inline limit; the configured server limit still applies.",

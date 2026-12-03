@@ -23,17 +23,29 @@ from umbod.core.connectors.portable.ports import (
 
 
 _SDK_DIRECTORY = "/sdk"
+PORTABLE_SDK_MOUNT_FILES = {
+    "__init__.py": "declaration.py",
+    "http.py": "http.py",
+    "_portable_check_result.py": "_portable_check_result.py",
+}
 PORTABLE_LIMITS: ResourceLimits = {
     "max_feed_duration_secs": 5,
     "max_memory": 32_000_000,
     "max_recursion_depth": 128,
     "max_total_sleep_secs": 5,
 }
-_INVOKE = "connector._handler(_umbod_handler_id)(**_umbod_arguments)"
+_INVOKE = (
+    "_umbod_result = connector._handler(_umbod_handler_id)(**_umbod_arguments)\n"
+    "_umbod_result = await _umbod_result if type(_umbod_result).__name__ == 'coroutine' else _umbod_result\n"
+)
 _INVOKE_HTTP = (
     "from umbod_http_binding import dispatch as _umbod_dispatch\n"
     "from umbod_sdk.connectors.http import HttpContext as _UmbodHttpContext\n"
-    "await connector._handler(_umbod_handler_id)(context=_UmbodHttpContext(dispatch=_umbod_dispatch), **_umbod_arguments)"
+    "_umbod_result = await connector._handler(_umbod_handler_id)(context=_UmbodHttpContext(dispatch=_umbod_dispatch), **_umbod_arguments)\n"
+)
+_EXPORT_CONFIGURATION_CHECK = (
+    "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
+    "_export_configuration_check_result(_umbod_result)"
 )
 
 
@@ -46,12 +58,8 @@ def portable_sdk_mount() -> Iterator[MountDir]:
         connectors = package / "connectors"
         connectors.mkdir(parents=True)
         (package / "__init__.py").touch()
-        (connectors / "__init__.py").write_bytes(
-            sdk_sources.joinpath("declaration.py").read_bytes()
-        )
-        (connectors / "http.py").write_bytes(
-            sdk_sources.joinpath("http.py").read_bytes()
-        )
+        for mounted_name, source_name in PORTABLE_SDK_MOUNT_FILES.items():
+            (connectors / mounted_name).write_bytes(sdk_sources.joinpath(source_name).read_bytes())
         with MountDir(
             host_path=root, virtual_path=_SDK_DIRECTORY, mode="read-only"
         ) as mount:
@@ -100,8 +108,18 @@ class _MontyPortableSession:
     async def run(
         self, handler_id: str, arguments: dict[str, JsonValue], *, use_http: bool
     ) -> object:
+        invocation = _INVOKE_HTTP if use_http else _INVOKE
         return await self._feed(
-            _INVOKE_HTTP if use_http else _INVOKE,
+            invocation + "_umbod_result",
+            inputs={"_umbod_handler_id": handler_id, "_umbod_arguments": arguments},
+        )
+
+    async def run_configuration_check(
+        self, handler_id: str, arguments: dict[str, JsonValue], *, use_http: bool
+    ) -> object:
+        invocation = _INVOKE_HTTP if use_http else _INVOKE
+        return await self._feed(
+            invocation + _EXPORT_CONFIGURATION_CHECK,
             inputs={"_umbod_handler_id": handler_id, "_umbod_arguments": arguments},
         )
 

@@ -1,4 +1,4 @@
-from typing import Callable, Literal, Protocol
+from typing import Callable, Literal, Protocol, TypedDict
 
 from umbod.core.capabilities.tools.names import PublicToolIdentity
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings
@@ -9,6 +9,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     CredentialState,
     DomainModel,
     ToolCatalogSnapshot,
+    uses_personal_oauth,
 )
 
 
@@ -117,9 +118,22 @@ class PublishDownstreamConnectorAggregate(DomainModel):
     personal_oauth_redirect_uri: str = ""
 
 
-class UpdatePublishedConnectorPrefix(DomainModel):
-    definition: ConnectorDefinition
+class ConnectorMetadataChanges(TypedDict, total=False):
+    display_name: str
+    tool_name_prefix: str
+    capability_description: str
+    public_path: str
+
+
+class UpdateDownstreamConnectorMetadata(DomainModel):
+    connector_id: str
+    changes: ConnectorMetadataChanges
     native_identities: tuple[PublicToolIdentity, ...]
+
+    def apply(self, current: ConnectorDefinition) -> ConnectorDefinition:
+        if uses_personal_oauth(current):
+            raise ValueError("Personal OAuth configuration is not supported yet")
+        return current.model_copy(update=self.changes)
 
 
 class DeleteDownstreamConnectorAggregate(DomainModel):
@@ -151,7 +165,7 @@ class DownstreamConnectorUnitOfWork(Protocol):
 
     async def publish(self, command: PublishDownstreamConnectorAggregate) -> bool: ...
 
-    async def update_published_prefix(self, command: UpdatePublishedConnectorPrefix) -> None: ...
+    async def update_metadata(self, command: UpdateDownstreamConnectorMetadata) -> ConnectorDefinition: ...
 
     async def delete(self, command: DeleteDownstreamConnectorAggregate) -> None: ...
 

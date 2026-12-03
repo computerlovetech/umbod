@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from umbod_sdk.connectors._portable_check_result import ConfigurationCheckResult as ConfigurationCheckResult
+
 
 class Connector:
     def __init__(

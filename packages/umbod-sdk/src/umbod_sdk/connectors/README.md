@@ -11,7 +11,8 @@ description: Public connector authoring contracts, capability metadata and plugi
 - [declaration.py](./declaration.py) — Shared connector declarations for CPython and Monty.
 - [discovery.py](./discovery.py) — Connector package discovery.
 - [http.py](./http.py) — Portable async request context for connector handlers.
-- [models.py](./models.py) — Configuration check results.
+- [models.py](./models.py) — Native Pydantic configuration check result fields.
+- [_portable_check_result.py](./_portable_check_result.py) — Mounted configuration check factories and guest result export.
 - [output_schema.py](./output_schema.py) — Output schema definitions.
 - [plugin_api.py](./plugin_api.py) — Public connector authoring API.
 - [proxies.py](./proxies.py) — Model serialization and schema contracts.

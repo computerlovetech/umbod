@@ -82,13 +82,13 @@ describe('DownstreamMcpToolCatalogState', () => {
 
   test('reconciles partial policy success and authoritative activation failure state', () => {
     const state = new DownstreamMcpToolCatalogState([createTool(1)], [{ tool_id: 'tool-1', mode: 'direct', revision: 1 }]);
-    state.setPolicy('tool-1', 'ask');
+    state.invocationPolicies.setMode('tool-1', 'ask');
     state.setToolActivation('tool-1', 'enabled');
 
-    state.reconcileAuthoritativePolicies([{ tool_id: 'tool-1', mode: 'ask', revision: 2 }]);
+    state.invocationPolicies.rebase([{ tool_id: 'tool-1', mode: 'ask', revision: 2 }]);
     state.reconcileAuthoritativeActivations({ connector_id: 'connector', tools: [{ tool_id: 'tool-1', activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 2 }] });
 
-    expect(state.changedPolicies).toEqual([]);
+    expect(state.invocationPolicies.changes).toEqual([]);
     expect(state.changedTools).toEqual([{ tool_id: 'tool-1', activation_status: 'enabled' }]);
   });
 

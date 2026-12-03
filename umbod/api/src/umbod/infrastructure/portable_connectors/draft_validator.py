@@ -32,14 +32,14 @@ from umbod.core.connectors.portable.draft_validation.models import (
 from umbod.core.connectors.portable.drafts import MAX_DRAFT_SOURCE_BYTES
 from .draft_imports import inspect_handler_imports, module_on_import_line
 from .draft_manifest_worker import INVALID_MANIFEST_EXIT_CODE, MAX_MANIFEST_FRAME_BYTES
-from .sandbox import PORTABLE_LIMITS, bootstrap_portable_sdk
+from .sandbox import PORTABLE_LIMITS, PORTABLE_SDK_MOUNT_FILES, bootstrap_portable_sdk
 
 _SOURCE_FEED = "<python-input-1>"
 _MAX_MANIFEST_NODES = 2048
 _MAX_MANIFEST_DEPTH = 20
 _MAX_MANIFEST_TEXT = 64 * 1024
 _MAX_GUEST_OUTPUT = 16 * 1024
-_VALIDATION_RULES_VERSION = 1
+_VALIDATION_RULES_VERSION = 2
 _EXPORT_MANIFEST = """from umbod_sdk.connectors import Connector as _UmbodConnector
 if type(connector) is not _UmbodConnector:
     raise TypeError("Expected an SDK Connector")
@@ -187,7 +187,7 @@ class MontyDraftSourceValidator:
 def _profile_id(mount: MountDir) -> str:
     connectors = Path(mount.host_path) / "umbod_sdk" / "connectors"
     digest = sha256()
-    for name in ("__init__.py", "http.py"):
+    for name in PORTABLE_SDK_MOUNT_FILES:
         digest.update(sha256((connectors / name).read_bytes()).digest())
     return f"portable-monty-{__version__}-{digest.hexdigest()}-rules-{_VALIDATION_RULES_VERSION}"
 
@@ -229,6 +229,8 @@ def _within_manifest_budget(raw: object) -> bool:
             if 2 * len(value) > remaining_nodes - len(pending):
                 return False
             for key, child in value.items():
+                if not isinstance(key, str):
+                    raise ValueError("Expected a JSON object key")
                 pending.extend(((key, depth + 1), (child, depth + 1)))
         elif isinstance(value, list):
             if len(value) > remaining_nodes - len(pending):

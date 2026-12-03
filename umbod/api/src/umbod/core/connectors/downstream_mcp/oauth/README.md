@@ -14,4 +14,4 @@ description: "Host-owned shared authorization coordination and injected session 
 # Integration
 
 - [Shared OAuth infrastructure](../../../../infrastructure/mcp_oauth/README.md) — Metadata discovery adapter and optional assembly for hosts that supply an OAuth service.
-- [oauth_session.py](../adapters/fastmcp/oauth_session.py) — Fresh FastMCP authorization sessions for each sign-in or refresh.
+- [Shared OAuth infrastructure](../../../../infrastructure/mcp_oauth/README.md) — Fresh authorization sessions for each sign-in or refresh.

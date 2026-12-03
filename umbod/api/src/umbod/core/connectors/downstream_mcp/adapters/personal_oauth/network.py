@@ -9,7 +9,7 @@ from umbod.core.invocation.diagnostics import DownstreamHttpResponse, Downstream
 from .failure import OAuthOperationProgress, OAuthTransportFailure, adapter_failure_evidence, rejected_response
 from .transport import BasicOAuthHttpAuthentication, OAuthDestination, OAuthHttpRequest, OAuthHttpResponse
 from .validation import MAX_BODY_BYTES, validated_url
-from umbod.core.network import resolve_public_addresses
+from umbod.core.network import McpAddressPolicy, resolve_checked_addresses
 
 
 def request_cancellation(error: BaseException) -> BaseException | None:
@@ -26,14 +26,15 @@ def request_cancellation(error: BaseException) -> BaseException | None:
 
 
 class SafeOAuthHttpTransport:
-    def __init__(self, pool: httpcore.AsyncConnectionPool) -> None:
+    def __init__(self, pool: httpcore.AsyncConnectionPool, address_policy: McpAddressPolicy) -> None:
         self._pool = pool
+        self._address_policy = address_policy
 
     async def validate_destination(self, command: OAuthDestination) -> None:
         try:
             parts = validated_url(command.url)
             with anyio.fail_after(10):
-                await resolve_public_addresses(host=parts.hostname, port=parts.port or 443)
+                await resolve_checked_addresses(parts.hostname, parts.port or 443, self._address_policy.validate)
         except Exception as error:
             raise OAuthTransportFailure(adapter_failure_evidence(error, "discovery")) from None
 

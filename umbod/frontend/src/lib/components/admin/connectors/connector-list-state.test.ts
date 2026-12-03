@@ -74,12 +74,17 @@ describe('connector list state', () => {
     expect(state.selectedConnector?.id).toBe('connector-b');
   });
 
-  test('opens row actions and preserves explicit panel behavior', () => {
+  test('opens actions only for the selected connector and preserves explicit panel behavior', () => {
     const state = new ConnectorListState([
       createConnector({ id: 'connector-a', name: 'Connector A' }),
       createConnector({ id: 'connector-b', name: 'Connector B' })
     ]);
 
+    state.setMenuOpen('connector-b', true);
+    expect(state.selectedConnector?.id).toBe('connector-a');
+    expect(state.openMenuConnectorId).toBeNull();
+
+    state.selectConnector('connector-b');
     state.setMenuOpen('connector-b', true);
 
     expect(state.selectedConnector?.id).toBe('connector-b');
@@ -219,11 +224,13 @@ describe('connector list state', () => {
 
     state.selectConnector('connector-a');
     state.retryDetail();
-    newer.resolve(createBundle('connector-a', 'newer'));
+    newer.resolve({ ...createBundle('connector-a', 'newer'), invocationPolicies: [{ tool_id: 'newer', mode: 'direct', revision: 2 }] });
     await vi.waitFor(() => expect(state.selectedConnector?.tools[0]?.operationName).toBe('newer'));
-    older.resolve(createBundle('connector-a', 'older'));
+    state.invocationPolicies.setMode('newer', 'ask');
+    older.resolve({ ...createBundle('connector-a', 'older'), invocationPolicies: [{ tool_id: 'older', mode: 'direct', revision: 1 }] });
     await Promise.resolve();
     expect(state.selectedConnector?.tools[0]?.operationName).toBe('newer');
+    expect(state.invocationPolicies.changes).toEqual([{ tool_id: 'newer', mode: 'ask', expected_revision: 2 }]);
   });
 
   test('reconciles submitted tool mutations after selection changes', async () => {
@@ -243,14 +250,14 @@ describe('connector list state', () => {
     const bundle = createBundle('connector-a', 'tool-a');
     bundle.invocationPolicies = [{ tool_id: 'tool-a', mode: 'direct', revision: 1 }];
     const state = new ConnectorListState([createConnector({ id: 'connector-a' })], { initialDetail: bundle, selectedConnectorId: 'connector-a' });
-    state.setPolicy('tool-a', 'ask');
+    state.invocationPolicies.setMode('tool-a', 'ask');
     state.setToolActivation('tool-a', true);
 
     state.reconcileAuthoritativePolicies([{ tool_id: 'tool-a', mode: 'ask', revision: 2 }]);
     state.reconcileAuthoritativeActivations('connector-a', [{ tool_id: 'tool-a', activation_status: 'disabled' }]);
 
-    expect(state.changedPolicies).toEqual([]);
-    expect(state.invocationPoliciesJson).toBe('{"tools":[]}');
+    expect(state.invocationPolicies.changes).toEqual([]);
+    expect(state.invocationPolicies.requestJson).toBe('{"tools":[]}');
     expect(state.toolActivationIsEnabled('tool-a')).toBe(true);
   });
 
@@ -263,12 +270,12 @@ describe('connector list state', () => {
     const state = new ConnectorListState([createConnector({ id: 'connector-a' }), createConnector({ id: 'connector-b' })], { loadDetail: loader });
 
     state.selectConnector('connector-a');
-    await vi.waitFor(() => expect(state.policies['connector-a-tool']).toBeDefined());
+    await vi.waitFor(() => expect(state.invocationPolicies.policy('connector-a-tool')).toBeDefined());
     state.selectConnector('connector-b');
-    await vi.waitFor(() => expect(state.policies['connector-b-tool']).toBeDefined());
+    await vi.waitFor(() => expect(state.invocationPolicies.policy('connector-b-tool')).toBeDefined());
     state.selectConnector('connector-a');
 
-    expect(state.policies['connector-a-tool']).toEqual({ tool_id: 'connector-a-tool', mode: 'direct', revision: 1 });
+    expect(state.invocationPolicies.policy('connector-a-tool')).toEqual({ tool_id: 'connector-a-tool', mode: 'direct', revision: 1 });
   });
 
   test('falls back to the first connector when the selected connector disappears', () => {

@@ -26,19 +26,13 @@ LOCAL_RESOURCE = re.compile(r"(?<![\w/])(?:references|scripts)/[\w./-]+")
 REFERENCE = re.compile(
     r"- (?:Read `(references/[^`]+)` when|Run `(scripts/[^`]+)` to) .+"
 )
-SECTION_PATTERNS = {
-    "Outcome": [r"\S.+"],
-    "Inputs": [rf"- {label}: \S.+" for label in ("Required", "Optional", "Default")],
-    "Rules": [rf"- R{number}: \S.+" for number in range(1, 4)],
-    "Workflow": [rf"{number}\. \S.+" for number in range(1, 5)],
-    "Decisions": [
-        r"\| Condition \| Action \|",
-        r"\|\s*-{3,}\s*\|\s*-{3,}\s*\|",
-        *[r"\| [^|\s][^|]* \| [^|\s][^|]* \|" for _ in range(4)],
-    ],
-    "Output": [r"Return:", *[r"- \S.+" for _ in range(3)]],
-    "Completion criteria": [r"- \S.+", r"- \S.+"],
-}
+REQUIRED_SECTIONS = frozenset({"Workflow"})
+INPUT_LABELS = ("Required", "Optional", "Default")
+INPUT = re.compile(rf"- ({'|'.join(INPUT_LABELS)}): \S.+")
+BULLET = re.compile(r"- \S.+")
+DECISION_HEADER = re.compile(r"\| Condition \| Action \|")
+DECISION_SEPARATOR = re.compile(r"\|\s*-{3,}\s*\|\s*-{3,}\s*\|")
+DECISION_ROW = re.compile(r"\| [^|\s][^|]* \| [^|\s][^|]* \|")
 SUPPORT_DIRECTORIES = frozenset({"references", "scripts", "tests"})
 
 
@@ -54,10 +48,63 @@ def check(name: str, passed: bool, detail: str, guidance: str) -> CheckResult:
     return CheckResult(name, passed, () if passed else (detail,), guidance)
 
 
-def matches_lines(lines: list[str], patterns: list[str]) -> bool:
-    return len(lines) == len(patterns) and all(
-        re.fullmatch(pattern, line) for pattern, line in zip(patterns, lines)
+def all_match(lines: list[str], pattern: re.Pattern[str]) -> bool:
+    return bool(lines) and all(pattern.fullmatch(line) for line in lines)
+
+
+def numbered(lines: list[str], template: str) -> bool:
+    return bool(lines) and all(
+        re.fullmatch(template.format(number=number), line)
+        for number, line in enumerate(lines, start=1)
     )
+
+
+def section_error(name: str, lines: list[str]) -> str | None:
+    """Return why a present section's lines break its format, or None.
+
+    Formats constrain the shape of each line, never how many items there are.
+    """
+    if name == "Outcome":
+        if len(lines) != 1:
+            return "Outcome: describe the result in one line."
+    elif name == "Inputs":
+        matches = [INPUT.fullmatch(line) for line in lines]
+        if not lines or not all(matches):
+            return "Inputs: every line must be '- Required: ...', '- Optional: ...' or '- Default: ...'."
+        labels = [match[1] for match in matches if match]
+        if len(set(labels)) != len(labels):
+            return (
+                "Inputs: Required, Optional and Default may each appear at most once."
+            )
+        if "Default" in labels and "Optional" not in labels:
+            return "Inputs: Default is only valid when Optional is present."
+        if labels != sorted(labels, key=INPUT_LABELS.index):
+            return "Inputs: order the lines Required, Optional, Default."
+    elif name == "Rules":
+        if not numbered(lines, r"- R{number}: \S.+"):
+            return "Rules: every line must be '- R<n>: ...', numbered from R1 without gaps."
+    elif name == "Workflow":
+        if not numbered(lines, r"{number}\. \S.+"):
+            return (
+                "Workflow: every line must be '<n>. ...', numbered from 1 without gaps."
+            )
+    elif name == "Decisions":
+        if not (
+            len(lines) >= 3
+            and DECISION_HEADER.fullmatch(lines[0])
+            and DECISION_SEPARATOR.fullmatch(lines[1])
+            and all_match(lines[2:], DECISION_ROW)
+        ):
+            return "Decisions: use a '| Condition | Action |' table with a separator and at least one two-cell row."
+    elif name == "Output":
+        if not (lines[:1] == ["Return:"] and all_match(lines[1:], BULLET)):
+            return "Output: use 'Return:' followed by at least one '- ...' line."
+    elif name == "Completion criteria":
+        if not all_match(lines, BULLET):
+            return "Completion criteria: every line must be '- ...', with at least one."
+    elif not (lines == ["- None required."] or all_match(lines, REFERENCE)):
+        return "References: use Read/Run resource lines, or only '- None required.' for a self-contained skill."
+    return None
 
 
 def split_frontmatter(content: str) -> tuple[str, str]:
@@ -75,10 +122,20 @@ def section_report(lines: list[str], name: str) -> tuple[CheckResult, CheckResul
     structure_guidance = (
         "Use Read/Run resource lines, or '- None required.' when the skill is self-contained."
         if name == "References"
-        else f"Restore {name}'s lines and item counts from references/templates/SKILL.md."
+        else f"Restore {name}'s line format from references/templates/SKILL.md; any number of items from one upwards is valid."
     )
+    if not positions and name not in REQUIRED_SECTIONS:
+        omitted = (f"{name}: section omitted.",)
+        return (
+            CheckResult(f"{name} spacing", True, omitted, spacing_guidance),
+            CheckResult(f"{name} structure", True, omitted, structure_guidance),
+        )
     if len(positions) != 1:
-        detail = f"{name}: cannot assess content without exactly one section heading."
+        detail = (
+            f"{name}: section heading must appear only once."
+            if positions
+            else f"{name}: required section is missing."
+        )
         return (
             check(f"{name} spacing", False, detail, spacing_guidance),
             check(f"{name} structure", False, detail, structure_guidance),
@@ -112,14 +169,7 @@ def section_report(lines: list[str], name: str) -> tuple[CheckResult, CheckResul
         trimmed.pop(0)
     while trimmed and trimmed[-1] == "":
         trimmed.pop()
-    if name == "References":
-        valid = trimmed == ["- None required."] or (
-            bool(trimmed) and all(REFERENCE.fullmatch(line) for line in trimmed)
-        )
-        detail = "References: use Read/Run resource lines, or only '- None required.' for a self-contained skill."
-    else:
-        valid = matches_lines(trimmed, SECTION_PATTERNS[name])
-        detail = f"{name}: content must follow the template's line structure and item counts."
+    detail = section_error(name, trimmed)
     return (
         check(
             f"{name} spacing",
@@ -127,7 +177,7 @@ def section_report(lines: list[str], name: str) -> tuple[CheckResult, CheckResul
             f"{name}: separate headings and content with blank lines.",
             spacing_guidance,
         ),
-        check(f"{name} structure", valid, detail, structure_guidance),
+        check(f"{name} structure", detail is None, detail or "", structure_guidance),
     )
 
 
@@ -150,7 +200,14 @@ def report_skill(
     trigger = re.search(r"\S.*\. Use when \S", description_text) is not None
     title = bool(lines) and re.fullmatch(r"# [^#\s].*", lines[0]) is not None
     headings = [line for line in lines if re.match(r" {0,3}#", line)]
-    expected = [lines[0] if lines else ""] + [f"## {name}" for name in SECTION_NAMES]
+    known = {f"## {name}": index for index, name in enumerate(SECTION_NAMES)}
+    order = [known.get(heading, -1) for heading in headings[1:]]
+    ordered = (
+        title
+        and headings[0] == lines[0]
+        and -1 not in order
+        and all(earlier < later for earlier, later in zip(order, order[1:]))
+    )
     results = [
         check(
             "positive budget",
@@ -210,17 +267,17 @@ def report_skill(
         ),
         check(
             "heading order",
-            title and headings == expected,
-            "Headings must be one title followed by: "
+            ordered,
+            "Headings must be one title followed by sections in this order: "
             + ", ".join(SECTION_NAMES)
-            + "; no extra headings.",
-            "Restore the title and all template section headings in order, without duplicates or extra headings.",
+            + "; sections may be omitted, but not duplicated, reordered or added.",
+            "Put the title first and keep the remaining template section headings in template order, without duplicates or extra headings.",
         ),
         check(
             "title spacing",
-            title and len(lines) >= 3 and lines[1] == "" and lines[2] == "## Outcome",
-            "Separate the title from Outcome with one blank line and no introductory text.",
-            "Put exactly one blank line between the title and ## Outcome; remove introductory prose.",
+            title and len(lines) >= 3 and lines[1] == "" and lines[2].startswith("## "),
+            "Separate the title from the first section with one blank line and no introductory text.",
+            "Put exactly one blank line between the title and the first section heading; remove introductory prose.",
         ),
     ]
     for name in SECTION_NAMES:

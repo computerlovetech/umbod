@@ -27,6 +27,9 @@ _OPERATION_INSTRUCTIONS: dict[str, tuple[str, ...]] = {
         "Inspect matching file identity and content as authorized. A truncated listing cannot establish absence; do not upload again merely because the response failed.",
     ),
     "filesystem_complete_upload": _UPLOAD_INSPECTION,
+    "filesystem_replace_content": (
+        "Inspect the original file and its current revision before retrying. If authorized, reread its contents and review any concurrent changes.",
+    ),
     "update_filesystem_node": (
         "Inspect the original node UUID with get_filesystem_node or filesystem_browse operation stat, even after a rename or move.",
         "Compare requested fields and the current revision before preparing only the remaining authorized changes.",

@@ -10,6 +10,8 @@
     descriptionId,
     close,
     closeDisabled = false,
+    closeLabel = 'Close',
+    placement = 'center',
     initialFocus = '[data-dialog-cancel]',
     dialogAttachment,
     role = 'dialog',
@@ -20,6 +22,8 @@
     descriptionId?: string;
     close: () => void;
     closeDisabled?: boolean;
+    closeLabel?: string;
+    placement?: 'center' | 'right';
     initialFocus?: string;
     dialogAttachment?: Attachment<HTMLDialogElement>;
     role?: 'dialog' | 'alertdialog';
@@ -34,10 +38,10 @@
   }
 </script>
 
-<dialog {role} aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId} onclick={handleBackdropClick} {@attach dialogAttachment ?? nativeDialog(close, () => !closeDisabled, initialFocus)}>
+<dialog {role} aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId} data-placement={placement === 'right' ? placement : undefined} onclick={handleBackdropClick} {@attach dialogAttachment ?? nativeDialog(close, () => !closeDisabled, initialFocus)}>
   <header>
     <h2 id={titleId} tabindex="-1" data-dialog-title>{title}</h2>
-    <Button variant="quiet" iconOnly type="button" aria-label="Close" tooltip="Close dialog" data-dialog-close disabled={closeDisabled} onclick={close}>
+    <Button variant="quiet" iconOnly type="button" aria-label={closeLabel} tooltip={closeLabel === 'Close' ? 'Close dialog' : closeLabel} data-dialog-close disabled={closeDisabled} onclick={close}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
     </Button>
   </header>
@@ -56,4 +60,6 @@
   @media (max-width: 30rem) {
     dialog { border-radius: 12px 12px 0 0; margin: auto 0 0; max-height: calc(100dvh - 1rem); max-width: none; padding: var(--modal-padding, 1rem); width: 100%; }
   }
+
+  dialog[data-placement='right'] { border-block: 0; border-inline-end: 0; border-radius: 0; height: 100dvh; inset: 0 0 0 auto; margin: 0; max-height: 100dvh; max-width: none; overflow: auto; position: fixed; width: min(100%, var(--modal-width, 36rem)); }
 </style>

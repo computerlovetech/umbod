@@ -19,7 +19,7 @@
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorPublicationMenuAction from '#lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
-  import type { UnifiedConnectorKind, UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { nativeRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
   import ToolCard from '#lib/components/admin/connectors/ToolCard.svelte';
   import InvocationPolicyControl from '#lib/components/admin/connectors/InvocationPolicyControl.svelte';
@@ -188,11 +188,7 @@
   oncancel={state.cancelPublication}
 />
 
-  <UnifiedConnectorWorkspace kind="native" items={connectors} selectedId={state.selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected connector detail" onselect={(connector) => state.selectConnector(connector.id)}>
-    {#snippet metadata(connector)}
-      <span class="connector-meta">{connector.id}</span>
-      <span class="connector-meta">Native · {connector.publicationStatus}</span>
-    {/snippet}
+  <UnifiedConnectorWorkspace kind="native" items={connectors} selectedId={state.selectedConnector?.id} {unifiedRows} {unavailableKinds} detailLabel="Selected connector detail" rowForItem={nativeRow} onselect={(connector) => state.selectConnector(connector.id)}>
     {#snippet actions(connector)}
       <AdminSidebarActionMenu open={state.openMenuConnectorId === connector.id} label={`Open actions for ${connector.name}`} tooltip="Connector actions" onopenchange={(open) => state.setMenuOpen(connector.id, open)}>
         {#snippet menu()}
@@ -256,13 +252,14 @@
 
                     return async ({ update, result }) => {
                       try {
+                        if (!submission || state.selectedConnectorId !== submission.connectorId) return;
                         if (result.type === 'failure' && isRecord(result.data)) {
                           const conflicts = 'policyConflicts' in result.data ? invocationPolicyConflictSchema.array().safeParse(result.data.policyConflicts) : undefined;
                           const authoritativePolicies = 'authoritativePolicyResponse' in result.data ? invocationPolicyListResponseSchema.safeParse(result.data.authoritativePolicyResponse) : undefined;
                           const authoritativeActivations = 'authoritativeActivationResponse' in result.data ? connectorToolActivationBatchResponseSchema.safeParse(result.data.authoritativeActivationResponse) : undefined;
-                          if (authoritativePolicies?.success) state.reconcileAuthoritativePolicies(authoritativePolicies.data.tools);
-                          if (authoritativeActivations?.success && submission?.connectorId === authoritativeActivations.data.connector_id) state.reconcileAuthoritativeActivations(authoritativeActivations.data.connector_id, authoritativeActivations.data.tools);
-                          if (conflicts?.success) state.reconcilePolicies(conflicts.data.map((conflict) => ({ tool_id: conflict.tool_id, mode: conflict.current_mode, revision: conflict.current_revision })), true);
+                          if (authoritativePolicies?.success && submission.connectorId === authoritativePolicies.data.connector_id) state.reconcileAuthoritativePolicies(authoritativePolicies.data.tools);
+                          if (authoritativeActivations?.success && submission.connectorId === authoritativeActivations.data.connector_id) state.reconcileAuthoritativeActivations(authoritativeActivations.data.connector_id, authoritativeActivations.data.tools);
+                          if (conflicts?.success) state.recordPolicyConflicts(conflicts.data);
                           toast.error(conflicts?.success ? 'Policies changed by another administrator. Review and save again.' : 'Could not save tool changes');
                           await update({ invalidateAll: false, reset: false });
                           return;
@@ -272,8 +269,8 @@
                           const resultData = result.type === 'success' && isRecord(result.data) ? result.data : undefined;
                           const policyResponse = resultData ? invocationPolicyListResponseSchema.safeParse(resultData.policyResponse) : undefined;
                           if (resultData?.policyResponse !== undefined && !policyResponse?.success) throw new Error('Invalid invocation policy save result');
-                          if (policyResponse?.success) state.reconcilePolicies(policyResponse.data.tools);
-                          if (submission?.connectorId === actionData.connectorId) state.markToolActivationsSaved(actionData.connectorId, submission.changes);
+                          if (policyResponse?.success && submission.connectorId === policyResponse.data.connector_id) state.reconcilePolicies(policyResponse.data.tools);
+                          if (submission.connectorId === actionData.connectorId) state.markToolActivationsSaved(actionData.connectorId, submission.changes);
                           toast.success('Tool changes saved');
                         } else {
                           toast.error(actionData.errorMessage);
@@ -287,7 +284,7 @@
                 >
                   <input type="hidden" name="connectorId" value={state.selectedConnector.id} />
                   <input type="hidden" name="toolActivations" value={state.selectedToolActivationDraftsJson} />
-                  <input type="hidden" name="invocationPolicies" value={state.invocationPoliciesJson} />
+                  <input type="hidden" name="invocationPolicies" value={state.invocationPolicies.requestJson} />
                   <AdminSaveAction
                     label="Save tools"
                     loadingLabel="Saving tools..."
@@ -310,7 +307,7 @@
                           ariaLabel={`${tool.label} activation`}
                           onchange={(event) => state.setToolActivation(tool.operationName, inputChecked(event))}
                         />
-                        <InvocationPolicyControl toolId={tool.operationName} mode={state.policyMode(tool.operationName)} disabled={!state.policies[tool.operationName] || saveToolsPending} conflict={state.policyConflicts[tool.operationName] ?? false} onchange={state.setPolicy} />
+                        <InvocationPolicyControl toolId={tool.operationName} mode={state.invocationPolicies.mode(tool.operationName)} disabled={!state.invocationPolicies.policy(tool.operationName) || saveToolsPending} conflict={state.invocationPolicies.hasConflict(tool.operationName)} onchange={state.invocationPolicies.setMode} />
                       {/snippet}
                     </ToolCard>
                   </li>

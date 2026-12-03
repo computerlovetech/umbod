@@ -3,15 +3,17 @@
   import { untrack, type Snippet } from 'svelte';
   import { useToast } from '#lib/components/feedback/index.js';
   import { connectorCapabilities, connectorCapabilityUrl, parseConnectorCapability, type ConnectorCapability } from '#lib/admin/connector-capabilities.js';
+  import { ConnectorCapabilitySelection } from './connector-capability-selection.svelte.js';
 
   let { selected, counts, currentUrl, children }: {
     selected: ConnectorCapability;
-    counts: Record<ConnectorCapability, number>;
-    currentUrl: URL;
+    counts: Partial<Record<ConnectorCapability, number | string>>;
+    currentUrl?: URL;
     children: Snippet<[ConnectorCapability]>;
   } = $props();
-  let activeCapability = $state(untrack(() => selected));
 
+  const selection = new ConnectorCapabilitySelection(untrack(() => selected));
+  const id = $props.id();
   const toast = useToast();
 
   const labels: Record<ConnectorCapability, string> = {
@@ -20,53 +22,86 @@
     resources: 'Resources'
   };
 
-  async function navigate(event: MouseEvent, capability: ConnectorCapability): Promise<void> {
+  async function navigate(event: MouseEvent, capability: ConnectorCapability, url: URL): Promise<void> {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (capability === selection.active) return;
     try {
-      await goto(connectorCapabilityUrl(currentUrl, capability), { shallow: true, state: {} });
-      activeCapability = capability;
+      await goto(connectorCapabilityUrl(url, capability), { shallow: true, state: {} });
+      selection.select(capability);
     } catch {
       toast.error('Could not change connector capability');
     }
   }
 
   function handlePopstate(): void {
-    activeCapability = parseConnectorCapability(new URL(window.location.href).searchParams.get('capability'));
+    if (!currentUrl) return;
+    selection.select(parseConnectorCapability(new URL(window.location.href).searchParams.get('capability')));
+  }
+
+  function moveTab(event: KeyboardEvent): void {
+    const next = selection.move(event.key);
+    if (!next) return;
+    event.preventDefault();
+    document.getElementById(`${id}-${next}`)?.focus();
   }
 </script>
 
 <svelte:window onpopstate={handlePopstate} />
 
-<section class="capabilities" aria-labelledby="connector-capabilities-heading">
-  <h3 id="connector-capabilities-heading">Capabilities</h3>
-  <nav aria-label="Connector capabilities">
+{#snippet label(capability: ConnectorCapability)}
+  <span>{labels[capability]}</span>
+  {#if counts[capability] !== undefined}<strong>{counts[capability]}</strong>{/if}
+{/snippet}
+
+{#if currentUrl}
+  {@const url = currentUrl}
+  <section class="capabilities" aria-labelledby={`${id}-heading`}>
+    <h3 id={`${id}-heading`}>Capabilities</h3>
+    <nav aria-label="Connector capabilities">
+      {#each connectorCapabilities as capability (capability)}
+        <a
+          class={{ active: selection.active === capability }}
+          href={connectorCapabilityUrl(url, capability).toString()}
+          aria-current={selection.active === capability ? 'page' : undefined}
+          onclick={(event) => navigate(event, capability, url)}
+        >{@render label(capability)}</a>
+      {/each}
+    </nav>
+    <div class="catalog">{@render children(selection.active)}</div>
+  </section>
+{:else}
+  <div class="local">
+    <div role="tablist" aria-label="Connector capabilities">
+      {#each connectorCapabilities as capability (capability)}
+        <button type="button" role="tab" id={`${id}-${capability}`}
+          class={{ active: selection.active === capability }}
+          aria-controls={`${id}-panel-${capability}`}
+          aria-selected={selection.active === capability} tabindex={selection.active === capability ? 0 : -1}
+          onclick={() => selection.select(capability)} onkeydown={moveTab}
+        >{@render label(capability)}</button>
+      {/each}
+    </div>
     {#each connectorCapabilities as capability (capability)}
-      <a
-        class:active={activeCapability === capability}
-        href={connectorCapabilityUrl(currentUrl, capability).toString()}
-        aria-current={activeCapability === capability ? 'page' : undefined}
-        onclick={(event) => navigate(event, capability)}
-      >
-        <span>{labels[capability]}</span>
-        <strong>{counts[capability]}</strong>
-      </a>
+      <div class="catalog" role="tabpanel" id={`${id}-panel-${capability}`}
+        aria-labelledby={`${id}-${capability}`} tabindex="0" hidden={selection.active !== capability}>
+        {#if selection.active === capability}{@render children(capability)}{/if}
+      </div>
     {/each}
-  </nav>
-  <div class="catalog">
-    {@render children(activeCapability)}
   </div>
-</section>
+{/if}
 
 <style>
   .capabilities { border-top: 1px solid var(--admin-border); margin-top: 1.5rem; min-width: 0; padding-top: 1.25rem; }
   h3 { color: var(--admin-ink); font-size: 1rem; margin: 0 0 0.875rem; }
-  nav { border-bottom: 1px solid var(--admin-border); display: flex; flex-wrap: wrap; gap: 0.25rem; }
-  a { align-items: center; border: 1px solid transparent; border-bottom-width: 3px; border-radius: 7px 7px 0 0; color: var(--admin-muted); display: flex; flex: 0 0 auto; font-size: 0.875rem; font-weight: 650; gap: 0.45rem; margin-bottom: -1px; padding: 0.65rem 0.8rem; text-decoration: none; }
-  a:hover { background: var(--admin-sidebar); color: var(--admin-ink); }
-  a:focus-visible { outline: 3px solid var(--admin-focus); outline-offset: -3px; }
-  a.active { background: var(--admin-accent-soft); border-color: var(--admin-accent-border); border-bottom-color: var(--admin-accent); color: var(--admin-ink); font-weight: 750; }
+  .local { margin-top: 1rem; min-width: 0; }
+  nav, [role='tablist'] { border-bottom: 1px solid var(--admin-border); display: flex; flex-wrap: wrap; gap: 0.25rem; }
+  a, button { align-items: center; border: 1px solid transparent; border-bottom-width: 3px; border-radius: 7px 7px 0 0; color: var(--admin-muted); display: flex; flex: 0 0 auto; font-size: 0.875rem; font-weight: 650; gap: 0.45rem; margin-bottom: -1px; padding: 0.65rem 0.8rem; text-decoration: none; }
+  button { background: transparent; cursor: pointer; font-family: inherit; }
+  a:hover, button:hover { background: var(--admin-sidebar); color: var(--admin-ink); }
+  a:focus-visible, button:focus-visible { outline: 3px solid var(--admin-focus); outline-offset: -3px; }
+  .active { background: var(--admin-accent-soft); border-color: var(--admin-accent-border); border-bottom-color: var(--admin-accent); color: var(--admin-ink); font-weight: 750; }
   strong { background: var(--admin-sidebar); border: 1px solid var(--admin-border); border-radius: 999px; color: inherit; font-size: 0.7rem; min-width: 1.45rem; padding: 0.08rem 0.35rem; text-align: center; }
-  a.active strong { background: var(--admin-panel); border-color: var(--admin-accent-border); color: var(--admin-accent); }
+  .active strong { background: var(--admin-panel); border-color: var(--admin-accent-border); color: var(--admin-accent); }
   .catalog { margin-top: 1rem; min-width: 0; }
 </style>

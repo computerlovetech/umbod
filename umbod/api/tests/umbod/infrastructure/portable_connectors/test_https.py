@@ -1,0 +1,403 @@
+import asyncio
+import socket
+import ssl
+from dataclasses import dataclass
+from pathlib import Path
+
+import anyio
+import pytest
+from pydantic import SecretStr
+from umbod_sdk.connectors.api.http import (
+    HttpPolicyDenied,
+    HttpPostRequest,
+    HttpRequest,
+    HttpRequestBoundary,
+    HttpTransport,
+    RawHttpResponse,
+)
+
+from umbod.core.connectors.http_authorization import (
+    NoTrustedAuthorization,
+    TrustedAuthorization,
+    TrustedBearerAuthorization,
+)
+from umbod.core.connectors.portable import PortableHttpAccess
+from umbod.infrastructure.portable_connectors.https import BoundPortableHttpsTransport, PortableHttpsDestination
+from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
+
+
+_HOST = "api.example.test"
+_CREDENTIAL = "host-only-token"
+_PUBLIC_IPV4 = "8.8.8.8"
+_PUBLIC_IPV6 = "2606:4700:4700::1111"
+
+
+class WireWriter:
+    def __init__(self) -> None:
+        self.transport = self
+        self.writes: list[bytes] = []
+        self.sent = asyncio.Event()
+        self.aborted = False
+
+    def write(self, data: bytes) -> None:
+        self.writes.append(data)
+
+    async def drain(self) -> None:
+        self.sent.set()
+
+    def abort(self) -> None:
+        self.aborted = True
+
+
+@dataclass(frozen=True)
+class ConnectionAttempt:
+    address: str
+    port: int
+    hostname: str
+    family: socket.AddressFamily
+    flags: int
+    tls: ssl.SSLContext
+
+
+class ControlledNetwork:
+    def __init__(self) -> None:
+        self.answers = (_PUBLIC_IPV4,)
+        self.lookups: list[tuple[str, int, int]] = []
+        self.attempts: list[ConnectionAttempt] = []
+        self.writers: list[WireWriter] = []
+        self.response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+        self.stall_lookup = False
+        self.stall_response = False
+        self.fail_connection = False
+        self.request_sent = asyncio.Event()
+
+    async def resolve(self, host: str, port: int, *, type: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
+        self.lookups.append((host, port, type))
+        if self.stall_lookup:
+            await asyncio.Event().wait()
+        return [(socket.AF_INET, type, 0, "", (address, port)) for address in self.answers]
+
+    async def connect(
+        self, address: str, port: int, *, ssl: ssl.SSLContext, server_hostname: str,
+        family: socket.AddressFamily, flags: int,
+    ) -> tuple[asyncio.StreamReader, WireWriter]:
+        self.attempts.append(ConnectionAttempt(address, port, server_hostname, family, flags, ssl))
+        if self.fail_connection:
+            raise OSError(f"Failed: https://{_HOST}/private?token={_CREDENTIAL}")
+        writer = WireWriter()
+        writer.sent = self.request_sent
+        self.writers.append(writer)
+        reader = asyncio.StreamReader()
+        if not self.stall_response:
+            reader.feed_data(self.response)
+            reader.feed_eof()
+        return reader, writer
+
+
+@pytest.fixture
+def network(monkeypatch: pytest.MonkeyPatch) -> ControlledNetwork:
+    network = ControlledNetwork()
+    monkeypatch.setattr(anyio, "getaddrinfo", network.resolve)
+    monkeypatch.setattr(asyncio, "open_connection", network.connect)
+    return network
+
+
+async def authorize() -> TrustedBearerAuthorization:
+    return TrustedBearerAuthorization(token=SecretStr(_CREDENTIAL))
+
+
+@pytest.fixture
+def transport() -> HttpTransport:
+    return BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, authorize)})
+
+
+def test_destination_repr_hides_the_credential_resolver() -> None:
+    assert "authorize" not in repr(PortableHttpsDestination(_HOST, authorize))
+
+
+@pytest.mark.parametrize("host", [
+    "127.0.0.1", "127.1", "0x7f.0x1", "https://api.example.test", "api.example.test:443", "api.example.test.",
+])
+def test_destination_rejects_noncanonical_hosts(host: str) -> None:
+    with pytest.raises(ValueError, match="Invalid portable HTTPS host"):
+        PortableHttpsDestination(host, authorize)
+
+
+@pytest.mark.asyncio
+async def test_transport_rejects_header_unsafe_credentials_without_disclosing_them(network: ControlledNetwork) -> None:
+    async def unsafe_credential() -> TrustedBearerAuthorization:
+        return TrustedBearerAuthorization(token=SecretStr("not-for-logs\r\n"))
+
+    transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, unsafe_credential)})
+    with pytest.raises(HttpPolicyDenied) as failure:
+        await transport.send(HttpRequest("api", "GET", (), (), "status"))
+    assert "not-for-logs" not in str(failure.value)
+    assert not network.writers[0].writes
+
+
+@pytest.mark.asyncio
+async def test_revocation_discovered_after_tls_prevents_request_write(network: ControlledNetwork) -> None:
+    async def revoked_after_tls() -> TrustedAuthorization:
+        assert len(network.attempts) == 1
+        raise HttpPolicyDenied("Revoked during connection establishment")
+
+    transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, revoked_after_tls)})
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(HttpRequest("api", "GET", (), (), "status"))
+    [writer] = network.writers
+    assert not writer.writes
+    assert writer.aborted
+
+
+@pytest.mark.asyncio
+async def test_get_uses_bound_host_and_one_vetted_ip_with_verified_tls(
+    transport: HttpTransport, network: ControlledNetwork, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.test:8080")
+    network.answers = (_PUBLIC_IPV6, _PUBLIC_IPV4)
+    response = await transport.send(HttpRequest("api", "GET", ("a;b@c", "🌐"), (("q", "a&b"), ("q", "#+%")), "json"))
+
+    assert response == RawHttpResponse(200, b"{}")
+    assert network.lookups == [(_HOST + ".", 443, socket.SOCK_STREAM)]
+    [attempt] = network.attempts
+    assert (attempt.address, attempt.port, attempt.hostname) == (_PUBLIC_IPV6, 443, _HOST)
+    assert (attempt.family, attempt.flags) == (socket.AF_INET6, socket.AI_NUMERICHOST)
+    assert attempt.tls.check_hostname and attempt.tls.verify_mode == ssl.CERT_REQUIRED
+    [writer] = network.writers
+    assert writer.writes == [
+        b"GET /a%3Bb%40c/%F0%9F%8C%90?q=a%26b&q=%23%2B%25 HTTP/1.1\r\n"
+        b"Host: api.example.test\r\nAuthorization: Bearer host-only-token\r\n"
+        b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    ]
+    assert writer.aborted
+
+
+@pytest.mark.parametrize("authentication_type", ["none", "bearer"])
+@pytest.mark.asyncio
+async def test_monty_receives_neither_host_authentication_nor_upstream_headers(
+    authentication_type: str, network: ControlledNetwork,
+) -> None:
+    async def authorize_configured_mode() -> TrustedAuthorization:
+        return await authorize() if authentication_type == "bearer" else NoTrustedAuthorization()
+
+    fixture = Path(__file__).with_name("fixtures") / "issue_tracker.py"
+    source = fixture.read_text(encoding="utf-8").replace(
+        '    return await context.request(\n',
+        '    assert configuration == {"project": "support"}\n    return await context.request(\n',
+    ).replace('{"type": "array", "items": {"type": "integer"}}', '{"type": "object"}')
+    configuration = {"project": "support"}
+    transport = BoundPortableHttpsTransport({"tracker": PortableHttpsDestination(_HOST, authorize_configured_mode)})
+    access = PortableHttpAccess(frozenset({"tracker"}))
+    network.response = (
+        b"HTTP/1.1 200 OK\r\nAuthorization: Bearer unexpected-token\r\nContent-Length: 2\r\n\r\n{}"
+    )
+    async with open_portable_tool_runtime() as runtime:
+        prepared = await runtime.prepare(source)
+        assert not (await runtime.check_configuration(prepared, configuration)).valid
+        assert not network.attempts
+
+        result = await runtime.invoke_tool_with_transport(prepared, "read", configuration, {}, access, transport)
+
+        assert result == {"status": 200, "body": {"kind": "json", "value": {}}}
+        [writer] = network.writers
+        wire = b"".join(writer.writes)
+        if authentication_type == "bearer":
+            assert f"Authorization: Bearer {_CREDENTIAL}\r\n".encode() in wire
+            echoed = b'{"value":"\\u0068ost-only-token"}'
+            network.response = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(echoed) + echoed
+            rejected = await runtime.invoke_tool_with_transport(prepared, "read", configuration, {}, access, transport)
+            assert rejected == {"error": "transport_error"}
+        else:
+            assert b"authorization:" not in wire.lower()
+        assert writer.aborted
+
+
+@pytest.mark.asyncio
+async def test_post_writes_json_with_byte_length_and_host_authorization(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport)
+    body = '{"name":"café"}'.encode("utf-8")
+
+    assert await boundary.dispatch({
+        "target": "api", "method": "POST", "path": ["records", "café"],
+        "query": [["tag", "a&b"], ["tag", "#"]], "response_mode": "status",
+        "json_body": {"name": "café"}, "request_schema": {"type": "object"},
+    }) == {"status": 200, "body": {"kind": "no_content"}}
+    assert network.lookups == [(_HOST + ".", 443, socket.SOCK_STREAM)]
+    [attempt] = network.attempts
+    assert (attempt.address, attempt.port, attempt.hostname) == (_PUBLIC_IPV4, 443, _HOST)
+    [writer] = network.writers
+    assert b"".join(writer.writes) == (
+        b"POST /records/caf%C3%A9?tag=a%26b&tag=%23 HTTP/1.1\r\n"
+        b"Host: api.example.test\r\nAuthorization: Bearer host-only-token\r\n"
+        b"Accept-Encoding: identity\r\nConnection: close\r\n"
+        b"Content-Type: application/json\r\nContent-Length: 16\r\n\r\n" + body
+    )
+    assert writer.aborted
+
+
+@pytest.mark.parametrize("request_value", [
+    HttpRequest("missing", "GET", (), (), "status"),
+    HttpRequest("api", "POST", (), (), "status"),
+    HttpPostRequest("api", "GET", (), (), "status", b"{}"),
+    HttpPostRequest("api", "PATCH", (), (), "status", b"{}"),
+    HttpPostRequest("api", "POST", (), (), "status", b""),
+    HttpPostRequest("api", "POST", (), (), "status", b'"' + b"x" * (1048576 - 1) + b'"'),
+    HttpRequest("api", "GET", ("..",), (), "status"),
+    HttpRequest("api", "GET", ("embedded/slash",), (), "status"),
+    HttpRequest("api", "GET", ("literal%",), (), "status"),
+], ids=[
+    "missing-target", "post-without-post-shape", "get-with-post-shape", "unsupported-method",
+    "empty-post-body", "oversized-post-body", "dot-segment", "embedded-slash", "literal-percent",
+])
+@pytest.mark.asyncio
+async def test_denied_requests_never_resolve_or_connect(
+    request_value: HttpRequest, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(request_value)
+
+    assert not network.lookups
+    assert not network.attempts
+
+
+@pytest.mark.parametrize("blocked", ["10.0.0.1", "239.1.2.3", "::ffff:8.8.8.8", "64:ff9b::a00:1"])
+@pytest.mark.asyncio
+async def test_resolution_is_fresh_and_any_nonpublic_answer_blocks_connection(
+    blocked: str, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    request = HttpRequest("api", "GET", (), (), "status")
+    assert await transport.send(request) == RawHttpResponse(200, b"")
+    network.answers = (_PUBLIC_IPV4, blocked)
+
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(request)
+
+    assert len(network.lookups) == 2
+    assert len(network.attempts) == 1
+
+
+@pytest.mark.asyncio
+async def test_redirect_is_not_followed_and_only_status_reaches_sdk_boundary(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = (
+        b"HTTP/1.1 307 Temporary Redirect\r\nLocation: https://other.example.test/sensitive\r\n"
+        b"Content-Length: 12\r\n\r\nprivate body"
+    )
+    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport)
+
+    assert await boundary.dispatch({
+        "target": "api", "method": "GET", "path": [], "query": [], "response_mode": "status",
+    }) == {"error": "redirect_disallowed"}
+    assert len(network.lookups) == len(network.attempts) == 1
+    assert network.writers[0].aborted
+
+
+@pytest.mark.parametrize("status", [b"204 No Content", b"205 Reset Content", b"404 Not Found", b"500 Internal Server Error"])
+@pytest.mark.asyncio
+async def test_no_content_and_error_statuses_do_not_expose_upstream_body(
+    status: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = b"HTTP/1.1 " + status + b"\r\nContent-Length: 12\r\n\r\nprivate body"
+    response = await transport.send(HttpRequest("api", "GET", (), (), "json"))
+
+    assert response == RawHttpResponse(int(status[:3]), b"")
+    assert network.writers[0].aborted
+
+
+@pytest.mark.parametrize("response", [
+    b"Content-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
+    b"Content-Encoding: identity\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
+    b"Content-Length: 1048577\r\n\r\n",
+    b"Transfer-Encoding: chunked\r\n\r\n100001\r\n" + b"x" * 1048577 + b"\r\n0\r\n\r\n",
+    b"Transfer-Encoding: chunked\r\n\r\n" + b"1\r\nx\r\n" * 200000 + b"0\r\n\r\n",
+    b"Content-Length: 10\r\n\r\n{}",
+    b"Content-Length: 17\r\n\r\n\"host-only-token\"",
+    b"Content-Length: 22\r\n\r\n\"\\u0068ost-only-token\"",
+], ids=["compressed", "duplicate-encoding", "declared-oversize", "chunked-oversize", "wire-oversize", "truncated", "echo", "escaped-echo"])
+@pytest.mark.asyncio
+async def test_unsafe_responses_are_rejected_without_exposing_upstream_data(
+    response: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = b"HTTP/1.1 200 OK\r\n" + response
+
+    with pytest.raises(RuntimeError, match="^Portable HTTPS request failed$") as failure:
+        await transport.send(HttpRequest("api", "GET", (), (), "json"))
+
+    assert failure.value.__context__ is None
+    assert network.writers[0].aborted
+
+
+@pytest.mark.asyncio
+async def test_chunked_identity_response_at_body_limit_is_received(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    body = b'"' + b"x" * (1048576 - 2) + b'"'
+    network.response = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100000\r\n" + body + b"\r\n0\r\n\r\n"
+    assert await transport.send(HttpRequest("api", "GET", (), (), "json")) == RawHttpResponse(200, body)
+
+
+@pytest.mark.parametrize("request_value", [
+    HttpRequest("api", "GET", (), (), "json"),
+    HttpPostRequest("api", "POST", (), (), "json", b"{}"),
+], ids=["get", "post"])
+@pytest.mark.asyncio
+async def test_connection_failure_is_sanitized_and_never_retried(
+    request_value: HttpRequest, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.answers = (_PUBLIC_IPV4, _PUBLIC_IPV6)
+    network.fail_connection = True
+    with pytest.raises(RuntimeError, match="^Portable HTTPS request failed$") as failure:
+        await transport.send(request_value)
+
+    assert failure.value.__context__ is None
+    assert len(network.attempts) == 1
+
+
+@pytest.mark.asyncio
+async def test_post_is_not_retried_after_request_was_written(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.answers = (_PUBLIC_IPV4, _PUBLIC_IPV6)
+    network.response = b""
+
+    with pytest.raises(RuntimeError, match="^Portable HTTPS request failed$"):
+        await transport.send(HttpPostRequest("api", "POST", (), (), "status", b"{}"))
+
+    assert len(network.attempts) == 1
+    [writer] = network.writers
+    assert writer.writes and writer.aborted
+
+
+@pytest.mark.parametrize("phase", ["dns", "response"])
+@pytest.mark.asyncio
+async def test_deadline_covers_dns_and_response_reading(
+    phase: str, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.stall_lookup = phase == "dns"
+    network.stall_response = phase == "response"
+
+    with pytest.raises(TimeoutError, match="^Portable HTTPS request timed out$"):
+        await transport.send(HttpRequest("api", "GET", (), (), "json"))
+
+    if phase == "dns":
+        assert not network.attempts
+    else:
+        assert network.writers[0].aborted
+
+
+@pytest.mark.asyncio
+async def test_caller_cancellation_propagates_and_aborts_connection(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.stall_response = True
+    request = asyncio.create_task(transport.send(HttpRequest("api", "GET", (), (), "json")))
+    await network.request_sent.wait()
+    request.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await request
+
+    assert network.writers[0].aborted

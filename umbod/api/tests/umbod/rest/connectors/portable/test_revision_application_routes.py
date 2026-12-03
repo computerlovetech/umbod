@@ -1,0 +1,414 @@
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import JsonValue
+from starlette.routing import Mount
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
+
+from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.portable_revision_application import CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from tests.umbod.rest.connectors.portable.test_portable_connector_routes import _headers
+from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
+from umbod.core.connectors.portable.contracts import PreparedPortableConnector
+from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
+from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision
+from umbod.core.system_settings import SettingsStorageUnavailable
+from umbod.core.system_settings.models import SystemSettings
+from umbod.core.system_settings.ports import SettingsNotConfigured
+from umbod.core.system_settings.store import DatabaseSystemSettingsStore
+from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.connectors.portable.runtime import AdminPortableRuntime, BoundedDraftValidator
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app_with_dependency_factories
+from umbod.rest.settings import APISettings
+
+_SETTINGS = "/api/admin/system-settings/portable-connectors"
+_REVISION_ROUTES = [
+    pytest.param("GET", "", id="active-revision"),
+    pytest.param("GET", "/status", id="status"),
+    pytest.param("POST", "/inspect", id="inspect"),
+    pytest.param("POST", "/apply", id="apply"),
+]
+
+
+@pytest.fixture
+def revision_runtime() -> RevisionTestRuntime:
+    return RevisionTestRuntime()
+
+
+@pytest.fixture
+def admin_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
+) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt") as scenario:
+        yield scenario
+
+
+@pytest.fixture
+def local_admin_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
+) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "simulation") as scenario:
+        yield scenario
+
+
+@contextmanager
+def _revision_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
+    mode: Literal["jwt", "simulation"],
+) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
+    deployment = tmp_path / "availability.json"
+    deployment.write_text('{"connectors":[]}', encoding="utf-8")
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+    settings = APISettings(
+        rest={"metrics_enabled": False},
+        runtime={"profile": "local", "auth": "dev"},
+        admin_authentication={
+            "mode": mode, "environment": "development", "jwt_header_name": "Authorization",
+            "simulated_admin": True, "simulated_user_id": "revision-admin",
+        },
+        endpoints={"site_base_url": "https://site.example.com"},
+    )
+    persistence = create_inmemory_runtime()
+    runtime = revision_runtime
+    validator = BoundedDraftValidator(runtime)
+
+    async def open_validator(self: AdminPortableRuntime) -> BoundedDraftValidator:
+        return validator
+
+    async def prepare(self: AdminPortableRuntime, source: str) -> PreparedPortableConnector:
+        return await runtime.prepare(source)
+
+    async def check_configuration(
+        self: AdminPortableRuntime, connector: PreparedPortableConnector, configuration: dict[str, JsonValue],
+    ) -> ConnectorConfigurationCheckResult:
+        return await runtime.check_configuration(connector, configuration)
+
+    monkeypatch.setattr(AdminPortableRuntime, "draft_validator", open_validator)
+    monkeypatch.setattr(AdminPortableRuntime, "prepare", prepare)
+    monkeypatch.setattr(AdminPortableRuntime, "check_configuration", check_configuration)
+    factories = ConnectorApiDependencyFactories.from_settings(settings, persistence, [])
+    with TestClient(create_app_with_dependency_factories(factories)) as client:
+        assert client.portal is not None
+        _, _, command = client.portal.call(prepare_apply_scenario, RevisionApplyScenario(persistence.database, runtime))
+        yield client, command
+
+
+def _admin_app(client: TestClient) -> FastAPI:
+    return next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
+
+
+def _verified_subject() -> CallerContext:
+    return CallerContext(
+        authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://example.test"), subject="second"),
+    )
+
+
+def _revision_endpoint(command: ApplyPortableRevision) -> str:
+    return f"/api/admin/connectors/portable/{command.connector_id}/revision"
+
+
+def _endpoint(command: ApplyPortableRevision) -> str:
+    return f"{_revision_endpoint(command)}/apply"
+
+
+def _body(command: ApplyPortableRevision) -> dict[str, str]:
+    return {
+        "candidate_revision_id": str(command.candidate_revision_id),
+        "expected_active_revision_id": str(command.expected_active_revision_id),
+    }
+
+
+@pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
+@pytest.mark.parametrize("claims", [
+    pytest.param({"sub": "admin"}, id="missing-issuer"),
+    pytest.param({"iss": "https://example.test"}, id="missing-subject"),
+    pytest.param({"iss": " ", "sub": "admin"}, id="blank-issuer"),
+    pytest.param({"iss": "https://example.test", "sub": " "}, id="blank-subject"),
+])
+def test_revision_routes_reject_admin_without_stable_identity(
+    admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str, claims: dict[str, str],
+) -> None:
+    client, command = admin_client
+    token = json.dumps({"signature": "trusted", "claims": {**claims, "groups": ["umbod-admins"]}})
+
+    denied = client.request(
+        method, f"{_revision_endpoint(command)}{suffix}", json=_body(command),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert denied.status_code == 401
+    assert denied.json() == {"detail": "Unauthorized"}
+
+
+@pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
+def test_revision_routes_reject_nonadmin_with_stable_identity(
+    admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
+) -> None:
+    client, command = admin_client
+    token = json.dumps({"signature": "trusted", "claims": {
+        "iss": "https://example.test", "sub": "member", "groups": ["other"],
+    }})
+
+    denied = client.request(
+        method, f"{_revision_endpoint(command)}{suffix}", json=_body(command),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert denied.status_code == 403
+    assert denied.json() == {"detail": "Forbidden"}
+
+
+@pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
+def test_revision_routes_reject_requests_without_authenticated_caller(
+    admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
+) -> None:
+    client, command = admin_client
+
+    denied = client.request(
+        method, f"{_revision_endpoint(command)}{suffix}", json=_body(command),
+        headers={"X-Forwarded-Issuer": "https://example.test", "X-Forwarded-User": "admin"},
+    )
+
+    assert denied.status_code == 401
+    assert denied.json() == {"detail": "Unauthorized"}
+
+
+@pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
+def test_revision_routes_accept_stable_local_admin_from_authentication_middleware(
+    local_admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
+) -> None:
+    client, command = local_admin_client
+    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+
+    response = client.request(method, f"{_revision_endpoint(command)}{suffix}", json=_body(command))
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    active = command.candidate_revision_id if suffix == "/apply" else command.expected_active_revision_id
+    assert response.json()["active_revision_id"] == str(active)
+
+
+def test_active_revision_returns_not_found_for_unknown_connector(
+    admin_client: tuple[TestClient, ApplyPortableRevision],
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+
+    missing = client.get(_revision_endpoint(command).replace(str(command.connector_id), str(uuid4())), headers=_headers("umbod-admins"))
+
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": {"code": "portable_connector_not_found"}}
+
+
+def test_apply_requires_authoring_enabled(admin_client: tuple[TestClient, ApplyPortableRevision]) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+
+    denied = client.post(_endpoint(command), json=_body(command), headers=_headers("umbod-admins"))
+
+    assert denied.status_code == 409
+    assert denied.json() == {"detail": {"code": "portable_drafts_disabled"}}
+
+
+@pytest.mark.parametrize("body", [
+    {"candidate_revision_id": "not-a-uuid", "expected_active_revision_id": "not-a-uuid"},
+    {"candidate_revision_id": str(uuid4()), "expected_active_revision_id": str(uuid4()), "source": "not returned"},
+    [],
+])
+def test_apply_rejects_malformed_body(
+    admin_client: tuple[TestClient, ApplyPortableRevision], body: object,
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+
+    denied = client.post(_endpoint(command), json=body, headers=headers)
+
+    assert denied.status_code == 422
+    assert denied.json() == {"detail": {"code": "invalid_portable_request"}}
+
+
+def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tuple[TestClient, ApplyPortableRevision]) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    missing = client.post(_endpoint(command), json={**_body(command), "candidate_revision_id": str(uuid4())}, headers=headers)
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": {"code": "portable_candidate_not_found"}}
+
+    applied = client.post(_endpoint(command), json=_body(command), headers=headers)
+
+    assert applied.status_code == 200
+    assert applied.json() == {
+        "connector_id": str(command.connector_id),
+        "previous_active_revision_id": str(command.expected_active_revision_id),
+        "active_revision_id": str(command.candidate_revision_id),
+    }
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": False}).status_code == 200
+    current = client.get(_revision_endpoint(command), headers=headers)
+    assert current.status_code == 200
+    assert current.json() == {"active_revision_id": str(command.candidate_revision_id)}
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    retry = client.post(_endpoint(command), json=_body(command), headers=headers)
+    assert retry.status_code == 409
+    assert retry.json() == {"detail": {"code": "portable_active_revision_changed"}}
+    assert client.delete(f"/api/admin/connectors/portable/{command.connector_id}/publication", headers=headers).status_code == 200
+    unpublished = client.get(_revision_endpoint(command), headers=headers)
+    assert unpublished.status_code == 200
+    assert unpublished.json() == {"active_revision_id": str(command.candidate_revision_id)}
+
+
+def test_status_uses_metadata_even_when_validator_cannot_open(
+    admin_client: tuple[TestClient, ApplyPortableRevision], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+    endpoint = f"{_revision_endpoint(command)}/status"
+
+    async def unavailable_validator(self: AdminPortableRuntime) -> BoundedDraftValidator:
+        pytest.fail("status must not open the draft validator")
+
+    monkeypatch.setattr(AdminPortableRuntime, "draft_validator", unavailable_validator)
+    expected = {
+        "active_revision_id": str(command.expected_active_revision_id),
+        "candidate_revision_id": None,
+        "published": True,
+        "authoring_enabled": False,
+    }
+    disabled = client.get(endpoint, headers=headers)
+    assert disabled.status_code == 200
+    assert disabled.json() == expected
+
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    enabled = client.get(endpoint, headers=headers)
+    assert enabled.status_code == 200
+    assert enabled.headers["Cache-Control"] == "no-store"
+    assert enabled.json() == {**expected, "candidate_revision_id": str(command.candidate_revision_id), "authoring_enabled": True}
+
+    assert client.delete(f"/api/admin/connectors/portable/{command.connector_id}/publication", headers=headers).status_code == 200
+    unpublished = client.get(endpoint, headers=headers)
+    assert unpublished.status_code == 200
+    assert unpublished.json() == {**expected, "published": False, "authoring_enabled": True}
+
+
+@pytest.mark.parametrize("action", ["status", "inspect"])
+def test_revision_reads_do_not_report_storage_failure_as_authoring_disabled(
+    admin_client: tuple[TestClient, ApplyPortableRevision], monkeypatch: pytest.MonkeyPatch, action: str,
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+
+    async def unavailable(self: DatabaseSystemSettingsStore) -> SystemSettings | SettingsNotConfigured:
+        raise SettingsStorageUnavailable("private storage diagnostics")
+
+    monkeypatch.setattr(DatabaseSystemSettingsStore, "read", unavailable)
+    method = "GET" if action == "status" else "POST"
+    response = client.request(method, f"{_revision_endpoint(command)}/{action}", json=_body(command), headers=headers)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "portable_revision_apply_unavailable"}}
+
+
+def test_inspect_returns_only_reviewed_pair_and_allowlisted_changes(
+    admin_client: tuple[TestClient, ApplyPortableRevision],
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+    endpoint = f"{_revision_endpoint(command)}/inspect"
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+
+    response = client.post(endpoint, json=_body(command), headers=headers)
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {
+        "active_revision_id": str(command.expected_active_revision_id),
+        "candidate_revision_id": str(command.candidate_revision_id),
+        "tools": {"added": [], "removed": [], "changed": [{"operation_name": "greet", "fields": [
+            {"field": "description", "before": "Original tool", "after": "Candidate tool"},
+            {"field": "input_schema", "before": {"type": "object"}, "after": {
+                "type": "object", "properties": {"recipient": {"type": "string"}}, "required": ["recipient"],
+            }},
+            {"field": "output_schema", "before": None, "after": {"type": "string"}},
+        ]}]},
+        "configuration": {"schema_changed": True, "saved_configuration": "retained"},
+        "blockers": [],
+        "prompts": "unsupported",
+        "resources": "unsupported",
+        "runtime_checks": "not_run",
+    }
+
+
+@pytest.mark.parametrize("case,status,code", [
+    ("disabled", 409, "portable_drafts_disabled"),
+    ("unpublished", 409, "portable_revision_apply_not_eligible"),
+    ("stale", 409, "portable_active_revision_changed"),
+    ("same", 409, "portable_candidate_already_active"),
+    ("missing", 404, "portable_candidate_not_found"),
+    ("invalid", 422, "portable_candidate_invalid"),
+    ("unavailable", 503, "portable_revision_apply_unavailable"),
+])
+def test_inspect_rejection_uses_sanitized_error_envelope(
+    admin_client: tuple[TestClient, ApplyPortableRevision], revision_runtime: RevisionTestRuntime,
+    case: str, status: int, code: str,
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+    if case != "disabled":
+        assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    body = _body(command)
+    match case:
+        case "unpublished":
+            assert client.delete(f"/api/admin/connectors/portable/{command.connector_id}/publication", headers=headers).status_code == 200
+        case "stale":
+            assert client.post(_endpoint(command), json=body, headers=headers).status_code == 200
+        case "same":
+            body["candidate_revision_id"] = body["expected_active_revision_id"]
+        case "missing":
+            body["candidate_revision_id"] = str(uuid4())
+        case "invalid":
+            revision_runtime.validation_overrides[CANDIDATE_SOURCE] = ValidationOutcome(
+                "invalid", ValidationChecks("failed", "not_checked", "not_checked", "not_checked"), (), False,
+            )
+        case "unavailable":
+            revision_runtime.validation_overrides[CANDIDATE_SOURCE] = DraftValidationUnavailable("private failure")
+
+    response = client.post(f"{_revision_endpoint(command)}/inspect", json=body, headers=headers)
+
+    assert response.status_code == status
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": code}}
+
+
+@pytest.mark.parametrize("content", [
+    '{"candidate_revision_id":"invalid"}',
+    '{"candidate_revision_id":1,"candidate_revision_id":2}',
+    " " * 1025,
+])
+def test_inspect_rejects_malformed_or_oversized_body(
+    admin_client: tuple[TestClient, ApplyPortableRevision], content: str,
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+
+    response = client.post(f"{_revision_endpoint(command)}/inspect", content=content, headers=headers)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_portable_request"}}

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx2
+import jwt
 import pytest
 from fastmcp import Client
 from fastmcp.client.client import CallToolResult
@@ -17,25 +18,33 @@ from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.auth.providers.google import GoogleProvider
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from mcp.shared.exceptions import MCPError
+from mcp.types import TextContent, TextResourceContents
 from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
+from umbod.config import load_app_config_without_env_file
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.portable.draft_validation import DraftValidationReport, DraftValidationUnavailable, PortableDraftValidation
-from umbod.core.connectors.portable.drafts import DatabaseDraftStore, DraftRevision, DraftWriteUnconfirmed
-from umbod.core.connectors.portable.drafts.models import DraftAuthor
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftRevision, DraftWriteUnconfirmed
+from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_TABLE, DraftRow, RevisionRow
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedSubmissionWriteUnconfirmed
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
-from umbod.core.persistence import AllFields, Database, NoFilter, Query, Unordered
+from umbod.core.identity.portable import portable_permission_id
+from umbod.core.persistence import AllFields, Database, InsertCommand, NoFilter, PersistenceRuntime, Query, TransactionMode, Unordered
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings import SystemSettingsService, create_system_settings_service_with_defaults
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
+from umbod.mcp.administrator.application import build_administrator_app
 from umbod.mcp.agent_behaviour.reservations import connector_tool_name_available
+from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
 from umbod.mcp.context import PublicAppConfig
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
@@ -43,7 +52,9 @@ from umbod.mcp.public_app import build_starlette_app, create_runtime_context
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
 from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, StoreBackedConnectorRuntimeStateSourceStrategy
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
+from umbod.mcp.telemetry import McpTelemetryDependencies
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
+from umbod.rest.main import create_app
 
 pytestmark = pytest.mark.asyncio
 
@@ -51,7 +62,10 @@ _CREATE = "portable_connector_create_draft"
 _SAVE = "portable_connector_save_revision"
 _VALIDATE = "portable_connector_validate_revision"
 _SUBMIT = "portable_connector_submit_revision"
-_NAMES = {_CREATE, _SAVE, _VALIDATE}
+_LIST = "portable_connector_list_drafts"
+_READ = "portable_connector_read_draft"
+_NAMES = {_CREATE, _SAVE, _VALIDATE, _SUBMIT, _LIST, _READ}
+_AUTHORING_GUIDE = "umbod://admin/portable-connectors/authoring"
 _ISSUER = "https://private-identity.example"
 _AUTHOR = "private-author-subject"
 _CLIENT_ID = "private-agent-client"
@@ -73,6 +87,12 @@ class _Harness:
         async with self.database.read_session() as session:
             return list(await session.find_many(MANAGED_CONNECTOR_TABLE, Query(NoFilter(), AllFields(), Unordered())))
 
+    async def authoring_state(self) -> tuple[list[DraftRow], list[RevisionRow], list[ManagedConnectorRow]]:
+        async with self.database.read_session() as session:
+            drafts = list(await session.find_many(DRAFT_TABLE, Query(NoFilter(), AllFields(), Unordered())))
+            revisions = list(await session.find_many(REVISION_TABLE, Query(NoFilter(), AllFields(), Unordered())))
+        return drafts, revisions, await self.managed_records()
+
     async def set_enabled(self, enabled: bool) -> None:
         await self.settings.set_portable_connectors_enabled(
             "administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=enabled),
@@ -89,63 +109,85 @@ class _Harness:
         return Client(transport, timeout=12, mode="legacy")
 
 
-def _token_claims(issuer: str, subject: str) -> dict[str, Any]:
-    return {"client_id": _CLIENT_ID, "scopes": [], "iss": issuer, "sub": subject}
-
-
-def _unrelated_tool() -> str:
-    return "available"
+def _token_claims(issuer: str, subject: str, *, administrator: bool) -> dict[str, Any]:
+    return {
+        "client_id": _CLIENT_ID, "scopes": [], "iss": issuer, "sub": subject,
+        "groups": ["umbod-admins"] if administrator else ["members"],
+    }
 
 
 @asynccontextmanager
 async def _harness(
-    mode: Literal["flat", "gateway", "codemode"], *, google: GoogleProvider | None = None,
+    monkeypatch: pytest.MonkeyPatch, *,
+    surface: Literal["administrator", "public", "proxy"] = "administrator",
+    mode: Literal["flat", "gateway", "codemode"] = "flat",
+    google: GoogleProvider | None = None,
+    configured_settings: MCPAppSettings | None = None,
 ) -> AsyncIterator[_Harness]:
     persistence = await prepared_inmemory_runtime()
-    settings = MCPAppSettings(
+    settings = configured_settings or MCPAppSettings(
         mcp=MCPSettings(connector_tool_exposure_mode=mode, metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None),
+        mcp_administrator={"hosting": "separate" if surface == "administrator" else "shared"},
         _env_file=None,
     )
     logs = InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter())
-    verifier = StaticTokenVerifier(tokens={
-        "author": {**_token_claims(_ISSUER, _AUTHOR), "role": "administrator"},
-        "admin": {**_token_claims(_ISSUER, _AUTHOR), "groups": ["umbod-admins"]},
-        "other_admin": {**_token_claims(_ISSUER, "other-administrator"), "groups": ["umbod-admins"]},
-        "other_issuer": _token_claims("https://other-identity.example", _AUTHOR),
-        "other_subject": _token_claims(_ISSUER, "other-subject"),
-        "missing_issuer": {"client_id": _CLIENT_ID, "scopes": [], "sub": _AUTHOR},
+    provider = google if google is not None else StaticTokenVerifier(tokens={
+        "admin": _token_claims(_ISSUER, _AUTHOR, administrator=True),
+        "member": _token_claims(_ISSUER, "member", administrator=False),
+        "former_admin": _token_claims(_ISSUER, _AUTHOR, administrator=False),
+        "other_subject": _token_claims(_ISSUER, "other-subject", administrator=True),
+        "missing_issuer": {
+            "client_id": _CLIENT_ID, "scopes": [], "sub": _AUTHOR, "groups": ["umbod-admins"],
+        },
     })
+    telemetry = replace(create_configured_mcp_telemetry(settings), invocation_log_sink=logs)
     publishing = await create_connector_publishing_store(persistence.database)
     runtime = ConnectorRuntime(
         connector_registrations=[], connector_tool_mappings=[],
         connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
         connector_publishing_store=publishing,
     )
-    config = PublicAppConfig(
-        settings=settings, connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(),
-        configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False,
-        api_base_url=None, persistence_runtime=persistence, auth_provider=google if google is not None else verifier,
-        telemetry=replace(create_configured_mcp_telemetry(settings), invocation_log_sink=logs),
-    )
     try:
+        if surface == "administrator":
+            if configured_settings is None:
+                def create_provider(_factory: MCPAuthProviderFactory, _settings: MCPAppSettings, _base_url: str) -> MCPAuthProvider:
+                    return provider
+
+                monkeypatch.setattr(MCPAuthProviderFactory, "create_for_base_url", create_provider)
+            app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry)
+        else:
+            public_provider = provider if configured_settings is None else MCPAuthProviderFactory().create(settings)
+            assert public_provider is not None
+            app = await _public_app(settings, runtime, persistence, public_provider, telemetry, with_proxy=surface == "proxy")
+        service = create_system_settings_service_with_defaults(persistence.database, defaults=ConfiguredSystemSettingsDefaults(settings))
+        async with app.router.lifespan_context(app):
+            yield _Harness(app, service, logs, persistence.database)
+    finally:
+        await persistence.shutdown()
+
+
+async def _public_app(
+    settings: MCPAppSettings, runtime: ConnectorRuntime, persistence: PersistenceRuntime,
+    provider: MCPAuthProvider, telemetry: McpTelemetryDependencies, *, with_proxy: bool,
+) -> Starlette:
+    if with_proxy:
         await ConnectorDefinitionStoreService(persistence.database, CONNECTOR_DEFINITION_TABLE).save(
             SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
                 connector_id="scope-test", display_name="Scope test", tool_name_prefix="scope_test",
                 endpoint_url="https://scope.example.test/mcp", public_path=_PROXY_PATH,
             )),
         )
-        await publishing.publish_connector("scope-test")
-        context = await create_runtime_context(
-            config, downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence.database),
-            openapi_adapters=create_configured_openapi_runtime_adapters(settings),
-        )
-        context.mcp.tool(_unrelated_tool, name="unrelated_tool")
-        app = await build_starlette_app(context)
-        service = create_system_settings_service_with_defaults(persistence.database, defaults=ConfiguredSystemSettingsDefaults(settings))
-        async with app.router.lifespan_context(app):
-            yield _Harness(app, service, logs, persistence.database)
-    finally:
-        await persistence.shutdown()
+        await (await create_connector_publishing_store(persistence.database)).publish_connector("scope-test")
+    config = PublicAppConfig(
+        settings=settings, connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(),
+        configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False,
+        api_base_url=None, persistence_runtime=persistence, auth_provider=provider, telemetry=telemetry,
+    )
+    context = await create_runtime_context(
+        config, downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence.database),
+        openapi_adapters=create_configured_openapi_runtime_adapters(settings),
+    )
+    return await build_starlette_app(context)
 
 
 def _payload(result: CallToolResult) -> dict[str, Any]:
@@ -160,23 +202,146 @@ def _failure(result: CallToolResult) -> dict[str, Any]:
     return result.meta["computerlove.tech/umbod"]["guidance"]
 
 
+def _authoring_calls(source: str, draft_id: str, revision_id: str) -> dict[str, dict[str, str]]:
+    revision = {"draft_id": draft_id, "revision_id": revision_id}
+    return {
+        _LIST: {},
+        _READ: {"draft_id": draft_id},
+        _CREATE: {"source": source},
+        _SAVE: {"draft_id": draft_id, "expected_revision_id": revision_id, "source": source},
+        _VALIDATE: revision,
+        _SUBMIT: revision,
+    }
+
+
 @pytest.mark.parametrize("mode", ["flat", "gateway", "codemode"])
-async def test_same_authenticated_session_observes_portable_drafts_toggle(
-    mode: Literal["flat", "gateway", "codemode"],
+@pytest.mark.parametrize("token", ["admin", "member"])
+async def test_shared_public_mcp_never_exposes_authoring_when_enabled(
+    mode: Literal["flat", "gateway", "codemode"], token: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with _harness(mode) as harness, harness.connect("author") as client:
+    async with _harness(monkeypatch, surface="public", mode=mode) as harness, harness.connect(token) as client:
+        await harness.set_enabled(True)
+        tools = {tool.name for tool in await client.list_tools()}
+        assert not _NAMES.intersection(tools)
+        assert ("admin_discover" in tools) == (token == "admin")
+        if mode != "flat":
+            search = await client.call_tool("search_tools", {"query": "portable connector create draft"})
+            assert all(name not in repr(search.content) for name in _NAMES)
+        for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items():
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+            assert result.is_error and result.structured_content is None and result.meta is None, name
+        assert await harness.authoring_state() == ([], [], [])
+
+
+@pytest.mark.parametrize("simulated_admin", [False, True])
+async def test_local_dev_http_profile_and_mcp_draft_author_agree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, simulated_admin: bool,
+) -> None:
+    token = jwt.encode({
+        "sub": "compose-author", "email": "raw@example.com", "groups": ["umbod-admins", "engineering"],
+    }, "", algorithm="none")
+    deployment = tmp_path / "availability.json"
+    deployment.write_text('{"connectors":[]}', encoding="utf-8")
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+    monkeypatch.setenv("UMBOD_PROFILE", "local")
+    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "inmemory")
+    monkeypatch.setenv("UMBOD_MCP_TEST_BEARER_TOKEN", token)
+    monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN", str(simulated_admin))
+    monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME", "Configured Name")
+    monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_EMAIL", "configured@example.com")
+    settings = load_app_config_without_env_file()
+    settings.rest.metrics_enabled = False
+    settings.mcp.metrics_enabled = False
+    app = create_app(settings, [])
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as rest:
+        profile = await rest.get("/api/me/profile", headers={"Authorization": f"Bearer {token}"})
+    assert profile.status_code == 200
+    assert profile.json()["user"] == {
+        "id": "compose-author", "email": "configured@example.com", "name": "Configured Name", "picture": None,
+    }
+    assert profile.json()["capabilities"]["administration"] is simulated_admin
+
+    shared = settings.model_copy(update={
+        "mcp_administrator": settings.mcp_administrator.model_copy(update={"hosting": "shared"}),
+    })
+    async with _harness(monkeypatch, surface="public", configured_settings=shared) as public, public.connect(token) as client:
+        tools = {tool.name for tool in await client.list_tools()}
+        assert ("admin_discover" in tools) is simulated_admin
+        assert _CREATE not in tools
+
+    async with _harness(monkeypatch, configured_settings=settings) as administrator, administrator.connect(token) as client:
+        await administrator.set_enabled(True)
+        assert (_CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
+        result = await client.call_tool(_CREATE, {"source": "local source"}, raise_on_error=False)
+        if simulated_admin:
+            head = _payload(await client.call_tool(_READ, {"draft_id": _payload(result)["draft_id"]}))
+            assert head["head_authored_by"] == {"issuer": LOCAL_DEVELOPMENT_ISSUER, "subject": profile.json()["user"]["id"]}
+        else:
+            assert result.is_error
+            assert await administrator.authoring_state() == ([], [], [])
+
+
+@pytest.mark.parametrize("surface", ["administrator", "public"])
+async def test_disabled_setting_hides_and_denies_all_authoring_tools(
+    surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(False)
+        assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
+        for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items():
+            assert (await client.call_tool(name, arguments, raise_on_error=False)).is_error, name
+        assert await harness.authoring_state() == ([], [], [])
+
+
+async def test_administrator_discovers_and_reads_portable_authoring_guide(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        resources = await client.list_resources()
+        guide = next(resource for resource in resources if str(resource.uri) == _AUTHORING_GUIDE)
+        assert guide.mime_type == "text/markdown"
+        create = next(tool for tool in await client.list_tools() if tool.name == _CREATE)
+        assert str(guide.uri) in (create.description or "")
+        content, = await client.read_resource(str(guide.uri))
+        assert isinstance(content, TextResourceContents)
+        assert content.mime_type == "text/markdown"
+        assert "umbod_sdk.connectors" in content.text
+        assert all(f"`{name}`" in content.text for name in _NAMES)
+
+        await harness.set_enabled(False)
+        assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
+        with pytest.raises(MCPError, match="Resource not found"):
+            await client.read_resource(_AUTHORING_GUIDE)
+
+
+@pytest.mark.parametrize(("surface", "token"), [
+    ("public", "admin"), ("administrator", "member"), ("administrator", "missing_issuer"),
+])
+async def test_authoring_guide_is_unavailable_outside_verified_administrator_access(
+    surface: Literal["public", "administrator"], token: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _harness(monkeypatch, surface=surface) as harness, harness.connect(token) as client:
+        await harness.set_enabled(True)
+        assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
+        with pytest.raises(MCPError, match="not found"):
+            await client.read_resource(_AUTHORING_GUIDE)
+
+
+async def test_same_administrator_session_observes_portable_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         session_id = client.transport.get_session_id()
         assert session_id is not None
         baseline = {tool.name for tool in await client.list_tools()}
         assert not _NAMES.intersection(baseline)
-        assert "unrelated_tool" in baseline
-        arguments = {"source": "def broken(:\n"}
-        assert (await client.call_tool(_CREATE, arguments, raise_on_error=False)).is_error
+        assert "admin_discover" in baseline
 
         await harness.set_enabled(True)
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert tools.keys() == baseline | _NAMES
-        required_fields = {_CREATE: {"source"}, _SAVE: {"source", "draft_id", "expected_revision_id"}, _VALIDATE: {"draft_id", "revision_id"}}
+        required_fields = {
+            _CREATE: {"source"}, _SAVE: {"source", "draft_id", "expected_revision_id"},
+            _VALIDATE: {"draft_id", "revision_id"}, _SUBMIT: {"draft_id", "revision_id"},
+        }
         for name, fields in required_fields.items():
             schema = tools[name].input_schema
             assert set(schema["required"]) == fields == schema["properties"].keys()
@@ -184,26 +349,66 @@ async def test_same_authenticated_session_observes_portable_drafts_toggle(
             for field in fields - {"source"}:
                 assert schema["properties"][field]["format"] == "uuid"
         assert tools[_CREATE].input_schema["properties"]["source"]["maxLength"] == 65536
-        if mode != "flat":
-            search = await client.call_tool("search_tools", {"query": "portable connector create draft"})
-            assert all(name not in repr(search.content) for name in _NAMES)
         assert "UTF-8" in (tools[_CREATE].description or "")
         assert "expected_revision_id" in (tools[_SAVE].description or "")
-        receipt = _payload(await client.call_tool(_CREATE, arguments))
-        assert receipt["source_sha256"] == sha256(arguments["source"].encode()).hexdigest()
-        draft = {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}
+        source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+        receipt = _payload(await client.call_tool(_CREATE, {"source": source}))
+        state = await harness.authoring_state()
 
         await harness.set_enabled(False)
         assert {tool.name for tool in await client.list_tools()} == baseline
-        for name, cached in ((_CREATE, arguments), (_SAVE, {**arguments, "draft_id": draft["draft_id"], "expected_revision_id": draft["revision_id"]}), (_VALIDATE, draft)):
-            assert (await client.call_tool(name, cached, raise_on_error=False)).is_error
-        assert not (await client.call_tool("unrelated_tool", {})).is_error
+        for name, arguments in _authoring_calls(source, receipt["draft_id"], receipt["revision_id"]).items():
+            guidance = _failure(await client.call_tool(name, arguments, raise_on_error=False))
+            assert guidance["error"]["code"] == "portable_drafts_disabled", name
+        assert await harness.authoring_state() == state
         assert client.transport.get_session_id() == session_id
 
 
-async def test_exact_revision_validation_is_offline_and_does_not_expose_source_or_actor() -> None:
+async def test_administrator_mcp_rejects_unauthenticated_authoring_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch) as harness, httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=harness.app), base_url="http://localhost",
+        headers={"Accept": "application/json, text/event-stream"},
+    ) as client:
+        await harness.set_enabled(True)
+        messages = [
+            {"method": "tools/list", "params": {}},
+            *(
+                {"method": "tools/call", "params": {"name": name, "arguments": arguments}}
+                for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items()
+            ),
+        ]
+        for request in messages:
+            response = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, **request})
+            assert response.status_code == 401
+            assert all(name not in response.text for name in _NAMES)
+        assert await harness.authoring_state() == ([], [], [])
+
+
+@pytest.mark.parametrize("token", ["member", "former_admin", "missing_issuer"])
+async def test_administrator_mcp_denies_authoring_without_current_privilege_and_verified_identity(
+    token: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as owner, harness.connect(token) as client:
+        await harness.set_enabled(True)
+        receipt = _payload(await owner.call_tool(_CREATE, {"source": source}))
+        state = await harness.authoring_state()
+        assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
+        unknown_name = "unknown_authoring_tool"
+        unknown = await client.call_tool(unknown_name, {}, raise_on_error=False)
+        assert unknown.is_error and unknown.structured_content is None
+        assert isinstance(unknown.content[0], TextContent)
+        for name, arguments in _authoring_calls(source, receipt["draft_id"], receipt["revision_id"]).items():
+            denied = await client.call_tool(name, arguments, raise_on_error=False)
+            assert denied.is_error and denied.structured_content is None
+            assert isinstance(denied.content[0], TextContent)
+            assert denied.content[0].text == unknown.content[0].text.replace(unknown_name, name)
+        assert await harness.authoring_state() == state
+
+
+async def test_exact_revision_validation_is_offline_and_does_not_expose_source_or_actor(monkeypatch: pytest.MonkeyPatch) -> None:
     source = _FIXTURE.read_text(encoding="utf-8")
-    async with _harness("flat") as harness, harness.connect("author") as client:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         private = f"# {_PRIVATE_SOURCE}\r\nimport requests\r\n"
         original = _payload(await client.call_tool(_CREATE, {"source": private}))
@@ -234,24 +439,94 @@ async def test_exact_revision_validation_is_offline_and_does_not_expose_source_o
             assert forbidden not in repr(private_records)
 
 
-@pytest.mark.parametrize("token", ["other_issuer", "other_subject"])
-async def test_draft_is_private_to_exact_issuer_and_subject(token: str) -> None:
-    async with _harness("flat") as harness, harness.connect("author") as owner, harness.connect(token) as stranger:
+@pytest.mark.parametrize("token", ["admin", "other_subject"])
+async def test_administrator_cannot_discover_or_author_pre_change_private_drafts(
+    token: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with _harness(monkeypatch) as harness, harness.connect(token) as admin:
         await harness.set_enabled(True)
-        receipt = _payload(await owner.call_tool(_CREATE, {"source": "not_a_connector = True"}))
-        command = {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}
-        inaccessible = _failure(await stranger.call_tool(_VALIDATE, command, raise_on_error=False))
-        missing = _failure(await stranger.call_tool(_VALIDATE, {**command, "draft_id": str(uuid4())}, raise_on_error=False))
-        assert inaccessible == missing
-        denied_save = await stranger.call_tool(_SAVE, {"draft_id": receipt["draft_id"], "expected_revision_id": receipt["revision_id"], "source": "0"}, raise_on_error=False)
-        assert _failure(denied_save) == missing
+        assert _NAMES <= {tool.name for tool in await admin.list_tools()}
+        draft_id, revision_id = str(uuid4()), str(uuid4())
+        async with harness.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.insert(DRAFT_TABLE, InsertCommand(row=DraftRow(
+                draft_id=draft_id, issuer=_ISSUER, subject=_AUTHOR, head_revision_id=revision_id,
+            )))
+            await session.insert(REVISION_TABLE, InsertCommand(row=RevisionRow(
+                draft_id=draft_id, revision_id=revision_id, source=source, source_sha256=sha256(source.encode()).hexdigest(),
+            )))
+        state = await harness.authoring_state()
+        legacy_calls = _authoring_calls(source, draft_id, revision_id)
+        missing_calls = _authoring_calls(source, str(uuid4()), revision_id)
+        assert _payload(await admin.call_tool(_LIST, {})) == {"drafts": [], "next_after_draft_id": None}
+        for name in (_READ, _SAVE, _VALIDATE, _SUBMIT):
+            inaccessible = _failure(await admin.call_tool(name, legacy_calls[name], raise_on_error=False))
+            missing = _failure(await admin.call_tool(name, missing_calls[name], raise_on_error=False))
+            assert inaccessible == missing
+            assert inaccessible["error"]["code"] == "draft_revision_not_found", name
+        assert await harness.authoring_state() == state
 
 
-async def test_enabled_drafts_remain_unavailable_without_a_verified_issuer() -> None:
-    async with _harness("flat") as harness, harness.connect("missing_issuer") as client:
+async def test_second_administrator_discovers_revises_and_submits_shared_draft(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    replacement = f"{source}\n# {_PRIVATE_SOURCE}\n\n"
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as creator, harness.connect("other_subject") as editor:
         await harness.set_enabled(True)
-        assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
-        assert (await client.call_tool(_CREATE, {"source": "1"}, raise_on_error=False)).is_error
+        receipt = _payload(await creator.call_tool(_CREATE, {"source": source}))
+        page = _payload(await editor.call_tool(_LIST, {"limit": 1}))
+        assert page["next_after_draft_id"] is None
+        [listed] = page["drafts"]
+        assert listed == {
+            "draft_id": receipt["draft_id"], "visibility": "shared", "head_revision_id": receipt["revision_id"],
+            "source_sha256": receipt["source_sha256"], "created_by": {"issuer": _ISSUER, "subject": _AUTHOR},
+            "head_authored_by": {"issuer": _ISSUER, "subject": _AUTHOR}, "validation": None,
+        }
+        draft = {"draft_id": listed["draft_id"]}
+        assert _payload(await editor.call_tool(_READ, draft)) == {**listed, "source": source}
+
+        revised = _payload(await editor.call_tool(_SAVE, {
+            **draft, "expected_revision_id": listed["head_revision_id"], "source": replacement,
+        }))
+        revision = {**draft, "revision_id": revised["revision_id"]}
+        validated = _payload(await editor.call_tool(_VALIDATE, revision))
+        assert validated["status"] == "valid"
+        assert _payload(await creator.call_tool(_READ, draft)) == {
+            **listed, "head_revision_id": revised["revision_id"], "source_sha256": sha256(replacement.encode()).hexdigest(),
+            "head_authored_by": {"issuer": _ISSUER, "subject": "other-subject"}, "source": replacement,
+            "validation": {"status": validated["status"], "profile_id": validated["profile_id"]},
+        }
+        submitted = _payload(await editor.call_tool(_SUBMIT, revision))
+        assert submitted["status"] == "inactive"
+        assert _payload(await creator.call_tool(_SUBMIT, revision)) == submitted
+        discovery_logs = [record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") in {_LIST, _READ}]
+        assert len(discovery_logs) == 3
+        for value in (_ISSUER, _AUTHOR, "other-subject", _PRIVATE_SOURCE, receipt["draft_id"], receipt["revision_id"]):
+            assert value not in repr(discovery_logs)
+
+
+async def test_draft_list_continues_after_the_returned_draft_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        draft_ids = sorted([
+            _payload(await client.call_tool(_CREATE, {"source": source}))["draft_id"]
+            for source in ("first", "second")
+        ])
+        first = _payload(await client.call_tool(_LIST, {"limit": 1}))
+        assert [row["draft_id"] for row in first["drafts"]] == draft_ids[:1]
+        assert first["next_after_draft_id"] == draft_ids[0]
+        last = _payload(await client.call_tool(_LIST, {"limit": 1, "after_draft_id": first["next_after_draft_id"]}))
+        assert [row["draft_id"] for row in last["drafts"]] == draft_ids[1:]
+        assert last["next_after_draft_id"] is None
+
+
+@pytest.mark.parametrize("arguments", [{"limit": 0}, {"limit": 101}, {"limit": True}, {"limit": "25"}, {"after_draft_id": "not-a-uuid"}])
+async def test_draft_list_rejects_invalid_page_arguments(
+    arguments: dict[str, int | str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        result = await client.call_tool(_LIST, arguments, raise_on_error=False)
+        assert _failure(result)["error"]["code"] == "invalid_arguments"
 
 
 async def test_google_verified_subject_can_author_without_an_issuer_claim(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -260,10 +535,11 @@ async def test_google_verified_subject_can_author_without_an_issuer_claim(monkey
         jwt_signing_key="portable-drafts-test-signing-key",
     )
     verify = AsyncMock(return_value=AccessToken(
-        token="author", client_id=_CLIENT_ID, scopes=provider.required_scopes, claims={"sub": _AUTHOR},
+        token="admin", client_id=_CLIENT_ID, scopes=provider.required_scopes,
+        claims={"sub": _AUTHOR, "groups": ["umbod-admins"]},
     ))
     monkeypatch.setattr(provider, "verify_token", verify)
-    async with _harness("flat", google=provider) as harness, harness.connect("author") as client:
+    async with _harness(monkeypatch, google=provider) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         assert _NAMES <= {tool.name for tool in await client.list_tools()}
         receipt = _payload(await client.call_tool(_CREATE, {"source": "1"}))
@@ -280,31 +556,32 @@ async def test_google_verified_subject_can_author_without_an_issuer_claim(monkey
     ],
 )
 async def test_create_rejects_bad_arguments_without_echoing_values(
-    arguments: dict[str, str], expected_code: str,
+    arguments: dict[str, str], expected_code: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with _harness("flat") as harness, harness.connect("author") as client:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         result = await client.call_tool(_CREATE, arguments, raise_on_error=False)
         assert _failure(result)["error"]["code"] == expected_code
         assert _PRIVATE_SOURCE not in repr(result)
 
 
-async def test_draft_tools_are_not_exposed_on_a_connector_scoped_proxy() -> None:
-    async with _harness("flat") as harness, harness.connect("author", _PROXY_PATH) as client:
+async def test_draft_tools_are_not_exposed_on_a_connector_scoped_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch, surface="proxy") as harness, harness.connect("admin", _PROXY_PATH) as client:
         await harness.set_enabled(True)
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
-        result = await client.call_tool(_CREATE, {"source": "1"}, raise_on_error=False)
-        guidance = _failure(result)
-        assert guidance["error"]["code"] == "draft_author_required"
-        assert guidance["operation_state"] == "not_started"
+        for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items():
+            assert (await client.call_tool(name, arguments, raise_on_error=False)).is_error, name
+        assert await harness.authoring_state() == ([], [], [])
 
 
 async def test_uncertain_draft_write_requires_inspection_and_hides_storage_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def write_unconfirmed(_store: DatabaseDraftStore, _author: DraftAuthor, _revision: DraftRevision) -> None:
+    async def write_unconfirmed(
+        _store: DatabaseDraftStore, _author: AdministratorDraftAuthor, _revision: DraftRevision,
+    ) -> None:
         raise DraftWriteUnconfirmed(_PRIVATE_SOURCE)
 
     monkeypatch.setattr(DatabaseDraftStore, "create", write_unconfirmed)
-    async with _harness("flat") as harness, harness.connect("author") as client:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         result = await client.call_tool(_CREATE, {"source": _PRIVATE_SOURCE}, raise_on_error=False)
         guidance = _failure(result)
@@ -321,7 +598,7 @@ async def test_validator_startup_failure_reports_that_validation_did_not_start(
         raise OSError(_PRIVATE_SOURCE)
 
     monkeypatch.setattr("umbod.mcp.portable_drafts.open_portable_draft_validator", validation_unavailable)
-    async with _harness("flat") as harness, harness.connect("author") as client:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         receipt = _payload(await client.call_tool(_CREATE, {"source": "1"}))
         result = await client.call_tool(_VALIDATE, {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}, raise_on_error=False)
@@ -337,7 +614,7 @@ async def test_validator_outage_is_a_tool_error_not_a_source_verdict(monkeypatch
         raise DraftValidationUnavailable(_PRIVATE_SOURCE)
 
     monkeypatch.setattr(PortableDraftValidation, "validate_saved_revision", validate_unavailable)
-    async with _harness("flat") as harness, harness.connect("author") as client:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         receipt = _payload(await client.call_tool(_CREATE, {"source": _PRIVATE_SOURCE}))
         result = await client.call_tool(_VALIDATE, {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}, raise_on_error=False)
@@ -345,27 +622,13 @@ async def test_validator_outage_is_a_tool_error_not_a_source_verdict(monkeypatch
         assert _PRIVATE_SOURCE not in repr(result)
 
 
-async def test_admin_can_submit_only_owned_exact_revision_while_enabled() -> None:
+async def test_administrator_submits_exact_revision_without_publishing(monkeypatch: pytest.MonkeyPatch) -> None:
     source = f"{_SUBMISSION_FIXTURE.read_text(encoding='utf-8')}\n# {_PRIVATE_SOURCE}"
-    async with (
-        _harness("flat") as harness, harness.connect("admin") as admin,
-        harness.connect("author") as member, harness.connect("other_admin") as stranger,
-    ):
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as admin:
         session_id = admin.transport.get_session_id()
         assert not connector_tool_name_available("portable_connector", "submit_revision")
         assert not connector_tool_name_available("another_connector", _SUBMIT)
-        assert _SUBMIT not in {tool.name for tool in await admin.list_tools()}
-        nonexistent = {"draft_id": str(uuid4()), "revision_id": str(uuid4())}
-        assert _failure(await admin.call_tool(_SUBMIT, nonexistent, raise_on_error=False))["error"]["code"] == "portable_drafts_disabled"
-
         await harness.set_enabled(True)
-        tools = {tool.name: tool for tool in await admin.list_tools()}
-        schema = tools[_SUBMIT].input_schema
-        assert set(schema["required"]) == schema["properties"].keys() == {"draft_id", "revision_id"}
-        assert schema["additionalProperties"] is False
-        assert {item["format"] for item in schema["properties"].values()} == {"uuid"}
-        member_tools = {tool.name for tool in await member.list_tools()}
-        assert _NAMES <= member_tools and _SUBMIT not in member_tools
 
         saved = _payload(await admin.call_tool(_CREATE, {"source": source}))
         revision = {"draft_id": saved["draft_id"], "revision_id": saved["revision_id"]}
@@ -375,12 +638,6 @@ async def test_admin_can_submit_only_owned_exact_revision_while_enabled() -> Non
             "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
             "source": source.replace("Workspace", "Changed workspace"),
         }))
-        assert _failure(await member.call_tool(_SUBMIT, revision, raise_on_error=False))["error"]["code"] == "portable_submission_administrator_required"
-        denied = _failure(await stranger.call_tool(_SUBMIT, revision, raise_on_error=False))
-        missing = _failure(await stranger.call_tool(_SUBMIT, nonexistent, raise_on_error=False))
-        assert denied == missing
-        assert denied["error"]["code"] == "draft_revision_not_found"
-        assert await harness.managed_records() == []
         bad_input = await admin.call_tool(_SUBMIT, {**revision, "report": _PRIVATE_SOURCE}, raise_on_error=False)
         assert _failure(bad_input)["error"]["code"] == "invalid_arguments"
         assert _PRIVATE_SOURCE not in repr(bad_input)
@@ -400,15 +657,8 @@ async def test_admin_can_submit_only_owned_exact_revision_while_enabled() -> Non
         assert not {"source", "subject", "issuer", "manifest"}.intersection(row.model_dump())
         conflict = await admin.call_tool(_SUBMIT, {**revision, "revision_id": head["revision_id"]}, raise_on_error=False)
         assert _failure(conflict)["error"]["code"] == "portable_submission_conflict"
-        assert "configuration_probe" not in {tool.name for tool in await admin.list_tools()}
-
-        await harness.set_enabled(False)
-        assert _SUBMIT not in {tool.name for tool in await admin.list_tools()}
-        assert _failure(await admin.call_tool(_SUBMIT, revision, raise_on_error=False))["error"]["code"] == "portable_drafts_disabled"
-        assert await harness.managed_records() == records
-        assert admin.transport.get_session_id() == session_id
-        await harness.set_enabled(True)
-        assert _payload(await admin.call_tool(_SUBMIT, revision)) == submitted
+        publishing = await create_connector_publishing_store(harness.database)
+        assert not await publishing.is_published(portable_permission_id(UUID(submitted["connector_id"])))
 
         private_logs = [
             record for record in harness.logs.invocation_records() if record.attributes.get("mcp.tool.name") == _SUBMIT
@@ -416,6 +666,57 @@ async def test_admin_can_submit_only_owned_exact_revision_while_enabled() -> Non
         assert private_logs
         for forbidden in (*revision.values(), _ISSUER, _AUTHOR, _CLIENT_ID, session_id, _PRIVATE_SOURCE):
             assert forbidden not in repr(private_logs)
+
+
+async def test_submitting_a_portable_http_revision_keeps_it_inactive(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _FIXTURE.read_text(encoding="utf-8").replace(
+        'configuration={"type": "object",',
+        'configuration={"type": "object", "additionalProperties": False,',
+    )
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as admin:
+        await harness.set_enabled(True)
+        saved = _payload(await admin.call_tool(_CREATE, {"source": source}))
+        revision = {key: saved[key] for key in ("draft_id", "revision_id")}
+        submitted = _payload(await admin.call_tool(_SUBMIT, revision))
+
+        assert submitted["revision_id"] == saved["revision_id"]
+        assert submitted["status"] == "inactive"
+        assert _payload(await admin.call_tool(_SUBMIT, revision)) == submitted
+        published = await create_connector_publishing_store(harness.database)
+        assert not await published.is_published(portable_permission_id(UUID(submitted["connector_id"])))
+
+
+async def test_saving_and_validating_a_new_revision_does_not_change_the_published_pin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client, harness.connect("other_subject") as editor:
+        await harness.set_enabled(True)
+        saved = _payload(await client.call_tool(_CREATE, {"source": source}))
+        revision = {key: saved[key] for key in ("draft_id", "revision_id")}
+        submitted = _payload(await client.call_tool(_SUBMIT, revision))
+        connector_id = UUID(submitted["connector_id"])
+        publication_id = portable_permission_id(connector_id)
+        publishing = await create_connector_publishing_store(harness.database)
+        await publishing.publish_connector(publication_id)
+        reader = DatabasePinnedPortableSourceReader(harness.database)
+        published = await reader.read_pinned_source(connector_id)
+        listed = {tool.name for tool in await client.list_tools()}
+
+        updated = _payload(await editor.call_tool(_SAVE, {
+            "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
+            "source": source.replace("Workspace", "Updated workspace"),
+        }))
+        edited_revision = {"draft_id": updated["draft_id"], "revision_id": updated["revision_id"]}
+        validation = _payload(await editor.call_tool(_VALIDATE, edited_revision))
+        conflict = _failure(await editor.call_tool(_SUBMIT, edited_revision, raise_on_error=False))
+
+        assert conflict["error"]["code"] == "portable_submission_conflict"
+        assert validation["status"] == "valid"
+        assert updated["source_sha256"] != published.source_sha256
+        assert await publishing.is_published(publication_id)
+        assert await reader.read_pinned_source(connector_id) == published
+        assert {tool.name for tool in await client.list_tools()} == listed
 
 
 @pytest.mark.parametrize(
@@ -432,13 +733,15 @@ async def test_admin_can_submit_only_owned_exact_revision_while_enabled() -> Non
         ('"title": "Workspace"', '"$ref": "#"', "portable_submission_unsupported_configuration"),
         ('"title": "Workspace"', '"default": "private-source-marker"', "portable_submission_unsupported_configuration"),
         ('"additionalProperties": False', '"additionalProperties": True', "portable_submission_unsupported_configuration"),
-        ('    configuration={', '    http_targets={"api": "https://example.invalid"},\n    configuration={', "portable_submission_unsupported_manifest"),
-        ('from umbod_sdk.connectors import Connector', 'def broken(:', "portable_submission_invalid_revision"),
+        ('from umbod_sdk.connectors import ConfigurationCheckResult, Connector', 'def broken(:',
+         "portable_submission_invalid_revision"),
     ],
 )
-async def test_submit_refuses_ineligible_revision_without_writing(old: str, new: str, expected_code: str) -> None:
+async def test_submit_refuses_ineligible_revision_without_writing(
+    old: str, new: str, expected_code: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8").replace(old, new)
-    async with _harness("flat") as harness, harness.connect("admin") as client:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         stored = _payload(await client.call_tool(_CREATE, {"source": source}))
         result = await client.call_tool(_SUBMIT, {
@@ -451,23 +754,24 @@ async def test_submit_refuses_ineligible_revision_without_writing(old: str, new:
         assert await harness.managed_records() == []
 
 
-async def test_unreadable_settings_hide_and_deny_cached_submit(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _harness("flat") as harness, harness.connect("admin") as client:
+async def test_unreadable_settings_hide_and_deny_cached_authoring_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        assert _SUBMIT in {tool.name for tool in await client.list_tools()}
-        stored = _payload(await client.call_tool(_CREATE, {"source": _SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
+        assert _NAMES <= {tool.name for tool in await client.list_tools()}
+        source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+        stored = _payload(await client.call_tool(_CREATE, {"source": source}))
+        state = await harness.authoring_state()
 
         async def unavailable(_service: SystemSettingsService) -> bool:
             raise RuntimeError(_PRIVATE_SOURCE)
 
         monkeypatch.setattr(SystemSettingsService, "allows_portable_connector_drafts", unavailable)
-        assert _SUBMIT not in {tool.name for tool in await client.list_tools()}
-        result = await client.call_tool(_SUBMIT, {
-            "draft_id": stored["draft_id"], "revision_id": stored["revision_id"],
-        }, raise_on_error=False)
-        assert _failure(result)["error"]["code"] == "portable_drafts_disabled"
-        assert _PRIVATE_SOURCE not in repr(result)
-        assert await harness.managed_records() == []
+        assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
+        for name, arguments in _authoring_calls(source, stored["draft_id"], stored["revision_id"]).items():
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+            assert _failure(result)["error"]["code"] == "portable_drafts_disabled", name
+            assert _PRIVATE_SOURCE not in repr(result)
+        assert await harness.authoring_state() == state
 
 
 async def test_overlapping_submissions_of_same_revision_share_one_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -486,7 +790,9 @@ async def test_overlapping_submissions_of_same_revision_share_one_receipt(monkey
         await release_validation.wait()
         return await validate(validator, revision)
 
-    async def track_read(store: DatabaseDraftStore, author: DraftAuthor, draft_id: UUID, revision_id: UUID) -> DraftRevision:
+    async def track_read(
+        store: DatabaseDraftStore, author: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID,
+    ) -> DraftRevision:
         nonlocal read_count
         revision = await read(store, author, draft_id, revision_id)
         read_count += 1
@@ -496,7 +802,7 @@ async def test_overlapping_submissions_of_same_revision_share_one_receipt(monkey
 
     monkeypatch.setattr(PortableDraftValidation, "validate_saved_revision", pause_validation)
     monkeypatch.setattr(DatabaseDraftStore, "read", track_read)
-    async with _harness("flat") as harness, harness.connect("admin") as first, harness.connect("admin") as second:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as first, harness.connect("other_subject") as second:
         await harness.set_enabled(True)
         stored = _payload(await first.call_tool(_CREATE, {"source": _SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
         revision = {key: stored[key] for key in ("draft_id", "revision_id")}
@@ -521,7 +827,7 @@ async def test_submit_uncertain_write_reports_safe_inspection_guidance(monkeypat
 
     monkeypatch.setattr(DatabaseManagedConnectorStore, "submit", unconfirmed)
     source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness("flat") as harness, harness.connect("admin") as client:
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         stored = _payload(await client.call_tool(_CREATE, {"source": source}))
         result = await client.call_tool(_SUBMIT, {

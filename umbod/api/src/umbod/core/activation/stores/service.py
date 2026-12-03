@@ -4,6 +4,7 @@ from umbod.core.messaging.stores.event_stream import append_event_in_session
 from datetime import UTC, datetime
 
 from umbod.core.activation.domain import (
+    ActivationConnectorKind,
     ActivationStatus,
     CapabilityActivationState,
     CapabilityRef,
@@ -19,8 +20,8 @@ from umbod.core.activation.stores.schema import (
     CapabilityActivationStateRecord,
 )
 from umbod.core.capabilities.domain import CapabilityKind
-from umbod.core.invocation import ConnectorKind
 from umbod.core.persistence import (
+    AllFields,
     AllOf,
     Database,
     DatabaseSession,
@@ -87,6 +88,24 @@ class CapabilityActivationStoreService:
         async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
             return await get_status_in_session(session, ref)
 
+    async def get_connector_statuses(
+        self, connector_kind: ActivationConnectorKind, connector_id: str, capability_kind: CapabilityKind,
+    ) -> dict[str, ActivationStatus]:
+        async with self._database.read_session() as session:
+            rows = await session.find_many(
+                self._activation_states,
+                Query(
+                    AllOf((
+                        Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND, connector_kind),
+                        Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, connector_id),
+                        Equals(CAPABILITY_ACTIVATION_STATE_CAPABILITY_KIND, capability_kind),
+                    )),
+                    AllFields(),
+                    Unordered(),
+                ),
+            )
+        return {row.capability_key: ActivationStatus(row.status) for row in rows}
+
     async def set_status(self, ref: CapabilityRef, status: ActivationStatus) -> None:
         await self.set_statuses((CapabilityActivationState(ref=ref, activation_status=status),))
 
@@ -105,7 +124,7 @@ class CapabilityActivationStoreService:
 
     async def reconcile(
         self,
-        connector_kind: ConnectorKind,
+        connector_kind: ActivationConnectorKind,
         connector_id: str,
         capability_kind: CapabilityKind,
         current_keys: tuple[str, ...],

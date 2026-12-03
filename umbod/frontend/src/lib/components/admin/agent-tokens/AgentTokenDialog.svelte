@@ -11,7 +11,14 @@
   let { state }: { state: AgentTokensState } = $props();
   const id = $props.id();
   const dialog = $derived(state.dialog);
-  const title = $derived(dialog.kind === 'issued' ? dialog.title : dialog.kind === 'rotate' ? 'Rotate agent token' : dialog.kind === 'revoke' ? 'Revoke agent token?' : 'Create agent token');
+  const titles = {
+    closed: '',
+    create: 'Create agent token',
+    rotate: 'Rotate agent token',
+    revoke: 'Revoke agent token?',
+    delete: 'Delete agent token?'
+  };
+  const title = $derived(dialog.kind === 'issued' ? dialog.title : titles[dialog.kind]);
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -26,13 +33,21 @@
       <CopyableValue value={dialog.token} inlineLabel="agent token" />
       <div class="actions"><Button variant="secondary" onclick={state.close} {@attach (button: HTMLButtonElement): void => button.focus()}>Done</Button></div>
     </div>
-  {:else if dialog.kind === 'revoke'}
+  {:else if dialog.kind === 'revoke' || dialog.kind === 'delete'}
     <div class="result">
-      <p>Revoke the token for <strong>{dialog.agent.display_name}</strong>? It will stop working on the next request.</p>
+      {#if dialog.kind === 'delete'}
+        <p>Delete the revoked token for <strong>{dialog.agent.display_name}</strong>?</p>
+      {:else}
+        <p>Revoke the token for <strong>{dialog.agent.display_name}</strong>? It will stop working on the next request.</p>
+      {/if}
       <p>Agent ID: <code>{dialog.agent.agent_id}</code></p>
       <div class="actions">
         <Button variant="secondary" data-dialog-cancel disabled={state.pending} onclick={state.close}>Cancel</Button>
-        <LoadingButton variant="danger" label="Revoke token" loadingLabel="Revoking…" loading={state.pending} onclick={state.revoke} />
+        {#if dialog.kind === 'delete'}
+          <LoadingButton variant="danger" label="Delete token" loadingLabel="Deleting…" loading={state.pending} onclick={state.deleteRevoked} />
+        {:else}
+          <LoadingButton variant="danger" label="Revoke token" loadingLabel="Revoking…" loading={state.pending} onclick={state.revoke} />
+        {/if}
       </div>
     </div>
   {:else}

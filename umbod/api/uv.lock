@@ -2075,35 +2075,6 @@ wheels = [
 
 [[package]]
 name = "umbod"
-version = "0.1.0"
-source = { editable = "../../packages/umbod-sdk" }
-dependencies = [
-    { name = "jsonschema" },
-    { name = "packaging" },
-    { name = "pydantic" },
-    { name = "referencing" },
-    { name = "typer" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "packaging", specifier = ">=26.3" },
-    { name = "pydantic", specifier = ">=2.14.3" },
-    { name = "referencing", specifier = ">=0.37.0" },
-    { name = "typer", specifier = ">=0.29.1" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pydantic-monty", specifier = "==1.6.0" },
-    { name = "pytest", specifier = ">=9.2.0" },
-    { name = "pytest-cov", specifier = ">=7.1.0,<8" },
-    { name = "ruff", specifier = ">=0.17.5" },
-]
-
-[[package]]
-name = "umbod-core"
 version = "0.0.1b2"
 source = { editable = "." }
 dependencies = [
@@ -2113,6 +2084,7 @@ dependencies = [
     { name = "fastmcp", extra = ["apps", "code-mode"] },
     { name = "fastmcp-slim", extra = ["client"] },
     { name = "googleapis-common-protos" },
+    { name = "h11" },
     { name = "httpcore" },
     { name = "httpcore2" },
     { name = "httpx" },
@@ -2129,7 +2101,7 @@ dependencies = [
     { name = "referencing" },
     { name = "starlette" },
     { name = "typer" },
-    { name = "umbod" },
+    { name = "umbod-sdk" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -2182,6 +2154,7 @@ requires-dist = [
     { name = "fastmcp", extras = ["apps", "code-mode"], specifier = "==4.2.6" },
     { name = "fastmcp-slim", extras = ["client"], specifier = "==4.2.6" },
     { name = "googleapis-common-protos", specifier = ">=1.76.0,<2" },
+    { name = "h11", specifier = ">=0.16,<0.17" },
     { name = "httpcore", specifier = "==1.0.9" },
     { name = "httpcore2", specifier = "==2.16.2" },
     { name = "httpx", specifier = ">=0.28.1" },
@@ -2198,7 +2171,7 @@ requires-dist = [
     { name = "referencing", specifier = "==0.37.0" },
     { name = "starlette", specifier = ">=1.10.0" },
     { name = "typer", specifier = ">=0.29.1" },
-    { name = "umbod", editable = "../../packages/umbod-sdk" },
+    { name = "umbod-sdk", editable = "../../packages/umbod-sdk" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
 ]
 
@@ -2241,6 +2214,35 @@ telemetry-serialization = [
     { name = "googleapis-common-protos", specifier = ">=1.76.0,<2" },
     { name = "opentelemetry-proto", specifier = ">=1.45.2,<2" },
     { name = "protobuf", specifier = ">=7.36.2,<8" },
+]
+
+[[package]]
+name = "umbod-sdk"
+version = "0.1.0"
+source = { editable = "../../packages/umbod-sdk" }
+dependencies = [
+    { name = "jsonschema" },
+    { name = "packaging" },
+    { name = "pydantic" },
+    { name = "referencing" },
+    { name = "typer" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "packaging", specifier = ">=26.3" },
+    { name = "pydantic", specifier = ">=2.14.3" },
+    { name = "referencing", specifier = ">=0.37.0" },
+    { name = "typer", specifier = ">=0.29.1" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pydantic-monty", specifier = "==1.6.0" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "pytest-cov", specifier = ">=7.1.0,<8" },
+    { name = "ruff", specifier = ">=0.17.5" },
 ]
 
 [[package]]

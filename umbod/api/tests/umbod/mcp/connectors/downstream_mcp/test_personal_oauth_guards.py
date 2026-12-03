@@ -9,6 +9,9 @@ from datetime import UTC, datetime
 import pytest
 import pytest_asyncio
 from fastmcp import Client, FastMCP
+
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from pydantic import SecretStr
@@ -59,7 +62,7 @@ class RejectingDownstreamFactory:
     def __init__(self) -> None:
         self.created: list[DiscoverDownstreamTools] = []
 
-    def create(self, command: DiscoverDownstreamTools) -> Client:
+    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
         self.created.append(command)
         raise AssertionError("Downstream access must not occur")
 
@@ -234,9 +237,9 @@ async def test_materialized_template_resource_rechecks_ownership_before_cached_r
     def item_resource(item: str) -> str:
         return "shared-content-" + item
 
-    def create_backend(command: DiscoverDownstreamTools) -> Client:
+    def create_backend(command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
         ownership.factory.created.append(command)
-        return Client(downstream)
+        return wrap_proxy_client(Client(downstream))
 
     monkeypatch.setattr(ownership.factory, "create", create_backend)
     template = (await ownership.provider.list_resource_templates())[0]
@@ -322,9 +325,9 @@ async def test_template_cached_read_rechecks_full_admission(
         calls.append(item)
         return item
 
-    def create_backend(command: DiscoverDownstreamTools) -> Client:
+    def create_backend(command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
         ownership.factory.created.append(command)
-        return Client(downstream)
+        return wrap_proxy_client(Client(downstream))
 
     monkeypatch.setattr(ownership.factory, "create", create_backend)
     template = (await ownership.provider.list_resource_templates())[0]

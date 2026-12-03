@@ -36,7 +36,7 @@ __all__ = [
     "ReplaceDownstreamConnectorAggregate",
     "ReplaceHealth",
     "UnpublishConnector",
-    "UpdatePublishedConnectorPrefix",
+    "UpdateDownstreamConnectorMetadata",
     "no_downstream_connector_mutation_fault",
     "utc_clock",
 ]
@@ -76,7 +76,7 @@ _EXPORTS: dict[str, str] = {
     "ReplaceDownstreamConnectorAggregate": ".unit_of_work",
     "ReplaceHealth": ".unit_of_work",
     "UnpublishConnector": ".unit_of_work",
-    "UpdatePublishedConnectorPrefix": ".unit_of_work",
+    "UpdateDownstreamConnectorMetadata": ".unit_of_work",
     "no_downstream_connector_mutation_fault": ".unit_of_work",
     "utc_clock": ".aggregate_unit_of_work",
 }

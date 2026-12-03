@@ -60,7 +60,7 @@ def application_settings(*, administrator: bool = True, enabled: bool = True) ->
         mcp={'auth_mode': 'single_test_user', 'test_bearer_token': token, 'stateless_http': True, 'metrics_enabled': True},
         mcp_administrator={'hosting': 'separate', 'base_url': 'https://administrator.example.test'},
         endpoints={'mcp_base_url': 'http://public.example.test'},
-        admin_authentication={'membership_claim': 'groups', 'required_membership': 'administrators'},
+        admin_authentication={'membership_claim': 'groups', 'required_membership': 'administrators', 'simulated_admin': administrator},
         feature_toggles={'mcp_administrator_enabled': enabled},
         connector_security={'configuration_secret': 'test-administrator-configuration-secret'},
     )

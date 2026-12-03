@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { connectorToolActivationBatchRequestSchema, connectorToolActivationBatchResponseSchema } from '../../connectors.js';
+import { invocationPolicyModeSchema } from '../../invocation-policy.js';
 
 export const portableConnectorSummarySchema = z.object({
   connector_id: z.uuid(),
@@ -27,12 +29,56 @@ export const portableConnectorConfigurationSchema = z.object({
   configuration: z.record(z.string(), z.string()).nullable()
 });
 
-export const replacePortableConfigurationSchema = z.strictObject({
+export const portableConfigurationInputSchema = z.strictObject({
   configuration: z.record(z.string(), z.string())
 });
 
+export const portableConnectorToolsSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('available'),
+    tools: z.array(z.object({
+      operation_name: z.string(),
+      description: z.string(),
+      input_schema: z.record(z.string(), z.json())
+    }))
+  }),
+  z.object({ status: z.literal('unavailable') })
+]);
+
+const portableRuntimeDiagnosticSchema = z.enum([
+  'ready', 'not_configured', 'missing_http_authentication', 'unchecked', 'rejected', 'unsupported_deployment', 'unsupported_inventory',
+  'pinned_source_unavailable', 'temporarily_unavailable', 'preparation_failed'
+]);
+
+export const portableRuntimeEligibilityErrorSchema = z.object({
+  detail: z.object({ code: z.literal('portable_runtime_not_eligible'), reason: portableRuntimeDiagnosticSchema })
+});
+
+export const portableConnectorRuntimeSchema = z.object({
+  supported: z.boolean(),
+  published: z.boolean(),
+  ready: z.boolean(),
+  diagnostic: portableRuntimeDiagnosticSchema,
+  can_publish: z.boolean(),
+  tools: z.array(z.object({
+    operation_name: z.string(),
+    enabled: z.boolean(),
+    can_enable: z.boolean(),
+    invocation_mode: invocationPolicyModeSchema,
+    policy_revision: z.int().nonnegative()
+  }))
+});
+
+export const portableToolActivationBatchRequestSchema = connectorToolActivationBatchRequestSchema;
+export const portableToolActivationBatchResponseSchema = connectorToolActivationBatchResponseSchema.extend({ connector_id: z.uuid() });
+
+export type PortableRuntimeDiagnostic = z.infer<typeof portableRuntimeDiagnosticSchema>;
+export type PortableToolActivationBatchRequest = z.infer<typeof portableToolActivationBatchRequestSchema>;
+export type PortableToolActivationBatchResponse = z.infer<typeof portableToolActivationBatchResponseSchema>;
+export type PortableConnectorRuntime = z.infer<typeof portableConnectorRuntimeSchema>;
+export type PortableConnectorTools = z.infer<typeof portableConnectorToolsSchema>;
 export type PortableConnectorSummary = z.infer<typeof portableConnectorSummarySchema>;
 export type PortableConnectorList = z.infer<typeof portableConnectorListSchema>;
 export type PortableConnectorField = z.infer<typeof portableConnectorFieldSchema>;
 export type PortableConnectorConfiguration = z.infer<typeof portableConnectorConfigurationSchema>;
-export type ReplacePortableConfiguration = z.infer<typeof replacePortableConfigurationSchema>;
+export type PortableConfigurationInput = z.infer<typeof portableConfigurationInputSchema>;

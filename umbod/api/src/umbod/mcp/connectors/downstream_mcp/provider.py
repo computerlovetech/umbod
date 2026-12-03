@@ -8,16 +8,24 @@ import logging
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from contextvars import ContextVar, Token
+from umbod.mcp.connector_scope import _REQUEST_CONNECTOR_SCOPE as _REQUEST_CONNECTOR_SCOPE
+from umbod.mcp.connector_scope import current_request_connector_scope
+from umbod.mcp.connector_scope import reset_request_connector_scope as reset_request_connector_scope
+from umbod.mcp.connector_scope import set_request_connector_scope as set_request_connector_scope
 from functools import partial
 from copy import deepcopy
 from typing import Any
-from fastmcp.client import Client
+from umbod.infrastructure import (
+    DownstreamMcpProxyClient,
+    create_proxy_prompt,
+    create_proxy_resource,
+    create_proxy_template,
+    create_proxy_tool,
+)
 from fastmcp.prompts import Prompt
 from fastmcp.resources import Resource, ResourceTemplate
 from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.base import Provider
-from fastmcp.server.providers.proxy import ProxyTemplate, ProxyTool
 from fastmcp.tools import ToolResult
 from fastmcp.tools.base import Tool
 from mcp.types import Prompt as McpPrompt, Resource as McpResource, ResourceTemplate as McpResourceTemplate
@@ -59,14 +67,6 @@ def _log_collisions(capability_kind: str, owners: Mapping[str, list[str]]) -> No
         conflicting_owners = sorted(owners[identifier])
         if len(conflicting_owners) > 1:
             logger.warning('Downstream MCP capability collision', extra={'capability_kind': capability_kind, 'identifier': identifier, 'owners': conflicting_owners})
-_REQUEST_CONNECTOR_SCOPE: ContextVar[str] = ContextVar('downstream_mcp_connector_scope', default='')
-
-def set_request_connector_scope(connector_id: str) -> Token[str]:
-    return _REQUEST_CONNECTOR_SCOPE.set(connector_id)
-
-def reset_request_connector_scope(token: Token[str]) -> None:
-    _REQUEST_CONNECTOR_SCOPE.reset(token)
-
 @dataclass(frozen=True)
 class IndexedDownstreamPrompt:
     connector_id: str
@@ -240,7 +240,7 @@ class DownstreamMcpToolRuntimeProvider(Provider):
         except DownstreamRuntimeUnavailable as error:
             raise ToolError("Downstream capability is not available") from error
 
-    async def _create_capability_client(self, identity: CapabilityIdentity) -> Client:
+    async def _create_capability_client(self, identity: CapabilityIdentity) -> DownstreamMcpProxyClient:
         runtime = self._operation_runtime()
         try:
             shared = await runtime.resolve(identity)
@@ -252,12 +252,12 @@ class DownstreamMcpToolRuntimeProvider(Provider):
         return self._personal_discovery.operation(self._active_scope())
 
     def _active_scope(self) -> str:
-        return self._connector_scope or _REQUEST_CONNECTOR_SCOPE.get()
+        return self._connector_scope or current_request_connector_scope()
 
     def _materialize_tool(self, connector_id: str, tool_name_prefix: str, catalog_tool: DiscoveredTool, connector_name: str) -> Tool:
         identity = CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="tool", capability_key=catalog_tool.identity.downstream_name)
         client_factory = partial(self._create_capability_client, identity)
-        backend_tool = ProxyTool(client_factory=client_factory, name=catalog_tool.identity.downstream_name, **tool_descriptor_options(catalog_tool))
+        backend_tool = create_proxy_tool(client_factory, catalog_tool.identity.downstream_name, tool_descriptor_options(catalog_tool))
         public_name = self._public_tool_name(connector_id, tool_name_prefix, backend_tool.name)
         self._signals.tool_inventory_observed.send(ToolInventoryObserved((self._invocation_identity(connector_id, connector_name, catalog_tool, public_name),)))
         return AuthorizedDownstreamProxyTool(identity=self._invocation_identity(connector_id, connector_name, catalog_tool, public_name), backend_tool=backend_tool, ensure_access=partial(self._ensure_capability_access, identity), public_name=public_name, execution_pipeline=self._execution_pipelines.create(connector_name, downstream_result_is_error))
@@ -408,7 +408,7 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
             "operation_name": prompt.name,
         }
         raw_prompt = McpPrompt(name=prompt.name, title=prompt.title, description=prompt.description, arguments=[argument.model_dump(exclude_none=True) for argument in prompt.arguments], icons=list(prompt.icons), _meta=meta)
-        backend = SharedDownstreamPrompt.from_mcp_prompt(partial(self._create_capability_client, CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="prompt", capability_key=prompt.name)), raw_prompt)
+        backend = create_proxy_prompt(partial(self._create_capability_client, CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="prompt", capability_key=prompt.name)), raw_prompt, SharedDownstreamPrompt)
         backend._backend_name = prompt.name
         backend.name = mangle_public_tool_name(connector_id, prompt.name)
         return backend
@@ -423,7 +423,7 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
             "operation_name": resource.uri,
         }
         raw_resource = McpResource(name=resource.name, title=resource.title, uri=resource.uri, description=resource.description, mimeType=resource.mime_type or None, size=resource.size or None, icons=list(resource.icons), annotations=resource.annotations or None, _meta=meta)
-        return SharedDownstreamResource.from_mcp_resource(partial(self._create_capability_client, CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource", capability_key=resource.uri)), raw_resource)
+        return create_proxy_resource(partial(self._create_capability_client, CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource", capability_key=resource.uri)), raw_resource, SharedDownstreamResource)
 
     def _materialize_template(self, connector_id: str, template: DiscoveredResourceTemplate) -> ResourceTemplate:
         template = template.model_copy(deep=True)
@@ -436,7 +436,7 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
         }
         raw_template = McpResourceTemplate(name=template.name, title=template.title, uriTemplate=template.uri_template, description=template.description, mimeType=template.mime_type or None, icons=list(template.icons), annotations=template.annotations or None, _meta=meta)
         identity = CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource_template", capability_key=template.uri_template)
-        backend = ProxyTemplate.from_mcp_template(partial(self._create_capability_client, identity), raw_template)
+        backend = create_proxy_template(partial(self._create_capability_client, identity), raw_template)
         return AccessCheckedTemplate(backend, partial(self._ensure_capability_access, identity))
 
     async def _list_resources(self) -> Sequence[Resource]:

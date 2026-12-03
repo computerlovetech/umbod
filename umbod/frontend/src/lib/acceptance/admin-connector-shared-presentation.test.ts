@@ -14,7 +14,7 @@ const downstreamState = readFileSync('src/lib/components/admin/downstream-mcp-co
 const selectionController = readFileSync('src/lib/components/admin/shared/selection-detail-controller.svelte.ts', 'utf8');
 const gettingStarted = readFileSync('src/lib/components/getting-started/GettingStarted.svelte', 'utf8');
 const sidebarList = readFileSync('src/lib/components/admin/connectors/ConnectorSidebarList.svelte', 'utf8');
-const unifiedWorkspace = readFileSync('src/lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte', 'utf8');
+const workspaceFrame = readFileSync('src/lib/components/admin/connectors/ConnectorWorkspaceFrame.svelte', 'utf8');
 const publicationAction = readFileSync('src/lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte', 'utf8');
 const detailSummary = readFileSync('src/lib/components/admin/connectors/ConnectorDetailSummary.svelte', 'utf8');
 
@@ -37,8 +37,8 @@ describe('admin connector shared presentation', () => {
   });
 
   test('mixed workspace owns inventory empty and failure presentation', () => {
-    expect(unifiedWorkspace).toContain('<ConnectorListEmptyState {detailLabel}');
-    expect(unifiedWorkspace).toContain('Could not load connectors: {unavailableLabels}');
+    expect(workspaceFrame).toContain('<ConnectorListEmptyState');
+    expect(workspaceFrame).toContain('Could not load connectors: {unavailableLabels}');
     for (const component of [connectorList, openApiConnectorList, downstreamMcpWorkspace]) {
       expect(component).not.toContain('<ConnectorListEmptyState');
     }
@@ -68,14 +68,15 @@ describe('admin connector shared presentation', () => {
     for (const list of [...connectorLists, downstreamMcpWorkspace]) {
       expect(list).toContain('import UnifiedConnectorWorkspace');
       expect(list).toContain('<UnifiedConnectorWorkspace');
-      expect(list).toContain('{#snippet metadata(');
+      expect(list).toContain('rowForItem=');
       expect(list).toContain('{#snippet actions(');
       expect(list).toContain('<AdminSidebarActionMenu');
       expect(list).not.toContain('<ul class="connector-list"');
     }
 
-    expect(unifiedWorkspace).toContain('<ConnectorSidebarList');
-    expect(unifiedWorkspace).toContain('<AdminSplitWorkspace');
+    expect(connectorLayout).toContain('<ConnectorWorkspaceFrame');
+    expect(workspaceFrame).toContain('<ConnectorSidebarList');
+    expect(workspaceFrame).toContain('<AdminSplitWorkspace');
     expect(sidebarList).toContain('{#each rows as row (row.key)}');
     expect(sidebarList).toContain('aria-pressed={selectedId === item.id}');
     expect(sidebarList).toContain('{@render metadata(item)}');

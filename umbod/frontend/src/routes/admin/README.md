@@ -13,7 +13,7 @@ description: Capability-checked administration layout, workspaces and compatibil
 # Workspaces
 
 - [Insights and diagnostic patterns](./(agent-insights)/insights/README.md) — Behaviour findings, log analytics and the standalone pattern editor.
-- [Portable connector configuration](./(connector-workspace)/portable-connectors/+page.svelte) — Deep links to configure submitted portable connectors in the shared inventory.
+- [Portable connectors](./(connector-workspace)/portable-connectors/+page.svelte) — Configuration and Tools deep links, publication and activation for portable connectors in the shared inventory.
 - [Access](./access/README.md) — Groups, shared namespaces, group permissions, and agent tokens.
 - [System settings](./system-settings/+page.svelte) — Instance-wide filesystem approval and diagnostic reporting settings.
 

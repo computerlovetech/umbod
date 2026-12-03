@@ -24,6 +24,7 @@ from umbod.core.persistence import (
     IntegerCodec,
     KeyCodec,
     Query,
+    ReadSession,
     RowCodec,
     Table,
     TableIdentity,
@@ -95,7 +96,7 @@ def connector_invocation_policy_query(
 def connector_invocation_policy_record(
     row: ConnectorInvocationPolicyRow,
 ) -> ConnectorInvocationPolicyRecord:
-    if row.connector_kind not in ("native", "openapi", "downstream_mcp"):
+    if row.connector_kind not in ("native", "openapi", "downstream_mcp", "portable"):
         raise ValueError("Invalid stored connector kind")
     if row.mode not in ("direct", "ask"):
         raise ValueError("Invalid stored invocation policy mode")
@@ -108,6 +109,22 @@ def connector_invocation_policy_record(
         mode=row.mode,
         revision=row.revision,
     )
+
+
+async def read_connector_invocation_policy(
+    session: ReadSession, key: ConnectorInvocationPolicyKey
+) -> ConnectorInvocationPolicyRecord | None:
+    row = await session.find_one(
+        CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(key)
+    )
+    return None if row is None else connector_invocation_policy_record(row)
+
+
+async def read_effective_connector_invocation_policy(
+    session: ReadSession, key: ConnectorInvocationPolicyKey,
+) -> ConnectorInvocationPolicyRecord:
+    record = await read_connector_invocation_policy(session, key)
+    return ConnectorInvocationPolicyRecord(key, "direct", 0) if record is None else record
 
 
 def _policy_conflicts(
@@ -208,16 +225,13 @@ class DatabaseConnectorInvocationPolicyStore(ConnectorInvocationPolicyStore):
     async def get(
         self, key: ConnectorInvocationPolicyKey
     ) -> ConnectorInvocationPolicyRecord | None:
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
-            row = await session.find_one(
-                CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(key)
-            )
-        return None if row is None else connector_invocation_policy_record(row)
+        async with self._database.read_session() as session:
+            return await read_connector_invocation_policy(session, key)
 
     async def list(
         self, keys: tuple[ConnectorInvocationPolicyKey, ...]
     ) -> tuple[ConnectorInvocationPolicyRecord | None, ...]:
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
+        async with self._database.read_session() as session:
             rows = [
                 await session.find_one(
                     CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(key)
@@ -246,4 +260,6 @@ __all__ = [
     "connector_invocation_policy_query",
     "connector_invocation_policy_record",
     "delete_connector_invocation_policies",
+    "read_connector_invocation_policy",
+    "read_effective_connector_invocation_policy",
 ]

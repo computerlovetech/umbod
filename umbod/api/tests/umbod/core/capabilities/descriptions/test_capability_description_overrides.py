@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator
 import asyncio
 from umbod.core.persistence import Database
 from typing import cast
+from uuid import UUID
 import pytest
 import pytest_asyncio
 from pydantic import ValidationError
@@ -144,16 +145,25 @@ class _OpenApiReader:
     async def list_connectors(self) -> tuple[OpenApiConnector, ...]:
         return (await self.get_connector('openapi-id'),)
 
+class _PortableReader:
+    async def read(self, connector_id: UUID) -> str:
+        assert connector_id == UUID("3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189")
+        return "portable base"
+
+
 @pytest.mark.asyncio
 async def test_composite_base_reader_reads_all_connector_kinds() -> None:
-    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _OpenApiReader())
+    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _OpenApiReader(), _PortableReader())
     assert await reader.read(_connector_key('native', 'native-id')) == 'native base'
     assert await reader.read(_connector_key('downstream_mcp', 'downstream-id')) == 'downstream base'
     assert await reader.read(_connector_key('openapi', 'openapi-id')) == 'openapi base'
+    assert await reader.read(
+        _connector_key('portable', 'portable:3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189')
+    ) == 'portable base'
 
 @pytest.mark.asyncio
 async def test_composite_base_reader_rejects_missing_target() -> None:
-    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _OpenApiReader())
+    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _OpenApiReader(), _PortableReader())
     with pytest.raises(CapabilityDescriptionTargetNotFoundError):
         await reader.read(_connector_key('native', 'missing'))
 

@@ -1,11 +1,12 @@
-from typing import Annotated, Literal, Protocol, TypeAlias
+from typing import Annotated, Literal, Protocol, Self, TypeAlias
 
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import ConfigDict, Field, StringConstraints, model_validator
 
 from umbod.proxies import Model
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
+from umbod.core.identity.portable import managed_id_from_permission_id
 
-ConnectorKind = Literal["native", "downstream_mcp", "openapi"]
+ConnectorKind = Literal["native", "downstream_mcp", "openapi", "portable"]
 ConnectorId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
@@ -32,6 +33,12 @@ class DomainModel(Model):
 class ConnectorCapabilityDescriptionKey(DomainModel):
     kind: ConnectorKind
     connector_id: ConnectorId
+
+    @model_validator(mode="after")
+    def validate_portable_identity(self) -> Self:
+        if self.kind == "portable":
+            managed_id_from_permission_id(self.connector_id)
+        return self
 
 
 class SetCapabilityDescriptionOverride(DomainModel):

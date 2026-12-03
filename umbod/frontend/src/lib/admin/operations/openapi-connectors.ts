@@ -11,8 +11,8 @@ import { HttpError, isOperationalError } from '#lib/admin/infrastructure/transpo
 import { approvedHostnameSchema, importOpenApiCatalogDocumentRequestSchema, openApiToolActivationBatchRequestSchema, OPEN_API_CATALOG_FILE_MAX_BYTES } from '#lib/admin/openapi-connectors.js';
 import { createOpenApiConnector, openApiImportConflictResult, setOpenApiPublication } from '#lib/admin/openapi-connectors-api.js';
 
-import { invocationPolicyBatchUpdateRequestSchema, invocationPolicyConflictResponseSchema } from '#lib/admin/invocation-policy.js';
-import { presentSaveFailureWithReconciliation } from '#lib/admin/tool-activation-reconciliation.js';
+import { invocationPolicyBatchUpdateRequestSchema } from '#lib/admin/invocation-policy.js';
+import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation, toolSettingsRequest } from '#lib/admin/tool-activation-reconciliation.js';
 
 function listLocation(connectorId: string, query?: Record<string, string>): string {
   const params = new URLSearchParams({ connector: connectorId, ...query });
@@ -314,17 +314,21 @@ export const openApiConnectorsOperations: BrowserOperations = {
       const changes = new Map<string, { toolId: string; activationStatus?: 'enabled' | 'disabled'; invocationMode?: 'direct' | 'ask'; expectedPolicyRevision?: number }>();
       parsed?.data.tools.forEach((tool) => changes.set(tool.tool_id, { toolId: tool.tool_id, activationStatus: tool.activation_status }));
       policies?.data.tools.forEach((tool) => changes.set(tool.tool_id, { ...changes.get(tool.tool_id), toolId: tool.tool_id, invocationMode: tool.mode, expectedPolicyRevision: tool.expected_revision }));
-      const response = await api.openApiConnectors.connectors.saveActivations(connectorId, [...changes.values()]);
+      const submitted = [...changes.values()];
+      const response = await api.openApiConnectors.connectors.saveActivations(connectorId, submitted);
+      if (!acknowledgesToolSettings(connectorId, toolSettingsRequest(submitted), response)) {
+        return operationFailure(503, { status: 'failed', connectorId, message: 'Could not confirm tool changes.' });
+      }
       const activationToolIds = new Set(parsed?.data.tools.map((tool) => tool.tool_id) ?? []);
       const policyToolIds = new Set(policies?.data.tools.map((tool) => tool.tool_id) ?? []);
       const activationResponse = { ...response, tools: response.tools.filter((tool) => activationToolIds.has(tool.tool_id)) };
       const policyResponse = { connector_kind: 'openapi' as const, connector_id: connectorId, tools: response.tools.filter((tool) => policyToolIds.has(tool.tool_id)).map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) };
       return { activationResponse, policyResponse };
     } catch (error) {
-      const conflict = error instanceof HttpError && error.status === 409 ? invocationPolicyConflictResponseSchema.safeParse(error.body) : undefined;
-      if (!conflict?.success && !isOperationalError(error)) throw error;
-      const original = conflict?.success
-        ? { status: 409, data: { status: 'conflict' as const, connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts: conflict.data.conflicts } }
+      const policyConflicts = decodeInvocationPolicyConflicts(error);
+      if (policyConflicts === undefined && !isOperationalError(error)) throw error;
+      const original = policyConflicts !== undefined
+        ? { status: 409, data: { status: 'conflict' as const, connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts } }
         : { status: 503, data: { status: 'failed' as const, connectorId, message: 'Tool activation changes could not be saved. Try again.' } };
       const presented = await presentSaveFailureWithReconciliation({
         originalError: error,
@@ -332,7 +336,7 @@ export const openApiConnectorsOperations: BrowserOperations = {
         loadAuthoritative: () => api.openApiConnectors.connectors.listActivations(connectorId),
         presentAuthoritative: (authoritativeActivationResponse) => ({
           authoritativeActivationResponse,
-          authoritativePolicyResponse: { connector_kind: 'openapi' as const, connector_id: connectorId, tools: authoritativeActivationResponse.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) }
+          authoritativePolicyResponse: { connector_kind: 'openapi' as const, connector_id: authoritativeActivationResponse.connector_id, tools: authoritativeActivationResponse.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) }
         })
       });
       return operationFailure(presented.status, presented.data);

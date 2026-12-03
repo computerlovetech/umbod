@@ -61,22 +61,22 @@ class SimulatedJwtVerifier:
         required_membership: str,
         simulated_admin: bool,
     ) -> None:
-        self.user_id = user_id
-        self.email = email
-        self.name = name
-        self.membership_claim = membership_claim
-        self.required_membership = required_membership
-        self.simulated_admin = simulated_admin
+        self._identity = SimulatedUserIdentity(
+            user_id=user_id,
+            email=email,
+            name=name,
+            membership_claim=membership_claim,
+            required_membership=required_membership,
+            simulated_admin=simulated_admin,
+        )
 
     def verify(self, token: str) -> JwtClaims:
-        return JwtClaims(claims=simulated_user_claims(SimulatedUserIdentity(
-            user_id=self.user_id,
-            email=self.email,
-            name=self.name,
-            membership_claim=self.membership_claim,
-            required_membership=self.required_membership,
-            simulated_admin=self.simulated_admin,
-        )))
+        return JwtClaims(claims=simulated_user_claims(self._identity))
+
+
+class RejectingJwtVerifier:
+    def verify(self, token: str) -> JwtClaims:
+        raise JwtVerificationError("Authentication unavailable")
 
 
 class SemanticJwtVerifier:

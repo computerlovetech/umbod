@@ -11,6 +11,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [agent_instructions.py](./agent_instructions.py) — Agent setup guidance resource.
 - [agent_behaviour/](./agent_behaviour/README.md) — Authenticated current playbooks, user-requested diagnostics and durable self-report receipts.
 - [assets/](./assets/) — MCP assets.
+- [Portable connector authoring guide](./assets/portable-connector-authoring.md) — SDK workflow served as an administrator MCP resource.
 - [auth/](./auth/README.md) — Provider composition, explicit transport authentication and caller capture.
 - [authorization.py](./authorization.py) — FastMCP permission bridge.
 - [connectors/](./connectors/README.md) — Connector-kind discovery, invocation, runtime and personal recovery adapters.
@@ -23,8 +24,8 @@ description: "MCP application composition, capability exposure, authentication a
 - [messaging/](./messaging/README.md) — Event replay and runtime synchronization.
 - [metrics/](./metrics/README.md) — Invocation and protocol metrics.
 - [middleware/](./middleware/README.md) — Protocol middleware.
-- [portable_drafts.py](./portable_drafts.py) — Private draft authoring, offline validation, and administrator-only submission of an owned revision.
-- [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft and submission command schemas, receipts, and model-readable validation reports.
+- [portable_drafts.py](./portable_drafts.py) — Shared draft authoring, offline validation, and submission on the dedicated administrator MCP listener.
+- [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft, discovery, and submission schemas, receipts, and model-readable validation reports.
 - [portable_draft_names.py](./portable_draft_names.py) — Reserved private names for portable authoring and submission.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — Startup-scoped compatibility adapter for bounded HTTP bodies, preserving FastMCP authentication and sessions.

@@ -1,11 +1,10 @@
 [project]
-name = "umbod-core"
+name = "umbod"
 version = "0.0.1-beta.2"
 description = "Umbod API, MCP server, and CLI"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
-    "umbod",
     "aiosqlite>=0.22.1",
     "fastapi>=0.163.1",
     "fastmcp-slim[client]==4.2.6",
@@ -29,6 +28,8 @@ dependencies = [
     "protobuf>=7.36.2,<8",
     "googleapis-common-protos>=1.76.0,<2",
     "aiobotocore>=3.10.0,<4",
+    "h11>=0.16,<0.17",
+    "umbod-sdk",
 ]
 
 [project.scripts]
@@ -40,6 +41,10 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/umbod", "src/messaging"]
+exclude = ["/src/umbod/hosting/_frontend_build_hook.py", "/src/umbod/hosting/frontend_assets"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "src/umbod/hosting/_frontend_build_hook.py"
 
 [tool.hatch.build.targets.wheel.force-include]
 "src/umbod/mcp/assets/logo.png" = "umbod/mcp/assets/logo.png"
@@ -56,7 +61,7 @@ default-groups = ["dev", "shared", "api", "mcp"]
 constraint-dependencies = ["fastmcp-slim==4.2.6"]
 
 [tool.uv.sources]
-umbod = { path = "../../packages/umbod-sdk", editable = true }
+umbod-sdk = { path = "../../packages/umbod-sdk", editable = true }
 
 [dependency-groups]
 shared = [

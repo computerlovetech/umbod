@@ -19,6 +19,9 @@ from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, Replac
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from fastmcp import Client, FastMCP
+
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.tools import ToolResult
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
 from umbod.mcp.public_app import build_mcp_with_openapi_adapters
@@ -40,9 +43,9 @@ class DownstreamInvocationRecorder:
         self.server.resource('data://vikunja/fixed')(self._fixed_resource)
         self.server.resource('data://vikunja/{task_id}')(self._templated_resource)
 
-    def create(self, command: DiscoverDownstreamTools) -> Client:
+    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
         self.created_connector_ids.append(command.definition.connector_id)
-        return Client(self.server)
+        return wrap_proxy_client(Client(self.server))
 
     async def _list_tasks(self, project_id: int) -> ToolResult:
         self.arguments.append({'project_id': project_id})

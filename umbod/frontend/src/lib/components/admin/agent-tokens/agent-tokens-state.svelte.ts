@@ -7,7 +7,7 @@ import { defaultTokenExpiration, isTokenExpirationChoice, timestampForTokenExpir
 
 type TokenDialog =
   | { kind: 'closed' | 'create' }
-  | { kind: 'rotate' | 'revoke'; agent: AgentTokenMetadata }
+  | { kind: 'rotate' | 'revoke' | 'delete'; agent: AgentTokenMetadata }
   | { kind: 'issued'; token: string; title: string };
 
 export class AgentTokensState {
@@ -61,6 +61,12 @@ export class AgentTokensState {
 
   openRevoke = (agent: AgentTokenMetadata): void => this.open({ kind: 'revoke', agent });
 
+  canDelete = (agent: AgentTokenMetadata): boolean => agent.status === 'revoked';
+
+  openDelete = (agent: AgentTokenMetadata): void => {
+    if (this.canDelete(agent)) this.open({ kind: 'delete', agent });
+  };
+
   close = (): void => {
     if (this.pending) return;
     this.dialog = { kind: 'closed' };
@@ -104,6 +110,18 @@ export class AgentTokensState {
       this.agents = this.agents.map((agent): AgentTokenMetadata =>
         agent.agent_id === dialog.agent.agent_id ? { ...agent, status: 'revoked' } : agent
       );
+      this.dialog = { kind: 'closed' };
+    });
+  };
+
+  deleteRevoked = async (): Promise<void> => {
+    const dialog = this.dialog;
+    if (dialog.kind !== 'delete') return;
+    const { agent_id, credential_id } = dialog.agent;
+    await this.run(async (): Promise<void> => {
+      await this.api.deleteRevoked(agent_id, credential_id);
+      if (this.disposed) return;
+      this.agents = this.agents.filter((agent) => agent.agent_id !== agent_id || agent.credential_id !== credential_id);
       this.dialog = { kind: 'closed' };
     });
   };

@@ -53,6 +53,20 @@ def authentication_compose_configuration(
     return json.loads(result.stdout)
 
 
+def test_local_api_and_mcp_receive_the_same_simulation_settings() -> None:
+    simulation = {
+        "UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN": "false",
+        "UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_EMAIL": "local-admin@example.test",
+        "UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME": "Local admin",
+    }
+    configuration = authentication_compose_configuration({
+        "UMBOD_PROFILE": "local", "UMBOD_AUTH": "dev", **simulation,
+    })
+    for service in ("api", "mcp"):
+        environment = configuration["services"][service]["environment"]
+        assert {name: environment[name] for name in simulation} == simulation
+
+
 def test_admin_authentication_headers_are_aligned_across_services() -> None:
     configuration = authentication_compose_configuration()
     services = configuration["services"]

@@ -38,6 +38,9 @@ from tests.support import InMemoryMcpMetricsRecorder
 from umbod.mcp.metrics import McpMetricsRecorder
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 from fastmcp import Client, FastMCP
+
+from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
+from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.tools import InputRequiredToolResult, ToolResult
 from mcp.types import Icon, InputRequiredResult, TextContent, ToolAnnotations
 
@@ -73,10 +76,10 @@ class InMemoryServerClientFactory:
         self._servers = servers
         self.created: list[str] = []
 
-    def create(self, command: DiscoverDownstreamTools) -> Client:
+    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
         connector_id = command.definition.connector_id
         self.created.append(connector_id)
-        return Client(self._servers[connector_id])
+        return wrap_proxy_client(Client(self._servers[connector_id]))
 
 async def _provider(servers: dict[str, FastMCP], options: ProviderOptions=ProviderOptions(None, None), invocation_policy: ConnectorInvocationPolicy=PermitAllConnectorInvocationPolicy(), *, metrics_recorder: Optional[McpMetricsRecorder]=None, personal_runtime: Optional[PersonalToolRuntime]=None) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory, ConnectorPublishingStoreService, ActivationStore, ToolCatalogStoreService]:
     return await _provider_with_dependencies(
@@ -613,6 +616,33 @@ async def test_shared_inventory_skips_persisted_personal_oauth_catalog() -> None
     assert metrics.metric_samples() == ()
     assert factory.created == []
     personal.execute.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["list_drafts", "read_draft"])
+async def test_dedicated_draft_discovery_names_do_not_hide_public_connector_tools(operation: str) -> None:
+    connector_id = "portable_connector"
+    downstream = _downstream()
+
+    @downstream.tool(name=operation)
+    async def lookup(city: str) -> ToolResult:
+        return ToolResult(structured_content={"city": city})
+
+    provider, _, _, activations, catalogs = await _provider({connector_id: downstream})
+    catalog = await catalogs.get(ConnectorIdQuery(connector_id=connector_id))
+    assert isinstance(catalog, ToolCatalogFound)
+    existing = catalog.snapshot.tools[0].model_copy(update={
+        "identity": ToolIdentity(connector_id=connector_id, downstream_name=operation),
+    })
+    await catalogs.replace(ReplaceToolCatalog(snapshot=catalog.snapshot.model_copy(update={"tools": (existing,)})))
+    await activations.set_status(CapabilityRef(
+        connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="tool", capability_key=operation,
+    ), ActivationStatus.ENABLED)
+    await provider.native_capability_projection()
+    name = f"{connector_id}_{operation}"
+    async with Client(FastMCP("public", providers=[provider])) as client:
+        assert name in {tool.name for tool in await client.list_tools()}
+        assert (await client.call_tool(name, {"city": "Copenhagen"})).structured_content == {"city": "Copenhagen"}
 
 
 @pytest.mark.asyncio

@@ -493,7 +493,7 @@ async def test_public_mcp_without_upstream_oauth_never_reads_provider_rules(
     try:
         async with Context(server):
             async def check_snapshot(_context: MiddlewareContext[None]) -> None:
-                expected = (_GROUP_RULE.external_value,) if auth_recipe == "dev" else ()
+                expected = ("umbod-admins", _GROUP_RULE.external_value) if auth_recipe == "dev" else ()
                 assert capture_openapi_groups(server).group_ids == expected
 
             await membership.on_message(MiddlewareContext(message=None, method="tools/list"), check_snapshot)

@@ -5,4 +5,5 @@ export interface AgentTokens {
   create(input: CreateAgentTokenInput): Promise<IssuedAgentToken>;
   rotate(agentId: string, input: RotateAgentTokenInput): Promise<IssuedAgentToken>;
   revoke(agentId: string): Promise<void>;
+  deleteRevoked(agentId: string, credentialId: string): Promise<void>;
 }

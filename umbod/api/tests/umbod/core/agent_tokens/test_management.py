@@ -60,7 +60,7 @@ async def test_only_issuance_result_carries_the_bearer_and_only_storage_carries_
     bearer = issued.token.get_secret_value()
     stored = await store.find(issued.metadata.agent_id)
     assert stored is not None
-    assert set(type(stored).model_fields) == {"metadata", "group_instance_id", "digest"}
+    assert set(type(stored).model_fields) == {"metadata", "group_instance_id", "digest", "removed"}
     assert stored.digest == sha256(bearer.encode("ascii")).hexdigest()
     listed = await service.list_agents(administrator)
     assert listed == (issued.metadata,)

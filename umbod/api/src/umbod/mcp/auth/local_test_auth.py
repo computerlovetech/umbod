@@ -1,3 +1,4 @@
+from collections.abc import Callable, Mapping
 from typing import cast
 
 import jwt
@@ -7,6 +8,9 @@ from mcp.server.auth.provider import AuthorizationCode, RefreshToken
 from mcp.server.auth.settings import ClientRegistrationOptions
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import Field
+from umbod.core.callers.groups import LegacyGroupClaimPolicy, resolve_legacy_group_membership
+from umbod.core.connectors.downstream_mcp.adapters.identity import simulated_user_claims
+from umbod.core.connectors.downstream_mcp.personal.connections.development_identity_models import SimulatedUserIdentity
 from umbod.mcp.proxies import Model
 
 
@@ -41,19 +45,42 @@ def _copy_claims_to_access_token(
     )
 
 
+def local_mcp_claims(
+    identity: SimulatedUserIdentity, permission_claim: str, token_claims: Mapping[str, object],
+) -> dict[str, object]:
+    claims = simulated_user_claims(identity)
+    if not permission_claim or permission_claim in {"iss", "sub", "email", "name"}:
+        return claims
+    configured = resolve_legacy_group_membership(claims, (permission_claim,), LegacyGroupClaimPolicy.OPENAPI)
+    test_groups = resolve_legacy_group_membership(token_claims, (permission_claim,), LegacyGroupClaimPolicy.OPENAPI)
+    groups = (*configured.group_ids, *(group for group in test_groups.group_ids if group != identity.required_membership))
+    if groups:
+        claims[permission_claim] = list(dict.fromkeys(groups))
+    return claims
+
+
 class SingleTestUserOAuthProvider(InMemoryOAuthProvider):
     def __init__(
         self,
         bearer_token: str,
         base_url: str,
+        *,
+        verified_claims: Callable[[Mapping[str, object]], dict[str, object]],
     ) -> None:
         super().__init__(
             base_url=base_url,
             client_registration_options=ClientRegistrationOptions(enabled=True),
         )
-        self._test_user_access_token = _build_access_token_from_jwt(bearer_token)
-        self._test_user_claims = dict(self._test_user_access_token.claims or {})
-        self.access_tokens[bearer_token] = self._test_user_access_token
+        test_user_token = _build_access_token_from_jwt(bearer_token)
+        self._test_user_claims = dict(test_user_token.claims or {})
+        self._verified_claims = verified_claims
+        self.access_tokens[bearer_token] = test_user_token
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        verified = await super().verify_token(token)
+        if verified is None:
+            return None
+        return _copy_claims_to_access_token(verified, self._verified_claims(verified.claims))
 
     async def exchange_authorization_code(
         self,

@@ -35,9 +35,25 @@ describe('shared native dialog attachment', (): void => {
     if (typeof cleanup === 'function') cleanup();
   });
 
-  it('focuses Close rather than preselecting the first field when Cancel is not marked', (): void => {
-    const { document, dialog, cancel, picker } = dialogFixture();
-    cancel.removeAttribute('data-dialog-cancel');
+  it('focuses the heading rather than Close or a field when there is no Cancel action', (): void => {
+    const { document, dialog, cancel } = dialogFixture();
+    cancel.remove();
+    const header = document.createElement('header');
+    const heading = document.createElement('h2');
+    heading.dataset.dialogTitle = '';
+    heading.tabIndex = -1;
+    const close = document.createElement('button');
+    close.dataset.dialogClose = '';
+    header.append(heading, close);
+    dialog.prepend(header);
+    const cleanup = nativeDialog(vi.fn())(dialog);
+    expect(document.activeElement).toBe(heading);
+    if (typeof cleanup === 'function') cleanup();
+  });
+
+  it('preserves the marked Close fallback for dialogs without a Cancel action or focusable heading', (): void => {
+    const { document, dialog, cancel: action } = dialogFixture();
+    action.removeAttribute('data-dialog-cancel');
     const header = document.createElement('header');
     const close = document.createElement('button');
     close.dataset.dialogClose = '';
@@ -45,8 +61,6 @@ describe('shared native dialog attachment', (): void => {
     dialog.prepend(header);
     const cleanup = nativeDialog(vi.fn())(dialog);
     expect(document.activeElement).toBe(close);
-    picker.focus();
-    expect(document.activeElement).toBe(picker);
     if (typeof cleanup === 'function') cleanup();
   });
 

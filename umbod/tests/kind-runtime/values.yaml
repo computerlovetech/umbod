@@ -8,6 +8,7 @@ core:
       port: 8017
       baseUrl: http://127.0.0.1:28017
     env:
+      UMBOD_MCP_TOOL_EXPOSURE: flat
       UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE: "test:kind-personal-catalogue"
 telemetry:
   enabled: true

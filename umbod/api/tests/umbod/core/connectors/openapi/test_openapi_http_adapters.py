@@ -16,6 +16,7 @@ from umbod.core.invocation.failure_evidence import (
 from umbod.core.connectors.openapi.execution import (
     AuthenticatedOutboundRequest,
     ExactHttpsDestinationPolicy,
+    NoTrustedAuthorization,
     OutboundNetworkError,
     OutboundOperationTransport,
     OutboundPolicyError,
@@ -134,21 +135,28 @@ async def test_outbound_transport_forwards_safe_request_arguments(has_json_body:
 
 
 @pytest.mark.asyncio
-async def test_outbound_transport_replaces_caller_authorization_with_trusted_bearer() -> None:
+@pytest.mark.parametrize(
+    "authorization,expected_headers",
+    [
+        (NoTrustedAuthorization(), {"x-trace": "trace"}),
+        (TrustedBearerAuthorization(token=SecretStr("trusted-token")), {
+            "x-trace": "trace", "Authorization": "Bearer trusted-token",
+        }),
+    ],
+)
+async def test_outbound_transport_only_applies_trusted_authorization(
+    authorization: NoTrustedAuthorization | TrustedBearerAuthorization, expected_headers: dict[str, str],
+) -> None:
     client = RecordingAsyncHttpClient(FakeStreamResponse(200, {}, (b"{}",)))
     request_data = _outbound_request(False).model_dump()
-    request_data["headers"] = {"Authorization": "Bearer caller-token", "x-trace": "trace"}
-    request = AuthenticatedOutboundRequest(
-        **request_data,
-        authorization=TrustedBearerAuthorization(token=SecretStr("trusted-token")),
-    )
+    request_data["headers"] = {
+        "Authorization": "Bearer caller-token", "aUtHoRiZaTiOn": "untrusted", "x-trace": "trace",
+    }
+    request = AuthenticatedOutboundRequest(**request_data, authorization=authorization)
 
     await StreamingOutboundOperationAdapter(client).send(request)
 
-    assert client.calls[0].headers == {
-        "x-trace": "trace",
-        "Authorization": "Bearer trusted-token",
-    }
+    assert client.calls[0].headers == expected_headers
 
 
 @pytest.mark.asyncio

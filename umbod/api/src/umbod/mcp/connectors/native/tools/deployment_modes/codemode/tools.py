@@ -9,6 +9,7 @@ from fastmcp.tools import ToolResult
 from pydantic import Field, JsonValue
 
 from umbod.mcp.authorization import agent_platform_tool_auth
+from umbod.mcp.connectors.native.approval import codemode_invocation_scope
 from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import (
     FastMcpMontyCodeModeAdapter,
     OpenApiCodeModeExecutor,
@@ -42,7 +43,9 @@ CODEMODE_EXECUTE_DESCRIPTION = (
     "Before OpenAPI calls, use search_tools to discover the operation and its complete input schema. "
     "Before writing code, use search_tools to "
     "discover required tool names and schemas unless they were already returned in this conversation. Use "
-    "returned tool_name values as functions and follow each input_schema. Search again when a required "
+    "code_function_name as the Python function when present and pass the tool input as a dictionary "
+    "using the arguments keyword. Otherwise, use the returned tool_name as the function. Always "
+    "follow each input_schema. Search again when a required "
     "capability or argument is unclear."
 )
 
@@ -71,7 +74,8 @@ async def execute_code(
     allowed_tool_refs = get_allowed_connector_tool_refs()
     openapi_executor = get_openapi_codemode_executor(get_server())
     adapter: FastMcpMontyCodeModeAdapter = registry.code_mode_adapter
-    result = await adapter.execute(code, registry, allowed_tool_refs, openapi_executor)
+    with codemode_invocation_scope():
+        result = await adapter.execute(code, registry, allowed_tool_refs, openapi_executor)
     return ToolResult(structured_content=result.model_dump(mode="json"))
 
 

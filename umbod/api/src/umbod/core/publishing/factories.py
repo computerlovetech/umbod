@@ -12,5 +12,5 @@ class ConfiguredConnectorPublishingStoreFactory:
         return await create_connector_publishing_store(self._database)
 
 
-async def create_connector_publishing_store(database: Database) -> ConnectorPublishingStore:
+async def create_connector_publishing_store(database: Database) -> ConnectorPublishingStoreService:
     return ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)

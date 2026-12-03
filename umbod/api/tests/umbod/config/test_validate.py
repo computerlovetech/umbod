@@ -100,6 +100,18 @@ def test_auth0_recipe_requires_client_id(monkeypatch: MonkeyPatch) -> None:
         )
 
 
+def test_switching_local_auth_to_oidc_requires_real_rest_verification_settings(monkeypatch: MonkeyPatch) -> None:
+    google = {"UMBOD_PROFILE": "local", "UMBOD_AUTH": "google", "UMBOD_OIDC_CLIENT_ID": "client-id"}
+    with raises(ValueError, match="UMBOD_OIDC_AUDIENCE"):
+        _config(monkeypatch, **google, UMBOD_OIDC_AUDIENCE="", UMBOD_OIDC_ISSUER_URL="")
+    with raises(ValueError, match="UMBOD_OIDC_ISSUER_URL"):
+        _config(monkeypatch, **google, UMBOD_OIDC_AUDIENCE="client-id", UMBOD_OIDC_ISSUER_URL="")
+    settings = _config(monkeypatch, **google, UMBOD_OIDC_AUDIENCE="client-id",
+                       UMBOD_OIDC_ISSUER_URL="https://accounts.google.com")
+    assert settings.admin_authentication.mode == "jwt"
+    assert settings.mcp.auth_mode == "oidc"
+
+
 def test_auth0_recipe_requires_audience(monkeypatch: MonkeyPatch) -> None:
     with raises(ValueError, match="UMBOD_OIDC_AUDIENCE"):
         _config(

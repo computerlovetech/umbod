@@ -1,0 +1,539 @@
+import asyncio
+import os
+import ssl
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
+from uuid import UUID
+
+import httpx
+import pytest
+from fastmcp import Client
+from fastmcp.client.client import CallToolResult
+from fastmcp.client.messages import MessageHandler
+from fastmcp.client.transports import StreamableHttpTransport
+from mcp.types import TextContent, ToolListChangedNotification
+
+from conftest import RuntimeEndpoints
+from test_running_personal_mcp_execution import PERMISSIONS, checked, mcp_client, proxy_token
+from test_running_portable_connector_drafts import (
+    _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SETTINGS, _SUBMIT, _VALIDATE, failure_code,
+)
+
+
+_OPERATION = "hallo_world"
+_BASE_CAPABILITY_DESCRIPTION = "Greets the caller."
+_OVERRIDE_CAPABILITY_DESCRIPTION = "Curated paprika capability."
+
+
+@dataclass(frozen=True, slots=True)
+class PortableToolAccess:
+    client: Client[Any]
+    exposure: str
+    connector_id: str
+
+    def code_binding(self, operation: str) -> str:
+        return f"umbod_portable_{UUID(self.connector_id).hex}_{operation.encode('ascii').hex()}"
+
+    async def discovered_names(self) -> set[str]:
+        listed = {tool.name for tool in await self.client.list_tools()}
+        if self.exposure == "flat":
+            return listed
+        assert not any(name.startswith(("portable.", "umbod_portable_")) for name in listed)
+        matches = await self.search_matches()
+        return {item["tool_name"] for item in matches}
+
+    async def search_matches(self) -> list[dict[str, Any]]:
+        response = await self.client.call_tool("search_tools", {
+            "query": _OPERATION, "connector_ids": [f"portable:{self.connector_id}"],
+        })
+        assert response.structured_content is not None
+        matches = response.structured_content["matches"]
+        if self.exposure == "codemode":
+            for item in matches:
+                assert item["code_function_name"] == self.code_binding(item["operation_name"])
+        return matches
+
+    async def capability_description_visibility(self, description: str, query: str) -> tuple[bool, bool]:
+        listed = {tool.name: tool for tool in await self.client.list_tools()}
+        matches = await self.client.call_tool("search_tools", {
+            "query": query, "connector_ids": [f"portable:{self.connector_id}"],
+        })
+        assert matches.structured_content is not None
+        manifest = listed["search_tools"].description or ""
+        expected_name = f"portable.{UUID(self.connector_id).hex}.{_OPERATION}"
+        matching_tools = matches.structured_content["matches"]
+        assert all(item["tool_name"] == expected_name for item in matching_tools)
+        assert all(item["description"] == "Return a greeting." for item in matching_tools)
+        assert all(
+            item["code_function_name"] == self.code_binding(_OPERATION)
+            for item in matching_tools if self.exposure == "codemode"
+        )
+        return description in manifest, bool(matching_tools)
+
+    async def wait_for_capability_description(self, description: str, query: str) -> None:
+        async with asyncio.timeout(15):
+            while await self.capability_description_visibility(description, query) != (True, True):
+                await asyncio.sleep(0.25)
+
+    async def call(self, name: str) -> CallToolResult:
+        return await self.call_with_arguments(name, {})
+
+    async def call_with_arguments(self, name: str, arguments: dict[str, str]) -> CallToolResult:
+        if self.exposure == "codemode":
+            binding = self.code_binding(name.rsplit(".", 1)[1])
+            return await self.client.call_tool("execute_code", {"code": f"{binding}(arguments={arguments!r})"})
+        if self.exposure == "gateway":
+            return await self.client.call_tool("execute_tool", {"tool_name": name, "arguments": arguments}, raise_on_error=False)
+        return await self.client.call_tool(name, arguments, raise_on_error=False)
+
+    async def wait_for_tool(self, name: str, *, visible: bool) -> None:
+        matches: set[str] = set()
+        try:
+            async with asyncio.timeout(15):
+                while True:
+                    matches = await self.discovered_names()
+                    if (name in matches) == visible:
+                        return
+                    await asyncio.sleep(0.25)
+        except TimeoutError:
+            raise AssertionError(f"Portable tool visibility did not reach {visible}; last matches: {sorted(matches)}") from None
+
+    async def assert_denied(self, name: str) -> None:
+        result = await self.call(name)
+        if self.exposure == "codemode":
+            assert result.structured_content is not None
+            assert result.structured_content["outcome"] == "failure"
+            assert all(call["outcome"] == "failure" for call in result.structured_content["nested_calls"])
+        else:
+            assert result.is_error
+            assert not result.structured_content
+
+    async def assert_pinned_result(self, name: str) -> None:
+        result = await self.call(name)
+        assert not result.is_error
+        if self.exposure == "codemode":
+            assert result.structured_content is not None
+            assert result.structured_content["outcome"] == "success"
+            assert result.structured_content["final_value"] == {"result": "Hallo, world!"}
+            assert [call["tool_name"] for call in result.structured_content["nested_calls"]] == [name]
+        else:
+            assert any(isinstance(content, TextContent) and content.text == "Hallo, world!" for content in result.content)
+
+
+def set_grant(client: httpx.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
+    checked(client.put(PERMISSIONS, json={"capabilities": [{
+        "connector_id": f"portable:{connector_id}", "capability_kind": "tool",
+        "capability_key": _OPERATION, "permission_status": status,
+    }]}))
+
+
+def set_connector_grant(client: httpx.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
+    checked(client.put(PERMISSIONS, json={"connectors": [{
+        "connector_id": f"portable:{connector_id}", "permission_status": status,
+    }]}))
+
+
+class PortableToolChangeNotification(MessageHandler):
+    def __init__(self) -> None:
+        self.received = asyncio.Event()
+
+    async def on_tool_list_changed(self, message: ToolListChangedNotification) -> None:
+        self.received.set()
+
+
+def _discovery_events(api: httpx.Client, after: int) -> list[dict[str, Any]]:
+    response = api.get("/system/events", params={
+        "after_sequence": after, "limit": 100, "event_type": "connector.discovery.changed",
+    })
+    assert response.status_code == 200
+    return response.json()
+
+
+def _discovery_checkpoint(api: httpx.Client) -> int:
+    checkpoint = 0
+    while events := _discovery_events(api, checkpoint):
+        checkpoint = events[-1]["sequence"]
+    return checkpoint
+
+
+async def _save_exact_apply_candidate(
+    editor: Client[Any], original: dict[str, str], source: str,
+) -> tuple[str, str]:
+    revised = (
+        source.replace('name="Hallo World"', 'name="Hallo World revised"')
+        .replace('description="Return a greeting."', 'description="Return a personal greeting."')
+        .replace('input_schema={"type": "object", "additionalProperties": False}',
+                 'input_schema={"type": "object", "properties": {"recipient": {"type": "string"}}, '
+                 '"required": ["recipient"], "additionalProperties": False}')
+        .replace('output_schema={"type": "string"}', 'output_schema={"type": "string", "minLength": 8}')
+        .replace('def hallo_world(*, configuration:', 'def hallo_world(*, recipient: str, configuration:')
+        .replace('return "Hallo, world!"', 'return "Hej, " + recipient + "!"')
+        .replace('"enum": ["ready", "offline"]}},', '"enum": ["ready", "offline"]}, "language": {"type": "string"}},')
+    )
+    selected = await editor.call_tool(_SAVE, {
+        "draft_id": original["draft_id"], "expected_revision_id": original["revision_id"], "source": revised,
+    })
+    assert selected.structured_content is not None
+    candidate_id = selected.structured_content["revision_id"]
+    advanced = await editor.call_tool(_SAVE, {
+        "draft_id": original["draft_id"], "expected_revision_id": candidate_id, "source": source,
+    })
+    assert advanced.structured_content is not None
+    head_id = advanced.structured_content["revision_id"]
+    assert head_id != candidate_id
+    return candidate_id, head_id
+
+
+def _review_exact_candidate(
+    api: httpx.Client, editor_api: httpx.Client, endpoint: str, original_id: str, candidate_id: str, head_id: str,
+) -> dict[str, str]:
+    status = editor_api.get(f"{endpoint}/revision/status")
+    assert status.headers["Cache-Control"] == "no-store"
+    assert checked(status) == {
+        "active_revision_id": original_id, "candidate_revision_id": head_id,
+        "published": True, "authoring_enabled": True,
+    }
+    pair = {"candidate_revision_id": candidate_id, "expected_active_revision_id": original_id}
+    review = checked(editor_api.post(f"{endpoint}/revision/inspect", json=pair))
+    assert (review["active_revision_id"], review["candidate_revision_id"]) == (original_id, candidate_id)
+    assert review["blockers"] == []
+    assert review["configuration"] == {"schema_changed": True, "saved_configuration": "retained"}
+    changed, = review["tools"]["changed"]
+    assert changed["operation_name"] == _OPERATION
+    assert [field["field"] for field in changed["fields"]] == ["description", "input_schema", "output_schema"]
+    assert checked(api.get(f"{endpoint}/revision")) == {"active_revision_id": original_id}
+    return pair
+
+
+@pytest.mark.asyncio
+async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEndpoints) -> None:
+    member_token = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN")
+    if not member_token:
+        pytest.skip("Requires the runner's signed identity phase")
+    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "flat")
+    tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    admin_url, public_url = runtime_endpoints.admin_mcp_url, os.environ["UMBOD_TEST_MCP_B_URL"]
+    admin_token, editor_token = runtime_endpoints.bearer_token, os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
+    source = (_FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
+    with (
+        httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
+        httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {editor_token}"}, timeout=30) as editor_api,
+        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+    ):
+        async with (
+            mcp_client(admin_url, proxy_token(admin_url, admin_token, identity)) as author,
+            mcp_client(admin_url, proxy_token(admin_url, editor_token, identity)) as editor,
+            mcp_client(public_url, proxy_token(public_url, admin_token, identity)) as setup_consumer,
+            mcp_client(public_url, proxy_token(public_url, member_token, identity)) as ungranted,
+        ):
+            checked(api.patch(_SETTINGS, json={"enabled": True}))
+            try:
+                created = await author.call_tool(_CREATE, {"source": source})
+                assert created.structured_content is not None
+                original = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
+                submitted = await author.call_tool(_SUBMIT, original)
+                assert submitted.structured_content is not None
+                connector_id = submitted.structured_content["connector_id"]
+                endpoint = f"{_CATALOG}/{connector_id}"
+                try:
+                    await _exercise_live_apply(api, editor_api, setup_consumer, ungranted, identity, public_url,
+                                               admin_token, connector_id, original, editor, source, exposure)
+                    repeated = await author.call_tool(_SUBMIT, original)
+                    assert repeated.structured_content == submitted.structured_content
+                    assert checked(api.get(f"{endpoint}/configuration"))["connector"]["name"] == "Hallo World revised"
+                finally:
+                    set_grant(api, connector_id, "disabled")
+                    checked(api.delete(f"{endpoint}/publication"))
+            finally:
+                checked(api.patch(_SETTINGS, json={"enabled": False}))
+
+
+async def _exercise_live_apply(
+    api: httpx.Client, editor_api: httpx.Client, setup_consumer: Client[Any], ungranted: Client[Any],
+    identity: httpx.Client, public_url: str, admin_token: str, connector_id: str,
+    original: dict[str, str], editor: Client[Any], source: str, exposure: str,
+) -> None:
+    endpoint = f"{_CATALOG}/{connector_id}"
+    tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
+    configuration = {"mode": "ready"}
+    checked(api.put(f"{endpoint}/configuration", json={"configuration": configuration}))
+    checked(api.put(f"{endpoint}/publication"))
+    activation = checked(api.put(f"{endpoint}/tools/activation", json={"tools": [{
+        "tool_id": _OPERATION, "activation_status": "enabled",
+    }]}))
+    set_grant(api, connector_id, "enabled")
+    access = PortableToolAccess(setup_consumer, exposure, connector_id)
+    await access.wait_for_tool(tool_name, visible=True)
+    await access.assert_pinned_result(tool_name)
+
+    candidate_id, head_id = await _save_exact_apply_candidate(editor, original, source)
+    checkpoint = _discovery_checkpoint(api)
+    pair = _review_exact_candidate(api, editor_api, endpoint, original["revision_id"], candidate_id, head_id)
+
+    def apply_candidate() -> None:
+        switched = checked(editor_api.post(f"{endpoint}/revision/apply", json=pair))
+        assert switched == {
+            "connector_id": connector_id, "previous_active_revision_id": original["revision_id"],
+            "active_revision_id": candidate_id,
+        }
+
+    if exposure == "flat":
+        await _assert_flat_refresh(public_url, proxy_token(public_url, admin_token, identity), tool_name, ungranted, apply_candidate)
+    else:
+        apply_candidate()
+        await _assert_search_refresh(access, tool_name)
+    assert checked(api.get(f"{endpoint}/revision/status")) == {
+        "active_revision_id": candidate_id, "candidate_revision_id": head_id,
+        "published": True, "authoring_enabled": True,
+    }
+    stale = api.post(f"{endpoint}/revision/inspect", json=pair)
+    assert stale.status_code == 409
+    assert stale.json() == {"detail": {"code": "portable_active_revision_changed"}}
+    runtime = checked(api.get(f"{endpoint}/runtime"))
+    assert runtime["published"] and runtime["ready"]
+    assert checked(api.get(f"{endpoint}/configuration"))["configuration"] == configuration
+    assert checked(api.get(f"{endpoint}/tools/activation")) == activation
+    scoped_id = f"portable:{connector_id}"
+    events = _discovery_events(api, checkpoint)
+    matching = [item["event"] for item in events if item["event"]["subject"] == f"connector:{scoped_id}"]
+    assert len(matching) == 1
+    assert matching[0]["metadata"] == {"connector_kind": "portable", "connector_id": scoped_id}
+
+
+async def _assert_flat_refresh(
+    public_url: str, token: str, tool_name: str, ungranted: Client[Any], apply_candidate: Callable[[], None],
+) -> None:
+    handler = PortableToolChangeNotification()
+    transport = StreamableHttpTransport(public_url, headers={"Authorization": f"Bearer {token}"})
+    async with Client(transport, message_handler=handler, mode="legacy") as consumer:
+        assert transport.get_session_id() is not None
+        old = {tool.name: tool for tool in await consumer.list_tools()}[tool_name]
+        assert "recipient" not in old.input_schema.get("properties", {})
+        handler.received.clear()
+        apply_candidate()
+        await asyncio.wait_for(handler.received.wait(), timeout=15)
+        new = {tool.name: tool for tool in await consumer.list_tools()}[tool_name]
+        assert new.input_schema["required"] == ["recipient"] and new.output_schema is None
+        result = await consumer.call_tool(tool_name, {"recipient": "Umbod"})
+        assert result.structured_content == {"result": "Hej, Umbod!"}
+        invalid_output = await consumer.call_tool(tool_name, {"recipient": "x"}, raise_on_error=False)
+        assert invalid_output.is_error and not invalid_output.structured_content
+        assert tool_name not in {tool.name for tool in await ungranted.list_tools()}
+        denied = await ungranted.call_tool(tool_name, {"recipient": "Umbod"}, raise_on_error=False)
+        assert denied.is_error and not denied.structured_content
+
+
+async def _assert_search_refresh(access: PortableToolAccess, tool_name: str) -> None:
+    async with asyncio.timeout(15):
+        while not any(
+            match["tool_name"] == tool_name and match["input_schema"].get("required") == ["recipient"]
+            for match in await access.search_matches()
+        ):
+            await asyncio.sleep(0.25)
+    result = await access.call_with_arguments(tool_name, {"recipient": "Umbod"})
+    assert not result.is_error
+    if access.exposure == "codemode":
+        assert result.structured_content is not None
+        assert result.structured_content["outcome"] == "success"
+        assert result.structured_content["final_value"] == {"result": "Hej, Umbod!"}
+        assert [call["tool_name"] for call in result.structured_content["nested_calls"]] == [tool_name]
+    else:
+        assert any(isinstance(content, TextContent) and content.text == "Hej, Umbod!" for content in result.content)
+
+
+@pytest.mark.asyncio
+async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(runtime_endpoints: RuntimeEndpoints) -> None:
+    member_token = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN")
+    if not member_token:
+        pytest.skip("Requires the runner's signed identity phase")
+    tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "flat")
+    admin_token = runtime_endpoints.bearer_token
+    other_admin_token = os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
+    mcp_url = runtime_endpoints.mcp_url
+    admin_mcp_url = runtime_endpoints.admin_mcp_url
+    source = (_FIXTURE_DIRECTORY / "hallo_world.py").read_text(encoding="utf-8")
+    with (
+        httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
+        httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as second_api,
+        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+    ):
+        async with (
+            mcp_client(admin_mcp_url, proxy_token(admin_mcp_url, admin_token, identity)) as author,
+            mcp_client(admin_mcp_url, proxy_token(admin_mcp_url, other_admin_token, identity)) as draft_editor,
+            mcp_client(mcp_url, proxy_token(mcp_url, admin_token, identity)) as public_admin,
+            mcp_client(mcp_url, proxy_token(mcp_url, member_token, identity)) as member,
+            mcp_client(
+                os.environ["UMBOD_TEST_MCP_B_URL"],
+                proxy_token(os.environ["UMBOD_TEST_MCP_B_URL"], admin_token, identity),
+            ) as second_worker,
+        ):
+            checked(api.patch(_SETTINGS, json={"enabled": True}))
+            try:
+                created = await author.call_tool(_CREATE, {"source": source})
+                assert created.structured_content is not None
+                revision = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
+                submitted = await author.call_tool(_SUBMIT, revision)
+                assert submitted.structured_content is not None
+                connector_id = submitted.structured_content["connector_id"]
+            finally:
+                checked(api.patch(_SETTINGS, json={"enabled": False}))
+
+            admin_tools = PortableToolAccess(public_admin, exposure, connector_id)
+            member_tools = PortableToolAccess(member, exposure, connector_id)
+            second_worker_tools = PortableToolAccess(second_worker, exposure, connector_id)
+            endpoint = f"{_CATALOG}/{connector_id}"
+            tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
+            description_url = f"/api/admin/connector-capability-descriptions/portable/{connector_id}"
+            description = checked(second_api.get(description_url))
+            assert description["base_description"] == _BASE_CAPABILITY_DESCRIPTION
+            assert description["override"] == {"state": "system", "revision": 0}
+            initial = checked(api.get(f"{endpoint}/runtime"))
+            assert initial["supported"] is True
+            assert initial["published"] is False
+            assert initial["tools"][0]["enabled"] is False
+            assert initial["diagnostic"] == "not_configured"
+            assert checked(api.post(f"{endpoint}/configuration/validations", json={"configuration": {}}))["valid"] is True
+            assert checked(second_api.get(f"{endpoint}/configuration"))["configuration"] is None
+            assert checked(second_api.get(f"{endpoint}/runtime")) == initial
+            try:
+                checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
+                set_grant(api, connector_id, "enabled")
+                await admin_tools.wait_for_tool(tool_name, visible=False)
+                await admin_tools.assert_denied(tool_name)
+
+                publication = checked(api.put(f"{endpoint}/publication"))
+                assert publication == {"connector_id": connector_id, "publication_status": "published"}
+                published = checked(api.get(f"{endpoint}/runtime"))
+                assert published["published"] is True
+                assert published["ready"] is True
+                assert published["tools"][0]["enabled"] is False
+                await admin_tools.assert_denied(tool_name)
+                activation = f"{endpoint}/tools/activation"
+                checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "enabled"}]}))
+                armed = checked(api.get(f"{endpoint}/runtime"))
+                assert armed["published"] and armed["ready"] and armed["tools"][0]["enabled"]
+                assert checked(second_api.get(f"{endpoint}/runtime")) == armed
+                await admin_tools.wait_for_tool(tool_name, visible=True)
+                await second_worker_tools.wait_for_tool(tool_name, visible=True)
+                await second_worker_tools.assert_pinned_result(tool_name)
+
+                checked(api.patch(_SETTINGS, json={"enabled": True}))
+                try:
+                    later_source = source.replace("Hallo, world!", "Draft head must never run").replace('== "ready"', '== "offline"')
+                    advanced = await draft_editor.call_tool(_SAVE, {
+                        "draft_id": revision["draft_id"], "expected_revision_id": revision["revision_id"],
+                        "source": later_source,
+                    })
+                    assert advanced.structured_content is not None
+                    new_revision = advanced.structured_content["revision_id"]
+                    assert new_revision != revision["revision_id"]
+                    new_revision_arguments = {"draft_id": revision["draft_id"], "revision_id": new_revision}
+                    validation = await draft_editor.call_tool(_VALIDATE, new_revision_arguments)
+                    assert validation.structured_content is not None
+                    assert validation.structured_content["revision_id"] == new_revision
+                    assert validation.structured_content["status"] == "valid"
+                    rejected_submission = await draft_editor.call_tool(_SUBMIT, new_revision_arguments, raise_on_error=False)
+                    assert failure_code(rejected_submission) == "portable_submission_conflict"
+                    head = await author.call_tool(_READ, {"draft_id": revision["draft_id"]})
+                    assert head.structured_content is not None
+                    assert head.structured_content["head_revision_id"] == new_revision
+                    assert head.structured_content["source"] == later_source
+                    assert checked(second_api.get(f"{endpoint}/runtime")) == armed
+                    await second_worker_tools.assert_pinned_result(tool_name)
+                finally:
+                    checked(api.patch(_SETTINGS, json={"enabled": False}))
+
+                def set_mode(mode: Literal["ask", "direct"], revision: int) -> None:
+                    response = checked(api.put(activation, json={"tools": [{
+                        "tool_id": _OPERATION, "invocation_mode": mode, "expected_policy_revision": revision,
+                    }]}))
+                    assert response["tools"] == [{
+                        "tool_id": _OPERATION, "activation_status": "enabled", "invocation_mode": mode,
+                        "policy_revision": revision + 1,
+                    }]
+                    assert checked(second_api.get(activation))["tools"] == response["tools"]
+
+                set_mode("ask", 0)
+                if exposure == "codemode":
+                    await second_worker_tools.assert_denied(tool_name)
+                set_mode("direct", 1)
+                await second_worker_tools.assert_pinned_result(tool_name)
+                armed = checked(second_api.get(f"{endpoint}/runtime"))
+                await member_tools.wait_for_tool(tool_name, visible=False)
+                await member_tools.assert_denied(tool_name)
+
+                override = checked(api.put(description_url, json={
+                    "action": "set", "description": _OVERRIDE_CAPABILITY_DESCRIPTION, "expected_revision": 0,
+                }))
+                assert override["effective_description"] == _OVERRIDE_CAPABILITY_DESCRIPTION
+                if exposure == "flat":
+                    listed = {tool.name: tool for tool in await second_worker.list_tools()}
+                    assert listed[tool_name].description == "Return a greeting."
+                else:
+                    await admin_tools.wait_for_capability_description(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika")
+                    await second_worker_tools.wait_for_capability_description(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika")
+                    assert await member_tools.capability_description_visibility(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika") == (False, False)
+                restored = checked(second_api.put(description_url, json={"action": "clear", "expected_revision": 1}))
+                assert restored["effective_description"] == _BASE_CAPABILITY_DESCRIPTION
+                if exposure != "flat":
+                    await admin_tools.wait_for_capability_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
+                    await second_worker_tools.wait_for_capability_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
+                    assert await second_worker_tools.capability_description_visibility(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika") == (False, False)
+
+                proposal = {"configuration": {"mode": "offline"}}
+                rejected = checked(api.post(f"{endpoint}/configuration/validations", json=proposal))
+                assert rejected["valid"] is False
+                assert rejected["field_messages"] == {"mode": "Choose the active mode."}
+                assert checked(second_api.get(f"{endpoint}/runtime")) == armed
+                await second_worker_tools.assert_pinned_result(tool_name)
+
+                checked(api.put(f"{endpoint}/configuration", json=proposal))
+                not_ready = checked(second_api.get(f"{endpoint}/runtime"))
+                assert not_ready["published"] and not not_ready["ready"]
+                assert not_ready["diagnostic"] == "rejected"
+                await second_worker_tools.assert_denied(tool_name)
+                await admin_tools.wait_for_tool(tool_name, visible=False)
+                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+                checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
+                await second_worker_tools.wait_for_tool(tool_name, visible=True)
+
+                checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "disabled"}]}))
+                await second_worker_tools.assert_denied(tool_name)
+                await admin_tools.wait_for_tool(tool_name, visible=False)
+                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+                checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "enabled"}]}))
+                await admin_tools.wait_for_tool(tool_name, visible=True)
+
+                checked(api.delete(f"{endpoint}/publication"))
+                await second_worker_tools.assert_denied(tool_name)
+                await admin_tools.wait_for_tool(tool_name, visible=False)
+                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+                checked(api.put(f"{endpoint}/publication"))
+                republished = checked(api.get(f"{endpoint}/runtime"))
+                assert republished["tools"][0]["enabled"] is True
+                await admin_tools.wait_for_tool(tool_name, visible=True)
+                await second_worker_tools.wait_for_tool(tool_name, visible=True)
+
+                set_connector_grant(api, connector_id, "enabled")
+                set_grant(api, connector_id, "disabled")
+                await admin_tools.assert_pinned_result(tool_name)
+                blocked = api.delete(endpoint)
+                assert blocked.status_code == 409
+                await second_worker_tools.assert_pinned_result(tool_name)
+                set_connector_grant(api, connector_id, "disabled")
+                await second_worker_tools.assert_denied(tool_name)
+                await admin_tools.wait_for_tool(tool_name, visible=False)
+                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+            finally:
+                set_grant(api, connector_id, "disabled")
+                set_connector_grant(api, connector_id, "disabled")
+
+            checkpoint = _discovery_checkpoint(second_api)
+            assert api.delete(endpoint).status_code == 204
+            assert second_api.get(f"{endpoint}/configuration").status_code == 404
+            assert any(
+                event["event"]["metadata"] == {"connector_kind": "portable", "connector_id": f"portable:{connector_id}"}
+                for event in _discovery_events(second_api, checkpoint)
+            )

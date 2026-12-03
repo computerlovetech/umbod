@@ -1,8 +1,9 @@
+from collections.abc import Mapping
 from enum import Enum, auto
 from typing import Protocol
 from uuid import UUID
 
-from .catalog_models import ManagedConnectorConfiguration, ManagedConnectorSummary, SavedConfiguration
+from .catalog_models import ManagedConnectorConfiguration, ManagedConnectorSummary, ManagedPermissionTarget, ManagedToolInventory
 
 from ..drafts import DraftReceipt
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
@@ -36,12 +37,38 @@ class ManagedConfigurationWriteUnconfirmed(Exception):
     pass
 
 
+class ManagedConnectorHasGrants(Exception):
+    pass
+
+
+class ManagedConnectorDeletionUnconfirmed(Exception):
+    pass
+
+
+class ManagedConnectorDeletion(Protocol):
+    async def delete(self, connector_id: UUID) -> None: ...
+
+
 class ManagedConnectorCatalogStore(Protocol):
     async def list_connectors(self) -> tuple[ManagedConnectorSummary, ...]: ...
 
+    async def require_connector(self, connector_id: UUID) -> None: ...
+
     async def read_configuration(self, connector_id: UUID) -> ManagedConnectorConfiguration: ...
 
-    async def replace_configuration(self, connector_id: UUID, configuration: SavedConfiguration) -> None: ...
+    async def read_active_revision_id(self, connector_id: UUID) -> UUID: ...
+
+    async def replace_configuration(
+        self, connector_id: UUID, values: Mapping[str, object],
+    ) -> ManagedConnectorConfiguration: ...
+
+    async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory: ...
+
+
+class ManagedPermissionTargetReader(Protocol):
+    async def list_permission_targets(self) -> tuple[ManagedPermissionTarget, ...]: ...
+
+    async def read_permission_target(self, connector_id: UUID) -> ManagedPermissionTarget: ...
 
 
 class ManagedConnectorStore(Protocol):

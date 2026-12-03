@@ -1,10 +1,16 @@
 from typing import Annotated
 
 import pytest
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from umbod_sdk.connectors.plugin_api import ConfigurationCheckResult, Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
+from umbod_sdk.connectors.plugin_api import ConfigurationCheckResult as PluginConfigurationCheckResult
 from umbod_sdk.connectors.proxies import Model
+
+
+def test_native_public_export_remains_the_plugin_pydantic_result() -> None:
+    assert ConfigurationCheckResult is PluginConfigurationCheckResult
+    assert issubclass(ConfigurationCheckResult, BaseModel)
 
 
 @pytest.mark.parametrize("value", [True, False])

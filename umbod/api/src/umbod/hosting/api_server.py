@@ -1,8 +1,10 @@
 import asyncio
 import os
+from collections.abc import Callable
 from functools import partial
 from socket import socket
 
+from fastapi import FastAPI
 from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
@@ -46,11 +48,26 @@ def validate_listener_ports(settings: AppConfig, port: int) -> None:
         )
 
 
+def _retain_rest_app(_app: FastAPI) -> None:
+    return None
+
+
 async def serve_api(
     settings: AppConfig,
     host: str,
     port: int,
     shutdown_requested: asyncio.Event,
+) -> None:
+    await serve_configured_api(settings, host, port, shutdown_requested, configure_app=_retain_rest_app)
+
+
+async def serve_configured_api(
+    settings: AppConfig,
+    host: str,
+    port: int,
+    shutdown_requested: asyncio.Event,
+    *,
+    configure_app: Callable[[FastAPI], None],
 ) -> None:
     validate_listener_ports(settings, port)
     runtime = create_configured_analytics_runtime(settings)
@@ -65,6 +82,7 @@ async def serve_api(
         api = create_app_with_shared_persistence(
             persistence, runtime, metrics_recorder, settings=settings,
         )
+        configure_app(api)
         listeners = [
             HttpListener(
                 name="api",

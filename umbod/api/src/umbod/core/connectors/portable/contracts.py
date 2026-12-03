@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from json import loads
 from typing import Any, Literal, NotRequired, TypedDict
 
@@ -25,9 +25,13 @@ class PortableManifest(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class PreparedPortableConnector:
-    source: str
-    _source_digest: bytes
-    _manifest_json: str
+    source: str = field(repr=False)
+    _source_digest: bytes = field(repr=False)
+    _manifest_json: str = field(repr=False)
+
+    @property
+    def source_sha256(self) -> str:
+        return self._source_digest.hex()
 
     @property
     def manifest(self) -> PortableManifest:
@@ -37,7 +41,6 @@ class PreparedPortableConnector:
 @dataclass(frozen=True, slots=True)
 class PortableHttpAccess:
     approved_targets: frozenset[str]
-    approved_post_paths: frozenset[tuple[str, tuple[str, ...]]]
 
 
 @dataclass(frozen=True, slots=True)

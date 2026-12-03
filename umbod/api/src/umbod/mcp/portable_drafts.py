@@ -1,24 +1,25 @@
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
+from importlib.resources import files
 from typing import Any, Protocol
+from uuid import UUID
 
 from fastmcp import FastMCP
-from fastmcp.exceptions import ToolError
 from fastmcp.server.auth.providers.google import GoogleProvider
-from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.dependencies import get_access_token, get_context
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.server.middleware.authorization import _requested_version
 from fastmcp.tools import Tool, ToolResult
-from mcp.types import CallToolRequestParams, ListToolsRequest
+from fastmcp.utilities.authorization import AuthContext
+from mcp.types import ListToolsRequest
 from pydantic import PrivateAttr
 
 from umbod.proxies import PydanticModel
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, PortableDraftValidation
 from umbod.core.connectors.portable.drafts import (
-    DatabaseDraftStore, DraftAuthorRequired, DraftHeadChanged, DraftReadUnavailable, DraftRevisionNotFound,
-    DraftWriteUnconfirmed, InvalidDraftSource, PortableConnectorDrafts, require_draft_author,
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthorRequired, DraftHeadChanged, DraftReadUnavailable,
+    DraftRevisionNotFound, DraftWriteUnconfirmed, InvalidDraftSource, PortableConnectorDrafts, require_draft_author,
 )
 from umbod.core.connectors.portable.managed import (
     DatabaseManagedConnectorStore, ManagedSubmissionConflict, ManagedSubmissionInvalidRevision,
@@ -30,21 +31,24 @@ from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.infrastructure import open_portable_draft_validator
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
-from umbod.mcp.auth.membership import verified_mcp_caller
-from umbod.mcp.connectors.downstream_mcp.provider import _REQUEST_CONNECTOR_SCOPE
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRejected
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
 
 from .portable_draft_contracts import (
-    RECEIPT_OUTPUT, REPORT_OUTPUT, SOURCE_GUIDANCE, SUBMIT_OUTPUT, CreateDraftInput, SaveRevisionInput,
-    SubmitRevisionInput, ValidateRevisionInput, receipt_result, report_result, submit_result,
+    DRAFT_HEAD_OUTPUT, DRAFT_PAGE_OUTPUT, RECEIPT_OUTPUT, REPORT_OUTPUT, SOURCE_GUIDANCE, SUBMIT_OUTPUT,
+    CreateDraftInput, ListDraftsInput, ReadDraftInput, SaveRevisionInput, SubmitRevisionInput, ValidateRevisionInput,
+    draft_head_result, draft_page_result, receipt_result, report_result, submit_result,
 )
-from .portable_draft_names import CREATE_DRAFT, PORTABLE_DRAFT_TOOL_NAMES, SAVE_REVISION, SUBMIT_REVISION, VALIDATE_REVISION
+from .portable_draft_names import (
+    CREATE_DRAFT, LIST_DRAFTS, PORTABLE_DRAFT_TOOL_NAMES, READ_DRAFT, SAVE_REVISION, SUBMIT_REVISION, VALIDATE_REVISION,
+)
+
+PORTABLE_AUTHORING_GUIDE_URI = "umbod://admin/portable-connectors/authoring"
 
 _VALIDATION_CONCURRENCY = 1
 _VALIDATION_DEADLINE_SECONDS = 8.0
-_AUTHOR_GUIDANCE = "Use the authenticated /mcp endpoint with a verified issuer and subject."
+_AUTHOR_GUIDANCE = "Sign in to the dedicated administrator MCP endpoint with a verified administrator identity."
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -68,24 +72,42 @@ class PortableDraftSettings(Protocol):
 
 
 class PortableDraftAccess:
-    def __init__(self, server: FastMCP, settings: Callable[[], PortableDraftSettings]) -> None:
+    def __init__(
+        self, server: FastMCP, settings: Callable[[], PortableDraftSettings], administrator_authorized: Callable[[], bool],
+        *, allow_local_development: bool,
+    ) -> None:
         self._server = server
         self._settings = settings
+        self._administrator_authorized = administrator_authorized
+        self._allow_local_development = allow_local_development
 
-    def _author(self) -> CallerContext:
+    def authorize(self, _context: AuthContext) -> bool:
+        return self._has_author()
+
+    def _has_author(self) -> bool:
+        try:
+            self._author()
+        except DraftAuthorRequired:
+            return False
+        return True
+
+    def _author(self) -> AdministratorDraftAuthor:
+        try:
+            context = get_context()
+        except RuntimeError:
+            raise DraftAuthorRequired() from None
         token = get_access_token()
-        if self._server.auth is None or token is None or _REQUEST_CONNECTOR_SCOPE.get():
+        provider = self._server.auth
+        if (
+            context.fastmcp is not self._server or context.is_background_task or provider is None
+            or token is None or not self._administrator_authorized()
+        ):
             raise DraftAuthorRequired()
-        provenance = authentication_provenance_for_token(self._server.auth, token)
-        if provenance == AuthenticationProvenance.UPSTREAM_VERIFIED:
-            verified = verified_mcp_caller(self._server, token)
-            if verified is None:
-                raise DraftAuthorRequired()
-            caller = _verified_draft_caller(verified.caller, effective_oauth_provider(self._server.auth, token))
-        else:
-            caller = caller_context_from_access_token(token, provenance)
-        require_draft_author(caller)
-        return caller
+        provenance = authentication_provenance_for_token(provider, token)
+        caller = _verified_draft_caller(
+            caller_context_from_access_token(token, provenance), effective_oauth_provider(provider, token),
+        )
+        return AdministratorDraftAuthor(require_draft_author(caller, allow_local_development=self._allow_local_development))
 
     async def _enabled(self) -> bool:
         try:
@@ -94,71 +116,28 @@ class PortableDraftAccess:
             return False
 
     async def discoverable(self) -> bool:
-        try:
-            self._author()
-        except DraftAuthorRequired:
-            return False
-        return await self._enabled()
+        return self._has_author() and await self._enabled()
 
-    async def require(self) -> CallerContext:
+    async def authorize_resource(self, _context: AuthContext) -> bool:
+        return await self.discoverable()
+
+    async def require(self) -> AdministratorDraftAuthor:
         caller = self._author()
         if not await self._enabled():
             raise _rejected("portable_drafts_disabled", "Portable connector drafts are unavailable. Rediscover tools once an administrator has enabled them.", RetryAdvice.NEVER)
         return caller
 
 
-class PortableSubmissionAccess(PortableDraftAccess):
-    def __init__(
-        self, server: FastMCP, settings: Callable[[], PortableDraftSettings], administrator_authorized: Callable[[], bool],
-    ) -> None:
-        super().__init__(server, settings)
-        self.administrator_authorized = administrator_authorized
-
-    async def require(self) -> CallerContext:
-        caller = await super().require()
-        if not self.administrator_authorized():
-            message = "Only an authenticated administrator can submit a portable connector revision they own."
-            raise BuiltinToolAuthorizationDenied(
-                message, details=ToolErrorDetails(code="portable_submission_administrator_required", message=message, issues=()),
-            )
-        return caller
-
-
 class PortableDraftVisibility(Middleware):
-    def __init__(
-        self, access: PortableDraftAccess, submission: PortableSubmissionAccess, registered_tools: Sequence[Tool],
-    ) -> None:
+    def __init__(self, access: PortableDraftAccess) -> None:
         self._access = access
-        self._submission = submission
-        self._tools = {tool.name: tool for tool in registered_tools}
 
     async def on_list_tools(
         self, context: MiddlewareContext[ListToolsRequest], call_next: CallNext[ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         visible = await self._access.discoverable()
-        can_submit = visible and self._submission.administrator_authorized()
-        return [
-            tool for tool in tools
-            if tool.name not in PORTABLE_DRAFT_TOOL_NAMES or (
-                visible and self._tools.get(tool.name) is tool and (tool.name != SUBMIT_REVISION or can_submit)
-            )
-        ]
-
-    async def on_call_tool(
-        self, context: MiddlewareContext[CallToolRequestParams], call_next: CallNext[CallToolRequestParams, ToolResult],
-    ) -> ToolResult:
-        name = context.message.name
-        if name in PORTABLE_DRAFT_TOOL_NAMES:
-            runtime = context.fastmcp_context
-            if _REQUEST_CONNECTOR_SCOPE.get():
-                return await self._tools[name].run({})
-            if runtime is None:
-                raise ToolError("Portable connector draft tools are unavailable on this endpoint.")
-            resolved = await runtime.fastmcp.get_tool(name, version=_requested_version(context.message.meta))
-            if resolved is not self._tools[name]:
-                raise ToolError("Portable connector draft tool is unavailable.")
-        return await call_next(context)
+        return [tool for tool in tools if visible or tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
 
 
 class PortableDraftValidationRuntime:
@@ -202,13 +181,16 @@ def _rejected(code: str, message: str, retry: RetryAdvice) -> BuiltinToolRejecte
 class PortableDraftTool[Command: PydanticModel](Tool):
     _access: PortableDraftAccess = PrivateAttr()
     _command: type[Command] = PrivateAttr()
-    _execute: Callable[[CallerContext, Command], Awaitable[ToolResult]] = PrivateAttr()
+    _execute: Callable[[AdministratorDraftAuthor, Command], Awaitable[ToolResult]] = PrivateAttr()
 
     def __init__(
         self, name: str, description: str, command: type[Command], output_schema: dict[str, Any],
-        access: PortableDraftAccess, execute: Callable[[CallerContext, Command], Awaitable[ToolResult]],
+        access: PortableDraftAccess, execute: Callable[[AdministratorDraftAuthor, Command], Awaitable[ToolResult]],
     ) -> None:
-        super().__init__(name=name, description=description, parameters=command.model_json_schema(), output_schema=output_schema)
+        super().__init__(
+            name=name, description=description, parameters=command.model_json_schema(), output_schema=output_schema,
+            auth=access.authorize,
+        )
         self._access = access
         self._command = command
         self._execute = execute
@@ -228,49 +210,74 @@ class PortableDraftTool[Command: PydanticModel](Tool):
             raise _rejected("invalid_draft_source", SOURCE_GUIDANCE, RetryAdvice.AFTER_CORRECTION) from None
         except DraftRevisionNotFound:
             operation_rejected_before_work()
-            raise _rejected("draft_revision_not_found", "Draft or revision not found. Use identifiers returned by a successful save under this identity.", RetryAdvice.AFTER_CORRECTION) from None
+            raise _rejected("draft_revision_not_found", "Draft or revision not found. Use identifiers from a draft visible to you or a successful save.", RetryAdvice.AFTER_CORRECTION) from None
         except DraftHeadChanged:
             operation_rejected_before_work()
-            raise _rejected("draft_head_changed", "The expected revision is no longer current. Reconcile the intended changes with the current head before saving; do not blindly retry.", RetryAdvice.AFTER_CORRECTION) from None
+            raise _rejected("draft_head_changed", "The expected revision is no longer current. Read the latest head with portable_connector_read_draft and reconcile your changes before saving; do not blindly retry.", RetryAdvice.AFTER_CORRECTION) from None
         except DraftWriteUnconfirmed:
             raise _rejected("draft_write_unconfirmed", "The write may have committed. Do not retry blindly. If you cannot verify the outcome, stop and contact an administrator with the request ID.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
         except (DraftReadUnavailable, DraftValidationUnavailable):
+            if self.name in {LIST_DRAFTS, READ_DRAFT}:
+                operation_rejected_before_work()
+                raise _rejected("draft_read_unavailable", "Drafts could not be read. Check service availability and try again.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
             raise _rejected("draft_validation_unavailable", "Offline validation is unavailable. No draft was changed. Check service availability before validating this revision again.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
 
 
 def register_portable_drafts(
     server: FastMCP, registrar: McpObservedToolRegistrar, database: Database,
     settings: Callable[[], PortableDraftSettings], validation: PortableDraftValidationRuntime,
-    administrator_authorized: Callable[[], bool],
+    administrator_authorized: Callable[[], bool], *, allow_local_development: bool,
 ) -> None:
-    access = PortableDraftAccess(server, settings)
-    submission_access = PortableSubmissionAccess(server, settings, administrator_authorized)
-    submission = PortableConnectorSubmit(
-        PortableConnectorDrafts(DatabaseDraftStore(database)), validation.current, DatabaseManagedConnectorStore(database),
-    )
+    access = PortableDraftAccess(server, settings, administrator_authorized, allow_local_development=allow_local_development)
+    drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+    submission = PortableConnectorSubmit(drafts, validation.current, DatabaseManagedConnectorStore(database))
 
-    async def create(caller: CallerContext, command: CreateDraftInput) -> ToolResult:
+    @server.resource(
+        PORTABLE_AUTHORING_GUIDE_URI,
+        name="portable_connector_authoring",
+        title="Portable connector authoring with the Umbod SDK",
+        description="How to author and test a portable connector with the Umbod SDK, then draft, validate, and submit it.",
+        mime_type="text/markdown",
+        auth=access.authorize_resource,
+    )
+    def portable_connector_authoring() -> str:
+        return files(__package__).joinpath("assets", "portable-connector-authoring.md").read_text(encoding="utf-8")
+
+    async def list_drafts(caller: AdministratorDraftAuthor, command: ListDraftsInput) -> ToolResult:
         operation_started()
-        receipt = await PortableConnectorDrafts(DatabaseDraftStore(database)).create(caller, command.source)
+        cursor = command.after_draft_id
+        page = await drafts.list_drafts(caller, command.limit, cursor if isinstance(cursor, UUID) else None)
+        operation_completed()
+        return draft_page_result(page)
+
+    async def read_draft(caller: AdministratorDraftAuthor, command: ReadDraftInput) -> ToolResult:
+        operation_started()
+        head = await drafts.read_draft(caller, command.draft_id)
+        operation_completed()
+        return draft_head_result(head)
+
+    async def create(caller: AdministratorDraftAuthor, command: CreateDraftInput) -> ToolResult:
+        operation_started()
+        receipt = await drafts.create(caller, command.source)
         operation_completed()
         return receipt_result(receipt)
 
-    async def save(caller: CallerContext, command: SaveRevisionInput) -> ToolResult:
+    async def save(caller: AdministratorDraftAuthor, command: SaveRevisionInput) -> ToolResult:
         operation_started()
-        receipt = await PortableConnectorDrafts(DatabaseDraftStore(database)).save_revision(
+        receipt = await drafts.save_revision(
             caller, command.draft_id, command.expected_revision_id, command.source,
         )
         operation_completed()
         return receipt_result(receipt)
 
-    async def validate(caller: CallerContext, command: ValidateRevisionInput) -> ToolResult:
+    async def validate(caller: AdministratorDraftAuthor, command: ValidateRevisionInput) -> ToolResult:
         validator = validation.current()
         operation_started()
         report = await validator.validate_revision(caller, command.draft_id, command.revision_id)
         operation_completed()
         return report_result(report)
 
-    async def submit(caller: CallerContext, command: SubmitRevisionInput) -> ToolResult:
+    async def submit(caller: AdministratorDraftAuthor, command: SubmitRevisionInput) -> ToolResult:
         operation_started()
         try:
             receipt = await submission.submit(caller, command.draft_id, command.revision_id)
@@ -282,7 +289,7 @@ def register_portable_drafts(
             raise _rejected("portable_submission_invalid_revision", "The saved revision did not pass offline validation. Validate it for correction guidance before saving and submitting a new revision.", RetryAdvice.AFTER_CORRECTION) from None
         except UnsupportedManagedManifest:
             operation_rejected_before_work()
-            raise _rejected("portable_submission_unsupported_manifest", "Submit a version 1 portable manifest with bounded display metadata and no HTTP targets.", RetryAdvice.AFTER_CORRECTION) from None
+            raise _rejected("portable_submission_unsupported_manifest", "Submit a portable manifest with bounded display metadata. Version 1 has no HTTP targets; version 2 requires declared HTTP targets.", RetryAdvice.AFTER_CORRECTION) from None
         except UnsupportedManagedConfiguration:
             operation_rejected_before_work()
             raise _rejected("portable_submission_unsupported_configuration", "Use a flat, closed configuration object with bounded noncredential string fields. Only titles, length bounds, and string enums are supported on fields.", RetryAdvice.AFTER_CORRECTION) from None
@@ -295,10 +302,13 @@ def register_portable_drafts(
         return submit_result(receipt)
 
     tools = (
-        PortableDraftTool(CREATE_DRAFT, f"Create a private portable connector draft and save its first immutable revision. Saving does not run code, even if syntax is invalid, or publish a tool. {SOURCE_GUIDANCE} Keep the returned draft and revision UUIDs.", CreateDraftInput, RECEIPT_OUTPUT.json_schema(), access, create),
-        PortableDraftTool(SAVE_REVISION, f"Save a complete replacement as a new immutable revision without running or publishing it. Use the draft UUID and its current head as expected_revision_id; stale heads are rejected. {SOURCE_GUIDANCE}", SaveRevisionInput, RECEIPT_OUTPUT.json_schema(), access, save),
-        PortableDraftTool(VALIDATE_REVISION, "Check the exact saved revision UUID for this draft, even if the head has moved. Returns valid, invalid, or inconclusive for the reported profile. Handler imports are advisory; no handler, configuration check, network request, or publication occurs.", ValidateRevisionInput, REPORT_OUTPUT.json_schema(), access, validate),
-        PortableDraftTool(SUBMIT_REVISION, "As an administrator who owns the draft, submit an exact saved revision UUID for offline validation and creation of an inactive managed connector. Repeating the same submission returns its existing ID; submitting a different revision of that draft conflicts. Submission does not execute handlers, activate, or publish anything.", SubmitRevisionInput, SUBMIT_OUTPUT.json_schema(), submission_access, submit),
+        PortableDraftTool(LIST_DRAFTS, "List shared portable connector drafts without source. Includes each head's authorship and last explicitly recorded validation status, if any. If next_after_draft_id is non-null, pass it as after_draft_id to see more.", ListDraftsInput, DRAFT_PAGE_OUTPUT.json_schema(), access, list_drafts),
+        PortableDraftTool(READ_DRAFT, "Read the exact current source and metadata of an accessible draft. Use head_revision_id when saving against this source or validating or submitting this revision. Reading does not run source.", ReadDraftInput, DRAFT_HEAD_OUTPUT.json_schema(), access, read_draft),
+        PortableDraftTool(CREATE_DRAFT, f"Create a portable connector draft shared with all instance administrators and save its first immutable revision. Saving does not run source or publish a tool. {SOURCE_GUIDANCE} See the SDK authoring guide at {PORTABLE_AUTHORING_GUIDE_URI}.", CreateDraftInput, RECEIPT_OUTPUT.json_schema(), access, create),
+        PortableDraftTool(SAVE_REVISION, f"Save a complete replacement of a shared draft as an immutable revision. Use the exact current head as expected_revision_id; stale edits are rejected. Saving does not change a published connector. {SOURCE_GUIDANCE}", SaveRevisionInput, RECEIPT_OUTPUT.json_schema(), access, save),
+        PortableDraftTool(VALIDATE_REVISION, "Check an exact saved revision of an accessible draft, even if the head has moved. Records valid, invalid, or inconclusive for that revision and profile. Handler imports are advisory; no handler, configuration check, network request, or publication occurs.", ValidateRevisionInput, REPORT_OUTPUT.json_schema(), access, validate),
+        PortableDraftTool(SUBMIT_REVISION, "Submit an exact saved revision from a shared draft for offline validation and creation of an inactive managed connector. Repeating the same submission returns its original receipt without changing the connector; submitting a different revision of that draft conflicts. This does not publish or update a connector, or grant network access.", SubmitRevisionInput, SUBMIT_OUTPUT.json_schema(), access, submit),
     )
-    registered = [registrar.register_tool(tool, result_is_error=tool_result_is_error, operation_names=frozenset(), builtin_response=True) for tool in tools]
-    server.add_middleware(PortableDraftVisibility(access, submission_access, registered))
+    for tool in tools:
+        registrar.register_tool(tool, result_is_error=tool_result_is_error, operation_names=frozenset(), builtin_response=True)
+    server.add_middleware(PortableDraftVisibility(access))

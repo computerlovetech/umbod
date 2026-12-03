@@ -23,6 +23,7 @@ class ConnectorToolSearchCandidate(Model):
     )
     operation_name: str
     input_schema: dict[str, Any]
+    code_function_name: str = Field(default="", exclude_if=lambda value: not value)
     search_hints: tuple[str, ...] = Field(default=(), exclude=True)
 
     @model_validator(mode="before")
@@ -149,6 +150,7 @@ def _match(
         connector_capability_description=candidate.connector_capability_description,
         operation_name=candidate.operation_name,
         input_schema=candidate.input_schema,
+        code_function_name=candidate.code_function_name,
         search_hints=candidate.search_hints,
         relevance_score=relevance_score,
     )

@@ -1,6 +1,6 @@
 import { createContext } from 'svelte';
 
-import type { ExistingSetupKind, UnifiedConnectorKind } from '#lib/admin/unified-connectors.js';
+import { isPortableRow, type ExistingSetupKind, type PortableConnectorRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
 
 export type ConnectorSetupKind = UnifiedConnectorKind;
 
@@ -10,7 +10,7 @@ type ConnectorSetupEntry = {
   disabled: () => boolean;
 } & (
   | { kind: ExistingSetupKind; create: (trigger: HTMLButtonElement) => void }
-  | { kind: 'portable' }
+  | { kind: 'portable'; selectedConnectorId: string | undefined; configureSelected: () => boolean }
 );
 
 export const [getAddConnector, provideAddConnector] = createContext<AddConnectorState>();
@@ -30,6 +30,10 @@ export class AddConnectorState {
   get choosingPortable(): boolean { return this.#choosingPortable; }
 
   get entry(): ConnectorSetupEntry | undefined { return this.#entry; }
+
+  availablePortableRows(inventory: readonly UnifiedConnectorRow[]): readonly PortableConnectorRow[] {
+    return inventory.filter(isPortableRow).filter((row) => !row.configured);
+  }
 
   registerSetup = (entry: ConnectorSetupEntry): (() => void) => {
     this.#entry = entry;

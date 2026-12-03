@@ -1,4 +1,4 @@
-from umbod.core.connectors.downstream_mcp.adapters.composition import (
+from umbod.infrastructure import (
     DownstreamMcpConnections,
     create_downstream_mcp_connections,
     create_downstream_mcp_discovery,

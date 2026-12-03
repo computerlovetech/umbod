@@ -1,6 +1,7 @@
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
 from fastmcp import FastMCP
 from starlette.applications import Starlette
@@ -9,9 +10,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from umbod.build_identity import UMBOD_RELEASE
+from umbod.config.identity_policy import local_development_identity_enabled
+from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.persistence import PersistenceRuntime
+from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.http_metadata import HttpMetadataStarlette
+from umbod.mcp.administrator.authorization import current_administrator_is_authorized
 from umbod.mcp.administrator.composition import register_configured_administrator_tools
 from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.auth.consent_screen import install_umbod_consent_screen
@@ -20,6 +25,8 @@ from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import McpAuditIdentityAdapter
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
+from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.portable_drafts import PortableDraftValidationRuntime, register_portable_drafts
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.telemetry import McpTelemetryDependencies
@@ -38,10 +45,21 @@ async def build_administrator_mcp(
         telemetry.invocation_log_sink, telemetry.metrics_recorder,
         telemetry.audit_recorder, telemetry.application_failures,
     )
+    authentication = MCPAuthProviderFactory().create_for_base_url(settings, settings.mcp_administrator.base_url)
+    database = persistence_runtime.database
+    authoring_available = settings.feature_toggles.mcp_administrator_enabled and authentication is not None
+    draft_validation = PortableDraftValidationRuntime(database)
+
+    @asynccontextmanager
+    async def lifespan(_server: FastMCP) -> AsyncIterator[dict[str, object]]:
+        async with draft_validation.lifespan(authoring_available):
+            yield {}
+
     mcp = FastMCP(
         name=f'{settings.runtime.app_name} Administrator',
         version=UMBOD_RELEASE,
-        auth=MCPAuthProviderFactory().create_for_base_url(settings, settings.mcp_administrator.base_url),
+        auth=authentication,
+        lifespan=lifespan,
         middleware=[
             McpResponseMetadataMiddleware(),
             McpProtocolMetricsMiddleware(telemetry.metrics_recorder, clock=time.monotonic),
@@ -49,14 +67,25 @@ async def build_administrator_mcp(
                 recorder=telemetry.audit_recorder,
                 identity_source=McpAuditIdentityAdapter(),
                 exposure_mode=settings.mcp.connector_tool_exposure_mode,
+                sensitive_tool_names=PORTABLE_DRAFT_TOOL_NAMES if authoring_available else frozenset(),
             ),
         ],
     )
     await persistence_runtime.readiness.ensure_ready()
+    registrar = McpObservedToolRegistrar(mcp, McpInvocationPublisher(signals))
     if settings.feature_toggles.mcp_administrator_enabled:
-        await register_configured_administrator_tools(
-            McpObservedToolRegistrar(mcp, McpInvocationPublisher(signals)),
-            settings, runtime, persistence_runtime,
+        await register_configured_administrator_tools(registrar, settings, runtime, persistence_runtime)
+    if authoring_available:
+        register_portable_drafts(
+            mcp, registrar, database,
+            partial(create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings)),
+            draft_validation,
+            partial(
+                current_administrator_is_authorized,
+                settings.admin_authentication.membership_claim,
+                settings.admin_authentication.required_membership,
+            ),
+            allow_local_development=local_development_identity_enabled(settings),
         )
     return mcp
 

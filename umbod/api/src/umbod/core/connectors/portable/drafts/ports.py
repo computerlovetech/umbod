@@ -1,12 +1,31 @@
 from typing import Protocol
 from uuid import UUID
 
-from .models import DraftAuthor, DraftRevision
+from .models import (
+    AdministratorDraftAuthor,
+    DraftHead,
+    DraftPage,
+    DraftRevision,
+    DraftValidationSummary,
+    StartOfDraftList,
+)
 
 
 class DraftStore(Protocol):
-    async def create(self, author: DraftAuthor, revision: DraftRevision) -> None: ...
+    async def create(self, author: AdministratorDraftAuthor, revision: DraftRevision) -> None: ...
 
-    async def append(self, author: DraftAuthor, expected_revision_id: UUID, revision: DraftRevision) -> None: ...
+    async def append(
+        self, author: AdministratorDraftAuthor, expected_revision_id: UUID, revision: DraftRevision
+    ) -> None: ...
 
-    async def read(self, author: DraftAuthor, draft_id: UUID, revision_id: UUID) -> DraftRevision: ...
+    async def read(self, author: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID) -> DraftRevision: ...
+
+    async def list_drafts(
+        self, author: AdministratorDraftAuthor, limit: int, after_draft_id: UUID | StartOfDraftList
+    ) -> DraftPage: ...
+
+    async def read_draft(self, author: AdministratorDraftAuthor, draft_id: UUID) -> DraftHead: ...
+
+    async def record_validation(
+        self, author: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID, validation: DraftValidationSummary
+    ) -> None: ...

@@ -39,7 +39,7 @@ Take versions only from `python3 umbod/scripts/release_versions.py --tag "$TAG"`
 
 Use the release workflow's `Ensure release versions are unpublished` step as the authoritative lookup contract:
 
-- PyPI: query `https://pypi.org/pypi/umbod/${SDK_VERSION}/json`. HTTP 200 is a collision; confirmed HTTP 404 is absent; network failures and other statuses block release.
+- PyPI: query `https://pypi.org/pypi/umbod-sdk/${SDK_VERSION}/json` for the SDK and `https://pypi.org/pypi/umbod/${SDK_VERSION}/json` for the app. HTTP 200 is a collision; confirmed HTTP 404 is absent; network failures and other statuses block release.
 - GHCR images: enumerate all pages of `orgs/computerlovetech/packages/container/PACKAGE/versions?per_page=100` with `gh api --paginate`, inspecting every `metadata.container.tags` entry for the exact `IMAGE_VERSION`. Packages are `umbod`, `umbod-frontend` and `umbod-connector-builder`.
 - GHCR chart: perform the same exact-tag check for package `charts%2Fumbod` against `CHART_VERSION`.
 - Inspect error statuses instead of treating empty/error output as available. Confirm package access before interpreting a first-page package 404 as absence. Do not delete or overwrite a collision to make preflight pass.
@@ -52,7 +52,8 @@ Use `SDK_VERSION`, `IMAGE_VERSION` and `CHART_VERSION` recorded from the resolve
 
 | Artifact | Verification |
 | --- | --- |
-| PyPI SDK | Fetch `https://pypi.org/pypi/umbod/${SDK_VERSION}/json`; require expected version and wheel/sdist files. Install that exact distribution into a clean Python 3.14 environment; verify distribution `umbod` and import `umbod_sdk.connectors`. Distinguish this from the pre-release installed-wheel CI test. |
+| PyPI SDK | Fetch `https://pypi.org/pypi/umbod-sdk/${SDK_VERSION}/json`; require expected version and wheel/sdist files. Install that exact distribution into a clean Python 3.14 environment; verify distribution and command `umbod-sdk` and import `umbod_sdk.connectors`. Distinguish this from the pre-release installed-wheel CI test. |
+| PyPI app | Fetch `https://pypi.org/pypi/umbod/${SDK_VERSION}/json`; require the expected version and app wheel. Install it in a clean Python 3.14 environment; verify distribution `umbod`, the exact SDK version it installs, and that `umbod local serve` launches the bundled workspace. |
 | Core image | `docker buildx imagetools inspect "ghcr.io/computerlovetech/umbod:${IMAGE_VERSION}"` |
 | Frontend image | `docker buildx imagetools inspect "ghcr.io/computerlovetech/umbod-frontend:${IMAGE_VERSION}"` |
 | Connector builder image | `docker buildx imagetools inspect "ghcr.io/computerlovetech/umbod-connector-builder:${IMAGE_VERSION}"` |

@@ -57,8 +57,10 @@ async function choose(target: ParentNode, label: string, value: string): Promise
   await tick();
 }
 
-function setupApi(): { api: AgentTokens; create: ReturnType<typeof vi.fn<AgentTokens['create']>>; rotate: ReturnType<typeof vi.fn<AgentTokens['rotate']>>; revoke: ReturnType<typeof vi.fn<AgentTokens['revoke']>> } {
-  let agents: AgentTokenMetadata[] = [];
+function setupApi(initialAgents: AgentTokenMetadata[] = []): { api: AgentTokens } & {
+  [Operation in 'create' | 'rotate' | 'revoke' | 'deleteRevoked']: ReturnType<typeof vi.fn<AgentTokens[Operation]>>;
+} {
+  let agents = initialAgents;
   const create = vi.fn(async (input: CreateAgentTokenInput): Promise<IssuedAgentToken> => {
     const metadata: AgentTokenMetadata = { ...input, agent_id: 'a'.repeat(32), credential_id: 'b'.repeat(32), status: 'active' };
     agents = [metadata];
@@ -74,7 +76,11 @@ function setupApi(): { api: AgentTokens; create: ReturnType<typeof vi.fn<AgentTo
   const revoke = vi.fn(async (agentId: string): Promise<void> => {
     agents = agents.map((agent): AgentTokenMetadata => agent.agent_id === agentId ? { ...agent, status: 'revoked' } : agent);
   });
-  return { api: { list: async (): Promise<AgentTokenMetadata[]> => agents, create, rotate, revoke }, create, rotate, revoke };
+  const deleteRevoked = vi.fn(async (agentId: string, credentialId: string): Promise<void> => {
+    agents = agents.filter((agent) => agent.agent_id !== agentId || agent.credential_id !== credentialId);
+  });
+  const api: AgentTokens = { list: async (): Promise<AgentTokenMetadata[]> => agents, create, rotate, revoke, deleteRevoked };
+  return { api, create, rotate, revoke, deleteRevoked };
 }
 
 it('issues with the default expiration, rotates to Never, and confirms revocation without retaining secrets', async (): Promise<void> => {
@@ -117,6 +123,48 @@ it('issues with the default expiration, rotates to Never, and confirms revocatio
   await vi.waitFor(() => expect(list?.textContent).toContain('revoked'));
   expect(revoke).toHaveBeenCalledWith('a'.repeat(32));
   expect(target.querySelector('dialog')).toBeNull();
+});
+
+const revokedAgent: AgentTokenMetadata = {
+  agent_id: 'a'.repeat(32),
+  credential_id: 'b'.repeat(32),
+  display_name: 'Research worker',
+  group_id: group.group_id,
+  expires_at: null,
+  status: 'revoked'
+};
+
+it('offers deletion instead of rotation on revoked rows and removes only the confirmed credential', async (): Promise<void> => {
+  const activeAgent: AgentTokenMetadata = { ...revokedAgent, agent_id: 'c'.repeat(32), credential_id: 'd'.repeat(32), display_name: 'Active worker', status: 'active' };
+  const agents = [revokedAgent, activeAgent];
+  const { api, deleteRevoked } = setupApi(agents);
+  const target = render(api, [group], agents);
+
+  expect(target.querySelector('[aria-label="Rotate token for Research worker"]')).toBeNull();
+  expect(target.querySelector('[aria-label="Delete token for Active worker"]')).toBeNull();
+  button(target, 'Delete token for Research worker').click();
+  await tick();
+  expect(deleteRevoked).not.toHaveBeenCalled();
+  button(target, 'Delete token').click();
+  await vi.waitFor(() => expect(target.textContent).not.toContain('Research worker'));
+
+  expect(deleteRevoked).toHaveBeenCalledExactlyOnceWith(revokedAgent.agent_id, revokedAgent.credential_id);
+  expect(target.textContent).toContain('Active worker');
+  expect(target.querySelector('dialog')).toBeNull();
+});
+
+it('keeps a revoked row and reports an error when deletion fails', async (): Promise<void> => {
+  const agents = [revokedAgent];
+  const { api, deleteRevoked } = setupApi(agents);
+  deleteRevoked.mockRejectedValueOnce(new Error('Deletion failed'));
+  const target = render(api, [group], agents);
+
+  button(target, 'Delete token for Research worker').click();
+  await tick();
+  button(target, 'Delete token').click();
+
+  await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('could not be confirmed'));
+  expect(target.textContent).toContain('Research worker');
 });
 
 it('requires a group even when creating an agent token that never expires', async (): Promise<void> => {

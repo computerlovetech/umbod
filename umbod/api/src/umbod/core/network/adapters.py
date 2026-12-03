@@ -1,7 +1,7 @@
 import ipaddress
 import socket
 import ssl
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Optional
 
 import anyio
@@ -22,17 +22,24 @@ def validate_public_address(literal: str) -> str:
     return literal
 
 
-async def resolve_public_addresses(host: str, port: int) -> list[str]:
+async def resolve_checked_addresses(
+    host: str, port: int, validate_address: Callable[[str], str],
+) -> list[str]:
     answers = await anyio.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    addresses = [validate_public_address(str(answer[4][0])) for answer in answers]
+    addresses = [validate_address(str(answer[4][0])) for answer in answers]
     if not addresses:
-        raise ValueError("No public address")
+        raise ValueError("No eligible address")
     return addresses
 
 
-class PublicAddressNetworkBackend(httpcore.AsyncNetworkBackend):
-    def __init__(self, backend: httpcore.AsyncNetworkBackend) -> None:
+async def resolve_public_addresses(host: str, port: int) -> list[str]:
+    return await resolve_checked_addresses(host, port, validate_public_address)
+
+
+class AddressCheckedNetworkBackend(httpcore.AsyncNetworkBackend):
+    def __init__(self, backend: httpcore.AsyncNetworkBackend, validate_address: Callable[[str], str]) -> None:
         self._backend = backend
+        self._validate_address = validate_address
 
     async def connect_tcp(
         self,
@@ -43,7 +50,7 @@ class PublicAddressNetworkBackend(httpcore.AsyncNetworkBackend):
         socket_options: Optional[Iterable[tuple[int, int, object]]],
     ) -> httpcore.AsyncNetworkStream:
         with anyio.fail_after(timeout):
-            addresses = await resolve_public_addresses(host, port)
+            addresses = await resolve_checked_addresses(host, port, self._validate_address)
             return await self._backend.connect_tcp(
                 host=addresses[0],
                 port=port,
@@ -64,13 +71,24 @@ class PublicAddressNetworkBackend(httpcore.AsyncNetworkBackend):
         await anyio.sleep(seconds)
 
 
+class PublicAddressNetworkBackend(AddressCheckedNetworkBackend):
+    def __init__(self, backend: httpcore.AsyncNetworkBackend) -> None:
+        super().__init__(backend, validate_public_address)
+
+
 def public_http_connection_pool(max_connections: int) -> httpcore.AsyncConnectionPool:
+    return checked_http_connection_pool(max_connections, validate_public_address)
+
+
+def checked_http_connection_pool(
+    max_connections: int, validate_address: Callable[[str], str],
+) -> httpcore.AsyncConnectionPool:
     if max_connections <= 0:
         raise ValueError("Connection limit must be positive")
     return httpcore.AsyncConnectionPool(
         ssl_context=ssl.create_default_context(),
         proxy=None,
-        network_backend=PublicAddressNetworkBackend(httpcore.AnyIOBackend()),
+        network_backend=AddressCheckedNetworkBackend(httpcore.AnyIOBackend(), validate_address),
         retries=0,
         max_connections=max_connections,
         max_keepalive_connections=0,

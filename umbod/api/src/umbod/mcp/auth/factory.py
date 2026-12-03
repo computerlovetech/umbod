@@ -1,11 +1,15 @@
+from functools import partial
+
 from fastmcp.server.auth.auth import TokenVerifier as FastMCPTokenVerifier
 from fastmcp.server.auth.providers.auth0 import Auth0Provider
 from fastmcp.server.auth.providers.azure import AzureProvider
 from fastmcp.server.auth.providers.google import GoogleProvider
 from key_value.aio.protocols import AsyncKeyValue
 
+from umbod.config.identity_policy import local_development_identity_enabled
+from umbod.core.connectors.downstream_mcp.personal.connections.development_identity_models import SimulatedUserIdentity
 from umbod.mcp.auth.client_storage import MCPOAuthClientStorageFactory
-from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
+from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider, local_mcp_claims
 from umbod.mcp.settings import MCPAppSettings
 
 MCPAuthProvider = (
@@ -19,20 +23,40 @@ MCPAuthProvider = (
 
 class MCPAuthProviderFactory:
     def create(self, settings: MCPAppSettings) -> MCPAuthProvider | None:
-        return self.create_for_base_url(settings, settings.endpoints.mcp_base_url)
+        base_url = settings.endpoints.mcp_base_url
+        if settings.mcp.auth_mode == "single_test_user":
+            return self._create_local_provider(settings, base_url, settings.mcp.permission_group_claim)
+        return self.create_for_base_url(settings, base_url)
 
     def create_for_base_url(self, settings: MCPAppSettings, base_url: str) -> MCPAuthProvider | None:
         auth_mode = settings.mcp.auth_mode
         if auth_mode == "none":
             return None
         if auth_mode == "single_test_user":
-            return SingleTestUserOAuthProvider(
-                bearer_token=settings.mcp.test_bearer_token,
-                base_url=base_url,
-            )
+            return self._create_local_provider(settings, base_url, "")
         if auth_mode == "oidc":
             return self._create_oidc_provider(settings, base_url)
         raise ValueError(f"Unsupported UMBOD_MCP_AUTH_MODE: {auth_mode}")
+
+    def _create_local_provider(
+        self, settings: MCPAppSettings, base_url: str, permission_claim: str,
+    ) -> SingleTestUserOAuthProvider:
+        if not local_development_identity_enabled(settings):
+            raise ValueError("MCP test authentication requires UMBOD_PROFILE=local and UMBOD_AUTH=dev")
+        authentication = settings.admin_authentication
+        identity = SimulatedUserIdentity(
+            user_id=authentication.simulated_user_id,
+            email=authentication.simulated_user_email,
+            name=authentication.simulated_user_name,
+            membership_claim=authentication.membership_claim,
+            required_membership=authentication.required_membership,
+            simulated_admin=authentication.simulated_admin,
+        )
+        return SingleTestUserOAuthProvider(
+            bearer_token=settings.mcp.test_bearer_token,
+            base_url=base_url,
+            verified_claims=partial(local_mcp_claims, identity, permission_claim),
+        )
 
     def _create_oidc_provider(self, settings: MCPAppSettings, base_url: str) -> MCPAuthProvider:
         provider = settings.oidc.provider

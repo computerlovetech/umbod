@@ -36,6 +36,7 @@ export const invocationPolicyConflictResponseSchema = z.object({
   conflicts: z.array(invocationPolicyConflictSchema)
 });
 
+export type InvocationPolicyConflict = z.infer<typeof invocationPolicyConflictSchema>;
 export type InvocationPolicyMode = z.infer<typeof invocationPolicyModeSchema>;
 export type InvocationPolicyTool = z.infer<typeof invocationPolicyToolSchema>;
 export type InvocationPolicyListResponse = z.infer<typeof invocationPolicyListResponseSchema>;

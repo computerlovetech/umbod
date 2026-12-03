@@ -1,11 +1,10 @@
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
 import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorMetadataPatchSchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpToolActivationBatchRequestSchema, type DownstreamMcpConnectorCreateInput } from '#lib/admin/downstream-mcp-connectors.js';
-import { invocationPolicyBatchUpdateRequestSchema, invocationPolicyConflictResponseSchema } from '#lib/admin/invocation-policy.js';
-import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import { invocationPolicyBatchUpdateRequestSchema } from '#lib/admin/invocation-policy.js';
 import { promptActivationBatchRequestSchema, resourceActivationBatchRequestSchema } from '#lib/admin/capability-catalogs.js';
 
-import { presentSaveFailureWithReconciliation } from '#lib/admin/tool-activation-reconciliation.js';
+import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation, toolSettingsRequest } from '#lib/admin/tool-activation-reconciliation.js';
 
 function location(connectorId?: string): string {
   return connectorId ? `/admin/downstream-mcp-connectors?connector=${encodeURIComponent(connectorId)}` : '/admin/downstream-mcp-connectors';
@@ -136,25 +135,31 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
       const changes = new Map<string, { toolId: string; activationStatus?: 'enabled' | 'disabled'; invocationMode?: 'direct' | 'ask'; expectedPolicyRevision?: number }>();
       parsed?.data.tools.forEach((tool) => changes.set(tool.tool_id, { toolId: tool.tool_id, activationStatus: tool.activation_status }));
       policies?.data.tools.forEach((tool) => changes.set(tool.tool_id, { ...changes.get(tool.tool_id), toolId: tool.tool_id, invocationMode: tool.mode, expectedPolicyRevision: tool.expected_revision }));
-      const response = await api.downstreamMcpConnectors.saveActivations(connectorId, [...changes.values()]);
+      const submitted = [...changes.values()];
+      const response = await api.downstreamMcpConnectors.saveActivations(connectorId, submitted);
+      if (!acknowledgesToolSettings(connectorId, toolSettingsRequest(submitted), response)) {
+        return operationFailure(503, { status: 'failed', connectorId, message: 'Could not confirm tool changes.' });
+      }
       const activationToolIds = new Set(parsed?.data.tools.map((tool) => tool.tool_id) ?? []);
       const policyToolIds = new Set(policies?.data.tools.map((tool) => tool.tool_id) ?? []);
       const activationResponse = { ...response, tools: response.tools.filter((tool) => activationToolIds.has(tool.tool_id)) };
       const policyResponse = { connector_kind: 'downstream_mcp' as const, connector_id: connectorId, tools: response.tools.filter((tool) => policyToolIds.has(tool.tool_id)).map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) };
       return { activationResponse, policyResponse };
     } catch (error) {
-      const conflict = error instanceof HttpError && error.status === 409 ? invocationPolicyConflictResponseSchema.safeParse(error.body) : undefined;
-      const failure = conflict?.success ? undefined : presentActionFailure(error, 'Tool activation');
-      const original = conflict?.success
-        ? { status: 409, data: { status: 'conflict' as const, connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts: conflict.data.conflicts } }
-        : { status: failure!.status, data: { ...failure!.data, connectorId } };
+      const policyConflicts = decodeInvocationPolicyConflicts(error);
       const presented = await presentSaveFailureWithReconciliation({
         originalError: error,
-        presentOriginal: () => original,
+        presentOriginal: (originalError) => {
+          if (policyConflicts !== undefined) {
+            return { status: 409, data: { status: 'conflict' as const, connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts } };
+          }
+          const failure = presentActionFailure(originalError, 'Tool activation');
+          return { status: failure.status, data: { ...failure.data, connectorId } };
+        },
         loadAuthoritative: () => api.downstreamMcpConnectors.listActivations(connectorId),
         presentAuthoritative: (authoritativeActivationResponse) => ({
           authoritativeActivationResponse,
-          authoritativePolicyResponse: { connector_kind: 'downstream_mcp' as const, connector_id: connectorId, tools: authoritativeActivationResponse.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) }
+          authoritativePolicyResponse: { connector_kind: 'downstream_mcp' as const, connector_id: authoritativeActivationResponse.connector_id, tools: authoritativeActivationResponse.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) }
         })
       });
       return operationFailure(presented.status, presented.data);

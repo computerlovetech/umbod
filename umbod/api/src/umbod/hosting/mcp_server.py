@@ -1,8 +1,10 @@
 import asyncio
 import os
+from collections.abc import Callable
 from functools import partial
 from socket import socket
 
+from starlette.applications import Starlette
 from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
@@ -38,11 +40,26 @@ def validate_listener_ports(settings: AppConfig, port: int) -> None:
         raise ValueError("Administrator MCP listener port must differ from other listener ports")
 
 
+def _retain_mcp_app(_app: Starlette) -> None:
+    return None
+
+
 async def serve_mcp(
     settings: AppConfig,
     host: str,
     port: int,
     shutdown_requested: asyncio.Event,
+) -> None:
+    await serve_configured_mcp(settings, host, port, shutdown_requested, configure_app=_retain_mcp_app)
+
+
+async def serve_configured_mcp(
+    settings: AppConfig,
+    host: str,
+    port: int,
+    shutdown_requested: asyncio.Event,
+    *,
+    configure_app: Callable[[Starlette], None],
 ) -> None:
     try:
         validate_listener_ports(settings, port)
@@ -60,6 +77,7 @@ async def serve_mcp(
                     openapi_adapters=create_configured_openapi_runtime_adapters(settings),
                 )
                 application = await build_starlette_app_with_shared_persistence(context)
+                configure_app(application)
                 listeners = [HttpListener(
                     name="mcp", app=application, host=host, port=port,
                     log_level=settings.runtime.log_level,

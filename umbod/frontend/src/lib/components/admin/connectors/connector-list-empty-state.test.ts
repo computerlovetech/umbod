@@ -1,10 +1,15 @@
+import { createRawSnippet } from 'svelte';
 import { render } from 'svelte/server';
-import { describe, expect, test } from 'vitest';
-import ConnectorListEmptyState from './ConnectorListEmptyState.svelte';
+import { describe, expect, test, vi } from 'vitest';
+import ConnectorWorkspaceFrame from './ConnectorWorkspaceFrame.svelte';
 
-describe('ConnectorListEmptyState', () => {
+vi.mock('$app/navigation', () => ({ refreshAll: vi.fn() }));
+vi.mock('#lib/components/feedback/index.js', () => ({ useToast: vi.fn() }));
+
+describe('ConnectorWorkspaceFrame', () => {
   test('keeps the split workspace with an accessible empty sidebar and blank detail pane', (): void => {
-    const { body } = render(ConnectorListEmptyState, { props: { detailLabel: 'Selected connector detail' } });
+    const detailContent = createRawSnippet(() => ({ render: (): string => '' }));
+    const { body } = render(ConnectorWorkspaceFrame, { props: { capability: null, detail: detailContent } });
     const sidebar = body.match(/<aside\b[\s\S]*?<\/aside>/)?.[0];
     const detail = body.match(/<section[^>]*aria-label="Selected connector detail"[^>]*>([\s\S]*?)<\/section>/)?.[1];
 

@@ -84,6 +84,21 @@ describe('agent token HTTP adapter', (): void => {
     expect(fetch.mock.calls[0]?.[1]?.body).toBeUndefined();
   });
 
+  it('deletes an exact revoked credential with an empty 204 response', async (): Promise<void> => {
+    const { api, fetch } = browserClient(new Response(null, { status: 204 }));
+    await expect(api.deleteRevoked(metadata.agent_id, metadata.credential_id)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `/api${path}/${metadata.agent_id}/credentials/${metadata.credential_id}`,
+      expect.objectContaining({ method: 'DELETE', redirect: 'error', headers: { 'X-Umbod-Web-Request': '1' } })
+    );
+    expect(fetch.mock.calls[0]?.[1]?.body).toBeUndefined();
+  });
+
+  it('rejects an unexpected success status rather than confirming deletion', async (): Promise<void> => {
+    const { api } = browserClient(new Response(null, { status: 200 }));
+    await expect(api.deleteRevoked(metadata.agent_id, metadata.credential_id)).rejects.toThrow('Expected HTTP 204, received 200');
+  });
+
   it.each([
     { ...input, display_name: ' \t' },
     { ...input, group_id: '' },
@@ -105,6 +120,7 @@ describe('agent token HTTP adapter', (): void => {
     const { api, fetch } = browserClient(Response.json(rotated));
     await expect(api.rotate('../rotate', rotation)).rejects.toMatchObject({ direction: 'outbound' });
     await expect(api.revoke(metadata.agent_id.toUpperCase())).rejects.toMatchObject({ direction: 'outbound' });
+    await expect(api.deleteRevoked(metadata.agent_id, '../delete')).rejects.toMatchObject({ direction: 'outbound' });
     expect(fetch).not.toHaveBeenCalled();
   });
 

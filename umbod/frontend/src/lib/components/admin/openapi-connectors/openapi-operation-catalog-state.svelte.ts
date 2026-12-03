@@ -1,5 +1,6 @@
 import type { OpenApiOperationToolUiModel, OpenApiToolActivationBatchRequest, OpenApiToolActivationBatchResponse } from '#lib/admin/openapi-connectors.js';
-import type { InvocationPolicyMode, InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
+import type { InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
+import { InvocationPolicyDraftState } from '#lib/components/admin/connectors/invocation-policy-draft-state.svelte.js';
 
 export const openApiOperationStatusFilters = ['all', 'enabled', 'disabled'] as const;
 export const openApiOperationPageSizes = [20, 50, 100] as const;
@@ -18,9 +19,7 @@ export class OpenApiOperationCatalogState {
   persistedStatuses: Record<string, OpenApiOperationToolUiModel['activationStatus']>;
   pending = $state(false);
   submittedTools: OpenApiToolActivationBatchRequest['tools'] = [];
-  policies: Record<string, InvocationPolicyTool>;
-  persistedPolicies: Record<string, InvocationPolicyTool>;
-  conflicts = $state.raw<Record<string, boolean>>({});
+  readonly invocationPolicies: InvocationPolicyDraftState;
   availableMethods = $derived.by(() =>
     [...new Set(this.tools.map((tool) => this.normalizeMethod(tool.method)))].sort()
   );
@@ -36,8 +35,7 @@ export class OpenApiOperationCatalogState {
     });
   });
   changedTools = $derived.by(() => this.tools.filter((tool) => this.persistedStatuses[tool.operationId] !== tool.activationStatus).map((tool) => ({ tool_id: tool.operationId, activation_status: tool.activationStatus })));
-  changedPolicies = $derived.by(() => Object.values(this.policies).filter((policy) => this.persistedPolicies[policy.tool_id]?.mode !== policy.mode).map((policy) => ({ tool_id: policy.tool_id, mode: policy.mode, expected_revision: this.persistedPolicies[policy.tool_id].revision })));
-  dirty = $derived(this.changedTools.length > 0 || this.changedPolicies.length > 0);
+  dirty = $derived.by(() => this.changedTools.length > 0 || this.invocationPolicies.changes.length > 0);
   totalCount = $derived.by(() => this.tools.length);
   filteredCount = $derived.by(() => this.filteredTools.length);
   pageCount = $derived.by(() => Math.max(1, Math.ceil(this.filteredCount / this.pageSize)));
@@ -51,30 +49,8 @@ export class OpenApiOperationCatalogState {
   constructor(tools: OpenApiOperationToolUiModel[], policies: InvocationPolicyTool[] = []) {
     this.tools = $state(tools);
     this.persistedStatuses = $state(Object.fromEntries(tools.map((tool) => [tool.operationId, tool.activationStatus])));
-    this.policies = $state(Object.fromEntries(policies.map((policy) => [policy.tool_id, policy])));
-    this.persistedPolicies = $state(Object.fromEntries(policies.map((policy) => [policy.tool_id, policy])));
+    this.invocationPolicies = new InvocationPolicyDraftState(policies, () => !this.pending);
   }
-
-  policyMode = (toolId: string): InvocationPolicyMode => this.policies[toolId]?.mode ?? 'direct';
-  setPolicy = (toolId: string, mode: InvocationPolicyMode): void => {
-    if (!this.pending && this.policies[toolId]) this.policies = { ...this.policies, [toolId]: { ...this.policies[toolId], mode } };
-  };
-  policyRequestJson = (): string => JSON.stringify({ tools: this.changedPolicies });
-  reconcilePolicies = (policies: InvocationPolicyTool[], conflict = false): void => {
-    const incoming = Object.fromEntries(policies.map((policy) => [policy.tool_id, policy]));
-    this.persistedPolicies = { ...this.persistedPolicies, ...incoming };
-    if (!conflict) this.policies = { ...this.policies, ...incoming };
-    this.conflicts = conflict ? Object.fromEntries(policies.map((policy) => [policy.tool_id, true])) : {};
-  };
-
-  reconcileAuthoritativePolicies = (policies: InvocationPolicyTool[]): void => {
-    const incoming = Object.fromEntries(policies.map((policy) => [policy.tool_id, policy]));
-    const drafts = Object.fromEntries(Object.values(this.policies)
-      .filter((policy) => incoming[policy.tool_id] && incoming[policy.tool_id].mode !== policy.mode)
-      .map((policy) => [policy.tool_id, { ...incoming[policy.tool_id], mode: policy.mode }]));
-    this.persistedPolicies = incoming;
-    this.policies = { ...incoming, ...drafts };
-  };
 
   reconcileAuthoritativeActivations = (response: OpenApiToolActivationBatchResponse): void => {
     this.persistedStatuses = Object.fromEntries(response.tools.map((tool) => [tool.tool_id, tool.activation_status]));

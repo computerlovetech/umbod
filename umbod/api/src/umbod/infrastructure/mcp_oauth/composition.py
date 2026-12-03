@@ -1,9 +1,3 @@
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_client import (
-    oauth_client,
-)
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_session import (
-    FastMCPOAuthSessionFactory,
-)
 from umbod.core.connectors.downstream_mcp.oauth.ports import OAuthHost
 from umbod.core.connectors.downstream_mcp.oauth.service import OAuthService
 
@@ -12,7 +6,9 @@ from ..http import (
     OutboundHttpClientFactory,
     OutboundHttpClientOptions,
 )
+from ..mcp_client import create_interactive_mcp_client
 from .discovery import HttpOAuthDiscovery
+from .session import FastMCPOAuthSessionFactory
 
 
 def create_oauth_service(host: OAuthHost) -> OAuthService:
@@ -32,6 +28,6 @@ def create_oauth_service(host: OAuthHost) -> OAuthService:
     )
     return OAuthService(
         host,
-        FastMCPOAuthSessionFactory(oauth_client),
+        FastMCPOAuthSessionFactory(create_interactive_mcp_client),
         HttpOAuthDiscovery(metadata_clients.create),
     )

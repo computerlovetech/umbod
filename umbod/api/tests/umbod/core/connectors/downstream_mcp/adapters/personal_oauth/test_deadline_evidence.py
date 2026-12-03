@@ -15,7 +15,7 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport impo
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import PersonalOAuthProviderFailure
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.provider_models import PersonalOAuthRefreshUncertain, RefreshPersonalOAuth
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse, NoDownstreamResponse
-from umbod.core.network import PublicAddressNetworkBackend
+from umbod.core.network import McpAddressPolicy, PublicAddressNetworkBackend
 
 from .conftest import ProviderCase, exchange_command, response
 from .test_network import FailingEvidenceStream, MemoryNetwork, MemoryStream
@@ -70,7 +70,7 @@ async def test_registration_preserves_primary_evidence_through_body_and_cleanup_
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(network), retries=0) as pool:
         transport = RegistrationTransport([
             response(provider_case.resource_metadata), response(provider_case.server_metadata),
-        ], SafeOAuthHttpTransport(pool))
+        ], SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)))
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
             await DiscoveredPersonalOAuthProvider(CallbackURLPolicy.STRICT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock).prepare(provider_case.preparation)
     assert caught.value.evidence.stage == "registration"
@@ -88,7 +88,7 @@ async def test_refresh_aggregate_deadline_keeps_received_status_and_rejection(
 ) -> None:
     network = MemoryNetwork(StalledBodyStream(status, cleanup_failure))
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(network), retries=0) as pool:
-        provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+        provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
         with pytest.raises(PersonalOAuthRefreshUncertain) as caught:
             await provider.refresh(refresh_command.model_copy(update={"timeout_seconds": 0.01}))
     assert caught.value.evidence.stage == "refresh"
@@ -118,7 +118,7 @@ async def test_exchange_aggregate_deadline_keeps_received_status_and_rejection(
     monkeypatch.setattr(anyio, "fail_after", exchange_deadline)
     network = MemoryNetwork(StalledBodyStream(status, True))
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(network), retries=0) as pool:
-        provider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+        provider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
             await provider.exchange(exchange_command(provider_case.preparation, prepared))
     assert caught.value.evidence.stage == "token_exchange"
@@ -138,7 +138,7 @@ async def test_unrelated_caller_cancellation_is_not_converted_to_provider_failur
         stream.content = b""
     network = MemoryNetwork(stream)
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(network), retries=0) as pool:
-        provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+        provider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.STRICT, SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)), applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
         with anyio.move_on_after(0.01) as caller_scope:
             await provider.refresh(refresh_command)
             pytest.fail("Caller cancellation was swallowed")
@@ -163,7 +163,7 @@ async def test_transport_owned_deadline_preserves_timeout_and_response(
     network = MemoryNetwork(stream)
     async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(network), retries=0) as pool:
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
-            await SafeOAuthHttpTransport(pool).request(OAuthHttpRequest(
+            await SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True)).request(OAuthHttpRequest(
                 method="POST", url="https://issuer.example/token", body="", content_type="",
             ))
     assert caught.value.evidence.reason == "timeout"

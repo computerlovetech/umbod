@@ -1,3 +1,4 @@
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.groups import GroupInUse
 from umbod.core.permissions.domain import (
     GroupPermissionSet,
@@ -70,7 +71,10 @@ class GroupPermissionManagementService:
                     group_id=request.group_id,
                     message="Unknown connector capability",
                 )
-        await self._store.save_group_permissions(request)
+        try:
+            await self._store.save_group_permissions(request)
+        except ManagedConnectorNotFound:
+            return PermissionChangeResult(status="rejected", group_id=request.group_id, message="Unknown connector")
         return self._applied(request.group_id)
 
     async def update_group_permissions(
@@ -92,7 +96,10 @@ class GroupPermissionManagementService:
                     group_id=request.group_id,
                     message="Unknown connector capability",
                 )
-        await self._store.update_group_permissions(request)
+        try:
+            await self._store.update_group_permissions(request)
+        except ManagedConnectorNotFound:
+            return PermissionChangeResult(status="rejected", group_id=request.group_id, message="Unknown connector")
         return self._applied(request.group_id)
 
     def _applied(self, group_id: str) -> PermissionChangeResult:

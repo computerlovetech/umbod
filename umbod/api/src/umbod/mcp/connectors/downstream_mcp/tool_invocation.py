@@ -4,8 +4,10 @@ from collections.abc import Awaitable, Callable
 
 import anyio
 import httpx2
-from fastmcp.exceptions import ClientError, ToolError, ValidationError as ToolValidationError
+from fastmcp.exceptions import ValidationError as ToolValidationError
 from mcp.shared.exceptions import MCPError
+
+from umbod.infrastructure import is_mcp_client_error
 
 from umbod.core.invocation.failure_evidence import (
     InvocationFailureOrigin,
@@ -168,7 +170,7 @@ class AuthorizedDownstreamProxyTool(AuthorizedDownstreamTool, SharedDownstreamCa
 def _shared_failure_origin(error: BaseException) -> InvocationFailureOrigin:
     if isinstance(error, BaseExceptionGroup):
         return InvocationFailureOrigin.MCP if all(_shared_failure_origin(nested) == InvocationFailureOrigin.MCP for nested in error.exceptions) else InvocationFailureOrigin.INTERNAL
-    if isinstance(error, (MCPError, ClientError, ToolError, httpx2.HTTPError, TimeoutError, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError)):
+    if is_mcp_client_error(error) or isinstance(error, (MCPError, httpx2.HTTPError, TimeoutError, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError)):
         return InvocationFailureOrigin.MCP
     return InvocationFailureOrigin.INTERNAL
 

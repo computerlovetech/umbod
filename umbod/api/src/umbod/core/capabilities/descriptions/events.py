@@ -2,6 +2,7 @@ from typing import Literal
 
 from pydantic import ConfigDict
 
+from umbod.core.capabilities.descriptions.overrides import ConnectorKind
 from umbod.proxies import Model
 from messaging.models import MessagingEvent, StreamEvent
 
@@ -9,7 +10,7 @@ from messaging.models import MessagingEvent, StreamEvent
 class ConnectorCapabilityDescriptionOverrideChanged(Model):
     model_config = ConfigDict(extra="forbid")
 
-    connector_kind: Literal["native", "downstream_mcp", "openapi"]
+    connector_kind: ConnectorKind
     connector_id: str
     action: Literal["set", "clear"]
     revision: int
@@ -47,7 +48,7 @@ class ConnectorCapabilityDescriptionOverrideChangedStreamEvent(Model):
 
 
 def connector_capability_description_override_changed_event(
-    connector_kind: Literal["native", "downstream_mcp", "openapi"],
+    connector_kind: ConnectorKind,
     connector_id: str,
     action: Literal["set", "clear"],
     revision: int,

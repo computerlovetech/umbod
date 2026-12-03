@@ -1,14 +1,18 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
-  import TextAreaField from '#lib/components/shared/TextAreaField.svelte';
   import AdminSettingsActions from '../shared/AdminSettingsActions.svelte';
   import Button from '../shared/Button.svelte';
   import Select from '../shared/Select.svelte';
   import type { ProviderGroupMappingsState } from './provider-group-mappings-state.svelte';
+  import { ProviderGroupSuggestions } from './provider-group-suggestions.svelte';
 
-  let { state }: { state: ProviderGroupMappingsState } = $props();
+  let { state, groupDirectory }: { state: ProviderGroupMappingsState; groupDirectory: IdentityGroupDirectory } = $props();
+
+  const suggestions = new ProviderGroupSuggestions(untrack(() => groupDirectory), (error): boolean => state.handleAccessLoss(error));
+  onDestroy(suggestions.close);
 
   const editorId = $props.id();
   const addButtonId = `${editorId}-add-mapping`;
@@ -61,11 +65,28 @@
       <div class="mapping-list">
         {#each state.rows as { id, mapping }, index (id)}
           {@const removeLabel = `Remove mapping ${index + 1}`}
+          {@const lookup = suggestions.forRow(id)}
           <fieldset>
             <legend>Mapping {index + 1}</legend>
             <div class="mapping-row mapping-row--editable">
               <div class="fields">
-                <TextAreaField id={`${editorId}-${id}-provider-value`} label="Provider value" rows={1} value={mapping.external_value} readonly={!state.editable} oninput={(event): void => state.change(id, 'external_value', event.currentTarget.value)} />
+                <Select
+                  id={`${editorId}-${id}-provider-value`}
+                  label="Provider value"
+                  value={mapping.external_value}
+                  options={lookup.options}
+                  emptyMessage={lookup.emptyMessage}
+                  disabled={!state.editable}
+                  onchange={(value): void => state.change(id, 'external_value', value)}
+                  freeText={{
+                    placeholder: 'Type a provider value',
+                    suggestionsLabel: 'Observed from logins',
+                    status: lookup.status,
+                    onopen: (): void => suggestions.search(id, ''),
+                    oninput: (query): void => suggestions.search(id, query),
+                    onclose: (): void => suggestions.close(id)
+                  }}
+                />
                 <Select options={state.groupOptions(mapping.group_id)} label="Umbod group" value={mapping.group_id} disabled={!state.editable} onchange={(value): void => state.change(id, 'group_id', value)} />
               </div>
               <div class="row-action">
@@ -137,16 +158,18 @@
   .row-action { justify-self: end; }
   .mapping-row--editable { --mapping-label-height: 1.125rem; --mapping-label-gap: 0.25rem; align-items: start; }
   .mapping-row--editable .row-action { margin-top: calc(var(--mapping-label-height) + var(--mapping-label-gap) + 0.25rem); }
-  .mapping-row--editable :global(.form-field), .mapping-row--editable :global(.select) { gap: var(--mapping-label-gap); }
+  .mapping-row--editable :global(.select) { gap: var(--mapping-label-gap); }
   .mapping-row--editable :global(label) { font-size: 0.8125rem; font-weight: 650; line-height: var(--mapping-label-height); }
-  .mapping-row--editable :global(textarea.form-control), .mapping-row--editable :global(.select .trigger) {
+  .mapping-row--editable :global(.select .trigger) {
     box-sizing: border-box;
     font-size: 0.875rem;
     line-height: 1.25rem;
     min-height: 2.25rem;
-    padding: 0.4375rem 0.6rem;
+    overflow-wrap: anywhere;
+    padding-block: 0.4375rem;
+    padding-inline-start: 0.6rem;
   }
-  .mapping-row--editable :global(.select .trigger) { overflow-wrap: anywhere; }
+  .mapping-row--editable :global(.select button.trigger) { padding-inline-end: 0.6rem; }
   @container (max-width: 28.75rem) {
     .fields { gap: 0.5rem; grid-template-columns: minmax(0, 1fr); }
   }

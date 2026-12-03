@@ -45,6 +45,11 @@ class RotateAgentCredential(AgentTokenModel):
     expires_at: CredentialExpiry
 
 
+class DeleteAgentCredential(AgentTokenModel):
+    agent_id: UuidHex
+    credential_id: UuidHex
+
+
 class AgentCredentialStatus(StrEnum):
     ACTIVE = "active"
     EXPIRED = "expired"
@@ -81,6 +86,7 @@ class PublicMcpAgentIdentity(AgentTokenModel):
 class StoredAgentCredential(AgentTokenModel):
     metadata: AgentCredentialMetadata
     group_instance_id: GroupInstanceId
+    removed: bool
     digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] = Field(
         repr=False, exclude=True
     )

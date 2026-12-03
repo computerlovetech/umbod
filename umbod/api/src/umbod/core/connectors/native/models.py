@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.configuration.models import ConnectorConfigurationField
+from umbod.core.identity.portable import NonPortableConnectorId
 from umbod.proxies import Model
 
 NonEmptyString = Annotated[str, StringConstraints(min_length=1)]
@@ -18,7 +19,7 @@ class ConnectorExtension(Model):
 class ConnectorMetadata(Model):
     model_config = ConfigDict(extra="ignore")
 
-    id: NonEmptyString
+    id: Annotated[NonPortableConnectorId, StringConstraints(min_length=1)]
     display_name: NonEmptyString
     description: NonEmptyString
     capability_description: CapabilityDescription

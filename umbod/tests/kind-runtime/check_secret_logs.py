@@ -24,6 +24,7 @@ def sensitive_values() -> list[str]:
     if proxy_tokens and Path(proxy_tokens).exists():
         values.extend(Path(proxy_tokens).read_text().splitlines())
     values.extend(("-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", "kind-disposable-identity-client-secret", "kind-personal-downstream-token-", "kind-personal-refresh-token-", "kind-personal-dcr-secret-", "runtime-code-must-not-be-reflected", "runtime-state-must-not-be-logged", "runtime-issuer-must-not-be-logged", "runtime-client-secret-must-not-be-reflected", "runtime-rotated-client-secret-must-not-be-reflected"))
+    values.append("kind-portable-bearer-not-for-egress")
     return values
 
 

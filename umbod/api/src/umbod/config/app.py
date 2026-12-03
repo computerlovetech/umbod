@@ -177,6 +177,7 @@ class McpConfig(ConfigModel):
         default=defaults.MCP_MAXIMUM_UPLOADED_FILE_BYTES,
         gt=0,
     )
+    require_public_ip: bool = defaults.MCP_REQUIRE_PUBLIC_IP
     downstream_oauth_enabled: bool = False
     downstream_discovery_enabled: bool = defaults.MCP_DOWNSTREAM_DISCOVERY_ENABLED
     downstream_discovery_timeout_seconds: float = Field(

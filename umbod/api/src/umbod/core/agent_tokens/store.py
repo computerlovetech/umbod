@@ -7,7 +7,6 @@ from umbod.core.persistence import (
     Database,
     Equals,
     InsertCommand,
-    NoFilter,
     Query,
     ReadSession,
     TransactionMode,
@@ -15,13 +14,15 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 
-from .errors import AgentGroupNotFound
+from .errors import AgentCredentialConflict, AgentGroupNotFound, AgentNotFound
 from .models import (
     AgentCredentialMetadata,
     AgentCredentialStatus,
+    DeleteAgentCredential,
     StoredAgentCredential,
 )
 from .schema import (
+    AGENT_CREDENTIAL_REMOVED,
     AGENT_CREDENTIAL_TABLE,
     AGENT_ID,
     AgentCredentialKey,
@@ -35,6 +36,7 @@ def _row(record: StoredAgentCredential) -> AgentCredentialRow:
         metadata=record.metadata,
         group_instance_id=record.group_instance_id,
         digest=record.digest,
+        removed=record.removed,
     )
 
 
@@ -75,14 +77,37 @@ class DatabaseAgentCredentialStore:
             metadata=row.metadata,
             group_instance_id=row.group_instance_id,
             digest=row.digest,
+            removed=row.removed,
         )
 
     async def list_agents(self) -> tuple[AgentCredentialMetadata, ...]:
         async with self._database.read_session() as session:
             rows = await session.find_many(
-                AGENT_CREDENTIAL_TABLE, Query(NoFilter(), AllFields(), Unordered())
+                AGENT_CREDENTIAL_TABLE,
+                Query(Equals(AGENT_CREDENTIAL_REMOVED, False), AllFields(), Unordered()),
             )
         return tuple(row.metadata for row in sorted(rows, key=lambda row: row.agent_id))
+
+    async def delete_revoked(self, request: DeleteAgentCredential) -> None:
+        async with self._database.session(
+            mode=TransactionMode.SERIALIZED_WRITE
+        ) as session:
+            current = await _find_row(session, request.agent_id)
+            if (
+                current is None
+                or current.removed
+                or current.metadata.credential_id != request.credential_id
+            ):
+                raise AgentNotFound("Agent credential not found")
+            if current.metadata.status is not AgentCredentialStatus.REVOKED:
+                raise AgentCredentialConflict("Only revoked agent credentials can be deleted")
+            await session.upsert(
+                AGENT_CREDENTIAL_TABLE,
+                UpsertCommand(
+                    key=AgentCredentialKey(agent_id=request.agent_id),
+                    row=current.model_copy(update={"removed": True}),
+                ),
+            )
 
     async def compare_and_replace(
         self,
@@ -98,6 +123,7 @@ class DatabaseAgentCredentialStore:
                 current is None
                 or current.metadata != previous.metadata
                 or current.group_instance_id != previous.group_instance_id
+                or current.removed != previous.removed
             ):
                 return False
             if not compare_digest(current.digest, previous.digest):

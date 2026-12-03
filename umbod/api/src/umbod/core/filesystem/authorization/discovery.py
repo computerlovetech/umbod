@@ -20,6 +20,7 @@ class FilesystemOperation(StrEnum):
     INSPECT = "inspect"
     LIST = "list"
     CREATE = "create"
+    REPLACE_CONTENT = "replace_content"
     UPDATE_METADATA = "update_metadata"
     READ = "read"
     DELETE = "delete"
@@ -184,6 +185,8 @@ def permitted_operations(
             if Permission.WRITE in permissions:
                 operations.add(FilesystemOperation.CREATE)
         if node.kind == NodeKind.FILE:
+            if Permission.WRITE in permissions:
+                operations.add(FilesystemOperation.REPLACE_CONTENT)
             if Permission.READ in permissions:
                 operations.add(FilesystemOperation.READ)
             if Permission.DELETE in permissions:

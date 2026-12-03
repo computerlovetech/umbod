@@ -44,7 +44,11 @@ export class SelectState {
   private cursor = $state<string | undefined>(undefined);
   private geometry = $state<SelectOverlayGeometry | undefined>(undefined);
 
-  constructor(private readonly currentOptions: () => readonly SelectOption[], private readonly currentValue: () => string) {}
+  constructor(
+    private readonly currentOptions: () => readonly SelectOption[],
+    private readonly currentValue: () => string,
+    private readonly autoHighlight: () => boolean = () => true
+  ) {}
 
   get options(): readonly Readonly<SelectOption>[] {
     return this.currentOptions();
@@ -58,8 +62,13 @@ export class SelectState {
     return this.opened;
   }
 
+  get hasEnabledOptions(): boolean {
+    return this.options.some((option): boolean => !option.disabled);
+  }
+
   get activeValue(): string | undefined {
-    return this.enabledOptions.find((option) => option.value === this.cursor)?.value ?? this.enabledOptions[0]?.value;
+    const enabled = this.enabledOptions;
+    return enabled.find((option) => option.value === this.cursor)?.value ?? (this.autoHighlight() ? enabled[0]?.value : undefined);
   }
 
   get overlayGeometry(): Readonly<SelectOverlayGeometry> | undefined {
@@ -73,7 +82,7 @@ export class SelectState {
   open = (): void => {
     this.opened = true;
     const selected = this.options.find((option) => option.value === this.selectedValue && !option.disabled);
-    this.cursor = selected?.value ?? this.enabledOptions[0]?.value;
+    this.cursor = this.autoHighlight() ? selected?.value ?? this.enabledOptions[0]?.value : undefined;
   };
 
   close = (): void => {

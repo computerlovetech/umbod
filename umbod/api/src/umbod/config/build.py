@@ -169,6 +169,7 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
         connector_tool_exposure_mode=operator.mcp_tool_exposure,
         connector_code_execution_timeout_seconds=operator.mcp_code_execution_timeout_seconds,
         maximum_uploaded_file_bytes=operator.mcp_maximum_uploaded_file_bytes,
+        require_public_ip=operator.mcp_require_public_ip,
         downstream_oauth_enabled=operator.mcp_downstream_oauth_enabled,
         downstream_discovery_enabled=operator.mcp_downstream_discovery_enabled,
         downstream_discovery_timeout_seconds=operator.mcp_downstream_discovery_timeout_seconds,
@@ -184,7 +185,7 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
             else "oidc"
         ),
         test_user_email=operator.mcp_test_user_email,
-        test_bearer_token=operator.mcp_test_bearer_token,
+        test_bearer_token=operator.mcp_test_bearer_token if auth_recipe == "dev" else "",
         test_user_group=operator.mcp_test_user_group,
         permission_group_claim=_mcp_permission_claim(operator, auth_recipe),
         auth_debug_enabled=operator.mcp_auth_debug_enabled,

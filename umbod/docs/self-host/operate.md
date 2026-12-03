@@ -55,7 +55,7 @@ Umbod does not migrate the database between incompatible versions. Rehearse an u
 
 Create and manage Umbod groups in **Administration → Access → Groups**. A Group ID is an Umbod identifier and cannot be changed after creation.
 
-OAuth sign-ins get ordinary group permissions only from saved mappings. After deploying without mappings, sign in as an administrator and open **System settings → Group mappings**. For each group whose access should be restored, enter the provider claim value, select the corresponding Umbod group, and save. A value identical to a Group ID still needs a mapping. Existing groups and their permissions do not need to be recreated.
+OAuth sign-ins get ordinary group permissions only from saved mappings. After deploying without mappings, sign in as an administrator and open **System settings → Group mappings**. For each group whose access should be restored, type the claim value in **Provider value** or choose a suggested value observed at login. Select the corresponding **Umbod group** separately, then save the mapping. A value identical to a Group ID still needs a mapping. Existing groups and their permissions do not need to be recreated.
 
 Umbod uses the configured OAuth issuer and `UMBOD_MCP_PERMISSION_CLAIM` for all mappings. Review saved mappings before changing either setting. Administrator membership is configured separately and does not depend on mappings. The Google MCP adapter does not currently expose the upstream issuer, so ordinary group mappings do not apply to those sign-ins.
 
@@ -88,10 +88,20 @@ Administrators can manage Umbod from an agent through three tools: `admin_discov
 | To | Set |
 | --- | --- |
 | Turn the tools off | `config.features.mcp.administratorEnabled=false` |
-| Serve them on the public MCP endpoint | `core.mcp.administrator.hosting=shared` |
+| Serve the three `admin_*` tools on the public MCP endpoint | `core.mcp.administrator.hosting=shared` |
 | Use another port or origin | `core.mcp.administrator.port` and `.baseUrl`, and register `<baseUrl>/auth/callback` with your OIDC provider |
 
+[Portable connector authoring](../reference/built-in-tools.md#portable-connector-authoring) requires the dedicated listener (`hosting=separate`) and must be enabled under **Administration → System settings → Portable connectors**. It is not available in shared hosting, even to administrators. The setting does not affect access to published portable tools.
+
 Never add a public ingress for the private listener.
+
+## Portable connector HTTP credentials
+
+In the Portable Connector workspace, open **Configuration** and enter the HTTPS origin under **HTTP authentication**. Choose **No authentication** for a public API or **Bearer token** and enter the token. These settings are available automatically for each HTTP target declared by the connector. The origin must be a public HTTPS DNS name without a port, path, query, or fragment. Even when no token is needed, save the origin with **No authentication** before publishing.
+
+Umbod encrypts the token at rest using the same key as native connector configuration and does not display it after saving. To rotate it, enter the replacement in the same form. No restart is required. Removing the HTTP configuration blocks subsequent use of the target; the configuration applies only to the current connector revision.
+
+Approve only origins you trust with the credential. The broker supplies it to the upstream, and the connector can read validated response data. An upstream can disclose the credential in a response even though Umbod never gives the connector the Authorization header.
 
 ## Services and ports
 
@@ -115,5 +125,7 @@ API and MCP run in one Pod and share one data volume. The workspace runs separat
 | Approval before an agent deletes a file | On | `UMBOD_REQUIRE_MCP_FILE_DELETION_APPROVAL` |
 
 ## Personal connectors
+
+Umbod allows private hostnames such as Tailscale services for the connector wizard’s endpoint check and for Personal sign-in and tool calls. Set `config.mcp.requirePublicIp: true` in Helm or `UMBOD_MCP_REQUIRE_PUBLIC_IP=true` for both the API and MCP processes to require public addresses. HTTPS and certificate checks still apply; loopback, link-local, and known cloud metadata addresses remain blocked. Use public-only mode if connector administrators or the OAuth servers they configure should not be trusted with private network access. Both services must be able to resolve and reach the connector, and users’ browsers must be able to reach its sign-in page.
 
 [Personal connectors](../use/connectors.md#add-an-mcp-server) need a stable identity namespace. Set `UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE` to the same value in `core.api.env` and `core.mcp.env`, and never change it: it decides who owns saved connections.

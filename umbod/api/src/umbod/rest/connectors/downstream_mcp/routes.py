@@ -710,9 +710,7 @@ async def patch_connector(
     override_store: OverrideStore,
 ) -> ConnectorResponse:
     try:
-        current = await queries.get(connector_id)
-        definition = current.model_copy(update=request.model_dump(exclude_unset=True))
-        updated = await updater.update(current, definition, "")
+        updated = await updater.update_metadata(connector_id, request.model_dump(exclude_unset=True))
         return await _response(queries, updated, public_mcp_base_url, override_store)
     except (
         DownstreamConnectorNotFoundError,
@@ -867,17 +865,17 @@ async def get_tool_activations(
         result = await queries.catalog(connector_id)
     except DownstreamConnectorNotFoundError as error:
         raise present_downstream_mcp_error(error) from error
-    operation_names = (
-        tuple(tool.identity.downstream_name for tool in result.snapshot.tools)
+    names = (
+        frozenset(tool.identity.downstream_name for tool in result.snapshot.tools)
         if isinstance(result, ToolCatalogFound)
-        else ()
+        else frozenset()
     )
     return await list_tool_activations(
         connector_kind="downstream_mcp",
         connector_id=connector_id,
         activation_port=activation,
         policy_store=policy_store,
-        operation_names=CatalogOperationNames(operation_names),
+        operation_names=CatalogOperationNames(names),
         activation_filter=ActivationListFilter(),
     )
 

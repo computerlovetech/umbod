@@ -1,6 +1,5 @@
-from umbod.core.activation.domain import ActivationStatus, CapabilityActivationState, CapabilityRef
+from umbod.core.activation.domain import ActivationConnectorKind, ActivationStatus, CapabilityActivationState, CapabilityRef
 from umbod.core.capabilities.domain import CapabilityKind
-from umbod.core.invocation import ConnectorKind
 
 
 class InMemoryActivationStore:
@@ -9,6 +8,15 @@ class InMemoryActivationStore:
 
     async def get_status(self, ref: CapabilityRef) -> ActivationStatus:
         return self._statuses.get(ref, ActivationStatus.DISABLED)
+
+    async def get_connector_statuses(
+        self, connector_kind: ActivationConnectorKind, connector_id: str, capability_kind: CapabilityKind,
+    ) -> dict[str, ActivationStatus]:
+        return {
+            ref.capability_key: status
+            for ref, status in self._statuses.items()
+            if ref.connector_kind == connector_kind and ref.connector_id == connector_id and ref.capability_kind == capability_kind
+        }
 
     async def set_status(self, ref: CapabilityRef, status: ActivationStatus) -> None:
         self._statuses[ref] = status
@@ -19,7 +27,7 @@ class InMemoryActivationStore:
 
     async def reconcile(
         self,
-        connector_kind: ConnectorKind,
+        connector_kind: ActivationConnectorKind,
         connector_id: str,
         capability_kind: CapabilityKind,
         current_keys: tuple[str, ...],

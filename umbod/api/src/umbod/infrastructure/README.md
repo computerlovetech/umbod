@@ -11,7 +11,8 @@ description: "Concrete storage and metrics adapters with explicit infrastructure
 - [filesystem/](./filesystem/README.md) — Filesystem composition and content storage.
 - [http/](./http/README.md) — Shared asynchronous outbound HTTP clients.
 - [key_value/](./key_value/README.md) — Key-value driver composition.
-- [mcp_endpoint_access/](./mcp_endpoint_access/README.md) — Anonymous MCP initialization probe for public endpoints.
+- [mcp_client/](./mcp_client/README.md) — Low-level outbound MCP sessions and the FastMCP proxy bridge.
+- [mcp_endpoint_access/](./mcp_endpoint_access/README.md) — Anonymous MCP initialization probe with deployment-configured destination checks.
 - [mcp_oauth/](./mcp_oauth/README.md) — Shared MCP OAuth metadata discovery and host composition.
 - [mcp_registry/](./mcp_registry/README.md) — Official MCP Registry search driver and composition.
 - [metrics/](./metrics/README.md) — Metrics exporters, vendor clients, and HTTP scrape listeners.

@@ -26,6 +26,17 @@ Connect your internal APIs and MCP servers to the agents your teams use. Umbod g
 
 ## Get started
 
+Once `0.1.0b2` is published to PyPI, try the Umbod beta in a fresh Python 3.14 virtual environment:
+
+```bash
+pip install 'umbod==0.1.0b2'
+umbod local serve
+```
+
+Older `umbod` releases contain the SDK, not the app. Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in and listens only on your computer. The separate `umbod-sdk` package is for connector authors.
+
+### Try it on Kubernetes
+
 Try Umbod on a local Kubernetes cluster. You’ll need [Docker](https://docs.docker.com/get-docker/), [kind](https://kind.sigs.k8s.io/), [kubectl](https://kubernetes.io/docs/tasks/tools/), [Helm 3](https://helm.sh/docs/intro/install/), and OpenSSL.
 
 Create the cluster and a Secret for Umbod, then install it. Keep the Secret unchanged when upgrading.
@@ -37,7 +48,7 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
 
 helm upgrade --install umbod \
   oci://ghcr.io/computerlovetech/charts/umbod \
-  --version 0.1.0-beta.1 \
+  --version 0.1.0-beta.2 \
   --kube-context kind-umbod \
   --set existingSecret=umbod-secrets \
   --set config.profile=local \
@@ -106,7 +117,7 @@ Try it with an integration your team actually needs. [Report an issue](https://g
 
 ## Image channels
 
-Successful pushes to `main` publish core, frontend, and connector-builder images to GHCR under `nightly` and `main-<commit SHA>` tags. `nightly` moves to the latest successful build; it does not automatically update running Kubernetes Pods. SHA-tagged builds are retained for 30 days, so use versioned beta or stable releases for long-lived installations. Canonical `umbod-v` tag pushes publish the SDK, then all three versioned images, then the Helm chart at one synchronized version, only from main commits with successful exact-commit push CI.
+Successful pushes to `main` publish core, frontend, and connector-builder images to GHCR under `nightly` and `main-<commit SHA>` tags. `nightly` moves to the latest successful build; it does not automatically update running Kubernetes Pods. SHA-tagged builds are retained for 30 days, so use versioned beta or stable releases for long-lived installations. Canonical `umbod-v` tag pushes publish `umbod-sdk` and `umbod` to PyPI, then all three versioned images and the Helm chart at one synchronized version, only from main commits with successful exact-commit push CI.
 
 ## Contributing
 

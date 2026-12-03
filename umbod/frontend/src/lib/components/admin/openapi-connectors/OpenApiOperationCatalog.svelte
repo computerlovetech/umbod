@@ -15,7 +15,13 @@
   import { invocationPolicyConflictSchema, invocationPolicyListResponseSchema, type InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
   import { OpenApiOperationCatalogState, openApiOperationPageSizes, openApiOperationStatusFilters, type OpenApiOperationPageSize, type OpenApiOperationStatusFilter } from './openapi-operation-catalog-state.svelte';
 
-  let { connectorId, tools, policies = [], onsaved = () => {} }: { connectorId: string; tools: OpenApiOperationToolUiModel[]; policies?: InvocationPolicyTool[]; onsaved?: (connectorId: string, tools: OpenApiOperationToolUiModel[]) => void; } = $props();
+  let { connectorId, tools, policies = [], onsaved = () => {}, onpoliciessaved = () => {} }: {
+    connectorId: string;
+    tools: OpenApiOperationToolUiModel[];
+    policies?: InvocationPolicyTool[];
+    onsaved?: (connectorId: string, tools: OpenApiOperationToolUiModel[]) => void;
+    onpoliciessaved?: (connectorId: string, policies: InvocationPolicyTool[]) => void;
+  } = $props();
   const catalog = new OpenApiOperationCatalogState(untrack(() => tools), untrack(() => policies));
   function isStatusFilter(value: string): value is OpenApiOperationStatusFilter { return openApiOperationStatusFilters.some((statusFilter) => statusFilter === value); }
   function handleStatusFilterChange(value: string): void { if (isStatusFilter(value)) catalog.setStatusFilter(value); }
@@ -39,14 +45,17 @@
           const conflicts = 'policyConflicts' in result.data ? invocationPolicyConflictSchema.array().safeParse(result.data.policyConflicts) : undefined;
           const authoritativePolicies = 'authoritativePolicyResponse' in result.data ? invocationPolicyListResponseSchema.safeParse(result.data.authoritativePolicyResponse) : undefined;
           const authoritativeActivations = 'authoritativeActivationResponse' in result.data ? openApiToolActivationBatchResponseSchema.safeParse(result.data.authoritativeActivationResponse) : undefined;
-          if (authoritativePolicies?.success) catalog.reconcileAuthoritativePolicies(authoritativePolicies.data.tools);
+          if (authoritativePolicies?.success && authoritativePolicies.data.connector_id === submittedConnectorId) catalog.invocationPolicies.rebase(authoritativePolicies.data.tools);
           if (authoritativeActivations?.success && authoritativeActivations.data.connector_id === submittedConnectorId) catalog.reconcileAuthoritativeActivations(authoritativeActivations.data);
-          if (conflicts?.success) catalog.reconcilePolicies(conflicts.data.map((conflict) => ({ tool_id: conflict.tool_id, mode: conflict.current_mode, revision: conflict.current_revision })), true);
+          if (conflicts?.success) catalog.invocationPolicies.recordConflicts(conflicts.data);
         }
         const candidate = result.type === 'success' && result.data ? openApiToolActivationBatchResponseSchema.safeParse(result.data.activationResponse) : undefined;
         const policyCandidate = result.type === 'success' && result.data ? invocationPolicyListResponseSchema.safeParse(result.data.policyResponse) : undefined;
         if (result.type === 'success' && result.data?.policyResponse !== undefined && !policyCandidate?.success) throw new Error('Invalid invocation policy save result');
-        if (policyCandidate?.success) catalog.reconcilePolicies(policyCandidate.data.tools);
+        if (policyCandidate?.success && policyCandidate.data.connector_kind === 'openapi' && policyCandidate.data.connector_id === submittedConnectorId) {
+          catalog.invocationPolicies.accept(policyCandidate.data.tools);
+          if (policyCandidate.data.tools.length > 0) onpoliciessaved(submittedConnectorId, policyCandidate.data.tools);
+        }
         const response = candidate?.success && candidate.data.connector_id === submittedConnectorId ? candidate.data : undefined;
         const savedTools = catalog.finishSave(response);
         if (savedTools) onsaved(submittedConnectorId, savedTools);
@@ -54,7 +63,7 @@
     }}>
       <input type="hidden" name="connectorId" value={connectorId} />
       <input type="hidden" name="toolActivations" value={catalog.activationRequestJson()} />
-      <input type="hidden" name="invocationPolicies" value={catalog.policyRequestJson()} />
+      <input type="hidden" name="invocationPolicies" value={catalog.invocationPolicies.requestJson} />
       <AdminSaveAction label="Save tools" loadingLabel="Saving tools..." loading={catalog.pending} disabled={!catalog.dirty || catalog.pending} message={catalog.pending ? 'Saving tool changes' : catalog.dirty ? 'Tool changes are not saved' : 'Tool changes saved'} tone={catalog.pending ? 'saving' : catalog.dirty ? 'warning' : 'success'} icon={catalog.dirty ? '!' : '✓'} />
     </form>
   </ToolSaveBar>
@@ -67,7 +76,7 @@
       {#each catalog.paginatedTools as tool (tool.operationId)}
         <li>
           <ToolCard title={tool.summary || tool.operationId} name={tool.operationId} description={`${tool.method.toUpperCase()} ${tool.path}${tool.description ? ` · ${tool.description}` : ''}`} parameters={tool.parameters ?? []} outputSchema={tool.outputSchema}>
-            {#snippet controls()}<OpenApiToolActivationToggle operationId={tool.operationId} activationStatus={tool.activationStatus} disabled={catalog.pending} onActivationChange={catalog.setToolActivation} /><InvocationPolicyControl toolId={tool.operationId} mode={catalog.policyMode(tool.operationId)} disabled={catalog.pending || !catalog.policies[tool.operationId]} conflict={catalog.conflicts[tool.operationId] ?? false} onchange={catalog.setPolicy} />{/snippet}
+            {#snippet controls()}<OpenApiToolActivationToggle operationId={tool.operationId} activationStatus={tool.activationStatus} disabled={catalog.pending} onActivationChange={catalog.setToolActivation} /><InvocationPolicyControl toolId={tool.operationId} mode={catalog.invocationPolicies.mode(tool.operationId)} disabled={catalog.pending || !catalog.invocationPolicies.policy(tool.operationId)} conflict={catalog.invocationPolicies.hasConflict(tool.operationId)} onchange={catalog.invocationPolicies.setMode} />{/snippet}
           </ToolCard>
         </li>
       {/each}

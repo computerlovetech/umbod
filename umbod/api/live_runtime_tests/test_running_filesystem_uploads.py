@@ -452,3 +452,29 @@ async def test_argument_errors_identify_fields_without_echoing_values(
         "parent_id": runtime.directory_id,
     }))
     assert children["nodes"] == []
+
+
+@pytest.mark.asyncio
+async def test_mcp_replacement_is_visible_at_original_rest_url_on_another_worker(
+    native_upload_runtime: NativeUploadRuntime,
+) -> None:
+    runtime = native_upload_runtime
+    upload = await runtime.client.call_tool("filesystem_upload", {
+        "parent_id": runtime.directory_id, "name": "meeting.txt",
+        "metadata": {"content_type": "text/plain", "attributes": {}},
+        "content": {"encoding": "utf-8", "text": "Monday"},
+    })
+    node = tool_payload(upload)
+    await wait_for_filesystem_tools(runtime.client, {"filesystem_replace_content"})
+    uri = file_resource_link(upload, node["id"])
+    original, = await runtime.client.read_resource(uri)
+    replaced = await runtime.client.call_tool("filesystem_replace_content", {
+        "node_id": node["id"], "expected_revision": original.meta["revision"],
+        "content": {"encoding": "utf-8", "text": "Tuesday"},
+    })
+    assert file_resource_link(replaced, node["id"]) == uri
+    path = FILESYSTEM + "/nodes/" + node["id"]
+    assert checked_summary(runtime.api.get(path), 200)["revision"] == node["revision"] + 1
+    download = runtime.api.get(path + "/content?delivery=stream")
+    assert download.status_code == 200
+    assert download.content == b"Tuesday"

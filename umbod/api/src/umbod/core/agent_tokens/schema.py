@@ -4,6 +4,7 @@ from pydantic import model_validator
 
 from umbod.proxies import PydanticModel
 from umbod.core.persistence import (
+    BooleanCodec,
     Field,
     KeyCodec,
     PydanticJsonCodec,
@@ -48,13 +49,22 @@ AGENT_GROUP_INSTANCE_ID = Field[AgentCredentialRow, str](
 AGENT_DIGEST = Field[AgentCredentialRow, str](
     AGENT_CREDENTIAL_IDENTITY, "digest", TextCodec()
 )
+AGENT_CREDENTIAL_REMOVED = Field[AgentCredentialRow, bool](
+    AGENT_CREDENTIAL_IDENTITY, "removed", BooleanCodec()
+)
 AGENT_CREDENTIAL_TABLE = Table(
     AGENT_CREDENTIAL_IDENTITY,
     RowCodec(
         AgentCredentialRow,
         cast(
             tuple[Field[AgentCredentialRow, object], ...],
-            (AGENT_ID, AGENT_METADATA, AGENT_GROUP_INSTANCE_ID, AGENT_DIGEST),
+            (
+                AGENT_ID,
+                AGENT_METADATA,
+                AGENT_GROUP_INSTANCE_ID,
+                AGENT_DIGEST,
+                AGENT_CREDENTIAL_REMOVED,
+            ),
         ),
     ),
     KeyCodec(

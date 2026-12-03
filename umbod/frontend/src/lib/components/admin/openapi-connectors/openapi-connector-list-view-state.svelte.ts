@@ -6,6 +6,7 @@ export class OpenApiConnectorListViewState {
   capabilityDescriptionConnectorId = $state<string | null>(null);
 
   resetForSelection = (): void => {
+    this.closeMenu();
     this.visibleAction = null;
     this.capabilityDescriptionConnectorId = null;
   };

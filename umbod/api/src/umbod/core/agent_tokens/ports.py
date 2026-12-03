@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from .models import AgentCredentialMetadata, StoredAgentCredential
+from .models import AgentCredentialMetadata, DeleteAgentCredential, StoredAgentCredential
 
 
 class AgentCredentialClock(Protocol):
@@ -22,6 +22,8 @@ class AgentCredentialStore(Protocol):
     async def find(self, agent_id: str) -> StoredAgentCredential | None: ...
 
     async def list_agents(self) -> tuple[AgentCredentialMetadata, ...]: ...
+
+    async def delete_revoked(self, request: DeleteAgentCredential) -> None: ...
 
     async def compare_and_replace(
         self,

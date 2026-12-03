@@ -187,7 +187,7 @@ for attempt in $(seq 1 30); do
 done
 
 python3 "${script_directory}/bootstrap.py"
-(cd "${app_directory}/api" && uv run --locked pytest live_runtime_tests --ignore=live_runtime_tests/test_running_personal_usage.py --ignore=live_runtime_tests/test_running_personal_mcp_execution.py --ignore=live_runtime_tests/test_running_personal_oauth_setup.py --ignore=live_runtime_tests/test_running_personal_oauth_policy.py --ignore=live_runtime_tests/test_running_personal_tools_policy.py --ignore=live_runtime_tests/test_running_user_catalogue.py --ignore=live_runtime_tests/test_running_user_profile.py --ignore=live_runtime_tests/test_running_filesystem.py --ignore=live_runtime_tests/test_running_filesystem_uploads.py --ignore=live_runtime_tests/test_running_filesystem_homes.py --ignore=live_runtime_tests/test_running_filesystem_s3.py --ignore=live_runtime_tests/test_running_provider_group_mappings.py --ignore=live_runtime_tests/test_running_portable_connector_drafts.py)
+(cd "${app_directory}/api" && uv run --locked pytest live_runtime_tests --ignore=live_runtime_tests/test_running_personal_usage.py --ignore=live_runtime_tests/test_running_personal_mcp_execution.py --ignore=live_runtime_tests/test_running_personal_oauth_setup.py --ignore=live_runtime_tests/test_running_personal_oauth_policy.py --ignore=live_runtime_tests/test_running_personal_tools_policy.py --ignore=live_runtime_tests/test_running_user_catalogue.py --ignore=live_runtime_tests/test_running_user_profile.py --ignore=live_runtime_tests/test_running_filesystem.py --ignore=live_runtime_tests/test_running_filesystem_uploads.py --ignore=live_runtime_tests/test_running_filesystem_homes.py --ignore=live_runtime_tests/test_running_filesystem_s3.py --ignore=live_runtime_tests/test_running_provider_group_mappings.py --ignore=live_runtime_tests/test_running_portable_connector_drafts.py --ignore=live_runtime_tests/test_running_portable_tools.py)
 kubectl --context "${kube_context}" logs deployment/umbod-core --container api \
     | python3 "${script_directory}/check_telemetry_logs.py"
 kubectl --context "${kube_context}" exec -i deployment/umbod-core --container api -- python - \
@@ -239,19 +239,69 @@ for attempt in $(seq 1 60); do
     sleep 1
 done
 (cd "${app_directory}/api" && uv run --locked pytest -n 0 --tb=short live_runtime_tests/test_running_provider_group_mappings.py live_runtime_tests/test_running_portable_connector_drafts.py live_runtime_tests/test_running_agent_tokens.py)
-(cd "${app_directory}/api" && uv run --locked python -c '
+bootstrap_signed_identity() {
+    (cd "${app_directory}/api" && uv run --locked python -c '
 import os
 import runpy
+import sys
 from urllib.request import build_opener, install_opener
 opener = build_opener()
 opener.addheaders = [("Authorization", "Bearer " + os.environ["UMBOD_TEST_BEARER_TOKEN"])]
 install_opener(opener)
 bootstrap = runpy.run_path(os.environ["UMBOD_TEST_BOOTSTRAP_PATH"])
-bootstrap["main"]()
+if sys.argv[1] == "all":
+    bootstrap["main"]()
 bootstrap["seed_signed_group_mappings"](os.environ["UMBOD_TEST_API_BASE_URL"])
-')
-(cd "${app_directory}/api" && uv run --locked pytest -n 0 --tb=short live_runtime_tests/test_running_personal_usage.py live_runtime_tests/test_running_mcp_administrator_hosting.py live_runtime_tests/test_running_user_profile.py live_runtime_tests/test_running_personal_access_tokens.py live_runtime_tests/test_running_personal_mcp_execution.py live_runtime_tests/test_running_personal_oauth_setup.py live_runtime_tests/test_running_personal_oauth_policy.py live_runtime_tests/test_running_personal_tools_policy.py live_runtime_tests/test_running_user_catalogue.py live_runtime_tests/test_running_filesystem.py live_runtime_tests/test_running_filesystem_uploads.py live_runtime_tests/test_running_filesystem_homes.py live_runtime_tests/test_running_filesystem_sharing.py live_runtime_tests/test_running_filesystem_s3.py live_runtime_tests/test_running_identity_directory.py)
-for container_name in api api-b mcp mcp-b; do
-    kubectl --context "${kube_context}" logs deployment/umbod-core --container "${container_name}" \
-        | python3 "${script_directory}/check_secret_logs.py"
+' "$1")
+}
+bootstrap_signed_identity all
+(cd "${app_directory}/api" && uv run --locked pytest -n 0 --tb=short live_runtime_tests/test_running_personal_usage.py live_runtime_tests/test_running_mcp_administrator_hosting.py live_runtime_tests/test_running_user_profile.py live_runtime_tests/test_running_personal_access_tokens.py live_runtime_tests/test_running_personal_mcp_execution.py live_runtime_tests/test_running_portable_tools.py live_runtime_tests/test_running_personal_oauth_setup.py live_runtime_tests/test_running_personal_oauth_policy.py live_runtime_tests/test_running_personal_tools_policy.py live_runtime_tests/test_running_user_catalogue.py live_runtime_tests/test_running_filesystem.py live_runtime_tests/test_running_filesystem_uploads.py live_runtime_tests/test_running_filesystem_homes.py live_runtime_tests/test_running_filesystem_sharing.py live_runtime_tests/test_running_filesystem_s3.py live_runtime_tests/test_running_identity_directory.py)
+check_core_logs() {
+    local container_name
+    for container_name in api api-b mcp mcp-b; do
+        kubectl --context "${kube_context}" logs deployment/umbod-core --container "${container_name}" \
+            | python3 "${script_directory}/check_secret_logs.py"
+    done
+}
+check_core_logs
+
+for exposure in gateway codemode; do
+    for forward_pid in "${api_forward_pid}" "${api_b_forward_pid}" "${mcp_forward_pid}" "${mcp_b_forward_pid}" "${admin_mcp_forward_pid}"; do
+        kill "${forward_pid}" 2>/dev/null || true
+        wait "${forward_pid}" 2>/dev/null || true
+    done
+    api_forward_pid=""
+    api_b_forward_pid=""
+    mcp_forward_pid=""
+    mcp_b_forward_pid=""
+    admin_mcp_forward_pid=""
+    kubectl --context "${kube_context}" set env deployment/umbod-core "UMBOD_MCP_TOOL_EXPOSURE=${exposure}"
+    kubectl --context "${kube_context}" rollout status deployment/umbod-core --timeout=3m
+    kubectl --context "${kube_context}" port-forward service/umbod-api "${api_port}:8000" --address 127.0.0.1 &
+    api_forward_pid=$!
+    kubectl --context "${kube_context}" port-forward deployment/umbod-core "${UMBOD_TEST_API_B_PORT:-28015}:8015" --address 127.0.0.1 &
+    api_b_forward_pid=$!
+    kubectl --context "${kube_context}" port-forward service/umbod-mcp "${mcp_port}:8011" --address 127.0.0.1 &
+    mcp_forward_pid=$!
+    kubectl --context "${kube_context}" port-forward service/umbod-mcp-administrator "${admin_mcp_port}:8017" --address 127.0.0.1 &
+    admin_mcp_forward_pid=$!
+    kubectl --context "${kube_context}" port-forward deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" --address 127.0.0.1 &
+    mcp_b_forward_pid=$!
+    for attempt in $(seq 1 60); do
+        if curl --fail --silent "${UMBOD_TEST_API_BASE_URL}/system/health" >/dev/null \
+            && curl --fail --silent "${UMBOD_TEST_API_B_BASE_URL}/system/health" >/dev/null \
+            && curl --fail --silent "${UMBOD_TEST_MCP_URL%/mcp}/system/health" >/dev/null \
+            && curl --fail --silent "${UMBOD_TEST_ADMIN_MCP_URL%/mcp}/system/health" >/dev/null \
+            && curl --fail --silent "${UMBOD_TEST_MCP_B_URL%/mcp}/system/health" >/dev/null; then
+            break
+        fi
+        if [[ ${attempt} -eq 60 ]]; then
+            printf '%s runtime port-forwards did not become healthy\n' "${exposure}" >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    bootstrap_signed_identity mappings
+    (cd "${app_directory}/api" && UMBOD_TEST_PORTABLE_EXPOSURE="${exposure}" uv run --locked pytest -n 0 --tb=short live_runtime_tests/test_running_portable_tools.py)
+    check_core_logs
 done

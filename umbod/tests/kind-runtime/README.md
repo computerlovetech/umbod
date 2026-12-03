@@ -23,7 +23,8 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [Repository runtime verification instructions](../../../AGENTS.md#apimcp-runtime) — Kind is required for API and MCP application changes.
 - [Test-only values](./values.yaml) — Fixtures, SDK credentials and bootstrap scripts stay outside published charts and application images.
 - [Upload and preview live coverage](../../api/live_runtime_tests/test_running_filesystem_uploads.py) — Shared browser/MCP preview configuration, read boundaries and unrestricted full downloads.
-- [Personal OAuth setup live coverage](../../api/live_runtime_tests/test_running_personal_oauth_setup.py) — Metadata-only readiness and automatic client proposals.
+- [Personal OAuth setup live coverage](../../api/live_runtime_tests/test_running_personal_oauth_setup.py) — Endpoint access, metadata-only readiness, and automatic client proposals.
+- [Private MCP fixture run](./run.sh) — From the repo root: `UMBOD_TEST_MCP_PRIVATE_NETWORK=true bash umbod/tests/kind-runtime/run.sh` exercises the RFC1918 fixture alias.
 - [Personal OAuth execution live coverage](../../api/live_runtime_tests/test_running_personal_mcp_execution.py) — Shared confidential registrations and owner isolation across workers.
 - [S3 live coverage](../../api/live_runtime_tests/test_running_filesystem_s3.py) — Real-network multipart, publication, worker independence and immutable object checks.
 - [Administrator MCP live coverage](../../api/live_runtime_tests/test_running_mcp_administrator_hosting.py) — Verified admin success, public exclusion and member denial; UMBOD_TEST_ADMIN_MCP_URL overrides the default separate endpoint.

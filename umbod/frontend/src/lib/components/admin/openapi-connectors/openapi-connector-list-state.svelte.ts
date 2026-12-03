@@ -64,6 +64,12 @@ export class OpenApiConnectorListState {
 
   policiesFor = (connectorId: string): InvocationPolicyTool[] => this.policiesByConnectorId[connectorId] ?? [];
 
+  reconcileInvocationPolicies = (connectorId: string, policies: InvocationPolicyTool[]): void => {
+    const merged = new Map(this.policiesFor(connectorId).map((policy) => [policy.tool_id, policy]));
+    for (const policy of policies) merged.set(policy.tool_id, policy);
+    this.policiesByConnectorId = { ...this.policiesByConnectorId, [connectorId]: [...merged.values()] };
+  };
+
   resolveSelectedConnector = (connectors?: OpenApiConnectorListItem[]): OpenApiConnectorListItem | null => {
     if (connectors) this.selection.replaceItems(connectors);
     const selected = this.selection.selectedItem;
@@ -79,8 +85,7 @@ export class OpenApiConnectorListState {
   };
 
   setMenuOpen = (connectorId: string, open: boolean): void => {
-    this.view.setMenuOpen(connectorId, open);
-    if (open) this.selectConnector(connectorId);
+    if (connectorId === this.selectedConnectorId) this.view.setMenuOpen(connectorId, open);
   };
 
   loadOperations = async (connector: OpenApiConnectorListItem): Promise<void> => {

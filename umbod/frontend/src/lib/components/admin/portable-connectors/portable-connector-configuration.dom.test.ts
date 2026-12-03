@@ -6,6 +6,7 @@ import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js'
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { portableRow } from '#lib/admin/unified-connectors.js';
 import PortableConnectorConfiguration from './PortableConnectorConfiguration.svelte';
+import { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 import { PortableConfigurationState } from './portable-configuration-state.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -16,10 +17,15 @@ afterEach(async (): Promise<void> => {
   document.body.replaceChildren();
 });
 
-function show(api: Pick<PortableConnectors, 'getConfiguration' | 'replaceConfiguration'>): void {
+function show(api: Pick<PortableConnectors, 'getConfiguration' | 'replaceConfiguration'> & Partial<Pick<PortableConnectors, 'checkConfiguration'>>): void {
   component = mount(PortableConnectorConfiguration, {
     target: document.body,
-    props: { state: new PortableConfigurationState(portableRow(submittedConnector), api) }
+    props: {
+      wizard: new PortableConfigurationWizardState(new PortableConfigurationState(portableRow(submittedConnector), {
+        ...api,
+        checkConfiguration: api.checkConfiguration ?? (async () => { throw new Error('Unexpected configuration check'); })
+      }, undefined, () => api.checkConfiguration !== undefined), undefined, async () => true, () => false)
+    }
   });
 }
 
@@ -45,9 +51,6 @@ test('validates the submitted fields, saves only configuration and reloads the s
   const api = { getConfiguration, replaceConfiguration };
   show(api);
   await vi.waitFor(() => expect(document.querySelector('form')).not.toBeNull());
-  expect(document.body.textContent).toContain('Not configured');
-  expect(document.body.textContent).toContain('Inactive');
-  expect(document.body.textContent).toContain('Enter non-secret values only.');
   expect(document.body.textContent).not.toMatch(/Credentials|Publish|Activate|Configuration check/i);
   submit();
   await tick();
@@ -73,9 +76,6 @@ test('validates the submitted fields, saves only configuration and reloads the s
   );
   pending.resolve(unconfiguredConnector);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Configuration saved.'));
-  expect(document.body.textContent).not.toContain('Not configured');
-  expect(document.body.textContent).toContain('Configured');
-  expect(document.body.textContent).toContain('Inactive');
 
   if (!component) throw new Error('Configuration form is not mounted');
   await unmount(component);
@@ -83,6 +83,27 @@ test('validates the submitted fields, saves only configuration and reloads the s
   await vi.waitFor(() => expect(control<HTMLInputElement>('input[type="text"]').value).toBe('Test workspace'));
   expect(control('[role="combobox"]').textContent).toContain('preview');
   expect(getConfiguration).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+  [new HttpError(401, 'raw server detail', {}), 'Sign in again to check this configuration.'],
+  [new HttpError(403, 'raw server detail', {}), 'You do not have permission to check this configuration.'],
+  [new HttpError(409, 'raw server detail', { detail: { code: 'portable_runtime_not_eligible', reason: 'unsupported_inventory' } }), 'Runtime unsupported for this tool inventory'],
+  [new HttpError(503, 'raw server detail', {}), 'Configuration check is unavailable. Try again later.']
+])('shows safe, actionable check feedback without persisting the draft', async (error, message): Promise<void> => {
+  const detail = { ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } };
+  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>();
+  show({ getConfiguration: async () => detail, replaceConfiguration, checkConfiguration: async () => { throw error; } });
+  await vi.waitFor(() => expect(document.querySelector('form')).not.toBeNull());
+  const workspace = control<HTMLInputElement>('input[type="text"]');
+  workspace.value = 'Draft';
+  workspace.dispatchEvent(new Event('input', { bubbles: true }));
+  submit();
+  await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain(message));
+  expect(document.body.textContent).not.toContain('raw server detail');
+  expect(replaceConfiguration).not.toHaveBeenCalled();
+  expect(workspace.value).toBe('Draft');
+  expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
 });
 
 test('shows a distinct load failure with a retry and keeps the draft after a save failure', async (): Promise<void> => {
@@ -114,6 +135,9 @@ test('requires a reload before retrying a write whose result was not confirmed',
     .mockRejectedValue(new HttpError(503, 'Unavailable', { detail: { code: 'configuration_write_unconfirmed' } }));
   show({ getConfiguration, replaceConfiguration });
   await vi.waitFor(() => expect(control<HTMLInputElement>('input[type="text"]').value).toBe('Stored'));
+  const workspace = control<HTMLInputElement>('input[type="text"]');
+  workspace.value = 'Changed';
+  workspace.dispatchEvent(new Event('input', { bubbles: true }));
   submit();
   await vi.waitFor(() => expect(document.body.textContent).toContain('Could not confirm the save.'));
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
@@ -123,5 +147,5 @@ test('requires a reload before retrying a write whose result was not confirmed',
   if (!reload) throw new Error('Missing reload control');
   reload.click();
   await vi.waitFor(() => expect(control<HTMLInputElement>('input[type="text"]').value).toBe('Committed'));
-  expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
+  expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
 });

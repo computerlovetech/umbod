@@ -22,9 +22,8 @@ pytestmark = pytest.mark.asyncio
 
 _FIXTURES = Path(__file__).with_name("fixtures")
 _ISSUE_PATH = ("projects", "42", "issues")
-_DENIED = PortableHttpAccess(frozenset(), frozenset())
-_READ = PortableHttpAccess(frozenset({"tracker"}), frozenset())
-_WRITE = PortableHttpAccess(frozenset({"tracker"}), frozenset({("tracker", _ISSUE_PATH)}))
+_DENIED = PortableHttpAccess(frozenset())
+_READ = PortableHttpAccess(frozenset({"tracker"}))
 _LIMITS = PortableExecutionLimits(deadline_seconds=4, max_http_calls=8)
 
 
@@ -87,25 +86,31 @@ from umbod_http_binding import dispatch
 assert (await dispatch({"target": "tracker", "method": "GET", "path": ["projects", "42"], "query": [], "response_mode": "status"})) == {"error": "invocation_closed"}
 """
     prepared = await runtime.prepare(source)
-    transport.replies.append(RawHttpResponse(200, b"no body needed"))
-
     assert prepared.manifest["manifest_version"] == 2
-    assert await runtime.check_configuration(prepared, {"project": "42"}, _READ)
-    assert len(transport.requests) == 1
+    assert not (await runtime.check_configuration(prepared, {"project": "42"})).valid
+    assert not transport.requests
 
 
-async def test_configuration_check_and_read_use_validated_relative_requests(
-    runtime: PortableConnectorRuntime, transport: RecordingTransport
+@pytest.mark.parametrize("check_request", [
+    'await context.request_status("tracker", path=["projects", configuration["project"]], query=[])',
+    'await context.post_status("tracker", path=["projects", configuration["project"]], query=[], '
+    'json_body={}, request_schema={"type": "object"})',
+])
+async def test_offline_configuration_check_stays_closed_but_tool_uses_validated_relative_request(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport, check_request: str,
 ) -> None:
-    prepared = await runtime.prepare(_source("issue_tracker.py"))
-    transport.replies.extend((RawHttpResponse(200, b"not JSON"), RawHttpResponse(200, b"[7]")))
+    source = _source("issue_tracker.py").replace(
+        'await context.request_status("tracker", path=["projects", configuration["project"]], query=[])',
+        check_request,
+    )
+    prepared = await runtime.prepare(source)
+    transport.replies.append(RawHttpResponse(200, b"[7]"))
 
-    assert await runtime.check_configuration(prepared, {"project": "42"}, _READ)
+    assert not (await runtime.check_configuration(prepared, {"project": "42"})).valid
     assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ) == {
         "status": 200, "body": {"kind": "json", "value": [7]},
     }
     assert transport.requests == [
-        HttpRequest("tracker", "GET", ("projects", "42"), (), "status"),
         HttpRequest("tracker", "GET", _ISSUE_PATH, (("label", "open"), ("label", "support")), "json"),
     ]
 
@@ -115,29 +120,28 @@ async def test_declared_target_without_host_approval_cannot_send(
 ) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _DENIED) == {"error": "unknown_target"}
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _DENIED) == {"error": "policy_denied"}
     assert not transport.requests
 
 
-@pytest.mark.parametrize("access", [_READ, PortableHttpAccess(frozenset({"tracker"}), frozenset({("tracker", _ISSUE_PATH[:-1])}))])
-async def test_post_without_exact_grant_cannot_send(
-    runtime: PortableConnectorRuntime, transport: RecordingTransport, access: PortableHttpAccess
+async def test_post_without_target_approval_cannot_send(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport
 ) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, access) == {
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _DENIED) == {
         "error": "policy_denied",
     }
     assert not transport.requests
 
 
-async def test_exact_post_grant_sends_validated_json(
+async def test_target_approval_allows_post_with_validated_json(
     runtime: PortableConnectorRuntime, transport: RecordingTransport
 ) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
     transport.replies.append(RawHttpResponse(201, b"hidden"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _WRITE) == {
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _READ) == {
         "status": 201, "body": {"kind": "no_content"},
     }
     assert transport.requests == [HttpPostRequest("tracker", "POST", _ISSUE_PATH, (), "status", b'{"title":"Fix"}')]
@@ -149,7 +153,7 @@ async def test_post_transport_timeout_reports_unknown_without_retry(
     prepared = await runtime.prepare(_source("issue_tracker.py"))
     transport.replies.append(TimeoutError("upstream diagnostic"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _WRITE) == {
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": "Fix"}, _READ) == {
         "error": "outcome_unknown",
     }
     assert len(transport.requests) == 1
@@ -172,7 +176,7 @@ async def test_invalid_invocation_is_rejected_before_transport(
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
     with pytest.raises(PortableExecutionError, match="Invalid portable configuration"):
-        await runtime.check_configuration(prepared, {}, _READ)
+        await runtime.check_configuration(prepared, {})
     with pytest.raises(PortableExecutionError, match="Invalid portable tool arguments"):
         await runtime.invoke_tool(prepared, "read", {"project": "42"}, {"context": "override"}, _READ)
     with pytest.raises(PortableExecutionError, match="Unknown portable connector operation"):
@@ -207,12 +211,45 @@ async def test_sandbox_recursion_budget_rejects_loading(
     assert not transport.requests
 
 
-async def test_invalid_check_result_is_sanitized(runtime: PortableConnectorRuntime) -> None:
-    source = _source("greeting.py").replace('return bool(configuration["prefix"])', 'return "private value"')
+@pytest.mark.parametrize("invalid_return", [
+    '"private value"',
+    "True",
+    "False",
+    '{"valid": True, "message": None, "field_messages": {}}',
+    'ConfigurationCheckResult(valid="yes")',
+])
+async def test_invalid_check_result_is_sanitized(runtime: PortableConnectorRuntime, invalid_return: str) -> None:
+    source = _source("greeting.py").replace("return ConfigurationCheckResult.valid()", f"return {invalid_return}")
     prepared = await runtime.prepare(source)
 
     with pytest.raises(PortableExecutionError, match="^Invalid portable configuration check result$"):
-        await runtime.check_configuration(prepared, {"prefix": "Hello"}, _DENIED)
+        await runtime.check_configuration(prepared, {"prefix": "Hello"})
+
+
+async def test_unexpected_sdk_result_field_fails_the_check(runtime: PortableConnectorRuntime) -> None:
+    source = _source("greeting.py").replace(
+        'return ConfigurationCheckResult.valid()',
+        'return ConfigurationCheckResult(valid=True, unexpected="hidden detail")',
+    )
+    prepared = await runtime.prepare(source)
+
+    with pytest.raises(PortableExecutionError, match="^Portable connector execution failed[.]$"):
+        await runtime.check_configuration(prepared, {"prefix": "Hello"})
+
+
+async def test_check_result_filters_reflected_values_and_unknown_fields(runtime: PortableConnectorRuntime) -> None:
+    source = _source("greeting.py").replace(
+        'return ConfigurationCheckResult.valid()',
+        'return ConfigurationCheckResult.invalid(message="Do not use draft%2Fvalue", '
+        'field_messages={"prefix": "Pick a greeting word.", "origin": "Unknown field."})',
+    )
+    prepared = await runtime.prepare(source)
+
+    result = await runtime.check_configuration(prepared, {"prefix": "draft/value"})
+
+    assert not result.valid
+    assert result.message is None
+    assert result.field_messages == {"prefix": "Pick a greeting word."}
 
 
 async def test_tool_output_schema_is_enforced(runtime: PortableConnectorRuntime) -> None:
@@ -233,7 +270,7 @@ async def test_invalid_post_bodies_are_not_sent(
 ) -> None:
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": title}, _WRITE) == {"error": error}
+    assert await runtime.invoke_tool(prepared, "create", {"project": "42"}, {"title": title}, _READ) == {"error": error}
     assert not transport.requests
 
 

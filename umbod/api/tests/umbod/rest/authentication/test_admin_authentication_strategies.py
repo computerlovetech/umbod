@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import get_ident
 from typing import Literal
 
@@ -6,6 +6,7 @@ import pytest
 from fastapi import Request
 from fastapi.responses import Response
 
+from umbod.config.app import RuntimeConfig
 from umbod.rest.authentication import JwtClaims, JwtVerificationError
 from umbod.rest.authentication.authorization import AdminAuthorizationPolicy, AdminAuthorizationService
 from umbod.rest.authentication.middleware import (
@@ -47,6 +48,7 @@ class OidcSettings:
 class APISettings:
     admin_authentication: AdminAuthenticationSettings
     oidc: OidcSettings = OidcSettings()
+    runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
 
 
 class FakeAuthorizationService:

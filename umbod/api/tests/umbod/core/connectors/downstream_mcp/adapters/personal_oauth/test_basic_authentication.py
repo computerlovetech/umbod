@@ -6,7 +6,7 @@ import pytest
 from pydantic import SecretStr
 
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.network import SafeOAuthHttpTransport
-from umbod.core.network import PublicAddressNetworkBackend
+from umbod.core.network import McpAddressPolicy, PublicAddressNetworkBackend
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport import BasicOAuthHttpAuthentication, OAuthHttpRequest, OAuthHttpTransport
 
 from .test_network import MemoryNetwork, MemoryStream
@@ -24,7 +24,7 @@ async def test_basic_credentials_are_individually_form_encoded_before_base64(pub
     async with httpcore.AsyncConnectionPool(
         network_backend=PublicAddressNetworkBackend(network), ssl_context=ssl.create_default_context(), retries=0,
     ) as pool:
-        port: OAuthHttpTransport = SafeOAuthHttpTransport(pool)
+        port: OAuthHttpTransport = SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True))
         assert (await port.request(command)).status == 200
     expected = b"Basic " + base64.b64encode(b"client%3A%2B%25+%C3%A4:private%3A%2B%25+%C3%B6")
     authorization = [line.split(b":", 1)[1].strip() for line in bytes(stream.written).split(b"\r\n") if line.lower().startswith(b"authorization:")]

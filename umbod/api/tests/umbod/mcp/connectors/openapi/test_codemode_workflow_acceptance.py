@@ -148,7 +148,7 @@ async def test_admin_to_codemode_execution_enforces_live_state() -> None:
     outbound_factory = RecordingOutboundHttpClientFactory()
     mcp = await _build(settings, outbound_factory, persistence_runtime)
     auth_context_var.set(AuthenticatedUser(_access_token(token)))
-    async with Client(mcp) as client:
+    async with Client(mcp, mode='2026-07-28') as client:
         tools = await client.list_tools()
         names = {tool.name for tool in tools}
         serialized_schemas = json.dumps([tool.input_schema for tool in tools]).lower()
@@ -206,6 +206,13 @@ async def test_admin_to_codemode_execution_enforces_live_state() -> None:
         assert isinstance(outbound_request.body, NoHttpBody)
         assert outbound_request.timeout == settings.openapi_connectors.execution_read_timeout_seconds
         assert outbound_request.redirects is HttpRedirectPolicy.DENY
+        ask_policy = {'tools': [{'tool_id': 'getItem', 'invocation_mode': 'ask', 'expected_policy_revision': 0}]}
+        assert admin.put(activation_path, json=ask_policy).status_code == 200
+        ask_execution = await client.call_tool('execute_code', {'code': code})
+        assert ask_execution.structured_content['final_value']['code'] == 'outbound_failed'
+        assert len(outbound_factory.client.requests) == 1
+        direct_policy = {'tools': [{'tool_id': 'getItem', 'invocation_mode': 'direct', 'expected_policy_revision': 1}]}
+        assert admin.put(activation_path, json=direct_policy).status_code == 200
         assert admin.put(activation_path, json=disabled_activation).status_code == 200
         await reconcile_openapi_discovery(mcp)
         targets = admin.get('/api/admin/mcp-permissions/assignable-targets').json()

@@ -18,7 +18,7 @@ class BundledInstallerSourceReader:
 
 class BundledPackageResourceReader:
     def read(self) -> PackageResources:
-        resources = distribution("umbod-core").locate_file("umbod/harness_plugin_resources")
+        resources = distribution("umbod").locate_file("umbod/harness_plugin_resources")
         with resources.joinpath("RUN_DIAGNOSTICS_SKILL.md").open("rb") as stream:
             run_diagnostics_skill = stream.read(262145).decode("utf-8")
         with resources.joinpath("LICENSE").open("rb") as stream:

@@ -20,7 +20,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections.principal import 
 from umbod.core.connectors.downstream_mcp.adapters.identity import personal_identity_facts
 from umbod.core.connectors.downstream_mcp.adapters.settings import personal_identity_policy_from_app_config
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider
-from umbod.core.connectors.downstream_mcp.adapters.identity import authenticated_personal_mcp_claims
+from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.rest.authentication.middleware import JwtVerifierFactory
 
 pytestmark = pytest.mark.anyio
@@ -211,23 +211,23 @@ def _local_settings(simulated_admin: bool = True, permission_group_claim: str = 
     (False, "custom-groups", ()),
     (True, "different-groups", ()),
 ])
-async def test_authenticated_local_mcp_matches_rest_without_mutating_global_claims(
+async def test_authenticated_local_mcp_matches_rest_personal_identity(
     simulated_admin: bool, group_claim: str, expected_groups: tuple[str, ...],
 ) -> None:
     settings = _local_settings(simulated_admin, group_claim)
     rest_claims = JwtVerifierFactory().create(settings).verify("").claims
-    claims = {"sub": "local-test-user", "groups": ["test"], "email": "original@example.org"}
-    token = AccessToken(token="authenticated", client_id="client", scopes=[], claims=claims)
+    provider = MCPAuthProviderFactory().create(settings)
+    assert provider is not None
+    token = await provider.verify_token(settings.mcp.test_bearer_token)
+    assert token is not None
     context = auth_context_var.set(AuthenticatedUser(token))
     try:
-        assert authenticated_personal_mcp_claims(settings, personal_identity_policy_from_app_config(settings), claims) == rest_claims
         rest = _resolved_principal(settings, rest_claims)
-        runtime = await McpPersonalCallerProvider(settings, FastMCP()).get_caller()
+        runtime = await McpPersonalCallerProvider(settings, FastMCP(auth=provider)).get_caller()
         assert isinstance(runtime, PersonalCaller)
         assert runtime.principal == rest
         assert runtime.groups.group_ids == expected_groups
-        assert token.claims == claims
-        assert token.claims["sub"] == "local-test-user"
+        assert token.claims == rest_claims
     finally:
         auth_context_var.reset(context)
 
@@ -254,7 +254,7 @@ async def test_simulated_canonical_branch_rejects_untrusted_claims(claims: Mappi
     {"sub": "local-test-user", "gty": "client-credentials"},
     {"sub": "local-test-user", "grant_type": "client_credentials"},
 ])
-async def test_local_mcp_rejects_original_machine_claims_before_normalization(claims: dict[str, object]) -> None:
+async def test_local_mcp_rejects_machine_claims_from_other_providers(claims: dict[str, object]) -> None:
     token = AccessToken(token="authenticated", client_id="client", scopes=[], claims=claims)
     context = auth_context_var.set(AuthenticatedUser(token))
     try:
@@ -269,14 +269,6 @@ async def test_local_personal_mcp_still_requires_current_authenticated_context()
         assert isinstance(await McpPersonalCallerProvider(_local_settings(), FastMCP()).get_caller(), UnavailablePersonalCaller)
     finally:
         auth_context_var.reset(context)
-
-
-async def test_local_mcp_normalization_requires_single_test_user_authentication() -> None:
-    settings = _local_settings()
-    settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"auth_mode": "oidc"})})
-    claims = {"sub": "original-subject", "groups": ["original"]}
-    assert authenticated_personal_mcp_claims(settings, personal_identity_policy_from_app_config(settings), claims) == claims
-    assert authenticated_personal_mcp_claims(_settings(), personal_identity_policy_from_app_config(_settings()), claims) == claims
 
 
 async def test_disabled_policy_never_maps_claims() -> None:

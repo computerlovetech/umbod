@@ -7,6 +7,7 @@ import * as adminApiModule from '#lib/admin/infrastructure/admin-api.js';
 import { describe, expect, test, vi } from 'vitest';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import { DownstreamMcpWorkspaceState, type DownstreamMcpWorkspaceBundle } from './downstream-mcp-workspace-state.svelte';
+import { DownstreamMcpToolCatalogState } from './downstream-mcp-tool-catalog-state.svelte';
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
@@ -14,7 +15,7 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
-function createBundle(id: string, toolName = `${id}-tool`): DownstreamMcpWorkspaceBundle {
+function createBundle(id: string, toolName = `${id}-tool`): Extract<DownstreamMcpWorkspaceBundle, { mode: 'shared' }> {
   return {
     mode: 'shared',
     connector: { connector_id: id, display_name: id, tool_name_prefix: id, icon_url: '', capability_description: 'Manage', base_capability_description: 'Manage', effective_capability_description: 'Manage', capability_description_override: { state: 'system', revision: 0 }, endpoint_url: 'https://example.com/mcp', public_path: `/mcp/proxies/${id}`, public_url: `https://agent.test/mcp/proxies/${id}`, auth_mode: 'none', authorization_mode: 'shared', header_type: 'bearer', custom_header_name: null, credential_configured: false, publication_status: 'unpublished', health: { status: 'unknown', checked_at: null, reason: null } },
@@ -279,6 +280,39 @@ describe('DownstreamMcpWorkspaceState', () => {
     state.reconcileTools('a', [{ name: 'a-tool', title: 'a-tool', description: '', input_schema: {}, output_schema: null, activation_status: 'enabled' }]);
     state.selectConnector('a');
     expect(state.bundle?.catalog?.tools[0]?.activation_status).toBe('enabled');
+  });
+
+  test('reopens a policy-only save with the acknowledged revision and no unsaved drafts', async (): Promise<void> => {
+    const changedPolicy = { tool_id: 'list', mode: 'direct' as const, revision: 1 };
+    const otherPolicy = { tool_id: 'get', mode: 'direct' as const, revision: 4 };
+    const firstBundle = createBundle('a', 'list');
+    const first = {
+      ...firstBundle,
+      catalog: { ...firstBundle.catalog, tools: [...firstBundle.catalog.tools, ...createBundle('a', 'get').catalog.tools] },
+      invocationPolicies: [changedPolicy, otherPolicy]
+    };
+    const second = { ...createBundle('b', 'list'), invocationPolicies: [changedPolicy] };
+    const state = new DownstreamMcpWorkspaceState(undefined, undefined, first, async () => second, undefined, undefined, sharedRows);
+    const catalog = new DownstreamMcpToolCatalogState(first.catalog.tools, first.invocationPolicies);
+    catalog.invocationPolicies.setMode('list', 'ask');
+    catalog.invocationPolicies.setMode('get', 'ask');
+    expect(catalog.changedTools).toEqual([]);
+    expect(catalog.dirty).toBe(true);
+
+    state.selectConnector('b');
+    await vi.waitFor(() => expect(state.bundle?.connector.connector_id).toBe('b'));
+    state.reconcileInvocationPolicies('a', [{ tool_id: 'list', mode: 'ask', revision: 2 }]);
+    expect(state.bundle?.connector.connector_id).toBe('b');
+    expect(state.bundle?.invocationPolicies).toEqual([changedPolicy]);
+
+    state.selectConnector('a');
+    const reopened = new DownstreamMcpToolCatalogState(state.bundle?.catalog?.tools ?? [], state.bundle?.invocationPolicies);
+    expect(reopened.tools).toEqual(first.catalog.tools);
+    expect(reopened.invocationPolicies.mode('list')).toBe('ask');
+    expect(reopened.invocationPolicies.policy('get')).toEqual(otherPolicy);
+    expect(reopened.dirty).toBe(false);
+    reopened.invocationPolicies.setMode('list', 'direct');
+    expect(reopened.invocationPolicies.changes).toEqual([{ tool_id: 'list', mode: 'direct', expected_revision: 2 }]);
   });
 
   test('accepts personal details through the same selector but refuses shared configuration', async () => {

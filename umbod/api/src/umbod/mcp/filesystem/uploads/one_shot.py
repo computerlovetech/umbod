@@ -2,23 +2,17 @@ from typing import Any
 
 from fastmcp.tools.base import Tool, ToolResult
 from mcp.types import ToolAnnotations
-from pydantic import PrivateAttr, ValidationError as ModelValidationError
+from pydantic import PrivateAttr
 
 from umbod.core.filesystem.content.errors import UploadTooLarge
-from umbod.core.filesystem.ports import ByteStream
-
-from ..argument_errors import invalid_content_error
 from umbod.mcp.responses.progress import operation_completed
 
 from ..errors import filesystem_operation
+from ..inline_content import content_stream, decoded_content
 from ..nodes.links import file_link_result, project_view_node
 from ..nodes.models import FilesystemViewNodeSummary
 from ..ports import FilesystemCallerCapture, FilesystemServiceFactory
-from .one_shot_models import MAX_UPLOAD_BYTES, UploadCommand
-
-
-async def content_stream(content: bytes) -> ByteStream:
-    yield content
+from .one_shot_models import UploadCommand
 
 
 class FilesystemUploadTool(Tool):
@@ -49,19 +43,11 @@ class FilesystemUploadTool(Tool):
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         try:
             command = UploadCommand.model_validate(arguments)
-            content = command.content.decode()
-        except ModelValidationError:
-            raise
-        except UnicodeError:
-            raise invalid_content_error("utf-8") from None
-        except ValueError:
-            raise invalid_content_error("base64") from None
+            content = decoded_content(command.content, self.name)
         except UploadTooLarge:
             with filesystem_operation():
                 raise
         with filesystem_operation():
-            if len(content) > MAX_UPLOAD_BYTES:
-                raise UploadTooLarge()
             caller = self._callers.capture()
             uploads = self._services.uploads()
             session = await uploads.begin(

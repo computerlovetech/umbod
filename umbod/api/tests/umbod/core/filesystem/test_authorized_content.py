@@ -25,6 +25,7 @@ from umbod.core.filesystem import (
     Permission,
     Principal,
     PrincipalType,
+    RevisionConflict,
     StorageFailure,
     UnspecifiedContentType,
     WrongNodeKind,
@@ -302,3 +303,72 @@ async def test_download_requires_discover_and_read(
     ))
     with pytest.raises(PermissionDenied):
         await context.service.open_download(snapshot("bob", "issuer", ()), node.id)
+
+
+@pytest.mark.asyncio
+async def test_replacement_revoked_while_receiving_bytes_preserves_previous_revision(
+    content_context: ContentContext,
+) -> None:
+    context = content_context
+    original = await context.service.upload(caller(), context.root_id, "notes", metadata(), stream(b"before"))
+    bob = Principal(type=PrincipalType.USER, issuer="issuer", id="bob")
+    await context.policies.add_grant(AccessGrant(
+        node_id=original.id, principal=bob, permissions={Permission.DISCOVER, Permission.WRITE}, recursive=False,
+    ))
+
+    async def revoked_stream() -> ByteStream:
+        await context.policies.remove_grant(original.id, bob)
+        yield b"after"
+
+    with pytest.raises(PermissionDenied):
+        await asyncio.wait_for(context.service.replace_content(
+            snapshot("bob", "issuer", ()), original.id, revoked_stream(), expected_revision=original.revision,
+        ), timeout=5)
+
+    download = await context.service.open_download(caller(), original.id)
+    assert download.node == original
+    assert b"".join([chunk async for chunk in download.data]) == b"before"
+
+
+@pytest.mark.asyncio
+async def test_replacement_byte_limit_preserves_existing_content(content_context: ContentContext) -> None:
+    context = content_context
+    original = await context.service.upload(caller(), context.root_id, "notes", metadata(), stream(b"before"))
+    with pytest.raises(UploadTooLarge):
+        await context.service.replace_content(caller(), original.id, stream(b"1234", b"567"), expected_revision=original.revision)
+    download = await context.service.open_download(caller(), original.id)
+    assert download.node == original
+    assert b"".join([chunk async for chunk in download.data]) == b"before"
+
+
+@pytest.mark.asyncio
+async def test_replacement_loses_revision_while_staging(content_context: ContentContext) -> None:
+    service = content_context.service
+    node = await service.upload(caller(), content_context.root_id, "notes", metadata(), stream(b"before"))
+
+    async def competing_save() -> ByteStream:
+        await service.replace_content(caller(), node.id, stream(b"winner"), expected_revision=node.revision)
+        yield b"loser"
+
+    with pytest.raises(RevisionConflict):
+        await asyncio.wait_for(service.replace_content(
+            caller(), node.id, competing_save(), expected_revision=node.revision,
+        ), timeout=5)
+
+    saved = await service.open_download(caller(), node.id)
+    assert saved.node.revision == node.revision + 1
+    assert b"".join([chunk async for chunk in saved.data]) == b"winner"
+
+
+@pytest.mark.asyncio
+async def test_failed_replacement_storage_keeps_current_document(content_context: ContentContext) -> None:
+    context = content_context
+    original = await context.service.upload(caller(), context.root_id, "notes", metadata(), stream(b"before"))
+    content = create_autospec(ContentDriver, instance=True)
+    content.put.side_effect = StorageFailure("content unavailable")
+    service = ContentService(VerifiedIdentityResolver(), context.transactions, content, 6)
+    with pytest.raises(StorageFailure):
+        await service.replace_content(caller(), original.id, stream(b"after"), expected_revision=original.revision)
+    saved = await context.service.open_download(caller(), original.id)
+    assert saved.node == original
+    assert b"".join([chunk async for chunk in saved.data]) == b"before"

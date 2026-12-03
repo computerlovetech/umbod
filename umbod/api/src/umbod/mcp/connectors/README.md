@@ -21,3 +21,7 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 - [Discovery runtime](./downstream_mcp/runtime/README.md) — Application-owned snapshots and reconciliation contracts.
 - [Personal discovery](./downstream_mcp/personal_discovery.py) — Owner-specific discovery composed with the shared runtime.
 - [Personal recovery](./downstream_mcp/personal_recovery.py) — Safe connection links and authorization or inventory recovery errors.
+
+# Portable
+
+- [Managed tools](./portable/README.md) — Pinned portable tools exposed through authenticated flat MCP and gateway search and execution.

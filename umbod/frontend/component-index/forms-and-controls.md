@@ -18,8 +18,9 @@ description: Buttons, fields, selection controls, form containers, and their sha
 - [LoadingButton](../src/lib/components/admin/shared/LoadingButton.svelte) — Button with delayed loading feedback, native attribute forwarding, and immediate pending protection; supports the same variants and sizes.
 - [AdminSaveAction](../src/lib/components/admin/shared/AdminSaveAction.svelte) — Save button with status feedback; use when a save action needs loading, success, or error presentation.
 - [AdminConfigurationField](../src/lib/components/admin/shared/AdminConfigurationField.svelte) — Labelled text, password, or URL field; use for configuration inputs with helper text, validation, or existing-secret handling.
+- [WriteOnlyBearerTokenField](../src/lib/components/admin/shared/WriteOnlyBearerTokenField.svelte) — Password entry with blank-retain or fresh-token guidance for connector auth; callers own draft handling, validation, and saves.
 - [SegmentedRadio](../src/lib/components/shared/SegmentedRadio.svelte) — Controlled native radios with normal or compact sizing; use for a short set of visible, mutually exclusive choices and parent-owned updates.
-- [Select](../src/lib/components/admin/shared/Select.svelte) — Keyboard-accessible select or searchable combobox with parent-owned options and filtering; supports an inline label for settings rows.
+- [Select](../src/lib/components/admin/shared/Select.svelte) — Keyboard-accessible select, search, or multiline free text with suggestions; supports descriptions and invalid states for caller-managed validation.
 - [Checkbox](../src/lib/components/shared/Checkbox.svelte) — Controlled labelled native checkbox; use for selections and approvals with parent-owned updates and native input attributes.
 - [AdminToggle](../src/lib/components/admin/shared/AdminToggle.svelte) — Controlled switch or submit-button switch; use for activation settings while the parent owns updates.
 - [AdminToggleSetting](../src/lib/components/admin/shared/AdminToggleSetting.svelte) — Settings card with a described toggle, visible On/Off state, and optional metadata and notices.

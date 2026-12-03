@@ -1,11 +1,14 @@
 ---
 type: Software Module
 title: Portable connector administration REST
-description: Administrator inventory and configuration for inactive portable handoffs.
+description: Administrator inventory, configuration checks, publication, revision review and application, activation, invocation policy, and runtime diagnostics.
 ---
 
-# Files
+# REST interface
 
-- [routes.py](./routes.py) — Uncached list, configuration read, and replacement routes with bounded input and safe errors.
-- [dependencies.py](./dependencies.py) — Verified administrator access and request-scoped catalog composition.
-- [models.py](./models.py) — List and configuration contracts without private submission provenance.
+- [Canonical routes](./routes.py) — Manages connector configuration and HTTP authentication, revision review and application, publication, and tool activation.
+
+# Files
+- [dependencies.py](./dependencies.py) — Administrator authorization, stable caller identity for revision routes, and request-scoped catalog, readiness, and state composition.
+- [models.py](./models.py) — Inventory, tool declarations, revision reviews, and HTTP authentication metadata with write-only bearer tokens.
+- [runtime.py](./runtime.py) — Owns the lazy bounded draft validator and offline runtime pools for the application lifespan.

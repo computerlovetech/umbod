@@ -38,7 +38,7 @@ def test_wheel_contains_exact_canonical_installer_sources(tmp_path: Path) -> Non
         ["uv", "build", "--wheel", "--out-dir", str(tmp_path)],
         cwd=root, capture_output=True, text=True, check=True, timeout=120,
     )
-    wheel, = tmp_path.glob("umbod_core-*.whl")
+    wheel, = tmp_path.glob("umbod-*.whl")
     with ZipFile(wheel) as archive:
         for kind in ("sh", "ps1"):
             resource = f"umbod/rest/install/assets/install.{kind}"

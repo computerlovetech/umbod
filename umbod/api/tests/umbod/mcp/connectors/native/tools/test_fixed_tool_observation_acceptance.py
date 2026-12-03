@@ -45,7 +45,7 @@ async def _observed_server(mode: str, *, timeout_seconds: float = 30.0) -> tuple
     logs = InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter())
     stream = StringIO()
     audit = McpAuditRecorder(StdoutMcpAuditEventSink(StructuredMcpAuditFormatter(), stream), "test", application_failures=application_failures)
-    server = FastMCP("test", middleware=[McpAuditMiddleware(audit, McpAuditIdentityAdapter(), mode)])
+    server = FastMCP("test", middleware=[McpAuditMiddleware(audit, McpAuditIdentityAdapter(), mode, sensitive_tool_names=frozenset())])
     signals = create_mcp_signals(logs, metrics, audit, application_failures=application_failures)
     server.invocation_signals = signals
 

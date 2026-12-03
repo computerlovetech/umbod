@@ -48,6 +48,7 @@ nav:
       - Insights: use/insights.md
   - Self-host:
       - Try it locally: self-host/local.md
+      - Run standalone with Compose: self-host/standalone.md
       - Install for a team: self-host/install.md
       - Operate: self-host/operate.md
       - Store files in S3: self-host/s3.md
@@ -55,6 +56,7 @@ nav:
       - Troubleshooting: self-host/troubleshooting.md
   - Extend:
       - Build a connector: extend/build-a-connector.md
+      - HTTP in portable connectors: extend/portable-connector-http.md
   - Reference:
       - Helm values: reference/helm-values.md
       - Built-in MCP tools: reference/built-in-tools.md

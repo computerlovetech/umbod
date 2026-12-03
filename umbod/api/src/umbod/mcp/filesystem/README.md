@@ -24,6 +24,8 @@ description: "MCP adapters for namespace-aware browsing, content, updates, file 
 - [argument_errors.py](./argument_errors.py) — Bounded field-level argument guidance derived from declared schemas, without submitted values or dynamic keys.
 - [errors.py](./errors.py) — Safe public failures with recovery guidance and authorization-denial classification, without hidden-node disclosure.
 - [resources.py](./resources.py) — Authorized current-file resources with MIME-aware text/blob content, captured revisions and the configured preview read limit.
+- [inline_content.py](./inline_content.py) — Bounded UTF-8 and base64 payloads for inline uploads and replacements.
+- [replace_content.py](./replace_content.py) — Replace an existing file’s content using its expected revision.
 - [update.py](./update.py) — Revision-checked moves within namespaces, preserving item grants and reevaluating folder inheritance.
 
 # Related links

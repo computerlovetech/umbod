@@ -1,5 +1,7 @@
 from umbod.core.callers import CallerSnapshot
 
+from ..access.models import CallerNodeSummary
+from ..access.service import project_mutation_result_access
 from ..authorization import (
     FilesystemIdentityResolver,
     PermissionDenied,
@@ -9,7 +11,7 @@ from ..authorization import (
 )
 from ..browsing import NodeSummary, summary
 from ..creation.service import require_unowned_unshared_node
-from ..errors import NameCollision, WrongNodeKind
+from ..errors import NameCollision, RevisionConflict, WrongNodeKind
 from ..models import ContentRef, EmptyContent, NodeId, NodeKind, NodeMetadata, Ownership, Permission
 from ..namespace import require_directory, validate_name
 from ..ports import ByteStream, ContentDriver
@@ -91,6 +93,27 @@ class ContentService:
             )
             result = summary(updated)
         return result
+
+    async def replace_content(
+        self, snapshot: CallerSnapshot, node_id: NodeId, data: ByteStream, *, expected_revision: int,
+    ) -> CallerNodeSummary:
+        identity = await self._identity(snapshot)
+        required = (Permission.DISCOVER, Permission.WRITE)
+        async with self._transactions.transaction() as session:
+            await self._require(session, identity, node_id, required)
+            node = await session.namespace.get_node(node_id)
+            if node.kind != NodeKind.FILE:
+                raise WrongNodeKind(str(node_id))
+            if node.revision != expected_revision:
+                raise RevisionConflict(str(node_id))
+
+        content = await self._content.put(self._bounded(data))
+        async with self._transactions.transaction() as session:
+            await self._require(session, identity, node_id, required)
+            updated = await session.namespace.update_node(
+                node_id, content=content, expected_revision=expected_revision,
+            )
+            return await project_mutation_result_access(session, identity, summary(updated))
 
     async def _download_source(
         self, snapshot: CallerSnapshot, node_id: NodeId,

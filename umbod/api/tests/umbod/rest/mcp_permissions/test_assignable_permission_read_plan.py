@@ -24,6 +24,13 @@ from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
 )
 from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
+from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
+from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, SHARED_DRAFT_TABLE
+from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
+from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, MANAGED_TOOL_CATALOG_TABLE
+from umbod.core.identity.portable import portable_permission_id
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
@@ -97,8 +104,9 @@ def test_empty_assignable_inventory_does_not_read_publication_or_activation(
     assert counts.reads == Counter({
         CONNECTOR_TABLE.name: 1,
         CONNECTOR_DEFINITION_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 2
+    assert counts.sessions == 3
 
 
 def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_reads(
@@ -130,8 +138,9 @@ def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_re
         CONNECTOR_DEFINITION_TABLE.name: 1,
         TOOL_CATALOG_TABLE.name: 2,
         PUBLICATION_STATE_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 5
+    assert counts.sessions == 6
 
     client.portal.call(withdraw_personal_publication, factories, connector_ids[0])
 
@@ -180,7 +189,7 @@ def test_activation_snapshot_distinguishes_capability_kinds_with_the_same_key(
     }
     assert counts.reads[PUBLICATION_STATE_TABLE.name] == 1
     assert counts.reads[CAPABILITY_ACTIVATION_STATE_TABLE.name] == 1
-    assert counts.sessions == 4
+    assert counts.sessions == 5
 
 
 def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
@@ -217,5 +226,47 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
         TOOL_CATALOG_TABLE.name: 2,
         PUBLICATION_STATE_TABLE.name: 1,
         CAPABILITY_ACTIVATION_STATE_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 5
+    assert counts.sessions == 6
+
+
+def test_portable_tools_are_assignable_without_reading_publication_or_activation(
+    admin_permission_http: AdminPermissionHttp,
+) -> None:
+    client, _, factories, counts = admin_permission_http
+    database = factories.persistence_runtime.database
+    store = DatabaseManagedConnectorStore(database)
+    author = DraftAuthor("https://issuer.example", "submitter")
+    drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+    revision = client.portal.call(drafts.create, AdministratorDraftAuthor(author), "greeting")
+    receipt = client.portal.call(store.submit, PortableConnectorSubmission(
+        revision,
+        "validation-profile",
+        InactiveConnectorSnapshot(
+            declared_connector_id="greeting", display_name="Greeting", description="Returns a greeting.",
+            capability_description="Greet the caller",
+            configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
+            tools=tuple(
+                PortableToolDescription(operation_name=key, description=key, input_schema={})
+                for key in ("hallo_world", "hello_world")
+            ),
+        ),
+        submitted_by=author,
+    ))
+    permission_id = portable_permission_id(receipt.connector_id)
+
+    targets = read_assignable_targets(client, counts)
+
+    assert targets.model_dump() == {
+        "connectors": [{"connector_id": permission_id, "display_name": "Greeting", "icon_url": ""}],
+        "capabilities": [
+            {"connector_id": permission_id, "capability_kind": "tool", "capability_key": key, "display_name": key}
+            for key in ("hallo_world", "hello_world")
+        ],
+    }
+    assert counts.reads == Counter({
+        CONNECTOR_TABLE.name: 1, CONNECTOR_DEFINITION_TABLE.name: 1,
+        MANAGED_CONNECTOR_TABLE.name: 1, MANAGED_TOOL_CATALOG_TABLE.name: 1,
+        DRAFT_TABLE.name: 1, SHARED_DRAFT_TABLE.name: 1,
+    })

@@ -5,11 +5,13 @@ from hashlib import sha256
 from math import isfinite
 
 from pydantic import JsonValue
-from umbod_sdk.connectors.api.http import HttpRequestBoundary, HttpTransport
+from umbod_sdk.connectors.api.http import HttpPolicyDenied, HttpRequest, HttpRequestBoundary, HttpTransport, RawHttpResponse
 from umbod_sdk.connectors.api.http_scope import HttpInvocation
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
+from .check_result import checked_configuration_result
 from .contracts import PortableExecutionLimits, PortableHttpAccess, PreparedPortableConnector
-from .ports import HttpDispatch, PortableExecutionError, PortableSandbox
+from .ports import HttpDispatch, PortableExecutionError, PortableSandbox, PortableSession
 from .validation import (
     check_manifest_handlers,
     checked_result,
@@ -19,6 +21,17 @@ from .validation import (
     snapshot_object,
     tool_for,
 )
+
+
+class _TargetScopedTransport:
+    def __init__(self, access: PortableHttpAccess, transport: HttpTransport) -> None:
+        self._access = access
+        self._transport = transport
+
+    async def send(self, request: HttpRequest) -> RawHttpResponse:
+        if request.target not in self._access.approved_targets:
+            raise HttpPolicyDenied("Portable HTTP target is not approved")
+        return await self._transport.send(request)
 
 
 class PortableConnectorRuntime:
@@ -37,21 +50,17 @@ class PortableConnectorRuntime:
             return PreparedPortableConnector(source, _source_digest(source), json_snapshot(manifest))
 
     async def check_configuration(
-        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue], access: PortableHttpAccess
-    ) -> bool:
+        self, connector: PreparedPortableConnector, configuration: dict[str, JsonValue],
+    ) -> ConnectorConfigurationCheckResult:
         async with self._deadline() as check_deadline:
             manifest = connector.manifest
             configuration = _checked_configuration(connector, configuration)
-            value = await self._invoke(
-                connector,
-                manifest["configuration_check_handler_id"],
-                {"configuration": configuration},
-                PortableHttpAccess(access.approved_targets, frozenset()),
-                check_deadline,
-            )
-            if not isinstance(value, bool):
-                raise PortableExecutionError("Invalid portable configuration check result")
-            return value
+            async with self._verified_session(connector, _closed_dispatch, check_deadline) as session:
+                value = await session.run_configuration_check(
+                    manifest["configuration_check_handler_id"], {"configuration": configuration},
+                    use_http=manifest["manifest_version"] == 2,
+                )
+            return checked_configuration_result(value, manifest["configuration_schema"].get("properties", {}), configuration)
 
     async def invoke_tool(
         self,
@@ -60,6 +69,19 @@ class PortableConnectorRuntime:
         configuration: dict[str, JsonValue],
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
+    ) -> JsonValue:
+        return await self.invoke_tool_with_transport(
+            connector, operation, configuration, arguments, access, self._transport,
+        )
+
+    async def invoke_tool_with_transport(
+        self,
+        connector: PreparedPortableConnector,
+        operation: str,
+        configuration: dict[str, JsonValue],
+        arguments: dict[str, JsonValue],
+        access: PortableHttpAccess,
+        transport: HttpTransport,
     ) -> JsonValue:
         async with self._deadline() as check_deadline:
             manifest = connector.manifest
@@ -71,7 +93,8 @@ class PortableConnectorRuntime:
                 raise PortableExecutionError("Invalid portable tool arguments")
             enforce_schema(tool["input_schema"], arguments, "Invalid portable tool arguments")
             value = checked_result(await self._invoke(
-                connector, tool["handler_id"], {**arguments, "configuration": configuration}, access, check_deadline
+                connector, tool["handler_id"], {**arguments, "configuration": configuration}, access,
+                check_deadline, transport,
             ))
             if "output_schema" in tool:
                 enforce_schema(tool["output_schema"], value, "Invalid portable tool output")
@@ -84,23 +107,18 @@ class PortableConnectorRuntime:
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
         check_deadline: Callable[[], None],
+        transport: HttpTransport,
     ) -> object:
-        if _source_digest(connector.source) != connector._source_digest:
-            raise PortableExecutionError("Portable connector source changed after preparation")
-        check_deadline()
         manifest = connector.manifest
         active_dispatch: HttpDispatch = _closed_dispatch
 
         async def dispatch(request: object) -> dict[str, object]:
             return await active_dispatch(request)
 
-        async with self._sandbox.open(connector.source, dispatch) as session:
-            if json_snapshot(read_manifest(await session.manifest())) != json_snapshot(manifest):
-                raise PortableExecutionError("Portable connector manifest changed after preparation")
-            check_deadline()
+        async with self._verified_session(connector, dispatch, check_deadline) as session:
             if manifest["manifest_version"] == 1:
                 return await session.run(handler_id, arguments, use_http=False)
-            async with self._http_scope(manifest["http_targets"], access) as invocation_dispatch:
+            async with self._http_scope(manifest["http_targets"], access, transport) as invocation_dispatch:
                 active_dispatch = invocation_dispatch
                 try:
                     return await session.run(handler_id, arguments, use_http=True)
@@ -108,11 +126,25 @@ class PortableConnectorRuntime:
                     active_dispatch = _closed_dispatch
 
     @asynccontextmanager
-    async def _http_scope(self, declarations: dict[str, str], access: PortableHttpAccess) -> AsyncIterator[HttpDispatch]:
+    async def _verified_session(
+        self, connector: PreparedPortableConnector, dispatch: HttpDispatch, check_deadline: Callable[[], None],
+    ) -> AsyncIterator[PortableSession]:
+        if _source_digest(connector.source) != connector._source_digest:
+            raise PortableExecutionError("Portable connector source changed after preparation")
+        check_deadline()
+        async with self._sandbox.open(connector.source, dispatch) as session:
+            if json_snapshot(read_manifest(await session.manifest())) != json_snapshot(connector.manifest):
+                raise PortableExecutionError("Portable connector manifest changed after preparation")
+            check_deadline()
+            yield session
+
+    @asynccontextmanager
+    async def _http_scope(
+        self, declarations: dict[str, str], access: PortableHttpAccess, transport: HttpTransport,
+    ) -> AsyncIterator[HttpDispatch]:
         boundary = HttpRequestBoundary(
-            targets={target: description for target, description in declarations.items() if target in access.approved_targets},
-            transport=self._transport,
-            approved_post_paths=tuple(access.approved_post_paths),
+            targets=declarations,
+            transport=_TargetScopedTransport(access, transport),
         )
         async with HttpInvocation(boundary) as invocation:
             remaining_calls = self._limits.max_http_calls

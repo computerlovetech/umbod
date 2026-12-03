@@ -1,16 +1,27 @@
 ---
-description: Run Umbod on your own computer with kind and Helm in about five minutes.
+description: Try Umbod on your own computer with pip or on a disposable Kubernetes cluster.
 ---
 
 # Try it locally
 
-Run Umbod in a disposable Kubernetes cluster on your computer. This setup uses development sign-in and is for evaluation only.
+## Run the app locally
 
-## Before you start
+Once this version is published to PyPI, run in a fresh Python 3.14 virtual environment:
+
+```bash
+pip install 'umbod=={{ release.sdkVersion }}'
+umbod local serve
+```
+
+Older `umbod` versions contain the SDK, not the app. If you reuse an environment that contains the old SDK, uninstall the old `umbod` package before installing the app; do not upgrade it in place.
+
+Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in. The workspace and MCP endpoint listen only on `127.0.0.1`, and this setup is for evaluation only. Stop the app with Ctrl+C; local data is kept in `~/.umbod/local` unless you pass `--data-dir`.
+
+To connect an agent, use the MCP endpoint printed at startup (`http://127.0.0.1:8011/mcp` by default). It serves both regular and administrator tools to the built-in Test User. No separate administrator MCP connection is needed. See [Connect an agent](../use/connect-agents.md).
+
+## Try it on Kubernetes instead
 
 You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenSSL.
-
-## Install
 
 1. Create a cluster:
 
@@ -51,14 +62,18 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenS
 
 **Check:** `helm test umbod --logs --timeout 2m` passes, and [http://localhost:3000](http://localhost:3000) opens the workspace.
 
+## Local administrator identity
+
+For deployments other than `umbod local serve`, `UMBOD_PROFILE=local` and `UMBOD_AUTH=dev` configure the workspace and both MCP surfaces to use the same simulated user. By default this user is an administrator. Set `UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN=false` for both backends to test as a non-admin. This identity is not available in other profiles or authentication modes. Keep these development endpoints private. If you switch to OIDC locally, configure the real issuer and audience; Umbod does not fall back to simulated authentication.
+
 ## Next
 
 1. [Add a connector](../use/connectors.md) and grant a group access.
-2. Add `http://localhost:8011/mcp` to your agent as a remote HTTP MCP server. See [Connect an agent](../use/connect-agents.md).
+2. Add the MCP URL printed by `umbod local serve`, or `http://localhost:8011/mcp` if you used the Kubernetes port-forward. See [Connect an agent](../use/connect-agents.md).
 
 Agents on other machines cannot reach your `localhost`. For that, [install for a team](install.md).
 
-## Remove
+## Remove the Kubernetes cluster
 
 ```bash
 kind delete cluster --name umbod

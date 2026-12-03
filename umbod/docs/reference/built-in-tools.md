@@ -23,6 +23,7 @@ These tools are permission-filtered and are not available on connector-scoped en
 | `create_filesystem_directory` | `parent_id`, `name`, `metadata`. | Summary of the new empty directory. |
 | `create_filesystem_file` | `parent_id`, `name`, `metadata`. | Summary and resource link for the new empty file. |
 | `update_filesystem_node` | `node_id`, current `expected_revision`, and at least one of `name`, `parent_id`, or `metadata`. | Updated node summary. Omitted fields and file bytes are preserved. Moves stay within a namespace; namespace roots allow metadata changes only. |
+| `filesystem_replace_content` | `node_id`, `expected_revision`, and complete `content` using the same UTF-8 or base64 shape as `filesystem_upload`. | Updated file summary, revision, and resource link. Empty content empties the file. The 10 MiB decoded limit and lower server limits apply. |
 | `filesystem_delete_file` | `node_id` and current `expected_revision`. | `{node_id, deleted: true}`. File only; no trash, restore, or secure erasure. Human confirmation is required by default. |
 | `filesystem_upload` | `parent_id`, `name`, `metadata`, and `content` with `encoding: utf-8` and `text`, or `encoding: base64` and `data` (canonical padded base64). | New file summary (without `sharing`) and resource link. The decoded size limit is 10 MiB, subject to lower server limits. |
 | `filesystem_begin_upload` | `parent_id`, `name`, `metadata`, exact `size_bytes`, and optional lowercase hexadecimal `expected_sha256`. | `upload_id`, `expires_at`, `transfer` instructions for HTTP PUT, and `complete_tool`. PUT alone does not publish. |
@@ -50,6 +51,7 @@ Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a 
 
 - **Find a destination:** `filesystem_browse` with operation `namespaces` lists the personal and shared namespaces. Operation `home` returns the personal default. Use the returned UUIDs as `parent_id`, never invented paths, and check `permissions.can_write`.
 - **Read:** files have the URI `umbod://filesystem/files/{node_id}`. Read them with MCP `resources/read`. Text types return UTF-8 text, other types return base64. Reads are never truncated: a file above the preview limit fails, so download it over [REST](rest-api.md#files).
+- **Edit an existing file:** Read the file and use the revision associated with that read as `expected_revision` when calling `filesystem_replace_content`. If your client hides the read revision, inspect the node before reading and use that earlier revision. Replacement requires discover and write permission on the file. If the revision is stale, reread the current file and reapply the intended edit before saving.
 - **Upload a small file:** `filesystem_upload` with inline content.
 - **Upload a large file:** call `filesystem_begin_upload` with the exact byte count, `PUT` the bytes to the returned URL with the returned headers and nothing else, then call `filesystem_complete_upload`. The file exists only after completion. Treat the URL as a secret. Sessions expire after one hour.
 - **Retry safely:** begin is not idempotent. After an uncertain `PUT`, call complete instead of starting again.
@@ -128,7 +130,7 @@ Success returns `structuredContent` with `report_id` (UUID), `received_at` (time
 
 ## Administrator tools
 
-Use the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) and sign in with the required administrator membership. These tools configure existing connectors; they cannot create or publish them. Discover exact IDs, capability keys, and revisions before applying changes. If a write’s outcome is uncertain, inspect current state before retrying.
+Use the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) and sign in with the required administrator membership. The three `admin_*` tools configure existing connectors; they cannot create or publish them. Discover exact IDs, capability keys, and revisions before applying changes. If a write’s outcome is uncertain, inspect current state before retrying.
 
 Input: `request` object with `operation` and the fields below (`?` = optional). Success: `structuredContent.result` contains `{operation, result}`; the table describes the inner `result`.
 
@@ -164,6 +166,27 @@ Each entry has an `operation` tag and the fields below.
 | `update_group_permissions` | `group_id`, `connector_status?`, `capabilities?` | Change connector and/or capability grants for a group. Capability entries use `capability_kind`, `capability_key`, and `status`, not `permission_status`. |
 
 Omitted settings stay unchanged; omitted or empty `operations` reads current state. Capability kinds: `tool`, `prompt`, `resource`, `resource_template`. Invocation policies are tool-only. Activation and invocation policy may target the same tool, but do not repeat a target within one operation type. Use at most one description operation and one permission operation per group, with unique capability targets within each group.
+
+## Portable connector authoring
+
+These tools are available only on the [dedicated administrator MCP endpoint](../self-host/operate.md#administrator-mcp), when portable connector authoring is enabled. Drafts and their source are shared with all instance administrators. Drafts made before shared authoring are not listed or editable; existing connectors keep their submitted revision. Do not put secrets in draft source.
+
+| Tool | Purpose |
+| --- | --- |
+| `portable_connector_list_drafts` | Find shared drafts without source. Pass `next_after_draft_id` as `after_draft_id` for the next page. |
+| `portable_connector_read_draft` | Read a draft's exact current source, head revision ID, authorship, and recorded validation status. |
+| `portable_connector_create_draft` | Create a shared draft and save its first source revision. |
+| `portable_connector_save_revision` | Save a complete replacement against the current head. If someone else saved first, read the new head and reconcile before retrying. |
+| `portable_connector_validate_revision` | Check an exact saved revision offline and record its validation status. No tool handler runs. |
+| `portable_connector_submit_revision` | Submit an exact shared revision for offline validation and create an inactive managed connector with its tool inventory and authored description. An exact retry returns the original receipt without changing the connector. |
+
+### Reconcile a portable revision application
+
+The portable revision REST endpoints require administrator access and a stable issuer and subject from REST authentication. Read the effective active pin at `GET /api/admin/connectors/portable/{connector_id}/revision`. For a supported pin, it returns only `active_revision_id`, even when draft authoring is disabled or the connector is unpublished. The draft head is not the active pin.
+
+If `POST /api/admin/connectors/portable/{connector_id}/revision/apply` times out or returns `portable_revision_apply_write_unconfirmed`, read the active pin before retrying. If it is the requested candidate, no retry is needed. If it is still the expected baseline, review current eligibility before retrying with the same exact IDs. If it is another revision or the read fails, stop and reconcile before attempting another write.
+
+For a connected flat-mode client, push delivery of `notifications/tools/list_changed` requires a stateful Streamable HTTP session (FastMCP legacy client mode in the integration test). Stateless clients must refresh discovery explicitly. In gateway or codemode, rerun `search_tools` to refresh the operation contract before using `execute_tool` or `execute_code`.
 
 ## Connector discovery and execution
 

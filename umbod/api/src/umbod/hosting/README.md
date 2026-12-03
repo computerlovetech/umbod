@@ -10,7 +10,11 @@ description: "Supported composition boundary for REST, MCP, telemetry services a
 - [api_server.py](./api_server.py) — Single-process REST and private collector hosting with shared analytics and development reload.
 - [applications.py](./applications.py) — Application composition.
 - [contracts.py](./contracts.py) — Supported hosting contracts.
+- [_frontend_build_hook.py](./_frontend_build_hook.py) — Opt-in bundling of the static frontend when building a wheel.
+- [frontend.py](./frontend.py) — Serves the bundled workspace and public app configuration beside REST.
 - [listeners.py](./listeners.py) — Supervised HTTP listeners, parent-owned ASGI lifespans, readiness and shutdown.
+- [local_browser.py](./local_browser.py) — Browser-origin checks for credential-free standalone REST.
+- [local_runtime.py](./local_runtime.py) — Durable standalone state and coordination of loopback REST and public MCP.
 - [mcp_server.py](./mcp_server.py) — Supervised shared or separate administrator MCP listeners with shared persistence and development reload.
 - [mcp_service.py](./mcp_service.py) — Single-listener MCP ASGI entrypoint for shared hosting.
 - [rest_service.py](./rest_service.py) — REST service entrypoint.

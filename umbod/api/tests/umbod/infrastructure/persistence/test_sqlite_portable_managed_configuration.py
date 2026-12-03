@@ -4,7 +4,8 @@ from uuid import uuid4
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
-from umbod.core.connectors.portable.drafts import DraftReceipt
+from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.catalog_models import (
@@ -16,9 +17,11 @@ from umbod.core.connectors.portable.managed.catalog_store import (
 )
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot,
+    ManagedConnectorReceipt,
     PortableConnectorSubmission,
 )
-from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE
+from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
+from umbod.core.persistence import InsertCommand, TransactionMode
 from umbod.infrastructure.connections import UnpooledConnectionProvider
 from umbod.infrastructure.connections.sqlite import SQLiteConnectionDriver
 from umbod.infrastructure.persistence.sqlite.database import SQLiteDatabase
@@ -39,15 +42,28 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
         snapshot=InactiveConnectorSnapshot(
             declared_connector_id="probe",
             display_name="Probe",
+            capability_description="Read configured probe results",
+            tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             description="Inactive probe",
             configuration_schema_json=(
                 '{"additionalProperties":false,"properties":{"workspace":{"type":"string","minLength":1},'
                 '"alias":{"type":"string"}},"required":["workspace"],"type":"object"}'
             ),
         ),
+        submitted_by=DraftAuthor("https://issuer.example", "repair-admin"),
     )
     await previous_database.ensure_schema((MANAGED_CONNECTOR_TABLE,))
-    receipt = await DatabaseManagedConnectorStore(previous_database).submit(submission)
+    receipt = ManagedConnectorReceipt(uuid4(), submission.revision.revision_id, "inactive")
+    row = ManagedConnectorRow(
+        draft_id=str(submission.revision.draft_id), connector_id=str(receipt.connector_id),
+        revision_id=str(receipt.revision_id), source_sha256=submission.revision.source_sha256,
+        profile_id=submission.profile_id, status=receipt.status,
+        declared_connector_id=submission.snapshot.declared_connector_id,
+        display_name=submission.snapshot.display_name, description=submission.snapshot.description,
+        configuration_schema_json=submission.snapshot.configuration_schema_json,
+    )
+    async with previous_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=row))
 
     upgraded = await prepared_sqlite_runtime(path)
     connector_id = receipt.connector_id
@@ -59,10 +75,8 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
         assert original.configuration is UnsavedConfiguration.NOT_SAVED
         assert await catalog.list_connectors() == (original.connector,)
 
-        first = await catalog.replace_configuration(
-            original, {"workspace": "demo", "alias": "old"}
-        )
-        latest = await catalog.replace_configuration(first, {"workspace": "reviewed"})
+        await catalog.replace_configuration(receipt.connector_id, {"workspace": "demo", "alias": "old"})
+        latest = await catalog.replace_configuration(receipt.connector_id, {"workspace": "reviewed"})
         resubmitted = await DatabaseManagedConnectorStore(upgraded.database).submit(
             submission
         )
@@ -93,23 +107,28 @@ async def test_empty_configuration_is_configured_when_schema_has_no_required_fie
 ) -> None:
     runtime = await prepared_sqlite_runtime(tmp_path / "portable.sqlite")
     try:
+        author = DraftAuthor("https://issuer.example", "submitter")
+        drafts = PortableConnectorDrafts(DatabaseDraftStore(runtime.database))
+        revision = await drafts.create(AdministratorDraftAuthor(author), "probe")
         receipt = await DatabaseManagedConnectorStore(runtime.database).submit(
             PortableConnectorSubmission(
-                revision=DraftReceipt(uuid4(), uuid4(), "a" * 64),
+                revision=revision,
                 profile_id="validation-profile",
                 snapshot=InactiveConnectorSnapshot(
                     declared_connector_id="empty_probe",
                     display_name="Empty probe",
+                    capability_description="Read probe results",
+                    tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
                     description="Inactive probe",
                     configuration_schema_json='{"additionalProperties":false,"properties":{},"type":"object"}',
                 ),
+                submitted_by=author,
             )
         )
         catalog = PortableConnectorCatalog(
             DatabaseManagedConnectorCatalogStore(runtime.database)
         )
-        original = await catalog.read_configuration(receipt.connector_id)
-        await catalog.replace_configuration(original, {})
+        await catalog.replace_configuration(receipt.connector_id, {})
 
         configured = await catalog.read_configuration(receipt.connector_id)
         assert configured.configuration == SavedConfiguration({})

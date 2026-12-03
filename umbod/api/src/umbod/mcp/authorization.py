@@ -13,6 +13,7 @@ from umbod.core.permissions import (
 )
 from umbod.mcp.auth.agent_tokens import PublicAgentMultiAuth
 from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, restricted_mcp_grants
+from umbod.mcp.connectors.portable.provider import ManagedPortableTool
 
 
 class SharedDownstreamCapabilityComponent:
@@ -53,6 +54,8 @@ def agent_aware_capability_permission_check(
     server: FastMCP, legacy: Callable[[AuthContext], Awaitable[bool]],
 ) -> Callable[[AuthContext], Awaitable[bool]]:
     async def check(context: AuthContext) -> bool:
+        if isinstance(context.component, ManagedPortableTool):
+            return context.component.is_visible()
         grants = restricted_mcp_grants(server, context.token or McpAccessTokenAvailability.UNAVAILABLE)
         if grants is None:
             return await legacy(context)

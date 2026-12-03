@@ -1,12 +1,14 @@
 ---
 type: Software Module
 title: Portable connector sandbox adapter
-description: Monty sessions for the internal offline portable connector runtime.
+description: Monty sessions, offline validation and checks, and the host-side HTTPS adapter.
 ---
 
 # Files
 
 - [sandbox.py](./sandbox.py) — Bounded sessions, curated SDK bootstrap mount, and invocation with a single host callback.
+- [offline.py](./offline.py) — Managed-tool runtime pool with a denying default transport.
+- [https.py](./https.py) — Origin-pinned GET and JSON POST transport with verified TLS, late authorization, and bearer echo protection.
 - [draft_validator.py](./draft_validator.py) — Draft loading and manifest diagnostics in fresh sessions without host callbacks.
 - [draft_manifest_worker.py](./draft_manifest_worker.py) — Validates bounded manifest JSON and returns a detached metadata snapshot without receiving source.
 - [draft_imports.py](./draft_imports.py) — Bounded advisory inspection of imports inside handlers.

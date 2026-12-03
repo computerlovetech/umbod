@@ -59,6 +59,8 @@ def test_config_show_advanced_uses_public_allow_list(
 ) -> None:
     monkeypatch.setenv("UMBOD_AUTH", "google")
     monkeypatch.setenv("UMBOD_OIDC_CLIENT_ID", "cli-client")
+    monkeypatch.setenv("UMBOD_OIDC_AUDIENCE", "cli-client")
+    monkeypatch.setenv("UMBOD_OIDC_ISSUER_URL", "https://accounts.google.com")
     monkeypatch.setenv("UMBOD_OIDC_CLIENT_SECRET", "cli-secret")
     assert load_app_config(".env").oidc.client_secret == "cli-secret"
 
