@@ -3,14 +3,16 @@ import signal
 import socket
 import sys
 import threading
-from collections.abc import AsyncIterator, Awaitable, Iterator, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
+
+from umbod.hosting.listener_sockets import bind_listener
 
 STARTUP_TIMEOUT = 30.0
 DRAIN_TIMEOUT = 10.0
@@ -25,6 +27,22 @@ class HttpListener:
     host: str
     port: int
     log_level: str
+
+    def bind(self) -> socket.socket:
+        return bind_listener(self.name, self.host, self.port, reuse_address=True)
+
+
+def _ignore_ready() -> None:
+    return None
+
+
+@dataclass(frozen=True)
+class ListenerStartup:
+    bind: Callable[[HttpListener], socket.socket]
+    on_ready: Callable[[], None]
+
+
+DEFAULT_LISTENER_STARTUP = ListenerStartup(HttpListener.bind, _ignore_ready)
 
 
 class _ListenerApp:
@@ -69,24 +87,12 @@ class _ListenerServer(uvicorn.Server):
             self.listening.set()
 
 
-def _bind(listeners: tuple[HttpListener, ...]) -> list[socket.socket]:
-    sockets: list[socket.socket] = []
-    try:
-        for listener in listeners:
-            family, kind, protocol, _, address = socket.getaddrinfo(
-                listener.host, listener.port, type=socket.SOCK_STREAM
-            )[0]
-            bound = socket.socket(family, kind, protocol)
-            sockets.append(bound)
-            bound.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            bound.bind(address)
-            bound.setblocking(False)
-    except OSError:
-        for bound in sockets:
-            bound.close()
-        raise RuntimeError(
-            f"Unable to bind HTTP listeners: {listener.name} at {listener.host}:{listener.port}"
-        ) from None
+def _bind(
+    listeners: tuple[HttpListener, ...], bind: Callable[[HttpListener], socket.socket]
+) -> list[socket.socket]:
+    with ExitStack() as stack:
+        sockets = [stack.enter_context(bind(listener)) for listener in listeners]
+        stack.pop_all()
     return sockets
 
 
@@ -291,10 +297,19 @@ class _ListenerHost:
 async def serve_listeners(
     listeners: tuple[HttpListener, ...], shutdown_requested: asyncio.Event
 ) -> None:
+    await serve_configured_listeners(listeners, shutdown_requested, listener_startup=DEFAULT_LISTENER_STARTUP)
+
+
+async def serve_configured_listeners(
+    listeners: tuple[HttpListener, ...],
+    shutdown_requested: asyncio.Event,
+    *,
+    listener_startup: ListenerStartup,
+) -> None:
     try:
         if not listeners:
             raise ValueError("At least one HTTP listener is required")
-        host = _ListenerHost(listeners, _bind(listeners), shutdown_requested)
+        host = _ListenerHost(listeners, _bind(listeners, listener_startup.bind), shutdown_requested)
     except BaseException:
         shutdown_requested.set()
         raise
@@ -315,6 +330,8 @@ async def serve_listeners(
         if shutdown.done():
             return
         await startup
+        if host.ready.is_set() and not shutdown_requested.is_set():
+            listener_startup.on_ready()
         await asyncio.wait([shutdown, *host.tasks], return_when=asyncio.FIRST_COMPLETED)
         _check_servers(host.tasks)
     finally:

@@ -13,7 +13,7 @@ import pytest_asyncio
 from umbod.config import AppConfig, McpAdministratorConfig
 from umbod.core.persistence import Database, PersistenceReadiness, PersistenceRuntime
 from umbod.hosting import mcp_server
-from umbod.hosting.listeners import HttpListener
+from umbod.hosting.listeners import HttpListener, ListenerStartup
 from umbod.mcp.context import PublicAppConfig
 from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 
@@ -85,7 +85,9 @@ async def test_host_starts_only_configured_listeners_and_closes_shared_persisten
     monkeypatch.setattr(mcp_server, "load_configured_public_app_config", AsyncMock(return_value=config))
     observed: list[HttpListener] = []
 
-    async def serve(listeners: tuple[HttpListener, ...], stopping: asyncio.Event) -> None:
+    async def serve(
+        listeners: tuple[HttpListener, ...], stopping: asyncio.Event, *, listener_startup: ListenerStartup,
+    ) -> None:
         observed.extend(listeners)
         async with AsyncExitStack() as stack:
             for listener in listeners:
@@ -98,7 +100,7 @@ async def test_host_starts_only_configured_listeners_and_closes_shared_persisten
         assert persistence.shutdown_count == 0
         stopping.set()
 
-    monkeypatch.setattr(mcp_server, "serve_listeners", serve)
+    monkeypatch.setattr(mcp_server, "serve_configured_listeners", serve)
     await mcp_server.serve_mcp(settings, "127.0.0.2", 9200, persistence.stopping)
     assert len(observed) == count
     assert observed[0].host == "127.0.0.2"
@@ -145,7 +147,7 @@ async def test_occupied_admin_port_cleans_up_before_any_application_lifespan(
         })
         config = replace(config, settings=settings)
         monkeypatch.setattr(mcp_server, "load_configured_public_app_config", AsyncMock(return_value=config))
-        with pytest.raises(RuntimeError, match="Unable to bind HTTP listeners"):
+        with pytest.raises(RuntimeError, match="Cannot bind the administrator-mcp listener"):
             await mcp_server.serve_mcp(settings, "127.0.0.1", public_port, persistence.stopping)
     assert persistence.shutdown_count == 1
 

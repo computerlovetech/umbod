@@ -1,4 +1,5 @@
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -25,7 +26,7 @@ def isolated_telemetry_environment(
 @pytest.fixture
 def uvicorn_run(monkeypatch: pytest.MonkeyPatch) -> Mock:
     invocation = Mock()
-    monkeypatch.setattr("umbod.cli.telemetry.uvicorn.run", invocation)
+    monkeypatch.setattr("umbod.cli.telemetry.run_telemetry_server", invocation)
     monkeypatch.setattr("umbod.cli.telemetry.configure_logging", Mock())
     return invocation
 
@@ -35,13 +36,10 @@ def test_telemetry_registered_serve_uses_default_binding(uvicorn_run: Mock) -> N
 
     assert result.exit_code == 0, result.output
     uvicorn_run.assert_called_once_with(
-        "umbod.hosting.telemetry_service:create_app",
         host="0.0.0.0",
         port=4318,
         reload=False,
         log_level="info",
-        log_config=None,
-        factory=True,
     )
 
 
@@ -125,6 +123,23 @@ def test_telemetry_serve_rejects_invalid_cli_ports(
 
     assert result.exit_code == 2
     uvicorn_run.assert_not_called()
+
+
+@pytest.mark.parametrize("reload_options", [[], ["--reload"]])
+def test_telemetry_serve_reports_occupied_port_without_switching(
+    monkeypatch: pytest.MonkeyPatch, reload_options: list[str],
+) -> None:
+    monkeypatch.setattr("umbod.cli.telemetry.configure_logging", Mock())
+    with socket.socket() as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        port = occupied.getsockname()[1]
+        result = CliRunner().invoke(app, ["telemetry", "serve", "--host", "127.0.0.1", "--port", str(port), *reload_options])
+
+    assert result.exit_code == 1
+    assert f"Cannot bind the telemetry listener at 127.0.0.1:{port}: address already in use." in result.stderr
+    assert "choose another with --port or UMBOD_OTLP_PORT" in result.stderr
+    assert isinstance(result.exception, SystemExit)
 
 
 def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(

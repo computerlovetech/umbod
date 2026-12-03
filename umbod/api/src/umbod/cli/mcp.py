@@ -4,6 +4,7 @@ from typing import Annotated, Any, Optional
 import typer
 from umbod.config import AppConfig, load_server_app_config
 from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.logging import configure_logging
 
 app = typer.Typer(help="MCP server commands.", no_args_is_help=True)
@@ -75,6 +76,9 @@ class ServeCommand:
             )
         except PersistenceStartupError as error:
             typer.echo(str(error), err=True)
+            raise typer.Exit(code=1) from None
+        except ListenerBindError as error:
+            typer.echo(format_listener_bind_error(error), err=True)
             raise typer.Exit(code=1) from None
         except (OSError, RuntimeError):
             typer.echo("Unable to run Umbod MCP listeners.", err=True)

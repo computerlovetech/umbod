@@ -4,7 +4,6 @@ from inspect import Parameter, Signature
 from typing import Annotated, Any, Optional
 
 import typer
-import uvicorn
 
 from umbod.config import load_server_app_config
 from umbod.config.telemetry import load_telemetry_app_config
@@ -13,6 +12,8 @@ from umbod.core.telemetry.analytics.backfill import (
     BackfillWindow,
     ReplayBatch,
 )
+from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
+from umbod.hosting.telemetry_service import run_telemetry_server
 from umbod.infrastructure import create_log_archive_backfill
 from umbod.logging import configure_logging
 
@@ -71,15 +72,16 @@ class ServeCommand:
             else int(kwargs["port"])
         )
         configure_logging(settings.runtime.app_name, settings.runtime.log_level)
-        uvicorn.run(
-            "umbod.hosting.telemetry_service:create_app",
-            host=configured_host,
-            port=configured_port,
-            reload=bool(kwargs["reload"]),
-            log_level=settings.runtime.log_level,
-            log_config=None,
-            factory=True,
-        )
+        try:
+            run_telemetry_server(
+                host=configured_host,
+                port=configured_port,
+                reload=bool(kwargs["reload"]),
+                log_level=settings.runtime.log_level,
+            )
+        except ListenerBindError as error:
+            typer.echo(format_listener_bind_error(error), err=True)
+            raise typer.Exit(code=1) from None
 
 
 app.command("serve")(ServeCommand())

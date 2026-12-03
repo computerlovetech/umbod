@@ -14,11 +14,10 @@ from umbod.config import AppConfig
 from umbod.config.derive import build_app_config
 from umbod.config.operator import OperatorSettings
 from umbod.hosting.api_server import serve_configured_api, validate_listener_ports
-from umbod.hosting.listeners import capture_shutdown_signals
+from umbod.hosting.listeners import ListenerStartup, capture_shutdown_signals
 from umbod.hosting.local_browser import LocalBrowserOriginMiddleware
+from umbod.hosting.local_sockets import LOOPBACK, LocalSockets
 from umbod.hosting.mcp_server import serve_configured_mcp
-
-LOOPBACK = "127.0.0.1"
 
 
 class LocalOperatorSettings(OperatorSettings):
@@ -90,18 +89,33 @@ def _restrict_local_host(app: Starlette) -> None:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[LOOPBACK])
 
 
-async def serve_local_runtime(settings: AppConfig, configure_frontend: Callable[[FastAPI], None]) -> None:
+async def serve_local_runtime(
+    settings: AppConfig,
+    sockets: LocalSockets,
+    configure_frontend: Callable[[FastAPI], None],
+    on_ready: Callable[[], None],
+) -> None:
     def configure_rest(app: FastAPI) -> None:
         app.add_middleware(LocalBrowserOriginMiddleware, site_origin=settings.endpoints.site_base_url)
         _restrict_local_host(app)
         configure_frontend(app)
 
     shutdown_requested = asyncio.Event()
+    ready_services = 0
+
+    def service_ready() -> None:
+        nonlocal ready_services
+        ready_services += 1
+        if ready_services == 2 and not shutdown_requested.is_set():
+            on_ready()
+
     with capture_shutdown_signals(shutdown_requested):
         async with asyncio.TaskGroup() as services:
             services.create_task(serve_configured_api(
                 settings, LOOPBACK, settings.rest.port, shutdown_requested, configure_app=configure_rest,
+                listener_startup=ListenerStartup(lambda listener: sockets.workspace, service_ready),
             ))
             services.create_task(serve_configured_mcp(
                 settings, LOOPBACK, settings.mcp.port, shutdown_requested, configure_app=_restrict_local_host,
+                listener_startup=ListenerStartup(lambda listener: sockets.mcp, service_ready),
             ))

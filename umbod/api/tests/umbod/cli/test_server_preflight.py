@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 from typing import Optional
 from unittest.mock import Mock
@@ -8,6 +9,7 @@ from typer.testing import CliRunner
 from umbod.cli import api, mcp
 from umbod.cli.main import app
 from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.hosting.listener_sockets import ListenerBindError
 
 
 @pytest.mark.parametrize("invalid_setting", [None, "UMBOD_REST_PORT", "UMBOD_MCP_PORT", "UMBOD_OTLP_ENABLED"])
@@ -91,6 +93,31 @@ def test_serve_reports_safe_persistence_startup_diagnosis(
     assert result.exit_code == 1
     assert "PostgreSQL application schema is incompatible" in result.stderr
     assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize("service,listener,option", [
+    ("api", "api", "--port or UMBOD_REST_PORT"),
+    ("api", "collector", "UMBOD_OTLP_PORT"),
+    ("mcp", "mcp", "--port or UMBOD_MCP_PORT"),
+    ("mcp", "administrator-mcp", "UMBOD_MCP_ADMINISTRATOR_PORT"),
+])
+def test_serve_reports_binding_failure_for_the_affected_listener(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, service: str, listener: str, option: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UMBOD_ROOT_SECRET", "private-cli-validation-test-root")
+    monkeypatch.setattr(f"umbod.cli.{service}.configure_logging", Mock())
+    monkeypatch.setattr(
+        f"umbod.cli.{service}.run_{service}_server",
+        Mock(side_effect=ListenerBindError(listener, "127.0.0.1", 9800, OSError(errno.EADDRINUSE, "busy"))),
+    )
+
+    result = CliRunner().invoke(app, [service, "serve"])
+
+    assert result.exit_code == 1
+    assert f"Cannot bind the {listener} listener at 127.0.0.1:9800: address already in use." in result.stderr
+    assert f"choose another with {option}" in result.stderr
+    assert isinstance(result.exception, SystemExit)
 
 
 @pytest.mark.parametrize("command", ["show", "validate"])
