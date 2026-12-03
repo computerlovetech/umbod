@@ -47,7 +47,7 @@ git clone --config core.autocrlf=false https://github.com/computerlovetech/umbod
 
 ## Use PostgreSQL
 
-Choose bundled PostgreSQL 16 or an external server. API and MCP must use the same database and schema with SQL messaging so MCP picks up committed changes. Switching backends does not migrate any data; back up existing storage before switching.
+Choose bundled PostgreSQL 19 or an external server. API and MCP must use the same database and schema with SQL messaging so MCP picks up committed changes. Switching backends does not migrate any data; back up existing storage before switching.
 
 ### Bundled PostgreSQL
 
@@ -58,6 +58,10 @@ From the `umbod` directory that contains the Compose files, build and start the 
 The database is on a private Compose network with no published port. API waits for PostgreSQL, and MCP waits for a healthy API. The overlay selects the `public` schema in the `umbod` database for both services and keeps messaging on SQL.
 
 Use both Compose files for subsequent operations. To recreate API and MCP without removing database data, run `docker compose -f docker-compose.yml -f docker-compose.postgresql.yml up -d --force-recreate api mcp`. To stop and remove the containers while preserving data, run `docker compose -f docker-compose.yml -f docker-compose.postgresql.yml down`. The database image uses the password to initialize a new volume only; changing `.env` does not rotate the role password in an existing database. When rotating, update the role password in PostgreSQL and recreate API and MCP with the matching value.
+
+### Upgrading bundled PostgreSQL from 16
+
+Stop API and MCP to prevent writes, then use the PostgreSQL 16 overlay to take a logical backup. In a separate Compose override file, set `volumes.umbod-postgresql-data.name` to a new, unused volume name. Keep the same Compose project name so `umbod-data` stays attached, and pass the new override last on this and future Compose commands. Start only the `postgresql` service, restore the backup, and verify the restored data before starting API and MCP. Keep the old volume until the upgrade is verified. The PostgreSQL 19 overlay mounts its volume at `/var/lib/postgresql`; changing the mount or image alone does not upgrade the data.
 
 ### External PostgreSQL
 
@@ -107,7 +111,7 @@ docker compose build
 docker compose up -d
 ```
 
-For bundled PostgreSQL, pull the source and repeat the [bundled startup command](#bundled-postgresql) to rebuild and update the stack.
+For bundled PostgreSQL 16, follow the [major-version upgrade steps](#upgrading-bundled-postgresql-from-16) before starting the updated stack. If you already use bundled PostgreSQL 19, pull the source and repeat the [bundled startup command](#bundled-postgresql), including any volume override you use.
 
 ## Next
 
