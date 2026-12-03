@@ -1,3 +1,4 @@
+from tests.support.application_failures import CapturingApplicationFailures
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores, create_downstream_discovery_runtime
 from umbod.mcp.signals import SignalToolExecutionPipelineFactory
@@ -153,7 +154,7 @@ async def create_ownership(invocation_policy: ConnectorInvocationPolicy) -> Owne
     factory = RejectingDownstreamFactory()
     permissions = MutablePermissionPolicy()
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()))
+    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery_runtime.reconcile()
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(),
         definitions=stores.definitions, credentials=stores.credentials,

@@ -13,6 +13,7 @@ description: "Shared and personal downstream MCP connector coordination."
 - [adapters/](./adapters/README.md) — Protocol and configuration integration.
 - [catalog/](./catalog/) — Shared capability projections.
 - [connection.py](./connection.py) — Shared connection integration.
+- [discovery_evidence.py](./discovery_evidence.py) — Bounded diagnostic facts carried from failed probes and catalog validation.
 - [endpoint_access.py](./endpoint_access.py) — Pre-registration access checks that distinguish anonymous initialization from OAuth evidence.
 - [errors.py](./errors.py) — Connector failures.
 - [management/](./management/) — Aggregate lifecycle and discovery.

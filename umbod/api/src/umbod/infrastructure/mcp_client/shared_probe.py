@@ -1,13 +1,28 @@
-from umbod.core.connectors.downstream_mcp.oauth.provider import OAuthFailure
 import asyncio
+from math import isfinite
+from time import monotonic
 from typing import Iterator
 from urllib.parse import SplitResult, urljoin, urlsplit
 
 import httpx2
+from mcp.shared.exceptions import MCPError
 from mcp.types import Prompt, Resource, ResourceTemplate, Tool
+from pydantic import ValidationError
 
+from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import SignInRequired
 from umbod.core.connectors.downstream_mcp.adapters.tool_mapping import map_sdk_tool
-
+from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
+from umbod.core.connectors.downstream_mcp.discovery_evidence import (
+    DiscoveryDeadlineEvidence,
+    DiscoveryEvidenceUnavailable,
+    DiscoveryFailureDetail,
+    DiscoveryFailureEvidence,
+    DiscoveryFailureReason,
+    DiscoveryHttpResponseEvidence,
+    DiscoveryStage,
+    discovery_exception_evidence,
+    discovery_failure_evidence,
+)
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt,
     DiscoveredResource,
@@ -15,24 +30,26 @@ from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredServerIcon,
     PromptArgument,
 )
+from umbod.core.connectors.downstream_mcp.oauth.provider import OAuthFailure, OAuthTokenResponseFailure
 from umbod.core.connectors.downstream_mcp.probe import (
     DiscoveredCapabilities,
     DiscoveredCapabilityTool,
     DownstreamConnectorValidationError,
     ProbeCapabilities,
     ProbeFailed,
+    ProbeFailureCode,
     ProbeResult,
 )
 
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import SignInRequired
 from .shared_connection import (
     FastMCPConnectionFactory,
     FastMCPConnectionStrategy,
     TlsVerification,
 )
-from umbod.core.connectors.downstream_mcp.connection import (
-    DownstreamMcpConnectionConfiguration,
-)
+
+
+class _MissingNegotiatedCapabilities(ValueError):
+    pass
 
 
 class FastMCPDownstreamConnection:
@@ -50,13 +67,7 @@ class FastMCPDownstreamConnection:
     async def probe(
         self, configuration: DownstreamMcpConnectionConfiguration
     ) -> ProbeResult:
-        try:
-            connection = self.connection_factory.create(configuration)
-        except Exception as error:
-            return self._classify_exception(error)
-        return await _DownstreamMcpProbeSession(
-            self, self.connection_factory, connection
-        ).run()
+        return await _DownstreamMcpProbeSession(self, monotonic()).run(configuration)
 
     @classmethod
     def _safe_redirect_url(cls, current_url: str, response: httpx2.Response) -> str | None:
@@ -136,24 +147,42 @@ class FastMCPDownstreamConnection:
                 return response
         return None
 
-    def _classify_exception(self, error: BaseException) -> ProbeFailed:
+    @classmethod
+    def _http_evidence(cls, error: Exception) -> tuple[DiscoveryHttpResponseEvidence, ...]:
+        response = cls._response_from_exception(error)
+        if response is not None and 100 <= response.status_code <= 599:
+            return (DiscoveryHttpResponseEvidence(status_code=response.status_code),)
+        for cause in cls._exception_chain(error):
+            if isinstance(cause, OAuthTokenResponseFailure) and 100 <= cause.status_code <= 599:
+                return (DiscoveryHttpResponseEvidence(status_code=cause.status_code),)
+        return ()
+
+    def _classify_exception(self, error: Exception) -> tuple[ProbeFailureCode, DiscoveryFailureReason]:
         response = self._response_from_exception(error)
         if response is not None:
-            if response.status_code == 404:
-                return ProbeFailed(code="endpoint_not_found")
-            if response.status_code in (401, 403):
-                return ProbeFailed(code="auth_rejected")
-            return ProbeFailed(code="invalid_mcp_protocol")
+            return _classify_http_status(response.status_code)
+        protocol_error = False
         for current in self._exception_chain(error):
             if isinstance(current, (SignInRequired, OAuthFailure)):
-                return ProbeFailed(code="auth_rejected")
+                return "auth_rejected", "auth_rejected"
             if isinstance(current, DownstreamConnectorValidationError):
-                return ProbeFailed(code=current.code)
+                return current.code, current.code
             if isinstance(current, httpx2.TimeoutException):
-                return ProbeFailed(code="timeout")
+                return "timeout", "timeout"
             if isinstance(current, httpx2.TransportError):
-                return ProbeFailed(code="unreachable")
-        return ProbeFailed(code="invalid_mcp_protocol")
+                return "unreachable", "unreachable"
+            if isinstance(current, (MCPError, ValidationError, _MissingNegotiatedCapabilities)):
+                protocol_error = True
+        reason = "invalid_mcp_protocol" if protocol_error else "unexpected_failure"
+        return "invalid_mcp_protocol", reason
+
+
+def _classify_http_status(status_code: int) -> tuple[ProbeFailureCode, DiscoveryFailureReason]:
+    if status_code == 404:
+        return "endpoint_not_found", "endpoint_not_found"
+    if status_code in (401, 403):
+        return "auth_rejected", "auth_rejected"
+    return "invalid_mcp_protocol", "downstream_http_error"
 
 
 async def _empty_catalog() -> list:
@@ -163,57 +192,93 @@ async def _empty_catalog() -> list:
 class _DownstreamMcpProbeSession:
     _MAX_REDIRECTS = 6
 
-    def __init__(
-        self,
-        probe: FastMCPDownstreamConnection,
-        connection_factory: FastMCPConnectionFactory,
-        connection: FastMCPConnectionStrategy,
-    ) -> None:
+    def __init__(self, probe: FastMCPDownstreamConnection, started_at: float) -> None:
         self._probe = probe
-        self._connection_factory = connection_factory
-        self._connection = connection
+        self._started_at = started_at
+        self._stage: DiscoveryStage = "connection_setup"
+        self._before_cleanup: DiscoveryFailureEvidence | DiscoveryEvidenceUnavailable = DiscoveryEvidenceUnavailable()
 
-    async def run(self) -> ProbeResult:
-        current_configuration = self._connection.configuration
+    async def run(self, configuration: DownstreamMcpConnectionConfiguration) -> ProbeResult:
         for redirect_count in range(self._MAX_REDIRECTS):
+            self._stage = "connection_setup"
+            self._before_cleanup = DiscoveryEvidenceUnavailable()
             try:
-                return await self._collect_capabilities()
-            except TimeoutError:
-                return ProbeFailed(code="timeout")
+                connection = self._probe.connection_factory.create(configuration)
             except Exception as error:
-                redirected_configuration = self._follow_redirect(
-                    current_configuration, error, redirect_count
-                )
-                if redirected_configuration is None:
-                    return self._probe._classify_exception(error)
-                if isinstance(redirected_configuration, ProbeFailed):
-                    return redirected_configuration
-                current_configuration = redirected_configuration
-                try:
-                    self._connection = self._connection_factory.create(
-                        redirected_configuration
-                    )
-                except Exception as redirected_error:
-                    return self._probe._classify_exception(redirected_error)
-        return ProbeFailed(code="redirect_limit_exceeded")
+                return self._classified_failure(error)
+            try:
+                return await self._collect_capabilities(connection)
+            except TimeoutError as error:
+                return self._failure("timeout", "timeout", error)
+            except Exception as error:
+                redirect = self._follow_redirect(connection.configuration, error, redirect_count)
+                if redirect is None:
+                    return self._classified_failure(error)
+                if isinstance(redirect, ProbeFailed):
+                    return self._rejected_redirect(redirect.code, error)
+                configuration = redirect
+        return ProbeFailed(
+            code="redirect_limit_exceeded",
+            evidence=discovery_failure_evidence("redirect_limit_exceeded", "redirect", self._started_at, ()),
+        )
 
-    async def _collect_capabilities(self) -> ProbeCapabilities:
-        connection = self._connection
+    def _classified_failure(self, error: Exception) -> ProbeFailed:
+        code, reason = self._probe._classify_exception(error)
+        return self._failure(code, reason, error)
+
+    def _failure(
+        self, code: ProbeFailureCode, reason: DiscoveryFailureReason, error: Exception,
+    ) -> ProbeFailed:
+        evidence = self._before_cleanup
+        if isinstance(evidence, DiscoveryEvidenceUnavailable):
+            evidence = self._snapshot_failure(reason, error)
+        return ProbeFailed(code=code, evidence=evidence)
+
+    def _rejected_redirect(self, code: ProbeFailureCode, error: Exception) -> ProbeFailed:
+        captured = self._before_cleanup
+        responses = self._probe._http_evidence(error)
+        if isinstance(captured, DiscoveryFailureEvidence) and not any(
+            response in captured.details for response in responses
+        ):
+            return ProbeFailed(code=code, evidence=captured)
+        self._stage = "redirect"
+        return ProbeFailed(code=code, evidence=self._snapshot_failure(code, error))
+
+    def _snapshot_failure(self, reason: DiscoveryFailureReason, error: Exception) -> DiscoveryFailureEvidence:
+        details: list[DiscoveryFailureDetail] = [
+            discovery_exception_evidence(error), *self._probe._http_evidence(error),
+        ]
+        milliseconds = self._probe._timeout_seconds * 1000
+        if self._stage in ("initialize", "list_capabilities", "close_session") and isfinite(milliseconds):
+            details.append(DiscoveryDeadlineEvidence(timeout_ms=max(1, round(milliseconds))))
+        return discovery_failure_evidence(reason, self._stage, self._started_at, tuple(details))
+
+    async def _collect_capabilities(self, connection: FastMCPConnectionStrategy) -> ProbeCapabilities:
+        self._stage = "initialize"
         async with asyncio.timeout(self._probe._timeout_seconds):
             client = connection.create_client()
             async with client:
-                capabilities = client.server_capabilities
-                if capabilities is None:
-                    raise ValueError("Missing negotiated MCP capabilities")
-                # Features are optional: asking a tools-only server for prompts
-                # or resources can legitimately return Method not found.
-                tools, prompts, resources, templates = await asyncio.gather(
-                    client.list_tools() if capabilities.tools is not None else _empty_catalog(),
-                    client.list_prompts() if capabilities.prompts is not None else _empty_catalog(),
-                    client.list_resources() if capabilities.resources is not None else _empty_catalog(),
-                    client.list_resource_templates() if capabilities.resources is not None else _empty_catalog(),
-                )
-                server_info = client.server_info
+                try:
+                    capabilities = client.server_capabilities
+                    if capabilities is None:
+                        raise _MissingNegotiatedCapabilities("Missing negotiated MCP capabilities")
+                    self._stage = "list_capabilities"
+                    tools, prompts, resources, templates = await asyncio.gather(
+                        client.list_tools() if capabilities.tools is not None else _empty_catalog(),
+                        client.list_prompts() if capabilities.prompts is not None else _empty_catalog(),
+                        client.list_resources() if capabilities.resources is not None else _empty_catalog(),
+                        client.list_resource_templates() if capabilities.resources is not None else _empty_catalog(),
+                    )
+                    server_info = client.server_info
+                except TimeoutError as error:
+                    self._before_cleanup = self._snapshot_failure("timeout", error)
+                    raise
+                except Exception as error:
+                    _, reason = self._probe._classify_exception(error)
+                    self._before_cleanup = self._snapshot_failure(reason, error)
+                    raise
+                self._stage = "close_session"
+        self._stage = "map_capabilities"
         server_icons = (
             server_info.icons or ()
             if server_info is not None

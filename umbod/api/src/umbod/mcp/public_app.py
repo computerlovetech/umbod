@@ -4,7 +4,8 @@ import random
 import secrets
 import time
 
-from umbod.core.diagnostics import PublishingSignalFailureHandler
+from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
+from umbod.core.signals import SignalPublisher
 from umbod.mcp.middleware.capability_completion import McpCapabilityCompletionMiddleware
 
 from umbod.infrastructure import create_downstream_mcp_discovery, create_downstream_mcp_probe
@@ -283,7 +284,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     signals.tool_inventory_observed.send(await read_openapi_tool_inventory(await mcp.openapi_connector_store_factory.create()))
     shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
-    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory)
+    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures)
     if portable_pool is not None and group_permission_runtime_state is not None:
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
@@ -328,13 +329,20 @@ def _unrestricted_shared_capability(_context: AuthContext) -> bool:
     return True
 
 
-async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory) -> None:
+async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure]) -> None:
     infrastructure_settings = downstream_mcp_infrastructure_settings_from_app_config(settings)
     stores = await create_downstream_mcp_stores(
         infrastructure_settings.credential_secret, database
     )
     discovery = create_downstream_mcp_discovery(infrastructure_settings, create_downstream_mcp_probe(infrastructure_settings, stores.credentials))
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamRuntimeStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=mcp.capability_description_overrides))
+    discovery_runtime = create_downstream_discovery_runtime(
+        DownstreamRuntimeStores(
+            definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs,
+            publishing=stores.publishing, activations=stores.activations,
+            descriptions=mcp.capability_description_overrides,
+        ),
+        application_failures,
+    )
     await discovery_runtime.reconcile()
     mcp.downstream_mcp_discovery_runtime = discovery_runtime
     callers = McpPersonalCallerProvider(settings, mcp)
@@ -359,7 +367,7 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
     connector_tool_registry = getattr(mcp, 'connector_tool_registry', None)
     notifier = connector_tool_registry.client_notifier if connector_tool_registry is not None else install_tool_list_changed_notifier(mcp)
     mcp.capability_list_change_notifier = notifier
-    mcp.downstream_mcp_discovery_coordinator = create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, health=stores.health, activations=stores.activations, publishing=stores.publishing, unit_of_work=stores.unit_of_work), DownstreamDiscoveryAdapters(discovery=discovery, notifier=notifier, native_capabilities=provider, monotonic_clock=time.monotonic, random_source=random.random, identity_source=RuntimePublicToolIdentitySource(native_runtimes)), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=settings.mcp.downstream_refresh_interval_seconds, maximum_concurrency=settings.mcp.downstream_discovery_concurrency, jitter_ratio=settings.mcp.downstream_discovery_jitter_ratio, maximum_backoff_seconds=settings.mcp.downstream_discovery_maximum_backoff_seconds))
+    mcp.downstream_mcp_discovery_coordinator = create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, health=stores.health, activations=stores.activations, publishing=stores.publishing, unit_of_work=stores.unit_of_work), DownstreamDiscoveryAdapters(discovery=discovery, notifier=notifier, native_capabilities=provider, monotonic_clock=time.monotonic, random_source=random.random, identity_source=RuntimePublicToolIdentitySource(native_runtimes), application_failures=application_failures), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=settings.mcp.downstream_refresh_interval_seconds, maximum_concurrency=settings.mcp.downstream_discovery_concurrency, jitter_ratio=settings.mcp.downstream_discovery_jitter_ratio, maximum_backoff_seconds=settings.mcp.downstream_discovery_maximum_backoff_seconds))
     mcp.downstream_mcp_periodic_discovery_enabled = settings.mcp.downstream_discovery_enabled
 
 def _default_connector_tool_runtime_state_store(runtime: ConnectorRuntime) -> InMemoryConnectorToolRuntimeStateStore:
@@ -676,7 +684,10 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
         notifier.notify_prompt_list_changed()
         notifier.notify_resource_list_changed()
 
-    return RuntimeProjectionSynchronizer(adapters.create_projection_reader(), adapters.create_checkpoint_store(), reconcile, health, interval_seconds=1.0, batch_limit=100)
+    return RuntimeProjectionSynchronizer(
+        adapters.create_projection_reader(), adapters.create_checkpoint_store(), reconcile, health,
+        interval_seconds=1.0, batch_limit=100, application_failures=context.telemetry.application_failures,
+    )
 
 
 async def _initialize_runtime_projection(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient) -> RuntimeProjectionSynchronizer:

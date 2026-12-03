@@ -1,5 +1,4 @@
 import asyncio
-import logging
 from dataclasses import dataclass
 
 from umbod.core.connectors.downstream_mcp.models import (
@@ -19,15 +18,15 @@ from umbod.core.connectors.downstream_mcp.probe import (
     DiscoverDownstreamTools,
     DownstreamDiscovery,
 )
+from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.diagnostics.discovery import downstream_discovery_failure
+from umbod.core.signals import SignalPublisher
 from umbod.mcp.connectors.downstream_mcp.catalog_reconciliation import (
     DiscoveredCatalogReconciler,
 )
 from umbod.mcp.connectors.downstream_mcp.discovery_scheduling import (
     ConnectorDiscoverySchedule,
 )
-
-logger = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True)
 class ConnectorDiscoveryExecutionDependencies:
@@ -74,7 +73,9 @@ class BoundedConnectorDiscoveryRefresher:
         reconciler: DiscoveredCatalogReconciler,
         schedule: ConnectorDiscoverySchedule,
         maximum_concurrency: int,
+        application_failures: SignalPublisher[ApplicationFailure],
     ) -> None:
+        self._application_failures = application_failures
         self._state = BoundedConnectorDiscoveryState(
             executor=executor,
             reconciler=reconciler,
@@ -88,13 +89,14 @@ class BoundedConnectorDiscoveryRefresher:
         if lock.locked():
             return
         async with lock, self._state.semaphore:
+            started_at = self._state.schedule.now()
             result = await self._state.executor.execute(connector_id)
             if isinstance(result, DiscoveryFailed):
+                elapsed_ms = int((self._state.schedule.now() - started_at) * 1000)
                 await self._state.reconciler.record_failure(result)
                 failures = self._state.schedule.record_failure(connector_id)
-                logger.warning(
-                    "Downstream MCP discovery failed",
-                    extra={"connector_id": connector_id, "failure_count": failures},
+                self._application_failures.send(
+                    downstream_discovery_failure(connector_id, result.reason, result.evidence, failures, elapsed_ms)
                 )
                 return
             if isinstance(result, DiscoverySucceeded):

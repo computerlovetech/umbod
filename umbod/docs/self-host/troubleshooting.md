@@ -46,6 +46,28 @@ Rejected requests (validation, permissions) log at `WARNING`. Unexpected failure
 
 Do not repeat a write because its response failed. The write may have gone through.
 
+## Diagnose a scheduled connector discovery failure
+
+Find `Downstream MCP discovery failed` in the MCP logs. Group warnings by `connector.id_hash`; `failure_count` counts consecutive recorded failures and resets after recovery.
+
+| Field | Tells you |
+| --- | --- |
+| `discovery.reason`, `discovery.stage` | What failed and where, when known |
+| `discovery.elapsed_ms` | Time spent in discovery before the failure, excluding retry backoff |
+| `discovery.timeout_ms` | Configured capability-probe budget for the current hop, not proof it expired |
+| `discovery.downstream.http.status_code` | The downstream status, if an HTTP response was available |
+| `exception.type`, `exception.stacktrace` | Sanitized exception type and stack frames, if an exception was caught |
+
+## Diagnose a downstream capability collision
+
+`Downstream MCP capability collision` warns that a shared MCP catalog has multiple entries for the same public prompt name or resource identifier. Competing entries are withheld where they collide. `collision.kind` identifies the category, and `collision.entry_count` counts the competing entries. The warning uses an opaque `collision.identifier_hash` rather than logging the identifier. The hash is local to the running MCP instance, so it differs across replicas and restarts. Repeated listings do not repeat the warning.
+
+## Diagnose MCP runtime synchronization
+
+If MCP returns `503` with `Runtime synchronization unavailable`, look for `MCP runtime projection synchronization failed` in that instance’s logs. There is one error per failed attempt. `projection.phase` distinguishes startup (`bootstrap`) from polling (`poll`). `projection.stage` identifies the failed step: `checkpoint_read`, `event_read`, `reconcile`, or `checkpoint_write`.
+
+`projection.last_applied_sequence` is the last checkpoint acknowledged by that instance. A failed checkpoint write does not prove that the store did not commit it. The background poller retries after a failure; a bootstrap failure prevents startup.
+
 ## What Umbod keeps out of logs
 
 Application logs never contain credentials, request or response bodies, tool arguments or results, OAuth callback queries, personal data, or signed URLs. Debug logging does not change this. Apply the same rule to your gateway and log pipeline.

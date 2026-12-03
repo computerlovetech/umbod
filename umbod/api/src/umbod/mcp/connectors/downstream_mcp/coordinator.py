@@ -15,6 +15,8 @@ from umbod.core.connectors.downstream_mcp.stores import (
     ToolCatalogStore,
 )
 from umbod.core.connectors.downstream_mcp.probe import DownstreamDiscovery
+from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.signals import SignalPublisher
 from umbod.mcp.connectors.downstream_mcp.capability_notifications import (
     CapabilityListChangeNotifier,
     NativeCapabilityChangeMonitor,
@@ -74,6 +76,7 @@ class DownstreamDiscoveryAdapters:
     monotonic_clock: Callable[[], float]
     random_source: Callable[[], float]
     identity_source: PublicToolIdentitySource
+    application_failures: SignalPublisher[ApplicationFailure]
 
 
 @dataclass(frozen=True)
@@ -126,7 +129,7 @@ def create_downstream_discovery_coordinator(
         )
     )
     connector_refresher = BoundedConnectorDiscoveryRefresher(
-        executor, reconciler, schedule, options.maximum_concurrency
+        executor, reconciler, schedule, options.maximum_concurrency, adapters.application_failures,
     )
     configured_refresher = ConfiguredConnectorRefresher(
         stores.definitions, connector_refresher, schedule
@@ -187,6 +190,6 @@ class DefinitionBoundDiscovery:
         if isinstance(result, DiscoveryFailed):
             return DefinitionDiscoveryFailed(
                 connector_id=result.connector_id, attempted_at=result.attempted_at,
-                reason=result.reason, admission=admission,
+                reason=result.reason, admission=admission, evidence=result.evidence,
             )
         return result

@@ -29,6 +29,7 @@ from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoveryStores, create_downstream_discovery_runtime
 from tests.support import InMemoryMcpMetricsRecorder
+from tests.support.application_failures import CapturingApplicationFailures
 from umbod.mcp.signals import SignalToolExecutionPipelineFactory
 from umbod.core.callers import AuthenticationProvenance, CallerContext, UnavailableSubject
 from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationPolicy, PermitAllConnectorInvocationPolicy
@@ -125,7 +126,7 @@ async def _provider(
         await publishing.publish_connector(connector_id)
         for capability_kind, capability_key in (("tool", "forecast"), ("prompt", "weather_prompt"), ("resource", f"data://{connector_id}/weather"), ("resource_template", f"data://{connector_id}/{{city}}")):
             await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind=capability_kind, capability_key=capability_key), ActivationStatus.ENABLED)
-    discovery = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()))
+    discovery = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery.reconcile()
     factory = InMemoryServerClientFactory(servers)
     signals = invocation_signals(InMemoryMcpMetricsRecorder())

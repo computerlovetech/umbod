@@ -3,7 +3,9 @@ from dataclasses import replace
 
 import pytest
 
+from tests.support.application_failures import CapturingApplicationFailures
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_query_support import discovery_query_case
+from umbod.mcp.connectors.downstream_mcp.capability_collisions import DownstreamCapabilityCollisionObserver
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, SaveConnectorDefinition
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryLoader, DownstreamDiscoveryRuntime, DownstreamDiscoverySnapshot, DownstreamDiscoveryUnavailable
@@ -13,7 +15,7 @@ from umbod.mcp.connectors.downstream_mcp.runtime.catalog import InMemoryDownstre
 @pytest.mark.asyncio
 async def test_runtime_does_not_serve_an_uninitialized_projection() -> None:
     case = await discovery_query_case(1)
-    runtime: DownstreamDiscoveryRuntime = InMemoryDownstreamDiscoveryRuntime(SequenceLoader(case.runtime.capture()))
+    runtime: DownstreamDiscoveryRuntime = _runtime_with_loader(SequenceLoader(case.runtime.capture()))
     with pytest.raises(DownstreamDiscoveryUnavailable):
         runtime.capture()
     await runtime.reconcile()
@@ -88,12 +90,16 @@ class SequenceLoader(DownstreamDiscoveryLoader):
         return self.snapshot
 
 
+def _runtime_with_loader(loader: DownstreamDiscoveryLoader) -> DownstreamDiscoveryRuntime:
+    return InMemoryDownstreamDiscoveryRuntime(loader, DownstreamCapabilityCollisionObserver(CapturingApplicationFailures(), b"collision-test-key"))
+
+
 @pytest.mark.asyncio
 async def test_overlapping_reconciliations_publish_in_order_without_blocking_reads() -> None:
     case = await discovery_query_case(1)
     initial = case.runtime.capture()
     loader = SequenceLoader(initial)
-    runtime: DownstreamDiscoveryRuntime = InMemoryDownstreamDiscoveryRuntime(loader)
+    runtime = _runtime_with_loader(loader)
     await runtime.reconcile()
     first = asyncio.create_task(runtime.reconcile())
     await loader.entered.wait()
@@ -110,7 +116,7 @@ async def test_cancelled_reconciliation_preserves_the_last_complete_snapshot() -
     case = await discovery_query_case(1)
     initial = case.runtime.capture()
     loader = SequenceLoader(initial)
-    runtime: DownstreamDiscoveryRuntime = InMemoryDownstreamDiscoveryRuntime(loader)
+    runtime = _runtime_with_loader(loader)
     await runtime.reconcile()
     pending = asyncio.create_task(runtime.reconcile())
     await loader.entered.wait()

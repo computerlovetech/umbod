@@ -1,5 +1,3 @@
-import logging
-
 from umbod.core.connectors.downstream_mcp.errors import ObsoleteDownstreamCatalogError
 from dataclasses import dataclass
 
@@ -29,9 +27,6 @@ from umbod.core.connectors.downstream_mcp.stores import (
 from umbod.mcp.connectors.downstream_mcp.capability_notifications import (
     NativeCapabilityChangeMonitor,
 )
-
-logger = logging.getLogger(__name__)
-
 
 @dataclass(frozen=True)
 class CatalogReconciliationDependencies:
@@ -89,7 +84,6 @@ class DiscoveredCatalogReconciler:
         except ObsoleteDownstreamCatalogError:
             return
         await self._notify_tool_changes(connector_id, previously_enabled, previously_enabled)
-        logger.info("Downstream MCP discovery reconciled", extra={"connector_id": connector_id})
 
     async def _notify_tool_changes(
         self,

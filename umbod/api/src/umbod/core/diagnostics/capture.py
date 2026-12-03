@@ -7,7 +7,7 @@ from umbod.core.signals import SignalPublisher
 from .models import (
     ApplicationFailure, ApplicationFailureKind, ConnectorLookupFailureContext,
     CorrelatedFailureContext, FailureAttribute, FailureContext, NoFailureContext,
-    RestFailureContext, SignalFailureContext,
+    RestFailureContext, RuntimeProjectionFailureContext, SignalFailureContext,
 )
 
 
@@ -66,6 +66,10 @@ def capture_application_failure(
         else:
             attributes["receiver.name"] = "unrecognized"
             attributes["receiver.name_hash"] = _identifier_fingerprint(context.receiver_name)
+    if event is ApplicationFailureKind.MCP_RUNTIME_PROJECTION and isinstance(context, RuntimeProjectionFailureContext):
+        attributes["projection.phase"] = context.phase.value
+        attributes["projection.stage"] = context.stage.value
+        attributes["projection.last_applied_sequence"] = context.last_applied_sequence
     correlation = (
         CorrelatedFailureContext(
             _safe_correlation_id(context.trace_id, 32),

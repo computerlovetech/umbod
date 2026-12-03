@@ -7,7 +7,7 @@ description: "Durable event delivery and lifecycle synchronization of MCP runtim
 # Files
 
 - [__init__.py](./__init__.py) — Package exports.
-- [projection.py](./projection.py) — Bootstrap, replay and synchronization health.
+- [projection.py](./projection.py) — Bootstrap, replay, synchronization health, and stage-specific failure signals.
 - [transport.py](./transport.py) — Database and HTTP event adapters.
 
 # Context not available from the code

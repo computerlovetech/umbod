@@ -19,6 +19,8 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 # Downstream MCP
 
 - [Discovery runtime](./downstream_mcp/runtime/README.md) — Application-owned snapshots and reconciliation contracts.
+- [Capability index](./downstream_mcp/capability_index.py) — Shared prompt and resource ownership and collision filtering.
+- [Collision diagnostics](./downstream_mcp/capability_collisions.py) — App-local detection and safe publication of new or changed collision groups.
 - [Personal discovery](./downstream_mcp/personal_discovery.py) — Owner-specific discovery composed with the shared runtime.
 - [Personal recovery](./downstream_mcp/personal_recovery.py) — Safe connection links and authorization or inventory recovery errors.
 

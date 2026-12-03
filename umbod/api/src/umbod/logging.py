@@ -143,13 +143,20 @@ class ApplicationFailureLoggingReceiver:
         if isinstance(event.correlation, CorrelatedFailureContext):
             extra.update(trace_id=event.correlation.trace_id, span_id=event.correlation.span_id)
         logger = logging.getLogger("umbod.application.failure")
-        if (
-            event.kind is ApplicationFailureKind.PERSONAL_OAUTH
-            and dict(event.attributes).get("oauth.reason") != "unexpected_failure"
-        ):
+        if _is_expected_application_failure(event):
             logger.warning(event.kind.value[0], extra=extra)
         else:
             logger.error(event.kind.value[0], extra=extra)
+
+
+def _is_expected_application_failure(event: ApplicationFailure) -> bool:
+    match event.kind:
+        case ApplicationFailureKind.PERSONAL_OAUTH:
+            return dict(event.attributes).get("oauth.reason") != "unexpected_failure"
+        case ApplicationFailureKind.DOWNSTREAM_DISCOVERY | ApplicationFailureKind.DOWNSTREAM_CAPABILITY_COLLISION:
+            return True
+        case _:
+            return False
 
 
 class LoggingSignalFailureHandler:
