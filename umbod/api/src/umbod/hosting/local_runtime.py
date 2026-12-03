@@ -69,7 +69,8 @@ def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int) -> AppC
         public_mcp_origin=f"http://{LOOPBACK}:{mcp_port}",
         rest_port=ui_port,
         mcp_port=mcp_port,
-        feature_mcp_administrator_enabled=False,
+        feature_mcp_administrator_enabled=True,
+        mcp_administrator_hosting="shared",
     ))
     settings.rest.metrics_enabled = False
     settings.mcp.metrics_enabled = False

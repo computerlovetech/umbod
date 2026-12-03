@@ -1,8 +1,15 @@
+import asyncio
 from pathlib import Path
 
+import httpx2
+import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
 from pytest import MonkeyPatch
 
-from umbod.hosting.local_runtime import configure_local_runtime
+from umbod.hosting import mcp_server
+from umbod.hosting.listeners import HttpListener
+from umbod.hosting.local_runtime import LOOPBACK, configure_local_runtime, prepare_local_connectors
 
 
 def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -10,6 +17,8 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
     (tmp_path / ".env").write_text("UMBOD_OTLP_ENABLED=true\n", encoding="utf-8")
     monkeypatch.setenv("UMBOD_PROFILE", "production")
     monkeypatch.setenv("UMBOD_PUBLIC_SITE_ORIGIN", "https://shared.example.com")
+    monkeypatch.setenv("UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED", "false")
+    monkeypatch.setenv("UMBOD_MCP_ADMINISTRATOR_HOSTING", "separate")
 
     settings = configure_local_runtime(tmp_path / "state", ui_port=28000, mcp_port=28001)
 
@@ -19,7 +28,38 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
     assert not settings.otlp_receiver.enabled
     assert not settings.rest.metrics_enabled
     assert not settings.mcp.metrics_enabled
-    assert not settings.feature_toggles.mcp_administrator_enabled
+    assert settings.feature_toggles.mcp_administrator_enabled
+    assert settings.mcp_administrator.hosting == "shared"
+
+
+@pytest.mark.asyncio
+async def test_local_mcp_exposes_administrator_tools_on_the_existing_endpoint(
+    tmp_path: Path, monkeypatch: MonkeyPatch,
+) -> None:
+    settings = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001)
+    deployment = prepare_local_connectors(tmp_path)
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+
+    async def serve(listeners: tuple[HttpListener, ...], stopping: asyncio.Event) -> None:
+        listener, = listeners
+
+        def create_http_client(**options: object) -> httpx2.AsyncClient:
+            return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=listener.app), **options)
+
+        transport = StreamableHttpTransport(
+            f"{settings.endpoints.mcp_base_url}/mcp",
+            headers={"Authorization": f"Bearer {settings.mcp.test_bearer_token}"},
+            httpx_client_factory=create_http_client,
+        )
+        async with listener.app.router.lifespan_context(listener.app), Client(transport) as client:
+            tool_names = {tool.name for tool in await client.list_tools()}
+            assert {"admin_discover", "admin_inspect", "admin_apply"} <= tool_names
+            discovery = await client.call_tool("admin_discover", {"request": {"operation": "list_connectors"}})
+            assert not discovery.is_error
+        stopping.set()
+
+    monkeypatch.setattr(mcp_server, "serve_listeners", serve)
+    await mcp_server.serve_mcp(settings, LOOPBACK, settings.mcp.port, asyncio.Event())
 
 
 def test_local_runtime_reuses_its_secret_across_restarts(tmp_path: Path) -> None:
