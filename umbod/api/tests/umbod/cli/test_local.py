@@ -7,6 +7,13 @@ from umbod.cli import local
 from umbod.cli.main import app
 
 
+def test_local_help_describes_local_mode_without_team_sign_in() -> None:
+    result = CliRunner().invoke(app, ["local", "--help"])
+
+    assert result.exit_code == 0, result.output
+    assert "Run Umbod in Local mode without team sign-in." in result.output
+
+
 def test_local_serve_uses_options_from_main_cli(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     invocations: list[tuple[Path, int, int]] = []
 

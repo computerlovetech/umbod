@@ -10,13 +10,13 @@ Umbod gives your AI agents one MCP endpoint for your company's APIs, MCP servers
 
 | You want to | Go to |
 | --- | --- |
-| Try Umbod on your own computer | [Try it locally](self-host/local.md) |
+| Try Umbod in Local mode without a team sign-in | [Try it locally](self-host/local.md) |
 | Run Umbod for your organization | [Install for a team](self-host/install.md) |
 | Set up a workspace that is already running | [Set up a workspace](#set-up-a-workspace) |
 
 ## Set up a workspace
 
-These steps are the same whether Umbod is hosted for you or you host it yourself.
+These steps work for both the packaged Local mode app and configured deployments.
 
 1. [Add a connector](use/connectors.md) for an API or an MCP server, and grant a group access.
 2. [Connect an agent](use/connect-agents.md) and check that it sees the tools.

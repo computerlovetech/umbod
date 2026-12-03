@@ -4,7 +4,7 @@
 
   type SettingsPage = 'profile' | 'tokens';
 
-  let { currentPage, children }: { currentPage: SettingsPage; children: Snippet } = $props();
+  let { title, currentPage, children }: { title: string; currentPage: SettingsPage; children: Snippet } = $props();
 
   const pageLabels: Record<SettingsPage, string> = { profile: 'Profile', tokens: 'Access tokens' };
 </script>
@@ -29,12 +29,12 @@
 
   <header class="hero">
     <p class="eyebrow">{@render profileIcon()} Your account</p>
-    <h1 class="admin-title">Account settings</h1>
+    <h1 class="admin-title">{title}</h1>
     <p class="admin-lede">View your profile and manage personal access.</p>
   </header>
 
   <div class="settings-columns">
-    <nav class="settings-nav" aria-label="Account settings">
+    <nav class="settings-nav" aria-label={title}>
       <div>
         <p class="eyebrow">Personal</p>
         <a href={workspaceSettingsHref} aria-current={currentPage === 'profile' ? 'page' : undefined}>

@@ -3,13 +3,16 @@ from pathlib import Path
 
 import httpx2
 import pytest
+from fastapi.testclient import TestClient
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from pytest import MonkeyPatch
 
-from umbod.hosting import mcp_server
+from umbod.config import defaults
+from umbod.hosting import create_rest_app, mcp_server
 from umbod.hosting.listeners import HttpListener
 from umbod.hosting.local_runtime import LOOPBACK, configure_local_runtime, prepare_local_connectors
+from umbod.mcp.auth.factory import MCPAuthProviderFactory
 
 
 def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -30,6 +33,37 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
     assert not settings.mcp.metrics_enabled
     assert settings.feature_toggles.mcp_administrator_enabled
     assert settings.mcp_administrator.hosting == "shared"
+
+
+@pytest.mark.asyncio
+async def test_packaged_local_rest_profile_matches_verified_mcp_identity(
+    tmp_path: Path, monkeypatch: MonkeyPatch,
+) -> None:
+    settings = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001)
+    deployment = prepare_local_connectors(tmp_path)
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+    app = create_rest_app(settings, connector_registrations=[], admin_verifier=None, oauth_service=None)
+    provider = MCPAuthProviderFactory().create(settings)
+    assert provider is not None
+
+    with TestClient(app) as client:
+        profile = client.get("/api/me/profile")
+    token = await provider.verify_token(defaults.MCP_TEST_BEARER_TOKEN)
+
+    assert profile.status_code == 200
+    user = profile.json()["user"]
+    assert user == {
+        "id": "local-test-user",
+        "email": "local@umbod.invalid",
+        "name": "Local mode",
+        "picture": None,
+    }
+    assert token is not None
+    assert token.claims["iss"] == "urn:umbod:local"
+    assert {"id": token.claims["sub"], "email": token.claims["email"], "name": token.claims["name"]} == {
+        field: user[field] for field in ("id", "email", "name")
+    }
+    assert settings.personal_connections.identity_namespace == "test:umbod-local"
 
 
 @pytest.mark.asyncio

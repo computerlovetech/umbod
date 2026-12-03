@@ -33,7 +33,7 @@ pip install 'umbod==0.1.0b2'
 umbod local serve
 ```
 
-Older `umbod` releases contain the SDK, not the app. Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in and listens only on your computer. The separate `umbod-sdk` package is for connector authors.
+Older `umbod` releases contain the SDK, not the app. Open the workspace URL printed at startup. The app runs in **Local mode** on your computer without a team sign-in. To connect an agent, use the printed MCP URL and authorize the connection in your client. The separate `umbod-sdk` package is for connector authors.
 
 ### Try it on Kubernetes
 
@@ -76,7 +76,8 @@ Need a custom integration? **[Build a connector →](https://umbod.ai/docs/exten
 
 | | |
 | --- | --- |
-| [Installation](https://umbod.ai/docs/self-host/install/) | Install locally or configure a shared cluster. |
+| [Try it locally](https://umbod.ai/docs/self-host/local/) | Run the packaged app in Local mode or try Umbod on a local Kubernetes cluster. |
+| [Install for a team](https://umbod.ai/docs/self-host/install/) | Set up sign-in, HTTPS, and storage on a shared cluster. |
 | [Codex CLI plugin](umbod/docs/use/connect-agents.md) | Install Umbod's MCP connection and `run-diagnostics` skill through a local marketplace. |
 | [Files](https://umbod.ai/docs/use/files/) | Upload, share, and access files through the workspace or MCP. |
 | [Architecture](https://umbod.ai/docs/self-host/operate/) | Understand the services, data flow, and storage. |

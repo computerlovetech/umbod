@@ -10,6 +10,7 @@
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
   import { BrowserNavigatorClipboardWriter, type ClipboardWriter } from '#lib/admin/clipboard.js';
   import { PersonalTokenState } from './personal-token-state.svelte';
+  import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
 
   let { apiFactory = browserPersonalAccessTokensApi, clipboardFactory = (): ClipboardWriter => new BrowserNavigatorClipboardWriter(), signIn = navigateToSignIn }: {
     apiFactory?: () => PersonalAccessTokensApi;
@@ -21,6 +22,8 @@
     return new PersonalTokenState(apiFactory(), clipboardFactory());
   }
 
+  const session = useWorkspaceSession();
+  const recovery = $derived(session.presentation().accountRecovery);
   const state = createState();
   onMount(() => { void state.load(); return state.dispose; });
 </script>
@@ -38,11 +41,11 @@
     <div class="card-body">
       {#if state.status === 'loading'}
         <p role="status">Loading personal access tokens…</p>
-      {:else if state.status === 'signin'}
+      {:else if state.status === 'signin' && recovery.kind === 'sign-in'}
         <p>Sign in to manage personal access tokens.</p>
         <Button onclick={signIn}>Sign in</Button>
-      {:else if state.status === 'forbidden'}
-        <p>Your account cannot manage personal access tokens on this instance.</p>
+      {:else if state.status === 'signin' || state.status === 'forbidden'}
+        <p>{recovery.kind === 'unavailable' ? recovery.tokensMessage : 'Your account cannot manage personal access tokens on this instance.'}</p>
       {:else}
         {#if state.error && !state.createDialogOpen}<p class="admin-message admin-message--error" role="alert">{state.error}</p>{/if}
         {#if state.scopeOptions.length}

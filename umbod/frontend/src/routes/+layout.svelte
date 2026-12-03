@@ -6,6 +6,9 @@
   import { SidebarPreference, provideSidebarPreference } from '#lib/workspace/sidebar-preference.svelte.js';
   import { operationState } from '#lib/admin/operations/operation-state.svelte.js';
   import { usesWorkspaceShell } from '#lib/workspace/navigation.js';
+  import { provideWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
+  import { configuredWorkspaceSession } from '#lib/workspace/session-presentation.js';
+  import LocalModeControl from '#lib/components/workspace/LocalModeControl.svelte';
   import { ToastProvider } from '#lib/components/feedback/index.js';
   import IdentityObservation from '#lib/components/identity-directory/IdentityObservation.svelte';
   import AppHeader from '#lib/components/header/AppHeader.svelte';
@@ -13,6 +16,11 @@
   import '#lib/styles/admin.css';
 
   let { children, data } = $props();
+  const sessionPresentation = $derived(data.sessionPresentation ?? configuredWorkspaceSession);
+  provideWorkspaceSession({
+    presentation: () => sessionPresentation,
+    accountContent: () => sessionPresentation.accountArea === 'local-control' ? localAccount : undefined
+  });
 
   function hasSuccessfulRoute(): boolean {
     return page.error === null && page.status < 400 && page.route.id !== null;
@@ -31,6 +39,10 @@
     operationState.resetForPath(`${page.url.pathname}${page.url.search}`);
   });
 </script>
+
+{#snippet localAccount(compact: boolean)}
+  <LocalModeControl {compact} />
+{/snippet}
 
 <IdentityObservation />
 

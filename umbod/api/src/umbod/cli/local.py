@@ -9,7 +9,7 @@ import typer
 
 from umbod.config import defaults
 
-app = typer.Typer(help="Run Umbod locally with the built-in test user.", no_args_is_help=True)
+app = typer.Typer(help="Run Umbod in Local mode without team sign-in.", no_args_is_help=True)
 
 
 def run_local_server(data_dir: Path, ui_port: int, mcp_port: int) -> None:
@@ -29,8 +29,8 @@ def run_local_server(data_dir: Path, ui_port: int, mcp_port: int) -> None:
         mcp_origin=settings.endpoints.mcp_base_url,
         filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
     )
-    typer.echo(f"Starting Umbod UI at {settings.endpoints.site_base_url}")
-    typer.echo(f"Starting MCP at {settings.endpoints.mcp_base_url}/mcp")
+    typer.echo(f"Starting Umbod in Local mode at {settings.endpoints.site_base_url}")
+    typer.echo(f"Local MCP endpoint: {settings.endpoints.mcp_base_url}/mcp")
     asyncio.run(serve_local_runtime(settings, configure_frontend))
 
 
@@ -63,4 +63,4 @@ class ServeCommand:
             raise typer.Exit(code=1) from None
 
 
-app.command("serve")(ServeCommand())
+app.command("serve", help="Start the local workspace, API, and MCP server.")(ServeCommand())

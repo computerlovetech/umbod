@@ -1,4 +1,5 @@
 import { render } from 'svelte/server';
+import { configuredWorkspaceSession } from '#lib/workspace/session-presentation.js';
 import { createRawSnippet } from 'svelte';
 import { Window } from 'happy-dom';
 import { expect, test, vi } from 'vitest';
@@ -17,7 +18,7 @@ test.each([
   page.url = new URL(path, 'https://umbod.test');
   const children = createRawSnippet(() => ({ render: (): string => '<p>Current section content</p>' }));
   const document = new Window().document;
-  document.body.innerHTML = render(AccessLayout, { props: { data: { accountIdentity: { kind: 'hidden' } }, params: {}, children } }).body;
+  document.body.innerHTML = render(AccessLayout, { props: { data: { accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession }, params: {}, children } }).body;
   expect(document.querySelector('h1')?.textContent).toBe('Access');
   expect(document.body.textContent).toContain('Current section content');
   const local = document.querySelector('nav[aria-label="Access sections"]')!;

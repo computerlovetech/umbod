@@ -45,12 +45,13 @@ def frontend_client(assets_directory: Path) -> Iterator[TestClient]:
         yield client
 
 
-def test_configuration_is_public_same_origin_and_not_cached(frontend_client: TestClient) -> None:
+def test_local_configuration_is_public_same_origin_and_not_cached(frontend_client: TestClient) -> None:
     response = frontend_client.get("/app-config.json")
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == {
+        "mode": "local",
         "apiBaseUrl": "/api",
         "mcpBaseUrl": "http://127.0.0.1:8411",
         "filesystemPreviewMaxBytes": 1024,

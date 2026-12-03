@@ -240,8 +240,10 @@ jobs:
                       assert shell == (validate_frontend_assets() / "200.html").read_bytes()
                       config = json.loads(fetch_when_ready(f"{ui_origin}/app-config.json", server, deadline))
                       assert config["apiBaseUrl"] == "/api" and config["mcpBaseUrl"] == mcp_origin, config
+                      assert config["mode"] == "local", config
                       profile = json.loads(fetch_when_ready(f"{ui_origin}/api/me/profile", server, deadline))
-                      assert profile["user"]["email"] == "test-user@example.com", profile
+                      assert profile["user"]["email"] == "local@umbod.invalid", profile
+                      assert profile["user"]["name"] == "Local mode", profile
                       health = json.loads(fetch_when_ready(f"{mcp_origin}/system/health", server, deadline))
                       assert health["status"] == "ok", health
                   except Exception:

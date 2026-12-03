@@ -9,6 +9,7 @@
   import ActionMenu from '../ActionMenu.svelte';
   import { WorkspaceShellState, type AccountMenuLocation, type WorkspaceNavigationItem } from './workspace-shell-state.svelte';
   import type { WorkspaceAccountLink } from '#lib/workspace/navigation.js';
+  import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
   import { useWorkspaceNavigationHistory } from '#lib/workspace/navigation-history-context.js';
   import { SidebarPreference, useSidebarPreference } from '#lib/workspace/sidebar-preference.svelte.js';
   import WorkspaceNavigationIcon from './WorkspaceNavigationIcon.svelte';
@@ -42,6 +43,7 @@
     contentWidth = 'default', contentLoading = false, navigationScope, children, logout
   }: Props = $props();
 
+  const session = useWorkspaceSession();
   const sidebarId = $props.id();
   const sidebarPreference = useSidebarPreference() ?? new SidebarPreference();
   const sidebarToggleLabel = $derived(sidebarPreference.expanded ? 'Collapse sidebar' : 'Expand sidebar');
@@ -79,7 +81,10 @@
 {/snippet}
 
 {#snippet accountMenu(location: AccountMenuLocation)}
-  {#if accountLinks.length > 0 || logout}
+  {@const accountContent = session.accountContent()}
+  {#if accountContent}
+    {@render accountContent(location === 'sidebar' && !sidebarPreference.expanded)}
+  {:else if accountLinks.length > 0 || logout}
     <ActionMenu
       label={accountIdentity.kind === 'visible' ? `${accountIdentity.name} account menu` : 'Account menu'}
       appearance="surface"

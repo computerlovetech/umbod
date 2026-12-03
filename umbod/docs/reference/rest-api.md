@@ -4,9 +4,9 @@ description: Umbod REST endpoints for personal access tokens and files, and wher
 
 # REST API
 
-The REST API is served under `/api`. The administrator contract is at `/api/admin/openapi.json`, and `/api/me/profile` returns the signed-in identity and what it may do.
+The REST API is served under `/api`. The administrator contract is at `/api/admin/openapi.json`, and `/api/me/profile` returns the current identity and what it may do.
 
-Clients that are not browsers send `Authorization: Bearer <access token>` from your identity provider. Browser requests that change data must send `X-Umbod-Web-Request: 1`.
+In a team deployment, clients that are not browsers send `Authorization: Bearer <access token>` from your identity provider. With [`umbod local serve`](../self-host/local.md), loopback REST requests use the Local mode identity (`local@umbod.invalid`) without an access token. Browser requests that change data must send `X-Umbod-Web-Request: 1`.
 
 ## Personal access tokens
 
@@ -44,7 +44,7 @@ The response is `201` with `metadata` and the `token`. The token is shown once, 
 
 ## Files
 
-Requests act with the signed-in user's permissions. IDs are UUIDs: use the ones the API returns.
+Requests act with the current identity’s permissions. IDs are UUIDs: use the ones the API returns.
 
 | Method | Path | Does |
 | --- | --- | --- |

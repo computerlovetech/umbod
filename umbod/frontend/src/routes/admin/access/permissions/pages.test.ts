@@ -1,4 +1,5 @@
 import { render } from 'svelte/server';
+import { configuredWorkspaceSession } from '#lib/workspace/session-presentation.js';
 import { createRawSnippet } from 'svelte';
 import { Window } from 'happy-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -18,7 +19,7 @@ function renderPermissions(tab: string, query: string, permissionGroups = groups
   state.page.url = new URL(`https://umbod.test/admin/access/permissions/${tab}${query}`);
   const children = createRawSnippet(() => ({ render: (): string => '<p>Active permission editor</p>' }));
   const document = new Window().document;
-  document.body.innerHTML = render(PermissionsLayout, { props: { data: { permissionGroups, accountIdentity: { kind: 'hidden' } }, children } }).body;
+  document.body.innerHTML = render(PermissionsLayout, { props: { data: { permissionGroups, accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession }, children } }).body;
   return document;
 }
 

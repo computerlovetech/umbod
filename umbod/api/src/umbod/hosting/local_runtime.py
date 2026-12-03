@@ -59,6 +59,8 @@ def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int) -> AppC
         profile="local",
         auth="dev",
         admin_simulated_admin=True,
+        admin_simulated_user_email="local@umbod.invalid",
+        admin_simulated_user_name="Local mode",
         root_secret=root_secret,
         data_dir=str(data_dir),
         connector_store="sqlite",

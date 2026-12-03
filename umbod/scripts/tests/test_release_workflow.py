@@ -102,6 +102,9 @@ def test_release_workflow_builds_frontend_and_smokes_same_version_distributions(
     assert "release-smoke/bin/umbod-sdk --help" in smoke["run"]
     assert "release-smoke/bin/umbod local serve --help" in smoke["run"]
     assert '"release-smoke/bin/umbod", "local", "serve"' in startup["run"]
+    assert 'assert config["mode"] == "local"' in startup["run"]
+    assert 'assert profile["user"]["email"] == "local@umbod.invalid"' in startup["run"]
+    assert 'assert profile["user"]["name"] == "Local mode"' in startup["run"]
     assert [step["with"]["name"] for step in steps[-2:]] == ["sdk-dist", "app-dist"]
 
 

@@ -3,9 +3,11 @@
   import Button from '#lib/components/admin/shared/Button.svelte';
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
   import { logoutNavigation, type LogoutNavigation } from '#lib/admin/infrastructure/logout.js';
+  import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
 
   let { logout = logoutNavigation }: { logout?: LogoutNavigation } = $props();
   let loggingOut = $state(false);
+  const session = useWorkspaceSession();
 
   async function handleLogout(): Promise<void> {
     if (loggingOut) return;
@@ -14,11 +16,14 @@
   }
 
   const accessDenied = $derived(page.status === 401 || page.status === 403);
-  const message = $derived(page.status === 401
-    ? 'Your sign-in was not accepted by the API. Sign in again or contact your administrator.'
-    : page.status === 403
-      ? 'You do not have permission to access this administration area. Contact your administrator.'
-      : 'This page could not be loaded. Please try again later.');
+  const recovery = $derived(session.presentation().accountRecovery);
+  const message = $derived.by((): string => {
+    if (!accessDenied) return 'This page could not be loaded. Please try again later.';
+    if (recovery.kind === 'unavailable') return recovery.pageMessage;
+    return page.status === 401
+      ? 'Your sign-in was not accepted by the API. Sign in again or contact your administrator.'
+      : 'You do not have permission to access this administration area. Contact your administrator.';
+  });
 </script>
 
 <svelte:head>
@@ -28,14 +33,14 @@
 <section class="error-page admin-page" aria-labelledby="error-heading">
   <h1 id="error-heading" class="admin-title">{accessDenied ? 'Access denied' : 'Page unavailable'}</h1>
   <p class="admin-lede">{message}</p>
-  <div class="error-actions">
-    {#if page.status === 401}
-      <Button onclick={navigateToSignIn}>Sign in again</Button>
-    {/if}
-    {#if accessDenied}
+  {#if accessDenied && recovery.kind === 'sign-in'}
+    <div class="error-actions">
+      {#if page.status === 401}
+        <Button onclick={navigateToSignIn}>Sign in again</Button>
+      {/if}
       <Button variant="secondary" disabled={loggingOut} onclick={handleLogout}>Log out</Button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 </section>
 
 <style>

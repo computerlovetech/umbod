@@ -23,6 +23,7 @@ export const logoutConfigurationSchema = z.object({
 export type LogoutConfiguration = z.infer<typeof logoutConfigurationSchema>;
 
 export const publicConfigurationSchema = z.object({
+  mode: z.enum(['local', 'configured']).optional(),
   filesystemPreviewMaxBytes: previewConfigurationSchema.shape.filesystemPreviewMaxBytes.default(1048576),
   apiBaseUrl: publicBaseSchema,
   mcpBaseUrl: publicBaseSchema,
