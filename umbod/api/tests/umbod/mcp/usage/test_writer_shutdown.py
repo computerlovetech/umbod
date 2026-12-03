@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from umbod.config.usage import PersonalUsageConfig
+from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.usage.models import UsageBatch, UsageRecord
 from umbod.mcp.usage.statistics import UsageDropReason, UsageObservations
 from umbod.mcp.usage.writer import UsageWriteBehind

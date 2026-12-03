@@ -6,6 +6,7 @@ description: "Supported composition boundary for REST, MCP, telemetry services a
 
 # Files
 
+- [config.py](./config.py) — Process settings and advertised endpoint validation.
 - [__init__.py](./__init__.py) — Deferred package exports preserving original owner identities.
 - [api_server.py](./api_server.py) — Single-process REST and private collector hosting with shared analytics and development reload.
 - [applications.py](./applications.py) — Application composition.

@@ -55,6 +55,13 @@ class PostgreSQLDatabase:
                         await cursor.execute(compiled.statement, compiled.parameters)
 
     @asynccontextmanager
+    async def schema_connection(self) -> AsyncIterator[AsyncConnection[DictRow]]:
+        async with self._write_connection(
+            TransactionMode.SERIALIZED_WRITE
+        ) as connection:
+            yield connection
+
+    @asynccontextmanager
     async def read_session(self) -> AsyncIterator[ReadSession]:
         async with self._pool.connection() as connection, connection.transaction():
             await connection.execute(

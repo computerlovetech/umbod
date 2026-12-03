@@ -1,4 +1,4 @@
-from umbod.config.app import ConnectorSecurityConfig
+from umbod.core.connectors.downstream_mcp.config import ConnectorSecurityConfig
 
 
 from umbod.config.defaults import LOCAL_DOWNSTREAM_MCP_CREDENTIAL_SECRET

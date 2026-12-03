@@ -6,7 +6,8 @@ description: "Database driver composition and schema readiness."
 
 # Files
 
-- [runtime.py](./runtime.py) — Application-scoped backend selection, eager SQLite pool startup, schema readiness and draining shutdown.
+- [settings.py](./settings.py) — In-memory and SQLite connector-store settings and durability detection.
+- [runtime.py](./runtime.py) — Application-scoped backend selection, pool startup, schema readiness, and shutdown.
 - [schema_preparation.py](./schema_preparation.py) — Application table registration, including personal usage ledger and rollups, and group reconciliation.
 - [group_reconciliation.py](./group_reconciliation.py) — Persisted group catalogue reconciliation.
 - [inmemory/](./inmemory/) — In-memory database adapter.

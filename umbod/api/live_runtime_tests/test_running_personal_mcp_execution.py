@@ -116,8 +116,28 @@ def activate(client: httpx.Client, connector_id: str, status: str) -> None:
     checked(client.put(f"/api/admin/connectors/mcp/{connector_id}/tools/activation", json={"tools": [{"tool_id": name, "activation_status": status} for name in ("echo_owner", "exclusive_alice")]}))
 
 
+def discovery_authorization_state(client: httpx.Client, personal: str) -> str:
+    try:
+        health = client.get(personal + "/authorization", timeout=3)
+        health.raise_for_status()
+        body = health.json()
+    except (httpx.HTTPError, ValueError):
+        return "unavailable"
+    state = body.get("state") if isinstance(body, dict) else None
+    if isinstance(state, str) and state in {
+        "not_authorized", "authorized", "expired", "unsupported", "reconnect_required", "refreshing",
+    }:
+        return state
+    return "unavailable"
+
+
 def discover(client: httpx.Client, connector_id: str) -> None:
-    checked(client.post(f"/api/me/connectors/mcp/{connector_id}/tools/discovery", json={}), 204)
+    personal = f"/api/me/connectors/mcp/{connector_id}"
+    response = client.post(personal + "/tools/discovery", json={})
+    if response.status_code == 409:
+        state = discovery_authorization_state(client, personal)
+        pytest.fail(f"Personal tool discovery returned 409; authorization state: {state}")
+    checked(response, 204)
 
 
 def proxy_token(url: str, token: str, fixture: httpx.Client) -> str:
@@ -329,13 +349,15 @@ def test_failed_refresh_requires_reconnect_without_provider_replay(
     runtime_endpoints: RuntimeEndpoints, mode: str, status: int,
 ) -> None:
     with personal_clients(runtime_endpoints) as (alice, _, fixture, connector_id):
-        authorize(alice, fixture, connector_id, "alice")
-        discover(alice, connector_id)
-        personal = f"/api/me/connectors/mcp/{connector_id}"
-        health_url = personal + "/authorization"
-        before = checked(fixture.get("/control"))
-        checked(fixture.post("/control", json={"owner": "alice", "mode": mode}))
         try:
+            checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
+            authorize(alice, fixture, connector_id, "alice")
+            discover(alice, connector_id)
+            personal = f"/api/me/connectors/mcp/{connector_id}"
+            health_url = personal + "/authorization"
+            assert checked(alice.get(personal))["runtime_available"] is True
+            before = checked(fixture.get("/control"))
+            checked(fixture.post("/control", json={"owner": "alice", "mode": mode}))
             response = alice.post(health_url + "/refresh", json={})
             checked(response, status)
             assert response.headers["cache-control"] == "no-store"
@@ -567,15 +589,18 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             settings = {"requested_scopes": [], "client": {"kind": "preconfigured_public", "issuer_url": ISSUER, "client_id": "kind-personal-client"}}
             rotated = checked(alice.put(policy_url, json={"expected_revision": policy["revision"], "settings": settings}))
             await denied(b, name, fixture)
+            await wait_until_tool_hidden(b, name)
             settings["requested_scopes"] = ["read"]
             checked(alice.put(policy_url, json={"expected_revision": rotated["revision"], "settings": settings}))
             validate_setup(alice, connector_id)
             checked(alice.put(f"/api/admin/connectors/mcp/{connector_id}/publication"))
             authorize(bob, fixture, connector_id, "bob")
             discover(bob, connector_id)
+            assert await find_tool(b, "echo_owner") == name
             await owner_result(b, name, "bob")
             checked(alice.delete(f"/api/admin/connectors/mcp/{connector_id}/publication"))
             await denied(b, name, fixture)
+            await wait_until_tool_hidden(b, name)
             checked(alice.put(f"/api/admin/connectors/mcp/{connector_id}/publication"))
             assert await find_tool(b, "echo_owner") == name
             await owner_result(b, name, "bob")

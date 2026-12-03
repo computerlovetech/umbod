@@ -6,6 +6,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 
 # Files
 
+- [config.py](./config.py) — REST, CORS, authentication, and user profile settings.
 - [__init__.py](./__init__.py) — Deferred package exports preserving original owner identities.
 - [activity/](./activity/README.md) — Owner-scoped MCP usage summaries, harness activity, and harness session reads.
 - [admin_overview/](./admin_overview/README.md) — Overview metadata summary.

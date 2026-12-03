@@ -1,6 +1,6 @@
 from urllib.parse import urlencode, urlsplit
 
-from umbod.config.app import validate_collector_base_url
+from umbod.hosting.config import validate_collector_base_url
 from umbod.core.connectors.downstream_mcp.personal.tools import (
     PersonalAuthorizationRequired,
     PersonalToolResult,

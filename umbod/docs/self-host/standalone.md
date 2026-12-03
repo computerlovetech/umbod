@@ -4,7 +4,7 @@ description: Run the full Umbod stack with Docker Compose — no Kubernetes — 
 
 # Run standalone with Docker Compose
 
-Run Umbod on a single host with Docker Compose. This path installs the workspace, API, and MCP server as containers with SQLite persistence and development sign-in. It needs no Kubernetes, Helm, or kind, and suits a small server or a long-running evaluation setup.
+Run Umbod on a single host with Docker Compose. This path installs the workspace, API, and MCP server as containers with development sign-in. SQLite is the default; PostgreSQL is optional. This setup needs no Kubernetes, Helm, or kind, and suits a small server or a long-running evaluation setup.
 
 The stack is the same early-beta, single-instance deployment as the Helm chart: it is not highly available. For shared access with real sign-in, see [Install for a team](install.md) for the identity requirements that apply to any deployment.
 
@@ -27,7 +27,7 @@ git clone --config core.autocrlf=false https://github.com/computerlovetech/umbod
     printf 'UMBOD_ROOT_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
     ```
 
-2. Build and start the stack:
+2. Build and start the default SQLite stack, or follow [Use PostgreSQL](#use-postgresql) instead:
 
     ```bash
     docker compose build
@@ -45,9 +45,31 @@ git clone --config core.autocrlf=false https://github.com/computerlovetech/umbod
 
 **Check:** every URL above returns `200`, and [http://localhost:3010](http://localhost:3010) opens the workspace.
 
+## Use PostgreSQL
+
+Choose bundled PostgreSQL 16 or an external server. API and MCP must use the same database and schema with SQL messaging so MCP picks up committed changes. Switching backends does not migrate any data; back up existing storage before switching.
+
+### Bundled PostgreSQL
+
+Set a nonblank `UMBOD_POSTGRESQL_PASSWORD` in the same `.env` file as the root secret. Generate a strong password with `openssl rand -hex 32` and restrict access to the file. There is no default password. The overlay supplies the password separately from the fixed connection URI, so URI percent-encoding is not needed. If a password contains Compose-sensitive characters such as `$`, use a single-quoted value in `.env`.
+
+From the `umbod` directory that contains the Compose files, build and start the stack with `docker compose -f docker-compose.yml -f docker-compose.postgresql.yml up -d --build`.
+
+The database is on a private Compose network with no published port. API waits for PostgreSQL, and MCP waits for a healthy API. The overlay selects the `public` schema in the `umbod` database for both services and keeps messaging on SQL.
+
+Use both Compose files for subsequent operations. To recreate API and MCP without removing database data, run `docker compose -f docker-compose.yml -f docker-compose.postgresql.yml up -d --force-recreate api mcp`. To stop and remove the containers while preserving data, run `docker compose -f docker-compose.yml -f docker-compose.postgresql.yml down`. The database image uses the password to initialize a new volume only; changing `.env` does not rotate the role password in an existing database. When rotating, update the role password in PostgreSQL and recreate API and MCP with the matching value.
+
+### External PostgreSQL
+
+Provision a PostgreSQL 16 database and schema dedicated to Umbod. Provide a login role with `USAGE` and `CREATE` on that schema and ownership of existing Umbod objects; Umbod does not need a superuser. Both application containers must be able to reach the server. Configure TLS according to the database provider's requirements.
+
+Set `UMBOD_CONNECTOR_STORE=postgresql`, `UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN` (a Psycopg connection URI or keyword/value connection string), and `UMBOD_MCP_MESSAGING_TRANSPORT=sql` in `.env`. Optionally set `UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA` to the provisioned schema if it is not `public`. If including credentials in a URI, percent-encode reserved characters in the username and password. Keep the DSN secret. Compose passes the same settings to API and MCP; it does not start an external database or wait for it to be ready.
+
+Make the external database available first, then run `docker compose up -d --build` with the base file only. With PostgreSQL selected, invalid settings or an unusable database prevent startup; Umbod does not fall back to SQLite. Do not share rendered Compose configuration, which can include database credentials.
+
 ## Where the data lives
 
-Compose stores SQLite data in the `umbod_umbod-data` named volume. It contains `umbod.sqlite3`, `analytics.sqlite3`, and the uploaded-file directory. It survives `docker compose down` and container replacement.
+The `umbod_umbod-data` named volume contains the SQLite application database (`umbod.sqlite3`) when used. It also holds other files such as `analytics.sqlite3` and local uploaded files; those are not moved to PostgreSQL. Bundled PostgreSQL keeps its database files in the separate `umbod_umbod-postgresql-data` named volume. These are the default volume names; Compose prefixes them with the project name. Both volumes survive `docker compose down` and container replacement.
 
 The application containers are distroless and have no shell. To inspect or back up the volume, use a helper container:
 
@@ -69,21 +91,23 @@ Development sign-in trusts any caller who can reach the ports. Keep them bound t
 
 ## Operate
 
-Stop the stack:
+Stop the SQLite or external PostgreSQL stack:
 
 ```bash
 docker compose down
 ```
 
-Add `--volumes` to also delete the SQLite data and uploaded files.
+Adding `--volumes` deletes the named volumes declared in the selected Compose files. This deletes `umbod-data` and, with the bundled overlay, the PostgreSQL data volume as well. It does not delete data on an externally managed database.
 
-Upgrade to a newer Umbod revision by pulling the source and rebuilding. Because SQLite storage is not migrated between versions, back up the volume first:
+Back up the data volume and any PostgreSQL database before upgrading. For SQLite or external PostgreSQL, pull the source and rebuild:
 
 ```bash
 git pull
 docker compose build
 docker compose up -d
 ```
+
+For bundled PostgreSQL, pull the source and repeat the [bundled startup command](#bundled-postgresql) to rebuild and update the stack.
 
 ## Next
 

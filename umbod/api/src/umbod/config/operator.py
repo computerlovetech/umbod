@@ -1,11 +1,13 @@
-from typing import Annotated, Literal, Optional
+from typing import Annotated, Literal, Optional, Self
 
-from pydantic import Field, FiniteFloat, field_validator, model_validator
+from pydantic import Field, FiniteFloat, ModelWrapValidatorHandler, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from umbod.config import defaults
-from umbod.config.app import validate_collector_base_url, validate_telemetry_analytics_sqlite_path
-from umbod.config.usage import PersonalUsageConfig
+from umbod.config.base import validate_without_error_inputs
+from umbod.core.usage.config import PersonalUsageConfig
+from umbod.hosting.config import validate_collector_base_url
+from umbod.infrastructure import PostgreSQLOperatorFields, validate_telemetry_analytics_sqlite_path
 
 Profile = str
 AuthRecipe = str
@@ -18,12 +20,13 @@ def _parse_comma_separated_values(value: str | list[str]) -> list[str]:
     return value
 
 
-class OperatorSettings(BaseSettings):
+class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
     model_config = SettingsConfigDict(
         env_prefix="UMBOD_",
         env_file=".env",
         extra="ignore",
         populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
     profile: str = "local"
@@ -135,7 +138,7 @@ class OperatorSettings(BaseSettings):
         return self
 
     data_dir: str = defaults.DATA_DIR
-    connector_store: str = Field(
+    connector_store: Literal["inmemory", "sqlite", "postgresql"] = Field(
         default="inmemory",
         validation_alias="UMBOD_CONNECTOR_STORE",
     )
@@ -344,3 +347,8 @@ class OperatorSettings(BaseSettings):
     @classmethod
     def _parse_cors_origins(cls, value: str | list[str]) -> list[str]:
         return _parse_comma_separated_values(value)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def redact_validation_inputs(cls, value: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        return validate_without_error_inputs(value, handler)

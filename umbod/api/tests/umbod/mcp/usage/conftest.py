@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from umbod.config.usage import PersonalUsageConfig
+from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.usage.models import UnavailableUsageTool
 from umbod.core.usage.models import UsageBatch, UsageKind, UsageOutcome, UsageRecord

@@ -7,7 +7,12 @@ from typer.testing import CliRunner
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.cli.cleanup import create_cleanup_jobs, run_cleanup
 from umbod.cli.main import app
-from umbod.config import AppConfig, InMemoryConnectorStoreConfig, SQLiteConnectorStoreConfig
+from umbod.config import (
+    AppConfig,
+    InMemoryConnectorStoreConfig,
+    PostgreSQLConnectorStoreConfig,
+    SQLiteConnectorStoreConfig,
+)
 from umbod.core.agent_behaviour.retention import DiagnosticRetention
 from umbod.core.cleanup import CleanupJob
 from umbod.core.diagnostics import ApplicationFailureKind
@@ -101,7 +106,24 @@ def test_cli_registers_and_runs_all_jobs_even_when_collection_disabled(command: 
     assert tuple(type(job) for job in jobs) == (UsageRetention, DiagnosticRetention)
 
 
-@pytest.mark.parametrize("store", [InMemoryConnectorStoreConfig(), SQLiteConnectorStoreConfig(sqlite_path=":memory:")])
+def test_cli_runs_cleanup_with_a_postgresql_configuration(command: CommandHarness) -> None:
+    command.config.connector_store = PostgreSQLConnectorStoreConfig(dsn="dbname=umbod")
+
+    result = CliRunner().invoke(app, ["cleanup"])
+
+    assert result.exit_code == 0, result.output
+    assert command.runtime.calls == ["ready", "shutdown"]
+
+
+@pytest.mark.parametrize(
+    "store",
+    [
+        InMemoryConnectorStoreConfig(),
+        SQLiteConnectorStoreConfig(sqlite_path=":memory:"),
+        SQLiteConnectorStoreConfig(sqlite_path="file::memory:?cache=shared"),
+        SQLiteConnectorStoreConfig(sqlite_path="file:retention?mode=memory"),
+    ],
+)
 def test_cli_rejects_process_local_storage(command: CommandHarness, store: InMemoryConnectorStoreConfig | SQLiteConnectorStoreConfig) -> None:
     command.config.connector_store = store
     result = CliRunner().invoke(app, ["cleanup"])

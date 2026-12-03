@@ -5,7 +5,10 @@ from umbod.config.app import (
     AdminAuthConfig,
     AppConfig,
     ConnectorSecurityConfig,
-    ConnectorStoreConfig,
+    InMemoryConnectorStoreConfig,
+    PersistenceConfig,
+    PostgreSQLConnectorStoreConfig,
+    SQLiteConnectorStoreConfig,
     CorsConfig,
     EndpointsConfig,
     FeatureTogglesConfig,
@@ -21,7 +24,6 @@ from umbod.config.app import (
     OtlpReceiverConfig,
     PersonalConnectionsConfig,
     CleanupConfig,
-    PersonalUsageConfig,
     RestConfig,
     RuntimeConfig,
     TelemetryAnalyticsConfig,
@@ -35,6 +37,7 @@ from umbod.config.personal_connection_policy import (
 )
 from umbod.config.secret_derivation import derive_secret
 from umbod.config.validate import _OIDC_AUTH_RECIPES
+from umbod.core.usage.config import PersonalUsageConfig
 
 _PROVIDER_BY_RECIPE = {
     "auth0": "auth0",
@@ -209,11 +212,20 @@ def _build_oidc(operator: OperatorSettings, auth_recipe: str) -> OidcConfig:
     )
 
 
+def _build_connector_store(operator: OperatorSettings) -> PersistenceConfig:
+    if operator.connector_store == "postgresql":
+        return PostgreSQLConnectorStoreConfig(
+            dsn=operator.connector_store_postgresql_dsn,
+            schema=operator.connector_store_postgresql_schema,
+        )
+    sqlite_path = _sqlite_path(operator)
+    if operator.connector_store == "sqlite":
+        return SQLiteConnectorStoreConfig(sqlite_path=sqlite_path)
+    return InMemoryConnectorStoreConfig(sqlite_path=sqlite_path)
+
+
 def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConfig:
-    connector_store = ConnectorStoreConfig(
-        type=operator.connector_store,
-        sqlite_path=_sqlite_path(operator),
-    )
+    connector_store = _build_connector_store(operator)
     connector_security = ConnectorSecurityConfig(
         configuration_secret=_purpose_secret(
             operator.root_secret, "connector-configuration"

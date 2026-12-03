@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 
 from tests.support.persistence_contracts import table
-from umbod.config.usage import PersonalUsageConfig
+from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.cleanup import CleanupRunner
 from umbod.core.usage.models import UnavailableUsageTool

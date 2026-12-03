@@ -6,6 +6,7 @@ description: File-backed analytics storage independent of application persistenc
 
 # Files
 
+- [config.py](./config.py) — Analytics settings, local path validation, and application database file separation.
 - [Database](database.py) — Path isolation, readiness, connections, and shutdown coordination.
 - [Schema](schema.py) — Database identity, transactional schema upgrades, and unavailable historical normalization evidence.
 - [Reader](reader.py) — Parameterized SQL counts, grouping, filtering, and time buckets.

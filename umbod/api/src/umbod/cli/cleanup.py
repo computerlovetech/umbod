@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import typer
 
-from umbod.config import AppConfig, InMemoryConnectorStoreConfig, load_app_config
+from umbod.config import AppConfig, load_app_config
 from umbod.core.agent_behaviour.retention import create_diagnostic_retention
 from umbod.core.cleanup import CleanupJob, CleanupRunner
 from umbod.core.diagnostics import (
@@ -57,7 +57,7 @@ def cleanup() -> None:
         config = load_app_config(".env")
         configure_logging(config.runtime.app_name, config.runtime.log_level)
         store = config.connector_store
-        if isinstance(store, InMemoryConnectorStoreConfig) or store.sqlite_path == ":memory:":
+        if not store.is_durable:
             typer.echo("Cleanup requires persistent storage; it cannot clean server memory.", err=True)
             raise typer.Exit(code=2)
         runtime = ConfiguredPersistenceRuntimeProvider(store).create()

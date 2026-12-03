@@ -6,6 +6,7 @@ description: Owner-scoped MCP completion records, canonical OTEL projection and 
 
 # Files
 
+- [config.py](./config.py) — Personal usage collection limits and queue capacity validation.
 - [__init__.py](./__init__.py) — Public usage record, ownership, OTEL, and persistence-port contracts.
 - [models.py](./models.py) — Immutable records, canonical hashed tool targets, bounded display snapshots, query windows, and summary contracts.
 - [ports.py](./ports.py) — Batch persistence, retention and owner-scoped read contracts.

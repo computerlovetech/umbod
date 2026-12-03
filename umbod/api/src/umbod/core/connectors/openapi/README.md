@@ -6,6 +6,7 @@ description: "OpenAPI connector configuration, import, catalogue and execution c
 
 # Files
 
+- [config.py](./config.py) — OpenAPI connector import and execution limits.
 - [__init__.py](./__init__.py) — Public module exports.
 - [administrator_catalog.py](./administrator_catalog.py) — Administrator catalogue projection.
 - [catalog/](./catalog/) — Stored capability normalization and operation tool schemas.

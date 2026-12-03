@@ -57,6 +57,7 @@ class ConfigurationCatalogEntry:
 
 
 _SECRET_FIELDS: tuple[tuple[str, str], ...] = (
+    ("connector_store", "dsn"),
     ("connector_security", "configuration_secret"),
     ("connector_security", "approval_state_key"),
     ("oidc", "client_secret"),
@@ -511,7 +512,7 @@ _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (
         "type",
         "UMBOD_CONNECTOR_STORE",
         "Connector store",
-        "Persistence implementation used for connector data.",
+        "Persistence backend used for application data.",
         "string",
     ),
     ConfigurationCatalogEntry(

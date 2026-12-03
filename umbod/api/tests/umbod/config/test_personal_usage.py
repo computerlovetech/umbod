@@ -3,7 +3,7 @@ from pydantic import ValidationError
 from pytest import MonkeyPatch
 
 from umbod.config import OperatorSettings, load_app_config_without_env_file
-from umbod.config.app import PersonalUsageConfig
+from umbod.core.usage.config import PersonalUsageConfig
 
 
 def test_personal_usage_defaults_are_bounded_operational_defaults() -> None:

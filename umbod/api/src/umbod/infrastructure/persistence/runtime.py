@@ -5,11 +5,9 @@ import aiosqlite
 from dataclasses import dataclass
 from typing import assert_never
 
-from umbod.config import (
-    InMemoryConnectorStoreConfig,
-    PersistenceConfig,
-    SQLiteConnectorStoreConfig,
-)
+from umbod.config.app import PersistenceConfig
+from umbod.infrastructure.persistence.postgresql.config import PostgreSQLConnectorStoreConfig
+from umbod.infrastructure.persistence.settings import InMemoryConnectorStoreConfig, SQLiteConnectorStoreConfig
 from umbod.core.persistence import (
     Database,
     PersistenceReadiness,
@@ -105,4 +103,8 @@ class ConfiguredPersistenceRuntimeProvider:
                 config.sqlite_path, create_parent_dirs=True
             )
             return SQLitePersistenceRuntime(resources.database, resources.connections)
+        if isinstance(config, PostgreSQLConnectorStoreConfig):
+            from umbod.infrastructure.persistence.postgresql.runtime import PostgreSQLPersistenceRuntime
+
+            return PostgreSQLPersistenceRuntime(config.dsn.get_secret_value(), schema=config.schema)
         assert_never(config)

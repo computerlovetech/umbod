@@ -150,7 +150,7 @@ from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, ConnectorSto
 from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.system_settings import create_system_settings_service_with_defaults
-from umbod.config import AppConfig, InMemoryConnectorStoreConfig, SQLiteConnectorStoreConfig, load_server_app_config
+from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PostgreSQLConnectorStoreConfig, SQLiteConnectorStoreConfig, load_server_app_config
 from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.usage import McpUsageRuntime, create_mcp_usage_runtime
@@ -398,7 +398,7 @@ async def load_configured_public_app_config(settings: AppConfig) -> PublicAppCon
         await persistence_runtime.readiness.ensure_ready()
         if isinstance(settings.connector_store, InMemoryConnectorStoreConfig):
             configured_source_strategy = HttpConnectorRuntimeStateSourceStrategy()
-        elif isinstance(settings.connector_store, SQLiteConnectorStoreConfig):
+        elif isinstance(settings.connector_store, (SQLiteConnectorStoreConfig, PostgreSQLConnectorStoreConfig)):
             configured_source_strategy = StoreBackedConnectorRuntimeStateSourceStrategy()
         else:
             raise TypeError('unsupported connector store configuration')

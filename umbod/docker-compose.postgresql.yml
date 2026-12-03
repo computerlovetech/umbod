@@ -1,0 +1,47 @@
+x-postgresql-client-environment: &postgresql-client-environment
+  UMBOD_CONNECTOR_STORE: postgresql
+  UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN: postgresql://umbod@postgresql/umbod
+  UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA: public
+  UMBOD_MCP_MESSAGING_TRANSPORT: sql
+  PGPASSWORD: &postgresql-password ${UMBOD_POSTGRESQL_PASSWORD:?Set UMBOD_POSTGRESQL_PASSWORD for bundled PostgreSQL}
+
+services:
+  api:
+    environment: *postgresql-client-environment
+    networks:
+      - default
+      - persistence
+    depends_on:
+      postgresql:
+        condition: service_healthy
+
+  mcp:
+    environment: *postgresql-client-environment
+    networks:
+      - default
+      - persistence
+
+  postgresql:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: umbod
+      POSTGRES_USER: umbod
+      POSTGRES_PASSWORD: *postgresql-password
+    networks:
+      - persistence
+    volumes:
+      - umbod-postgresql-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "umbod", "-d", "umbod"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+networks:
+  persistence:
+    internal: true
+
+volumes:
+  umbod-postgresql-data:
