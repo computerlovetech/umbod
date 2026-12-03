@@ -1,11 +1,11 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { afterNavigate, beforeNavigate } from '$app/navigation';
+  import { afterNavigate, beforeNavigate, onNavigate } from '$app/navigation';
   import { WorkspaceNavigationHistory } from '#lib/workspace/navigation-history.svelte.js';
   import { provideWorkspaceNavigationHistory } from '#lib/workspace/navigation-history-context.js';
   import { SidebarPreference, provideSidebarPreference } from '#lib/workspace/sidebar-preference.svelte.js';
   import { operationState } from '#lib/admin/operations/operation-state.svelte.js';
-  import { usesWorkspaceShell } from '#lib/workspace/navigation.js';
+  import { suppressesApplicationHeader } from '#lib/workspace/navigation.js';
   import { provideWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
   import { configuredWorkspaceSession } from '#lib/workspace/session-presentation.js';
   import LocalModeControl from '#lib/components/workspace/LocalModeControl.svelte';
@@ -31,7 +31,10 @@
   provideSidebarPreference(new SidebarPreference());
 
   beforeNavigate(({ from, to, shallow }) => {
-    if (!shallow) navigationHistory.startNavigation(from?.url ?? null, to?.url ?? null, hasSuccessfulRoute());
+    if (!shallow) navigationHistory.startNavigation(from?.url ?? null, to?.route.id ? to.url : null, hasSuccessfulRoute());
+  });
+  onNavigate(({ shallow, complete }) => {
+    if (shallow) navigationHistory.noteShallowNavigation(complete);
   });
   afterNavigate(({ shallow }) => {
     if (shallow) return;
@@ -47,7 +50,7 @@
 <IdentityObservation />
 
 <ToastProvider>
-  {#if !usesWorkspaceShell(page.url.pathname)}
+  {#if !suppressesApplicationHeader(page.route.id, page.url.pathname)}
     <AppHeader accountIdentity={data.accountIdentity} />
   {/if}
 

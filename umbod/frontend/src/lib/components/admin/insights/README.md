@@ -6,7 +6,7 @@ description: Identity-scoped navigation and state shared by behaviour findings, 
 
 # Files
 
-- [InsightsLayout.svelte](./InsightsLayout.svelte) — Identity-keyed state boundary and administrator navigation selection.
+- [InsightsLayout.svelte](./InsightsLayout.svelte) — Identity-keyed Insights and diagnostics state boundary.
 - [InsightsWorkspace.svelte](./InsightsWorkspace.svelte) — Shared access handling and draft departure guard; Insights tabs for findings and logs only.
 - [insights-state.svelte.ts](./insights-state.svelte.ts) — Persistent configuration ownership and cross-feature access-loss disposal.
 - [insights-context.ts](./insights-context.ts) — Typed subtree-scoped access to the Insights owner.

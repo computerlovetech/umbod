@@ -21,6 +21,7 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('$app/navigation', () => ({
   beforeNavigate: vi.fn(),
+  onNavigate: vi.fn(),
   afterNavigate: (callback: (event: { shallow: boolean }) => void): void => { navigation.after = callback; }
 }));
 vi.mock('#lib/workspace/infrastructure/workspace-api.js', () => ({ workspaceApi: vi.fn() }));

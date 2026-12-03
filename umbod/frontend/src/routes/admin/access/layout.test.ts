@@ -9,12 +9,12 @@ const { page } = vi.hoisted(() => ({ page: { url: new URL('https://umbod.test/ad
 vi.mock('$app/state', () => ({ page, navigating: { to: null, from: null } }));
 
 test.each([
-  ['/admin/access', 'Groups'],
-  ['/admin/access/namespaces', 'Shared namespaces'],
-  ['/admin/access/permissions/connectors?group=research', 'Permissions'],
-  ['/admin/access/permissions/filesystem?group=research', 'Permissions'],
-  ['/admin/access/agent-tokens', 'Agent tokens']
-])('renders Access and marks the local section current at %s', (path, section): void => {
+  ['/admin/access', 'Groups', 'page'],
+  ['/admin/access/namespaces', 'Shared namespaces', 'page'],
+  ['/admin/access/permissions/connectors?group=research', 'Permissions', 'page'],
+  ['/admin/access/permissions/filesystem?group=research', 'Permissions', 'location'],
+  ['/admin/access/agent-tokens', 'Agent tokens', 'page']
+])('renders Access and marks the local section current at %s', (path, section, current): void => {
   page.url = new URL(path, 'https://umbod.test');
   const children = createRawSnippet(() => ({ render: (): string => '<p>Current section content</p>' }));
   const document = new Window().document;
@@ -28,7 +28,5 @@ test.each([
     ['Agent tokens', '/admin/access/agent-tokens'],
     ['Permissions', '/admin/access/permissions/connectors']
   ]);
-  expect([...local.querySelectorAll('a[aria-current="page"]')].map((link) => link.textContent)).toEqual([section]);
-  const sidebar = document.querySelector('nav[aria-label="Administration navigation"]')!;
-  expect([...sidebar.querySelectorAll('a[aria-current="page"]')].map((link) => link.getAttribute('href'))).toEqual(['/admin/access']);
+  expect([...local.querySelectorAll('a[aria-current]')].map((link) => [link.textContent, link.getAttribute('aria-current')])).toEqual([[section, current]]);
 });

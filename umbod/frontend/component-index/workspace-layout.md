@@ -12,7 +12,7 @@ description: Workspace frames, navigation, identity, dashboard layout, and share
 
 - [SetupProgress](../src/lib/components/admin/shared/SetupProgress.svelte) — Studio-style step indicator for guided setup; callers supply step labels and the current step, and own navigation.
 - [PageContainer](../src/lib/components/shared/workspace/PageContainer.svelte) — Shared heading, optional actions and content slots for Files and Connectors; pair with the split workspace for sidebar/detail pages.
-- [SubpageContainer](../src/lib/components/shared/workspace/SubpageContainer.svelte) — Shared page or section heading, optional introduction, actions and content frame; callers provide navigation and choose the heading level.
+- [SubpageContainer](../src/lib/components/shared/workspace/SubpageContainer.svelte) — Page or section frame with heading, introduction, actions and navigation; callers choose the heading level and may tune the heading gap.
 - [SubpageNavigation](../src/lib/components/shared/workspace/SubpageNavigation.svelte) — Horizontal links with current-page or parent-location semantics; parents supply routes, selection and eligibility.
 - [InsightsFrame](../src/lib/components/shared/workspace/InsightsFrame.svelte) — Shared Insights heading and subpage layout; personal and admin callers supply links and content.
 - [AdminSplitWorkspace](../src/lib/components/admin/shared/AdminSplitWorkspace.svelte) — Responsive master/detail surface with optional mobile sidebar drawer and flush detail padding.
@@ -20,7 +20,7 @@ description: Workspace frames, navigation, identity, dashboard layout, and share
 - [AdminPermissionRow](../src/lib/components/admin/shared/AdminPermissionRow.svelte) — Responsive permission-list row with shared identity layout and feature-owned controls or expanded details.
 - [CapabilityCatalogGrid](../src/lib/components/admin/shared/CapabilityCatalogGrid.svelte) — Responsive list grid; use to arrange capability cards consistently, supplying list items as content.
 - [ScrollableToolCatalog](../src/lib/components/admin/shared/ScrollableToolCatalog.svelte) — Height-bounded tool-list region; use for independently scrolling tool catalogues with a stable scrollbar gutter.
-- [WorkspaceShell](../src/lib/components/shared/workspace/WorkspaceShell.svelte) — Workspace frame with a collapsible rail, mobile drawer, replaceable account area, and optional return link.
+- [WorkspaceShell](../src/lib/components/shared/workspace/WorkspaceShell.svelte) — Workspace frame with collapsible rail, mobile drawer, configurable account area and optional return link and scroll scope.
 - [AccountPicture](../src/lib/components/header/AccountPicture.svelte) — Account image with accessible placeholder; use for consistent user identity imagery in headers and navigation.
 
 ## Dashboard layout

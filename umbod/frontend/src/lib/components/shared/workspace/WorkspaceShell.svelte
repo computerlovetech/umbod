@@ -8,7 +8,7 @@
   import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
   import ActionMenu from '../ActionMenu.svelte';
   import { WorkspaceShellState, type AccountMenuLocation, type WorkspaceNavigationItem } from './workspace-shell-state.svelte';
-  import type { WorkspaceAccountLink } from '#lib/workspace/navigation.js';
+  import { matchedPathname, type WorkspaceAccountLink } from '#lib/workspace/navigation.js';
   import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
   import { useWorkspaceNavigationHistory } from '#lib/workspace/navigation-history-context.js';
   import { SidebarPreference, useSidebarPreference } from '#lib/workspace/sidebar-preference.svelte.js';
@@ -31,6 +31,8 @@
     contentWidth?: 'default' | 'wide';
     contentLoading?: boolean;
     navigationScope?: string;
+    pathname?: string;
+    contentScrollScope?: string;
     children: Snippet;
     logout?: LogoutNavigation;
   };
@@ -40,7 +42,7 @@
     accountIdentity = { kind: 'hidden' }, accountFallback = 'Account', accountLinks = [],
     sidebarLabel = workspaceLabel + ' sidebar', navigationLabel = workspaceLabel + ' navigation',
     navigationDescription, backLink,
-    contentWidth = 'default', contentLoading = false, navigationScope, children, logout
+    contentWidth = 'default', contentLoading = false, navigationScope, pathname, contentScrollScope, children, logout
   }: Props = $props();
 
   const session = useWorkspaceSession();
@@ -51,12 +53,30 @@
   const state = new WorkspaceShellState(() => ({
     activeItem,
     navigationItems,
-    destinationPath: navigating.to?.url.pathname ?? null,
-    originPath: navigating.from?.url.pathname ?? null,
+    destinationPath: navigationPath(navigationHistory?.isShallowNavigation(navigating.complete) ? null : navigating.to?.url),
+    originPath: navigationPath(navigating.from?.url),
     navigationScope,
     hasBackLink: backLink !== undefined,
     sidebarTransition: navigationHistory?.transition ?? null
   }));
+
+  const scrollScope = $derived(contentScrollScope);
+
+  function resetContentScroll(panel: HTMLElement): void {
+    if (scrollScope === undefined) return;
+    panel.scrollTop = 0;
+    panel.scrollLeft = 0;
+  }
+
+  function navigationPath(url: { readonly pathname: string } | null | undefined): string | null {
+    return url ? matchedPathname(url.pathname) : null;
+  }
+
+  function closeMenusOnPageChange(panel: HTMLElement): void {
+    if (pathname === undefined) return;
+    if (typeof panel.hidePopover === 'function' && panel.matches(':popover-open')) panel.hidePopover();
+    state.closeAccountMenu();
+  }
 
   function attachSidebar(panel: HTMLElement): (() => void) | undefined {
     return attachMobileNavigation(panel, state.closeAccountMenu);
@@ -129,7 +149,7 @@
     <span aria-hidden="true">Umbod</span>
     <div class="mobile-account">{@render accountMenu('mobile')}</div>
   </div>
-  <aside class="sidebar mobile-navigation-panel" id={sidebarId} aria-label={sidebarLabel} {@attach attachSidebar}>
+  <aside class="sidebar mobile-navigation-panel" id={sidebarId} aria-label={sidebarLabel} {@attach attachSidebar} {@attach closeMenusOnPageChange}>
     <div class="mobile-navigation-close">
       <Button variant="quiet" iconOnly aria-label="Close workspace menu" tooltip="Close workspace menu" popovertarget={sidebarId} popovertargetaction="hide">
         <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
@@ -171,7 +191,7 @@
     <div class="account-block">{@render accountMenu('sidebar')}</div>
   </aside>
 
-  <section class="content-shell" aria-busy={contentLoading || state.navigationPending}>
+  <section class="content-shell" aria-busy={contentLoading || state.navigationPending} {@attach resetContentScroll}>
     <div class={["content-loading", (contentLoading || state.navigationPending) && "active"]}>
       <DelayedSpinner active={contentLoading || state.navigationPending} label="Loading page" />
     </div>

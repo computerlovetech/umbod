@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { GroupPermissionsInitialTarget } from '#lib/admin/group-permissions.js';
 import { accessPaths, type GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
+import { matchedPathname } from '#lib/workspace/navigation.js';
 
 const targetValue = z.string().min(1).max(200).regex(/^[^\u0000-\u001F\u007F]+$/);
 const targetSchema = z.object({ connectorId: targetValue, operationId: targetValue });
@@ -9,7 +10,7 @@ export class GroupPermissionsRouteState {
   constructor(private readonly location: () => URL) {}
 
   get activeTab(): GroupPermissionsTab {
-    return this.location().pathname === accessPaths.filesystem ? 'filesystem' : 'connectors';
+    return matchedPathname(this.location().pathname) === accessPaths.filesystem ? 'filesystem' : 'connectors';
   }
 
   get requestedGroupId(): string | null {

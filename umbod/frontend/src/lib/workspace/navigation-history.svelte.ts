@@ -1,4 +1,4 @@
-import { usesWorkspaceShell } from './navigation';
+import { matchedPathname, participatesInWorkspaceNavigation } from './navigation';
 
 export type SidebarTransition = 'forward' | 'backward' | null;
 
@@ -9,6 +9,7 @@ function isAdministration(pathname: string): boolean {
 export class WorkspaceNavigationHistory {
   #returnHref = $state('/dashboard');
   #transition = $state<SidebarTransition>(null);
+  #shallowNavigation = $state.raw<Promise<void> | null>(null);
   readonly #origin: string;
 
   constructor(initialUrl: URL, successful: boolean) {
@@ -24,13 +25,23 @@ export class WorkspaceNavigationHistory {
     return this.#transition;
   }
 
+  noteShallowNavigation(complete: Promise<void>): void {
+    this.#shallowNavigation = complete;
+  }
+
+  isShallowNavigation(complete: Promise<void> | null): boolean {
+    return complete !== null && this.#shallowNavigation === complete;
+  }
+
   startNavigation = (from: URL | null, to: URL | null, sourceSuccessful: boolean): void => {
     this.#transition = null;
     if (from !== null) this.completeNavigation(from, sourceSuccessful);
-    if (from === null || to === null || from.origin !== this.#origin || to.origin !== this.#origin) return;
-    if (!usesWorkspaceShell(from.pathname) || !usesWorkspaceShell(to.pathname)) return;
-    if (isAdministration(from.pathname) === isAdministration(to.pathname)) return;
-    this.#transition = isAdministration(to.pathname) ? 'forward' : 'backward';
+    if (!sourceSuccessful || from === null || to === null || from.origin !== this.#origin || to.origin !== this.#origin) return;
+    const sourcePath = matchedPathname(from.pathname);
+    const destinationPath = matchedPathname(to.pathname);
+    if (!participatesInWorkspaceNavigation(sourcePath) || !participatesInWorkspaceNavigation(destinationPath)) return;
+    if (isAdministration(sourcePath) === isAdministration(destinationPath)) return;
+    this.#transition = isAdministration(destinationPath) ? 'forward' : 'backward';
   };
 
   completeNavigation = (url: URL, successful: boolean): void => {
@@ -38,7 +49,8 @@ export class WorkspaceNavigationHistory {
       this.#transition = null;
       return;
     }
-    if (url.origin !== this.#origin || !usesWorkspaceShell(url.pathname) || isAdministration(url.pathname)) return;
+    const pathname = matchedPathname(url.pathname);
+    if (url.origin !== this.#origin || !participatesInWorkspaceNavigation(pathname) || isAdministration(pathname)) return;
     this.#returnHref = `${url.pathname}${url.search}${url.hash}`;
   };
 }

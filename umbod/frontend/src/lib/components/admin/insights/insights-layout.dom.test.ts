@@ -39,7 +39,6 @@ const reportingLink = `.subpage-container a[href="${reporting}"]`;
 const patternToggle = 'input[type="checkbox"][aria-label="Enable Missing context"]';
 const logsTab = 'nav[aria-label="Insights views"] a[href="/admin/insights/logs"]';
 const findingsTab = 'nav[aria-label="Insights views"] a[href="/admin/insights/agent-behaviour"]';
-const activeAdminLink = 'nav[aria-label="Administration navigation"] a[aria-current="page"]';
 
 function follow(selector: string): void {
   required<HTMLAnchorElement>(selector).click();
@@ -56,7 +55,6 @@ test('preserves pattern drafts across standalone diagnostics, findings and log a
   component = mount(InsightsHarness, { target: document.body, props: { controls, createState: factory } });
   await vi.waitFor((): void => expect(document.querySelector(patternToggle)).not.toBeNull());
   expect(required('h1').textContent).toBe('Agent diagnostics');
-  expect(required(activeAdminLink).getAttribute('href')).toBe(diagnostics);
   expect(document.querySelector('nav[aria-label="Insights views"]')).toBeNull();
   expect(document.querySelector('[aria-labelledby="reporting-settings-title"]')).toBeNull();
   expect(required('section[aria-labelledby="diagnostic-patterns-title"] header button').textContent).toBe('Add pattern');
@@ -69,7 +67,6 @@ test('preserves pattern drafts across standalone diagnostics, findings and log a
   follow(findingsLink);
   await vi.waitFor((): void => expect(list).toHaveBeenCalledTimes(1));
   expect(required('h1').textContent).toBe('Insights');
-  expect(required(activeAdminLink).getAttribute('href')).toBe('/admin/insights/agent-behaviour');
   expect(required(findingsTab).getAttribute('aria-current')).toBe('page');
   expect(required('h2').textContent).toBe('Agent behaviour');
   expect(required('.query-panel button[aria-controls]').getAttribute('aria-expanded')).toBe('false');
