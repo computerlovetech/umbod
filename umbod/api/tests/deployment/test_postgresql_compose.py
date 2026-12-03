@@ -126,7 +126,7 @@ def test_postgresql_overlay_keeps_database_private_and_gates_startup_on_health(
     services = bundled_configuration["services"]
     database = services["postgresql"]
 
-    assert database["image"] == "postgres:16"
+    assert database["image"] == "postgres:19"
     assert not database.get("ports")
     assert set(database["networks"]) == {"persistence"}
     assert bundled_configuration["networks"]["persistence"]["internal"] is True
@@ -143,7 +143,7 @@ def test_postgresql_overlay_keeps_database_private_and_gates_startup_on_health(
     assert {
         "type": "volume",
         "source": "umbod-postgresql-data",
-        "target": "/var/lib/postgresql/data",
+        "target": "/var/lib/postgresql",
     }.items() <= database["volumes"][0].items()
     for service in ("api", "mcp"):
         assert {"source": "umbod-data", "target": "/app/data"}.items() <= (
