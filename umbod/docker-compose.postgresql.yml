@@ -22,7 +22,7 @@ services:
       - persistence
 
   postgresql:
-    image: postgres:16
+    image: postgres:19
     restart: unless-stopped
     environment:
       POSTGRES_DB: umbod
@@ -31,7 +31,7 @@ services:
     networks:
       - persistence
     volumes:
-      - umbod-postgresql-data:/var/lib/postgresql/data
+      - umbod-postgresql-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "umbod", "-d", "umbod"]
       interval: 5s
