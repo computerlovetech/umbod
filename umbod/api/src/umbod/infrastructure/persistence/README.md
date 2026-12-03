@@ -11,3 +11,4 @@ description: "Database driver composition and schema readiness."
 - [group_reconciliation.py](./group_reconciliation.py) — Persisted group catalogue reconciliation.
 - [inmemory/](./inmemory/) — In-memory database adapter.
 - [sqlite/](./sqlite/README.md) — Provider-injected SQLite adapter, backend-local resource factories and transactional metadata upgrades.
+- [postgresql/](./postgresql/README.md) — Async PostgreSQL database adapter and cross-pool transaction coordination.

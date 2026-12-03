@@ -208,6 +208,19 @@ jobs:
     if: needs.changes.outputs.backend == 'true'
     name: umbod Backend Tests
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: umbod_contract
+          POSTGRES_PASSWORD: umbod_contract
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d umbod_contract"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     defaults:
       run:
         working-directory: umbod/api
@@ -224,6 +237,8 @@ jobs:
         run: uv sync --locked
 
       - name: Run complete backend test suite
+        env:
+          UMBOD_TEST_POSTGRES_DSN: "postgresql://postgres:umbod_contract@127.0.0.1:${{ job.services.postgres.ports[5432] }}/umbod_contract"
         run: uv run --locked pytest tests -q -n auto --dist=worksteal --cov --cov-report=xml:coverage.xml --durations=30 --durations-min=0.1
 
       - name: Save backend coverage report
