@@ -13,6 +13,7 @@ class AccessLogTransformation:
                 route_template=observation.route_template,
                 status_code=observation.status_code,
                 duration_ms=observation.elapsed_ns / 1_000_000,
+                request_body_size=observation.request_body_size,
                 client_disconnect_observed=observation.client_disconnect_observed,
             )
         )

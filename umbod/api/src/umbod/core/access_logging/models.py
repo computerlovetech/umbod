@@ -27,6 +27,11 @@ class NoResponseStatus(StrEnum):
     NOT_SENT = "not_sent"
 
 
+class NoRequestBodySize(StrEnum):
+    NOT_OBSERVED = "not_observed"
+
+
+RequestBodySize = Annotated[int, Field(strict=True, ge=0)] | NoRequestBodySize
 RouteTemplate = Annotated[str, StringConstraints(max_length=512, pattern=r"^(?:unmatched|/[^?#\s]*)$")]
 HttpStatus = Annotated[int, Field(strict=True, ge=100, le=599)]
 ElapsedNanoseconds = Annotated[int, Field(strict=True, ge=0)]
@@ -40,6 +45,7 @@ class AccessObservation(Model):
     route_template: RouteTemplate
     status_code: HttpStatus | NoResponseStatus
     elapsed_ns: ElapsedNanoseconds
+    request_body_size: RequestBodySize
     client_disconnect_observed: bool
 
 
@@ -50,4 +56,5 @@ class AccessLogRecord(Model):
     route_template: RouteTemplate
     status_code: HttpStatus | NoResponseStatus
     duration_ms: ElapsedMilliseconds
+    request_body_size: RequestBodySize
     client_disconnect_observed: bool

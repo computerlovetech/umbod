@@ -12,7 +12,7 @@ def test_transformation_emits_only_the_safe_access_record(
 
     observer.observe(AccessObservation(
         method=method, route_template="/files/{file_id}", status_code=201,
-        elapsed_ns=18_250_000, client_disconnect_observed=False,
+        elapsed_ns=18_250_000, request_body_size=24, client_disconnect_observed=False,
     ))
 
     (record,) = access_records.records
@@ -21,5 +21,6 @@ def test_transformation_emits_only_the_safe_access_record(
         "route_template": "/files/{file_id}",
         "status_code": 201,
         "duration_ms": 18.25,
+        "request_body_size": 24,
         "client_disconnect_observed": False,
     }
