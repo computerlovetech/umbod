@@ -1,17 +1,14 @@
 from datetime import UTC, datetime
 
 from umbod.core.capabilities.tools.names import PublicToolIdentitySource
+from umbod.core.connectors.downstream_mcp.catalog.discovery_commit import build_discovery_commit
 from umbod.core.connectors.downstream_mcp.models import (
-    ConnectorHealthy,
     ConnectorUnhealthy,
     DiscoveryResult,
-    DiscoverySucceeded,
-    ToolCatalogSnapshot,
     uses_personal_oauth,
 )
 from umbod.core.connectors.downstream_mcp.management.queries import DownstreamConnectorQueries
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
-    ApplyDiscoveredCatalog,
     DeleteCatalog,
     DownstreamConnectorUnitOfWork,
     InvalidateDownstreamConnectorAggregate,
@@ -43,16 +40,8 @@ class DownstreamConnectorCatalogLifecycle:
         result = await self._discovery.discover(
             DiscoverDownstreamTools(definition=definition, credential=admission.credential)
         )
-        catalog, health, operation_names = self._discovery_mutations(connector_id, result)
         await self._unit_of_work.apply_discovery(
-            ApplyDiscoveredCatalog(
-                admission=admission,
-                native_identities=await self._identity_source.identities(),
-                connector_id=connector_id,
-                catalog=catalog,
-                health=health,
-                operation_names=operation_names,
-            )
+            build_discovery_commit(admission, result, await self._identity_source.identities(), DeleteCatalog())
         )
         return result
 
@@ -67,27 +56,4 @@ class DownstreamConnectorCatalogLifecycle:
                     reason="Rediscovery required after authorization change",
                 ),
             )
-        )
-
-    @staticmethod
-    def _discovery_mutations(
-        connector_id: str, result: DiscoveryResult
-    ) -> tuple[
-        ToolCatalogSnapshot | DeleteCatalog, ConnectorHealthy | ConnectorUnhealthy, tuple[str, ...]
-    ]:
-        if isinstance(result, DiscoverySucceeded):
-            names = tuple(tool.identity.downstream_name for tool in result.snapshot.tools)
-            return (
-                result.snapshot,
-                ConnectorHealthy(
-                    connector_id=connector_id, checked_at=result.snapshot.discovered_at
-                ),
-                names,
-            )
-        return (
-            DeleteCatalog(),
-            ConnectorUnhealthy(
-                connector_id=connector_id, checked_at=result.attempted_at, reason=result.reason
-            ),
-            (),
         )

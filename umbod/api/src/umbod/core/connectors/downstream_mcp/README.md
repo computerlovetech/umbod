@@ -23,6 +23,7 @@ description: "Shared and personal downstream MCP connector coordination."
 - [personal/](./personal/README.md) — Owner-scoped connections, OAuth workflows and private tool execution.
 - [probe/](./probe/) — Shared discovery.
 - [publishing/](./publishing/) — Namespace publication.
+- [refresh](./refresh/README.md) — Scheduler-independent shared connector refresh, bounded batches, and catalog retention on probe failure.
 - [runtime/](./runtime/) — Shared runtime resolution.
 - [security.py](./security.py) — Connector security policy.
 - [stores/](./stores/README.md) — Persistence, credential-free owner discovery and atomic discovery notifications.

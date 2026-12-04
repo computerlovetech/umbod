@@ -12,7 +12,12 @@ from umbod.core.connectors.downstream_mcp.discovery_evidence import (
 from .capture import _identifier_fingerprint
 from .models import ApplicationFailure, ApplicationFailureKind, FailureAttribute, NoFailureContext
 
-_SAFE_PROBE_REASONS = frozenset(get_args(ProbeFailureCode))
+_SAFE_DISCOVERY_REASONS = frozenset(get_args(ProbeFailureCode)) | {"catalog_name_conflict", "connector_mismatch"}
+
+
+def safe_downstream_discovery_reason(classified_reason: str) -> str:
+    _, _, _, default_reason = ApplicationFailureKind.DOWNSTREAM_DISCOVERY.value
+    return classified_reason if classified_reason in _SAFE_DISCOVERY_REASONS else default_reason
 
 
 def downstream_discovery_failure(
@@ -23,8 +28,8 @@ def downstream_discovery_failure(
     elapsed_ms: int,
 ) -> ApplicationFailure:
     kind = ApplicationFailureKind.DOWNSTREAM_DISCOVERY
-    _, component, operation, default_reason = kind.value
-    reason = classified_reason if classified_reason in _SAFE_PROBE_REASONS else default_reason
+    _, component, operation, _ = kind.value
+    reason = safe_downstream_discovery_reason(classified_reason)
     attributes: dict[FailureAttribute, str | int] = {
         "event.name": "application.failure",
         "component": component,

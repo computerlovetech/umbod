@@ -1,108 +1,52 @@
-from umbod.core.connectors.downstream_mcp.errors import ObsoleteDownstreamCatalogError
-from dataclasses import dataclass
-
-from umbod.core.capabilities.tools.names import PublicToolIdentitySource
-from umbod.core.connectors.downstream_mcp.management import ApplyDiscoveredCatalog, DownstreamConnectorUnitOfWork, KeepCatalog
-
-from umbod.core.publishing import ConnectorPublishingStore
-from umbod.core.activation import (
-    ActivationStatus,
-    ActivationStore,
-    CapabilityRef,
-)
-from umbod.core.connectors.downstream_mcp.models import (
-    ConnectorHealthy,
-    ConnectorUnhealthy,
-    DefinitionDiscoverySucceeded,
-    DefinitionDiscoveryFailed,
-    DiscoveryFailed,
-    DiscoverySucceeded,
-)
+from umbod.core.activation import ActivationStatus, ActivationStore, CapabilityRef
+from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog
+from umbod.core.connectors.downstream_mcp.models import ToolCatalogSnapshot
+from umbod.core.connectors.downstream_mcp.refresh import DiscoveryCommitter
 from umbod.core.connectors.downstream_mcp.stores import (
-    ConnectorHealthStore,
     ConnectorIdQuery,
     ToolCatalogFound,
     ToolCatalogStore,
 )
-from umbod.mcp.connectors.downstream_mcp.capability_notifications import (
-    NativeCapabilityChangeMonitor,
-)
+from umbod.core.publishing import ConnectorPublishingStore
 
-@dataclass(frozen=True)
-class CatalogReconciliationDependencies:
-    catalogs: ToolCatalogStore
-    health: ConnectorHealthStore
-    activations: ActivationStore
-    publishing: ConnectorPublishingStore
-    native_monitor: NativeCapabilityChangeMonitor
-    unit_of_work: DownstreamConnectorUnitOfWork
-    identity_source: PublicToolIdentitySource
+from .capability_notifications import NativeCapabilityChangeMonitor
 
 
-class DiscoveredCatalogReconciler:
-    def __init__(self, dependencies: CatalogReconciliationDependencies) -> None:
-        self._dependencies = dependencies
+class NotifyingDiscoveryCommitter:
+    def __init__(
+        self,
+        committer: DiscoveryCommitter,
+        catalogs: ToolCatalogStore,
+        activations: ActivationStore,
+        publishing: ConnectorPublishingStore,
+        native_monitor: NativeCapabilityChangeMonitor,
+    ) -> None:
+        self._committer = committer
+        self._catalogs = catalogs
+        self._activations = activations
+        self._publishing = publishing
+        self._native_monitor = native_monitor
 
-    async def record_failure(self, result: DiscoveryFailed) -> None:
-        if not isinstance(result, DefinitionDiscoveryFailed):
-            raise ValueError("Discovery must retain its admission")
-        try:
-            await self._dependencies.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
-                admission=result.admission,
-                native_identities=await self._dependencies.identity_source.identities(),
-                connector_id=result.connector_id, catalog=KeepCatalog(), operation_names=(),
-                health=ConnectorUnhealthy(
-                    connector_id=result.connector_id, checked_at=result.attempted_at, reason=result.reason,
-                ),
-            ))
-        except ObsoleteDownstreamCatalogError:
+    async def apply_discovery(self, command: ApplyDiscoveredCatalog) -> None:
+        if not isinstance(command.catalog, ToolCatalogSnapshot):
+            await self._committer.apply_discovery(command)
             return
 
-    async def reconcile(self, result: DiscoverySucceeded) -> None:
-        connector_id = result.snapshot.connector_id
-        query = ConnectorIdQuery(connector_id=connector_id)
-        previous = await self._dependencies.catalogs.get(query)
-        previously_enabled = await self._enabled_names(connector_id, previous)
-
-        if not isinstance(result, DefinitionDiscoverySucceeded):
-            raise ValueError("Discovery must retain its probed definition")
+        previously_enabled = await self._had_enabled_tool(command.connector_id)
 
         async def replace_catalog() -> None:
-            await self._dependencies.unit_of_work.apply_discovery(
-                ApplyDiscoveredCatalog(
-                    admission=result.admission,
-                    native_identities=await self._dependencies.identity_source.identities(),
-                    connector_id=connector_id,
-                    catalog=result.snapshot,
-                    health=ConnectorHealthy(connector_id=connector_id, checked_at=result.snapshot.discovered_at),
-                    operation_names=tuple(tool.identity.downstream_name for tool in result.snapshot.tools),
-                )
-            )
+            await self._committer.apply_discovery(command)
 
-        try:
-            await self._dependencies.native_monitor.apply_and_notify(replace_catalog)
-        except ObsoleteDownstreamCatalogError:
-            return
-        await self._notify_tool_changes(connector_id, previously_enabled, previously_enabled)
+        await self._native_monitor.apply_and_notify(replace_catalog)
+        if previously_enabled and await self._publishing.is_published(command.connector_id):
+            self._native_monitor.notify_tool_list_changed()
 
-    async def _notify_tool_changes(
-        self,
-        connector_id: str,
-        changed_names: set[str],
-        previously_enabled: set[str],
-    ) -> None:
-        if (
-            await self._dependencies.publishing.is_published(connector_id)
-            and changed_names & previously_enabled
-        ):
-            self._dependencies.native_monitor.notify_tool_list_changed()
-
-    async def _enabled_names(self, connector_id: str, catalog: object) -> set[str]:
-        if not isinstance(catalog, ToolCatalogFound):
-            return set()
-        enabled: set[str] = set()
-        for tool in catalog.snapshot.tools:
-            status = await self._dependencies.activations.get_status(
+    async def _had_enabled_tool(self, connector_id: str) -> bool:
+        previous = await self._catalogs.get(ConnectorIdQuery(connector_id=connector_id))
+        if not isinstance(previous, ToolCatalogFound):
+            return False
+        for tool in previous.snapshot.tools:
+            status = await self._activations.get_status(
                 CapabilityRef(
                     connector_kind="downstream_mcp",
                     connector_id=connector_id,
@@ -111,5 +55,5 @@ class DiscoveredCatalogReconciler:
                 )
             )
             if status == ActivationStatus.ENABLED:
-                enabled.add(tool.identity.downstream_name)
-        return enabled
+                return True
+        return False

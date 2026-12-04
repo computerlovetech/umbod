@@ -1,4 +1,5 @@
 import asyncio
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -33,10 +34,11 @@ class ConnectorDiscoverySchedule:
     def record_failure(self, connector_id: str) -> int:
         failures = self._failures.get(connector_id, 0) + 1
         self._failures[connector_id] = failures
-        delay = min(
-            self._options.maximum_backoff_seconds,
-            self._options.refresh_interval_seconds * (2 ** (failures - 1)),
-        )
+        cap = self._options.maximum_backoff_seconds
+        try:
+            delay = min(cap, math.ldexp(self._options.refresh_interval_seconds, failures - 1))
+        except OverflowError:
+            delay = cap
         self._schedule(connector_id, delay)
         return failures
 

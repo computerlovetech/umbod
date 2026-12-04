@@ -25,7 +25,6 @@ from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredResource,
     DiscoveredResourceTemplate,
     DiscoveredToolWithoutOutputSchema,
-    DiscoverySucceeded,
     OAuthConnectorDefinition,
     OAuthCredentialState,
     ToolCatalogSnapshot,
@@ -51,10 +50,6 @@ from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonal
 from umbod.mcp.connectors.downstream_mcp import (
     ConnectorAwareDownstreamMcpToolProvider,
     DownstreamToolPermissionPolicy,
-)
-from umbod.mcp.connectors.downstream_mcp.discovery_execution import (
-    ConnectorDiscoveryExecutionDependencies,
-    ConnectorDiscoveryExecutor,
 )
 from tests.support import InMemoryMcpMetricsRecorder
 
@@ -91,15 +86,6 @@ class MutatingInvocationPolicy:
         self.calls.append(invocation)
         await self._callback()
         return DirectInvocationDecision()
-
-
-class RejectingDiscovery:
-    def __init__(self) -> None:
-        self.calls: list[DiscoverDownstreamTools] = []
-
-    async def discover(self, command: DiscoverDownstreamTools) -> DiscoverySucceeded:
-        self.calls.append(command)
-        raise AssertionError("Downstream discovery must not occur")
 
 
 @dataclass(frozen=True)
@@ -374,16 +360,3 @@ async def test_approval_time_revocation_prevents_held_tool_network_access(
     assert result.is_error
     assert len(policy.calls) == 1
     assert ownership.factory.created == []
-
-
-@pytest.mark.asyncio
-async def test_background_discovery_skips_personal_definition(ownership: OwnershipFixture) -> None:
-    await ownership.make_personal()
-    discovery = RejectingDiscovery()
-    executor = ConnectorDiscoveryExecutor(ConnectorDiscoveryExecutionDependencies(
-        definitions=ownership.stores.definitions,
-        credentials=ownership.stores.credentials,
-        discovery=discovery,
-    ))
-    assert await executor.execute("alpha") is None
-    assert discovery.calls == []

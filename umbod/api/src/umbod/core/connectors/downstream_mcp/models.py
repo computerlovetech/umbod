@@ -420,10 +420,6 @@ class DiscoveryAdmission(DomainModel):
     aggregate_revision: int
 
 
-class DefinitionDiscoverySucceeded(DiscoverySucceeded):
-    admission: DiscoveryAdmission = Field(repr=False, exclude=True)
-
-
 class DiscoveryFailed(DomainModel):
     status: Literal["failed"] = "failed"
     connector_id: NonEmptyString
@@ -432,10 +428,6 @@ class DiscoveryFailed(DomainModel):
     evidence: DiscoveryFailureEvidence | DiscoveryEvidenceUnavailable = Field(
         default_factory=DiscoveryEvidenceUnavailable, exclude=True, repr=False,
     )
-
-
-class DefinitionDiscoveryFailed(DiscoveryFailed):
-    admission: DiscoveryAdmission = Field(repr=False, exclude=True)
 
 
 DiscoveryResult = Annotated[
