@@ -2,11 +2,12 @@
       <div class="wrap">
         <div class="section-head">
           <div><p class="eyebrow">Try it yourself</p><h2 id="install-title">Get started with Umbod.</h2></div>
-          <p class="section-lead">Run Umbod directly on your computer, or try the Helm deployment on a local Kubernetes cluster.</p>
+          <p class="section-lead">Try single-user Local mode with Python or Docker, or use Helm on a local Kubernetes cluster.</p>
         </div>
 
         <div class="install-tabs" id="install-tabs" role="tablist" aria-label="Installation method" hidden>
           <button type="button" role="tab" id="local-install-tab" aria-controls="local-install-panel">Local (PyPI)</button>
+          <button type="button" role="tab" id="docker-install-tab" aria-controls="docker-install-panel">Docker</button>
           <button type="button" role="tab" id="cluster-install-tab" aria-controls="cluster-install-panel">Kubernetes</button>
         </div>
 
@@ -33,6 +34,44 @@ umbod local serve</code></pre></div>
           </ul>
           <p class="install-note">Open the workspace URL printed at startup. To connect an agent on this computer, use the printed MCP URL. Keep both endpoints private; do not expose or forward their ports.</p>
           <div class="guide-links"><a class="text-link" href="/docs/self-host/local/">Local mode guide <span aria-hidden="true">↗</span></a><a class="text-link" href="/docs/use/connect-agents/#in-local-mode">Connect a local agent <span aria-hidden="true">↗</span></a></div>
+        </div>
+
+        <div class="install-panel" id="docker-install-panel">
+          <div class="install-panel-heading">
+            <h3>Run Umbod in one Docker container</h3>
+            <p class="section-lead">Try the single-user workspace and MCP endpoint without Compose, Kubernetes, or a team account.</p>
+            <p class="requirements">You’ll need Git and Docker Engine 28 or later, or Docker Desktop with an equivalent engine.</p>
+            <p class="install-note">Local mode is for a trusted workstation. On Docker Desktop, other containers may reach host services, so run this only alongside workloads you trust. Keep both ports bound to <code>127.0.0.1</code> and don’t forward them.</p>
+          </div>
+          <ol class="install-steps" role="list">
+            <li>
+              <div class="step-heading"><span class="number" aria-hidden="true">01</span><h4>Build the image</h4></div>
+              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="docker-build-command" aria-label="Copy Docker build commands">Copy</button></div><pre tabindex="0" aria-label="Clone Umbod and build the Docker image"><code id="docker-build-command">git clone --config core.autocrlf=false \
+  https://github.com/computerlovetech/umbod.git
+cd umbod
+docker build -f umbod/api/Dockerfile \
+  -t umbod:local .</code></pre></div>
+            </li>
+            <li>
+              <div class="step-heading"><span class="number" aria-hidden="true">02</span><h4>Create a dedicated network</h4></div>
+              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="docker-network-command" aria-label="Copy Docker network command">Copy</button></div><pre tabindex="0" aria-label="Create a dedicated Docker bridge for Umbod"><code id="docker-network-command">docker network create --driver bridge \
+  --opt com.docker.network.bridge.enable_icc=false \
+  --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 \
+  umbod-local</code></pre></div>
+              <p class="step-note">Create this network once. Don’t attach other containers to it.</p>
+            </li>
+            <li>
+              <div class="step-heading"><span class="number" aria-hidden="true">03</span><h4>Start Umbod</h4></div>
+              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="docker-run-command" aria-label="Copy Docker launch command">Copy</button></div><pre tabindex="0" aria-label="Start the Umbod Local mode container"><code id="docker-run-command">docker run -d --name umbod-local \
+  --network umbod-local --stop-timeout 30 \
+  -p 127.0.0.1:8000:8000 \
+  -p 127.0.0.1:8011:8011 \
+  -v umbod-local:/data umbod:local</code></pre></div>
+              <p class="step-note">Open <a href="http://127.0.0.1:8000" target="_blank" rel="noreferrer">127.0.0.1:8000</a>. Add <code>http://127.0.0.1:8011/mcp</code> as an HTTP MCP server in an agent running on this computer.</p>
+            </li>
+          </ol>
+          <p class="install-note">Stop the container with <code>docker stop umbod-local</code>. The <code>umbod-local</code> volume keeps your data when you replace the container.</p>
+          <div class="guide-links"><a class="text-link" href="/docs/use/connect-agents/#in-local-mode">Connect a local agent <span aria-hidden="true">↗</span></a></div>
         </div>
 
         <div class="install-panel" id="cluster-install-panel">

@@ -79,12 +79,18 @@ test('production build preserves routes, metadata, shared navigation and release
       assert.ok(html.includes(`--version ${release.chartVersion}`));
       assert.ok(html.includes(`${release.chartVersion} chart`));
       assert.match(html, /role="tablist" aria-label="Installation method" hidden>/);
-      for (const [id, label] of [['local-install-panel', 'Local (PyPI)'], ['cluster-install-panel', 'Kubernetes']]) {
+      for (const [id, label] of [['local-install-panel', 'Local (PyPI)'], ['docker-install-panel', 'Docker'], ['cluster-install-panel', 'Kubernetes']]) {
         assert.ok(html.includes(`aria-controls="${id}">${label}</button>`));
         assert.ok(html.includes(`<div class="install-panel" id="${id}">`), `${label} must be readable without JavaScript`);
       }
       assert.ok(html.includes(`uvx --python 3.14 \\\n  'umbod==${release.sdkVersion}' local serve`));
       assert.ok(html.includes(`uv tool install --python 3.14 \\\n  'umbod==${release.sdkVersion}'\numbod local serve`));
+      assert.match(html, /<code id="docker-build-command">[\s\S]*?docker build -f umbod\/api\/Dockerfile/);
+      assert.match(html, /<code id="docker-network-command">docker network create --driver bridge/);
+      const dockerRun = html.match(/<code id="docker-run-command">([\s\S]*?)<\/code>/)?.[1];
+      assert.ok(dockerRun);
+      assert.deepEqual([...dockerRun.matchAll(/-p (\S+)/g)].map(([, port]) => port), ['127.0.0.1:8000:8000', '127.0.0.1:8011:8011']);
+      assert.match(dockerRun, /-v umbod-local:\/data umbod:local$/);
       assert.match(html, /kind create cluster/);
       for (const [, fragment] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes(`id="${fragment}"`), `missing anchor ${fragment}`);
     }

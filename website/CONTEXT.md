@@ -6,8 +6,8 @@ Umbod is one self-hosted, open-source platform for connecting internal APIs and 
 servers, managing group access, and using compatible agents locally or on Kubernetes.
 
 - `/` introduces the platform and leads with Get started at `/#how`.
-- `/#how` opens on the standalone PyPI quickstart, with a Kubernetes tab for the
-  kind and Helm walkthrough. Both options link to their documentation.
+- `/#how` opens on the PyPI quickstart, with tabs for single-container Docker
+  Local mode and the kind and Helm walkthrough. Each links to its documentation.
 - `/enterprise/` remains a working platform entry with the same onboarding.
 - Legacy `/download` and `/download/` links redirect to `/#how`.
 
