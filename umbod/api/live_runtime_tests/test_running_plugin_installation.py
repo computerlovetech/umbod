@@ -104,7 +104,8 @@ def test_running_public_installer_scripts_use_instance_configuration(
             )
             assert response.text.rstrip().endswith('umbod_install "$@"')
         else:
-            assert response.text.startswith("& {\n[CmdletBinding()]\nparam(")
+            powershell_source = response.text.replace("\r\n", "\n")
+            assert powershell_source.startswith("& {\n[CmdletBinding()]\nparam(")
             expressions = [
                 "([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
                 + base64.b64encode(value.encode("utf-8")).decode("ascii") + "')))"
@@ -113,7 +114,7 @@ def test_running_public_installer_scripts_use_instance_configuration(
                     expected_logs_endpoint,
                 )
             ]
-            assert response.text.endswith(
+            assert powershell_source.endswith(
                 "} -BaseUrl " + expressions[0] + " -Harness " + expressions[1]
                 + " -ExpectedEndpoint " + expressions[2] + " -LogsEndpoint " + expressions[3] + "\n"
             )
