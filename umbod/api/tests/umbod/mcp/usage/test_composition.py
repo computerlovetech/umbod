@@ -5,7 +5,7 @@ from fastmcp import Client
 
 from tests.mcp_fixtures import build_test_mcp
 from umbod.config import AppConfig
-from umbod.config.usage import PersonalUsageConfig
+from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.usage.models import OwnedUsageQuery, UsageOwner
 from umbod.core.usage.store import DatabaseUsageStore
 from umbod.mcp.logging.audit.identity import McpAuditIdentityAdapter

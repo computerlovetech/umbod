@@ -1,36 +1,27 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from umbod.core.activation import ActivationStore
 from umbod.core.capabilities.tools.names import PublicToolIdentitySource
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUnitOfWork
-from umbod.core.connectors.downstream_mcp.models import DefinitionDiscoveryFailed, DefinitionDiscoverySucceeded, DiscoveryFailed, DiscoveryResult, DiscoverySucceeded
-from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
-
-from umbod.core.publishing import ConnectorPublishingStore
-from umbod.core.activation import ActivationStore
-from umbod.core.connectors.downstream_mcp.stores import (
-    ConnectorDefinitionStore,
-    ConnectorHealthStore,
-    EncryptedCredentialStore,
-    ToolCatalogStore,
-)
 from umbod.core.connectors.downstream_mcp.probe import DownstreamDiscovery
-from umbod.mcp.connectors.downstream_mcp.capability_notifications import (
+from umbod.core.connectors.downstream_mcp.refresh import ConnectorRefreshJob
+from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionReader, ToolCatalogStore
+from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.publishing import ConnectorPublishingStore
+from umbod.core.signals import SignalPublisher
+
+from .capability_notifications import (
     CapabilityListChangeNotifier,
     NativeCapabilityChangeMonitor,
     NativeCapabilityProjection,
 )
-from umbod.mcp.connectors.downstream_mcp.catalog_reconciliation import (
-    CatalogReconciliationDependencies,
-    DiscoveredCatalogReconciler,
-)
-from umbod.mcp.connectors.downstream_mcp.discovery_execution import (
+from .catalog_reconciliation import NotifyingDiscoveryCommitter
+from .discovery_execution import (
     BoundedConnectorDiscoveryRefresher,
     ConfiguredConnectorRefresher,
-    ConnectorDiscoveryExecutionDependencies,
-    ConnectorDiscoveryExecutor,
 )
-from umbod.mcp.connectors.downstream_mcp.discovery_scheduling import (
+from .discovery_scheduling import (
     ConnectorDiscoverySchedule,
     ConnectorDiscoveryScheduleOptions,
     PeriodicDiscoveryRunner,
@@ -57,10 +48,8 @@ class DownstreamDiscoveryCoordinatorOptions:
 
 @dataclass(frozen=True)
 class DownstreamDiscoveryStores:
-    definitions: ConnectorDefinitionStore
-    credentials: EncryptedCredentialStore
+    definitions: ConnectorDefinitionReader
     catalogs: ToolCatalogStore
-    health: ConnectorHealthStore
     activations: ActivationStore
     publishing: ConnectorPublishingStore
     unit_of_work: DownstreamConnectorUnitOfWork
@@ -74,6 +63,7 @@ class DownstreamDiscoveryAdapters:
     monotonic_clock: Callable[[], float]
     random_source: Callable[[], float]
     identity_source: PublicToolIdentitySource
+    application_failures: SignalPublisher[ApplicationFailure]
 
 
 @dataclass(frozen=True)
@@ -98,7 +88,7 @@ class DownstreamDiscoveryCoordinator:
         await self._components.configured_refresher.refresh(force)
 
     async def refresh_connector(self, connector_id: str) -> None:
-        await self._components.connector_refresher.refresh(connector_id)
+        await self._components.connector_refresher.refresh(connector_id, force=True)
 
     def forget_connector(self, connector_id: str) -> None:
         self._components.connector_refresher.forget(connector_id)
@@ -117,19 +107,15 @@ def create_downstream_discovery_coordinator(
 ) -> DownstreamDiscoveryCoordinator:
     schedule = _create_schedule(adapters, options)
     native_monitor = NativeCapabilityChangeMonitor(adapters.native_capabilities, adapters.notifier)
-    reconciler = _create_reconciler(stores, native_monitor, adapters.identity_source)
-    executor = ConnectorDiscoveryExecutor(
-        ConnectorDiscoveryExecutionDependencies(
-            definitions=stores.definitions,
-            credentials=stores.credentials,
-            discovery=DefinitionBoundDiscovery(adapters.discovery, stores.unit_of_work),
-        )
+    committer = NotifyingDiscoveryCommitter(
+        stores.unit_of_work, stores.catalogs, stores.activations, stores.publishing, native_monitor,
     )
+    job = ConnectorRefreshJob(adapters.discovery, stores.unit_of_work, committer, adapters.identity_source)
     connector_refresher = BoundedConnectorDiscoveryRefresher(
-        executor, reconciler, schedule, options.maximum_concurrency
+        job, schedule, options.maximum_concurrency, adapters.application_failures,
     )
     configured_refresher = ConfiguredConnectorRefresher(
-        stores.definitions, connector_refresher, schedule
+        stores.definitions, connector_refresher, options.maximum_concurrency,
     )
     runner = PeriodicDiscoveryRunner(options.refresh_interval_seconds, configured_refresher.refresh)
     return DownstreamDiscoveryCoordinator(
@@ -152,41 +138,3 @@ def _create_schedule(
         adapters.monotonic_clock,
         adapters.random_source,
     )
-
-
-def _create_reconciler(
-    stores: DownstreamDiscoveryStores,
-    native_monitor: NativeCapabilityChangeMonitor,
-    identity_source: PublicToolIdentitySource,
-) -> DiscoveredCatalogReconciler:
-    return DiscoveredCatalogReconciler(
-        CatalogReconciliationDependencies(
-            stores.catalogs,
-            stores.health,
-            stores.activations,
-            stores.publishing,
-            native_monitor,
-            stores.unit_of_work,
-            identity_source,
-        )
-    )
-
-
-class DefinitionBoundDiscovery:
-    def __init__(self, discovery: DownstreamDiscovery, unit_of_work: DownstreamConnectorUnitOfWork) -> None:
-        self._discovery = discovery
-        self._unit_of_work = unit_of_work
-
-    async def discover(self, request: DiscoverDownstreamTools) -> DiscoveryResult:
-        admission = await self._unit_of_work.admit_discovery(request.definition.connector_id)
-        result = await self._discovery.discover(DiscoverDownstreamTools(
-            definition=admission.definition, credential=admission.credential,
-        ))
-        if isinstance(result, DiscoverySucceeded):
-            return DefinitionDiscoverySucceeded(snapshot=result.snapshot, admission=admission)
-        if isinstance(result, DiscoveryFailed):
-            return DefinitionDiscoveryFailed(
-                connector_id=result.connector_id, attempted_at=result.attempted_at,
-                reason=result.reason, admission=admission,
-            )
-        return result

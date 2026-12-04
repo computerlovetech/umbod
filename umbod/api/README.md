@@ -1,6 +1,6 @@
 # Umbod
 
-Try the Umbod workspace, REST API, and MCP server locally. Install `umbod` in a fresh Python 3.14 virtual environment, then run `umbod local serve`. Open the workspace URL printed at startup. The local service listens on loopback and uses the built-in Test User without a browser sign-in. See the [local installation guide](https://umbod.ai/docs/self-host/local/) for beta installs and migration from the old SDK.
+Try the Umbod workspace, REST API, and MCP server locally. Install `umbod` in a fresh Python 3.14 virtual environment, then run `umbod local serve`. Open the workspace URL printed at startup. The app runs in **Local mode** on loopback without a team sign-in. To connect an agent, use the printed MCP URL and authorize the connection in your client. See the [local installation guide](https://umbod.ai/docs/self-host/local/) for beta installs and migration from the old SDK.
 
 ## Hosting boundary
 

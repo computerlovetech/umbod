@@ -14,7 +14,19 @@ class DownstreamConnectorUnavailableError(DownstreamConnectorConflictError):
     pass
 
 
+class DiscoveryDefinitionMissingError(DownstreamConnectorUnavailableError):
+    pass
+
+
+class PersonalDiscoveryUnavailableError(DownstreamConnectorUnavailableError):
+    pass
+
+
 class ObsoleteDownstreamCatalogError(DownstreamConnectorUnavailableError):
+    pass
+
+
+class DiscoveryResultConnectorMismatchError(ValueError):
     pass
 
 

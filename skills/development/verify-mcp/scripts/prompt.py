@@ -2,19 +2,24 @@
 
     python3 skills/development/verify-mcp/scripts/prompt.py {codex|claude} URL "PROMPT"
 
-URL is the one serve.py printed. The server is attached for this single run and
-never written to the agent's saved configuration. The agent starts in an empty
-temporary directory without local write tools, and has 5 minutes.
+URL is the one serve.py printed. The agent has no local write tools and 5 minutes.
 
 It prints the tool calls the agent made, its final reply, and the path of the
 full transcript. The reply is the agent's own claim: check what the server
 stores with call_mcp.py before believing it.
 
-Each agent is started without your own agent environment as far as its CLI
-allows while still using your saved login. Claude Code: no settings, hooks,
-plugins, skills, commands or other MCP servers. Codex: no config.toml, saved MCP
-servers, apps, plugins, hooks, memories or rules; it has no switch for your
-global AGENTS.md or personal skills and still loads both.
+Every run gets a new home directory and an empty working directory, both deleted
+afterwards, and none of your environment variables beyond PATH, USER and LANG.
+Your own skills, instructions, settings, plugins, hooks and MCP servers are
+therefore out of the agent's reach; only its login comes from you:
+
+- Codex uses your saved login, linked into the new home.
+- Claude Code cannot reach its saved login from another home. Run
+  `claude setup-token` once and export the token as VERIFY_MCP_CLAUDE_TOKEN
+  where non-interactive shells see it (~/.zshenv for zsh).
+
+A Claude Code run fails if it still reports a skill, command, plugin or MCP
+server other than its built-in ones and the throwaway server.
 """
 
 import argparse
@@ -31,13 +36,16 @@ SERVER = "umbod"
 TIMEOUT_SECONDS = 300
 TOKEN = "verify-mcp-lab"  # The administrator server's sign-in; the ordinary server ignores it.
 TOKEN_VARIABLE = "VERIFY_MCP_LAB_TOKEN"
+CLAUDE_LOGIN_VARIABLE = "VERIFY_MCP_CLAUDE_TOKEN"
+KEPT_VARIABLES = ("PATH", "USER", "LANG")
+CLAUDE_MODEL = "claude-fable-5-2"  # A new home has no model setting, so Claude Code would pick its own default.
 
 
 def codex_command(url: str, prompt: str) -> list[str]:
     return [
         "codex", "exec",
-        "--ignore-user-config", "--ignore-rules",
-        "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "memories",
+        # These two come with the login rather than the home directory.
+        "--disable", "apps", "--disable", "plugins",
         "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--json",
         "-c", f"mcp_servers.{SERVER}.url={json.dumps(url)}",
         "-c", f'mcp_servers.{SERVER}.bearer_token_env_var="{TOKEN_VARIABLE}"',
@@ -51,8 +59,8 @@ def claude_command(url: str, prompt: str) -> list[str]:
     servers = {"mcpServers": {SERVER: {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {TOKEN}"}}}}
     resources = "ListMcpResourcesTool,ReadMcpResourceTool"
     return [
-        "claude", "--print",
-        # Not --safe-mode, which also drops the --mcp-config server; not --bare, which cannot use a saved login.
+        "claude", "--print", "--model", CLAUDE_MODEL,
+        # The new home already has none of these; the flags keep it so if a later version looks elsewhere.
         "--setting-sources", "", "--disable-slash-commands",
         "--strict-mcp-config", "--mcp-config", json.dumps(servers),
         "--tools", f"Read,Glob,Grep,ToolSearch,{resources}",
@@ -62,16 +70,42 @@ def claude_command(url: str, prompt: str) -> list[str]:
     ]
 
 
+def codex_home(home: Path) -> dict[str, str]:
+    """Give Codex a new CODEX_HOME holding nothing but a link to the saved login."""
+    saved = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+    if not saved.exists():
+        sys.exit(f"Codex is not logged in: {saved} is missing. Run `codex login`.")
+    codex = home / ".codex"
+    codex.mkdir()
+    (codex / "auth.json").symlink_to(saved)
+    return {"CODEX_HOME": str(codex), TOKEN_VARIABLE: TOKEN}
+
+
+def claude_home(home: Path) -> dict[str, str]:
+    """Give Claude Code a new, empty configuration directory and the login token."""
+    login = os.environ.get(CLAUDE_LOGIN_VARIABLE)
+    if not login:
+        sys.exit(f"{CLAUDE_LOGIN_VARIABLE} is not set. Run `claude setup-token` once and export the token under that name.")
+    claude = home / ".claude"
+    claude.mkdir()
+    return {"CLAUDE_CONFIG_DIR": str(claude), "CLAUDE_CODE_OAUTH_TOKEN": login}
+
+
 COMMANDS = {"codex": codex_command, "claude": claude_command}
+HOMES = {"codex": codex_home, "claude": claude_home}
 
 
-def run(command: list[str], transcript: Path) -> tuple[int | None, float]:
-    """Run the agent in an empty directory; the exit code is None when it ran out of time."""
+def run(agent: str, command: list[str], transcript: Path) -> tuple[int | None, float]:
+    """Run the agent in a new home and an empty directory; the exit code is None when it ran out of time."""
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="verify-mcp-") as workdir, transcript.open("wb") as output:
+    with tempfile.TemporaryDirectory(prefix="verify-mcp-", ignore_cleanup_errors=True) as root, transcript.open("wb") as output:
+        home, workdir = Path(root, "home"), Path(root, "work")
+        home.mkdir()
+        workdir.mkdir()
+        kept = {name: os.environ[name] for name in KEPT_VARIABLES if name in os.environ}
         process = subprocess.Popen(
             command, cwd=workdir, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-            env=os.environ | {TOKEN_VARIABLE: TOKEN}, start_new_session=True,
+            env=kept | {"HOME": str(home), "TERM": "dumb"} | HOMES[agent](home), start_new_session=True,
         )
         try:
             exit_code: int | None = process.wait(TIMEOUT_SECONDS)
@@ -116,6 +150,20 @@ def summary(agent: str, transcript: Path) -> tuple[list[str], str]:
     return calls, reply
 
 
+def leaks(agent: str, transcript: Path) -> list[str]:
+    """What Claude Code reports having loaded beyond its built-ins and the throwaway server."""
+    if agent != "claude":
+        return []  # Codex reports no such list.
+    started = next((event for event in events(transcript) if event.get("subtype") == "init"), None)
+    if started is None:
+        return ["no startup report"]
+    found = [f"skill {name}" for name in started["skills"]]
+    found += [f"command {name}" for name in started["slash_commands"]]
+    found += [f"plugin {plugin['source']}" for plugin in started["plugins"] if not plugin["source"].endswith("@builtin")]
+    found += [f"MCP server {server['name']}" for server in started["mcp_servers"] if server["name"] != SERVER]
+    return found
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("agent", choices=sorted(COMMANDS))
@@ -126,8 +174,9 @@ def main() -> int:
     handle, name = tempfile.mkstemp(prefix=f"verify-mcp-{arguments.agent}-", suffix=".jsonl")
     os.close(handle)
     transcript = Path(name)
-    exit_code, seconds = run(COMMANDS[arguments.agent](arguments.url, arguments.prompt), transcript)
+    exit_code, seconds = run(arguments.agent, COMMANDS[arguments.agent](arguments.url, arguments.prompt), transcript)
     calls, reply = summary(arguments.agent, transcript)
+    leaked = leaks(arguments.agent, transcript)
 
     ended = "ran out of time" if exit_code is None else f"exit code {exit_code}"
     print(f"{arguments.agent}: {ended}, {seconds:.0f}s")
@@ -136,7 +185,9 @@ def main() -> int:
         print(f"  {call if len(call) <= 300 else call[:300] + '...'}")
     print(f"Reply (the agent's claim, not evidence):\n  {reply or '(none)'}")
     print(f"Transcript: {transcript}")
-    return 0 if exit_code == 0 else 1
+    if leaked:
+        print(f"Not a clean run, discard it. The agent loaded: {', '.join(leaked)}")
+    return 0 if exit_code == 0 and not leaked else 1
 
 
 if __name__ == "__main__":

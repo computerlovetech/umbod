@@ -5,7 +5,7 @@ from uuid import UUID
 from fastmcp.tools.base import ToolResult
 from mcp.types import ResourceLink, TextContent
 from umbod.proxies import PydanticModel
-from umbod.config.app import validate_site_origin
+from umbod.hosting.config import validate_site_origin
 from umbod.core.filesystem.access import CallerNodeSummary
 from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.models import NodeKind

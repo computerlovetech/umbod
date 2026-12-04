@@ -92,6 +92,7 @@ def mount_frontend(
     if type(filesystem_preview_max_bytes) is not int or not 1 <= filesystem_preview_max_bytes <= 2**53 - 1:
         raise ValueError("Filesystem preview limit must be a positive JavaScript-safe integer")
     public_config = {
+        "mode": "local",
         "apiBaseUrl": "/api",
         "mcpBaseUrl": _mcp_base_url(mcp_origin),
         "filesystemPreviewMaxBytes": filesystem_preview_max_bytes,

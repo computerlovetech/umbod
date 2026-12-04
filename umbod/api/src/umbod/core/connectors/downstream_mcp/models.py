@@ -19,6 +19,10 @@ from pydantic.types import JsonValue
 from umbod.proxies import Model
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.capabilities.tools.names import ToolNamePrefix, normalize_tool_name_prefix
+from umbod.core.connectors.downstream_mcp.discovery_evidence import (
+    DiscoveryEvidenceUnavailable,
+    DiscoveryFailureEvidence,
+)
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthSettings,
     legacy_personal_oauth_settings,
@@ -416,19 +420,14 @@ class DiscoveryAdmission(DomainModel):
     aggregate_revision: int
 
 
-class DefinitionDiscoverySucceeded(DiscoverySucceeded):
-    admission: DiscoveryAdmission = Field(repr=False, exclude=True)
-
-
 class DiscoveryFailed(DomainModel):
     status: Literal["failed"] = "failed"
     connector_id: NonEmptyString
     attempted_at: datetime
     reason: NonEmptyString
-
-
-class DefinitionDiscoveryFailed(DiscoveryFailed):
-    admission: DiscoveryAdmission = Field(repr=False, exclude=True)
+    evidence: DiscoveryFailureEvidence | DiscoveryEvidenceUnavailable = Field(
+        default_factory=DiscoveryEvidenceUnavailable, exclude=True, repr=False,
+    )
 
 
 DiscoveryResult = Annotated[

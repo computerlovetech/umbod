@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 from collections.abc import Callable
 from functools import partial
 from socket import socket
@@ -10,10 +11,13 @@ from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
 from umbod.config.telemetry import TelemetryAppConfig
+from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.listeners import (
+    DEFAULT_LISTENER_STARTUP,
     HttpListener,
+    ListenerStartup,
     capture_shutdown_signals,
-    serve_listeners,
+    serve_configured_listeners,
 )
 from umbod.hosting.shutdown import ProcessShutdownDeadline
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider, create_configured_analytics_runtime
@@ -58,7 +62,10 @@ async def serve_api(
     port: int,
     shutdown_requested: asyncio.Event,
 ) -> None:
-    await serve_configured_api(settings, host, port, shutdown_requested, configure_app=_retain_rest_app)
+    await serve_configured_api(
+        settings, host, port, shutdown_requested,
+        configure_app=_retain_rest_app, listener_startup=DEFAULT_LISTENER_STARTUP,
+    )
 
 
 async def serve_configured_api(
@@ -68,6 +75,7 @@ async def serve_configured_api(
     shutdown_requested: asyncio.Event,
     *,
     configure_app: Callable[[FastAPI], None],
+    listener_startup: ListenerStartup,
 ) -> None:
     validate_listener_ports(settings, port)
     runtime = create_configured_analytics_runtime(settings)
@@ -109,7 +117,7 @@ async def serve_configured_api(
                     log_level=settings.runtime.log_level,
                 )
             )
-        await serve_listeners(tuple(listeners), shutdown_requested)
+        await serve_configured_listeners(tuple(listeners), shutdown_requested, listener_startup=listener_startup)
     finally:
         shutdown_requested.set()
         async with asyncio.timeout(10):
@@ -160,7 +168,11 @@ def _run_reloaded_api(*, host: str, port: int, sockets: list[socket]) -> None:
         raise ValueError("The API host binds its own listener sockets")
     settings = load_server_app_config(".env")
     configure_logging(settings.runtime.app_name, settings.runtime.log_level)
-    _run_configured_api(settings, host, port)
+    try:
+        _run_configured_api(settings, host, port)
+    except ListenerBindError as error:
+        sys.stderr.write(f"{format_listener_bind_error(error)}\n")
+        raise SystemExit(1) from None
 
 
 def run_api_server(settings: AppConfig, host: str, port: int, reload: bool) -> None:

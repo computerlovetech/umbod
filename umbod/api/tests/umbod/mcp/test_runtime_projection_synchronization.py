@@ -1,10 +1,13 @@
 import asyncio
+import json
+from traceback import extract_tb
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import DEFAULT, AsyncMock, Mock
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from fastmcp.server.http import StarletteWithLifespan
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
@@ -15,6 +18,9 @@ from tests.support.messaging import InMemoryEventStreamFactory
 from messaging.models import MessagingEvent, StreamEvent
 from messaging.ports import EventCheckpointStore, EventStream
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind, NoFailureContext
+from umbod.core.signals import SignalPublisher
+from umbod.logging import OpenTelemetryJsonFormatter, create_application_failure_signal
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoverySnapshot
 from umbod.mcp.messaging import RuntimeProjectionHealth, RuntimeProjectionSynchronizer
 from umbod.mcp.public_app import DynamicPublicMcpDispatcher
@@ -33,8 +39,30 @@ def checkpoints() -> EventCheckpointStore:
     return InMemoryEventCheckpointStoreFactory(InMemoryEventCheckpointStoreMessages()).create()
 
 
-def _synchronizer(events: EventStream, checkpoints: EventCheckpointStore, reconcile: Callable[[], Awaitable[None]], health: RuntimeProjectionHealth) -> RuntimeProjectionSynchronizer:
-    return RuntimeProjectionSynchronizer(events, checkpoints, reconcile, health, interval_seconds=1.0, batch_limit=1)
+def _synchronizer(
+    events: EventStream,
+    checkpoints: EventCheckpointStore,
+    reconcile: Callable[[], Awaitable[None]],
+    health: RuntimeProjectionHealth,
+    application_failures: SignalPublisher[ApplicationFailure] | None = None,
+) -> RuntimeProjectionSynchronizer:
+    return RuntimeProjectionSynchronizer(
+        events, checkpoints, reconcile, health, interval_seconds=1.0, batch_limit=1,
+        application_failures=application_failures if application_failures is not None else CapturingApplicationFailures(),
+    )
+
+
+def _projection_failure(failures: CapturingApplicationFailures, phase: str, stage: str, acknowledged: int) -> ApplicationFailure:
+    event, = failures.events
+    assert event.kind is ApplicationFailureKind.MCP_RUNTIME_PROJECTION
+    assert event.correlation == NoFailureContext()
+    attributes = dict(event.attributes)
+    assert attributes["component"] == "mcp_runtime_projection"
+    assert attributes["projection.phase"] == phase
+    assert attributes["projection.stage"] == stage
+    assert type(attributes["projection.last_applied_sequence"]) is int
+    assert attributes["projection.last_applied_sequence"] == acknowledged
+    return event
 
 
 @pytest.mark.asyncio
@@ -66,15 +94,21 @@ async def test_bootstrap_fences_many_historical_pages_before_one_hydration_and_r
     calls: list[int] = []
 
     async def reconcile() -> None:
+        assert not health.ready
         calls.append(len(calls))
         if len(calls) == 1:
             await events.append(MessagingEvent(event_type='connector.discovery.changed', subject='connector'))
 
-    synchronizer = RuntimeProjectionSynchronizer(events, checkpoints, reconcile, health, interval_seconds=1.0, batch_limit=2)
+    failures = CapturingApplicationFailures()
+    synchronizer = RuntimeProjectionSynchronizer(
+        events, checkpoints, reconcile, health, interval_seconds=1.0, batch_limit=2,
+        application_failures=failures,
+    )
     await synchronizer.bootstrap()
     assert calls == [0, 1]
     assert health.last_applied_sequence == 8
     assert health.ready
+    assert not failures.events
 
 
 @pytest.mark.asyncio
@@ -151,44 +185,263 @@ async def test_bootstrap_and_polling_serialize_projection_and_checkpoint_publica
 
 
 @pytest.mark.asyncio
-async def test_failed_application_closes_discovery_and_retries_without_checkpoint_advance(events: EventStream, checkpoints: EventCheckpointStore) -> None:
+@pytest.mark.parametrize("stage", ["checkpoint_read", "event_read", "reconcile", "checkpoint_write"])
+async def test_failed_poll_reports_once_and_retries_from_acknowledged_checkpoint(
+    events: EventStream, checkpoints: EventCheckpointStore, stage: str,
+) -> None:
+    await events.append(MessagingEvent(event_type="connector.discovery.changed", subject="connector"))
     health = RuntimeProjectionHealth()
+    failures = CapturingApplicationFailures()
+    reader = Mock(spec=EventStream, wraps=events)
+    store = Mock(spec=EventCheckpointStore, wraps=checkpoints)
     reconcile = AsyncMock()
-    synchronizer = _synchronizer(events, checkpoints, reconcile, health)
+    synchronizer = _synchronizer(reader, store, reconcile, health, failures)
     await synchronizer.bootstrap()
-    await events.append(MessagingEvent(event_type='connector.discovery.changed', subject='connector'))
-    reconcile.side_effect = RuntimeError('projection failed')
+    await events.append(MessagingEvent(event_type="connector.discovery.changed", subject="connector"))
+    store.reset_mock()
+    operation = {
+        "checkpoint_read": store.get_last_processed_sequence,
+        "event_read": reader.list_after,
+        "reconcile": reconcile,
+        "checkpoint_write": store.save_last_processed_sequence,
+    }[stage]
+    error = TimeoutError("projection adapter timed out")
+    operation.side_effect = error
 
-    with pytest.raises(RuntimeError, match='projection failed'):
+    with pytest.raises(TimeoutError) as raised:
         await synchronizer.poll_once()
 
-    assert not health.ready
-    assert health.last_applied_sequence == 0
-    reconcile.side_effect = None
-    await synchronizer.poll_once()
-    assert health.ready
+    assert raised.value is error
+    event = _projection_failure(failures, "poll", stage, 1)
+    assert dict(event.attributes)["exception.type"] == "TimeoutError"
+    assert not health.ready and health.failed
     assert health.last_applied_sequence == 1
+    assert [call.args[1] for call in store.save_last_processed_sequence.await_args_list] == (
+        [2] if stage == "checkpoint_write" else []
+    )
+
+    operation.side_effect = None
+    assert await synchronizer.poll_once()
+    assert health.ready and not health.failed
+    assert health.last_applied_sequence == 2
+    assert failures.events == [event]
 
 
 @pytest.mark.asyncio
-async def test_background_consumer_retries_failed_event_and_stops_with_owner(events: EventStream, checkpoints: EventCheckpointStore, caplog: pytest.LogCaptureFixture) -> None:
-    await events.append(MessagingEvent(event_type='connector.discovery.changed', subject='connector'))
+@pytest.mark.parametrize(
+    ("stage", "invocation", "acknowledged", "writes"),
+    [
+        pytest.param("checkpoint_read", 1, 0, [], id="initial-checkpoint"),
+        pytest.param("event_read", 2, 0, [], id="later-history-page"),
+        pytest.param("reconcile", 1, 0, [], id="initial-hydration"),
+        pytest.param("checkpoint_write", 1, 0, [2], id="initial-fence"),
+        pytest.param("checkpoint_read", 3, 3, [2, 3], id="catch-up-checkpoint"),
+        pytest.param("event_read", 5, 3, [2, 3], id="catch-up-event-read"),
+        pytest.param("reconcile", 3, 3, [2, 3], id="catch-up-reconcile"),
+        pytest.param("checkpoint_write", 3, 3, [2, 3, 4], id="catch-up-write"),
+    ],
+)
+async def test_failed_bootstrap_reports_its_stage_once_and_preserves_prior_saves(
+    events: EventStream, checkpoints: EventCheckpointStore, stage: str, invocation: int,
+    acknowledged: int, writes: list[int],
+) -> None:
+    change = MessagingEvent(event_type="connector.discovery.changed", subject="connector")
+    await events.append(change)
+    await events.append(change)
     health = RuntimeProjectionHealth()
-    attempts: list[int] = []
+    failures = CapturingApplicationFailures()
+    reader = Mock(spec=EventStream, wraps=events)
+    store = Mock(spec=EventCheckpointStore, wraps=checkpoints)
+
+    async def hydrate() -> None:
+        assert not health.ready
+        if store.save_last_processed_sequence.await_count == 0:
+            await events.append(change)
+            await events.append(change)
+
+    reconcile = AsyncMock(wraps=hydrate)
+    synchronizer = _synchronizer(reader, store, reconcile, health, failures)
+    operation = {
+        "checkpoint_read": store.get_last_processed_sequence,
+        "event_read": reader.list_after,
+        "reconcile": reconcile,
+        "checkpoint_write": store.save_last_processed_sequence,
+    }[stage]
+    error = RuntimeError("projection adapter failed")
+    operation.side_effect = [DEFAULT] * (invocation - 1) + [error]
+
+    with pytest.raises(RuntimeError) as raised:
+        await synchronizer.bootstrap()
+
+    assert raised.value is error
+    _projection_failure(failures, "bootstrap", stage, acknowledged)
+    assert not health.ready and health.failed
+    assert health.last_applied_sequence == acknowledged
+    assert [call.args[1] for call in store.save_last_processed_sequence.await_args_list] == writes
+    consumer_id = store.get_last_processed_sequence.await_args.args[0]
+    assert await checkpoints.get_last_processed_sequence(consumer_id) == acknowledged
+
+
+@pytest.mark.asyncio
+async def test_background_retries_each_failed_batch_then_drains_and_stops(
+    events: EventStream, checkpoints: EventCheckpointStore, caplog: pytest.LogCaptureFixture,
+) -> None:
+    await events.append(MessagingEvent(event_type="connector.discovery.changed", subject="connector"))
+    health = RuntimeProjectionHealth()
+    failures = CapturingApplicationFailures()
+    signal = create_application_failure_signal()
+    signal.connect("capture", failures.send)
+    store = Mock(spec=EventCheckpointStore, wraps=checkpoints)
+    idle = asyncio.Event()
+    calls: list[str] = []
+    loop = asyncio.get_running_loop()
+
+    async def read(sequence: int, limit: int) -> list[StreamEvent]:
+        calls.append(f"read:{sequence}")
+        batch = await events.list_after(sequence, limit)
+        if not batch:
+            idle.set()
+        return batch
 
     async def reconcile() -> None:
-        attempts.append(len(attempts))
-        if len(attempts) == 1:
-            raise RuntimeError('sensitive payload must not be logged')
-        synchronizer.stop()
+        calls.append("apply")
+        loop.call_soon(calls.append, "yield")
+        if calls.count("apply") <= 2:
+            raise RuntimeError("sensitive payload")
 
-    synchronizer = RuntimeProjectionSynchronizer(events, checkpoints, reconcile, health, interval_seconds=0.001, batch_limit=100)
-    await asyncio.wait_for(synchronizer.run(), timeout=1)
-    assert len(attempts) == 2
+    reader = Mock(spec=EventStream)
+    reader.list_after.side_effect = read
+    synchronizer = RuntimeProjectionSynchronizer(
+        reader, store, reconcile, health, interval_seconds=0.001, batch_limit=100,
+        application_failures=signal,
+    )
+    task = asyncio.create_task(synchronizer.run())
+    try:
+        await asyncio.wait_for(idle.wait(), timeout=1)
+    finally:
+        synchronizer.stop()
+        await asyncio.wait_for(task, timeout=1)
+
+    assert calls == ["read:0", "apply", "yield", "read:0", "apply", "yield", "read:0", "apply", "read:1", "yield"]
+    assert [call.args[1] for call in store.save_last_processed_sequence.await_args_list] == [1]
     assert health.last_applied_sequence == 1
-    assert health.ready
-    assert 'retrying without advancing checkpoint' in caplog.text
-    assert 'sensitive payload' not in caplog.text
+    assert health.ready and not health.failed
+    assert len(failures.events) == len(caplog.records) == 2
+    assert failures.events[0] == failures.events[1]
+    for event, record in zip(failures.events, caplog.records, strict=True):
+        assert event.kind is ApplicationFailureKind.MCP_RUNTIME_PROJECTION
+        assert dict(event.attributes)["projection.phase"] == "poll"
+        assert dict(event.attributes)["projection.stage"] == "reconcile"
+        assert dict(event.attributes)["projection.last_applied_sequence"] == 0
+        assert record.levelname == "ERROR"
+        assert record.getMessage() == "MCP runtime projection synchronization failed"
+        assert record.exc_info is None
+    assert "sensitive payload" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_stop_wakes_background_projection_with_no_pending_events(
+    events: EventStream, checkpoints: EventCheckpointStore,
+) -> None:
+    reader = Mock(spec=EventStream, wraps=events)
+    idle = asyncio.Event()
+
+    async def read(sequence: int, limit: int) -> list[StreamEvent]:
+        idle.set()
+        return await events.list_after(sequence, limit)
+
+    reader.list_after.side_effect = read
+    failures = CapturingApplicationFailures()
+    synchronizer = _synchronizer(reader, checkpoints, AsyncMock(), RuntimeProjectionHealth(), failures)
+    task = asyncio.create_task(synchronizer.run())
+    try:
+        await asyncio.wait_for(idle.wait(), timeout=1)
+    finally:
+        synchronizer.stop()
+        await asyncio.wait_for(task, timeout=0.5)
+    reader.list_after.assert_awaited_once()
+    assert not failures.events
+
+
+@pytest.mark.asyncio
+async def test_empty_poll_reports_only_failed_recovery_without_saving(
+    events: EventStream, checkpoints: EventCheckpointStore,
+) -> None:
+    health = RuntimeProjectionHealth()
+    failures = CapturingApplicationFailures()
+    store = Mock(spec=EventCheckpointStore, wraps=checkpoints)
+    reconcile = AsyncMock()
+    synchronizer = _synchronizer(events, store, reconcile, health, failures)
+    await synchronizer.bootstrap()
+    store.reset_mock()
+    store.get_last_processed_sequence.side_effect = RuntimeError("checkpoint unavailable")
+    with pytest.raises(RuntimeError):
+        await synchronizer.poll_once()
+    failures.events.clear()
+    store.get_last_processed_sequence.side_effect = None
+    error = RuntimeError("recovery failed")
+    reconcile.side_effect = [error, DEFAULT]
+
+    with pytest.raises(RuntimeError) as raised:
+        await synchronizer.poll_once()
+    assert raised.value is error
+    event = _projection_failure(failures, "poll", "reconcile", 0)
+    assert health.failed and not health.ready
+    assert not await synchronizer.poll_once()
+    assert health.ready and not health.failed
+    assert failures.events == [event]
+    store.save_last_processed_sequence.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_nested_projection_failure_is_safe_in_the_event_and_single_error_record(
+    events: EventStream, checkpoints: EventCheckpointStore, caplog: pytest.LogCaptureFixture,
+) -> None:
+    await events.append(MessagingEvent(event_type="connector.discovery.changed", subject="connector"))
+    failures = CapturingApplicationFailures()
+    signal = create_application_failure_signal()
+    signal.connect("capture", failures.send)
+    health = RuntimeProjectionHealth()
+    error = RuntimeError("private-payload", {"Authorization": "private-token"})
+
+    async def reconcile() -> None:
+        private_local = {"endpoint": "https://private.example/mcp"}
+        try:
+            raise ValueError("private-credential", private_local)
+        except ValueError as cause:
+            raise error from cause
+
+    store = Mock(spec=EventCheckpointStore, wraps=checkpoints)
+    synchronizer = _synchronizer(events, store, reconcile, health, signal)
+    with pytest.raises(RuntimeError) as raised:
+        await synchronizer.poll_once()
+
+    assert raised.value is error
+    assert [frame.name for frame in extract_tb(raised.value.__traceback__)][-1] == "reconcile"
+    event = _projection_failure(failures, "poll", "reconcile", 0)
+    with pytest.raises(ValidationError, match="frozen"):
+        event.kind = ApplicationFailureKind.AUDIT_SINK
+    assert type(event.attributes) is tuple
+    assert all(type(attribute) is tuple for attribute in event.attributes)
+    record, = caplog.records
+    assert record.exc_info is None
+    formatted = OpenTelemetryJsonFormatter("test").format(record)
+    payload = json.loads(formatted)
+    assert payload["severity_text"] == "ERROR"
+    assert payload["body"] == "MCP runtime projection synchronization failed"
+    assert payload["attributes"] == {"logger.name": "umbod.application.failure", **dict(event.attributes)}
+    assert "trace_id" not in payload and "span_id" not in payload
+    assert payload["attributes"]["exception.type"] == "RuntimeError"
+    stacktrace = payload["attributes"]["exception.stacktrace"]
+    assert 0 < len(stacktrace) <= 4096
+    assert "in reconcile" in stacktrace
+    assert "ValueError: [message omitted]" in stacktrace
+    assert "RuntimeError: [message omitted]" in stacktrace
+    consumer_id = store.get_last_processed_sequence.await_args.args[0]
+    for evidence in (event.model_dump_json(), formatted, caplog.text):
+        assert "private" not in evidence
+        assert "Authorization" not in evidence
+        assert consumer_id not in evidence
 
 
 @pytest.mark.asyncio
@@ -239,17 +492,51 @@ async def test_restart_rebuilds_and_replays_even_with_prior_worker_checkpoint(ev
 
 
 @pytest.mark.asyncio
-async def test_cancellation_during_apply_does_not_advance_checkpoint(events: EventStream, checkpoints: EventCheckpointStore) -> None:
-    await events.append(MessagingEvent(event_type='connector.discovery.changed', subject='connector'))
+@pytest.mark.parametrize("already_failed", [False, True])
+async def test_cancellation_during_apply_preserves_health_without_publishing_or_saving(
+    events: EventStream, checkpoints: EventCheckpointStore, already_failed: bool,
+) -> None:
+    change = MessagingEvent(event_type="connector.discovery.changed", subject="connector")
+    await events.append(change)
     health = RuntimeProjectionHealth()
-    reconcile = AsyncMock(side_effect=asyncio.CancelledError())
-    synchronizer = _synchronizer(events, checkpoints, reconcile, health)
-    with pytest.raises(asyncio.CancelledError):
-        await synchronizer.poll_once()
-    assert health.last_applied_sequence == 0
-    reconcile.side_effect = None
-    await synchronizer.poll_once()
+    failures = CapturingApplicationFailures()
+    store = Mock(spec=EventCheckpointStore, wraps=checkpoints)
+    reconcile = AsyncMock()
+    synchronizer = _synchronizer(events, store, reconcile, health, failures)
+    await synchronizer.bootstrap()
+    await events.append(change)
+    if already_failed:
+        reconcile.side_effect = RuntimeError("projection adapter failed")
+        with pytest.raises(RuntimeError):
+            await synchronizer.poll_once()
+    events_before = failures.events.copy()
+    store.reset_mock()
+    entered = asyncio.Event()
+
+    async def blocked_reconciliation() -> None:
+        entered.set()
+        await asyncio.Future[None]()
+
+    reconcile.side_effect = blocked_reconciliation
+    task = asyncio.create_task(synchronizer.poll_once())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert health.failed is already_failed
+    assert health.ready is not already_failed
     assert health.last_applied_sequence == 1
+    assert failures.events == events_before
+    store.save_last_processed_sequence.assert_not_awaited()
+
+    reconcile.side_effect = None
+    assert await synchronizer.poll_once()
+    assert health.ready and not health.failed
+    assert health.last_applied_sequence == 2
+    assert failures.events == events_before
 
 
 @pytest.mark.asyncio

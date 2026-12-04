@@ -2,6 +2,8 @@ import { render } from 'svelte/server';
 import { Window } from 'happy-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import ErrorPage from './+error.svelte';
+import { resolveWorkspaceSession } from '#lib/workspace/session-presentation.js';
+import { workspaceSessionKey } from '#lib/workspace/workspace-session-context.js';
 import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
 
 const state = vi.hoisted(() => ({ page: { status: 401, error: { message: 'private diagnostics and token' } } }));
@@ -28,6 +30,15 @@ describe('root error page', () => {
     expect(actions.includes('Log out')).toBe(status === 401 || status === 403);
     expect(logout).not.toHaveBeenCalled();
     expect(assign).not.toHaveBeenCalled();
+  });
+
+  test.each([401, 403])('Local mode shows denial without account actions for %s', (status): void => {
+    state.page.status = status;
+    const session = { presentation: () => resolveWorkspaceSession('local'), accountContent: () => undefined };
+    const { body } = render(ErrorPage, { context: new Map([[workspaceSessionKey, session]]) });
+    expect(body).toContain('Access denied');
+    expect(body).toContain('unavailable in your local workspace');
+    expect(body).not.toMatch(/Sign in|Log out/);
   });
 
   test('navigates only when the explicit sign-in action is invoked', () => {

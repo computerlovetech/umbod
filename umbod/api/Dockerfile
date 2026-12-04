@@ -24,7 +24,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 FROM python:3.14-slim AS python-runtime
-RUN mkdir /runtime-libs && cp /usr/lib/*/libsqlite3.so.0* /runtime-libs/
+RUN mkdir /runtime-libs && cp /usr/lib/*/libsqlite3.so.0* /usr/lib/*/libffi.so.8* /runtime-libs/
 
 FROM gcr.io/distroless/cc-debian13
 
@@ -37,6 +37,8 @@ COPY --from=builder /app/.venv ./.venv
 ENV PATH="/app/.venv/bin:$PATH"
 ENV LD_LIBRARY_PATH="/usr/local/lib"
 ENV PORT=8000
+
+RUN ["/app/.venv/bin/python", "-c", "import psycopg"]
 
 EXPOSE 8000 8001 8011 8012
 

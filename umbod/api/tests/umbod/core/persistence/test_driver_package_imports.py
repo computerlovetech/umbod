@@ -105,6 +105,18 @@ def test_infrastructure_package_exports_public_kernel() -> None:
 
 def test_infrastructure_public_surface_is_composition_only() -> None:
     assert set(infrastructure.__all__) == {
+        'FilesystemContentConfig',
+        'InMemoryFilesystemContentConfig',
+        'LocalFilesystemContentConfig',
+        'S3FilesystemContentConfig',
+        'OtlpReceiverConfig',
+        'InMemoryConnectorStoreConfig',
+        'PostgreSQLConnectorStoreConfig',
+        'PostgreSQLOperatorFields',
+        'ConnectorStoreConfig',
+        'SQLiteConnectorStoreConfig',
+        'TelemetryAnalyticsConfig',
+        'validate_telemetry_analytics_sqlite_path',
         'OutboundHttpBackend',
         'OutboundHttpClientFactory',
         'OutboundHttpClientOptions',
@@ -362,6 +374,10 @@ def test_importing_neutral_capability_override_modules_does_not_load_drivers() -
 
 def test_personal_identity_policy_does_not_load_persistence_drivers() -> None:
     _assert_import_does_not_load_persistence_drivers('umbod.core.connectors.downstream_mcp.personal.connections.principal')
+
+
+def test_downstream_settings_adapter_import_does_not_load_infrastructure() -> None:
+    _assert_import_does_not_load_persistence_drivers('umbod.core.connectors.downstream_mcp.adapters.settings')
 
 
 def test_infrastructure_contains_only_approved_io_composition_and_drivers() -> None:

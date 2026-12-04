@@ -4,8 +4,7 @@ from umbod.mcp.connectors.downstream_mcp.ports import DownstreamClientFactory
 from umbod.mcp.connectors.downstream_mcp.namespaces import PersonalToolNamespaceSnapshot
 from umbod.mcp.connectors.downstream_mcp.resource_access import AccessCheckedTemplate, SharedDownstreamPrompt, SharedDownstreamResource
 
-import logging
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from umbod.mcp.connector_scope import _REQUEST_CONNECTOR_SCOPE as _REQUEST_CONNECTOR_SCOPE
@@ -56,82 +55,12 @@ from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolRunt
 from umbod.mcp.signals import McpSignals, McpToolExecutionPipelineFactory, McpToolIdentity, ToolInventoryObserved
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoverySnapshot
 from umbod.mcp.connectors.downstream_mcp.inventory import shared_tool_inventory
+from umbod.mcp.connectors.downstream_mcp.capability_index import DownstreamCapabilityIndex
+
+
 def downstream_result_is_error(result: object) -> bool:
     return isinstance(result, ToolResult) and result.is_error
 
-
-logger = logging.getLogger(__name__)
-
-def _log_collisions(capability_kind: str, owners: Mapping[str, list[str]]) -> None:
-    for identifier in sorted(owners):
-        conflicting_owners = sorted(owners[identifier])
-        if len(conflicting_owners) > 1:
-            logger.warning('Downstream MCP capability collision', extra={'capability_kind': capability_kind, 'identifier': identifier, 'owners': conflicting_owners})
-@dataclass(frozen=True)
-class IndexedDownstreamPrompt:
-    connector_id: str
-    capability: DiscoveredPrompt
-    public_name: str
-
-@dataclass(frozen=True)
-class IndexedDownstreamResource:
-    connector_id: str
-    capability: DiscoveredResource
-
-@dataclass(frozen=True)
-class IndexedDownstreamResourceTemplate:
-    connector_id: str
-    capability: DiscoveredResourceTemplate
-
-class DownstreamCapabilityIndex:
-
-    def __init__(self, catalogs: Sequence[tuple[str, ToolCatalogFound]]) -> None:
-        self._prompts = self._flatten_prompts(catalogs)
-        self._resources = self._flatten_resources(catalogs)
-        self._templates = self._flatten_templates(catalogs)
-        self._prompt_owners = self._owners(((entry.public_name, entry.connector_id) for entry in self._prompts))
-        self._resource_owners = self._owners(((entry.capability.uri, entry.connector_id) for entry in self._resources), ((entry.capability.uri_template, entry.connector_id) for entry in self._templates))
-        _log_collisions('prompt', self._prompt_owners)
-        _log_collisions('resource', self._resource_owners)
-
-    @staticmethod
-    def _flatten_prompts(catalogs: Sequence[tuple[str, ToolCatalogFound]]) -> tuple[IndexedDownstreamPrompt, ...]:
-        return tuple((IndexedDownstreamPrompt(connector_id=connector_id, capability=prompt, public_name=mangle_public_tool_name(connector_id, prompt.name)) for (connector_id, catalog) in catalogs for prompt in catalog.snapshot.prompts))
-
-    @staticmethod
-    def _flatten_resources(catalogs: Sequence[tuple[str, ToolCatalogFound]]) -> tuple[IndexedDownstreamResource, ...]:
-        return tuple((IndexedDownstreamResource(connector_id=connector_id, capability=resource) for (connector_id, catalog) in catalogs for resource in catalog.snapshot.resources))
-
-    @staticmethod
-    def _flatten_templates(catalogs: Sequence[tuple[str, ToolCatalogFound]]) -> tuple[IndexedDownstreamResourceTemplate, ...]:
-        return tuple((IndexedDownstreamResourceTemplate(connector_id=connector_id, capability=template) for (connector_id, catalog) in catalogs for template in catalog.snapshot.resource_templates))
-
-    @staticmethod
-    def _owners(*entries: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
-        owners: dict[str, list[str]] = {}
-        for group in entries:
-            for (identifier, connector_id) in group:
-                owners.setdefault(identifier, []).append(connector_id)
-        return owners
-
-    @property
-    def prompts(self) -> tuple[IndexedDownstreamPrompt, ...]:
-        return tuple((entry for entry in self._prompts if len(self._prompt_owners[entry.public_name]) == 1))
-
-    @property
-    def resources(self) -> tuple[IndexedDownstreamResource, ...]:
-        return tuple((entry for entry in self._resources if len(self._resource_owners[entry.capability.uri]) == 1))
-
-    @property
-    def resource_templates(self) -> tuple[IndexedDownstreamResourceTemplate, ...]:
-        return tuple((entry for entry in self._templates if len(self._resource_owners[entry.capability.uri_template]) == 1))
-
-    def native_projection(self) -> tuple[tuple[object, ...], tuple[object, ...]]:
-        prompts = tuple(sorted(((entry.public_name, entry.capability.model_dump(mode='json')) for entry in self.prompts), key=repr))
-        projected_resources = [('resource', entry.capability.model_dump(mode='json')) for entry in self.resources]
-        projected_templates = [('template', entry.capability.model_dump(mode='json')) for entry in self.resource_templates]
-        resources = tuple(sorted(projected_resources + projected_templates, key=repr))
-        return (prompts, resources)
 
 class NativeCapabilityProviderView(Provider):
 

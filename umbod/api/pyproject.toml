@@ -30,6 +30,7 @@ dependencies = [
     "aiobotocore>=3.10.0,<4",
     "h11>=0.16,<0.17",
     "umbod-sdk",
+    "psycopg[binary,pool]>=3.3,<4",
 ]
 
 [project.scripts]

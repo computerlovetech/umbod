@@ -37,7 +37,7 @@ docker compose ps
 curl --fail http://localhost:18010/system/health
 ```
 
-No `.env` file is required for the default local development profile. The stack uses SQLite in the `umbod-data` Docker volume and simulated development authentication.
+Set a nonblank, persistent `UMBOD_ROOT_SECRET` in the environment or `.env` before starting. The default stack uses SQLite in the `umbod-data` Docker volume and simulated development authentication. See the [standalone guide](docs/self-host/standalone.md#use-postgresql) to use bundled or external PostgreSQL.
 
 - Admin UI: `http://localhost:3010`
 - API health: `http://localhost:18010/system/health`
@@ -45,7 +45,7 @@ No `.env` file is required for the default local development profile. The stack 
 
 Administrator MCP defaults to the separate endpoint `http://localhost:8013/mcp`, published only on loopback by Compose. See [administrator MCP deployment](docs/self-host/operate.md#administrator-mcp) for private Helm access and explicit shared hosting.
 
-Stop the stack with `docker compose down`. Use `docker compose down --volumes` when the local SQLite data and plugin volumes should also be removed.
+Stop the default stack with `docker compose down`. Add `--volumes` only if you intend to delete its named data volume.
 
 Production authentication can be exercised with `docker compose --profile auth up -d` after configuring the Auth0 values from `.env.example`.
 
@@ -141,7 +141,7 @@ An empty eligible catalogue is valid: publication, explicit connector/tool grant
 enablement, downstream OAuth consent and discovery remain required.
 Set `UMBOD_PERSONAL_CONNECTIONS_ENABLED=false` to opt out. Explicit `true` still requires
 an explicit namespace. Real providers and production require an explicit namespace and
-never inherit this development fallback. Owner OAuth still requires durable SQLite,
+never inherit this development fallback. Owner OAuth still requires durable persistence (file-backed SQLite or PostgreSQL),
 a stable configured root secret and supported provider policy; no secret is generated,
 and development authentication does not provide real-account sign-in. See the
 [identity policy](docs/self-host/operate.md#personal-connectors).

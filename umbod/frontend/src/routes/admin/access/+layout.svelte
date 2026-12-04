@@ -1,24 +1,19 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import AdminShell from '#lib/components/admin/AdminShell.svelte';
+  import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import SubpageNavigation from '#lib/components/shared/workspace/SubpageNavigation.svelte';
   import { accessPaths, accessSection, accessSections } from '#lib/workspace/access-navigation.js';
+  import { matchedPathname } from '#lib/workspace/navigation.js';
   import type { LayoutProps } from './$types';
 
-  let { data, children }: LayoutProps = $props();
+  let { children }: LayoutProps = $props();
+  const pathname = $derived(matchedPathname(page.url.pathname));
+  const activeSection = $derived(accessSection(pathname));
 </script>
 
-<AdminShell activeItem="access" accountIdentity={data.accountIdentity ?? { kind: 'hidden' }} contentWidth="wide" navigationScope={accessPaths.groups}>
-  <div class="admin-page">
-    <header>
-      <h1 class="admin-title" tabindex="-1">Access</h1>
-      <SubpageNavigation links={accessSections} activeId={accessSection(page.url.pathname)} label="Access sections" />
-    </header>
-    {@render children()}
-  </div>
-</AdminShell>
-
-<style>
-  header { margin-bottom: 1.5rem; }
-  .admin-title { margin-bottom: .9rem; }
-</style>
+<SubpageContainer title="Access" --subpage-heading-gap=".9rem">
+  {#snippet navigation()}
+    <SubpageNavigation links={accessSections} activeId={activeSection} current={activeSection === 'permissions' && pathname !== accessPaths.connectors ? 'location' : 'page'} label="Access sections" />
+  {/snippet}
+  {@render children()}
+</SubpageContainer>

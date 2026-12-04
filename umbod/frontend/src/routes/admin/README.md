@@ -6,6 +6,8 @@ description: Capability-checked administration layout, workspaces and compatibil
 
 # Layout
 
+- [Administration shell](./+layout.svelte) — Persistent navigation and account controls across administration sections.
+- [Shell presentation](./admin-shell-presentation.ts) — Route-specific rail selection, content width and loading scope.
 - [Administration authorization](./+layout.ts) — Authenticated profile loading and administration capability checks.
 - [Layout tests](./layout.test.ts) — Capability denial, authenticated identity and preserved HTTP failures.
 - [Administration entry](./+page.ts) — Redirect to the connector workspace.

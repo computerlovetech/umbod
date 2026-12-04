@@ -10,6 +10,7 @@ description: Immutable safe failure notifications published through application-
 - [models.py](./models.py) — Typed failure kinds, approved contexts, and immutable event snapshots.
 - [capture.py](./capture.py) — Safe snapshots, signal publication, and publishing receiver-failure handling.
 - [oauth.py](./oauth.py) — Sanitized OAuth evidence publication with connector fingerprints and request correlation.
+- [discovery.py](./discovery.py) — Safe failure events from downstream MCP discovery outcomes.
 
 # Related modules
 

@@ -6,12 +6,16 @@ description: Connect Codex, Claude Code, or any MCP client to Umbod and check th
 
 Each user connects their own agent. There are two ways: the installer for Codex and Claude Code, or the MCP endpoint for any other client.
 
+## In Local mode
+
+If you ran [`umbod local serve`](../self-host/local.md), use the MCP URL printed at startup and authorize the connection when your client asks. You do not sign in with a team account. Your agent must run on the same computer, and the same endpoint provides both regular and administrator tools.
+
 ## With the installer
 
 1. Open **Getting started** in the workspace.
 2. Choose your platform, then **Codex** or **Claude Code**.
 3. Copy the command and run it in a terminal.
-4. Restart the agent, open `/mcp`, and sign in with your Umbod account.
+4. Restart the agent and open `/mcp`. In a team deployment, sign in with your Umbod account. In Local mode, authorize the connection instead.
 
 **Check:** the agent lists a tool your group has access to.
 
@@ -26,7 +30,7 @@ To upgrade, run the current command from **Getting started** again and restart t
 
 ## With any MCP client
 
-Add this URL as a remote HTTP MCP server and sign in when the client asks:
+For a team deployment, add this URL as a remote HTTP MCP server and sign in when the client asks:
 
 ```text
 https://<your-umbod-host>/mcp

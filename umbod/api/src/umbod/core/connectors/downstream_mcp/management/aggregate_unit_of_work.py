@@ -43,7 +43,12 @@ from umbod.core.activation.stores.schema import (
     CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND,
     CAPABILITY_ACTIVATION_STATE_TABLE,
 )
-from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError, DownstreamConnectorUnavailableError
+from umbod.core.connectors.downstream_mcp.errors import (
+    DiscoveryDefinitionMissingError,
+    DownstreamConnectorNotFoundError,
+    DownstreamConnectorUnavailableError,
+    PersonalDiscoveryUnavailableError,
+)
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, ConnectorHealth, ToolCatalogSnapshot
 from umbod.core.connectors.downstream_mcp.stores.catalogs import find_catalog_record, replace_catalog
 from umbod.core.connectors.downstream_mcp.stores.credentials import save_credential, find_credential_record
@@ -500,16 +505,21 @@ async def _delete(
 
 
 async def _admit_discovery(session: DatabaseSession, connector_id: str, cipher: TextCipher) -> DiscoveryAdmission:
-    definition = await session.find_one(
+    record = await session.find_one(
         CONNECTOR_DEFINITION_TABLE,
         Query(filter=Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, connector_id), projection=AllFields(), ordering=Unordered()),
     )
+    if record is None:
+        raise DiscoveryDefinitionMissingError(connector_id)
+    definition = CONNECTOR_DEFINITION_ADAPTER.validate_python(record.document)
     credential = await find_credential_record(session, CONNECTOR_CREDENTIAL_TABLE, connector_id)
-    if definition is None or credential is None:
+    if credential is None:
+        if uses_personal_oauth(definition):
+            raise PersonalDiscoveryUnavailableError(connector_id)
         raise DownstreamConnectorUnavailableError(connector_id)
     catalog = await find_catalog_record(session, TOOL_CATALOG_TABLE, connector_id)
     return DiscoveryAdmission(
-        definition=CONNECTOR_DEFINITION_ADAPTER.validate_python(definition.document),
+        definition=definition,
         credential=CREDENTIAL_STATE_ADAPTER.validate_json(cipher.decrypt(credential.document)),
         catalog_revision=MissingCatalogRevision(state="missing") if catalog is None else PresentCatalogRevision(state="present", fingerprint=catalog_revision(ToolCatalogSnapshot.model_validate(catalog.snapshot))),
         aggregate_revision=await discovery_generation(session, connector_id),

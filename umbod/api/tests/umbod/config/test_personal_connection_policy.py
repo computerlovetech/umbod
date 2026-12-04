@@ -137,10 +137,10 @@ def test_automatic_selection_rejects_unauthenticated_deployment() -> None:
     "overrides,error",
     [
         ({"personal_connections_enabled": False}, "personal connections to be enabled"),
-        ({"connector_store": "inmemory"}, "persistent SQLite"),
-        ({"connector_store_sqlite_path": ":memory:"}, "persistent SQLite"),
-        ({"connector_store_sqlite_path": "file:db?mode=memory"}, "persistent SQLite"),
-        ({"connector_store_sqlite_path": " "}, "persistent SQLite"),
+        ({"connector_store": "inmemory"}, "persistent storage"),
+        ({"connector_store_sqlite_path": ":memory:"}, "persistent storage"),
+        ({"connector_store_sqlite_path": "file:db?mode=memory"}, "persistent storage"),
+        ({"connector_store_sqlite_path": " "}, "persistent storage"),
         ({"root_secret": " \t"}, "configured encryption secret"),
     ],
 )
@@ -156,6 +156,22 @@ def test_explicit_personal_oauth_rejects_invalid_prerequisites(
     values.update(overrides)
     with pytest.raises(ValidationError, match=error):
         build_app_config(OperatorSettings(_env_file=None, **values))
+
+
+@pytest.mark.parametrize("oauth_mode", ["auto", True])
+def test_postgresql_enables_personal_oauth_with_existing_prerequisites(
+    oauth_mode: PersonalConnectionsMode,
+) -> None:
+    config = build_app_config(OperatorSettings(
+        _env_file=None,
+        connector_store="postgresql",
+        connector_store_postgresql_dsn="dbname=umbod",
+        personal_connections_identity_namespace="test:local",
+        personal_connections_oauth_enabled=oauth_mode,
+        root_secret="policy-secret",
+    ))
+
+    assert config.personal_connections.oauth_enabled
 
 
 @pytest.mark.parametrize("auth", ["auth0", "entra", "google"])

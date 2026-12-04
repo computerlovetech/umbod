@@ -1,0 +1,249 @@
+import asyncio
+from uuid import uuid4
+
+import pytest
+from psycopg import sql
+from psycopg.errors import CheckViolation, UniqueViolation
+from psycopg_pool import AsyncConnectionPool, PoolClosed
+from pydantic import SecretStr
+
+from messaging.models import MessagingEvent
+from tests.umbod.infrastructure.persistence.postgresql.support import (
+    PostgreSQLNamespace,
+)
+from umbod.config import PostgreSQLConnectorStoreConfig
+from umbod.core.messaging import DatabaseEventCheckpointStore, DatabaseEventStream
+from umbod.core.persistence import PersistenceRuntime
+from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
+from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
+
+
+def _configured_runtime(dsn: str, schema: str) -> PersistenceRuntime:
+    return ConfiguredPersistenceRuntimeProvider(
+        PostgreSQLConnectorStoreConfig(dsn=SecretStr(dsn), schema=schema)
+    ).create()
+
+
+@pytest.mark.asyncio
+async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    first = _configured_runtime(namespace.dsn, namespace.schema)
+    second = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        async with asyncio.timeout(15):
+            await asyncio.gather(
+                first.readiness.ensure_ready(), second.readiness.ensure_ready()
+            )
+        appended = await DatabaseEventStream(first.database).append(
+            MessagingEvent(
+                event_type="connector.publication.changed", subject="connector:shared"
+            )
+        )
+        await first.shutdown()
+        await first.shutdown()
+        assert await DatabaseEventStream(second.database).list_after(0, 10) == [
+            appended
+        ]
+        await DatabaseEventCheckpointStore(
+            second.database
+        ).save_last_processed_sequence("consumer", appended.sequence)
+    finally:
+        await asyncio.gather(first.shutdown(), second.shutdown())
+
+    reopened = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await reopened.readiness.ensure_ready()
+        assert (
+            await DatabaseEventCheckpointStore(
+                reopened.database
+            ).get_last_processed_sequence("consumer")
+            == appended.sequence
+        )
+        later = await DatabaseEventStream(reopened.database).append(appended.event)
+        assert later.sequence > appended.sequence
+    finally:
+        await reopened.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_configured_runtime_prepares_check_constraints_and_indexes(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    runtime = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await runtime.readiness.ensure_ready()
+        cursor = await namespace.control.execute(
+            "SELECT indexname FROM pg_catalog.pg_indexes WHERE schemaname = %s",
+            (namespace.schema,),
+        )
+        indexes = {name for (name,) in await cursor.fetchall()}
+        assert {
+            "__umbod_filesystem_namespace_root",
+            "__umbod_usage_day",
+            "__umbod_usage_owner_day",
+            "__umbod_usage_daily_day",
+            "__umbod_usage_tool_daily_day",
+            "__umbod_downstream_public_path",
+            "__umbod_event_type_sequence",
+            "__umbod_permission_group_instance",
+        } <= indexes
+        with pytest.raises(CheckViolation):
+            await namespace.control.execute(
+                sql.SQL(
+                    "INSERT INTO {} (consumer_id, sequence) VALUES ('invalid', -1)"
+                ).format(sql.Identifier(namespace.schema, "messaging_checkpoints"))
+            )
+        with pytest.raises(CheckViolation):
+            await namespace.control.execute(
+                sql.SQL(
+                    "INSERT INTO {} (connector_id, connector_kind, state, description, revision) "
+                    "VALUES ('invalid', 'native', 'system', 'unexpected', 1)"
+                ).format(
+                    sql.Identifier(
+                        namespace.schema, "connector_capability_description_overrides"
+                    )
+                )
+            )
+        group_insert = sql.SQL(
+            "INSERT INTO {} (group_id, label, description, revision, instance_id) "
+            "VALUES (%s, 'label', 'description', 1, 'same-instance')"
+        ).format(sql.Identifier(namespace.schema, "mcp_permission_groups"))
+        await namespace.control.execute(group_insert, ("first",))
+        with pytest.raises(UniqueViolation):
+            await namespace.control.execute(group_insert, ("second",))
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.parametrize("object_kind", ["index", "check"])
+@pytest.mark.asyncio
+async def test_readiness_rejects_mismatched_application_schema_objects(
+    namespace: PostgreSQLNamespace, object_kind: str
+) -> None:
+    initial = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await initial.readiness.ensure_ready()
+    finally:
+        await initial.shutdown()
+    if object_kind == "index":
+        await namespace.control.execute(
+            sql.SQL("DROP INDEX {}").format(
+                sql.Identifier(namespace.schema, "__umbod_downstream_public_path")
+            )
+        )
+        await namespace.control.execute(
+            sql.SQL(
+                "CREATE INDEX __umbod_downstream_public_path ON {} (public_path)"
+            ).format(
+                sql.Identifier(namespace.schema, "downstream_mcp_connector_definitions")
+            )
+        )
+    else:
+        await namespace.control.execute(
+            sql.SQL(
+                "ALTER TABLE {} DROP CONSTRAINT __umbod_checkpoint_sequence, "
+                "ADD CONSTRAINT __umbod_checkpoint_sequence CHECK (sequence >= -1)"
+            ).format(sql.Identifier(namespace.schema, "messaging_checkpoints"))
+        )
+    reopened = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        with pytest.raises(RuntimeError, match="schema is incompatible"):
+            await reopened.readiness.ensure_ready()
+    finally:
+        await reopened.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_missing_schema_fails_readiness_and_closes_pool(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    runtime = _configured_runtime(namespace.dsn, f"absent_{uuid4().hex}")
+    try:
+        with pytest.raises(RuntimeError, match="schema setup failed"):
+            await runtime.readiness.ensure_ready()
+        with pytest.raises(PoolClosed):
+            async with runtime.database.read_session():
+                pytest.fail("Expected a closed persistence pool")
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_schema_preparation_closes_the_configured_pool(
+    namespace: PostgreSQLNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    preparing = asyncio.Event()
+    runtime = _configured_runtime(namespace.dsn, namespace.schema)
+
+    async def hold_preparation(_database: PostgreSQLDatabase, _schema: str) -> None:
+        preparing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        "umbod.infrastructure.persistence.postgresql.runtime.prepare_postgresql_application_schema",
+        hold_preparation,
+    )
+    startup = asyncio.create_task(runtime.readiness.ensure_ready())
+    try:
+        await asyncio.wait_for(preparing.wait(), timeout=10)
+        startup.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await startup
+        with pytest.raises(PoolClosed):
+            async with runtime.database.read_session():
+                pytest.fail("Expected cancellation to close the persistence pool")
+    finally:
+        if not startup.done():
+            startup.cancel()
+            await asyncio.gather(startup, return_exceptions=True)
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_shutdown_finishes_closing_the_pool(
+    namespace: PostgreSQLNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = _configured_runtime(namespace.dsn, namespace.schema)
+    await runtime.readiness.ensure_ready()
+    started, release, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    close = AsyncConnectionPool.close
+
+    async def delayed_close(pool: AsyncConnectionPool) -> None:
+        started.set()
+        await release.wait()
+        await close(pool)
+        closed.set()
+
+    monkeypatch.setattr(AsyncConnectionPool, "close", delayed_close)
+    shutdown = asyncio.create_task(runtime.shutdown())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+        shutdown.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(shutdown, timeout=10)
+        assert closed.is_set()
+    finally:
+        release.set()
+        await asyncio.gather(shutdown, return_exceptions=True)
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_connection_failure_does_not_log_connection_secret(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret = "postgres-password-redaction-sentinel"
+    runtime = _configured_runtime(
+        f"host=127.0.0.1 port=1 user=umbod dbname=umbod password={secret}", "public"
+    )
+    try:
+        with pytest.raises(
+            RuntimeError, match="connection did not become ready"
+        ) as failure:
+            await runtime.readiness.ensure_ready()
+        assert secret not in str(failure.value)
+        assert secret not in caplog.text
+    finally:
+        await runtime.shutdown()

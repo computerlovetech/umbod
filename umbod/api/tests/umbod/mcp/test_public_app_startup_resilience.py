@@ -3,11 +3,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from urllib.error import URLError
 
+import httpx
 import pytest
 from fastmcp.server.http import StarletteWithLifespan
 
 from messaging.in_memory import InMemoryEventCheckpointStoreFactory, InMemoryEventCheckpointStoreMessages
 from messaging.models import StreamEvent
+from messaging.ports import EventCheckpointStore
+from tests.support.application_failures import CapturingApplicationFailures
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.mcp import public_app
 from umbod.mcp.usage import McpUsageRuntime
 from umbod.mcp.settings import MCPAppSettings
@@ -17,9 +21,7 @@ from umbod.mcp.messaging import McpMessagingAdapterFactory
 from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 
 
-@pytest.fixture
-def context(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    monkeypatch.setattr(public_app, 'reconcile_openapi_discovery', AsyncMock())
+def _runtime_context() -> SimpleNamespace:
     return SimpleNamespace(
         api_base_url=None,
         source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
@@ -40,6 +42,12 @@ def context(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 
 @pytest.fixture
+def context(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    monkeypatch.setattr(public_app, 'reconcile_openapi_discovery', AsyncMock())
+    return _runtime_context()
+
+
+@pytest.fixture
 def adapters(monkeypatch: pytest.MonkeyPatch) -> Mock:
     adapters = Mock(spec=McpMessagingAdapterFactory)
     adapters.create_checkpoint_store.return_value = InMemoryEventCheckpointStoreFactory(InMemoryEventCheckpointStoreMessages()).create()
@@ -51,20 +59,107 @@ def adapters(monkeypatch: pytest.MonkeyPatch) -> Mock:
 @pytest.mark.parametrize('failure', [URLError('source unavailable'), ValueError('invalid projection')])
 @pytest.mark.parametrize('owns_persistence', [True, False])
 async def test_failed_projection_bootstrap_never_enters_ready_lifespan_and_respects_persistence_ownership(context: SimpleNamespace, adapters: Mock, failure: Exception, owns_persistence: bool) -> None:
+    failures = CapturingApplicationFailures()
+    context.telemetry.application_failures.connect("capture", failures.send)
     reader = SimpleNamespace(list_after=AsyncMock(side_effect=failure))
     adapters.create_projection_reader.return_value = reader
     factory = public_app.build_starlette_app if owns_persistence else public_app.build_starlette_app_with_shared_persistence
     app = await factory(context)
     initial_tasks = asyncio.all_tasks()
-    with pytest.raises(type(failure)):
+    with pytest.raises(type(failure)) as raised:
         async with app.router.lifespan_context(app):
             pytest.fail('Failed bootstrap must not expose MCP')
-    assert not context.mcp.runtime_projection_health.ready
-    assert context.mcp.runtime_projection_health.failed
+    assert raised.value is failure
+    event, = failures.events
+    assert event.kind is ApplicationFailureKind.MCP_RUNTIME_PROJECTION
+    assert dict(event.attributes)["projection.phase"] == "bootstrap"
+    assert dict(event.attributes)["projection.stage"] == "event_read"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        health = await client.get("/system/health")
+        request = await client.get("/mcp")
+    assert health.status_code == request.status_code == 503
+    assert health.json() == {
+        "status": "unavailable",
+        "runtime_synchronization_failed": True,
+        "runtime_last_applied_sequence": 0,
+    }
+    assert request.json() == {"detail": "Runtime synchronization unavailable"}
     reader.list_after.assert_awaited_once()
     assert asyncio.all_tasks() == initial_tasks
     context.mcp.downstream_mcp_discovery_coordinator.initialize_native_capabilities.assert_not_awaited()
     assert context.persistence_runtime.shutdown.await_count == int(owns_persistence)
+
+
+@pytest.mark.asyncio
+async def test_projection_receiver_failure_is_isolated_from_other_receivers_and_apps(
+    context: SimpleNamespace, adapters: Mock, caplog: pytest.LogCaptureFixture,
+) -> None:
+    failures = CapturingApplicationFailures()
+    other_failures = CapturingApplicationFailures()
+    other_context = _runtime_context()
+    other_context.telemetry.application_failures.connect("capture", other_failures.send)
+    await public_app.build_starlette_app(other_context)
+    attempted: list[ApplicationFailure] = []
+
+    def fail_receiver(event: ApplicationFailure) -> None:
+        attempted.append(event)
+        raise RuntimeError("private receiver payload")
+
+    context.telemetry.application_failures.connect("failing-receiver", fail_receiver)
+    context.telemetry.application_failures.connect("capture", failures.send)
+    failure = OSError("projection source unavailable")
+    adapters.create_projection_reader.return_value = SimpleNamespace(list_after=AsyncMock(side_effect=failure))
+    app = await public_app.build_starlette_app(context)
+
+    with pytest.raises(OSError) as raised:
+        async with app.router.lifespan_context(app):
+            pytest.fail("Failed bootstrap must not expose MCP")
+
+    assert raised.value is failure
+    event, = failures.events
+    assert attempted == [event]
+    assert event.kind is ApplicationFailureKind.MCP_RUNTIME_PROJECTION
+    assert not other_failures.events
+    assert not other_context.mcp.runtime_projection_health.failed
+    assert context.mcp.runtime_projection_health.failed
+    assert not context.mcp.runtime_projection_health.ready
+    assert context.mcp.runtime_projection_health.last_applied_sequence == 0
+    assert [record.getMessage() for record in caplog.records] == [
+        "MCP runtime projection synchronization failed",
+        "Signal receiver failed",
+    ]
+    assert "private receiver payload" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_projection_startup_deadline_preserves_timeout_without_failure_signal(
+    context: SimpleNamespace, adapters: Mock,
+) -> None:
+    failures = CapturingApplicationFailures()
+    context.telemetry.application_failures.connect("capture", failures.send)
+    checkpoint_store = Mock(spec=EventCheckpointStore, wraps=adapters.create_checkpoint_store.return_value)
+    adapters.create_checkpoint_store.return_value = checkpoint_store
+    cancelled = asyncio.Event()
+
+    async def read(_sequence: int, _limit: int) -> list[StreamEvent]:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            cancelled.set()
+
+    adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
+    app = await public_app.build_starlette_app_with_projection_bootstrap_timeout(context, timeout_seconds=0.01)
+    with pytest.raises(TimeoutError):
+        async with app.router.lifespan_context(app):
+            pytest.fail("Timed out startup must not expose MCP")
+
+    assert cancelled.is_set()
+    assert not failures.events
+    assert not context.mcp.runtime_projection_health.ready
+    assert not context.mcp.runtime_projection_health.failed
+    assert context.mcp.runtime_projection_health.last_applied_sequence == 0
+    context.mcp.filesystem_discovery_runtime.reconcile.assert_not_awaited()
+    checkpoint_store.save_last_processed_sequence.assert_not_awaited()
 
 
 @pytest.mark.asyncio

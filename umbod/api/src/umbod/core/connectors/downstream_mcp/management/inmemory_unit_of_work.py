@@ -27,7 +27,11 @@ from copy import deepcopy
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError, DownstreamConnectorUnavailableError
+from umbod.core.connectors.downstream_mcp.errors import (
+    DownstreamConnectorNotFoundError,
+    DownstreamConnectorUnavailableError,
+    PersonalDiscoveryUnavailableError,
+)
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, uses_personal_oauth
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionFound, ToolCatalogFound
 from umbod.core.publishing import ConnectorPublishingStore
@@ -110,6 +114,8 @@ class InMemoryDownstreamConnectorUnitOfWork:
         definition = await self._definition(connector_id)
         credential = await self._credentials.get(ConnectorIdQuery(connector_id=connector_id))
         if not isinstance(credential, CredentialFound):
+            if uses_personal_oauth(definition):
+                raise PersonalDiscoveryUnavailableError(connector_id)
             raise DownstreamConnectorUnavailableError(connector_id)
         catalog = await self._catalogs.get(ConnectorIdQuery(connector_id=connector_id))
         return DiscoveryAdmission(

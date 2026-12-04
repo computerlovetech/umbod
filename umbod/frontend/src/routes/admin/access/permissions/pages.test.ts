@@ -1,4 +1,5 @@
 import { render } from 'svelte/server';
+import { configuredWorkspaceSession } from '#lib/workspace/session-presentation.js';
 import { createRawSnippet } from 'svelte';
 import { Window } from 'happy-dom';
 import { describe, expect, test, vi } from 'vitest';
@@ -18,7 +19,7 @@ function renderPermissions(tab: string, query: string, permissionGroups = groups
   state.page.url = new URL(`https://umbod.test/admin/access/permissions/${tab}${query}`);
   const children = createRawSnippet(() => ({ render: (): string => '<p>Active permission editor</p>' }));
   const document = new Window().document;
-  document.body.innerHTML = render(PermissionsLayout, { props: { data: { permissionGroups, accountIdentity: { kind: 'hidden' } }, children } }).body;
+  document.body.innerHTML = render(PermissionsLayout, { props: { data: { permissionGroups, accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession }, children } }).body;
   return document;
 }
 
@@ -26,7 +27,7 @@ describe('persistent group permissions layout', () => {
   test.each(['connectors', 'filesystem'] as const)('restores the exact requested group on %s and links both editors to it', (activeTab): void => {
     const document = renderPermissions(activeTab, '?group=research%20%2F%20%2B%20team');
     expect(document.querySelector('.group-header h3')?.textContent).toBe('Research team');
-    expect(document.querySelector('h2')?.textContent).toBe('Permissions');
+    expect(document.querySelector('section[aria-labelledby="group-permissions-title"] h2#group-permissions-title')?.textContent).toBe('Permissions');
     const navigation = document.querySelector('nav[aria-label="Group permission type"]')!;
     expect([...navigation.querySelectorAll('a')].map((link) => ({
       label: link.textContent, href: link.getAttribute('href'), current: link.getAttribute('aria-current')
@@ -35,7 +36,7 @@ describe('persistent group permissions layout', () => {
       { label: 'Filesystem', href: '/admin/access/permissions/filesystem?group=research%20%2F%20%2B%20team', current: activeTab === 'filesystem' ? 'page' : null }
     ]);
     expect(document.body.textContent).toContain('Active permission editor');
-    expect(document.querySelector('.page-header .admin-lede')?.textContent).toBe('Choose a group to manage connector permissions and shared namespace access.');
+    expect(document.querySelector('section[aria-labelledby="group-permissions-title"] header .admin-lede')?.textContent).toBe('Choose a group to manage connector permissions and shared namespace access.');
     expect(document.querySelectorAll('aside[aria-label="Groups"]')).toHaveLength(1);
   });
 
@@ -57,7 +58,11 @@ describe('persistent group permissions layout', () => {
 
   test('keeps validated targeting on the connector link and leaves the filesystem link group-only', (): void => {
     const document = renderPermissions('connectors', '?operation=read%20details&connector=billing%2Freports&group=admin');
-    expect(document.querySelector('.back-link')?.getAttribute('href')).toBe('/admin/openapi-connectors/billing%2Freports');
+    const backLink = document.querySelector('section[aria-labelledby="group-permissions-title"] a[href="/admin/openapi-connectors/billing%2Freports"]');
+    const heading = document.getElementById('group-permissions-title');
+    expect(backLink?.textContent).toContain('Back to OpenAPI connector');
+    const following = document.defaultView!.Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(backLink && heading && (backLink.compareDocumentPosition(heading) & following)).toBe(following);
     expect([...document.querySelectorAll('nav a')].map((link) => link.getAttribute('href'))).toEqual([
       '/admin/access/permissions/connectors?group=admin&connector=billing%2Freports&operation=read%20details',
       '/admin/access/permissions/filesystem?group=admin'

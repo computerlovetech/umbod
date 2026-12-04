@@ -13,6 +13,13 @@ describe('public browser configuration', () => {
   test.each(['//external.example.test', 'javascript:alert(1)', '/api?token=secret', '/api#fragment'])('rejects unsafe bases %s', (apiBaseUrl) => {
     expect(publicConfigurationSchema.safeParse({ apiBaseUrl, mcpBaseUrl: 'http://localhost:8011' }).success).toBe(false);
   });
+  test('loads Local mode only when the server declares it', async (): Promise<void> => {
+    const bases = { apiBaseUrl: '/api', mcpBaseUrl: 'http://127.0.0.1:8011', logout: null };
+    expect((await new InMemoryPublicConfigurationProvider(bases).get()).mode).toBeUndefined();
+    const provider = new BrowserPublicConfigurationProvider(vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...bases, mode: 'local' })));
+    expect((await provider.get()).mode).toBe('local');
+    expect(publicConfigurationSchema.safeParse({ ...bases, mode: 'test' }).success).toBe(false);
+  });
   test('loads public logout configuration through the existing provider port', async () => {
     const logout = { auth0Domain: 'tenant.auth0.com', clientId: 'actual-client', returnTo: 'https://admin.example.test/signed-out.html' };
     const provider = new BrowserPublicConfigurationProvider(vi.fn<typeof fetch>().mockResolvedValue(Response.json({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', logout })));

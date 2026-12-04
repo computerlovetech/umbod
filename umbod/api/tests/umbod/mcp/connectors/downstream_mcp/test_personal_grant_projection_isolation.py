@@ -9,6 +9,7 @@ from messaging.in_memory import (
 )
 from pydantic import SecretStr
 
+from tests.support.application_failures import CapturingApplicationFailures
 from tests.umbod.core.connectors.downstream_mcp.personal_caller_support import (
     captured_personal_caller,
 )
@@ -171,7 +172,8 @@ async def projected_provider(
             publishing=stores.publishing,
             activations=stores.activations,
             descriptions=SystemConnectorCapabilityDescriptionOverrideStore(),
-        )
+        ),
+        CapturingApplicationFailures(),
     )
     await discovery.reconcile()
     policy = UnrestrictedDownstreamToolPermissionPolicy()
@@ -223,6 +225,7 @@ def projection_consumer(
         RuntimeProjectionHealth(),
         interval_seconds=1.0,
         batch_limit=1000,
+        application_failures=CapturingApplicationFailures(),
     )
 
 

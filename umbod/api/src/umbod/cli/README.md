@@ -11,7 +11,7 @@ description: "Service startup, configuration inspection, connector validation an
 - [cleanup.py](./cleanup.py) — Explicit one-shot retention jobs and shared persistence lifetime.
 - [config.py](./config.py) — Configuration inspection commands.
 - [connectors.py](./connectors.py) — Structural connector validation with Python/SDK environment identification and explicit verification limits.
-- [local.py](./local.py) — Launches the installed standalone wheel with local trial settings.
+- [local.py](./local.py) — Launches the standalone workspace and announces its resolved loopback URLs after startup.
 - [main.py](./main.py) — Command registration.
 - [mcp.py](./mcp.py) — MCP startup, effective listener-port validation and supervised hosting delegation.
 - [migrate.py](./migrate.py) — Offline, verified local-to-S3 file-content migration.

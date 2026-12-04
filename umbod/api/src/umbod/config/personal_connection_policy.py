@@ -1,4 +1,4 @@
-from umbod.config.app import ConnectorSecurityConfig, ConnectorStoreConfig
+from umbod.config.app import ConnectorSecurityConfig, PersistenceConfig
 from umbod.config.operator import OperatorSettings
 
 
@@ -26,13 +26,13 @@ def resolve_personal_connections_enabled(operator: OperatorSettings) -> bool:
 def resolve_personal_connections_oauth_enabled(
     operator: OperatorSettings,
     selection_enabled: bool,
-    connector_store: ConnectorStoreConfig,
+    connector_store: PersistenceConfig,
     connector_security: ConnectorSecurityConfig,
 ) -> bool:
     if operator.personal_connections_oauth_enabled == "auto":
         return (
             selection_enabled
-            and connector_store.is_durable_sqlite
+            and connector_store.is_durable
             and bool(connector_security.configuration_secret.strip())
         )
     return operator.personal_connections_oauth_enabled

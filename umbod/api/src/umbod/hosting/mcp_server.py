@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 from collections.abc import Callable
 from functools import partial
 from socket import socket
@@ -9,7 +10,14 @@ from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
-from umbod.hosting.listeners import HttpListener, capture_shutdown_signals, serve_listeners
+from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
+from umbod.hosting.listeners import (
+    DEFAULT_LISTENER_STARTUP,
+    HttpListener,
+    ListenerStartup,
+    capture_shutdown_signals,
+    serve_configured_listeners,
+)
 from umbod.hosting.shutdown import ProcessShutdownDeadline
 from umbod.logging import configure_logging
 from umbod.mcp.administrator.application import build_administrator_app
@@ -50,7 +58,10 @@ async def serve_mcp(
     port: int,
     shutdown_requested: asyncio.Event,
 ) -> None:
-    await serve_configured_mcp(settings, host, port, shutdown_requested, configure_app=_retain_mcp_app)
+    await serve_configured_mcp(
+        settings, host, port, shutdown_requested,
+        configure_app=_retain_mcp_app, listener_startup=DEFAULT_LISTENER_STARTUP,
+    )
 
 
 async def serve_configured_mcp(
@@ -60,6 +71,7 @@ async def serve_configured_mcp(
     shutdown_requested: asyncio.Event,
     *,
     configure_app: Callable[[Starlette], None],
+    listener_startup: ListenerStartup,
 ) -> None:
     try:
         validate_listener_ports(settings, port)
@@ -96,7 +108,7 @@ async def serve_configured_mcp(
                         port=settings.mcp_administrator.port,
                         log_level=settings.runtime.log_level,
                     ))
-            await serve_listeners(tuple(listeners), shutdown_requested)
+            await serve_configured_listeners(tuple(listeners), shutdown_requested, listener_startup=listener_startup)
         finally:
             shutdown_requested.set()
             async with asyncio.timeout(10):
@@ -141,7 +153,11 @@ def _run_reloaded_mcp(*, host: str, port: int, sockets: list[socket]) -> None:
         raise ValueError("The MCP host binds its own listener sockets")
     settings = load_server_app_config(".env")
     configure_logging(settings.runtime.app_name, settings.runtime.log_level)
-    _run_configured_mcp(settings, host, port)
+    try:
+        _run_configured_mcp(settings, host, port)
+    except ListenerBindError as error:
+        sys.stderr.write(f"{format_listener_bind_error(error)}\n")
+        raise SystemExit(1) from None
 
 
 def run_mcp_server(settings: AppConfig, host: str, port: int, reload: bool) -> None:

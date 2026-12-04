@@ -6,6 +6,7 @@ description: "Filesystem composition and concrete content storage over the appli
 
 # Files
 
+- [content_settings.py](./content_settings.py) — Application-facing content backend declarations and location validation.
 - [__init__.py](./__init__.py) — Package exports.
 - [config.py](./config.py) — Content storage configuration.
 - [factory.py](./factory.py) — Shared-database namespace registry, issuer-bound management, item sharing, homes, browsing and transfers.

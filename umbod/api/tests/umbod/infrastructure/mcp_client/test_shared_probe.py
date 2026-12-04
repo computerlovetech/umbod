@@ -2,7 +2,7 @@ from tests.umbod.core.connectors.downstream_mcp.adapters.credential_fakes import
 
 from collections.abc import Sequence
 from types import SimpleNamespace
-from typing import cast
+from typing import Never, cast
 
 from .client_fakes import shared_http_transport
 
@@ -15,6 +15,13 @@ from umbod.core.connectors.downstream_mcp.connection import (
     DownstreamMcpConnectionConfiguration,
     NoAuthConnectionConfiguration,
 )
+from umbod.core.connectors.downstream_mcp.discovery_evidence import (
+    DiscoveryDeadlineEvidence,
+    DiscoveryExceptionEvidence,
+    DiscoveryFailureEvidence,
+    DiscoveryHttpResponseEvidence,
+)
+from umbod.core.connectors.downstream_mcp.oauth.provider import OAuthTokenResponseFailure
 from umbod.core.connectors.downstream_mcp.probe import ProbeCapabilities, ProbeFailed
 from umbod.infrastructure.mcp_client.shared_connection import (
     FastMCPConnectionStrategy,
@@ -94,7 +101,8 @@ async def test_safe_redirect_rejects_cross_origin_before_retry() -> None:
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
-    assert result == ProbeFailed(code="unsafe_redirect")
+    assert isinstance(result, ProbeFailed)
+    assert result.code == "unsafe_redirect"
     assert [str(item.endpoint_url) for item in factory.configurations] == [
         "https://example.com/mcp"
     ]
@@ -121,7 +129,8 @@ async def test_safe_redirect_rejects_malformed_location_port() -> None:
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
-    assert result == ProbeFailed(code="unsafe_redirect")
+    assert isinstance(result, ProbeFailed)
+    assert result.code == "unsafe_redirect"
     assert [str(item.endpoint_url) for item in factory.configurations] == [
         "https://example.com/mcp"
     ]
@@ -148,7 +157,8 @@ async def test_safe_redirect_rejects_genuine_https_downgrade() -> None:
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
-    assert result == ProbeFailed(code="unsafe_redirect")
+    assert isinstance(result, ProbeFailed)
+    assert result.code == "unsafe_redirect"
     assert [str(item.endpoint_url) for item in factory.configurations] == [
         "https://example.com/mcp"
     ]
@@ -163,7 +173,8 @@ async def test_safe_redirect_rejects_proxy_rewrite_when_query_changes() -> None:
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp?page=1")
     )
 
-    assert result == ProbeFailed(code="unsafe_redirect")
+    assert isinstance(result, ProbeFailed)
+    assert result.code == "unsafe_redirect"
     assert [str(item.endpoint_url) for item in factory.configurations] == [
         "https://example.com/mcp?page=1"
     ]
@@ -181,7 +192,8 @@ async def test_exception_classification_terminates_for_cyclic_exception_chain() 
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
-    assert result == ProbeFailed(code="unreachable")
+    assert isinstance(result, ProbeFailed)
+    assert result.code == "unreachable"
 
 
 @pytest.mark.asyncio
@@ -241,7 +253,13 @@ async def test_catalog_respects_probe_deadline(deadline: float, succeeds: bool) 
                 assert isinstance(result, ProbeCapabilities)
                 assert [tool.name for tool in result.capabilities.tools] == ["echo"]
             else:
-                assert result == ProbeFailed(code="timeout")
+                assert isinstance(result, ProbeFailed)
+                assert result.code == "timeout"
+                assert isinstance(result.evidence, DiscoveryFailureEvidence)
+                assert result.evidence.reason == "timeout"
+                assert result.evidence.stage == "list_capabilities"
+                assert DiscoveryDeadlineEvidence(timeout_ms=100) in result.evidence.details
+                assert any(isinstance(detail, DiscoveryExceptionEvidence) for detail in result.evidence.details)
         finally:
             server.should_exit = True
             await task
@@ -279,4 +297,109 @@ async def test_nested_unauthorized_response_is_not_reported_as_invalid_mcp() -> 
     failure = await FastMCPDownstreamConnection(True, 1, UnauthorizedConnection()).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
     )
-    assert failure == ProbeFailed(code="auth_rejected")
+    assert isinstance(failure, ProbeFailed)
+    assert failure.code == "auth_rejected"
+    assert isinstance(failure.evidence, DiscoveryFailureEvidence)
+    assert DiscoveryHttpResponseEvidence(status_code=401) in failure.evidence.details
+
+
+@pytest.mark.asyncio
+async def test_downstream_http_failure_records_status_without_downstream_secrets() -> None:
+    secret = "downstream-probe-secret"
+    endpoint = f"https://tools.example/mcp?token={secret}"
+    response = httpx2.Response(503, request=httpx2.Request("POST", endpoint), text=secret)
+    error = httpx2.HTTPStatusError(secret, request=response.request, response=response)
+    factory = ProbeFactory(ExceptionGroup(secret, [error]))
+
+    failure = await FastMCPDownstreamConnection(True, 1, factory).probe(
+        NoAuthConnectionConfiguration(endpoint_url=endpoint)
+    )
+
+    assert isinstance(failure, ProbeFailed)
+    assert failure.code == "invalid_mcp_protocol"
+    assert isinstance(failure.evidence, DiscoveryFailureEvidence)
+    assert failure.evidence.reason == "downstream_http_error"
+    assert failure.evidence.stage == "initialize"
+    assert DiscoveryHttpResponseEvidence(status_code=503) in failure.evidence.details
+    exception = next(item for item in failure.evidence.details if isinstance(item, DiscoveryExceptionEvidence))
+    assert "HTTPStatusError" in exception.stacktrace
+    assert secret not in failure.evidence.model_dump_json()
+    assert failure.model_dump() == {"status": "failed", "code": "invalid_mcp_protocol"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_seconds", (1.0, float("inf")))
+async def test_unexpected_error_is_distinct_from_protocol_failure_in_diagnostics(timeout_seconds: float) -> None:
+    factory = ProbeFactory(RuntimeError("private implementation details"))
+
+    failure = await FastMCPDownstreamConnection(True, timeout_seconds, factory).probe(
+        NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
+    )
+
+    assert isinstance(failure, ProbeFailed)
+    assert failure.code == "invalid_mcp_protocol"
+    assert isinstance(failure.evidence, DiscoveryFailureEvidence)
+    assert failure.evidence.reason == "unexpected_failure"
+    exception = next(item for item in failure.evidence.details if isinstance(item, DiscoveryExceptionEvidence))
+    assert exception.exception_type == "RuntimeError"
+    assert "private implementation details" not in exception.stacktrace
+    assert (DiscoveryDeadlineEvidence(timeout_ms=1000) in failure.evidence.details) is (timeout_seconds == 1.0)
+
+
+@pytest.mark.asyncio
+async def test_oauth_token_failure_keeps_safe_status_without_changing_auth_classification() -> None:
+    factory = ProbeFactory(OAuthTokenResponseFailure("token exchange failed", 400))
+
+    failure = await FastMCPDownstreamConnection(True, 1, factory).probe(
+        NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
+    )
+
+    assert isinstance(failure, ProbeFailed)
+    assert failure.code == "auth_rejected"
+    assert isinstance(failure.evidence, DiscoveryFailureEvidence)
+    assert failure.evidence.reason == "auth_rejected"
+    assert DiscoveryHttpResponseEvidence(status_code=400) in failure.evidence.details
+
+
+class FailingCatalogClient(ProbeClient):
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.server_capabilities.tools = True
+
+    async def list_tools(self) -> Never:
+        self._raise_http_error(503)
+
+    async def __aexit__(self, *args: object) -> None:
+        self._raise_http_error(429)
+
+    @staticmethod
+    def _raise_http_error(status_code: int) -> Never:
+        request = httpx2.Request("POST", "https://tools.example/mcp")
+        response = httpx2.Response(status_code, request=request)
+        raise httpx2.HTTPStatusError("private response", request=request, response=response)
+
+
+class FailingCatalogFactory(ProbeStrategy):
+    def create(self, configuration: DownstreamMcpConnectionConfiguration) -> FastMCPConnectionStrategy:
+        self.configuration = configuration
+        return self
+
+    def create_client(self) -> FastMcpClient:
+        return cast(FastMcpClient, FailingCatalogClient())
+
+
+@pytest.mark.asyncio
+async def test_probe_preserves_original_listing_failure_if_cleanup_also_fails() -> None:
+    configuration = NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
+    probe = FastMCPDownstreamConnection(True, 1, FailingCatalogFactory(configuration, None))
+
+    failure = await probe.probe(configuration)
+
+    assert isinstance(failure, ProbeFailed)
+    assert isinstance(failure.evidence, DiscoveryFailureEvidence)
+    assert failure.evidence.stage == "list_capabilities"
+    assert DiscoveryHttpResponseEvidence(status_code=503) in failure.evidence.details
+    assert DiscoveryHttpResponseEvidence(status_code=429) not in failure.evidence.details
+    exception = next(item for item in failure.evidence.details if isinstance(item, DiscoveryExceptionEvidence))
+    assert "in list_tools" in exception.stacktrace
+    assert "in __aexit__" not in exception.stacktrace

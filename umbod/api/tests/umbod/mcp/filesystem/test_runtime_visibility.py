@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from messaging.in_memory import InMemoryEventCheckpointStoreFactory, InMemoryEventCheckpointStoreMessages
+from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.filesystem.authorization import FilesystemAuthorizationReader, FilesystemOperation
 from umbod.mcp.filesystem.discovery import FilesystemToolVisibility
 from umbod.mcp.filesystem.discovery import FilesystemDiscoveryRuntime
@@ -46,6 +47,7 @@ async def test_committed_policy_event_refreshes_public_discovery_through_databas
     synchronizer = RuntimeProjectionSynchronizer(
         DatabaseProjectionEventReader(filesystem_mcp.database), checkpoints,
         filesystem_mcp.runtime.reconcile, health, interval_seconds=1.0, batch_limit=100,
+        application_failures=CapturingApplicationFailures(),
     )
     await synchronizer.bootstrap()
     assert await listed_tools(filesystem_mcp) == BOOTSTRAP_TOOLS
@@ -76,6 +78,7 @@ async def test_real_policy_change_during_bootstrap_hydration_is_replayed_before_
     synchronizer = RuntimeProjectionSynchronizer(
         DatabaseProjectionEventReader(filesystem_mcp.database), checkpoints,
         reconcile, health, interval_seconds=1.0, batch_limit=100,
+        application_failures=CapturingApplicationFailures(),
     )
     await synchronizer.bootstrap()
     assert reconciliations == 2

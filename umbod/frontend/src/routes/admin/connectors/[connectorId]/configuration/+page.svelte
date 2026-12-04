@@ -1,10 +1,8 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { operationState } from '#lib/admin/operations/operation-state.svelte.js';
-  import AdminShell from '#lib/components/admin/AdminShell.svelte';
   import ConnectorConfigurationForm from '#lib/components/admin/connectors/ConnectorConfigurationForm.svelte';
   import type { ConnectorConfigurationPageData } from '#lib/admin/connectors.js';
-  import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
 
   type ActionData = {
     status?: string;
@@ -14,35 +12,27 @@
     values?: Record<string, string>;
   } | null;
 
-  type ConnectorConfigurationAdminPageData = ConnectorConfigurationPageData & {
-    accountIdentity?: HeaderAccountIdentityState;
-  };
-
-  let { data }: { data: ConnectorConfigurationAdminPageData; form: ActionData } = $props();
+  let { data }: { data: ConnectorConfigurationPageData; form: ActionData } = $props();
   const form = $derived(operationState.forOwner({ route: page.url.pathname, connectorId: page.params.connectorId }) as ActionData);
-
-  const fallbackAccountIdentity: HeaderAccountIdentityState = { kind: 'hidden' };
 </script>
 
 <svelte:head>
   <title>Connector configuration</title>
 </svelte:head>
 
-<AdminShell activeItem="connectors" accountIdentity={data.accountIdentity ?? fallbackAccountIdentity}>
-  <div class="admin-page">
-    <a class="admin-back-link" href="/admin/connectors">← Connectors</a>
+<div class="admin-page">
+  <a class="admin-back-link" href="/admin/connectors">← Connectors</a>
 
-    {#if data.status === 'ready'}
-      <h1 class="admin-title">{data.connector.name}</h1>
-      <ConnectorConfigurationForm connector={data.connector} fields={data.fields} {form} operation="saveConfigurationAndReturn" />
-    {:else}
-      <div class="admin-message admin-message-error failure-state">
-        <p>{data.message}</p>
-        <a class="admin-back-link" href={data.backHref}>Back to connectors</a>
-      </div>
-    {/if}
-  </div>
-</AdminShell>
+  {#if data.status === 'ready'}
+    <h1 class="admin-title">{data.connector.name}</h1>
+    <ConnectorConfigurationForm connector={data.connector} fields={data.fields} {form} operation="saveConfigurationAndReturn" />
+  {:else}
+    <div class="admin-message admin-message-error failure-state">
+      <p>{data.message}</p>
+      <a class="admin-back-link" href={data.backHref}>Back to connectors</a>
+    </div>
+  {/if}
+</div>
 
 <style>
   .failure-state p {

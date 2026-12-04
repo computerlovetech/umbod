@@ -21,7 +21,7 @@ describe('workspace navigation history', (): void => {
     expect(history.returnHref).toBe(`${destination}?sort=name#selected`);
   });
 
-  test.each(['/login', '/admin', '/admin/access', '/administrator', '/files-other', 'https://other.test/files'])('ignores non-workspace or administrative return destination %s', (path: string): void => {
+  test.each(['/dashboard/preview', '/dashboard/%70review', '/login', '/admin', '/admin/access', '/administrator', '/files-other', 'https://other.test/files'])('ignores non-workspace or administrative return destination %s', (path: string): void => {
     const history = new WorkspaceNavigationHistory(location('/getting-started/telemetry'), true);
     history.completeNavigation(location(path), true);
     expect(history.returnHref).toBe('/getting-started/telemetry');
@@ -33,6 +33,9 @@ describe('workspace navigation history', (): void => {
     ['/admin/connectors', '/admin/access', null],
     ['/dashboard', '/files', null],
     ['/login', '/admin/access', null],
+    ['/dashboard/preview', '/admin/access', null],
+    ['/admin/access', '/dashboard/preview', null],
+    ['/dashboard/%70review', '/admin/access', null],
     ['/files-other', '/admin/access', null],
     ['/dashboard', 'https://other.test/admin/access', null]
   ] as const)('navigation from %s to %s selects %s sidebar motion', (from: string, to: string, transition): void => {
@@ -74,6 +77,7 @@ describe('workspace navigation history', (): void => {
     const history = new WorkspaceNavigationHistory(location('/files'), true);
     history.completeNavigation(location('/files/missing'), false);
     history.startNavigation(location('/files/missing'), location('/admin/access'), false);
+    expect(history.transition).toBeNull();
     history.completeNavigation(location('/admin/access'), false);
     expect(history.returnHref).toBe('/files');
     expect(history.transition).toBeNull();
@@ -82,6 +86,16 @@ describe('workspace navigation history', (): void => {
   test('an unsuccessful initial workspace URL retains the Dashboard fallback', (): void => {
     const history = new WorkspaceNavigationHistory(location('/files/missing'), false);
     expect(history.returnHref).toBe('/dashboard');
+  });
+
+  test('direct preview entry retains the Dashboard fallback when entering Administration', (): void => {
+    const preview = location('/dashboard/preview?mode=demo#summary');
+    const admin = location('/admin/connectors');
+    const history = new WorkspaceNavigationHistory(preview, true);
+    history.startNavigation(preview, admin, true);
+    history.completeNavigation(admin, true);
+    expect(history.returnHref).toBe('/dashboard');
+    expect(history.transition).toBeNull();
   });
 
   test('histories remain isolated between application instances', (): void => {

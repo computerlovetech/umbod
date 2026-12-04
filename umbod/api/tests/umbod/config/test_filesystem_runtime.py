@@ -1,6 +1,4 @@
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -136,19 +134,3 @@ def test_inspection_exposes_upload_limit_but_not_host_directory() -> None:
     assert entries["UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES"].value == 123
     assert entries["UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES"].type == "integer"
     assert "UMBOD_FILESYSTEM_CONTENT_DIRECTORY" not in entries
-
-
-def test_configuration_import_does_not_load_infrastructure() -> None:
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; import umbod.config; "
-            "assert not any(name.startswith('umbod.infrastructure') for name in sys.modules)",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr

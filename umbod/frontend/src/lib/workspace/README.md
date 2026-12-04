@@ -21,6 +21,8 @@ description: "Neutral authenticated profile, workspace navigation and capability
 - [navigation-history.test.ts](./navigation-history.test.ts) — Safe return locations, isolated lifetimes and context-only transition rules.
 - [sidebar-preference.svelte.ts](./sidebar-preference.svelte.ts) — Root-scoped desktop sidebar preference retained across workspace and administration navigation.
 - [workspace-access-state.svelte.ts](./workspace-access-state.svelte.ts) — Frame-owned access lookup and source epochs fencing obsolete profile results.
+- [session-presentation.ts](./session-presentation.ts) — Resolves account controls, settings, and sign-in recovery from the deployment mode.
+- [workspace-session-context.ts](./workspace-session-context.ts) — Shares the root layout’s session presentation and account content with its descendants.
 - [workspace-context.ts](./workspace-context.ts) — Typed context requiring an explicitly mounted workspace frame.
 - [workspace-scope.svelte.ts](./workspace-scope.svelte.ts) — Scoped page disposal and reactive identity inputs with per-consumer source-change detection.
 - [workspace-navigation-state.svelte.ts](./workspace-navigation-state.svelte.ts) — Active workspace destination derived directly from the current pathname.

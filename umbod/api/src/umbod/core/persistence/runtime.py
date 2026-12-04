@@ -3,6 +3,10 @@ from typing import Protocol
 from umbod.core.persistence.ports import Database
 
 
+class PersistenceStartupError(RuntimeError):
+    pass
+
+
 class PersistenceReadiness(Protocol):
     async def ensure_ready(self) -> None: ...
 

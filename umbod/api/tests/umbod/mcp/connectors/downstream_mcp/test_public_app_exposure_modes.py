@@ -1,3 +1,8 @@
+from dataclasses import replace
+
+from tests.support.application_failures import CapturingApplicationFailures
+from umbod.core.diagnostics import ApplicationFailureKind
+from umbod.logging import create_application_failure_signal
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
@@ -79,6 +84,52 @@ async def _build_public_mcp(exposure_mode: str, input_schema: dict[str, Any] | N
     settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     connector_runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     return (await build_mcp_with_openapi_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), create_configured_openapi_runtime_adapters(settings), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder), recorder)
+
+@pytest.mark.asyncio
+async def test_public_apps_observe_existing_collisions_at_startup_with_independent_fingerprints() -> None:
+    persistence = await prepared_inmemory_runtime()
+    try:
+        await _persist_downstream_state(persistence.database)
+        catalogs = ToolCatalogStoreService(persistence.database, TOOL_CATALOG_TABLE)
+        existing = await catalogs.get(ConnectorIdQuery(connector_id=CONNECTOR_ID))
+        assert isinstance(existing, ToolCatalogFound)
+        snapshot = existing.snapshot
+        collision = snapshot.resource_templates[0].model_copy(update={"uri_template": snapshot.resources[0].uri})
+        await catalogs.replace(ReplaceToolCatalog(snapshot=snapshot.model_copy(update={
+            "resource_templates": (*snapshot.resource_templates, collision),
+        })))
+        settings = MCPAppSettings(
+            mcp=MCPSettings(downstream_discovery_enabled=False, _env_file=None),
+            connector_store=ConnectorStoreConfig(type="inmemory"),
+            connector_security={"configuration_secret": "test-secret"}, _env_file=None,
+        )
+
+        fingerprints = []
+        for _ in range(2):
+            captures = CapturingApplicationFailures()
+            signal = create_application_failure_signal()
+            signal.connect("capture", captures.send)
+            telemetry = replace(create_configured_mcp_telemetry(settings), application_failures=signal)
+            connector_runtime = ConnectorRuntime(
+                connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
+                connector_publishing_store=await create_connector_publishing_store(persistence.database),
+                connector_tool_mappings=[],
+            )
+            recorder = DownstreamInvocationRecorder()
+            await build_mcp_with_openapi_adapters(
+                settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None),
+                create_configured_openapi_runtime_adapters(settings), persistence,
+                telemetry=telemetry, downstream_client_factory=recorder,
+            )
+            event, = captures.events
+            assert event.kind is ApplicationFailureKind.DOWNSTREAM_CAPABILITY_COLLISION
+            fingerprints.append(dict(event.attributes)["collision.identifier_hash"])
+            assert recorder.created_connector_ids == []
+
+        assert len(set(fingerprints)) == 2
+    finally:
+        await persistence.shutdown()
+
 
 @pytest.mark.asyncio
 async def test_persisted_downstream_catalog_preserves_empty_input_schema() -> None:

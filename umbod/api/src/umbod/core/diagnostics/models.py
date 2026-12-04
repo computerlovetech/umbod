@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Annotated, Literal, TypeAlias
 
 from pydantic import ConfigDict, Field
@@ -17,6 +17,15 @@ class ApplicationFailureKind(Enum):
     USAGE_SHUTDOWN = ('MCP usage shutdown loss', 'mcp_usage', 'shutdown', 'shutdown_loss')
     USAGE_RETENTION = ('MCP usage retention failed', 'mcp_usage', 'prune', 'prune_failed')
     PERSONAL_OAUTH = ("Personal OAuth operation failed", "personal_oauth", "authorize", "oauth_failed")
+    DOWNSTREAM_DISCOVERY = (
+        "Downstream MCP discovery failed", "downstream_mcp", "discover", "discovery_failed",
+    )
+    DOWNSTREAM_CAPABILITY_COLLISION = (
+        "Downstream MCP capability collision", "downstream_mcp", "project_capabilities", "capability_collision",
+    )
+    MCP_RUNTIME_PROJECTION = (
+        "MCP runtime projection synchronization failed", "mcp_runtime_projection", "synchronize", "synchronization_failed",
+    )
     REST_METRICS = ("REST metrics recording failed", "rest_metrics", "record_request", "recorder_failed")
     CONNECTOR_LOOKUP = (
         "OpenAPI connector display name lookup failed", "openapi_codemode",
@@ -55,9 +64,28 @@ class SignalFailureContext:
     receiver_name: str
 
 
+class RuntimeProjectionPhase(StrEnum):
+    BOOTSTRAP = "bootstrap"
+    POLL = "poll"
+
+
+class RuntimeProjectionStage(StrEnum):
+    CHECKPOINT_READ = "checkpoint_read"
+    EVENT_READ = "event_read"
+    RECONCILE = "reconcile"
+    CHECKPOINT_WRITE = "checkpoint_write"
+
+
+@dataclass(frozen=True)
+class RuntimeProjectionFailureContext:
+    phase: RuntimeProjectionPhase
+    stage: RuntimeProjectionStage
+    last_applied_sequence: int
+
+
 FailureContext: TypeAlias = (
     NoFailureContext | RestFailureContext | CorrelatedFailureContext
-    | ConnectorLookupFailureContext | SignalFailureContext
+    | ConnectorLookupFailureContext | SignalFailureContext | RuntimeProjectionFailureContext
 )
 FailureAttribute: TypeAlias = Literal[
     "event.name", "component", "operation", "reason", "outcome", "failure.origin",
@@ -65,6 +93,10 @@ FailureAttribute: TypeAlias = Literal[
     "normalized_route", "connector.id_hash", "operation.name_hash",
     "receiver.name", "receiver.name_hash", "oauth.stage", "oauth.reason",
     "oauth.downstream.response_received", "oauth.downstream.http.status_code",
+    "discovery.reason", "discovery.stage", "discovery.elapsed_ms", "discovery.timeout_ms",
+    "discovery.downstream.http.status_code", "failure_count",
+    "collision.kind", "collision.identifier_hash", "collision.entry_count",
+    "projection.phase", "projection.stage", "projection.last_applied_sequence",
 ]
 
 

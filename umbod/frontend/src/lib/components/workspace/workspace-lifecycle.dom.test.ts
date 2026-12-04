@@ -21,6 +21,7 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('$app/navigation', () => ({
   beforeNavigate: vi.fn(),
+  onNavigate: vi.fn(),
   afterNavigate: (callback: (event: { shallow: boolean }) => void): void => { navigation.after = callback; }
 }));
 vi.mock('#lib/workspace/infrastructure/workspace-api.js', () => ({ workspaceApi: vi.fn() }));
@@ -91,6 +92,42 @@ test('root retains sidebar and account DOM across child routes and reloads only 
   await tick();
   await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   expect(document.querySelector('[aria-label="Workspace sidebar"]')).not.toBe(sidebar);
+});
+
+test('Local mode shows a workspace control instead of the owner while preserving administration access', async (): Promise<void> => {
+  const get = vi.fn<() => Promise<WorkspaceProfile>>().mockResolvedValue({
+    ...profile,
+    user: { ...profile.user, name: 'Local owner', email: 'local@umbod.invalid' },
+    capabilities: { administration: true }
+  });
+  vi.mocked(workspaceApi).mockReturnValue({ profile: { get } });
+  const route = new WorkspaceRoute();
+  navigation.route = route;
+  component = mount(WorkspaceRootHarness, { target: document.body, props: { route, mode: 'local' } });
+
+  await vi.waitFor(() => expect(document.querySelector('nav a[href="/admin/connectors"]')).not.toBeNull());
+  expect(get).toHaveBeenCalledOnce();
+  const sidebar = document.querySelector('[aria-label="Workspace sidebar"]');
+  expect(sidebar?.textContent).toContain('Local mode');
+  expect(sidebar?.querySelector('a[aria-label="Access tokens"]')?.getAttribute('href')).toBe('/settings/tokens');
+  expect(sidebar?.querySelector('button[aria-haspopup="menu"]')).toBeNull();
+  expect(sidebar?.textContent).not.toMatch(/Local owner|local@umbod.invalid|Log out/);
+});
+
+test('the root supplies the same Local mode control to administration on desktop and mobile', async (): Promise<void> => {
+  const route = new WorkspaceRoute();
+  route.navigate('/admin/connectors');
+  navigation.route = route;
+  component = mount(WorkspaceRootHarness, { target: document.body, props: { route, mode: 'local', administration: true } });
+  await tick();
+
+  for (const selector of ['aside', '.mobile-workspace-bar']) {
+    const region = document.querySelector(selector);
+    expect(region?.textContent).toContain('Local mode');
+    expect(region?.querySelector('a[aria-label="Access tokens"]')?.getAttribute('href')).toBe('/settings/tokens');
+    expect(region?.querySelector('button[aria-haspopup="menu"]')).toBeNull();
+    expect(region?.textContent).not.toMatch(/Local owner|local@umbod.invalid|Log out/);
+  }
 });
 
 test('shallow connector selections retain operation feedback and workspace DOM until a full navigation', async (): Promise<void> => {

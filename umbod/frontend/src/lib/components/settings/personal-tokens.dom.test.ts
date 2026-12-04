@@ -3,7 +3,9 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import { InMemoryPersonalAccessTokens } from '#lib/personal-access-tokens/in-memory-api.test-support.js';
 import type { ClipboardWriter } from '#lib/admin/clipboard.js';
 import PersonalTokens from './PersonalTokens.svelte';
-import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
+import { configuredWorkspaceSession, resolveWorkspaceSession, type WorkspaceSessionPresentation } from '#lib/workspace/session-presentation.js';
+import { workspaceSessionKey } from '#lib/workspace/workspace-session-context.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -11,10 +13,17 @@ afterEach(async (): Promise<void> => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-function render(api: InMemoryPersonalAccessTokens = new InMemoryPersonalAccessTokens(), clipboard: ClipboardWriter = { writeText: async (): Promise<void> => {} }): HTMLDivElement {
+function render(
+  api: InMemoryPersonalAccessTokens = new InMemoryPersonalAccessTokens(),
+  clipboard: ClipboardWriter = { writeText: async (): Promise<void> => {} },
+  sessionPresentation: WorkspaceSessionPresentation = configuredWorkspaceSession
+): HTMLDivElement {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(PersonalTokens, { target, props: { apiFactory: () => api, clipboardFactory: () => clipboard } });
+  const session = { presentation: () => sessionPresentation, accountContent: () => undefined };
+  const component = mount(PersonalTokens, {
+    target, context: new Map([[workspaceSessionKey, session]]), props: { apiFactory: () => api, clipboardFactory: () => clipboard }
+  });
   cleanups.push(async (): Promise<void> => { await unmount(component); target.remove(); });
   flushSync();
   return target;
@@ -64,6 +73,14 @@ it('reports denied access without creation or token actions', async (): Promise<
   await vi.waitFor(() => expect(target.textContent).toContain('Your account cannot manage personal access tokens on this instance.'));
   expect(target.querySelector('form, dialog, button')).toBeNull();
   expect(target.textContent).not.toContain('Simulated development identities');
+});
+
+it.each([401, 403])('Local mode does not offer sign-in when access tokens return %s', async (status): Promise<void> => {
+  const api = new InMemoryPersonalAccessTokens();
+  api.failure = status === 401 ? new AuthenticationRequiredError() : new HttpError(status, 'Forbidden', null);
+  const target = render(api, undefined, resolveWorkspaceSession('local'));
+  await vi.waitFor(() => expect(target.textContent).toContain('Access tokens are unavailable in this workspace.'));
+  expect(target.querySelector('form, dialog, button')).toBeNull();
 });
 
 it('opens the form on demand, selects options and updates the list after issuance and revocation', async (): Promise<void> => {

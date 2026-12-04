@@ -30,7 +30,7 @@
 
 <style>
   .subpage-container { min-width: 0; }
-  header { align-items: flex-start; display: flex; gap: 24px; justify-content: space-between; margin-bottom: 32px; }
+  header { align-items: flex-start; display: flex; gap: 24px; justify-content: space-between; margin-bottom: var(--subpage-heading-gap, 32px); }
   h2.admin-title { font-size: 1.25rem; }
   .admin-lede { max-width: 48rem; }
   .page-actions { flex-shrink: 0; }

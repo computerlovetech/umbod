@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.types import ASGIApp
 
-from umbod.config.app import RuntimeConfig
+from umbod.hosting.config import RuntimeConfig
 from umbod.config.identity_policy import local_development_runtime
 from umbod.core.callers import AuthenticationProvenance, CallerContext
 from umbod.rest.authentication.authorization import (

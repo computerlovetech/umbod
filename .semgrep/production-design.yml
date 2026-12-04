@@ -89,7 +89,15 @@ rules:
         - '**/api/src/umbod/core/diagnostics/**'
         - '**/api/src/umbod/rest/metrics/middleware.py'
         - '**/api/src/umbod/mcp/logging/audit/recorder.py'
+        - '**/api/src/umbod/mcp/messaging/projection.py'
         - '**/api/src/umbod/mcp/connectors/openapi/codemode_execution.py'
+        - '**/api/src/umbod/mcp/connectors/downstream_mcp/discovery_execution.py'
+        - '**/api/src/umbod/mcp/connectors/downstream_mcp/catalog_reconciliation.py'
+        - '**/api/src/umbod/mcp/connectors/downstream_mcp/coordinator.py'
+        - '**/api/src/umbod/mcp/connectors/downstream_mcp/provider.py'
+        - '**/api/src/umbod/mcp/connectors/downstream_mcp/capability_index.py'
+        - '**/api/src/umbod/mcp/connectors/downstream_mcp/capability_collisions.py'
+        - '**/api/src/umbod/mcp/connectors/downstream_mcp/runtime/catalog.py'
     pattern-either:
       - pattern: import logging
       - pattern: from logging import $NAME

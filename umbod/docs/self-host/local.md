@@ -15,9 +15,11 @@ umbod local serve
 
 Older `umbod` versions contain the SDK, not the app. If you reuse an environment that contains the old SDK, uninstall the old `umbod` package before installing the app; do not upgrade it in place.
 
-Open the workspace URL printed at startup. The workspace uses the built-in Test User without a sign-in. The workspace and MCP endpoint listen only on `127.0.0.1`, and this setup is for evaluation only. Stop the app with Ctrl+C; local data is kept in `~/.umbod/local` unless you pass `--data-dir`.
+Open the workspace URL printed at startup. The **Local mode** workspace is for one user on this computer and does not require a team sign-in. The workspace and MCP endpoint listen on `127.0.0.1`. Do not expose either listener to the network or forward its port. Stop the app with Ctrl+C; local data is kept in `~/.umbod/local` unless you pass `--data-dir`.
 
-To connect an agent, use the MCP endpoint printed at startup (`http://127.0.0.1:8011/mcp` by default). It serves both regular and administrator tools to the built-in Test User. No separate administrator MCP connection is needed. See [Connect an agent](../use/connect-agents.md).
+Umbod tries port `8000` for the workspace and API and `8011` for MCP. If either default is already in use, Umbod picks a free port for that listener and prints the actual URLs once both are ready. Use `--ui-port` or `--mcp-port` to require a specific port; Umbod reports an error if that port is unavailable.
+
+To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the MCP endpoint printed at startup and authorize the connection when your client asks. Use `--mcp-port` if your client needs the same URL on every restart. You do not need an Umbod account. The same endpoint serves regular and administrator tools.
 
 ## Try it on Kubernetes instead
 
@@ -64,7 +66,7 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenS
 
 ## Local administrator identity
 
-For deployments other than `umbod local serve`, `UMBOD_PROFILE=local` and `UMBOD_AUTH=dev` configure the workspace and both MCP surfaces to use the same simulated user. By default this user is an administrator. Set `UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN=false` for both backends to test as a non-admin. This identity is not available in other profiles or authentication modes. Keep these development endpoints private. If you switch to OIDC locally, configure the real issuer and audience; Umbod does not fall back to simulated authentication.
+For configured deployments, including Helm and Docker Compose, `UMBOD_PROFILE=local` and `UMBOD_AUTH=dev` configure the workspace and both MCP surfaces to use the same simulated user. By default this user is an administrator. Set `UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN=false` for both backends to test as a non-admin. This identity is not available in other profiles or authentication modes. Keep these development endpoints private. If you switch to OIDC locally, configure the real issuer and audience; Umbod does not fall back to simulated authentication.
 
 ## Next
 

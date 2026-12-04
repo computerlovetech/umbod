@@ -73,7 +73,7 @@ After upgrading to this version, reconnect existing OAuth MCP sessions and resta
 
 ## Administrator MCP
 
-Administrators can manage Umbod from an agent through three tools: `admin_discover`, `admin_inspect`, and `admin_apply`. They are served on a separate, private listener.
+Administrators can manage Umbod from an agent through three tools: `admin_discover`, `admin_inspect`, and `admin_apply`. In packaged [Local mode](local.md), authorize your agent against the MCP URL printed at startup. In the default Helm deployment, these tools are served on a separate, private listener.
 
 1. Forward the listener:
 

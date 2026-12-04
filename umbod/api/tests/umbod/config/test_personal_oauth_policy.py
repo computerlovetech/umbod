@@ -31,7 +31,7 @@ def test_personal_oauth_authorization_requires_catalogue_policy() -> None:
     ],
 )
 def test_personal_oauth_authorization_rejects_nondurable_storage(storage: dict[str, str]) -> None:
-    with pytest.raises(ValidationError, match="persistent SQLite"):
+    with pytest.raises(ValidationError, match="persistent storage"):
         AppConfig.model_validate({
             "personal_connections": {
                 "enabled": True, "identity_namespace": "test:oauth", "oauth_enabled": True,

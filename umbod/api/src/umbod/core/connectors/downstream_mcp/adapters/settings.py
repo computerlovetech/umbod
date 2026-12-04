@@ -1,8 +1,13 @@
-from dataclasses import dataclass
+from __future__ import annotations
 
-from umbod.config import AppConfig
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from ..personal.connections import PersonalIdentityPolicy
 from umbod.core.connectors.downstream_mcp.security import resolve_downstream_mcp_credential_secret
+
+if TYPE_CHECKING:
+    from umbod.config import AppConfig
 
 
 def personal_identity_policy_from_app_config(settings: AppConfig) -> PersonalIdentityPolicy:

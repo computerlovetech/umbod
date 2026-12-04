@@ -4,6 +4,11 @@ from typing import Annotated, Literal, Protocol, Union
 from pydantic import Field, SecretStr, TypeAdapter
 
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
+from umbod.core.connectors.downstream_mcp.discovery_evidence import (
+    DiscoveryEvidenceUnavailable,
+    DiscoveryFailureEvidence,
+    ProbeFailureCode as ProbeFailureCode,
+)
 
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
@@ -28,19 +33,6 @@ class DiscoverDownstreamTools(DomainModel):
 
 class DownstreamDiscovery(Protocol):
     async def discover(self, command: DiscoverDownstreamTools) -> DiscoveryResult: ...
-
-
-
-ProbeFailureCode = Literal[
-    "oauth_disabled",
-    "endpoint_not_found",
-    "auth_rejected",
-    "unreachable",
-    "timeout",
-    "invalid_mcp_protocol",
-    "unsafe_redirect",
-    "redirect_limit_exceeded",
-]
 
 
 class DiscoveredCapabilityTool(DomainModel):
@@ -73,6 +65,9 @@ class ProbeCapabilities(DomainModel):
 class ProbeFailed(DomainModel):
     status: Literal["failed"] = "failed"
     code: ProbeFailureCode
+    evidence: DiscoveryFailureEvidence | DiscoveryEvidenceUnavailable = Field(
+        default_factory=DiscoveryEvidenceUnavailable, exclude=True, repr=False,
+    )
 
 
 ProbeResult = Annotated[

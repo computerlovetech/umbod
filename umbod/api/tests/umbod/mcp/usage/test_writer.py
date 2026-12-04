@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 
-from umbod.config.usage import PersonalUsageConfig
+from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.usage.models import BuiltinUsageToolTarget, UsageRecord, UsageTool
 from umbod.mcp.usage.statistics import UsageDropReason, UsageObservations
 from umbod.core.usage.otel import serialize_usage_otel

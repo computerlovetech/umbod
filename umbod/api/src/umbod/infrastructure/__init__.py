@@ -2,6 +2,26 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from umbod.infrastructure.filesystem.content_settings import (
+        FilesystemContentConfig,
+        InMemoryFilesystemContentConfig,
+        LocalFilesystemContentConfig,
+        S3FilesystemContentConfig,
+    )
+    from umbod.infrastructure.metrics.collector.config import OtlpReceiverConfig
+    from umbod.infrastructure.persistence.postgresql.config import (
+        PostgreSQLConnectorStoreConfig,
+        PostgreSQLOperatorFields,
+    )
+    from umbod.infrastructure.persistence.settings import (
+        ConnectorStoreConfig,
+        InMemoryConnectorStoreConfig,
+        SQLiteConnectorStoreConfig,
+    )
+    from umbod.infrastructure.telemetry.sqlite.config import (
+        TelemetryAnalyticsConfig,
+        validate_telemetry_analytics_sqlite_path,
+    )
     from umbod.infrastructure.telemetry.backfill_composition import create_log_archive_backfill
     from umbod.infrastructure.telemetry.replay_composition import (
         create_log_archive_replay,
@@ -40,40 +60,52 @@ if TYPE_CHECKING:
     from umbod.infrastructure.portable_connectors.https import create_bound_portable_https_transport
     from umbod.infrastructure.portable_connectors.offline import open_portable_tool_runtime
 
-from umbod.infrastructure.key_value import create_inmemory_key_value_driver, create_request_cache
-from umbod.infrastructure.telemetry import (
-    create_configured_analytics_runtime,
-    create_disabled_analytics_runtime,
-    create_sqlite_analytics_runtime,
-)
-from umbod.infrastructure.persistence.runtime import (
-    AppPersistenceRuntime,
-    ConfiguredPersistenceRuntimeProvider,
-)
-from umbod.infrastructure.filesystem.migration import migrate_local_content
-from umbod.infrastructure.filesystem import (
-    ContentConfig,
-    InMemoryContentConfig,
-    LocalContentConfig,
-    S3ContentConfig,
-    FilesystemConfig,
-    create_access_control_driver,
-    create_filesystem_namespaces,
-    create_filesystem_namespace_management,
-    create_filesystem_homes,
-    create_filesystem_access,
-    create_filesystem_browsing,
-    create_filesystem_explorer,
-    create_filesystem_sharing,
-    create_filesystem_transactions,
-    create_filesystem_creation,
-    create_filesystem_uploads,
-    create_content_driver,
-    create_namespace_driver,
-    create_filesystem,
-)
+    from umbod.infrastructure.key_value import create_inmemory_key_value_driver, create_request_cache
+    from umbod.infrastructure.telemetry import (
+        create_configured_analytics_runtime,
+        create_disabled_analytics_runtime,
+        create_sqlite_analytics_runtime,
+    )
+    from umbod.infrastructure.persistence.runtime import (
+        AppPersistenceRuntime,
+        ConfiguredPersistenceRuntimeProvider,
+    )
+    from umbod.infrastructure.filesystem.migration import migrate_local_content
+    from umbod.infrastructure.filesystem import (
+        ContentConfig,
+        InMemoryContentConfig,
+        LocalContentConfig,
+        S3ContentConfig,
+        FilesystemConfig,
+        create_access_control_driver,
+        create_filesystem_namespaces,
+        create_filesystem_namespace_management,
+        create_filesystem_homes,
+        create_filesystem_access,
+        create_filesystem_browsing,
+        create_filesystem_explorer,
+        create_filesystem_sharing,
+        create_filesystem_transactions,
+        create_filesystem_creation,
+        create_filesystem_uploads,
+        create_content_driver,
+        create_namespace_driver,
+        create_filesystem,
+    )
 
 __all__ = [
+    "FilesystemContentConfig",
+    "InMemoryFilesystemContentConfig",
+    "LocalFilesystemContentConfig",
+    "S3FilesystemContentConfig",
+    "OtlpReceiverConfig",
+    "InMemoryConnectorStoreConfig",
+    "PostgreSQLConnectorStoreConfig",
+    "PostgreSQLOperatorFields",
+    "ConnectorStoreConfig",
+    "SQLiteConnectorStoreConfig",
+    "TelemetryAnalyticsConfig",
+    "validate_telemetry_analytics_sqlite_path",
     "OutboundHttpBackend",
     "OutboundHttpClientFactory",
     "OutboundHttpClientOptions",
@@ -133,6 +165,45 @@ __all__ = [
 ]
 
 _EXPORTS: dict[str, str] = {
+    "FilesystemContentConfig": ".filesystem.content_settings",
+    "InMemoryFilesystemContentConfig": ".filesystem.content_settings",
+    "LocalFilesystemContentConfig": ".filesystem.content_settings",
+    "S3FilesystemContentConfig": ".filesystem.content_settings",
+    "OtlpReceiverConfig": ".metrics.collector.config",
+    "InMemoryConnectorStoreConfig": ".persistence.settings",
+    "PostgreSQLConnectorStoreConfig": ".persistence.postgresql.config",
+    "PostgreSQLOperatorFields": ".persistence.postgresql.config",
+    "ConnectorStoreConfig": ".persistence.settings",
+    "SQLiteConnectorStoreConfig": ".persistence.settings",
+    "TelemetryAnalyticsConfig": ".telemetry.sqlite.config",
+    "validate_telemetry_analytics_sqlite_path": ".telemetry.sqlite.config",
+    "create_inmemory_key_value_driver": ".key_value",
+    "create_request_cache": ".key_value",
+    "create_configured_analytics_runtime": ".telemetry",
+    "create_disabled_analytics_runtime": ".telemetry",
+    "create_sqlite_analytics_runtime": ".telemetry",
+    "AppPersistenceRuntime": ".persistence.runtime",
+    "ConfiguredPersistenceRuntimeProvider": ".persistence.runtime",
+    "migrate_local_content": ".filesystem.migration",
+    "ContentConfig": ".filesystem",
+    "InMemoryContentConfig": ".filesystem",
+    "LocalContentConfig": ".filesystem",
+    "S3ContentConfig": ".filesystem",
+    "FilesystemConfig": ".filesystem",
+    "create_access_control_driver": ".filesystem",
+    "create_filesystem_namespaces": ".filesystem",
+    "create_filesystem_namespace_management": ".filesystem",
+    "create_filesystem_homes": ".filesystem",
+    "create_filesystem_access": ".filesystem",
+    "create_filesystem_browsing": ".filesystem",
+    "create_filesystem_explorer": ".filesystem",
+    "create_filesystem_sharing": ".filesystem",
+    "create_filesystem_transactions": ".filesystem",
+    "create_filesystem_creation": ".filesystem",
+    "create_filesystem_uploads": ".filesystem",
+    "create_content_driver": ".filesystem",
+    "create_namespace_driver": ".filesystem",
+    "create_filesystem": ".filesystem",
     "create_log_archive_backfill": ".telemetry.backfill_composition",
     "create_log_archive_replay": ".telemetry.replay_composition",
     "create_log_archive_replay_with_normalizer": ".telemetry.replay_composition",

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'svelte/server';
+import { configuredWorkspaceSession } from '#lib/workspace/session-presentation.js';
 import { Window } from 'happy-dom';
 import { load } from './+page';
 import GroupsPage from './+page.svelte';
@@ -36,7 +37,7 @@ describe('groups route', () => {
   });
 
   it('renders the nested Groups heading and existing creation controls', (): void => {
-    const body = render(GroupsPage, { props: { data: { groups: [], accountIdentity: { kind: 'hidden' } } } }).body;
+    const body = render(GroupsPage, { props: { data: { groups: [], accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession } } }).body;
     const document = new Window().document;
     document.body.innerHTML = body;
     expect(document.querySelector('h2#groups-title')?.textContent).toBe('Groups');

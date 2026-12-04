@@ -90,8 +90,28 @@ export const administrationPresentation = {
   navigationLabel: 'Administration navigation'
 };
 
-export function usesWorkspaceShell(pathname: string): boolean {
-  return ['/admin', '/dashboard', '/connectors', '/files', '/insights', '/getting-started', workspaceSettingsHref].some((root: string): boolean => pathname === root || pathname.startsWith(`${root}/`));
+function isWithin(pathname: string, root: string): boolean {
+  return pathname === root || pathname.startsWith(`${root}/`);
+}
+
+const workspaceRoots = ['/admin', '/dashboard', '/connectors', '/files', '/insights', '/getting-started', workspaceSettingsHref];
+
+export function matchedPathname(pathname: string): string {
+  try {
+    return pathname.split('%25').map((part): string => decodeURI(part)).join('%25');
+  } catch {
+    return pathname;
+  }
+}
+
+export function suppressesApplicationHeader(routeId: string | null, pathname: string): boolean {
+  if (routeId === null) return workspaceRoots.some((root): boolean => isWithin(pathname, root));
+  return routeId === '/dashboard/preview' || isWithin(routeId, '/(workspace)') || isWithin(routeId, '/admin');
+}
+
+export function participatesInWorkspaceNavigation(pathname: string): boolean {
+  if (isWithin(pathname, '/dashboard/preview')) return false;
+  return workspaceRoots.some((root): boolean => isWithin(pathname, root));
 }
 
 export function workspaceNavigation(adminAllowed: boolean): readonly WorkspaceNavigationItem[] {

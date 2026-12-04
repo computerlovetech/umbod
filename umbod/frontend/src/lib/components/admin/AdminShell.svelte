@@ -19,11 +19,13 @@
     contentWidth?: 'default' | 'wide';
     contentLoading?: boolean;
     navigationScope?: string;
+    pathname?: string;
+    contentScrollScope?: string;
     children: Snippet;
     logout?: LogoutNavigation;
   };
 
-  let { activeItem, accountIdentity, contentWidth = 'default', contentLoading = false, navigationScope, children, logout = logoutNavigation }: AdminShellProps = $props();
+  let { activeItem, accountIdentity, contentWidth = 'default', contentLoading = false, navigationScope, pathname, contentScrollScope, children, logout = logoutNavigation }: AdminShellProps = $props();
 
   const navigationHistory = useWorkspaceNavigationHistory();
 </script>
@@ -38,6 +40,8 @@
   {contentWidth}
   {contentLoading}
   {navigationScope}
+  {pathname}
+  {contentScrollScope}
   {logout}
 >
   {@render children()}

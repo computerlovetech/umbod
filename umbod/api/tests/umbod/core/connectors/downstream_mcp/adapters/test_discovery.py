@@ -2,6 +2,11 @@ from datetime import UTC, datetime
 
 import pytest
 
+from umbod.core.connectors.downstream_mcp.discovery_evidence import (
+    DiscoveryEvidenceUnavailable,
+    DiscoveryExceptionEvidence,
+    DiscoveryFailureEvidence,
+)
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt,
     DiscoveredResource,
@@ -190,6 +195,12 @@ async def test_discover_rejects_duplicate_tool_names() -> None:
 
     assert isinstance(result, DiscoveryFailed)
     assert result.reason == "invalid_mcp_protocol"
+    assert isinstance(result.evidence, DiscoveryFailureEvidence)
+    assert result.evidence.stage == "validate_catalog"
+    exception = next(item for item in result.evidence.details if isinstance(item, DiscoveryExceptionEvidence))
+    assert "bind_tool" in exception.stacktrace or "discover" in exception.stacktrace
+    assert "same" not in exception.stacktrace
+    assert "evidence" not in result.model_dump()
 
 
 @pytest.mark.asyncio
@@ -224,3 +235,4 @@ async def test_discover_preserves_sanitized_probe_failure() -> None:
 
     assert isinstance(result, DiscoveryFailed)
     assert result.reason == "unreachable"
+    assert isinstance(result.evidence, DiscoveryEvidenceUnavailable)

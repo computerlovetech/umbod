@@ -29,6 +29,7 @@ from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolP
 from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier, NativeCapabilityProjection
 from umbod.mcp.connectors.downstream_mcp.coordinator import DownstreamDiscoveryAdapters, DownstreamDiscoveryCoordinator, DownstreamDiscoveryCoordinatorOptions, DownstreamDiscoveryStores, create_downstream_discovery_coordinator
 from tests.support import InMemoryMcpMetricsRecorder
+from tests.support.application_failures import CapturingApplicationFailures
 from fastmcp import Client, FastMCP
 
 from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
@@ -119,13 +120,14 @@ class CoordinatorFixture:
         self.publishing = ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)
         self.events = DatabaseEventStream(database)
         self.discovery = FakeDiscovery()
+        self.application_failures = CapturingApplicationFailures()
         self.notifier = RecordingNotifier()
         self.clock = FakeClock()
         self.unit_of_work = DownstreamConnectorUnitOfWorkService(database, AuthenticatedTextCipher("test-key"), no_downstream_connector_mutation_fault, utc_clock)
         self.coordinator = self.build_coordinator(self, self.notifier, maximum_concurrency, refresh_interval_seconds)
 
     def build_coordinator(self, native_capabilities: NativeCapabilityProjection, notifier: CapabilityListChangeNotifier, maximum_concurrency: int, refresh_interval_seconds: float) -> DownstreamDiscoveryCoordinator:
-        return create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=self.definitions, credentials=self.credentials, catalogs=self.catalogs, health=self.health, activations=self.activations, publishing=self.publishing, unit_of_work=self.unit_of_work), DownstreamDiscoveryAdapters(discovery=self.discovery, notifier=notifier, native_capabilities=native_capabilities, monotonic_clock=self.clock, random_source=lambda : 1.0, identity_source=self), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=refresh_interval_seconds, maximum_concurrency=maximum_concurrency, jitter_ratio=0.25, maximum_backoff_seconds=max(40, refresh_interval_seconds)))
+        return create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=self.definitions, catalogs=self.catalogs, activations=self.activations, publishing=self.publishing, unit_of_work=self.unit_of_work), DownstreamDiscoveryAdapters(discovery=self.discovery, notifier=notifier, native_capabilities=native_capabilities, monotonic_clock=self.clock, random_source=lambda : 1.0, identity_source=self, application_failures=self.application_failures), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=refresh_interval_seconds, maximum_concurrency=maximum_concurrency, jitter_ratio=0.25, maximum_backoff_seconds=max(40, refresh_interval_seconds)))
 
     @classmethod
     async def create(cls, maximum_concurrency: int=2, refresh_interval_seconds: float=10) -> 'CoordinatorFixture':
@@ -213,7 +215,10 @@ async def test_refresh_bounds_discovery_concurrency() -> None:
 async def test_failures_use_exponential_backoff_with_jitter_and_reset_after_success() -> None:
     fixture = await CoordinatorFixture.create()
     await fixture.add('weather')
-    fixture.discovery.results['weather'].extend((_failure('weather'), _failure('weather'), _failure('weather'), _success('weather', 'forecast')))
+    fixture.discovery.results['weather'].extend((
+        _failure('weather'), _failure('weather'), _failure('weather'),
+        _success('weather', 'forecast'), _failure('weather'),
+    ))
     await fixture.coordinator.refresh_configured_connectors(force=True)
     fixture.clock.advance(12.4)
     await fixture.coordinator.refresh_configured_connectors(False)
@@ -231,6 +236,7 @@ async def test_failures_use_exponential_backoff_with_jitter_and_reset_after_succ
     fixture.clock.advance(12.5)
     await fixture.coordinator.refresh_configured_connectors(False)
     assert len(fixture.discovery.calls) == 5
+    assert [dict(event.attributes)["failure_count"] for event in fixture.application_failures.events] == [1, 2, 3, 1]
 
 @pytest.mark.asyncio
 async def test_run_cancels_cleanly_while_discovery_is_active() -> None:
@@ -330,7 +336,7 @@ async def test_catalog_reconciliation_notifies_connected_session_and_updates_exp
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
     from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores as RuntimeDiscoveryStores, create_downstream_discovery_runtime
 
-    discovery_runtime = create_downstream_discovery_runtime(RuntimeDiscoveryStores(definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()))
+    discovery_runtime = create_downstream_discovery_runtime(RuntimeDiscoveryStores(definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), fixture.application_failures)
     await discovery_runtime.reconcile()
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(), definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, client_factory=InMemoryClientFactory(downstream), permission_policy=UnrestrictedDownstreamToolPermissionPolicy(), connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()))
     public.add_provider(provider)
@@ -366,6 +372,40 @@ async def test_late_success_does_not_overwrite_changed_or_deleted_definition(mut
     await task
     assert not (await fixture.catalogs.get(ConnectorIdQuery(connector_id="weather"))).found
     assert await fixture.events.list_after(0, 100) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("obsolete_probe_failed", "next_due"), [(False, 12.5), (True, 30)])
+async def test_obsolete_success_keeps_due_time_but_obsolete_failure_keeps_backoff(
+    obsolete_probe_failed: bool, next_due: float,
+) -> None:
+    fixture = await CoordinatorFixture.create()
+    await fixture.add("weather")
+    fixture.discovery.results["weather"].append(_failure("weather"))
+    await fixture.coordinator.refresh_connector("weather")
+
+    fixture.clock.advance(5)
+    fixture.discovery.results["weather"].append(
+        _failure("weather") if obsolete_probe_failed else _success("weather", "old"),
+    )
+    fixture.discovery.started.clear()
+    fixture.discovery.block = True
+    attempt = asyncio.create_task(fixture.coordinator.refresh_connector("weather"))
+    await fixture.discovery.started.wait()
+    await fixture.definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
+        connector_id="weather", display_name="Weather", endpoint_url="https://changed.example/mcp",
+    )))
+    fixture.discovery.release.set()
+    await attempt
+
+    fixture.clock.advance(next_due - 5 - 0.25)
+    await fixture.coordinator.refresh_configured_connectors(force=False)
+    assert fixture.discovery.calls == ["weather", "weather"]
+    fixture.clock.advance(0.25)
+    await fixture.coordinator.refresh_configured_connectors(force=False)
+    assert fixture.discovery.calls == ["weather", "weather", "weather"]
+    counts = [dict(event.attributes)["failure_count"] for event in fixture.application_failures.events]
+    assert counts == ([1, 2] if obsolete_probe_failed else [1])
 
 
 @pytest.mark.asyncio

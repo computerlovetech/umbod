@@ -1,3 +1,4 @@
+from tests.support.application_failures import CapturingApplicationFailures
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores, create_downstream_discovery_runtime
@@ -58,7 +59,7 @@ class ApprovalMutation:
 async def provider_for(execution: ExecutionCase, policy: ConnectorInvocationPolicy, log: Callable[[McpToolInvocationCompleted], None], metrics_recorder: Optional[InMemoryMcpMetricsRecorder]=None) -> ConnectorAwareDownstreamMcpToolProvider:
     stores = execution.case.bundle
     signals = invocation_signals(metrics_recorder or InMemoryMcpMetricsRecorder(), log)
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()))
+    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery_runtime.reconcile()
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     for group in execution.case.query.group_ids:

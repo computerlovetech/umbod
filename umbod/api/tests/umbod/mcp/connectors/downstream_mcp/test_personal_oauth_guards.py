@@ -1,3 +1,4 @@
+from tests.support.application_failures import CapturingApplicationFailures
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores, create_downstream_discovery_runtime
 from umbod.mcp.signals import SignalToolExecutionPipelineFactory
@@ -24,7 +25,6 @@ from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredResource,
     DiscoveredResourceTemplate,
     DiscoveredToolWithoutOutputSchema,
-    DiscoverySucceeded,
     OAuthConnectorDefinition,
     OAuthCredentialState,
     ToolCatalogSnapshot,
@@ -50,10 +50,6 @@ from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonal
 from umbod.mcp.connectors.downstream_mcp import (
     ConnectorAwareDownstreamMcpToolProvider,
     DownstreamToolPermissionPolicy,
-)
-from umbod.mcp.connectors.downstream_mcp.discovery_execution import (
-    ConnectorDiscoveryExecutionDependencies,
-    ConnectorDiscoveryExecutor,
 )
 from tests.support import InMemoryMcpMetricsRecorder
 
@@ -90,15 +86,6 @@ class MutatingInvocationPolicy:
         self.calls.append(invocation)
         await self._callback()
         return DirectInvocationDecision()
-
-
-class RejectingDiscovery:
-    def __init__(self) -> None:
-        self.calls: list[DiscoverDownstreamTools] = []
-
-    async def discover(self, command: DiscoverDownstreamTools) -> DiscoverySucceeded:
-        self.calls.append(command)
-        raise AssertionError("Downstream discovery must not occur")
 
 
 @dataclass(frozen=True)
@@ -153,7 +140,7 @@ async def create_ownership(invocation_policy: ConnectorInvocationPolicy) -> Owne
     factory = RejectingDownstreamFactory()
     permissions = MutablePermissionPolicy()
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()))
+    discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery_runtime.reconcile()
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(),
         definitions=stores.definitions, credentials=stores.credentials,
@@ -373,16 +360,3 @@ async def test_approval_time_revocation_prevents_held_tool_network_access(
     assert result.is_error
     assert len(policy.calls) == 1
     assert ownership.factory.created == []
-
-
-@pytest.mark.asyncio
-async def test_background_discovery_skips_personal_definition(ownership: OwnershipFixture) -> None:
-    await ownership.make_personal()
-    discovery = RejectingDiscovery()
-    executor = ConnectorDiscoveryExecutor(ConnectorDiscoveryExecutionDependencies(
-        definitions=ownership.stores.definitions,
-        credentials=ownership.stores.credentials,
-        discovery=discovery,
-    ))
-    assert await executor.execute("alpha") is None
-    assert discovery.calls == []

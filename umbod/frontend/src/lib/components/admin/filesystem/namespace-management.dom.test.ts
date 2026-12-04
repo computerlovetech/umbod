@@ -91,7 +91,7 @@ test('shows an empty list and a labelled creation action in the page header', as
   expect(button('Save permissions').disabled).toBe(true);
   const add = button('Add Namespace');
   expect(add.textContent?.trim()).toBe('Add Namespace');
-  expect(document.querySelector('.page-header .page-actions button')).toBe(add);
+  expect(document.querySelector('section[aria-labelledby="group-permissions-title"] header button')).toBe(add);
   expect(document.querySelector('[aria-label="Namespace management"] button')).toBeNull();
   expect(add.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
 });

@@ -4,7 +4,8 @@ import random
 import secrets
 import time
 
-from umbod.core.diagnostics import PublishingSignalFailureHandler
+from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
+from umbod.core.signals import SignalPublisher
 from umbod.mcp.middleware.capability_completion import McpCapabilityCompletionMiddleware
 
 from umbod.infrastructure import create_downstream_mcp_discovery, create_downstream_mcp_probe
@@ -150,7 +151,7 @@ from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, ConnectorSto
 from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.system_settings import create_system_settings_service_with_defaults
-from umbod.config import AppConfig, InMemoryConnectorStoreConfig, SQLiteConnectorStoreConfig, load_server_app_config
+from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PostgreSQLConnectorStoreConfig, SQLiteConnectorStoreConfig, load_server_app_config
 from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.usage import McpUsageRuntime, create_mcp_usage_runtime
@@ -283,7 +284,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     signals.tool_inventory_observed.send(await read_openapi_tool_inventory(await mcp.openapi_connector_store_factory.create()))
     shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
-    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory)
+    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures)
     if portable_pool is not None and group_permission_runtime_state is not None:
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
@@ -328,13 +329,20 @@ def _unrestricted_shared_capability(_context: AuthContext) -> bool:
     return True
 
 
-async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory) -> None:
+async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure]) -> None:
     infrastructure_settings = downstream_mcp_infrastructure_settings_from_app_config(settings)
     stores = await create_downstream_mcp_stores(
         infrastructure_settings.credential_secret, database
     )
     discovery = create_downstream_mcp_discovery(infrastructure_settings, create_downstream_mcp_probe(infrastructure_settings, stores.credentials))
-    discovery_runtime = create_downstream_discovery_runtime(DownstreamRuntimeStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=mcp.capability_description_overrides))
+    discovery_runtime = create_downstream_discovery_runtime(
+        DownstreamRuntimeStores(
+            definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs,
+            publishing=stores.publishing, activations=stores.activations,
+            descriptions=mcp.capability_description_overrides,
+        ),
+        application_failures,
+    )
     await discovery_runtime.reconcile()
     mcp.downstream_mcp_discovery_runtime = discovery_runtime
     callers = McpPersonalCallerProvider(settings, mcp)
@@ -359,7 +367,7 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
     connector_tool_registry = getattr(mcp, 'connector_tool_registry', None)
     notifier = connector_tool_registry.client_notifier if connector_tool_registry is not None else install_tool_list_changed_notifier(mcp)
     mcp.capability_list_change_notifier = notifier
-    mcp.downstream_mcp_discovery_coordinator = create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, health=stores.health, activations=stores.activations, publishing=stores.publishing, unit_of_work=stores.unit_of_work), DownstreamDiscoveryAdapters(discovery=discovery, notifier=notifier, native_capabilities=provider, monotonic_clock=time.monotonic, random_source=random.random, identity_source=RuntimePublicToolIdentitySource(native_runtimes)), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=settings.mcp.downstream_refresh_interval_seconds, maximum_concurrency=settings.mcp.downstream_discovery_concurrency, jitter_ratio=settings.mcp.downstream_discovery_jitter_ratio, maximum_backoff_seconds=settings.mcp.downstream_discovery_maximum_backoff_seconds))
+    mcp.downstream_mcp_discovery_coordinator = create_downstream_discovery_coordinator(DownstreamDiscoveryStores(definitions=stores.definitions, catalogs=stores.catalogs, activations=stores.activations, publishing=stores.publishing, unit_of_work=stores.unit_of_work), DownstreamDiscoveryAdapters(discovery=discovery, notifier=notifier, native_capabilities=provider, monotonic_clock=time.monotonic, random_source=random.random, identity_source=RuntimePublicToolIdentitySource(native_runtimes), application_failures=application_failures), DownstreamDiscoveryCoordinatorOptions(refresh_interval_seconds=settings.mcp.downstream_refresh_interval_seconds, maximum_concurrency=settings.mcp.downstream_discovery_concurrency, jitter_ratio=settings.mcp.downstream_discovery_jitter_ratio, maximum_backoff_seconds=settings.mcp.downstream_discovery_maximum_backoff_seconds))
     mcp.downstream_mcp_periodic_discovery_enabled = settings.mcp.downstream_discovery_enabled
 
 def _default_connector_tool_runtime_state_store(runtime: ConnectorRuntime) -> InMemoryConnectorToolRuntimeStateStore:
@@ -398,7 +406,7 @@ async def load_configured_public_app_config(settings: AppConfig) -> PublicAppCon
         await persistence_runtime.readiness.ensure_ready()
         if isinstance(settings.connector_store, InMemoryConnectorStoreConfig):
             configured_source_strategy = HttpConnectorRuntimeStateSourceStrategy()
-        elif isinstance(settings.connector_store, SQLiteConnectorStoreConfig):
+        elif isinstance(settings.connector_store, (SQLiteConnectorStoreConfig, PostgreSQLConnectorStoreConfig)):
             configured_source_strategy = StoreBackedConnectorRuntimeStateSourceStrategy()
         else:
             raise TypeError('unsupported connector store configuration')
@@ -483,14 +491,22 @@ class DynamicPublicMcpDispatcher:
             reset_request_connector_scope(token)
 
 async def build_starlette_app(context: PublicAppRuntimeContext) -> Starlette:
-    return await _build_starlette_app(context, owns_persistence=True)
+    return await build_starlette_app_with_projection_bootstrap_timeout(context, timeout_seconds=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
+
+
+async def build_starlette_app_with_projection_bootstrap_timeout(
+    context: PublicAppRuntimeContext, *, timeout_seconds: float,
+) -> Starlette:
+    return await _build_starlette_app(context, owns_persistence=True, projection_bootstrap_timeout_seconds=timeout_seconds)
 
 
 async def build_starlette_app_with_shared_persistence(context: PublicAppRuntimeContext) -> Starlette:
-    return await _build_starlette_app(context, owns_persistence=False)
+    return await _build_starlette_app(context, owns_persistence=False, projection_bootstrap_timeout_seconds=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
 
 
-async def _build_starlette_app(context: PublicAppRuntimeContext, *, owns_persistence: bool) -> Starlette:
+async def _build_starlette_app(
+    context: PublicAppRuntimeContext, *, owns_persistence: bool, projection_bootstrap_timeout_seconds: float,
+) -> Starlette:
     remote_url = f"{context.settings.endpoints.mcp_base_url.rstrip('/')}{_MCP_HTTP_PATH}"
     health = RuntimeProjectionHealth()
     context.mcp.runtime_projection_health = health
@@ -501,7 +517,8 @@ async def _build_starlette_app(context: PublicAppRuntimeContext, *, owns_persist
         return JSONResponse({'status': 'unavailable', 'runtime_synchronization_failed': health.failed, 'runtime_last_applied_sequence': health.last_applied_sequence}, status_code=503)
 
     server_card: dict[str, object] = {'$schema': 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json', 'name': 'tech.computerlove/umbod', 'title': 'Umbod MCP', 'version': UMBOD_RELEASE, 'description': 'Umbod MCP server for connector-backed tools.', 'remotes': [{'type': 'streamable-http', 'url': remote_url, 'supportedProtocolVersions': ['2025-06-18']}]}
-    return HttpMetadataStarlette(routes=[Route(_HEALTH_ROUTE, runtime_health_response, methods=['GET']), Route('/.well-known/mcp/server-card.json', lambda _request: JSONResponse(server_card, headers=_CORS_HEADERS), methods=['GET']), Route(_LOGO_ROUTE, lambda _request: FileResponse(_LOGO_FILE, media_type='image/png'), methods=['GET']), Mount('/', app=DynamicPublicMcpDispatcher(context.http_app, context.mcp.downstream_mcp_discovery_runtime, health))], lifespan=_create_public_http_lifespan(context, owns_persistence=owns_persistence))
+    lifespan = _create_public_http_lifespan(context, owns_persistence=owns_persistence, projection_bootstrap_timeout_seconds=projection_bootstrap_timeout_seconds)
+    return HttpMetadataStarlette(routes=[Route(_HEALTH_ROUTE, runtime_health_response, methods=['GET']), Route('/.well-known/mcp/server-card.json', lambda _request: JSONResponse(server_card, headers=_CORS_HEADERS), methods=['GET']), Route(_LOGO_ROUTE, lambda _request: FileResponse(_LOGO_FILE, media_type='image/png'), methods=['GET']), Mount('/', app=DynamicPublicMcpDispatcher(context.http_app, context.mcp.downstream_mcp_discovery_runtime, health))], lifespan=lifespan)
 
 async def create_production_app() -> Starlette:
     from umbod.hosting import create_mcp_app
@@ -587,7 +604,9 @@ def _create_runtime_http_client() -> AsyncHttpClient:
     ).create()
 
 
-def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persistence: bool) -> object:
+def _create_public_http_lifespan(
+    context: PublicAppRuntimeContext, *, owns_persistence: bool, projection_bootstrap_timeout_seconds: float,
+) -> object:
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
@@ -598,7 +617,7 @@ def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persi
                 if _effective_messaging_transport(context) == 'http' or _uses_http_runtime_data_readers(context):
                     runtime_http_client = _create_runtime_http_client()
                     stack.push_async_callback(runtime_http_client.aclose)
-                synchronizer = await _initialize_runtime_projection(context, runtime_http_client)
+                synchronizer = await _initialize_runtime_projection(context, runtime_http_client, bootstrap_timeout_seconds=projection_bootstrap_timeout_seconds)
                 await stack.enter_async_context(context.http_app.lifespan(context.http_app))
                 if context.settings.mcp.metrics_enabled:
                     metrics_server = context.telemetry.metrics_server_factory.create()
@@ -676,17 +695,22 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
         notifier.notify_prompt_list_changed()
         notifier.notify_resource_list_changed()
 
-    return RuntimeProjectionSynchronizer(adapters.create_projection_reader(), adapters.create_checkpoint_store(), reconcile, health, interval_seconds=1.0, batch_limit=100)
+    return RuntimeProjectionSynchronizer(
+        adapters.create_projection_reader(), adapters.create_checkpoint_store(), reconcile, health,
+        interval_seconds=1.0, batch_limit=100, application_failures=context.telemetry.application_failures,
+    )
 
 
-async def _initialize_runtime_projection(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient) -> RuntimeProjectionSynchronizer:
+async def _initialize_runtime_projection(
+    context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient, *, bootstrap_timeout_seconds: float,
+) -> RuntimeProjectionSynchronizer:
     if isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
         options = runtime_state_synchronizer_options(context, runtime_http_client)
         if options is None:
             raise ValueError('Local native synchronization requires target stores')
         await create_connector_runtime_state_synchronizer(options).sync_all()
     synchronizer = _create_runtime_projection_synchronizer(context, runtime_http_client)
-    await asyncio.wait_for(synchronizer.bootstrap(), timeout=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
+    await asyncio.wait_for(synchronizer.bootstrap(), timeout=bootstrap_timeout_seconds)
     return synchronizer
 
 def api_base_url_from_settings(settings: MCPAppSettings) -> str | None:

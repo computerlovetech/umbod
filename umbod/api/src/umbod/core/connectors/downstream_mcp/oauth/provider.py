@@ -14,6 +14,12 @@ class OAuthFailure(ValueError):
     """Only fixed, secret-free messages may be constructed at this boundary."""
 
 
+class OAuthTokenResponseFailure(OAuthFailure):
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 class InteractiveConnectorOAuth(ConnectorOAuth):
     def __init__(self, *args, **kwargs):
         self.requested_scope = kwargs.pop("requested_scope", "")
@@ -75,9 +81,10 @@ class InteractiveConnectorOAuth(ConnectorOAuth):
                 "invalid_request": "The provider rejected the token request.",
                 "unauthorized_client": "This client is not authorized for this provider.",
             }
-            raise OAuthFailure(
+            raise OAuthTokenResponseFailure(
                 reasons.get(code, "The provider rejected the token exchange.")
-                + f" (HTTP {response.status_code}). Try signing in again."
+                + f" (HTTP {response.status_code}). Try signing in again.",
+                response.status_code,
             )
         await super()._handle_token_response(response)
         self.token_received = True
