@@ -1,3 +1,5 @@
+import { enableInstallTabs } from './install-tabs';
+
 // Shared progressive enhancements. Navigation and content are built into HTML.
     const menu = document.getElementById('mobile-menu');
     const menuToggle = document.querySelector('.menu-toggle');
@@ -34,6 +36,9 @@
         document.querySelector('.nav-links a').focus({ preventScroll: true });
       }
     });
+
+    const installTabs = document.getElementById('install-tabs');
+    if (installTabs) enableInstallTabs(installTabs);
 
     const status = document.getElementById('copy-status');
     for (const button of document.querySelectorAll('[data-copy-target]')) {

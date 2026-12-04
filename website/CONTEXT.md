@@ -3,11 +3,11 @@
 ## Purpose
 
 Umbod is one self-hosted, open-source platform for connecting internal APIs and MCP
-servers, managing group access, and using compatible agents on Kubernetes.
+servers, managing group access, and using compatible agents locally or on Kubernetes.
 
 - `/` introduces the platform and leads with Get started at `/#how`.
-- `/#how` provides a local kind cluster evaluation walkthrough and links to the
-  full installation guide.
+- `/#how` opens on the standalone PyPI quickstart, with a Kubernetes tab for the
+  kind and Helm walkthrough. Both options link to their documentation.
 - `/enterprise/` remains a working platform entry with the same onboarding.
 - Legacy `/download` and `/download/` links redirect to `/#how`.
 
@@ -19,7 +19,7 @@ the platform.
 
 ## Product boundaries
 
-Lead with connectors, group permissions, Kubernetes deployment and the platform
+Lead with connectors, group permissions, the local quickstart, and the Kubernetes
 walkthrough. Keep documentation accessible and distinguish current beta
 capabilities from future plans. The current chart uses a single core replica
 backed by SQLite and is for evaluation, not a claim of production readiness.

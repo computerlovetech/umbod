@@ -19,7 +19,7 @@ export default defineConfig({
     transformIndexHtml: {
       order: 'pre',
       handler(html) {
-        html = html.replace(/\{\{\s*partial\.(header|footer)\s*\}\}/g, (_, name) =>
+        html = html.replace(/\{\{\s*partial\.(header|footer|install-guide)\s*\}\}/g, (_, name) =>
           readFileSync(new URL(`./partials/${name}.html`, import.meta.url), 'utf8'));
         const metadata = JSON.parse(readFileSync(releaseMetadataUrl, 'utf8'));
         if (Object.keys(metadata).length !== releaseFields.length ||

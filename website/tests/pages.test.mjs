@@ -25,11 +25,11 @@ test('repository installation instructions match committed release metadata', ()
   assert.deepEqual(versions, [release.chartVersion]);
 });
 
-test('home and enterprise lead with Kubernetes onboarding and secondary contact', () => {
+test('home and enterprise lead with getting started and secondary contact', () => {
   for (const path of ['index.html', 'enterprise/index.html']) {
     const html = read(path);
     assert.match(html, /platform teams/i);
-    assert.match(html, /kind create cluster/);
+    assert.match(html, /\{\{ partial\.install-guide \}\}/);
     assert.match(html, /Kubernetes edition.*overview/i);
     assert.match(html, /class="button" href="\/#how">Get started/);
     assert.match(html, /class="text-link" href="mailto:hello@computerlove\.tech/);
@@ -78,6 +78,14 @@ test('production build preserves routes, metadata, shared navigation and release
       assert.equal((html.match(/<h1\b/g) || []).length, 1);
       assert.ok(html.includes(`--version ${release.chartVersion}`));
       assert.ok(html.includes(`${release.chartVersion} chart`));
+      assert.match(html, /role="tablist" aria-label="Installation method" hidden>/);
+      for (const [id, label] of [['local-install-panel', 'Local (PyPI)'], ['cluster-install-panel', 'Kubernetes']]) {
+        assert.ok(html.includes(`aria-controls="${id}">${label}</button>`));
+        assert.ok(html.includes(`<div class="install-panel" id="${id}">`), `${label} must be readable without JavaScript`);
+      }
+      assert.ok(html.includes(`uvx --python 3.14 \\\n  'umbod==${release.sdkVersion}' local serve`));
+      assert.ok(html.includes(`uv tool install --python 3.14 \\\n  'umbod==${release.sdkVersion}'\numbod local serve`));
+      assert.match(html, /kind create cluster/);
       for (const [, fragment] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes(`id="${fragment}"`), `missing anchor ${fragment}`);
     }
     assert.match(pages[0], /Shared capabilities<br><span>for the agents you already use\.<\/span>/);
