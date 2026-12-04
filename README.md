@@ -29,7 +29,7 @@ Connect your internal APIs and MCP servers to the agents your teams use. Umbod g
 Try the Umbod beta in a fresh Python 3.14 virtual environment:
 
 ```bash
-pip install 'umbod==0.1.0b3'
+pip install 'umbod==0.1.0b4'
 umbod local serve
 ```
 
@@ -48,7 +48,7 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
 
 helm upgrade --install umbod \
   oci://ghcr.io/computerlovetech/charts/umbod \
-  --version 0.1.0-beta.3 \
+  --version 0.1.0-beta.4 \
   --kube-context kind-umbod \
   --set existingSecret=umbod-secrets \
   --set config.profile=local \
