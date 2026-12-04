@@ -8,6 +8,8 @@ Run Umbod on a single host with Docker Compose. This path installs the workspace
 
 The stack is the same early-beta, single-instance deployment as the Helm chart: it is not highly available. For shared access with real sign-in, see [Install for a team](install.md) for the identity requirements that apply to any deployment.
 
+The `umbod` image now defaults to [single-user Local mode](local.md#run-one-docker-container). Compose and Helm already select their server commands explicitly. If you run a configured API container directly and previously relied on the image default, append `umbod api serve` after the image name. For a configured MCP container, use `umbod mcp serve`.
+
 ## Before you start
 
 You need Docker Engine with Compose v2, Git, and OpenSSL.

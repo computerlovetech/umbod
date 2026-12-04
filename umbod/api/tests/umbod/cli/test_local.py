@@ -7,7 +7,8 @@ from typer.testing import CliRunner
 
 from umbod.cli import local
 from umbod.cli.main import app
-from umbod.hosting.local_sockets import LocalPort
+from umbod.config import defaults
+from umbod.hosting.local_sockets import LocalBinding, LocalPort
 
 
 def test_local_help_describes_local_mode_without_team_sign_in() -> None:
@@ -21,10 +22,12 @@ def test_local_help_describes_local_mode_without_team_sign_in() -> None:
 def test_local_serve_uses_options_from_main_cli(
     tmp_path: Path, monkeypatch: MonkeyPatch, options: list[str], enabled: bool,
 ) -> None:
-    invocations: list[tuple[Path, LocalPort, LocalPort, bool]] = []
+    invocations: list[tuple[Path, LocalPort, LocalPort, bool, LocalBinding]] = []
 
-    def record_start(data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool) -> None:
-        invocations.append((data_dir, ui_port, mcp_port, access_log_enabled))
+    def record_start(
+        data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+    ) -> None:
+        invocations.append((data_dir, ui_port, mcp_port, access_log_enabled, binding))
 
     monkeypatch.setattr(local, "run_local_server", record_start)
 
@@ -33,11 +36,29 @@ def test_local_serve_uses_options_from_main_cli(
     ])
 
     assert result.exit_code == 0, result.output
-    assert invocations == [(tmp_path, LocalPort(18000, False), LocalPort(18011, False), enabled)]
+    assert invocations == [(tmp_path, LocalPort(18000, False), LocalPort(18011, False), enabled, LocalBinding.LOOPBACK)]
+
+
+def test_container_serve_requires_stable_ports(monkeypatch: MonkeyPatch) -> None:
+    invocations: list[tuple[LocalPort, LocalPort, LocalBinding]] = []
+
+    def record_start(
+        data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+    ) -> None:
+        invocations.append((ui_port, mcp_port, binding))
+
+    monkeypatch.setattr(local, "run_local_server", record_start)
+
+    result = CliRunner().invoke(app, ["local", "serve", "--container"])
+
+    assert result.exit_code == 0, result.output
+    assert invocations == [(LocalPort(defaults.REST_PORT, False), LocalPort(defaults.MCP_PORT, False), LocalBinding.CONTAINER)]
 
 
 def test_local_serve_reports_missing_frontend_assets(monkeypatch: MonkeyPatch) -> None:
-    def fail_start(data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool) -> None:
+    def fail_start(
+        data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+    ) -> None:
         raise ValueError("Umbod frontend build is missing")
 
     monkeypatch.setattr(local, "run_local_server", fail_start)

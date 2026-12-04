@@ -1,26 +1,43 @@
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.2 AS frontend
+
+WORKDIR /workspace/umbod/frontend
+COPY umbod/frontend/package.json umbod/frontend/bun.lock ./
+RUN bun install --frozen-lockfile
+COPY umbod/frontend/ ./
+RUN bun run build
+
 FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim AS builder
 
-WORKDIR /workspace
-
+WORKDIR /workspace/umbod/api
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv
-
 ARG UMBOD_RELEASE=development
 ARG UMBOD_REVISION=unknown
+ARG UMBOD_PACKAGE_VERSION
 
-COPY umbod/api/pyproject.toml umbod/api/uv.lock umbod/api/
-COPY packages/umbod-sdk/pyproject.toml packages/umbod-sdk/README.md packages/umbod-sdk/
-RUN uv sync --project umbod/api --frozen --no-default-groups --group shared --group api --group mcp --no-install-project --no-install-local
+COPY umbod/api/pyproject.toml umbod/api/uv.lock ./
+COPY packages/umbod-sdk/pyproject.toml packages/umbod-sdk/README.md /workspace/packages/umbod-sdk/
+RUN uv sync --frozen --no-default-groups --no-install-local
 
-COPY umbod/api/README.md umbod/api/
-COPY umbod/api/src umbod/api/src
-COPY skills/integrations/run-diagnostics/SKILL.md skills/integrations/run-diagnostics/SKILL.md
-COPY LICENSE LICENSE
-COPY packages/umbod-sdk/src packages/umbod-sdk/src
-RUN python -c 'import pathlib, sys; pathlib.Path("umbod/api/src/umbod/build_identity.py").write_text("from typing import Final\n\nUMBOD_RELEASE: Final[str] = " + repr(sys.argv[1]) + "\nUMBOD_REVISION: Final[str] = " + repr(sys.argv[2]) + "\n")' "$UMBOD_RELEASE" "$UMBOD_REVISION"
-RUN uv sync --project umbod/api --frozen --no-default-groups --group shared --group api --group mcp --no-editable --compile-bytecode
+COPY packages/umbod-sdk/src /workspace/packages/umbod-sdk/src
+COPY umbod/api/README.md ./
+COPY umbod/api/src ./src
+COPY LICENSE /workspace/LICENSE
+COPY skills/integrations/run-diagnostics/SKILL.md /workspace/skills/integrations/run-diagnostics/SKILL.md
+COPY --from=frontend /workspace/umbod/frontend/build /frontend
+RUN python -c 'from pathlib import Path; import sys; Path("src/umbod/build_identity.py").write_text(f"from typing import Final\n\nUMBOD_RELEASE: Final[str] = {sys.argv[1]!r}\nUMBOD_REVISION: Final[str] = {sys.argv[2]!r}\n", encoding="utf-8")' "$UMBOD_RELEASE" "$UMBOD_REVISION"
+RUN if [ -n "$UMBOD_PACKAGE_VERSION" ]; then \
+        uv version --frozen "$UMBOD_PACKAGE_VERSION" && uv add --frozen "umbod-sdk==$UMBOD_PACKAGE_VERSION" || exit 1; \
+    fi \
+    && uv build /workspace/packages/umbod-sdk --wheel --no-sources --out-dir /wheels \
+    && UMBOD_FRONTEND_BUILD_DIR=/frontend uv build --wheel --no-sources --out-dir /wheels \
+    && uv pip install --python /app/.venv/bin/python --no-deps /wheels/*.whl \
+    && uv pip check --python /app/.venv/bin/python \
+    && /app/.venv/bin/python -c 'from umbod.hosting.frontend import validate_frontend_assets; validate_frontend_assets()'
+
 RUN apt-get update \
-    && apt-get install --no-install-recommends --yes binutils \
+    && apt-get install --no-install-recommends --yes binutils gosu \
     && find /app/.venv -type f -name '*.so' -exec strip --strip-unneeded {} + \
+    && install -d -m 0700 -o 10001 -g 10001 /standalone/data \
     && rm -rf /var/lib/apt/lists/*
 
 FROM python:3.14-slim AS python-runtime
@@ -32,14 +49,15 @@ WORKDIR /app
 
 COPY --from=python-runtime /usr/local /usr/local
 COPY --from=python-runtime /runtime-libs /usr/local/lib
-COPY --from=builder /app/.venv ./.venv
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /usr/sbin/gosu /usr/local/bin/gosu
+COPY --from=builder /standalone/ /
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV LD_LIBRARY_PATH="/usr/local/lib"
+ENV PYTHONDONTWRITEBYTECODE=1
 ENV PORT=8000
 
-RUN ["/app/.venv/bin/python", "-c", "import psycopg"]
+RUN ["gosu", "10001:10001", "python", "-c", "import os, psycopg; assert os.getuid() == 10001 and os.access('/data', os.W_OK)"]
 
-EXPOSE 8000 8001 8011 8012
-
-CMD ["umbod", "api", "serve"]
+CMD ["gosu", "10001:10001", "umbod", "local", "serve", "--container", "--data-dir", "/data"]

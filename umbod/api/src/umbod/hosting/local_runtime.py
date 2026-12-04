@@ -113,10 +113,10 @@ async def serve_local_runtime(
     with capture_shutdown_signals(shutdown_requested):
         async with asyncio.TaskGroup() as services:
             services.create_task(serve_configured_api(
-                settings, LOOPBACK, settings.rest.port, shutdown_requested, configure_app=configure_rest,
+                settings, sockets.bind_host, settings.rest.port, shutdown_requested, configure_app=configure_rest,
                 listener_startup=ListenerStartup(lambda listener: sockets.workspace, service_ready),
             ))
             services.create_task(serve_configured_mcp(
-                settings, LOOPBACK, settings.mcp.port, shutdown_requested, configure_app=_restrict_local_host,
+                settings, sockets.bind_host, settings.mcp.port, shutdown_requested, configure_app=_restrict_local_host,
                 listener_startup=ListenerStartup(lambda listener: sockets.mcp, service_ready),
             ))

@@ -4,6 +4,7 @@ x-mcp-require-public-ip: &mcp-require-public-ip UMBOD_MCP_REQUIRE_PUBLIC_IP=${UM
 services:
   api:
     image: umbod
+    command: ["umbod", "api", "serve"]
     build:
       context: ..
       dockerfile: umbod/api/Dockerfile

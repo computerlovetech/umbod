@@ -183,6 +183,16 @@ def test_release_workflow_preserves_sdk_stamping_and_multiarch_images(workflow: 
     assert 'format(\'UMBOD_RELEASE={0}\', needs.plan.outputs.image_version)' in workflow
 
 
+def test_release_smoke_tests_the_core_image_in_local_mode_before_publishing(jobs: dict[str, Any]) -> None:
+    images = jobs["images"]
+    core, = (entry for entry in images["strategy"]["matrix"]["include"] if entry["name"] == "core")
+    assert (core["image"], core["file"]) == ("ghcr.io/computerlovetech/umbod", "umbod/api/Dockerfile")
+    smoke = next(index for index, step in enumerate(images["steps"]) if step.get("name") == "Smoke test core image in Local mode")
+    publish = next(index for index, step in enumerate(images["steps"]) if "build-push-action" in step.get("uses", ""))
+    assert smoke < publish
+    assert images["steps"][smoke]["if"] == "${{ matrix.name == 'core' }}"
+
+
 def test_release_workflow_stamps_and_validates_chart_with_same_image_version(workflow: str) -> None:
     chart = workflow.split("\n  chart:", 1)[1].split("\n  website:", 1)[0]
     assert chart.count("IMAGE_VERSION: ${{ needs.plan.outputs.image_version }}") == 2

@@ -16,7 +16,7 @@ from umbod.hosting import create_rest_app, mcp_server
 from umbod.hosting.frontend import mount_frontend
 from umbod.hosting.listeners import HttpListener, ListenerStartup
 from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
-from umbod.hosting.local_sockets import LOOPBACK, LocalPort, reserve_local_sockets
+from umbod.hosting.local_sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 
 
@@ -123,7 +123,7 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
         occupied.bind((LOOPBACK, 0))
         occupied.listen()
         with reserve_local_sockets(
-            LocalPort(unused_tcp_port, False), LocalPort(occupied.getsockname()[1], True),
+            LocalPort(unused_tcp_port, False), LocalPort(occupied.getsockname()[1], True), LocalBinding.LOOPBACK,
         ) as sockets:
             settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled=False)
             monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(prepare_local_connectors(data_dir)))

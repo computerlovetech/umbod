@@ -335,9 +335,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker build --file "${{ matrix.file }}" --build-arg "UMBOD_RELEASE=${IMAGE_VERSION}" --build-arg "UMBOD_REVISION=${RELEASE_SHA}" --tag umbod-sdk-release-check .
+          package_args=()
+          if [[ "${{ matrix.name }}" == core ]]; then
+            package_args=(--build-arg "UMBOD_PACKAGE_VERSION=${SDK_VERSION}")
+          fi
+          docker build --file "${{ matrix.file }}" --build-arg "UMBOD_RELEASE=${IMAGE_VERSION}" --build-arg "UMBOD_REVISION=${RELEASE_SHA}" "${package_args[@]}" --tag umbod-sdk-release-check .
           actual="$(docker run --rm --entrypoint python umbod-sdk-release-check -c 'from importlib.metadata import version; print(version("umbod-sdk"))')"
           [[ "${actual}" == "${SDK_VERSION}" ]] || { echo "Image SDK version ${actual} differs from ${SDK_VERSION}" >&2; exit 1; }
+          if [[ "${{ matrix.name }}" == core ]]; then
+            actual="$(docker run --rm --entrypoint python umbod-sdk-release-check -c 'from importlib.metadata import version; print(version("umbod"))')"
+            [[ "${actual}" == "${SDK_VERSION}" ]] || { echo "Image app version ${actual} differs from ${SDK_VERSION}" >&2; exit 1; }
+          fi
+      - name: Smoke test core image in Local mode
+        if: ${{ matrix.name == 'core' }}
+        run: bash umbod/deploy/standalone/smoke.sh umbod-sdk-release-check
       - uses: useblacksmith/build-push-action@v2
         with:
           context: ${{ matrix.context }}
@@ -348,6 +359,7 @@ jobs:
           build-args: |
             ${{ matrix.name != 'frontend' && format('UMBOD_RELEASE={0}', needs.plan.outputs.image_version) || '' }}
             ${{ matrix.name != 'frontend' && format('UMBOD_REVISION={0}', needs.plan.outputs.release_sha) || '' }}
+            ${{ matrix.name == 'core' && format('UMBOD_PACKAGE_VERSION={0}', needs.plan.outputs.sdk_version) || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.plan.outputs.release_sha }}

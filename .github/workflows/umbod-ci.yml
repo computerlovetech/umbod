@@ -299,6 +299,12 @@ jobs:
           file: umbod/api/Dockerfile
           cache-scope: umbod
           tags: ghcr.io/computerlovetech/umbod:ci
+          docker-output: ${{ runner.temp }}/umbod-core.tar
+
+      - name: Smoke test core image in Local mode
+        run: |
+          docker load --input "${RUNNER_TEMP}/umbod-core.tar"
+          bash umbod/deploy/standalone/smoke.sh ghcr.io/computerlovetech/umbod:ci
 
   connector-builder:
     needs: changes

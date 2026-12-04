@@ -3,7 +3,18 @@ from collections.abc import Callable
 
 import pytest
 
-from umbod.hosting.local_sockets import LOOPBACK, LocalPort, reserve_local_sockets
+from umbod.hosting.local_sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
+
+
+@pytest.mark.parametrize("binding", list(LocalBinding))
+def test_local_sockets_bind_both_listeners_to_the_selected_interface(
+    binding: LocalBinding, unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    ui_port = unused_tcp_port_factory()
+    mcp_port = unused_tcp_port_factory()
+    with reserve_local_sockets(LocalPort(ui_port, False), LocalPort(mcp_port, False), binding) as bound:
+        assert bound.workspace.getsockname() == (binding.value, ui_port)
+        assert bound.mcp.getsockname() == (binding.value, mcp_port)
 
 
 @pytest.mark.parametrize("occupied_listener", ["workspace", "mcp", "both"])
@@ -19,7 +30,7 @@ def test_only_busy_preferred_local_ports_move(
         mcp_busy = occupied_listener in {"mcp", "both"}
         ui_port = workspace.getsockname()[1] if workspace_busy else unused_tcp_port_factory()
         mcp_port = mcp.getsockname()[1] if mcp_busy else unused_tcp_port_factory()
-        with reserve_local_sockets(LocalPort(ui_port, True), LocalPort(mcp_port, True)) as bound:
+        with reserve_local_sockets(LocalPort(ui_port, True), LocalPort(mcp_port, True), LocalBinding.LOOPBACK) as bound:
             assert (bound.ui_port != ui_port) == workspace_busy
             assert (bound.mcp_port != mcp_port) == mcp_busy
             assert bound.ui_port != bound.mcp_port
@@ -29,7 +40,7 @@ def test_only_busy_preferred_local_ports_move(
 
 
 def test_explicit_mcp_port_takes_priority_over_default_workspace_port(unused_tcp_port: int) -> None:
-    with reserve_local_sockets(LocalPort(unused_tcp_port, True), LocalPort(unused_tcp_port, False)) as bound:
+    with reserve_local_sockets(LocalPort(unused_tcp_port, True), LocalPort(unused_tcp_port, False), LocalBinding.LOOPBACK) as bound:
         assert bound.mcp_port == unused_tcp_port
         assert bound.ui_port != unused_tcp_port
 
@@ -42,5 +53,5 @@ def test_local_default_port_does_not_override_a_dual_stack_listener(unused_tcp_p
         occupied.bind(("::", 0))
         occupied.listen()
         preferred_mcp_port = occupied.getsockname()[1]
-        with reserve_local_sockets(LocalPort(unused_tcp_port, False), LocalPort(preferred_mcp_port, True)) as bound:
+        with reserve_local_sockets(LocalPort(unused_tcp_port, False), LocalPort(preferred_mcp_port, True), LocalBinding.LOOPBACK) as bound:
             assert bound.mcp_port != preferred_mcp_port

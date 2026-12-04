@@ -1,5 +1,5 @@
 ---
-description: Try Umbod on your own computer with pip or on a disposable Kubernetes cluster.
+description: Try Umbod on your own computer with Python or Docker, or on a disposable Kubernetes cluster.
 ---
 
 # Try it locally
@@ -20,6 +20,37 @@ Open the workspace URL printed at startup. The **Local mode** workspace is for o
 Umbod tries port `8000` for the workspace and API and `8011` for MCP. If either default is already in use, Umbod picks a free port for that listener and prints the actual URLs once both are ready. Use `--ui-port` or `--mcp-port` to require a specific port; Umbod reports an error if that port is unavailable.
 
 To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the MCP endpoint printed at startup and authorize the connection when your client asks. Use `--mcp-port` if your client needs the same URL on every restart. You do not need an Umbod account. The same endpoint serves regular and administrator tools.
+
+## Run one Docker container
+
+The `umbod` image defaults to the same single-user workspace, API, and MCP endpoint as the Python package. It does not need Compose, Kubernetes, or a separate database. Use Docker Engine 28 or later, or a Docker Desktop version with an equivalent engine, on a trusted workstation.
+
+Create a dedicated bridge once. Do not attach other applications to it:
+
+```bash
+docker network create --driver bridge \
+  --opt com.docker.network.bridge.enable_icc=false \
+  --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 \
+  umbod-local
+```
+
+Once this version is published, start Umbod:
+
+```bash
+docker run -d --name umbod-local --network umbod-local --stop-timeout 30 \
+  -p 127.0.0.1:8000:8000 -p 127.0.0.1:8011:8011 \
+  -v umbod-local:/data \
+  ghcr.io/computerlovetech/umbod:{{ release.imageTag }}
+```
+
+Open [the workspace](http://127.0.0.1:8000) and connect your local agent to `http://127.0.0.1:8011/mcp`. Use `127.0.0.1` rather than `localhost`. If a port is already in use, publish the same replacement port on both sides of `-p`, add `--user 10001:10001` before the image name, and append `umbod local serve --container --data-dir /data --ui-port PORT --mcp-port PORT` with your chosen ports.
+
+!!! warning "Local access only"
+    This image does not require team sign-in. Keep both host ports bound to `127.0.0.1`, and do not use host networking, port forwarding, or a reverse proxy. Docker Desktop can let other containers reach host services via `host.docker.internal` even when direct bridge access is blocked. Run this only where you trust local processes and other container workloads. Use [the team deployment](install.md) for shared access.
+
+Run `docker stop umbod-local && docker rm umbod-local` to remove the container. The `umbod-local` volume keeps the SQLite database, files, and generated root secret. Keep the volume when starting a replacement container, and back it up before upgrading.
+
+To build from a checkout instead, run `docker build -f umbod/api/Dockerfile -t umbod:local .` from the repository root and use `umbod:local` in place of the release image.
 
 ## Try it on Kubernetes instead
 

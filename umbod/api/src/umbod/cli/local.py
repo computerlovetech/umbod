@@ -9,7 +9,7 @@ import typer
 
 from umbod.config import defaults
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
-from umbod.hosting.local_sockets import LocalPort, reserve_local_sockets
+from umbod.hosting.local_sockets import LocalBinding, LocalPort, reserve_local_sockets
 
 app = typer.Typer(help="Run Umbod in Local mode without team sign-in.", no_args_is_help=True)
 
@@ -25,14 +25,16 @@ _UMBOD_BANNER = (
 )
 
 
-def run_local_server(data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool) -> None:
+def run_local_server(
+    data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+) -> None:
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
     from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
     from umbod.logging import configure_server_logging
 
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()
-    with reserve_local_sockets(ui_port, mcp_port) as sockets:
+    with reserve_local_sockets(ui_port, mcp_port, binding) as sockets:
         settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled)
         deployment = prepare_local_connectors(data_dir)
         os.environ["UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH"] = str(deployment)
@@ -77,6 +79,12 @@ class ServeCommand:
                 )],
             ),
             Parameter(
+                "container", Parameter.KEYWORD_ONLY, default=False,
+                annotation=Annotated[bool, typer.Option(
+                    "--container", help="Listen on container interfaces. Publish matching ports on host loopback only.",
+                )],
+            ),
+            Parameter(
                 "access_log", Parameter.KEYWORD_ONLY, default=defaults.ACCESS_LOG_ENABLED,
                 annotation=Annotated[bool, typer.Option(
                     "--access-log/--no-access-log", help="Log HTTP method, route template, status, and response-start timing.",
@@ -87,11 +95,13 @@ class ServeCommand:
     )
 
     def __call__(self, **options: Any) -> None:
-        ui_port, mcp_port = options["ui_port"], options["mcp_port"]
-        ui_binding = LocalPort(defaults.REST_PORT, True) if ui_port is None else LocalPort(ui_port, False)
-        mcp_binding = LocalPort(defaults.MCP_PORT, True) if mcp_port is None else LocalPort(mcp_port, False)
+        binding = LocalBinding.CONTAINER if options["container"] else LocalBinding.LOOPBACK
+        ui_port, mcp_port = (
+            LocalPort(port, False) if port is not None else LocalPort(preferred, binding is LocalBinding.LOOPBACK)
+            for port, preferred in ((options["ui_port"], defaults.REST_PORT), (options["mcp_port"], defaults.MCP_PORT))
+        )
         try:
-            run_local_server(options["data_dir"], ui_binding, mcp_binding, options["access_log"])
+            run_local_server(options["data_dir"], ui_port, mcp_port, options["access_log"], binding)
         except ListenerBindError as error:
             typer.echo(format_listener_bind_error(error), err=True)
             raise typer.Exit(code=1) from None
