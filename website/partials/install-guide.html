@@ -46,7 +46,7 @@ umbod local serve</code></pre></div>
           <ul class="install-steps">
             <li>
               <div class="step-heading"><h4>Pull and run the nightly image</h4></div>
-              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="docker-run-command" aria-label="Copy Docker launch command">Copy</button></div><pre tabindex="0" aria-label="Start the Umbod Local mode container from GitHub Container Registry"><code id="docker-run-command">docker run -d --rm --pull always --name umbod-local --stop-timeout 30 \
+              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="docker-run-command" aria-label="Copy Docker launch command">Copy</button></div><pre tabindex="0" aria-label="Start the Umbod Local mode container from GitHub Container Registry"><code id="docker-run-command">docker run --rm --pull always --name umbod-local --stop-timeout 30 \
   -p 127.0.0.1:8000:8000 \
   -p 127.0.0.1:8011:8011 \
   -v umbod-local:/data \
@@ -54,7 +54,7 @@ umbod local serve</code></pre></div>
               <p class="step-note">Open <a href="http://127.0.0.1:8000" target="_blank" rel="noreferrer">127.0.0.1:8000</a>. Add <code>http://127.0.0.1:8011/mcp</code> as an HTTP MCP server in an agent running on this computer.</p>
             </li>
           </ul>
-          <p class="install-note">Stop the container with <code>docker stop umbod-local</code>. The <code>umbod-local</code> volume keeps your data when you replace the container.</p>
+          <p class="install-note">Umbod shows its logs in this terminal. Press Ctrl+C to stop it. The <code>umbod-local</code> volume keeps your data.</p>
           <div class="guide-links"><a class="text-link" href="/docs/use/connect-agents/#in-local-mode">Connect a local agent <span aria-hidden="true">↗</span></a></div>
         </div>
 

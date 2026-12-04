@@ -26,7 +26,7 @@ To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the M
 Use Docker Engine 28 or later, or Docker Desktop with an equivalent engine. This command pulls the nightly image from GitHub Container Registry and starts the single-user workspace, API, and MCP endpoint in Local mode. No source checkout, Compose, or separate database is needed.
 
 ```bash
-docker run -d --rm --pull always --name umbod-local --stop-timeout 30 \
+docker run --rm --pull always --name umbod-local --stop-timeout 30 \
   -p 127.0.0.1:8000:8000 \
   -p 127.0.0.1:8011:8011 \
   -v umbod-local:/data \
@@ -38,7 +38,7 @@ Open [the workspace](http://127.0.0.1:8000) and connect your local agent to `htt
 !!! warning "Local access only"
     Local mode does not require team sign-in. Umbod listens on `0.0.0.0` inside the container; publishing ports on `127.0.0.1` limits host access but does not isolate Umbod from other containers. Run this only on a workstation where you trust local processes and container workloads. Do not use host networking, port forwarding, or a reverse proxy. Use [the team deployment](install.md) for shared access.
 
-Run `docker stop umbod-local` to stop and remove the container. The named volume keeps your database, files, and generated root secret. Back up the volume before rerunning with a newer nightly image.
+Umbod runs in the foreground and shows its logs in your terminal. Press Ctrl+C to stop and remove the container. The named volume keeps your database, files, and generated root secret. Back up the volume before rerunning with a newer nightly image.
 
 ## Try it on Kubernetes instead
 

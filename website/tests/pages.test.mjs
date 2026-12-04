@@ -91,7 +91,7 @@ test('production build preserves routes, metadata, shared navigation and release
       assert.equal(commands.length, 1);
       const dockerRun = commands[0][1].replace(/\\\n[ \t]*/g, '').trim();
       assert.equal(dockerRun, [
-        'docker run -d --rm --pull always --name umbod-local --stop-timeout 30',
+        'docker run --rm --pull always --name umbod-local --stop-timeout 30',
         '-p 127.0.0.1:8000:8000',
         '-p 127.0.0.1:8011:8011',
         '-v umbod-local:/data',
