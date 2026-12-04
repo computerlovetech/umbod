@@ -640,8 +640,7 @@ def _create_public_http_lifespan(
                             downstream_coordinator.stop()
                         if downstream_task is not None:
                             downstream_task.cancel()
-                            with suppress(asyncio.CancelledError):
-                                await downstream_task
+                            await asyncio.gather(downstream_task, return_exceptions=True)
                     finally:
                         synchronizer.stop()
                         synchronizer_task.cancel()

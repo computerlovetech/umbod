@@ -37,6 +37,7 @@ from umbod.infrastructure import (
     create_log_archive_replay_with_normalizer,
 )
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.values import to_microseconds
 
 pytestmark = pytest.mark.asyncio
@@ -64,6 +65,7 @@ def clock() -> ReplayClock:
 async def runtime(tmp_path: Path, clock: ReplayClock) -> AsyncIterator[SqliteAnalyticsRuntime]:
     database = SqliteAnalyticsRuntime.with_retention(
         tmp_path / "analytics.sqlite3", (), raw_archive_retention_days=1, clock=clock.now,
+        retention_events=create_archive_retention_signal(),
     )
     try:
         await database.ensure_ready()

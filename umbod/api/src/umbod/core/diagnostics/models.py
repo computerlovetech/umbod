@@ -20,6 +20,9 @@ class ApplicationFailureKind(Enum):
     DOWNSTREAM_DISCOVERY = (
         "Downstream MCP discovery failed", "downstream_mcp", "discover", "discovery_failed",
     )
+    DOWNSTREAM_DISCOVERY_TASK_EXIT = (
+        "Periodic downstream MCP discovery stopped", "downstream_mcp", "periodic_discovery", "unexpected_task_exit",
+    )
     DOWNSTREAM_CAPABILITY_COLLISION = (
         "Downstream MCP capability collision", "downstream_mcp", "project_capabilities", "capability_collision",
     )

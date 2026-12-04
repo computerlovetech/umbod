@@ -5,6 +5,7 @@ import pytest
 
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.schema import APPLICATION_ID
 
 
@@ -48,7 +49,7 @@ async def test_version_one_backfill_preserves_raw_rows_indexes_and_reopens_idemp
         async with connection.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index' ORDER BY name") as cursor:
             original_indexes = await cursor.fetchall()
     for _ in range(2):
-        runtime = SqliteAnalyticsRuntime(path, ())
+        runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
         try:
             await runtime.ensure_ready()
             async with runtime.connection() as connection:
@@ -81,7 +82,7 @@ async def test_backfill_failure_rolls_back_added_columns_and_schema_version(tmp_
         )
         await connection.commit()
     original = path.read_bytes()
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         with pytest.raises(TelemetryAnalyticsUnavailable):
             await runtime.ensure_ready()
@@ -104,7 +105,7 @@ async def test_invalid_legacy_database_is_not_mutated(
     path = tmp_path / "analytics.sqlite3"
     await _legacy_database(path, application_id, version, malformed)
     original = path.read_bytes()
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         with pytest.raises(TelemetryAnalyticsUnavailable):
             await runtime.ensure_ready()

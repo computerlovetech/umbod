@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+from asyncio import sleep
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -9,6 +10,7 @@ import aiosqlite
 
 from umbod.config.defaults import TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS
 from umbod.core.activity.ports import HarnessActivityReader
+from umbod.core.signals import SignalPublisher
 from umbod.core.telemetry.analytics import (
     TelemetryAnalyticsReader,
     TelemetryAnalyticsUnavailable,
@@ -24,6 +26,7 @@ from umbod.infrastructure.connections.lifecycle import complete_cleanup
 from umbod.infrastructure.connections.sqlite import SQLiteConnectionDriver
 
 from .retention import archive_cutoff_us, expire_raw_archives, utc_now
+from .retention_events import ArchiveRetentionEvent, ArchiveRetentionOutcome
 from .schema import ensure_schema
 
 ARCHIVE_SWEEP_INTERVAL_SECONDS = 3600
@@ -69,7 +72,15 @@ def prepare_directory(path: Path, protected_paths: tuple[Path, ...]) -> None:
 
 
 class SqliteAnalyticsRuntime:
-    def __init__(self, database_path: Path, protected_paths: tuple[Path, ...]) -> None:
+    def __init__(
+        self,
+        database_path: Path,
+        protected_paths: tuple[Path, ...],
+        *,
+        retention_events: SignalPublisher[ArchiveRetentionEvent],
+    ) -> None:
+        self._retention_events = retention_events
+        self._failed_sweeps = 0
         self._retention_days = TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS
         self._clock: Callable[[], datetime] = utc_now
         self._sweeper: asyncio.Task[None] | None = None
@@ -96,10 +107,12 @@ class SqliteAnalyticsRuntime:
         protected_paths: tuple[Path, ...],
         raw_archive_retention_days: int,
         clock: Callable[[], datetime],
+        *,
+        retention_events: SignalPublisher[ArchiveRetentionEvent],
     ) -> "SqliteAnalyticsRuntime":
         if raw_archive_retention_days < 1:
             raise ValueError("Analytics archive retention must be positive")
-        runtime = cls(database_path, protected_paths)
+        runtime = cls(database_path, protected_paths, retention_events=retention_events)
         runtime._retention_days = raw_archive_retention_days
         runtime._clock = clock
         return runtime
@@ -183,13 +196,19 @@ class SqliteAnalyticsRuntime:
                 async with self._connections.get_connection() as connection:
                     await expire_raw_archives(connection, self.archive_cutoff_us())
         except TelemetryAnalyticsUnavailable:
+            self._failed_sweeps += 1
+            if self._failed_sweeps == 1:
+                self._retention_events.send(ArchiveRetentionEvent(ArchiveRetentionOutcome.FAILURE, 1))
             return started_at + ARCHIVE_SWEEP_RETRY_SECONDS
+        if self._failed_sweeps:
+            failed_sweeps, self._failed_sweeps = self._failed_sweeps, 0
+            self._retention_events.send(ArchiveRetentionEvent(ArchiveRetentionOutcome.RECOVERY, failed_sweeps))
         return started_at + ARCHIVE_SWEEP_INTERVAL_SECONDS
 
     async def _sweep_archives(self, next_sweep: float) -> None:
         loop = asyncio.get_running_loop()
         while True:
-            await asyncio.sleep(max(0, next_sweep - loop.time()))
+            await sleep(max(0, next_sweep - loop.time()))
             next_sweep = await self._sweep_archives_once()
 
     async def ensure_ready(self) -> None:

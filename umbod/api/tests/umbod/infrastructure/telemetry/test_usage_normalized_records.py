@@ -10,6 +10,7 @@ from umbod.core.telemetry.analytics import LogWriteBatch, UnownedLog
 from umbod.core.telemetry.analytics.projection import project_analytics_log
 from umbod.core.telemetry.normalization.models import NormalizationEvidence
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 from umbod.rest.telemetry.normalization import normalize_analytics_logs
 
 
@@ -34,7 +35,7 @@ async def test_version_one_evidence_is_unchanged_after_reopen_and_version_two_us
     assert legacy.kind == "normalized"
     legacy_batch = LogWriteBatch(records=(project_analytics_log(legacy, UnownedLog(kind="unowned")),))
     path = tmp_path / "analytics.sqlite3"
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         await runtime.create_writer().append_logs(legacy_batch)
         async with runtime.connection() as connection:
@@ -47,7 +48,7 @@ async def test_version_one_evidence_is_unchanged_after_reopen_and_version_two_us
     _with_attribute(usage_payload, "cached_token_count", {"intValue": "9007199254740993"})
     _with_attribute(usage_payload, "tool_token_count", {"stringValue": "9007199254741200"})
     usage = normalize_analytics_logs(usage_payload, datetime(2026, 1, 1, tzinfo=timezone.utc), UnownedLog(kind="unowned"))
-    reopened = SqliteAnalyticsRuntime(path, ())
+    reopened = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         await reopened.create_writer().append_logs(usage)
         async with reopened.connection() as connection:
@@ -70,12 +71,12 @@ async def test_reported_decimal_cost_survives_restart_without_float_rounding(tmp
     record["attributes"] = [attribute for attribute in cast(list[dict[str, JsonValue]], record["attributes"]) if attribute["key"] != "cost_usd_micros"]
     batch = normalize_analytics_logs(payload, datetime(2026, 1, 1, tzinfo=timezone.utc), UnownedLog(kind="unowned"))
     path = tmp_path / "analytics.sqlite3"
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         await runtime.create_writer().append_logs(batch)
     finally:
         await runtime.shutdown()
-    reopened = SqliteAnalyticsRuntime(path, ())
+    reopened = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         async with reopened.connection() as connection:
             async with connection.execute("SELECT normalization_json FROM analytics_logs") as cursor:

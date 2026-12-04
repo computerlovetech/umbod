@@ -74,9 +74,14 @@ class ConfiguredConnectorRefresher:
         self._maximum_concurrency = maximum_concurrency
 
     async def refresh(self, force: bool) -> None:
-        connector_ids = tuple(
+        await self.refresh_listed(await self.list_connector_ids(), force)
+
+    async def list_connector_ids(self) -> tuple[str, ...]:
+        return tuple(
             definition.connector_id for definition in (await self._definitions.list()).definitions
         )
+
+    async def refresh_listed(self, connector_ids: tuple[str, ...], force: bool) -> None:
         for stale_connector_id in self._connector_refresher.connector_ids() - set(connector_ids):
             self._connector_refresher.forget(stale_connector_id)
 

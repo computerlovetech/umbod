@@ -14,6 +14,7 @@ from umbod.core.telemetry.analytics import (
 )
 from umbod.core.telemetry.normalization import NormalizedLogRecord
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 from umbod.rest.telemetry.normalization import normalize_analytics_logs
 
 
@@ -81,12 +82,12 @@ async def test_normalized_records_survive_reopen_with_source_evidence_and_withou
     tmp_path: Path, normalized_batch: LogWriteBatch,
 ) -> None:
     path = tmp_path / "analytics.sqlite3"
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         await runtime.create_writer().append_logs(normalized_batch)
     finally:
         await runtime.shutdown()
-    reopened = SqliteAnalyticsRuntime(path, ())
+    reopened = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         async with reopened.connection() as connection:
             async with connection.execute(
@@ -112,7 +113,7 @@ async def test_normalized_records_survive_reopen_with_source_evidence_and_withou
 async def test_normalized_evidence_and_dimensions_roll_back_together(
     tmp_path: Path, normalized_batch: LogWriteBatch,
 ) -> None:
-    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", ())
+    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", (), retention_events=create_archive_retention_signal())
     try:
         async with runtime.connection() as connection:
             await connection.execute(
@@ -146,7 +147,7 @@ async def test_invalid_normalization_schema_is_rejected_before_storage_io(
         "normalization": record.normalization.model_copy(update={"schema_version": 999}),
     })
     path = tmp_path / "analytics.sqlite3"
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         with pytest.warns(UserWarning, match="Pydantic serializer warnings"):
             with pytest.raises(TelemetryAnalyticsUnavailable):
@@ -182,7 +183,7 @@ async def test_archived_append_stores_exact_raw_bytes_and_links_normalized_rows_
             owner=UnownedLog(kind="unowned"),
             records=normalized_batch.records,
         )
-    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", ())
+    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", (), retention_events=create_archive_retention_signal())
     analytics: TelemetryAnalyticsRuntime = runtime
     try:
         await analytics.create_writer().append_logs(archived_batch)
@@ -209,7 +210,7 @@ async def test_archived_append_stores_exact_raw_bytes_and_links_normalized_rows_
 async def test_rejected_archived_append_rolls_back_raw_batch_and_first_normalized_row(
     tmp_path: Path, archived_batch: ArchivedLogWriteBatch,
 ) -> None:
-    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", ())
+    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", (), retention_events=create_archive_retention_signal())
     try:
         async with runtime.connection() as connection:
             await connection.execute(
@@ -232,7 +233,7 @@ async def test_rejected_archived_append_rolls_back_raw_batch_and_first_normalize
 async def test_raw_deletion_keeps_historical_links_and_never_reuses_batch_id(
     tmp_path: Path, archived_batch: ArchivedLogWriteBatch,
 ) -> None:
-    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", ())
+    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", (), retention_events=create_archive_retention_signal())
     try:
         await runtime.create_writer().append_logs(archived_batch)
         async with runtime.connection() as connection:

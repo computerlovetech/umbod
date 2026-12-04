@@ -14,4 +14,7 @@ description: File-backed analytics storage independent of application persistenc
 - [Writer](writer.py) — Atomic append-only analytics dimensions and versioned normalized records.
 - [Backfill](backfill.py) — Existing-schema connections and metadata-only selection.
 - [Replay](replay.py) — Reads eligible archives and replaces only the selected batch’s unified rows atomically.
+- [Retention](retention.py) — Raw archive cutoff and expiry.
+- [Retention events](retention_events.py) — Safe snapshots of archive sweep failure and recovery.
+- [Retention logging](retention_logging.py) — Runtime-local signal composition and structured logging receiver.
 - [Values](values.py) — Exact UTC microsecond conversions.

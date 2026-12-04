@@ -7,6 +7,7 @@ import pytest
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry.sqlite import database
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.schema import APPLICATION_ID, ensure_schema
 
 
@@ -56,7 +57,7 @@ async def test_archive_upgrade_preserves_rows_indexes_and_unknown_evidence_on_re
         async with connection.execute("SELECT name, sql FROM sqlite_master ORDER BY name") as cursor:
             original_objects = await cursor.fetchall()
     for _ in range(2):
-        runtime = SqliteAnalyticsRuntime(path, ())
+        runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
         try:
             await runtime.ensure_ready()
             async with runtime.connection() as connection:
@@ -89,7 +90,7 @@ async def test_failed_normalization_upgrade_rolls_back_column_and_version(
         raise sqlite3.OperationalError("schema preparation interrupted")
 
     monkeypatch.setattr(database, "ensure_schema", fail_after_upgrade)
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
             await runtime.ensure_ready()
@@ -107,7 +108,7 @@ async def test_malformed_version_two_schema_is_rejected_without_modification(tmp
         await connection.execute("PRAGMA user_version = 2")
         await connection.commit()
     original = path.read_bytes()
-    runtime = SqliteAnalyticsRuntime(path, ())
+    runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         with pytest.raises(TelemetryAnalyticsUnavailable):
             await runtime.ensure_ready()

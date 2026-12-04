@@ -1,8 +1,10 @@
+from time import monotonic
+
 from fastapi import FastAPI
 
 from umbod.core.activity.ports import HarnessActivityReader, HarnessActivityReaderProvider
 from umbod.core.diagnostics import PublishingSignalFailureHandler
-from umbod.core.signals import Signal, SignalPublisher
+from umbod.core.signals import Signal, SignalFailureHandler, SignalPublisher
 from umbod.logging import create_application_failure_signal
 from umbod.rest.telemetry.metrics import CollectorMetricsRecorder
 from umbod.rest.telemetry.middleware import CollectorObservationsMiddleware
@@ -26,6 +28,8 @@ from umbod.rest.telemetry.dependencies import (
     get_receiver_config,
 )
 from umbod.rest.telemetry.errors import TelemetryHttpError
+from umbod.rest.telemetry.outage_logging import CollectorOutageLoggingReceiver
+from umbod.rest.telemetry.outages import CollectorOutage, get_collector_outage_publisher
 from umbod.rest.telemetry.responses import telemetry_error_response
 from umbod.rest.telemetry.routes import router
 from umbod.rest.telemetry.token_authentication import install_unavailable_telemetry_token_verifier
@@ -47,6 +51,7 @@ def install_telemetry_receiver(
         return accepted_logs
 
     app.dependency_overrides[get_accepted_logs_publisher] = provide_accepted_logs
+    _install_outage_diagnostics(app, failure_handler)
     app.add_middleware(CollectorObservationsMiddleware, completed_requests=completed_requests)
 
     def provide_receiver_config() -> OtlpReceiverConfig:
@@ -61,6 +66,16 @@ def install_telemetry_receiver(
     app.dependency_overrides[get_raw_archive_enabled] = provide_raw_archive_enabled
     app.add_exception_handler(TelemetryHttpError, telemetry_error_response)
     app.include_router(router)
+
+
+def _install_outage_diagnostics(app: FastAPI, failure_handler: SignalFailureHandler) -> None:
+    outages = Signal[CollectorOutage](failure_handler)
+    outages.connect("collector.outage.logging", CollectorOutageLoggingReceiver(monotonic))
+
+    def provide_outages() -> SignalPublisher[CollectorOutage]:
+        return outages
+
+    app.dependency_overrides[get_collector_outage_publisher] = provide_outages
 
 
 def install_analytics_dependencies(app: FastAPI, runtime: TelemetryAnalyticsRuntime) -> None:

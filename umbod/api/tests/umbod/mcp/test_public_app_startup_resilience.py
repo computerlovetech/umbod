@@ -17,6 +17,7 @@ from umbod.mcp.usage import McpUsageRuntime
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier
+from umbod.mcp.connectors.downstream_mcp.discovery_scheduling import PeriodicDiscoveryRunner
 from umbod.mcp.messaging import McpMessagingAdapterFactory
 from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 
@@ -88,6 +89,39 @@ async def test_failed_projection_bootstrap_never_enters_ready_lifespan_and_respe
     assert asyncio.all_tasks() == initial_tasks
     context.mcp.downstream_mcp_discovery_coordinator.initialize_native_capabilities.assert_not_awaited()
     assert context.persistence_runtime.shutdown.await_count == int(owns_persistence)
+
+
+@pytest.mark.asyncio
+async def test_periodic_discovery_task_exit_logs_once_without_failing_shutdown(
+    context: SimpleNamespace, adapters: Mock, caplog: pytest.LogCaptureFixture,
+) -> None:
+    reported = asyncio.Event()
+
+    def record_exit(event: ApplicationFailure) -> None:
+        if event.kind is ApplicationFailureKind.DOWNSTREAM_DISCOVERY_TASK_EXIT:
+            reported.set()
+
+    async def fail_listing() -> tuple[str, ...]:
+        raise OSError("private storage path")
+
+    context.telemetry.application_failures.connect("observe-discovery-exit", record_exit)
+    runner = PeriodicDiscoveryRunner(1, fail_listing, AsyncMock(), context.telemetry.application_failures)
+    coordinator = context.mcp.downstream_mcp_discovery_coordinator
+    coordinator.run = runner.run
+    coordinator.stop = runner.stop
+    context.mcp.downstream_mcp_periodic_discovery_enabled = True
+    adapters.create_projection_reader.return_value = SimpleNamespace(list_after=AsyncMock(return_value=()))
+    app = await public_app.build_starlette_app(context)
+
+    async with app.router.lifespan_context(app):
+        await asyncio.wait_for(reported.wait(), timeout=1)
+
+    records = [record for record in caplog.records if record.msg == "Periodic downstream MCP discovery stopped"]
+    (record,) = records
+    assert record.levelname == "ERROR"
+    assert record.structured_attributes["discovery.stage"] == "connector_listing"
+    assert "private storage path" not in caplog.text
+    context.persistence_runtime.shutdown.assert_awaited_once()
 
 
 @pytest.mark.asyncio

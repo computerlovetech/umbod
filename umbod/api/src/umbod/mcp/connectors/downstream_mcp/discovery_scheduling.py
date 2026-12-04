@@ -1,7 +1,14 @@
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
+
+from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.persistence import PersistenceBusyError
+from umbod.core.signals import SignalPublisher
+
+from .discovery_diagnostics import DiscoverySweepFailureReason, DiscoverySweepStage, discovery_sweep_failure
 
 
 @dataclass(frozen=True)
@@ -58,20 +65,53 @@ class PeriodicDiscoveryRunner:
     def __init__(
         self,
         refresh_interval_seconds: float,
-        refresh_configured: Callable[[bool], Awaitable[None]],
+        list_connector_ids: Callable[[], Awaitable[tuple[str, ...]]],
+        refresh_listed: Callable[[tuple[str, ...], bool], Awaitable[None]],
+        application_failures: SignalPublisher[ApplicationFailure],
     ) -> None:
         self._refresh_interval_seconds = refresh_interval_seconds
-        self._refresh_configured = refresh_configured
+        self._list_connector_ids = list_connector_ids
+        self._refresh_listed = refresh_listed
+        self._application_failures = application_failures
         self._stopped = asyncio.Event()
 
     async def run(self) -> None:
         self._stopped.clear()
-        await self._refresh_configured(True)
+        force = True
+        failure_streak = False
         while not self._stopped.is_set():
-            try:
-                await asyncio.wait_for(self._stopped.wait(), timeout=self._refresh_interval_seconds)
-            except TimeoutError:
-                await self._refresh_configured(False)
+            failure_streak = await self._sweep(force, failure_streak)
+            force = False
+            if not self._stopped.is_set():
+                await self._wait_for_tick()
+
+    async def _sweep(self, force: bool, failure_streak: bool) -> bool:
+        stage = DiscoverySweepStage.CONNECTOR_LISTING
+        try:
+            connector_ids = await self._list_connector_ids()
+            stage = DiscoverySweepStage.SWEEP
+            await self._refresh_listed(connector_ids, force)
+        except PersistenceBusyError:
+            if not failure_streak:
+                self._report(stage, DiscoverySweepFailureReason.PERSISTENCE_BUSY)
+            return True
+        except Exception:
+            self._report(stage, DiscoverySweepFailureReason.UNEXPECTED_TASK_EXIT)
+            raise
+        return False
+
+    async def _wait_for_tick(self) -> None:
+        try:
+            await asyncio.wait_for(self._stopped.wait(), timeout=self._refresh_interval_seconds)
+        except TimeoutError:
+            pass
+        except Exception:
+            self._report(DiscoverySweepStage.WAIT_FOR_TICK, DiscoverySweepFailureReason.UNEXPECTED_TASK_EXIT)
+            raise
+
+    def _report(self, stage: DiscoverySweepStage, reason: DiscoverySweepFailureReason) -> None:
+        with suppress(Exception):
+            self._application_failures.send(discovery_sweep_failure(stage, reason))
 
     def stop(self) -> None:
         self._stopped.set()

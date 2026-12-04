@@ -58,6 +58,14 @@ Find `Downstream MCP discovery failed` in the MCP logs. Group warnings by `conne
 | `discovery.downstream.http.status_code` | The downstream status, if an HTTP response was available |
 | `exception.type`, `exception.stacktrace` | Sanitized exception type and stack frames, if an exception was caught |
 
+For failures affecting the whole periodic job, filter on `operation=periodic_discovery`. `persistence_busy` means storage was temporarily unavailable during connector listing or the sweep; discovery will try again on the next scheduled sweep. `unexpected_task_exit` appears at `ERROR` as `Periodic downstream MCP discovery stopped`; check the MCP instance before relying on its discovery results.
+
+## Diagnose telemetry ingestion and retention
+
+For an OTLP `503`, look for `OTLP export unavailable` in the receiver’s logs. `telemetry.signal` identifies logs, metrics, or traces. `telemetry.stage` distinguishes `authentication`, `stdout_delivery`, and `analytics_append`; `telemetry.reason` identifies the unavailable dependency. Repeated reports for the same signal and reason are limited to one per minute per receiver instance. If stdout is broken, look for the diagnostic on stderr.
+
+`SQLite archive retention sweep failed` means the raw archive cleanup will retry without taking analytics offline. Only the first failure in a streak is logged. `SQLite archive retention sweep recovered` reports the number of failed attempts before cleanup succeeded.
+
 ## Diagnose a downstream capability collision
 
 `Downstream MCP capability collision` warns that a shared MCP catalog has multiple entries for the same public prompt name or resource identifier. Competing entries are withheld where they collide. `collision.kind` identifies the category, and `collision.entry_count` counts the competing entries. The warning uses an opaque `collision.identifier_hash` rather than logging the identifier. The hash is local to the running MCP instance, so it differs across replicas and restarts. Repeated listings do not repeat the warning.

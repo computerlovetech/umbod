@@ -1,3 +1,5 @@
+from psycopg_pool import PoolTimeout
+
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.capabilities.tools.names import PublicToolIdentity
@@ -9,7 +11,8 @@ from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.activation import ActivationStore, CapabilityRef, create_capability_activation_store
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, CONNECTOR_HEALTH_TABLE, ConnectorDefinitionStoreService, ConnectorHealthStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
-from umbod.core.persistence import Database
+from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.persistence import Database, PersistenceBusyError
 from tests.persistence_runtime import create_inmemory_runtime
 import asyncio
 from collections import defaultdict, deque
@@ -21,7 +24,7 @@ from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
 from umbod.core.activation import ActivationStatus
 from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, ConnectorUnhealthy, DiscoveredPrompt, DiscoveredToolWithoutOutputSchema, DiscoveryFailed, DiscoveryResult, DiscoverySucceeded, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
-from umbod.core.connectors.downstream_mcp.stores import ConnectorHealthFound, ConnectorIdQuery, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, ToolCatalogFound
+from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionList, ConnectorHealthFound, ConnectorIdQuery, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, ToolCatalogFound
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.mcp.connectors.native.tools import install_tool_list_changed_notifier
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime
@@ -184,6 +187,157 @@ async def test_run_refreshes_on_startup_and_periodically_until_stopped() -> None
     finally:
         task.cancel()
     assert fixture.discovery.calls[:2] == ['weather', 'weather']
+    assert fixture.application_failures.events == []
+
+
+_DISCOVERY_CANARY = "periodic-discovery-sensitive-canary"
+_DISCOVERY_EXCEPTION_TEXT = f"private connector https://localhost/mcp?token={_DISCOVERY_CANARY}"
+
+
+@pytest.mark.asyncio
+async def test_periodic_listing_retries_pool_timeouts_on_ticks_and_reports_first_failure_per_streak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    interval = 0.02
+    fixture = await CoordinatorFixture.create(refresh_interval_seconds=interval)
+    attempted_at: list[float] = []
+    list_definitions = fixture.definitions.list
+    send_failure = fixture.application_failures.send
+
+    def fail_after_receiving(event: ApplicationFailure) -> None:
+        send_failure(event)
+        raise RuntimeError(_DISCOVERY_EXCEPTION_TEXT)
+
+    async def list_with_outages() -> ConnectorDefinitionList:
+        attempted_at.append(asyncio.get_running_loop().time())
+        match len(attempted_at):
+            case 1 | 2 | 4:
+                raise PoolTimeout(_DISCOVERY_EXCEPTION_TEXT)
+            case 5:
+                fixture.coordinator.stop()
+        return await list_definitions()
+
+    monkeypatch.setattr(fixture.definitions, "list", list_with_outages)
+    monkeypatch.setattr(fixture.application_failures, "send", fail_after_receiving)
+    await asyncio.wait_for(fixture.coordinator.run(), timeout=2)
+
+    assert len(attempted_at) == 5
+    assert all(later - earlier >= interval * 0.9 for earlier, later in zip(attempted_at, attempted_at[1:], strict=False))
+    assert [
+        (dict(event.attributes)["discovery.stage"], dict(event.attributes)["discovery.reason"])
+        for event in fixture.application_failures.events
+    ] == [("connector_listing", "persistence_busy")] * 2
+    assert all(_DISCOVERY_CANARY not in event.model_dump_json() for event in fixture.application_failures.events)
+
+
+@pytest.mark.asyncio
+async def test_periodic_sweep_retries_only_after_all_workers_settle(monkeypatch: pytest.MonkeyPatch) -> None:
+    fixture = await CoordinatorFixture.create(refresh_interval_seconds=0.01)
+    for connector_id in ("fails", "settles"):
+        await fixture.add(connector_id)
+    sibling_started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    allow_cleanup = asyncio.Event()
+    settled = asyncio.Event()
+    retry_started = asyncio.Event()
+    discover = fixture.discovery.discover
+
+    async def discover_with_interrupted_sweep(command: DiscoverDownstreamTools) -> DiscoveryResult:
+        if settled.is_set():
+            retry_started.set()
+            fixture.coordinator.stop()
+            return await discover(command)
+        if command.definition.connector_id == "fails":
+            await sibling_started.wait()
+            raise PersistenceBusyError(_DISCOVERY_EXCEPTION_TEXT)
+        sibling_started.set()
+        try:
+            await asyncio.Future[None]()
+        finally:
+            cleanup_started.set()
+            await allow_cleanup.wait()
+            settled.set()
+        return await discover(command)
+
+    monkeypatch.setattr(fixture.discovery, "discover", discover_with_interrupted_sweep)
+    task = asyncio.create_task(fixture.coordinator.run())
+    try:
+        await asyncio.wait_for(cleanup_started.wait(), timeout=1)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(retry_started.wait(), timeout=0.04)
+        assert fixture.application_failures.events == []
+        allow_cleanup.set()
+        await asyncio.wait_for(task, timeout=1)
+    finally:
+        allow_cleanup.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert retry_started.is_set()
+    [event] = fixture.application_failures.events
+    assert dict(event.attributes)["discovery.stage"] == "sweep"
+    assert dict(event.attributes)["discovery.reason"] == "persistence_busy"
+
+
+@pytest.mark.asyncio
+async def test_periodic_task_reports_unexpected_listing_exit_and_preserves_original_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = await CoordinatorFixture.create()
+    original = RuntimeError(_DISCOVERY_EXCEPTION_TEXT)
+
+    async def broken_listing() -> ConnectorDefinitionList:
+        raise original
+
+    monkeypatch.setattr(fixture.definitions, "list", broken_listing)
+    with pytest.raises(RuntimeError) as raised:
+        await asyncio.wait_for(fixture.coordinator.run(), timeout=1)
+
+    assert raised.value is original
+    [event] = fixture.application_failures.events
+    assert dict(event.attributes)["discovery.stage"] == "connector_listing"
+    assert dict(event.attributes)["discovery.reason"] == "unexpected_task_exit"
+    assert _DISCOVERY_CANARY not in event.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_periodic_task_does_not_retry_a_sweep_with_a_mixed_failure_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture = await CoordinatorFixture.create()
+    await fixture.add("weather")
+    original = ExceptionGroup("worker errors", [
+        PersistenceBusyError(_DISCOVERY_EXCEPTION_TEXT), ValueError(_DISCOVERY_EXCEPTION_TEXT),
+    ])
+
+    async def broken_discovery(_command: DiscoverDownstreamTools) -> DiscoveryResult:
+        raise original
+
+    monkeypatch.setattr(fixture.discovery, "discover", broken_discovery)
+    with pytest.raises(ExceptionGroup) as raised:
+        await asyncio.wait_for(fixture.coordinator.run(), timeout=1)
+
+    assert raised.value.exceptions == (original,)
+    [event] = fixture.application_failures.events
+    assert dict(event.attributes)["discovery.stage"] == "sweep"
+    assert dict(event.attributes)["discovery.reason"] == "unexpected_task_exit"
+    assert _DISCOVERY_CANARY not in event.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_periodic_task_cancellation_does_not_report_discovery_failure() -> None:
+    fixture = await CoordinatorFixture.create()
+    await fixture.add("weather")
+    fixture.discovery.block = True
+    task = asyncio.create_task(fixture.coordinator.run())
+    try:
+        await asyncio.wait_for(fixture.discovery.started.wait(), timeout=1)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert fixture.application_failures.events == []
+
 
 @pytest.mark.asyncio
 async def test_refresh_does_not_overlap_for_same_connector() -> None:

@@ -1,9 +1,11 @@
+import hmac
 from typing import Protocol
 
 from fastapi import FastAPI
 from pydantic import SecretStr
+from starlette.datastructures import Headers
 
-from umbod.config import AppConfig
+from umbod.config import AppConfig, OtlpReceiverConfig
 from umbod.config.identity_policy import local_development_identity_enabled
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.personal_access_tokens import (
@@ -18,7 +20,16 @@ from umbod.core.personal_access_tokens.access import (
     TELEMETRY_TOKEN_AUDIENCE,
     personal_access_token_policy,
 )
+from umbod.core.signals import SignalPublisher
+from umbod.core.telemetry import TelemetrySignal
+from umbod.core.telemetry.analytics import LogOwnership, OwnedLog, UnownedLog, analytics_owner_id
 from umbod.rest.telemetry.errors import TelemetryHttpError
+from umbod.rest.telemetry.outages import CollectorOutage, CollectorOutageCause
+
+
+class TelemetryTokenVerifierOutage(TelemetryHttpError):
+    def __init__(self) -> None:
+        super().__init__(503, "Telemetry authentication is unavailable")
 
 
 class TelemetryPersonalAccessTokenVerifier(Protocol):
@@ -60,9 +71,46 @@ class DatabaseTelemetryTokenVerifier:
         except InvalidPersonalAccessToken:
             raise TelemetryHttpError(401, "Invalid bearer credentials") from None
         except Exception:
-            raise TelemetryHttpError(
-                503, "Telemetry authentication is unavailable"
-            ) from None
+            raise TelemetryTokenVerifierOutage() from None
+
+
+async def authenticate_export(
+    signal: TelemetrySignal,
+    headers: Headers,
+    config: OtlpReceiverConfig,
+    personal_tokens: TelemetryPersonalAccessTokenVerifier,
+    outages: SignalPublisher[CollectorOutage],
+) -> LogOwnership:
+    if not config.enabled:
+        raise TelemetryHttpError(503, "Telemetry ingestion is disabled")
+    if config.allow_unauthenticated:
+        return UnownedLog(kind="unowned")
+    token = _extract_bearer_token(headers)
+    if token.startswith("umbod_pat_"):
+        try:
+            owner = await personal_tokens.verify(SecretStr(token))
+        except TelemetryTokenVerifierOutage:
+            outages.send(CollectorOutage(signal, CollectorOutageCause.VERIFIER_UNAVAILABLE))
+            raise
+        return OwnedLog(kind="owned", owner_id=analytics_owner_id(owner.issuer, owner.subject))
+    if not config.bearer_token:
+        outages.send(CollectorOutage(signal, CollectorOutageCause.AUTHENTICATION_UNCONFIGURED))
+        raise TelemetryHttpError(503, "Telemetry authentication is not configured")
+    if not hmac.compare_digest(
+        token.encode("utf-8"), config.bearer_token.encode("utf-8")
+    ):
+        raise TelemetryHttpError(401, "Invalid bearer credentials")
+    return UnownedLog(kind="unowned")
+
+
+def _extract_bearer_token(headers: Headers) -> str:
+    authorization_values = headers.getlist("authorization")
+    if len(authorization_values) != 1:
+        raise TelemetryHttpError(401, "Bearer authentication is required")
+    scheme, separator, token = authorization_values[0].partition(" ")
+    if scheme.lower() != "bearer" or not separator or not token:
+        raise TelemetryHttpError(401, "Bearer authentication is required")
+    return token
 
 
 def get_telemetry_token_verifier() -> TelemetryPersonalAccessTokenVerifier:

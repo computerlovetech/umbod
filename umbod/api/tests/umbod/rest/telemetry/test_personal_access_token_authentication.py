@@ -24,13 +24,15 @@ from umbod.core.personal_access_tokens import (
 from umbod.core.personal_access_tokens.factory import SecurePersonalAccessTokenGenerator
 from umbod.core.personal_access_tokens.store import DatabasePersonalAccessTokenStore
 from umbod.core.persistence import Database, PersistenceReadiness, PersistenceRuntime
-from umbod.core.telemetry import TelemetryExport, TelemetrySink
+from umbod.core.signals import Signal
+from umbod.core.telemetry import TelemetryExport, TelemetrySignal, TelemetrySink
 from umbod.core.personal_access_tokens.access import (
     TELEMETRY_INGEST_SCOPE,
     TELEMETRY_TOKEN_AUDIENCE,
 )
 from umbod.infrastructure import install_telemetry_receiver
 from umbod.rest.telemetry.dependencies import get_receiver_config, get_telemetry_sink
+from umbod.rest.telemetry.outages import CollectorOutage, CollectorOutageCause, get_collector_outage_publisher
 from umbod.rest.telemetry.token_authentication import install_telemetry_token_verifier
 from fastapi import FastAPI
 
@@ -257,6 +259,10 @@ async def test_registry_failure_rejects_export_without_exposing_diagnostics(
         UnavailableTokenRuntime(receiver.runtime.database),
         AppConfig(),
     )
+    outages: list[CollectorOutage] = []
+    publisher = receiver.app.dependency_overrides[get_collector_outage_publisher]()
+    assert isinstance(publisher, Signal)
+    publisher.connect("test.recording_receiver", outages.append)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=receiver.app),
         base_url="http://collector",
@@ -267,6 +273,8 @@ async def test_registry_failure_rejects_export_without_exposing_diagnostics(
             headers={"Authorization": f"Bearer {issued.token.get_secret_value()}"},
         )
     assert response.status_code == 503
+    assert response.json() == {"code": 14, "message": "Telemetry authentication is unavailable"}
+    assert outages == [CollectorOutage(TelemetrySignal.LOGS, CollectorOutageCause.VERIFIER_UNAVAILABLE)]
     assert "private-database-information" not in response.text
     assert issued.token.get_secret_value() not in response.text
 

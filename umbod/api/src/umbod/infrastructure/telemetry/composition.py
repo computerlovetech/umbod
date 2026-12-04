@@ -40,12 +40,14 @@ def create_configured_analytics_runtime(config: AppConfig | TelemetryAppConfig) 
         return create_disabled_analytics_runtime()
     from .sqlite.database import SqliteAnalyticsRuntime
     from .sqlite.retention import utc_now
+    from .sqlite.retention_logging import create_archive_retention_signal
 
     return SqliteAnalyticsRuntime.with_retention(
         Path(config.telemetry_analytics.sqlite_path),
         analytics_protected_paths(config),
         config.telemetry_analytics.raw_archive_retention_days,
         utc_now,
+        retention_events=create_archive_retention_signal(),
     )
 
 
@@ -72,5 +74,8 @@ def create_sqlite_analytics_runtime(
     database_path: Path, protected_paths: tuple[Path, ...]
 ) -> TelemetryAnalyticsRuntime:
     from .sqlite.database import SqliteAnalyticsRuntime
+    from .sqlite.retention_logging import create_archive_retention_signal
 
-    return SqliteAnalyticsRuntime(database_path, protected_paths)
+    return SqliteAnalyticsRuntime(
+        database_path, protected_paths, retention_events=create_archive_retention_signal(),
+    )

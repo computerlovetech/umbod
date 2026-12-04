@@ -21,6 +21,7 @@ from .discovery_execution import (
     BoundedConnectorDiscoveryRefresher,
     ConfiguredConnectorRefresher,
 )
+from .discovery_persistence import PeriodicDiscoveryOperations
 from .discovery_scheduling import (
     ConnectorDiscoverySchedule,
     ConnectorDiscoveryScheduleOptions,
@@ -117,7 +118,13 @@ def create_downstream_discovery_coordinator(
     configured_refresher = ConfiguredConnectorRefresher(
         stores.definitions, connector_refresher, options.maximum_concurrency,
     )
-    runner = PeriodicDiscoveryRunner(options.refresh_interval_seconds, configured_refresher.refresh)
+    periodic_operations = PeriodicDiscoveryOperations(configured_refresher)
+    runner = PeriodicDiscoveryRunner(
+        options.refresh_interval_seconds,
+        periodic_operations.list_connector_ids,
+        periodic_operations.refresh_listed,
+        adapters.application_failures,
+    )
     return DownstreamDiscoveryCoordinator(
         DownstreamDiscoveryComponents(
             runner, configured_refresher, connector_refresher, native_monitor

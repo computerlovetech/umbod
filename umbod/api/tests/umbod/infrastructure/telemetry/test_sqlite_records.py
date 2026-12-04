@@ -15,6 +15,7 @@ from umbod.core.telemetry.analytics import (
 )
 from umbod.core.telemetry.normalization import UnavailableLogNormalization
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 
 
 @pytest.mark.asyncio
@@ -51,14 +52,14 @@ async def test_sqlite_analytics_record_columns_survive_runtime_recreation(tmp_pa
             ),
         ),
     )
-    writer = SqliteAnalyticsRuntime(path, ())
+    writer = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         await writer.ensure_ready()
         await writer.create_writer().append_logs(LogWriteBatch(records=records))
     finally:
         await writer.shutdown()
 
-    reader = SqliteAnalyticsRuntime(path, ())
+    reader = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         await reader.ensure_ready()
         async with reader.connection() as connection:

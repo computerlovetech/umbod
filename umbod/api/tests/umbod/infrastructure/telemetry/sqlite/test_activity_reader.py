@@ -32,6 +32,7 @@ from umbod.core.telemetry.normalization import UnavailableLogNormalization
 from umbod.infrastructure.telemetry.sqlite import activity_reader
 from umbod.infrastructure.telemetry.sqlite.activity_reader import SqlParameters, SqliteHarnessActivityReader
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 
 pytestmark = pytest.mark.asyncio
 
@@ -44,7 +45,7 @@ _WINDOW = TimeRange(start=_START, end=_END)
 
 @pytest_asyncio.fixture
 async def runtime(tmp_path: Path) -> AsyncIterator[SqliteAnalyticsRuntime]:
-    runtime = SqliteAnalyticsRuntime(tmp_path / 'analytics.sqlite3', ())
+    runtime = SqliteAnalyticsRuntime(tmp_path / 'analytics.sqlite3', (), retention_events=create_archive_retention_signal())
     try:
         yield runtime
     finally:
@@ -236,7 +237,7 @@ async def test_detail_reports_non_tool_sessions_and_hides_foreign_keys(runtime: 
 
 async def test_opening_existing_analytics_storage_adds_the_session_lookup_index(tmp_path: Path) -> None:
     path = tmp_path / 'analytics.sqlite3'
-    previous = SqliteAnalyticsRuntime(path, ())
+    previous = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         await previous.create_writer().append_logs(LogWriteBatch(records=(_log('codex', 'session'),)))
         async with previous.connection() as connection:
@@ -245,7 +246,7 @@ async def test_opening_existing_analytics_storage_adds_the_session_lookup_index(
     finally:
         await previous.shutdown()
 
-    reopened = SqliteAnalyticsRuntime(path, ())
+    reopened = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
         async with reopened.connection() as connection:
             async with connection.execute(

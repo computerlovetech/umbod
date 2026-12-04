@@ -6,6 +6,7 @@ import math
 import sys
 import time
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import islice
@@ -32,6 +33,7 @@ _UVICORN_LIFECYCLE_BODIES: Mapping[str, str] = {
     "Shutting down": "Uvicorn server shutting down",
     "Finished server process [%d]": "Uvicorn server process finished",
 }
+COLLECTOR_OUTAGE_LOGGER = "umbod.telemetry.outage"
 _HANDLER_MARKER = "_umbod_otel_stdout_handler"
 _STANDARD_LOG_RECORD_KEYS = frozenset(
     logging.LogRecord("", 0, "", 0, "", (), None).__dict__
@@ -66,6 +68,11 @@ class _StdoutLogHandler(logging.StreamHandler):
     def handleError(self, record: logging.LogRecord) -> None:
         if isinstance(getattr(record, "_umbod_stdout_delivery", None), _StdoutLogDelivery):
             raise StdoutLogDeliveryError("Stdout logging failed") from None
+        if record.name == COLLECTOR_OUTAGE_LOGGER:
+            with suppress(Exception):
+                sys.stderr.write(self.format(record) + self.terminator)
+                sys.stderr.flush()
+            return
         sys.stderr.write("Logging delivery failed\n")
 
 

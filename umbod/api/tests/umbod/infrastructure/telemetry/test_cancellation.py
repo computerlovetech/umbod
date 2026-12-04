@@ -7,6 +7,7 @@ import pytest
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry import create_sqlite_analytics_runtime
 from umbod.infrastructure.telemetry.sqlite import database
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 
 
 @pytest.mark.asyncio
@@ -42,7 +43,7 @@ async def test_cancelled_readiness_releases_connection_and_can_retry(
 async def test_repeatedly_cancelled_shutdown_drains_active_operation(
     tmp_path: Path,
 ) -> None:
-    runtime = database.SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", ())
+    runtime = database.SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", (), retention_events=create_archive_retention_signal())
     entered = asyncio.Event()
     release = asyncio.Event()
 

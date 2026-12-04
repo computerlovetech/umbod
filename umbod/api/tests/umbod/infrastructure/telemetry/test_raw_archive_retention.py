@@ -17,6 +17,7 @@ from umbod.core.telemetry.analytics import (
 from umbod.infrastructure.telemetry.composition import create_configured_analytics_runtime
 from umbod.infrastructure.telemetry.sqlite import database
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention_logging import create_archive_retention_signal
 from umbod.infrastructure.telemetry.sqlite.retention import expire_raw_archives
 from umbod.infrastructure.telemetry.sqlite.values import to_microseconds
 
@@ -28,6 +29,7 @@ OWNER_ID = "archive-owner"
 async def _seed_archives(path: Path, now: datetime, receipts: tuple[datetime, ...]) -> None:
     runtime = SqliteAnalyticsRuntime.with_retention(
         path, (), TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS, lambda: now,
+        retention_events=create_archive_retention_signal(),
     )
     try:
         async with runtime.connection() as connection:
@@ -65,7 +67,7 @@ async def test_startup_expires_at_receipt_cutoff_without_changing_owned_counts(
     expired = cutoff - timedelta(microseconds=1)
     unexpired = cutoff + timedelta(microseconds=1)
     await _seed_archives(path, NOW, (expired, cutoff, unexpired))
-    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: NOW)
+    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: NOW, retention_events=create_archive_retention_signal())
     query = LogCountQuery(
         scope=OwnersScope(kind="owners", owner_ids=(OWNER_ID,)),
         time_range=TimeRange(start=LOG_TIME, end=NOW),
@@ -115,7 +117,7 @@ async def test_hourly_worker_expires_newly_stale_archives_while_ingestion_is_idl
     await _seed_archives(path, NOW, (receipt,))
     monkeypatch.setattr(database, "ARCHIVE_SWEEP_INTERVAL_SECONDS", 0.01)
     now = NOW
-    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: now)
+    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: now, retention_events=create_archive_retention_signal())
     try:
         await asyncio.gather(runtime.ensure_ready(), runtime.ensure_ready())
         assert await _archive_receipts(path) == [to_microseconds(receipt)]
@@ -140,7 +142,7 @@ async def test_failed_startup_sweep_does_not_block_readiness_and_retries(
             "CREATE TRIGGER reject_expiry BEFORE DELETE ON analytics_raw_batches "
             "BEGIN SELECT RAISE(ABORT, 'private diagnostic'); END"
         )
-    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: NOW)
+    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: NOW, retention_events=create_archive_retention_signal())
     try:
         await runtime.ensure_ready()
         assert await _archive_receipts(path) == [to_microseconds(receipt)]
@@ -176,7 +178,7 @@ async def test_shutdown_cancels_active_sweep_and_releases_its_write_lock(
 
     monkeypatch.setattr(database, "ARCHIVE_SWEEP_INTERVAL_SECONDS", 0.01)
     monkeypatch.setattr(database, "expire_raw_archives", block_scheduled_sweep)
-    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: NOW)
+    runtime = SqliteAnalyticsRuntime.with_retention(path, (), 2, lambda: NOW, retention_events=create_archive_retention_signal())
     try:
         await runtime.ensure_ready()
         startup_complete = True

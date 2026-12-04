@@ -14,6 +14,8 @@ description: "OTLP HTTP JSON and protobuf ingestion for logs, metrics and traces
 - [token_authentication.py](./token_authentication.py) — Authoritative PAT verification and owner identity, with explicit local-token eligibility.
 - [errors.py](./errors.py) — Safe receiver failures.
 - [observations.py](./observations.py) — Immutable collector request and accepted-log facts.
+- [outages.py](./outages.py) — Typed and sanitized diagnostics for unavailable ingestion dependencies.
+- [outage_logging.py](./outage_logging.py) — Rate-limited logging of collector outages per receiver.
 - [middleware.py](./middleware.py) — Bounded ingestion request observations, excluding health checks and unknown paths.
 - [metrics.py](./metrics.py) — Backend-neutral recorder contract for collector request and accepted-log observations.
 - [responses.py](./responses.py) — Encoding-matched OTLP success and safe status responses.

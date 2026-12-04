@@ -11,6 +11,7 @@ from umbod.core.telemetry import (
     TelemetryUnavailable,
 )
 from umbod.core.telemetry.adapters import StdoutTelemetrySink
+from umbod.logging import COLLECTOR_OUTAGE_LOGGER
 
 
 class RejectAllRecords(logging.Filter):
@@ -110,6 +111,27 @@ def test_broken_stdout_is_reported_as_unavailable(
     handler.setStream(BrokenStdout())
     with pytest.raises(TelemetryUnavailable):
         sink.export(batch)
+    assert stdout_stream.getvalue() == ""
+
+
+def test_outage_retains_structured_context_on_stderr_when_stdout_breaks(
+    stdout_stream: io.StringIO, capsys: pytest.CaptureFixture[str],
+) -> None:
+    handler = logging.getLogger().handlers[0]
+    assert isinstance(handler, logging.StreamHandler)
+    handler.setStream(BrokenStdout())
+    fields = {
+        "telemetry.signal": "logs",
+        "telemetry.stage": "stdout_delivery",
+        "telemetry.reason": "stdout_unavailable",
+    }
+
+    logging.getLogger(COLLECTOR_OUTAGE_LOGGER).error(
+        "OTLP export unavailable", extra={"structured_attributes": fields},
+    )
+
+    record = json.loads(capsys.readouterr().err)
+    assert record["attributes"] == {"logger.name": COLLECTOR_OUTAGE_LOGGER, **fields}
     assert stdout_stream.getvalue() == ""
 
 
