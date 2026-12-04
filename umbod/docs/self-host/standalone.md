@@ -61,11 +61,13 @@ Use both Compose files for subsequent operations. To recreate API and MCP withou
 
 ### Upgrading bundled PostgreSQL from 16
 
+This applies only if you ran the PostgreSQL 16 Compose overlay from `main` before beta.3. Beta.2 did not ship that overlay.
+
 Stop API and MCP to prevent writes, then use the PostgreSQL 16 overlay to take a logical backup. In a separate Compose override file, set `volumes.umbod-postgresql-data.name` to a new, unused volume name. Keep the same Compose project name so `umbod-data` stays attached, and pass the new override last on this and future Compose commands. Start only the `postgresql` service, restore the backup, and verify the restored data before starting API and MCP. Keep the old volume until the upgrade is verified. The PostgreSQL 19 overlay mounts its volume at `/var/lib/postgresql`; changing the mount or image alone does not upgrade the data.
 
 ### External PostgreSQL
 
-Provision a PostgreSQL 16 database and schema dedicated to Umbod. Provide a login role with `USAGE` and `CREATE` on that schema and ownership of existing Umbod objects; Umbod does not need a superuser. Both application containers must be able to reach the server. Configure TLS according to the database provider's requirements.
+Provision a PostgreSQL database and schema dedicated to Umbod. Umbod tests against PostgreSQL 19 in CI. Provide a login role with `USAGE` and `CREATE` on that schema and ownership of existing Umbod objects; Umbod does not need a superuser. Both application containers must be able to reach the server. Configure TLS according to the database provider's requirements.
 
 Set `UMBOD_CONNECTOR_STORE=postgresql`, `UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN` (a Psycopg connection URI or keyword/value connection string), and `UMBOD_MCP_MESSAGING_TRANSPORT=sql` in `.env`. Optionally set `UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA` to the provisioned schema if it is not `public`. If including credentials in a URI, percent-encode reserved characters in the username and password. Keep the DSN secret. Compose passes the same settings to API and MCP; it does not start an external database or wait for it to be ready.
 

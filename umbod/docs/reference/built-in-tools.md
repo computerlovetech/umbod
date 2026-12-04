@@ -130,7 +130,7 @@ Success returns `structuredContent` with `report_id` (UUID), `received_at` (time
 
 ## Administrator tools
 
-Use the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) and sign in with the required administrator membership. The three `admin_*` tools configure existing connectors; they cannot create or publish them. Discover exact IDs, capability keys, and revisions before applying changes. If a write’s outcome is uncertain, inspect current state before retrying.
+In packaged [Local mode](../self-host/local.md), authorize your agent against the MCP URL printed at startup. For a shared deployment, use the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) and sign in with the required administrator membership. The three `admin_*` tools configure existing connectors; they cannot create or publish them. Discover exact IDs, capability keys, and revisions before applying changes. If a write’s outcome is uncertain, inspect current state before retrying.
 
 Input: `request` object with `operation` and the fields below (`?` = optional). Success: `structuredContent.result` contains `{operation, result}`; the table describes the inner `result`.
 
