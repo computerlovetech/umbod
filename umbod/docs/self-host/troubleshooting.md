@@ -70,7 +70,7 @@ If MCP returns `503` with `Runtime synchronization unavailable`, look for `MCP r
 
 ## What Umbod keeps out of logs
 
-Application logs never contain credentials, request or response bodies, tool arguments or results, OAuth callback queries, personal data, or signed URLs. Debug logging does not change this. Apply the same rule to your gateway and log pipeline.
+Application logs never contain credentials, request or response bodies, tool arguments or results, OAuth callback queries, personal data, or signed URLs. For configured servers, `UMBOD_LOG_LEVEL=debug` makes known Uvicorn startup and shutdown messages readable without exposing their arguments or other framework messages. Apply the same privacy rules to your gateway and log pipeline.
 
 HTTP access logs are disabled by default. Start `umbod local serve --access-log` in Local mode, or set `UMBOD_ACCESS_LOG_ENABLED=true` for a configured API, MCP, or telemetry server and restart it. For Docker Compose, recreate the API and MCP containers after changing the setting. Access logs are emitted at `INFO` and include client addresses and request URLs with query strings, which can contain sensitive data. Use `--no-access-log` or set the environment variable to `false` to turn them off without changing the application log level.
 

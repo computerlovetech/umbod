@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from umbod.hosting import listeners as hosting
 from umbod.hosting.listener_sockets import ListenerBindError
 from umbod.hosting.listeners import HttpListener, run_listeners, serve_listeners
-from umbod.logging import AccessLogJsonFormatter
+from umbod.logging import ServerLogJsonFormatter
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ async def test_listener_only_emits_request_access_logs_when_enabled(
 ) -> None:
     output = StringIO()
     handler = logging.StreamHandler(output)
-    handler.setFormatter(AccessLogJsonFormatter("umbod"))
+    handler.setFormatter(ServerLogJsonFormatter("umbod", debug_enabled=False, access_log_enabled=True))
     logger = logging.getLogger("uvicorn.access")
     monkeypatch.setattr(logger, "handlers", [handler])
     monkeypatch.setattr(logger, "propagate", False)

@@ -19,7 +19,7 @@ from umbod.core.diagnostics import (
     SignalFailureContext,
     report_application_failure,
 )
-from umbod.logging import AccessLogJsonFormatter, OpenTelemetryJsonFormatter, configure_logging, create_application_failure_signal
+from umbod.logging import OpenTelemetryJsonFormatter, ServerLogJsonFormatter, configure_logging, create_application_failure_signal
 
 
 def _payload(record: logging.LogRecord, service_name: str) -> dict[str, Any]:
@@ -209,6 +209,31 @@ def test_untrusted_messages_and_metadata_are_omitted(logger_name: str) -> None:
     assert json.loads(serialized)["attributes"] == {"logger.name": logger_name}
 
 
+@pytest.mark.parametrize(
+    ("debug_enabled", "logger_name", "message", "expected_body"),
+    [
+        (True, "uvicorn.error", "Started server process [%d]", "Uvicorn server process started"),
+        (True, "uvicorn.error", "Shutting down", "Uvicorn server shutting down"),
+        (True, "uvicorn.error", "Finished server process [%d]", "Uvicorn server process finished"),
+        (False, "uvicorn.error", "Started server process [%d]", "Log message omitted"),
+        (True, "uvicorn.error", "Unknown message: %s", "Log message omitted"),
+        (True, "fastmcp", "Started server process [%d]", "Log message omitted"),
+    ],
+)
+def test_only_allowlisted_uvicorn_lifecycle_messages_are_visible_in_debug_mode(
+    debug_enabled: bool, logger_name: str, message: str, expected_body: str,
+) -> None:
+    record = logging.LogRecord(logger_name, logging.INFO, "", 0, message, ("private-argument",), None)
+    record.color_message = "private-extra"
+    formatter = ServerLogJsonFormatter("test", debug_enabled=debug_enabled, access_log_enabled=False)
+
+    payload = json.loads(formatter.format(record))
+
+    assert payload["body"] == expected_body
+    assert payload["severity_text"] == "INFO"
+    assert payload["attributes"] == {"logger.name": logger_name}
+
+
 def test_access_logging_formats_only_the_validated_template_and_arguments() -> None:
     record = logging.LogRecord(
         "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
@@ -219,7 +244,7 @@ def test_access_logging_formats_only_the_validated_template_and_arguments() -> N
         raise AssertionError("Unexpected record override")
 
     record.getMessage = unsupported_message
-    serialized = AccessLogJsonFormatter("test").format(record)
+    serialized = ServerLogJsonFormatter("test", debug_enabled=False, access_log_enabled=True).format(record)
 
     assert json.loads(serialized)["body"] == '127.0.0.1:8000 - "GET /unknown HTTP/1.1" 404'
 
@@ -230,7 +255,7 @@ def test_enabling_access_logging_does_not_interpolate_arbitrary_objects() -> Non
         (SensitiveObject(), "GET", "/unknown", "1.1", 404), None,
     )
 
-    serialized = AccessLogJsonFormatter("test").format(record)
+    serialized = ServerLogJsonFormatter("test", debug_enabled=False, access_log_enabled=True).format(record)
 
     assert json.loads(serialized)["body"] == "Log message omitted"
 
