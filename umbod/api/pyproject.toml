@@ -24,6 +24,7 @@ dependencies = [
     "starlette>=1.10.0",
     "typer>=0.29.1",
     "uvicorn[standard]>=0.54.0",
+    "opentelemetry-api<1.46",
     "opentelemetry-proto>=1.45.2,<2",
     "protobuf>=7.36.2,<8",
     "googleapis-common-protos>=1.76.0,<2",
