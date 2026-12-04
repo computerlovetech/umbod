@@ -2,6 +2,7 @@ from dataclasses import dataclass, replace
 
 import pytest
 
+from umbod.logging import LogSeverity, StructuredLogRecord
 from umbod.mcp.signals.events import (
     McpInteractionType,
     McpInvocationActor,
@@ -14,7 +15,6 @@ from umbod.mcp.signals.events import (
 )
 from umbod.mcp.logging.invocation.formatting import (
     McpToolInvocationLogFormatter,
-    StructuredLogRecord,
     StructuredMcpToolInvocationLogFormatter,
 )
 from umbod.mcp.logging.invocation.sink import (
@@ -252,7 +252,8 @@ def test_log_records_use_consistent_structured_shape(
     record = mcp_invocation_logging.formatted_record_for(invocation)
 
     assert isinstance(record.body, str)
-    assert isinstance(record.severity_text, str)
+    assert record.severity is LogSeverity.INFO
+    assert record.event_name == "mcp.invocation.completed"
     assert record.attributes["mcp.interaction.type"] == "tool_invocation"
     assert record.attributes["mcp.tool.name"] == "github_create_issue"
     assert record.attributes["mcp.invocation.outcome"] == "success"
@@ -321,4 +322,4 @@ def _single_record(dsl: McpToolInvocationLoggingDsl) -> StructuredLogRecord:
 
 
 def _record_text(record: StructuredLogRecord) -> str:
-    return f"{record.body} {record.severity_text} {dict(record.attributes)}"
+    return f"{record.body} {record.severity.name} {dict(record.attributes)}"

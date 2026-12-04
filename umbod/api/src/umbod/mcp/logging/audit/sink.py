@@ -4,6 +4,7 @@ import sys
 from typing import TextIO
 
 from umbod.logging import (
+    LogSeverity,
     StructuredLogRecord,
     emit_structured_record,
     format_structured_record,
@@ -26,7 +27,8 @@ class StdoutMcpAuditEventSink:
         record = self._formatter.format_mcp_activity(event)
         structured_record = StructuredLogRecord(
             body=record.body,
-            severity_text=record.severity_text,
+            severity=LogSeverity[record.severity_text.upper()],
+            event_name="mcp.audit.activity",
             attributes=record.attributes,
             trace_id=record.trace_id,
             span_id=record.span_id,

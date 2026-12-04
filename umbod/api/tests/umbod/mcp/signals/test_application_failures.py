@@ -52,17 +52,17 @@ async def test_invocation_receiver_failure_publishes_safe_event_and_preserves_re
     completions: list[McpToolInvocationCompleted] = []
     signals.invocation_completed.connect("capture", completions.append)
     logger = logging.getLogger("umbod.application.failure")
-    original_error = logger.error
+    original_log = logger.log
     attempts: list[dict[str, Any]] = []
 
-    def emit(message: str, *, extra: dict[str, Any]) -> None:
+    def emit(level: int, message: str, *, extra: dict[str, Any]) -> None:
         attempts.append(extra)
         if application_logging == "fallback_failed" or len(attempts) == 1:
             raise RuntimeError("private-logging-token")
-        original_error(message, extra=extra)
+        original_log(level, message, extra=extra)
 
     if application_logging != "healthy":
-        monkeypatch.setattr(logger, "error", emit)
+        monkeypatch.setattr(logger, "log", emit)
 
     def result_is_error(result: object) -> bool:
         return False

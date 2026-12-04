@@ -4,21 +4,19 @@ import sys
 from typing import Protocol, TextIO
 
 from umbod.logging import (
-    StructuredLogRecord as OpenTelemetryStructuredLogRecord,
+    StructuredLogRecord,
     emit_structured_record,
     format_structured_record,
 )
 from umbod.mcp.signals.events import McpToolInvocationEvent
 from umbod.mcp.logging.invocation.formatting import (
     McpToolInvocationLogFormatter,
-    McpToolInvocationLogRecord,
-    StructuredLogRecord,
     StructuredMcpToolInvocationLogFormatter,
 )
 
 
 class McpToolInvocationLogReader(Protocol):
-    def invocation_records(self) -> tuple[McpToolInvocationLogRecord, ...]: ...
+    def invocation_records(self) -> tuple[StructuredLogRecord, ...]: ...
 
 
 class McpToolInvocationLogSink(Protocol):
@@ -32,14 +30,7 @@ class StdoutMcpToolInvocationLogSink:
         self._uses_shared_logging = len(stream) == 0
 
     def record_invocation_completed(self, event: McpToolInvocationEvent) -> None:
-        record = self._formatter.format_invocation_completed(event)
-        structured_record = OpenTelemetryStructuredLogRecord(
-            body=record.body,
-            severity_text=record.severity_text,
-            attributes=record.attributes,
-            trace_id=record.trace_id,
-            span_id=record.span_id,
-        )
+        structured_record = self._formatter.format_invocation_completed(event)
         if self._uses_shared_logging:
             emit_structured_record(structured_record)
             return

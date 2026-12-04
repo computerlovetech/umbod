@@ -1,4 +1,5 @@
 import json
+import logging
 from dataclasses import replace
 from io import StringIO
 
@@ -12,6 +13,7 @@ from umbod.core.invocation.failure_evidence import (
     InvocationReturnedFailure,
     exception_evidence,
 )
+from umbod.logging import OpenTelemetryJsonFormatter
 from umbod.mcp.signals.events import (
     McpInteractionType,
     McpInvocationActor,
@@ -84,6 +86,8 @@ def test_completion_exports_safe_exception_chain_and_origin(
     assert "credential =" not in stacktrace
     assert record["trace_id"] == "trace"
     assert record["span_id"] == "span"
+    assert attributes["event.name"] == "mcp.invocation.completed"
+    assert "request.id" not in attributes
 
 
 def test_returned_error_has_origin_without_invented_traceback(
@@ -140,6 +144,51 @@ def test_diagnostic_state_preserves_field_omission_and_severity(
     assert {key: attributes[key] for key in diagnostic_keys if key in attributes} == expected_attributes
     assert record["severity_text"] == "ERROR"
     assert "mcp.downstream.http.status_code" not in attributes
+
+
+@pytest.mark.parametrize(("category", "severity_text", "severity_number"), [
+    (McpToolInvocationFailureCategory.VALIDATION, "WARNING", 13),
+    (McpToolInvocationFailureCategory.AUTHORIZATION, "WARNING", 13),
+    (McpToolInvocationFailureCategory.TOOL_ERROR, "WARNING", 13),
+    (McpToolInvocationFailureCategory.CONNECTOR_ERROR, "ERROR", 17),
+    (McpToolInvocationFailureCategory.UNEXPECTED_ERROR, "ERROR", 17),
+])
+def test_failed_invocations_keep_their_legacy_severity(
+    failed_invocation: McpToolInvocationFailed, category: McpToolInvocationFailureCategory,
+    severity_text: str, severity_number: int,
+) -> None:
+    record = _export(replace(failed_invocation, failure_category=category))
+
+    assert record["severity_text"] == severity_text
+    assert record["severity_number"] == severity_number
+
+
+def test_default_and_explicit_stream_invocation_logs_have_the_same_wire_fields(
+    failed_invocation: McpToolInvocationFailed, caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.ERROR):
+        sink = StdoutMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter())
+        sink.record_invocation_completed(failed_invocation)
+
+    assert len(caplog.records) == 1
+    shared = json.loads(OpenTelemetryJsonFormatter("umbod").format(caplog.records[0]))
+    explicit = _export(failed_invocation)
+    generated_fields = {"timestamp", "observed_timestamp"}
+    assert {key: value for key, value in shared.items() if key not in generated_fields} == {
+        key: value for key, value in explicit.items() if key not in generated_fields
+    }
+
+
+def test_root_threshold_filters_default_but_not_explicit_stream_invocation_logs(
+    failed_invocation: McpToolInvocationFailed, caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.CRITICAL):
+        sink = StdoutMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter())
+        sink.record_invocation_completed(failed_invocation)
+        explicit = _export(failed_invocation)
+
+    assert caplog.records == []
+    assert explicit["severity_text"] == "ERROR"
 
 
 def test_exception_snapshot_does_not_retain_live_exception() -> None:

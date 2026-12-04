@@ -3,13 +3,17 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import sys
 import time
 from collections.abc import Mapping
 from contextlib import suppress
+from copy import copy
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum
 from itertools import islice
+from os import environ
+from types import MappingProxyType
 from typing import Any
 
 from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, exception_evidence
@@ -19,6 +23,7 @@ from umbod.core.diagnostics import (
 )
 from umbod.core.signals import Signal
 from umbod.core.telemetry.models import TelemetryExport
+from umbod.http_metadata import current_http_request_id
 
 _SEVERITY_NUMBERS: Mapping[str, int] = {
     "DEBUG": 5,
@@ -34,19 +39,48 @@ _UVICORN_LIFECYCLE_BODIES: Mapping[str, str] = {
     "Finished server process [%d]": "Uvicorn server process finished",
 }
 COLLECTOR_OUTAGE_LOGGER = "umbod.telemetry.outage"
+_APPLICATION_FAILURE_LOGGER = "umbod.application.failure"
 _HANDLER_MARKER = "_umbod_otel_stdout_handler"
 _STANDARD_LOG_RECORD_KEYS = frozenset(
     logging.LogRecord("", 0, "", 0, "", (), None).__dict__
 ) | {"message", "asctime", "structured_attributes", "trace_id", "span_id", "_umbod_stdout_delivery", "_umbod_telemetry_export"}
 
 
+class LogSeverity(Enum):
+    DEBUG = logging.DEBUG
+    INFO = logging.INFO
+    WARNING = logging.WARNING
+    ERROR = logging.ERROR
+    CRITICAL = logging.CRITICAL
+
+
+StructuredAttributeValue = str | bool | int | float
+_EVENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+")
+_REQUEST_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
+_RESERVED_ATTRIBUTES = frozenset({
+    "event.name", "request.id", "logger.name", "trace_id", "span_id", "structured_attributes",
+    "logging.metadata.omitted", "_umbod_stdout_delivery", "_umbod_telemetry_export",
+})
+
+
 @dataclass(frozen=True)
 class StructuredLogRecord:
     body: str
-    severity_text: str
-    attributes: Mapping[str, Any]
-    trace_id: str | None
-    span_id: str | None
+    severity: LogSeverity
+    event_name: str
+    attributes: Mapping[str, StructuredAttributeValue]
+    trace_id: str | None = None
+    span_id: str | None = None
+    request_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.severity, LogSeverity):
+            raise TypeError("Structured log severity must be a LogSeverity")
+        if not _is_event_name(self.event_name):
+            raise ValueError("Structured logs require a machine event name")
+        request_id = self.request_id if _is_request_id(self.request_id) else None
+        object.__setattr__(self, "request_id", request_id)
+        object.__setattr__(self, "attributes", _snapshot_attributes(self.attributes, request_id is not None))
 
 
 class StdoutLogDeliveryError(RuntimeError):
@@ -56,6 +90,42 @@ class StdoutLogDeliveryError(RuntimeError):
 @dataclass
 class _StdoutLogDelivery:
     completed: bool
+
+
+class _LogDetailProfile(StrEnum):
+    STANDARD = "standard"
+    CONCISE = "concise"
+
+
+class _ConciseDiscoveryOutput(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
+        if record.name != _APPLICATION_FAILURE_LOGGER:
+            return True
+        attributes = getattr(record, "structured_attributes", None)
+        if not _is_discovery_with_stacktrace(attributes):
+            return True
+        projected = copy(record)
+        projected.structured_attributes = {key: value for key, value in attributes.items() if key != "exception.stacktrace"}
+        return projected
+
+
+def _is_discovery_with_stacktrace(attributes: object) -> bool:
+    _, component, operation, _ = ApplicationFailureKind.DOWNSTREAM_DISCOVERY.value
+    return (
+        type(attributes) is dict
+        and attributes.get("event.name") == "application.failure"
+        and attributes.get("component") == component
+        and attributes.get("operation") == operation
+        and "exception.stacktrace" in attributes
+    )
+
+
+def _configured_detail_profile() -> _LogDetailProfile:
+    value = environ.get("UMBOD_LOG_DETAIL_PROFILE", _LogDetailProfile.STANDARD)
+    try:
+        return _LogDetailProfile(value)
+    except ValueError:
+        raise ValueError("UMBOD_LOG_DETAIL_PROFILE must be standard or concise") from None
 
 
 class _StdoutLogHandler(logging.StreamHandler):
@@ -153,6 +223,7 @@ def configure_server_logging(service_name: str, level: str) -> None:
 
 
 def _configure_logging(formatter: OpenTelemetryJsonFormatter, level: str, *, access_logger_propagates: bool) -> None:
+    detail_profile = _configured_detail_profile()
     root = logging.getLogger()
     owned_handlers = [handler for handler in root.handlers if getattr(handler, _HANDLER_MARKER, False)]
     if owned_handlers:
@@ -165,6 +236,7 @@ def _configure_logging(formatter: OpenTelemetryJsonFormatter, level: str, *, acc
         setattr(handler, _HANDLER_MARKER, True)
         handler.setFormatter(formatter)
         root.addHandler(handler)
+    _configure_output_projection(handler, detail_profile)
     root.setLevel(level.upper())
     for logger_name in _FRAMEWORK_LOGGERS:
         framework_logger = logging.getLogger(logger_name)
@@ -172,16 +244,29 @@ def _configure_logging(formatter: OpenTelemetryJsonFormatter, level: str, *, acc
         framework_logger.propagate = logger_name != "uvicorn.access" or access_logger_propagates
 
 
+def _configure_output_projection(handler: logging.Handler, profile: _LogDetailProfile) -> None:
+    for output_filter in tuple(handler.filters):
+        if isinstance(output_filter, _ConciseDiscoveryOutput):
+            handler.removeFilter(output_filter)
+    if profile is _LogDetailProfile.CONCISE:
+        handler.addFilter(_ConciseDiscoveryOutput())
+
+
 class ApplicationFailureLoggingReceiver:
     def __call__(self, event: ApplicationFailure) -> None:
-        extra: dict[str, Any] = {"structured_attributes": dict(event.attributes)}
-        if isinstance(event.correlation, CorrelatedFailureContext):
-            extra.update(trace_id=event.correlation.trace_id, span_id=event.correlation.span_id)
-        logger = logging.getLogger("umbod.application.failure")
-        if _is_expected_application_failure(event):
-            logger.warning(event.kind.value[0], extra=extra)
-        else:
-            logger.error(event.kind.value[0], extra=extra)
+        attributes: dict[str, StructuredAttributeValue] = dict(event.attributes)
+        attributes.pop("event.name", None)
+        correlation = event.correlation
+        record = StructuredLogRecord(
+            body=event.kind.value[0],
+            severity=LogSeverity.WARNING if _is_expected_application_failure(event) else LogSeverity.ERROR,
+            event_name="application.failure",
+            attributes=attributes,
+            trace_id=correlation.trace_id if isinstance(correlation, CorrelatedFailureContext) else None,
+            span_id=correlation.span_id if isinstance(correlation, CorrelatedFailureContext) else None,
+            request_id=current_http_request_id(),
+        )
+        _emit_structured_record(record, _APPLICATION_FAILURE_LOGGER)
 
 
 def _is_expected_application_failure(event: ApplicationFailure) -> bool:
@@ -216,15 +301,12 @@ def flush_logging() -> None:
 
 
 def emit_structured_record(structured_record: StructuredLogRecord) -> None:
-    target = logging.getLogger("umbod.structured")
-    target.log(
-        logging.getLevelNamesMapping().get(structured_record.severity_text.upper(), logging.INFO),
-        structured_record.body,
-        extra={
-            "structured_attributes": dict(structured_record.attributes),
-            "trace_id": structured_record.trace_id,
-            "span_id": structured_record.span_id,
-        },
+    _emit_structured_record(structured_record, "umbod.structured")
+
+
+def _emit_structured_record(structured_record: StructuredLogRecord, logger_name: str) -> None:
+    logging.getLogger(logger_name).log(
+        structured_record.severity.value, structured_record.body, extra=_record_extras(structured_record),
     )
 
 
@@ -246,23 +328,60 @@ def emit_telemetry_export_to_stdout(batch: TelemetryExport) -> None:
 def format_structured_record(
     service_name: str, structured_record: StructuredLogRecord
 ) -> str:
-    level = logging.getLevelNamesMapping().get(
-        structured_record.severity_text.upper(), logging.INFO
-    )
     record = logging.LogRecord(
-        "umbod.structured", level, "", 0, structured_record.body, (), None
+        "umbod.structured", structured_record.severity.value, "", 0, structured_record.body, (), None,
     )
-    record.structured_attributes = dict(structured_record.attributes)
-    record.trace_id = structured_record.trace_id
-    record.span_id = structured_record.span_id
+    record.__dict__.update(_record_extras(structured_record))
     return OpenTelemetryJsonFormatter(service_name).format(record)
+
+
+def _record_extras(record: StructuredLogRecord) -> dict[str, Any]:
+    attributes: dict[str, StructuredAttributeValue] = {"event.name": record.event_name}
+    if record.request_id is not None:
+        attributes["request.id"] = record.request_id
+    attributes.update(record.attributes)
+    return {"structured_attributes": attributes, "trace_id": record.trace_id, "span_id": record.span_id}
 
 
 _MAX_METADATA_DEPTH = 6
 _MAX_METADATA_ITEMS = 64
 _MAX_METADATA_NODES = 512
 _MAX_METADATA_TEXT = 4096
+_MAX_METADATA_KEY_TEXT = 128
 _OMITTED = "[omitted]"
+
+
+def _is_event_name(value: object) -> bool:
+    return type(value) is str and len(value) <= _MAX_METADATA_KEY_TEXT and _EVENT_NAME_PATTERN.fullmatch(value) is not None
+
+
+def _is_request_id(value: object) -> bool:
+    return type(value) is str and _REQUEST_ID_PATTERN.fullmatch(value) is not None
+
+
+def _snapshot_attributes(
+    attributes: Mapping[str, StructuredAttributeValue], has_request_id: bool,
+) -> Mapping[str, StructuredAttributeValue]:
+    limit = _MAX_METADATA_ITEMS - 1 - int(has_request_id)
+    snapshot: dict[str, StructuredAttributeValue] = {}
+    for key, value in islice(attributes.items(), limit):
+        if isinstance(key, StrEnum):
+            key = str.__str__(key)
+        if type(key) is str and 0 < len(key) <= _MAX_METADATA_KEY_TEXT and key not in _RESERVED_ATTRIBUTES:
+            snapshot[key] = _normalize_attribute(key, value)
+    if len(attributes) > len(snapshot):
+        if len(snapshot) == limit:
+            snapshot.popitem()
+        snapshot["logging.metadata.omitted"] = True
+    return MappingProxyType(snapshot)
+
+
+def _normalize_attribute(key: str, value: object) -> StructuredAttributeValue:
+    if type(value) is str and key == "exception.stacktrace":
+        return _bounded_stacktrace(value)
+    if type(value) in (str, bool, int, float) or isinstance(value, StrEnum):
+        return _normalize_value(value)
+    return _OMITTED
 
 
 def _bounded_stacktrace(stacktrace: str) -> str:
@@ -299,7 +418,7 @@ def _normalize_bounded_value(value: Any, depth: int, budget: list[int]) -> Any:
         for key, item in islice(value.items(), _MAX_METADATA_ITEMS):
             if isinstance(key, StrEnum):
                 key = str.__str__(key)
-            if type(key) is str and len(key) <= 128:
+            if type(key) is str and len(key) <= _MAX_METADATA_KEY_TEXT:
                 result[key] = _normalize_bounded_value(item, depth + 1, budget)
             if budget[0] <= 0:
                 break

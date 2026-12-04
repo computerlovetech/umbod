@@ -21,6 +21,7 @@ from umbod.core.invocation.failure_evidence import (
     InvocationFailureOrigin,
     InvocationReturnedFailure,
 )
+from umbod.logging import LogSeverity
 from umbod.mcp.signals import (
     McpInvocationActor,
     McpInvocationContext,
@@ -217,7 +218,7 @@ async def test_returned_error_is_returned_unchanged_and_recorded_as_failure() ->
     assert isinstance(logger.events[0], McpToolInvocationFailed)
     assert logger.events[0].evidence == InvocationReturnedFailure(InvocationFailureOrigin.INTERNAL)
     assert logger.events[0].failure_category == McpToolInvocationFailureCategory.TOOL_ERROR
-    assert StructuredMcpToolInvocationLogFormatter().format_invocation_completed(logger.events[0]).severity_text == "WARNING"
+    assert StructuredMcpToolInvocationLogFormatter().format_invocation_completed(logger.events[0]).severity is LogSeverity.WARNING
 
 
 @pytest.mark.asyncio
@@ -245,11 +246,11 @@ async def test_original_exception_identity_is_preserved() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_type,category,severity", [
-    (ToolAuthorizationDenied, McpToolInvocationFailureCategory.AUTHORIZATION, "WARNING"),
-    (ToolError, McpToolInvocationFailureCategory.UNEXPECTED_ERROR, "ERROR"),
+    (ToolAuthorizationDenied, McpToolInvocationFailureCategory.AUTHORIZATION, LogSeverity.WARNING),
+    (ToolError, McpToolInvocationFailureCategory.UNEXPECTED_ERROR, LogSeverity.ERROR),
 ])
 async def test_only_typed_authorization_denials_avoid_error_telemetry(
-    failure_type: type[ToolError], category: McpToolInvocationFailureCategory, severity: str,
+    failure_type: type[ToolError], category: McpToolInvocationFailureCategory, severity: LogSeverity,
 ) -> None:
     failure = failure_type("filesystem_permission_denied: Filesystem access denied")
     logger = RecordingLogger()
@@ -265,7 +266,7 @@ async def test_only_typed_authorization_denials_avoid_error_telemetry(
     event = logger.events[0]
     assert isinstance(event, McpToolInvocationFailed)
     assert event.failure_category == category
-    assert StructuredMcpToolInvocationLogFormatter().format_invocation_completed(event).severity_text == severity
+    assert StructuredMcpToolInvocationLogFormatter().format_invocation_completed(event).severity is severity
 
 
 @pytest.mark.asyncio

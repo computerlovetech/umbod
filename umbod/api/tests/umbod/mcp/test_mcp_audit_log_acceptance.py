@@ -263,6 +263,8 @@ def test_authenticated_mcp_client_connection_is_audited(mcp_audit: McpAuditOutpu
     assert record["body"] == "mcp audit event"
     assert record["severity_text"] == "INFO"
     assert record["attributes"]["mcp.audit.activity_type"] == "client_connection"
+    assert record["attributes"]["event.name"] == "mcp.audit.activity"
+    assert "request.id" not in record["attributes"]
     assert record["attributes"]["enduser.id"] == "user@example.com"
     assert record["attributes"]["mcp.client.id"] == "claude-code"
     assert record["attributes"]["mcp.client.name"] == "Claude Code"

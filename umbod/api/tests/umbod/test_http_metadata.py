@@ -15,6 +15,7 @@ from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.http_metadata import (
     HttpMetadataMiddleware,
     HttpMetadataStarlette,
+    current_http_request_id,
     current_request_id,
     request_id_context,
 )
@@ -32,6 +33,7 @@ def test_nested_request_context_restores_previous_value() -> None:
     with request_id_context("outer"):
         with pytest.raises(RuntimeError), request_id_context("inner"):
             assert current_request_id() == "inner"
+            assert current_http_request_id() is None
             raise RuntimeError("failure")
         assert current_request_id() == "outer"
     assert current_request_id() is None
@@ -79,9 +81,9 @@ async def test_rest_exposes_metadata_to_cors_clients_and_openapi() -> None:
 @pytest.mark.asyncio
 async def test_concurrent_and_nested_http_requests_keep_correlation_isolated() -> None:
     async def endpoint(request: Request) -> JSONResponse:
-        before = current_request_id()
+        before = current_http_request_id()
         await asyncio.sleep(0)
-        assert current_request_id() == before
+        assert current_request_id() == current_http_request_id() == before
         return JSONResponse({"request_id": before})
 
     inner = HttpMetadataStarlette(routes=[Route("/ok", endpoint)])
@@ -90,10 +92,37 @@ async def test_concurrent_and_nested_http_requests_keep_correlation_isolated() -
         async with httpx.AsyncClient(transport=httpx.ASGITransport(outer), base_url="http://localhost") as client:
             responses = await asyncio.gather(*(client.get("/inner/ok") for _ in range(8)))
         assert current_request_id() == "parent"
+        assert current_http_request_id() is None
     ids = {response.headers["X-Request-ID"] for response in responses}
     assert len(ids) == 8
     assert "parent" not in ids
     assert all(response.json()["request_id"] == response.headers["X-Request-ID"] for response in responses)
+
+
+@pytest.mark.asyncio
+async def test_http_request_id_expires_in_a_detached_task_after_the_request() -> None:
+    task_started = asyncio.Event()
+    request_finished = asyncio.Event()
+    observed_ids: list[str | None] = []
+
+    async def observe_request_id() -> None:
+        observed_ids.append(current_http_request_id())
+        task_started.set()
+        await request_finished.wait()
+        observed_ids.append(current_http_request_id())
+
+    async with asyncio.TaskGroup() as background_tasks:
+        async def endpoint(request: Request) -> JSONResponse:
+            background_tasks.create_task(observe_request_id())
+            await task_started.wait()
+            return JSONResponse({})
+
+        app = HttpMetadataStarlette(routes=[Route("/ok", endpoint)])
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+            response = await client.get("/ok")
+        request_finished.set()
+
+    assert observed_ids == [response.headers["X-Request-ID"], None]
 
 
 @pytest.mark.asyncio

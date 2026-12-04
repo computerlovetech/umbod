@@ -633,7 +633,7 @@ async def test_proxy_records_display_name_failure_without_secret_attributes() ->
     assert attributes['mcp.connector.name'] == 'Weather Service'
     assert attributes['mcp.invocation.outcome'] == 'failure'
     assert audit_sink.events[0].target.connector_name == 'Weather Service'
-    assert secret not in json.dumps(attributes)
+    assert secret not in json.dumps(dict(attributes))
     assert secret not in json.dumps(StructuredMcpAuditFormatter().format_mcp_activity(audit_sink.events[0]).attributes)
 
 @pytest.mark.asyncio

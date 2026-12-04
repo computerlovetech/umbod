@@ -226,7 +226,7 @@ async def test_execute_telemetry_excludes_input_and_result_secrets() -> None:
         secret,
     )
 
-    invocation_payload = json.dumps(invocation_sink.invocation_records()[0].attributes)
+    invocation_payload = json.dumps(dict(invocation_sink.invocation_records()[0].attributes))
     audit_payload = json.dumps(
         StructuredMcpAuditFormatter().format_mcp_activity(audit_sink.events[0]).attributes
     )
@@ -278,6 +278,6 @@ async def test_execute_classifies_http_status_for_telemetry_without_changing_tra
     audit_attributes = StructuredMcpAuditFormatter().format_mcp_activity(
         audit_sink.events[0]
     ).attributes
-    assert secret not in json.dumps(attributes)
+    assert secret not in json.dumps(dict(attributes))
     assert secret not in json.dumps(audit_attributes)
     assert secret not in json.dumps([sample.model_dump(mode="json") for sample in samples])

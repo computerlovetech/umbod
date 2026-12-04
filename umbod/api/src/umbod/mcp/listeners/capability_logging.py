@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
-from umbod.logging import StructuredLogRecord
+from umbod.logging import LogSeverity, StructuredAttributeValue, StructuredLogRecord
 from umbod.mcp.signals.capabilities import (
     McpCapabilityCancelled,
     McpCapabilityCompleted,
@@ -22,7 +22,7 @@ class CapabilityLoggingReceiver:
 
 
 def format_capability_completed(event: McpCapabilityCompleted) -> StructuredLogRecord:
-    attributes: dict[str, str | int | float | bool] = {
+    attributes: dict[str, StructuredAttributeValue] = {
         'mcp.interaction.type': _INTERACTION_TYPES[event.method],
         'mcp.method': event.method.value,
         'mcp.capability.outcome': event.outcome.value,
@@ -39,11 +39,11 @@ def format_capability_completed(event: McpCapabilityCompleted) -> StructuredLogR
     ):
         if value is not None:
             attributes[key] = value
-    severity = 'INFO'
+    severity = LogSeverity.INFO
     result = event.result
     if isinstance(result, McpCapabilityFailed):
         attributes['mcp.failure.category'] = result.category.value
-        severity = 'ERROR' if result.category == McpCapabilityFailureCategory.UNEXPECTED_ERROR else 'WARNING'
+        severity = LogSeverity.ERROR if result.category == McpCapabilityFailureCategory.UNEXPECTED_ERROR else LogSeverity.WARNING
     if isinstance(result, (McpCapabilityFailed, McpCapabilityCancelled)):
         attributes['mcp.failure.origin'] = result.evidence.origin.value
         if isinstance(result.evidence, InvocationExceptionEvidence):
@@ -51,7 +51,8 @@ def format_capability_completed(event: McpCapabilityCompleted) -> StructuredLogR
             attributes['exception.stacktrace'] = result.evidence.stacktrace
     return StructuredLogRecord(
         body='mcp capability operation completed',
-        severity_text=severity,
+        severity=severity,
+        event_name='mcp.capability.completed',
         attributes=attributes,
         trace_id=event.correlation.trace_id,
         span_id=event.correlation.span_id,

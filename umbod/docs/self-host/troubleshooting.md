@@ -32,7 +32,7 @@ kubectl -n umbod exec deploy/umbod-core -c api -- umbod config validate
 ## Trace a failed request
 
 1. Find the `X-Request-ID` header of the failing response. `X-Umbod-Version` and `X-Umbod-Revision` identify the build.
-2. Search the logs for that request ID.
+2. Search the logs for that request ID. MCP invocation completions (`event.name=mcp.invocation.completed`) and application failures (`event.name=application.failure`) include it as `request.id` when logged within an HTTP request. Background records may not have a request ID. Use `request.id` for HTTP correlation, not `trace_id`.
 3. Read these fields on the matching record:
 
     | Field | Tells you |
@@ -57,6 +57,8 @@ Find `Downstream MCP discovery failed` in the MCP logs. Group warnings by `conne
 | `discovery.timeout_ms` | Configured capability-probe budget for the current hop, not proof it expired |
 | `discovery.downstream.http.status_code` | The downstream status, if an HTTP response was available |
 | `exception.type`, `exception.stacktrace` | Sanitized exception type and stack frames, if an exception was caught |
+
+Set `UMBOD_LOG_DETAIL_PROFILE=concise` in the server process environment to omit stack frames from downstream MCP discovery warnings on stdout. All other fields and log events are unchanged. The default, `standard`, keeps the frames. Unsupported values prevent startup. This setting is independent of `UMBOD_LOG_LEVEL`. For Docker Compose, recreate the affected containers after changing it. For Helm, set it in `core.mcp.env` for the MCP container.
 
 For failures affecting the whole periodic job, filter on `operation=periodic_discovery`. `persistence_busy` means storage was temporarily unavailable during connector listing or the sweep; discovery will try again on the next scheduled sweep. `unexpected_task_exit` appears at `ERROR` as `Periodic downstream MCP discovery stopped`; check the MCP instance before relying on its discovery results.
 

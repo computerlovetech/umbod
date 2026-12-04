@@ -16,6 +16,7 @@ from umbod.core.diagnostics import (
     SignalFailureContext,
     report_application_failure,
 )
+from umbod.http_metadata import request_id_context
 from umbod.logging import OpenTelemetryJsonFormatter, create_application_failure_signal
 
 
@@ -90,12 +91,17 @@ def test_receiver_identifiers_are_allowlisted_or_hashed(receiver: str) -> None:
 def test_configured_signal_emits_exactly_one_safe_json_record(caplog: pytest.LogCaptureFixture) -> None:
     signal = create_application_failure_signal()
 
-    report_application_failure(signal, ApplicationFailureKind.AUDIT_SINK, RuntimeError("secret"), NoFailureContext())
+    with request_id_context("c" * 32):
+        report_application_failure(signal, ApplicationFailureKind.AUDIT_SINK, RuntimeError("secret"), NoFailureContext())
 
     assert len(caplog.records) == 1
     payload = json.loads(OpenTelemetryJsonFormatter("test").format(caplog.records[0]))
     assert payload["body"] == "MCP audit logging failed"
     assert payload["severity_text"] == "ERROR"
+    assert payload["severity_number"] == 17
+    assert payload["attributes"]["logger.name"] == "umbod.application.failure"
+    assert payload["attributes"]["event.name"] == "application.failure"
+    assert "request.id" not in payload["attributes"]
     assert payload["attributes"]["reason"] == "sink_failed"
     assert "secret" not in json.dumps(payload)
 
@@ -109,12 +115,12 @@ def test_logging_receiver_failure_is_terminal_and_other_receivers_continue(
     signal = create_application_failure_signal()
     signal.connect("capture", failures.send)
 
-    def fail_logging(message: str, *, extra: dict[str, Any]) -> None:
+    def fail_logging(level: int, message: str, *, extra: dict[str, Any]) -> None:
         calls.append(extra)
         if len(calls) == 1 or fallback_fails:
             raise RuntimeError("secret-token")
 
-    monkeypatch.setattr(logging.getLogger("umbod.application.failure"), "error", fail_logging)
+    monkeypatch.setattr(logging.getLogger("umbod.application.failure"), "log", fail_logging)
 
     report_application_failure(signal, ApplicationFailureKind.AUDIT_SINK, RuntimeError("secret"), NoFailureContext())
 

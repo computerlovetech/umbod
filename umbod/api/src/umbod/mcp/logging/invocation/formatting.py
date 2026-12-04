@@ -1,20 +1,17 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Mapping, Protocol, Self
 
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse, InvocationFailureDiagnostic
+from umbod.logging import LogSeverity, StructuredAttributeValue, StructuredLogRecord
 from umbod.mcp.signals.events import (
     McpToolInvocationFailed,
     McpToolInvocationFailureCategory,
     McpToolInvocationEvent,
     McpToolInvocationOutcome,
 )
-
-
-StructuredAttributeValue = str | int | float | bool
 
 
 class McpToolInvocationLogAttribute(StrEnum):
@@ -36,27 +33,10 @@ class McpToolInvocationLogAttribute(StrEnum):
     SESSION_ID = "mcp.session.id"
 
 
-class McpToolInvocationLogRecord(Protocol):
-    body: str
-    severity_text: str
-    attributes: Mapping[str, StructuredAttributeValue]
-    trace_id: str | None
-    span_id: str | None
-
-
-@dataclass(frozen=True)
-class StructuredLogRecord:
-    body: str
-    severity_text: str
-    attributes: Mapping[str, StructuredAttributeValue]
-    trace_id: str | None = None
-    span_id: str | None = None
-
-
 class McpToolInvocationLogFormatter(Protocol):
     def format_invocation_completed(
         self, event: McpToolInvocationEvent
-    ) -> McpToolInvocationLogRecord: ...
+    ) -> StructuredLogRecord: ...
 
 
 class StructuredMcpToolInvocationLogFormatter:
@@ -89,13 +69,15 @@ def assemble_invocation_log_record(
     event: McpToolInvocationEvent,
     attributes: Mapping[str, StructuredAttributeValue],
 ) -> StructuredLogRecord:
-    correlation = getattr(event.started, "correlation", None)
+    correlation = event.started.correlation
     return StructuredLogRecord(
         body="mcp tool invocation completed",
-        severity_text=_severity_for(event),
+        severity=_severity_for(event),
+        event_name="mcp.invocation.completed",
         attributes=attributes,
         trace_id=correlation.trace_id if correlation is not None else None,
         span_id=correlation.span_id if correlation is not None else None,
+        request_id=correlation.request_id if correlation is not None else None,
     )
 
 
@@ -145,13 +127,13 @@ def _enum_value(value: StrEnum) -> str:
     return str(value.value)
 
 
-def _severity_for(event: McpToolInvocationEvent) -> str:
+def _severity_for(event: McpToolInvocationEvent) -> LogSeverity:
     if isinstance(event, McpToolInvocationFailed) and event.failure_category in {
         McpToolInvocationFailureCategory.AUTHORIZATION,
         McpToolInvocationFailureCategory.VALIDATION,
         McpToolInvocationFailureCategory.TOOL_ERROR,
     }:
-        return "WARNING"
+        return LogSeverity.WARNING
     if event.outcome == McpToolInvocationOutcome.FAILURE:
-        return "ERROR"
-    return "INFO"
+        return LogSeverity.ERROR
+    return LogSeverity.INFO

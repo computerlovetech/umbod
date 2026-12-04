@@ -11,7 +11,7 @@ from umbod.core.telemetry import (
     TelemetryUnavailable,
 )
 from umbod.core.telemetry.adapters import StdoutTelemetrySink
-from umbod.logging import COLLECTOR_OUTAGE_LOGGER
+from umbod.logging import COLLECTOR_OUTAGE_LOGGER, configure_logging
 
 
 class RejectAllRecords(logging.Filter):
@@ -42,9 +42,13 @@ def sink() -> TelemetrySink:
     return StdoutTelemetrySink()
 
 
+@pytest.mark.parametrize("profile", ["standard", "concise"])
 def test_stdout_delivery_preserves_payload_without_internal_receipt(
-    stdout_stream: io.StringIO, sink: TelemetrySink, batch: TelemetryExport
+    stdout_stream: io.StringIO, sink: TelemetrySink, batch: TelemetryExport,
+    monkeypatch: pytest.MonkeyPatch, profile: str,
 ) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
+    configure_logging("ingestion-test", "info")
     sink.export(batch)
     record = json.loads(stdout_stream.getvalue())
     assert record["attributes"]["telemetry.payload"] == batch.payload

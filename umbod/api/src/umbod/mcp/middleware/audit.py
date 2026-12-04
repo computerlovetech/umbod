@@ -13,7 +13,7 @@ from fastmcp.exceptions import AuthorizationError, ValidationError
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools.base import Tool, ToolResult
 
-from umbod.http_metadata import current_request_id
+from umbod.http_metadata import current_http_request_id, current_request_id
 from umbod.mcp.logging import (
     McpAuditCorrelation,
     McpAuditIdentitySource,
@@ -104,7 +104,9 @@ class McpAuditMiddleware(Middleware):
             McpInvocationContext(
                 actor=McpInvocationActor() if private else self._identity_source.invocation_actor(context.fastmcp_context),
                 correlation=McpInvocationCorrelation(
-                    trace_id=correlation.trace_id, span_id=correlation.span_id
+                    trace_id=correlation.trace_id,
+                    span_id=correlation.span_id,
+                    request_id=current_http_request_id(),
                 ),
                 server_name=self._recorder.server_name,
             )

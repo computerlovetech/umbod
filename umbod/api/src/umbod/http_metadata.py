@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Optional
 from uuid import uuid4
 
@@ -10,11 +11,37 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 
+@dataclass(slots=True)
+class _HttpRequestLifetime:
+    request_id: str
+    active: bool
+
+
 _request_id: ContextVar[Optional[str]] = ContextVar("umbod_request_id", default=None)
+_http_request: ContextVar[_HttpRequestLifetime | None] = ContextVar("umbod_http_request", default=None)
 
 
 def current_request_id() -> Optional[str]:
     return _request_id.get()
+
+
+def current_http_request_id() -> str | None:
+    request = _http_request.get()
+    return request.request_id if request is not None and request.active else None
+
+
+@contextmanager
+def _http_request_context(request_id: str) -> Iterator[None]:
+    if current_http_request_id() == request_id:
+        yield
+        return
+    request = _HttpRequestLifetime(request_id, active=True)
+    token = _http_request.set(request)
+    try:
+        yield
+    finally:
+        request.active = False
+        _http_request.reset(token)
 
 
 @contextmanager
@@ -52,7 +79,8 @@ class HttpMetadataMiddleware:
             await send(message)
 
         try:
-            await self.app(scope, receive, send_with_metadata)
+            with _http_request_context(request_id):
+                await self.app(scope, receive, send_with_metadata)
         finally:
             _request_id.reset(token)
             if existing_request_id is None:

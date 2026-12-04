@@ -12,6 +12,7 @@ from fastmcp.exceptions import AuthorizationError, ValidationError
 from fastmcp.server.middleware.middleware import MiddlewareContext
 from fastmcp.tools import FunctionTool, ToolResult
 
+from umbod.http_metadata import request_id_context
 from umbod.logging import create_application_failure_signal
 from umbod.logging import OpenTelemetryJsonFormatter
 from umbod.mcp.logging import (
@@ -204,9 +205,10 @@ async def test_debug_output_keeps_privacy_and_does_not_change_audit_identity(
 
 
 @pytest.mark.asyncio
-async def test_on_call_tool_success_restores_invocation_context_without_audit() -> None:
+async def test_on_call_tool_keeps_fallback_trace_without_http_request_id_and_restores_context() -> None:
     sink = RecordingSink()
     message = mt.CallToolRequestParams(name="slack_post")
+    fallback_id = "a" * 32
 
     previous = current_mcp_invocation_context()
 
@@ -215,11 +217,14 @@ async def test_on_call_tool_success_restores_invocation_context_without_audit() 
         assert invocation is not None
         assert invocation.actor.authenticated_user_id == "user@example.com"
         assert invocation.server_name == "umbod"
+        assert invocation.correlation.trace_id == fallback_id
+        assert invocation.correlation.request_id is None
         return "ok"
 
-    result = await _middleware(sink).on_call_tool(
-        _context("tools/call", message), inspect_context
-    )
+    with request_id_context(fallback_id):
+        result = await _middleware(sink).on_call_tool(
+            _context("tools/call", message), inspect_context
+        )
 
     assert result == "ok"
     assert sink.events == []

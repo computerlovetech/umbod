@@ -48,6 +48,7 @@ class McpInvocationActor:
 class McpInvocationCorrelation:
     trace_id: str
     span_id: str | None = None
+    request_id: str | None = None
 
 
 @dataclass(frozen=True)

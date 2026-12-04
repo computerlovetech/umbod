@@ -1,3 +1,5 @@
+import json
+import logging
 from contextlib import AsyncExitStack
 
 import httpx
@@ -6,6 +8,7 @@ import pytest
 from tests.umbod.mcp.integration.test_public_app_http_client import _build_public_app
 from tests.umbod.mcp.test_http_transport import HEADERS, INITIALIZE, rpc_result
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
+from umbod.logging import OpenTelemetryJsonFormatter
 from umbod.mcp.middleware.response_metadata import RESPONSE_METADATA_KEY
 
 
@@ -34,3 +37,26 @@ async def test_public_initialization_and_server_card_share_build_identity() -> N
     for response in (card, initialized, failed):
         assert response.headers["X-Umbod-Version"] == UMBOD_RELEASE
         assert response.headers["X-Umbod-Revision"] == UMBOD_REVISION
+
+
+@pytest.mark.asyncio
+async def test_invocation_log_correlates_with_generated_http_request_id(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, logger="umbod.structured")
+    async with AsyncExitStack() as runtime_resources:
+        app, token, _context, _publishing_store = await _build_public_app(runtime_resources)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
+                response = await client.post("/mcp", json={
+                    "jsonrpc": "2.0", "id": 71, "method": "tools/call",
+                    "params": {"name": "echo_echo_message", "arguments": {"message": "hello"}},
+                }, headers={**HEADERS, "Authorization": f"Bearer {token}", "X-Request-ID": "c" * 32})
+
+    assert not rpc_result(response)["isError"]
+    records = [record for record in caplog.records if record.name == "umbod.structured" and record.msg == "mcp tool invocation completed"]
+    assert len(records) == 1
+    payload = json.loads(OpenTelemetryJsonFormatter("test").format(records[0]))
+    request_id = response.headers["X-Request-ID"]
+    assert request_id != "c" * 32
+    assert payload["attributes"]["event.name"] == "mcp.invocation.completed"
+    assert payload["attributes"]["request.id"] == request_id
+    assert payload["trace_id"] == request_id

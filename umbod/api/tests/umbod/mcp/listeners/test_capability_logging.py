@@ -3,7 +3,7 @@ import json
 import pytest
 
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence, InvocationFailureOrigin, InvocationRejectedFailure
-from umbod.logging import StructuredLogRecord, format_structured_record
+from umbod.logging import LogSeverity, StructuredLogRecord, format_structured_record
 from umbod.mcp.listeners.capability_logging import CapabilityLoggingReceiver
 from umbod.mcp.signals.capabilities import (
     McpCapabilityCancelled,
@@ -50,7 +50,7 @@ def test_receiver_writes_one_correlated_capability_record_without_tool_fields(
     assert len(records) == 1
     record = records[0]
     assert record.body == 'mcp capability operation completed'
-    assert record.severity_text == 'INFO'
+    assert record.severity is LogSeverity.INFO
     assert record.trace_id == 'a' * 32
     assert record.span_id == 'b' * 16
     assert record.attributes['mcp.method'] == method.value
@@ -67,6 +67,8 @@ def test_receiver_writes_one_correlated_capability_record_without_tool_fields(
     assert 'secret-prompt' not in serialized
     payload = json.loads(serialized)
     assert payload['trace_id'] == record.trace_id
+    assert payload['attributes']['event.name'] == 'mcp.capability.completed'
+    assert 'request.id' not in payload['attributes']
     assert payload['attributes']['mcp.method'] == method.value
 
 
@@ -86,7 +88,7 @@ def test_expected_rejections_are_warnings_without_exception_frames(category: Mcp
 
     assert len(records) == 1
     record = records[0]
-    assert record.severity_text == 'WARNING'
+    assert record.severity is LogSeverity.WARNING
     assert record.attributes['mcp.capability.outcome'] == 'failure'
     assert record.attributes['mcp.failure.category'] == category.value
     assert record.attributes['mcp.failure.origin'] == 'client_input'
@@ -107,7 +109,7 @@ def test_unexpected_failure_is_error_with_sanitized_exception_evidence() -> None
 
     assert len(records) == 1
     record = records[0]
-    assert record.severity_text == 'ERROR'
+    assert record.severity is LogSeverity.ERROR
     assert record.attributes['exception.type'] == 'RuntimeError'
     assert record.attributes['exception.stacktrace'] == 'RuntimeError: [message omitted]'
     assert record.attributes['mcp.failure.origin'] == 'internal'
@@ -126,5 +128,5 @@ def test_cancellation_is_distinct_from_success_and_failure() -> None:
 
     assert len(records) == 1
     assert records[0].attributes['mcp.capability.outcome'] == 'cancelled'
-    assert records[0].severity_text == 'INFO'
+    assert records[0].severity is LogSeverity.INFO
     assert 'mcp.failure.category' not in records[0].attributes

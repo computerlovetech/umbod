@@ -91,6 +91,7 @@ def test_registration_rejection_reaches_public_response_observer_and_correlated_
     payload = json.loads(OpenTelemetryJsonFormatter("test").format(records[0]))
     assert payload["severity_text"] == "WARNING"
     assert payload["trace_id"] == result.headers["X-Request-ID"]
+    assert payload["attributes"]["request.id"] == result.headers["X-Request-ID"]
     serialized = result.text + event.model_dump_json() + json.dumps(payload)
     for sentinel in SENTINELS + (oauth_api.connector_id, "https://issuer.example", "https://tools.example/mcp"):
         assert sentinel not in serialized
