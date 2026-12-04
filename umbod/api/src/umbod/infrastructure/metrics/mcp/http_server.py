@@ -38,6 +38,7 @@ class McpMetricsHttpServer:
                 port=port,
                 lifespan="off",
                 log_config=None,
+                access_log=False,
             )
         )
         self._task: asyncio.Task[None] | None = None

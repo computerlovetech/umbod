@@ -155,10 +155,7 @@ def _run_reloaded_mcp(*, host: str, port: int, access_log_enabled: bool, sockets
         raise ValueError("The MCP host binds its own listener sockets")
     settings = load_server_app_config(".env")
     settings.runtime.access_log_enabled = access_log_enabled
-    configure_server_logging(
-        settings.runtime.app_name, settings.runtime.log_level,
-        access_log_enabled=settings.runtime.access_log_enabled,
-    )
+    configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
     try:
         _run_configured_mcp(settings, host, port)
     except ListenerBindError as error:
@@ -172,6 +169,7 @@ def run_mcp_server(settings: AppConfig, host: str, port: int, reload: bool) -> N
         config = Config(
             "umbod.hosting.mcp_service:app", host=host, port=port, reload=True,
             workers=1, log_level=settings.runtime.log_level, log_config=None,
+            access_log=False,
         )
         ChangeReload(
             config,

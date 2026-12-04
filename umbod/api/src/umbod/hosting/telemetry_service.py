@@ -1,8 +1,10 @@
 from fastapi import FastAPI
+from starlette.types import ASGIApp
 from uvicorn import Config, Server
 from uvicorn.supervisors import ChangeReload, Multiprocess
 
 from umbod.config.telemetry import load_telemetry_app_config
+from umbod.core.access_logging.adapters import with_access_logging
 from umbod.hosting.listener_sockets import bind_telemetry_sockets
 from umbod.infrastructure import create_telemetry_app
 from umbod.logging import configure_logging, configure_server_logging
@@ -14,20 +16,18 @@ def create_app() -> FastAPI:
     return create_telemetry_app(settings)
 
 
-def _create_managed_app(access_log_enabled: bool) -> FastAPI:
+def _create_managed_app(access_log_enabled: bool) -> ASGIApp:
     settings = load_telemetry_app_config(".env")
-    configure_server_logging(
-        settings.runtime.app_name, settings.runtime.log_level,
-        access_log_enabled=access_log_enabled,
-    )
-    return create_telemetry_app(settings)
+    configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
+    application = create_telemetry_app(settings)
+    return with_access_logging(application, application.routes, enabled=access_log_enabled)
 
 
-def _create_access_logging_app() -> FastAPI:
+def _create_access_logging_app() -> ASGIApp:
     return _create_managed_app(True)
 
 
-def _create_quiet_app() -> FastAPI:
+def _create_quiet_app() -> ASGIApp:
     return _create_managed_app(False)
 
 
@@ -40,7 +40,7 @@ def run_telemetry_server(*, host: str, port: int, reload: bool, log_level: str, 
         reload=reload,
         log_level=log_level,
         log_config=None,
-        access_log=access_log_enabled,
+        access_log=False,
         factory=True,
     )
     server = Server(config)

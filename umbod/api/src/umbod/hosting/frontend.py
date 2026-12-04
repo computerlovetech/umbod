@@ -7,8 +7,9 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Match, Route
 from starlette.staticfiles import StaticFiles
-from starlette.types import Scope
+from starlette.types import Receive, Scope, Send
 
+from umbod.core.access_logging.adapters.routing import DispatchRoute, select_access_route
 
 _BUNDLED_ASSETS = Path(__file__).with_name("frontend_assets")
 _APP_SHELL = "200.html"
@@ -25,6 +26,10 @@ class _FrontendRoute(Route):
         if namespace in {"api", "system"}:
             return Match.NONE, {}
         return super().matches(scope)
+
+    async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        select_access_route(scope, DispatchRoute.FRONTEND)
+        await super().handle(scope, receive, send)
 
 
 def _mcp_base_url(origin: str) -> str:

@@ -41,6 +41,7 @@ class RestMetricsHttpServer:
                 port=self._port,
                 lifespan="off",
                 log_config=None,
+                access_log=False,
             )
         )
         task = asyncio.create_task(_serve_metrics(server))

@@ -225,7 +225,7 @@ def test_only_allowlisted_uvicorn_lifecycle_messages_are_visible_in_debug_mode(
 ) -> None:
     record = logging.LogRecord(logger_name, logging.INFO, "", 0, message, ("private-argument",), None)
     record.color_message = "private-extra"
-    formatter = ServerLogJsonFormatter("test", debug_enabled=debug_enabled, access_log_enabled=False)
+    formatter = ServerLogJsonFormatter("test", debug_enabled=debug_enabled)
 
     payload = json.loads(formatter.format(record))
 
@@ -234,30 +234,17 @@ def test_only_allowlisted_uvicorn_lifecycle_messages_are_visible_in_debug_mode(
     assert payload["attributes"] == {"logger.name": logger_name}
 
 
-def test_access_logging_formats_only_the_validated_template_and_arguments() -> None:
+def test_native_uvicorn_access_arguments_are_never_rendered_in_debug_mode() -> None:
     record = logging.LogRecord(
         "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
-        ("127.0.0.1:8000", "GET", "/unknown", "1.1", 404), None,
+        ("127.0.0.1:8000", "GET", "/private-id?code=private-token", "1.1", 404), None,
     )
 
-    def unsupported_message() -> str:
-        raise AssertionError("Unexpected record override")
-
-    record.getMessage = unsupported_message
-    serialized = ServerLogJsonFormatter("test", debug_enabled=False, access_log_enabled=True).format(record)
-
-    assert json.loads(serialized)["body"] == '127.0.0.1:8000 - "GET /unknown HTTP/1.1" 404'
-
-
-def test_enabling_access_logging_does_not_interpolate_arbitrary_objects() -> None:
-    record = logging.LogRecord(
-        "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
-        (SensitiveObject(), "GET", "/unknown", "1.1", 404), None,
-    )
-
-    serialized = ServerLogJsonFormatter("test", debug_enabled=False, access_log_enabled=True).format(record)
+    serialized = ServerLogJsonFormatter("test", debug_enabled=True).format(record)
 
     assert json.loads(serialized)["body"] == "Log message omitted"
+    assert "private-" not in serialized
+    assert "127.0.0.1" not in serialized
 
 
 def test_message_arguments_are_not_interpolated() -> None:

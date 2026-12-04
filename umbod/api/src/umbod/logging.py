@@ -27,7 +27,6 @@ _SEVERITY_NUMBERS: Mapping[str, int] = {
     "CRITICAL": 21,
 }
 _FRAMEWORK_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "fastmcp", "mcp")
-_UVICORN_ACCESS_FORMAT = '%s - "%s %s HTTP/%s" %d'
 _UVICORN_LIFECYCLE_BODIES: Mapping[str, str] = {
     "Started server process [%d]": "Uvicorn server process started",
     "Shutting down": "Uvicorn server shutting down",
@@ -125,43 +124,25 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
 
 
 class ServerLogJsonFormatter(OpenTelemetryJsonFormatter):
-    def __init__(self, service_name: str, *, debug_enabled: bool, access_log_enabled: bool) -> None:
+    def __init__(self, service_name: str, *, debug_enabled: bool) -> None:
         super().__init__(service_name)
         self._debug_enabled = debug_enabled
-        self._access_log_enabled = access_log_enabled
 
     def _body(self, record: logging.LogRecord, trusted: bool) -> str:
         if self._debug_enabled and record.name == "uvicorn.error" and type(record.msg) is str:
             if record.msg in _UVICORN_LIFECYCLE_BODIES:
                 return _UVICORN_LIFECYCLE_BODIES[record.msg]
-        if self._access_log_enabled and _is_uvicorn_access_record(record):
-            return _normalize_value(_UVICORN_ACCESS_FORMAT % record.args)
         return super()._body(record, trusted)
 
 
-def _is_uvicorn_access_record(record: logging.LogRecord) -> bool:
-    arguments = record.args
-    return (
-        record.name == "uvicorn.access"
-        and type(record.msg) is str
-        and record.msg == _UVICORN_ACCESS_FORMAT
-        and type(arguments) is tuple
-        and len(arguments) == 5
-        and all(type(value) is str for value in arguments[:4])
-        and type(arguments[4]) is int
-    )
-
-
 def configure_logging(service_name: str, level: str) -> None:
-    formatter = ServerLogJsonFormatter(service_name, debug_enabled=level.upper() == "DEBUG", access_log_enabled=False)
+    formatter = ServerLogJsonFormatter(service_name, debug_enabled=level.upper() == "DEBUG")
     _configure_logging(formatter, level, access_logger_propagates=True)
 
 
-def configure_server_logging(service_name: str, level: str, *, access_log_enabled: bool) -> None:
-    formatter = ServerLogJsonFormatter(
-        service_name, debug_enabled=level.upper() == "DEBUG", access_log_enabled=access_log_enabled,
-    )
-    _configure_logging(formatter, level, access_logger_propagates=access_log_enabled)
+def configure_server_logging(service_name: str, level: str) -> None:
+    formatter = ServerLogJsonFormatter(service_name, debug_enabled=level.upper() == "DEBUG")
+    _configure_logging(formatter, level, access_logger_propagates=False)
 
 
 def _configure_logging(formatter: OpenTelemetryJsonFormatter, level: str, *, access_logger_propagates: bool) -> None:

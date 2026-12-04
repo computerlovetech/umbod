@@ -170,10 +170,7 @@ def _run_reloaded_api(*, host: str, port: int, access_log_enabled: bool, sockets
         raise ValueError("The API host binds its own listener sockets")
     settings = load_server_app_config(".env")
     settings.runtime.access_log_enabled = access_log_enabled
-    configure_server_logging(
-        settings.runtime.app_name, settings.runtime.log_level,
-        access_log_enabled=settings.runtime.access_log_enabled,
-    )
+    configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
     try:
         _run_configured_api(settings, host, port)
     except ListenerBindError as error:
@@ -193,6 +190,7 @@ def run_api_server(settings: AppConfig, host: str, port: int, reload: bool) -> N
             workers=1,
             log_level=settings.runtime.log_level,
             log_config=None,
+            access_log=False,
         )
         ChangeReload(
             config,

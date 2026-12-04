@@ -69,10 +69,7 @@ class ServeCommand:
         except ValueError as error:
             typer.echo(str(error), err=True)
             raise typer.Exit(code=1) from None
-        configure_server_logging(
-            settings.runtime.app_name, settings.runtime.log_level,
-            access_log_enabled=settings.runtime.access_log_enabled,
-        )
+        configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
         try:
             run_api_server(
                 settings,

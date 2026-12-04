@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from umbod.hosting import listeners as hosting
 from umbod.hosting.listener_sockets import ListenerBindError
 from umbod.hosting.listeners import HttpListener, run_listeners, serve_listeners
-from umbod.logging import ServerLogJsonFormatter
+from umbod.logging import OpenTelemetryJsonFormatter
 
 
 @pytest.fixture
@@ -82,19 +82,33 @@ async def test_listener_only_emits_request_access_logs_when_enabled(
 ) -> None:
     output = StringIO()
     handler = logging.StreamHandler(output)
-    handler.setFormatter(ServerLogJsonFormatter("umbod", debug_enabled=False, access_log_enabled=True))
-    logger = logging.getLogger("uvicorn.access")
-    monkeypatch.setattr(logger, "handlers", [handler])
-    monkeypatch.setattr(logger, "propagate", False)
-    monkeypatch.setattr(logger, "level", logging.INFO)
+    handler.setFormatter(OpenTelemetryJsonFormatter("umbod"))
+    for name in ("umbod.http.access", "uvicorn.access"):
+        logger = logging.getLogger(name)
+        monkeypatch.setattr(logger, "handlers", [handler])
+        monkeypatch.setattr(logger, "propagate", False)
+        monkeypatch.setattr(logger, "level", logging.INFO)
     listener = HttpListener("api", FastAPI(), "127.0.0.1", 0, "info", enabled)
 
     async with _running((listener,)):
-        assert (await _response(addresses, 0, "/missing?diagnostic=1")).status_code == 404
+        assert (await _response(addresses, 0, "/private-path?secret=private-query")).status_code == 404
 
     if enabled:
-        (record,) = output.getvalue().splitlines()
-        assert json.loads(record)["body"].endswith(' - "GET /missing?diagnostic=1 HTTP/1.1" 404')
+        (serialized,) = output.getvalue().splitlines()
+        record = json.loads(serialized)
+        assert record["body"] == "HTTP request"
+        assert record["severity_text"] == "INFO"
+        assert record["attributes"].pop("http.server.duration_ms") >= 0
+        assert record["attributes"] == {
+            "logger.name": "umbod.http.access",
+            "event.name": "umbod.http.access",
+            "http.request.method": "GET",
+            "http.route": "unmatched",
+            "http.response.status_code": 404,
+            "http.client.disconnect_observed": False,
+        }
+        assert "private-path" not in serialized
+        assert "private-query" not in serialized
     else:
         assert output.getvalue() == ""
 

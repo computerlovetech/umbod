@@ -262,7 +262,7 @@ _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (
         "access_log_enabled",
         "UMBOD_ACCESS_LOG_ENABLED",
         "HTTP access logs",
-        "Emit HTTP access logs, including client addresses and request query strings.",
+        "Emit HTTP access logs without client addresses, request paths, or query strings.",
         "boolean",
     ),
     ConfigurationCatalogEntry(

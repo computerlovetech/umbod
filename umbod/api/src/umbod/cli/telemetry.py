@@ -71,10 +71,7 @@ class ServeCommand:
             if kwargs["port"] is None
             else int(kwargs["port"])
         )
-        configure_server_logging(
-            settings.runtime.app_name, settings.runtime.log_level,
-            access_log_enabled=settings.runtime.access_log_enabled,
-        )
+        configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
         try:
             run_telemetry_server(
                 host=configured_host,

@@ -12,6 +12,7 @@ from starlette.applications import Starlette
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
+from umbod.core.access_logging.adapters import with_access_logging
 from umbod.hosting.listener_sockets import bind_listener
 
 STARTUP_TIMEOUT = 30.0
@@ -49,17 +50,24 @@ DEFAULT_LISTENER_STARTUP = ListenerStartup(HttpListener.bind, _ignore_ready)
 class _ListenerApp:
     def __init__(
         self,
-        app: Starlette,
+        listener: HttpListener,
         state: Mapping[str, object],
         ready: asyncio.Event,
         shutdown_requested: asyncio.Event,
     ) -> None:
-        self.app = app
+        self.app = listener.app
         self.state = state
         self.ready = ready
         self.shutdown_requested = shutdown_requested
+        self._observed = with_access_logging(self._serve, self.app.routes, enabled=listener.access_log_enabled)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            scope = dict(scope)
+            scope["state"] = {**scope.get("state", {}), **self.state}
+        await self._observed(scope, receive, send)
+
+    async def _serve(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
             scope["type"] == "http"
             and scope["path"] in _READINESS_PATHS
@@ -67,9 +75,6 @@ class _ListenerApp:
         ):
             await Response(status_code=503)(scope, receive, send)
             return
-        if scope["type"] in {"http", "websocket"}:
-            scope = dict(scope)
-            scope["state"] = {**scope.get("state", {}), **self.state}
         await self.app(scope, receive, send)
 
 
@@ -210,14 +215,12 @@ class _ListenerHost:
                 )
                 server = _ListenerServer(
                     uvicorn.Config(
-                        _ListenerApp(
-                            listener.app, state, self.ready, self.shutdown_requested
-                        ),
+                        _ListenerApp(listener, state, self.ready, self.shutdown_requested),
                         host=listener.host,
                         port=listener.port,
                         lifespan="off",
                         log_config=None,
-                        access_log=listener.access_log_enabled,
+                        access_log=False,
                         log_level=listener.log_level,
                         timeout_graceful_shutdown=DRAIN_TIMEOUT,
                     )

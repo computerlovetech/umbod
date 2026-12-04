@@ -4,6 +4,7 @@ import random
 import secrets
 import time
 
+from umbod.core.access_logging.adapters.routing import DispatchRoute, select_access_route
 from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
 from umbod.core.signals import SignalPublisher
 from umbod.mcp.middleware.capability_completion import McpCapabilityCompletionMiddleware
@@ -467,7 +468,9 @@ class DynamicPublicMcpDispatcher:
         if path.startswith(_MCP_HTTP_PATH) and not self._health.ready:
             await JSONResponse({'detail': 'Runtime synchronization unavailable'}, status_code=503)(scope, receive, send)
             return
-        if path == _MCP_HTTP_PATH or not path.startswith('/mcp/proxies/'):
+        if not path.startswith('/mcp/proxies/'):
+            if path == _MCP_HTTP_PATH:
+                select_access_route(scope, DispatchRoute.MCP)
             await self._app(scope, receive, send)
             return
         path_parts = path.split('/', 4)
@@ -482,6 +485,7 @@ class DynamicPublicMcpDispatcher:
         if definition is None:
             await JSONResponse({'detail': 'Not found'}, status_code=404)(scope, receive, send)
             return
+        select_access_route(scope, DispatchRoute.MCP_PROXY)
         token = set_request_connector_scope(definition.connector_id)
         rewritten_path = f'{_MCP_HTTP_PATH}{downstream_subpath}'
         rewritten_scope = {**scope, 'path': rewritten_path, 'raw_path': rewritten_path.encode(), CONNECTOR_SCOPED_HTTP_REQUEST: True}

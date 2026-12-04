@@ -36,10 +36,7 @@ def run_local_server(data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, ac
         settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled)
         deployment = prepare_local_connectors(data_dir)
         os.environ["UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH"] = str(deployment)
-        configure_server_logging(
-            settings.runtime.app_name, settings.runtime.log_level,
-            access_log_enabled=settings.runtime.access_log_enabled,
-        )
+        configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
         configure_frontend = partial(
             mount_frontend,
             assets_directory=assets_directory,
@@ -82,7 +79,7 @@ class ServeCommand:
             Parameter(
                 "access_log", Parameter.KEYWORD_ONLY, default=defaults.ACCESS_LOG_ENABLED,
                 annotation=Annotated[bool, typer.Option(
-                    "--access-log/--no-access-log", help="Log HTTP requests, including query strings.",
+                    "--access-log/--no-access-log", help="Log HTTP method, route template, status, and response-start timing.",
                 )],
             ),
         ],
