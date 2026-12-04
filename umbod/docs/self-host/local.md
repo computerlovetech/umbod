@@ -23,34 +23,22 @@ To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the M
 
 ## Run one Docker container
 
-The `umbod` image defaults to the same single-user workspace, API, and MCP endpoint as the Python package. It does not need Compose, Kubernetes, or a separate database. Use Docker Engine 28 or later, or a Docker Desktop version with an equivalent engine, on a trusted workstation.
-
-Create a dedicated bridge once. Do not attach other applications to it:
+Use Docker Engine 28 or later, or Docker Desktop with an equivalent engine. This command pulls the nightly image from GitHub Container Registry and starts the single-user workspace, API, and MCP endpoint in Local mode. No source checkout, Compose, or separate database is needed.
 
 ```bash
-docker network create --driver bridge \
-  --opt com.docker.network.bridge.enable_icc=false \
-  --opt com.docker.network.bridge.host_binding_ipv4=127.0.0.1 \
-  umbod-local
-```
-
-Once this version is published, start Umbod:
-
-```bash
-docker run -d --name umbod-local --network umbod-local --stop-timeout 30 \
-  -p 127.0.0.1:8000:8000 -p 127.0.0.1:8011:8011 \
+docker run -d --rm --pull always --name umbod-local --stop-timeout 30 \
+  -p 127.0.0.1:8000:8000 \
+  -p 127.0.0.1:8011:8011 \
   -v umbod-local:/data \
-  ghcr.io/computerlovetech/umbod:{{ release.imageTag }}
+  ghcr.io/computerlovetech/umbod:nightly
 ```
 
-Open [the workspace](http://127.0.0.1:8000) and connect your local agent to `http://127.0.0.1:8011/mcp`. Use `127.0.0.1` rather than `localhost`. If a port is already in use, publish the same replacement port on both sides of `-p`, add `--user 10001:10001` before the image name, and append `umbod local serve --container --data-dir /data --ui-port PORT --mcp-port PORT` with your chosen ports.
+Open [the workspace](http://127.0.0.1:8000) and connect your local agent to `http://127.0.0.1:8011/mcp`. Use `127.0.0.1` rather than `localhost`.
 
 !!! warning "Local access only"
-    This image does not require team sign-in. Keep both host ports bound to `127.0.0.1`, and do not use host networking, port forwarding, or a reverse proxy. Docker Desktop can let other containers reach host services via `host.docker.internal` even when direct bridge access is blocked. Run this only where you trust local processes and other container workloads. Use [the team deployment](install.md) for shared access.
+    Local mode does not require team sign-in. Umbod listens on `0.0.0.0` inside the container; publishing ports on `127.0.0.1` limits host access but does not isolate Umbod from other containers. Run this only on a workstation where you trust local processes and container workloads. Do not use host networking, port forwarding, or a reverse proxy. Use [the team deployment](install.md) for shared access.
 
-Run `docker stop umbod-local && docker rm umbod-local` to remove the container. The `umbod-local` volume keeps the SQLite database, files, and generated root secret. Keep the volume when starting a replacement container, and back it up before upgrading.
-
-To build from a checkout instead, run `docker build -f umbod/api/Dockerfile -t umbod:local .` from the repository root and use `umbod:local` in place of the release image.
+Run `docker stop umbod-local` to stop and remove the container. The named volume keeps your database, files, and generated root secret. Back up the volume before rerunning with a newer nightly image.
 
 ## Try it on Kubernetes instead
 
@@ -102,7 +90,7 @@ For configured deployments, including Helm and Docker Compose, `UMBOD_PROFILE=lo
 ## Next
 
 1. [Add a connector](../use/connectors.md) and grant a group access.
-2. Add the MCP URL printed by `umbod local serve`, or `http://localhost:8011/mcp` if you used the Kubernetes port-forward. See [Connect an agent](../use/connect-agents.md).
+2. Add the MCP URL printed by `umbod local serve`, `http://127.0.0.1:8011/mcp` for Docker, or `http://localhost:8011/mcp` for the Kubernetes port-forward. See [Connect an agent](../use/connect-agents.md).
 
 Agents on other machines cannot reach your `localhost`. For that, [install for a team](install.md).
 

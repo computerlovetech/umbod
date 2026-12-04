@@ -85,12 +85,18 @@ test('production build preserves routes, metadata, shared navigation and release
       }
       assert.ok(html.includes(`uvx --python 3.14 \\\n  'umbod==${release.sdkVersion}' local serve`));
       assert.ok(html.includes(`uv tool install --python 3.14 \\\n  'umbod==${release.sdkVersion}'\numbod local serve`));
-      assert.match(html, /<code id="docker-build-command">[\s\S]*?docker build -f umbod\/api\/Dockerfile/);
-      assert.match(html, /<code id="docker-network-command">docker network create --driver bridge/);
-      const dockerRun = html.match(/<code id="docker-run-command">([\s\S]*?)<\/code>/)?.[1];
-      assert.ok(dockerRun);
-      assert.deepEqual([...dockerRun.matchAll(/-p (\S+)/g)].map(([, port]) => port), ['127.0.0.1:8000:8000', '127.0.0.1:8011:8011']);
-      assert.match(dockerRun, /-v umbod-local:\/data umbod:local$/);
+      const dockerPanel = html.match(/<div class="install-panel" id="docker-install-panel">([\s\S]*?)(?=<div class="install-panel" id="cluster-install-panel">)/)?.[1];
+      assert.ok(dockerPanel);
+      const commands = [...dockerPanel.matchAll(/<pre\b[^>]*><code\b[^>]*>([\s\S]*?)<\/code><\/pre>/g)];
+      assert.equal(commands.length, 1);
+      const dockerRun = commands[0][1].replace(/\\\n[ \t]*/g, '').trim();
+      assert.equal(dockerRun, [
+        'docker run -d --rm --pull always --name umbod-local --stop-timeout 30',
+        '-p 127.0.0.1:8000:8000',
+        '-p 127.0.0.1:8011:8011',
+        '-v umbod-local:/data',
+        'ghcr.io/computerlovetech/umbod:nightly',
+      ].join(' '));
       assert.match(html, /kind create cluster/);
       for (const [, fragment] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes(`id="${fragment}"`), `missing anchor ${fragment}`);
     }
