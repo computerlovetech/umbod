@@ -27,6 +27,7 @@ class HttpListener:
     host: str
     port: int
     log_level: str
+    access_log_enabled: bool
 
     def bind(self) -> socket.socket:
         return bind_listener(self.name, self.host, self.port, reuse_address=True)
@@ -216,7 +217,7 @@ class _ListenerHost:
                         port=listener.port,
                         lifespan="off",
                         log_config=None,
-                        access_log=True,
+                        access_log=listener.access_log_enabled,
                         log_level=listener.log_level,
                         timeout_graceful_shutdown=DRAIN_TIMEOUT,
                     )

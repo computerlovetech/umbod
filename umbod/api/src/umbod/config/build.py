@@ -237,6 +237,7 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
         runtime=RuntimeConfig(
             app_name=operator.app_name,
             log_level=operator.log_level,
+            access_log_enabled=operator.access_log_enabled,
             profile=operator.profile,
             auth=auth_recipe,
         ),

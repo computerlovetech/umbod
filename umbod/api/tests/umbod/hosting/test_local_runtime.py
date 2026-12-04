@@ -28,7 +28,7 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
     monkeypatch.setenv("UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED", "false")
     monkeypatch.setenv("UMBOD_MCP_ADMINISTRATOR_HOSTING", "separate")
 
-    settings = configure_local_runtime(tmp_path / "state", ui_port=28000, mcp_port=28001)
+    settings = configure_local_runtime(tmp_path / "state", ui_port=28000, mcp_port=28001, access_log_enabled=False)
 
     assert settings.runtime.auth == "dev"
     assert settings.endpoints.site_base_url == "http://127.0.0.1:28000"
@@ -44,7 +44,7 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
 async def test_packaged_local_rest_profile_matches_verified_mcp_identity(
     tmp_path: Path, monkeypatch: MonkeyPatch,
 ) -> None:
-    settings = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001)
+    settings = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
     deployment = prepare_local_connectors(tmp_path)
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     app = create_rest_app(settings, connector_registrations=[], admin_verifier=None, oauth_service=None)
@@ -75,7 +75,7 @@ async def test_packaged_local_rest_profile_matches_verified_mcp_identity(
 async def test_local_mcp_exposes_administrator_tools_on_the_existing_endpoint(
     tmp_path: Path, monkeypatch: MonkeyPatch,
 ) -> None:
-    settings = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001)
+    settings = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
     deployment = prepare_local_connectors(tmp_path)
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
 
@@ -104,8 +104,8 @@ async def test_local_mcp_exposes_administrator_tools_on_the_existing_endpoint(
 
 
 def test_local_runtime_reuses_its_secret_across_restarts(tmp_path: Path) -> None:
-    first = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001)
-    restarted = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001)
+    first = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
+    restarted = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
 
     assert first.connector_security.approval_state_key
     assert first.connector_security.approval_state_key == restarted.connector_security.approval_state_key
@@ -125,7 +125,7 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
         with reserve_local_sockets(
             LocalPort(unused_tcp_port, False), LocalPort(occupied.getsockname()[1], True),
         ) as sockets:
-            settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port)
+            settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled=False)
             monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(prepare_local_connectors(data_dir)))
             mount = partial(
                 mount_frontend, assets_directory=assets, mcp_origin=settings.endpoints.mcp_base_url,

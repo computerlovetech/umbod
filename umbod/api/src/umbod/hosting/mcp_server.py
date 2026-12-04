@@ -19,7 +19,7 @@ from umbod.hosting.listeners import (
     serve_configured_listeners,
 )
 from umbod.hosting.shutdown import ProcessShutdownDeadline
-from umbod.logging import configure_logging
+from umbod.logging import configure_server_logging
 from umbod.mcp.administrator.application import build_administrator_app
 from umbod.mcp.public_app import (
     build_starlette_app_with_shared_persistence,
@@ -93,6 +93,7 @@ async def serve_configured_mcp(
                 listeners = [HttpListener(
                     name="mcp", app=application, host=host, port=port,
                     log_level=settings.runtime.log_level,
+                    access_log_enabled=settings.runtime.access_log_enabled,
                 )]
                 if (
                     settings.feature_toggles.mcp_administrator_enabled
@@ -107,6 +108,7 @@ async def serve_configured_mcp(
                         host=settings.mcp_administrator.host,
                         port=settings.mcp_administrator.port,
                         log_level=settings.runtime.log_level,
+                        access_log_enabled=settings.runtime.access_log_enabled,
                     ))
             await serve_configured_listeners(tuple(listeners), shutdown_requested, listener_startup=listener_startup)
         finally:
@@ -148,11 +150,15 @@ def _run_configured_mcp(settings: AppConfig, host: str, port: int) -> None:
         deadline.cancel()
 
 
-def _run_reloaded_mcp(*, host: str, port: int, sockets: list[socket]) -> None:
+def _run_reloaded_mcp(*, host: str, port: int, access_log_enabled: bool, sockets: list[socket]) -> None:
     if sockets:
         raise ValueError("The MCP host binds its own listener sockets")
     settings = load_server_app_config(".env")
-    configure_logging(settings.runtime.app_name, settings.runtime.log_level)
+    settings.runtime.access_log_enabled = access_log_enabled
+    configure_server_logging(
+        settings.runtime.app_name, settings.runtime.log_level,
+        access_log_enabled=settings.runtime.access_log_enabled,
+    )
     try:
         _run_configured_mcp(settings, host, port)
     except ListenerBindError as error:
@@ -168,7 +174,11 @@ def run_mcp_server(settings: AppConfig, host: str, port: int, reload: bool) -> N
             workers=1, log_level=settings.runtime.log_level, log_config=None,
         )
         ChangeReload(
-            config, target=partial(_run_reloaded_mcp, host=host, port=port), sockets=[],
+            config,
+            target=partial(
+                _run_reloaded_mcp, host=host, port=port, access_log_enabled=settings.runtime.access_log_enabled,
+            ),
+            sockets=[],
         ).run()
         return
     _run_configured_mcp(settings, host, port)

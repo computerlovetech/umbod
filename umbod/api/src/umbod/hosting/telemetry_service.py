@@ -5,7 +5,7 @@ from uvicorn.supervisors import ChangeReload, Multiprocess
 from umbod.config.telemetry import load_telemetry_app_config
 from umbod.hosting.listener_sockets import bind_telemetry_sockets
 from umbod.infrastructure import create_telemetry_app
-from umbod.logging import configure_logging
+from umbod.logging import configure_logging, configure_server_logging
 
 
 def create_app() -> FastAPI:
@@ -14,14 +14,33 @@ def create_app() -> FastAPI:
     return create_telemetry_app(settings)
 
 
-def run_telemetry_server(*, host: str, port: int, reload: bool, log_level: str) -> None:
+def _create_managed_app(access_log_enabled: bool) -> FastAPI:
+    settings = load_telemetry_app_config(".env")
+    configure_server_logging(
+        settings.runtime.app_name, settings.runtime.log_level,
+        access_log_enabled=access_log_enabled,
+    )
+    return create_telemetry_app(settings)
+
+
+def _create_access_logging_app() -> FastAPI:
+    return _create_managed_app(True)
+
+
+def _create_quiet_app() -> FastAPI:
+    return _create_managed_app(False)
+
+
+def run_telemetry_server(*, host: str, port: int, reload: bool, log_level: str, access_log_enabled: bool) -> None:
+    factory_name = _create_access_logging_app.__name__ if access_log_enabled else _create_quiet_app.__name__
     config = Config(
-        "umbod.hosting.telemetry_service:create_app",
+        f"{__name__}:{factory_name}",
         host=host,
         port=port,
         reload=reload,
         log_level=log_level,
         log_config=None,
+        access_log=access_log_enabled,
         factory=True,
     )
     server = Server(config)

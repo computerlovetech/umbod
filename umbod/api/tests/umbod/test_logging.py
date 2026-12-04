@@ -19,7 +19,7 @@ from umbod.core.diagnostics import (
     SignalFailureContext,
     report_application_failure,
 )
-from umbod.logging import OpenTelemetryJsonFormatter, configure_logging, create_application_failure_signal
+from umbod.logging import AccessLogJsonFormatter, OpenTelemetryJsonFormatter, configure_logging, create_application_failure_signal
 
 
 def _payload(record: logging.LogRecord, service_name: str) -> dict[str, Any]:
@@ -207,6 +207,32 @@ def test_untrusted_messages_and_metadata_are_omitted(logger_name: str) -> None:
 
     assert "secret-canary" not in serialized
     assert json.loads(serialized)["attributes"] == {"logger.name": logger_name}
+
+
+def test_access_logging_formats_only_the_validated_template_and_arguments() -> None:
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:8000", "GET", "/unknown", "1.1", 404), None,
+    )
+
+    def unsupported_message() -> str:
+        raise AssertionError("Unexpected record override")
+
+    record.getMessage = unsupported_message
+    serialized = AccessLogJsonFormatter("test").format(record)
+
+    assert json.loads(serialized)["body"] == '127.0.0.1:8000 - "GET /unknown HTTP/1.1" 404'
+
+
+def test_enabling_access_logging_does_not_interpolate_arbitrary_objects() -> None:
+    record = logging.LogRecord(
+        "uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d',
+        (SensitiveObject(), "GET", "/unknown", "1.1", 404), None,
+    )
+
+    serialized = AccessLogJsonFormatter("test").format(record)
+
+    assert json.loads(serialized)["body"] == "Log message omitted"
 
 
 def test_message_arguments_are_not_interpolated() -> None:

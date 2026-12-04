@@ -15,7 +15,7 @@ from umbod.core.telemetry.analytics.backfill import (
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.telemetry_service import run_telemetry_server
 from umbod.infrastructure import create_log_archive_backfill
-from umbod.logging import configure_logging
+from umbod.logging import configure_server_logging
 
 app = typer.Typer(help="Telemetry receiver commands.", no_args_is_help=True)
 
@@ -71,13 +71,17 @@ class ServeCommand:
             if kwargs["port"] is None
             else int(kwargs["port"])
         )
-        configure_logging(settings.runtime.app_name, settings.runtime.log_level)
+        configure_server_logging(
+            settings.runtime.app_name, settings.runtime.log_level,
+            access_log_enabled=settings.runtime.access_log_enabled,
+        )
         try:
             run_telemetry_server(
                 host=configured_host,
                 port=configured_port,
                 reload=bool(kwargs["reload"]),
                 log_level=settings.runtime.log_level,
+                access_log_enabled=settings.runtime.access_log_enabled,
             )
         except ListenerBindError as error:
             typer.echo(format_listener_bind_error(error), err=True)

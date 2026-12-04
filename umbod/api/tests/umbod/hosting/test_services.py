@@ -176,7 +176,7 @@ def test_rest_cli_uses_supervised_api_host(monkeypatch: pytest.MonkeyPatch) -> N
 
     run = Mock()
     monkeypatch.setattr(api, "load_server_app_config", Mock(return_value=AppConfig()))
-    monkeypatch.setattr(api, "configure_logging", Mock())
+    monkeypatch.setattr(api, "configure_server_logging", Mock())
     monkeypatch.setattr(api, "run_api_server", run)
     result = CliRunner().invoke(api.app, [])
     assert result.exit_code == 0, result.output

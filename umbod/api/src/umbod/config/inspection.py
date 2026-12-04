@@ -256,6 +256,16 @@ _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (
         "string",
     ),
     ConfigurationCatalogEntry(
+        "runtime",
+        "Runtime",
+        "runtime",
+        "access_log_enabled",
+        "UMBOD_ACCESS_LOG_ENABLED",
+        "HTTP access logs",
+        "Emit HTTP access logs, including client addresses and request query strings.",
+        "boolean",
+    ),
+    ConfigurationCatalogEntry(
         "endpoints",
         "Endpoints",
         "endpoints",

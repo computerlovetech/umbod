@@ -1,10 +1,13 @@
 import asyncio
+import json
+import logging
 import signal
 import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import FrozenInstanceError
+from io import StringIO
 from typing import Optional
 
 import httpx
@@ -14,6 +17,7 @@ from fastapi import FastAPI, Request
 from umbod.hosting import listeners as hosting
 from umbod.hosting.listener_sockets import ListenerBindError
 from umbod.hosting.listeners import HttpListener, run_listeners, serve_listeners
+from umbod.logging import AccessLogJsonFormatter
 
 
 @pytest.fixture
@@ -32,7 +36,7 @@ def addresses(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
 
 def _listener(name: str, app: FastAPI) -> HttpListener:
     return HttpListener(
-        name=name, app=app, host="127.0.0.1", port=0, log_level="warning"
+        name=name, app=app, host="127.0.0.1", port=0, log_level="warning", access_log_enabled=False
     )
 
 
@@ -69,6 +73,30 @@ async def _running(
     finally:
         shutdown.set()
         await asyncio.wait_for(task, 4)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_listener_only_emits_request_access_logs_when_enabled(
+    addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, enabled: bool,
+) -> None:
+    output = StringIO()
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(AccessLogJsonFormatter("umbod"))
+    logger = logging.getLogger("uvicorn.access")
+    monkeypatch.setattr(logger, "handlers", [handler])
+    monkeypatch.setattr(logger, "propagate", False)
+    monkeypatch.setattr(logger, "level", logging.INFO)
+    listener = HttpListener("api", FastAPI(), "127.0.0.1", 0, "info", enabled)
+
+    async with _running((listener,)):
+        assert (await _response(addresses, 0, "/missing?diagnostic=1")).status_code == 404
+
+    if enabled:
+        (record,) = output.getvalue().splitlines()
+        assert json.loads(record)["body"].endswith(' - "GET /missing?diagnostic=1 HTTP/1.1" 404')
+    else:
+        assert output.getvalue() == ""
 
 
 def test_listener_is_immutable_data() -> None:
@@ -196,7 +224,7 @@ async def test_occupied_second_port_releases_first_and_sanitizes_error(
         listeners = (
             _listener("first", FastAPI()),
             HttpListener(
-                "second", FastAPI(), "127.0.0.1", occupied.getsockname()[1], "warning"
+                "second", FastAPI(), "127.0.0.1", occupied.getsockname()[1], "warning", False
             ),
         )
         with pytest.raises(ListenerBindError) as failure:

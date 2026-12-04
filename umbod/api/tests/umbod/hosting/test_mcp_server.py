@@ -168,8 +168,9 @@ def test_reload_uses_one_supervisor_for_all_mcp_listeners(monkeypatch: pytest.Mo
     reload_supervisor = Mock()
     monkeypatch.setattr(mcp_server, "ChangeReload", reload_supervisor)
     settings = AppConfig(mcp_administrator=McpAdministratorConfig(hosting="separate"))
+    settings.runtime.access_log_enabled = True
     mcp_server.run_mcp_server(settings, "127.0.0.2", 9200, reload=True)
     arguments = reload_supervisor.call_args.kwargs
     assert arguments["sockets"] == []
-    assert arguments["target"].keywords == {"host": "127.0.0.2", "port": 9200}
+    assert arguments["target"].keywords == {"host": "127.0.0.2", "port": 9200, "access_log_enabled": True}
     reload_supervisor.return_value.run.assert_called_once_with()

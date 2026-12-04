@@ -27,6 +27,7 @@ _SEVERITY_NUMBERS: Mapping[str, int] = {
     "CRITICAL": 21,
 }
 _FRAMEWORK_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "fastmcp", "mcp")
+_UVICORN_ACCESS_FORMAT = '%s - "%s %s HTTP/%s" %d'
 _HANDLER_MARKER = "_umbod_otel_stdout_handler"
 _STANDARD_LOG_RECORD_KEYS = frozenset(
     logging.LogRecord("", 0, "", 0, "", (), None).__dict__
@@ -69,6 +70,11 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
         super().__init__()
         self._service_name = service_name
 
+    def _body(self, record: logging.LogRecord, trusted: bool) -> str:
+        if trusted and type(record.msg) is str and not record.args:
+            return _normalize_value(record.msg)
+        return "Log message omitted"
+
     def format(self, record: logging.LogRecord) -> str:
         severity_text = record.levelname.upper()
         trusted = record.name == "umbod" or record.name.startswith("umbod.")
@@ -100,11 +106,7 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
             "observed_timestamp": time.time_ns(),
             "severity_text": severity_text,
             "severity_number": _SEVERITY_NUMBERS.get(severity_text, record.levelno),
-            "body": (
-                _normalize_value(record.msg)
-                if trusted and type(record.msg) is str and not record.args
-                else "Log message omitted"
-            ),
+            "body": self._body(record, trusted),
             "attributes": attributes,
             "resource": {"service.name": self._service_name},
         }
@@ -117,24 +119,49 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
         return json.dumps(payload, separators=(",", ":"), sort_keys=True)
 
 
+class AccessLogJsonFormatter(OpenTelemetryJsonFormatter):
+    def _body(self, record: logging.LogRecord, trusted: bool) -> str:
+        arguments = record.args
+        if (
+            record.name == "uvicorn.access"
+            and type(record.msg) is str
+            and record.msg == _UVICORN_ACCESS_FORMAT
+            and type(arguments) is tuple
+            and len(arguments) == 5
+            and all(type(value) is str for value in arguments[:4])
+            and type(arguments[4]) is int
+        ):
+            return _normalize_value(_UVICORN_ACCESS_FORMAT % arguments)
+        return super()._body(record, trusted)
+
+
 def configure_logging(service_name: str, level: str) -> None:
+    _configure_logging(OpenTelemetryJsonFormatter(service_name), level, access_logger_propagates=True)
+
+
+def configure_server_logging(service_name: str, level: str, *, access_log_enabled: bool) -> None:
+    formatter = AccessLogJsonFormatter(service_name) if access_log_enabled else OpenTelemetryJsonFormatter(service_name)
+    _configure_logging(formatter, level, access_logger_propagates=access_log_enabled)
+
+
+def _configure_logging(formatter: OpenTelemetryJsonFormatter, level: str, *, access_logger_propagates: bool) -> None:
     root = logging.getLogger()
     owned_handlers = [handler for handler in root.handlers if getattr(handler, _HANDLER_MARKER, False)]
     if owned_handlers:
         handler = owned_handlers[0]
-        handler.setFormatter(OpenTelemetryJsonFormatter(service_name))
+        handler.setFormatter(formatter)
         for duplicate in owned_handlers[1:]:
             root.removeHandler(duplicate)
     else:
         handler = _StdoutLogHandler(sys.stdout)
         setattr(handler, _HANDLER_MARKER, True)
-        handler.setFormatter(OpenTelemetryJsonFormatter(service_name))
+        handler.setFormatter(formatter)
         root.addHandler(handler)
     root.setLevel(level.upper())
     for logger_name in _FRAMEWORK_LOGGERS:
         framework_logger = logging.getLogger(logger_name)
         framework_logger.handlers.clear()
-        framework_logger.propagate = True
+        framework_logger.propagate = logger_name != "uvicorn.access" or access_logger_propagates
 
 
 class ApplicationFailureLoggingReceiver:

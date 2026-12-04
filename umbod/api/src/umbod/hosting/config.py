@@ -12,6 +12,7 @@ from umbod.config.base import ConfigModel
 class RuntimeConfig(ConfigModel):
     app_name: str = defaults.APP_NAME
     log_level: str = defaults.LOG_LEVEL
+    access_log_enabled: bool = defaults.ACCESS_LOG_ENABLED
     profile: str = "local"
     auth: str = "dev"
 

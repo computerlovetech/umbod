@@ -2,6 +2,7 @@ from typing import Final
 
 APP_NAME: Final[str] = "umbod"
 LOG_LEVEL: Final[str] = "info"
+ACCESS_LOG_ENABLED: Final[bool] = False
 OTLP_MAX_REQUEST_BYTES: Final[int] = 10 * 1024 * 1024
 FILESYSTEM_UPLOAD_MAX_BYTES: Final[int] = 10 * 1024 * 1024
 FILESYSTEM_PREVIEW_MAX_BYTES: Final[int] = 1_048_576

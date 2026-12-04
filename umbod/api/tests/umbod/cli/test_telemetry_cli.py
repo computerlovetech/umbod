@@ -27,7 +27,7 @@ def isolated_telemetry_environment(
 def uvicorn_run(monkeypatch: pytest.MonkeyPatch) -> Mock:
     invocation = Mock()
     monkeypatch.setattr("umbod.cli.telemetry.run_telemetry_server", invocation)
-    monkeypatch.setattr("umbod.cli.telemetry.configure_logging", Mock())
+    monkeypatch.setattr("umbod.cli.telemetry.configure_server_logging", Mock())
     return invocation
 
 
@@ -40,6 +40,7 @@ def test_telemetry_registered_serve_uses_default_binding(uvicorn_run: Mock) -> N
         port=4318,
         reload=False,
         log_level="info",
+        access_log_enabled=False,
     )
 
 
@@ -129,7 +130,7 @@ def test_telemetry_serve_rejects_invalid_cli_ports(
 def test_telemetry_serve_reports_occupied_port_without_switching(
     monkeypatch: pytest.MonkeyPatch, reload_options: list[str],
 ) -> None:
-    monkeypatch.setattr("umbod.cli.telemetry.configure_logging", Mock())
+    monkeypatch.setattr("umbod.cli.telemetry.configure_server_logging", Mock())
     with socket.socket() as occupied:
         occupied.bind(("127.0.0.1", 0))
         occupied.listen()

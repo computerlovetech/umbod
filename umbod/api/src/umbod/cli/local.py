@@ -25,18 +25,21 @@ _UMBOD_BANNER = (
 )
 
 
-def run_local_server(data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort) -> None:
+def run_local_server(data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool) -> None:
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
     from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
-    from umbod.logging import configure_logging
+    from umbod.logging import configure_server_logging
 
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()
     with reserve_local_sockets(ui_port, mcp_port) as sockets:
-        settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port)
+        settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled)
         deployment = prepare_local_connectors(data_dir)
         os.environ["UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH"] = str(deployment)
-        configure_logging(settings.runtime.app_name, settings.runtime.log_level)
+        configure_server_logging(
+            settings.runtime.app_name, settings.runtime.log_level,
+            access_log_enabled=settings.runtime.access_log_enabled,
+        )
         configure_frontend = partial(
             mount_frontend,
             assets_directory=assets_directory,
@@ -76,6 +79,12 @@ class ServeCommand:
                     help=f"Fix the MCP port (otherwise try {defaults.MCP_PORT}, then a free port).",
                 )],
             ),
+            Parameter(
+                "access_log", Parameter.KEYWORD_ONLY, default=defaults.ACCESS_LOG_ENABLED,
+                annotation=Annotated[bool, typer.Option(
+                    "--access-log/--no-access-log", help="Log HTTP requests, including query strings.",
+                )],
+            ),
         ],
         return_annotation=None,
     )
@@ -85,7 +94,7 @@ class ServeCommand:
         ui_binding = LocalPort(defaults.REST_PORT, True) if ui_port is None else LocalPort(ui_port, False)
         mcp_binding = LocalPort(defaults.MCP_PORT, True) if mcp_port is None else LocalPort(mcp_port, False)
         try:
-            run_local_server(options["data_dir"], ui_binding, mcp_binding)
+            run_local_server(options["data_dir"], ui_binding, mcp_binding, options["access_log"])
         except ListenerBindError as error:
             typer.echo(format_listener_bind_error(error), err=True)
             raise typer.Exit(code=1) from None

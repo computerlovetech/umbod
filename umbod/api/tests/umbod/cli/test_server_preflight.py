@@ -39,7 +39,7 @@ def test_serve_rejects_blank_root_before_logging_or_listener_binding(
         monkeypatch.setattr(api, "run_api_server", run)
     else:
         monkeypatch.setattr(mcp, "run_mcp_server", run)
-    monkeypatch.setattr(module, "configure_logging", configure)
+    monkeypatch.setattr(module, "configure_server_logging", configure)
     monkeypatch.setattr("socket.socket.bind", bind)
     monkeypatch.setattr("umbod.infrastructure.metrics.rest.http_server.RestMetricsHttpServer.start", metrics)
     monkeypatch.setattr("umbod.infrastructure.metrics.mcp.http_server.McpMetricsHttpServer.start", metrics)
@@ -106,7 +106,7 @@ def test_serve_reports_binding_failure_for_the_affected_listener(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("UMBOD_ROOT_SECRET", "private-cli-validation-test-root")
-    monkeypatch.setattr(f"umbod.cli.{service}.configure_logging", Mock())
+    monkeypatch.setattr(f"umbod.cli.{service}.configure_server_logging", Mock())
     monkeypatch.setattr(
         f"umbod.cli.{service}.run_{service}_server",
         Mock(side_effect=ListenerBindError(listener, "127.0.0.1", 9800, OSError(errno.EADDRINUSE, "busy"))),

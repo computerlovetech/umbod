@@ -21,7 +21,7 @@ from umbod.hosting.listeners import (
 )
 from umbod.hosting.shutdown import ProcessShutdownDeadline
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider, create_configured_analytics_runtime
-from umbod.logging import configure_logging
+from umbod.logging import configure_server_logging
 from umbod.rest.main import create_app_with_shared_persistence
 from umbod.infrastructure import create_rest_metrics_recorder
 from umbod.infrastructure import create_receiver_app_with_registry
@@ -98,6 +98,7 @@ async def serve_configured_api(
                 host=host,
                 port=port,
                 log_level=settings.runtime.log_level,
+                access_log_enabled=settings.runtime.access_log_enabled,
             )
         ]
         if settings.otlp_receiver.enabled:
@@ -115,6 +116,7 @@ async def serve_configured_api(
                     host=settings.otlp_receiver.host,
                     port=settings.otlp_receiver.port,
                     log_level=settings.runtime.log_level,
+                    access_log_enabled=settings.runtime.access_log_enabled,
                 )
             )
         await serve_configured_listeners(tuple(listeners), shutdown_requested, listener_startup=listener_startup)
@@ -163,11 +165,15 @@ def _run_configured_api(settings: AppConfig, host: str, port: int) -> None:
         deadline.cancel()
 
 
-def _run_reloaded_api(*, host: str, port: int, sockets: list[socket]) -> None:
+def _run_reloaded_api(*, host: str, port: int, access_log_enabled: bool, sockets: list[socket]) -> None:
     if sockets:
         raise ValueError("The API host binds its own listener sockets")
     settings = load_server_app_config(".env")
-    configure_logging(settings.runtime.app_name, settings.runtime.log_level)
+    settings.runtime.access_log_enabled = access_log_enabled
+    configure_server_logging(
+        settings.runtime.app_name, settings.runtime.log_level,
+        access_log_enabled=settings.runtime.access_log_enabled,
+    )
     try:
         _run_configured_api(settings, host, port)
     except ListenerBindError as error:
@@ -190,7 +196,9 @@ def run_api_server(settings: AppConfig, host: str, port: int, reload: bool) -> N
         )
         ChangeReload(
             config,
-            target=partial(_run_reloaded_api, host=host, port=port),
+            target=partial(
+                _run_reloaded_api, host=host, port=port, access_log_enabled=settings.runtime.access_log_enabled,
+            ),
             sockets=[],
         ).run()
         return

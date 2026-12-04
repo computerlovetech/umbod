@@ -34,6 +34,7 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
 
     app_name: str = defaults.APP_NAME
     log_level: str = defaults.LOG_LEVEL
+    access_log_enabled: bool = defaults.ACCESS_LOG_ENABLED
     personal_connections_enabled: PersonalConnectionsMode = "auto"
     personal_connections_oauth_enabled: PersonalConnectionsMode = "auto"
     personal_connections_identity_namespace: str = ""

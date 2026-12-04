@@ -42,6 +42,7 @@ class TelemetrySettings(BaseSettings):
 
     app_name: str = defaults.APP_NAME
     log_level: str = defaults.LOG_LEVEL
+    access_log_enabled: bool = defaults.ACCESS_LOG_ENABLED
     profile: Literal["local", "production"] = "local"
     otlp_enabled: bool = False
     otlp_bearer_token: str = Field(default="", repr=False)
@@ -63,6 +64,7 @@ def load_telemetry_app_config(env_file: str) -> TelemetryAppConfig:
         runtime=RuntimeConfig(
             app_name=settings.app_name,
             log_level=settings.log_level,
+            access_log_enabled=settings.access_log_enabled,
             profile=settings.profile,
         ),
         otlp_receiver=OtlpReceiverConfig(

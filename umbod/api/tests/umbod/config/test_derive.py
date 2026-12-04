@@ -17,6 +17,17 @@ def test_build_app_config_returns_config_for_local_defaults(monkeypatch: MonkeyP
     assert config.admin_authentication.mode == "simulation"
 
 
+def test_access_logging_is_disabled_by_default(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.delenv("UMBOD_ACCESS_LOG_ENABLED", raising=False)
+
+    assert _config(monkeypatch).runtime.access_log_enabled is False
+
+
+@mark.parametrize(("value", "enabled"), [("true", True), ("false", False)])
+def test_access_logging_can_be_configured(monkeypatch: MonkeyPatch, value: str, enabled: bool) -> None:
+    assert _config(monkeypatch, UMBOD_ACCESS_LOG_ENABLED=value).runtime.access_log_enabled is enabled
+
+
 @mark.parametrize("issuer_claims", [{}, {"iss": LOCAL_DEVELOPMENT_ISSUER}])
 def test_dev_rest_uses_the_subject_from_the_mcp_test_token(
     monkeypatch: MonkeyPatch, issuer_claims: dict[str, str],
