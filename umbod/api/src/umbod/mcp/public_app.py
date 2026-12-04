@@ -491,14 +491,22 @@ class DynamicPublicMcpDispatcher:
             reset_request_connector_scope(token)
 
 async def build_starlette_app(context: PublicAppRuntimeContext) -> Starlette:
-    return await _build_starlette_app(context, owns_persistence=True)
+    return await build_starlette_app_with_projection_bootstrap_timeout(context, timeout_seconds=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
+
+
+async def build_starlette_app_with_projection_bootstrap_timeout(
+    context: PublicAppRuntimeContext, *, timeout_seconds: float,
+) -> Starlette:
+    return await _build_starlette_app(context, owns_persistence=True, projection_bootstrap_timeout_seconds=timeout_seconds)
 
 
 async def build_starlette_app_with_shared_persistence(context: PublicAppRuntimeContext) -> Starlette:
-    return await _build_starlette_app(context, owns_persistence=False)
+    return await _build_starlette_app(context, owns_persistence=False, projection_bootstrap_timeout_seconds=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
 
 
-async def _build_starlette_app(context: PublicAppRuntimeContext, *, owns_persistence: bool) -> Starlette:
+async def _build_starlette_app(
+    context: PublicAppRuntimeContext, *, owns_persistence: bool, projection_bootstrap_timeout_seconds: float,
+) -> Starlette:
     remote_url = f"{context.settings.endpoints.mcp_base_url.rstrip('/')}{_MCP_HTTP_PATH}"
     health = RuntimeProjectionHealth()
     context.mcp.runtime_projection_health = health
@@ -509,7 +517,8 @@ async def _build_starlette_app(context: PublicAppRuntimeContext, *, owns_persist
         return JSONResponse({'status': 'unavailable', 'runtime_synchronization_failed': health.failed, 'runtime_last_applied_sequence': health.last_applied_sequence}, status_code=503)
 
     server_card: dict[str, object] = {'$schema': 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json', 'name': 'tech.computerlove/umbod', 'title': 'Umbod MCP', 'version': UMBOD_RELEASE, 'description': 'Umbod MCP server for connector-backed tools.', 'remotes': [{'type': 'streamable-http', 'url': remote_url, 'supportedProtocolVersions': ['2025-06-18']}]}
-    return HttpMetadataStarlette(routes=[Route(_HEALTH_ROUTE, runtime_health_response, methods=['GET']), Route('/.well-known/mcp/server-card.json', lambda _request: JSONResponse(server_card, headers=_CORS_HEADERS), methods=['GET']), Route(_LOGO_ROUTE, lambda _request: FileResponse(_LOGO_FILE, media_type='image/png'), methods=['GET']), Mount('/', app=DynamicPublicMcpDispatcher(context.http_app, context.mcp.downstream_mcp_discovery_runtime, health))], lifespan=_create_public_http_lifespan(context, owns_persistence=owns_persistence))
+    lifespan = _create_public_http_lifespan(context, owns_persistence=owns_persistence, projection_bootstrap_timeout_seconds=projection_bootstrap_timeout_seconds)
+    return HttpMetadataStarlette(routes=[Route(_HEALTH_ROUTE, runtime_health_response, methods=['GET']), Route('/.well-known/mcp/server-card.json', lambda _request: JSONResponse(server_card, headers=_CORS_HEADERS), methods=['GET']), Route(_LOGO_ROUTE, lambda _request: FileResponse(_LOGO_FILE, media_type='image/png'), methods=['GET']), Mount('/', app=DynamicPublicMcpDispatcher(context.http_app, context.mcp.downstream_mcp_discovery_runtime, health))], lifespan=lifespan)
 
 async def create_production_app() -> Starlette:
     from umbod.hosting import create_mcp_app
@@ -595,7 +604,9 @@ def _create_runtime_http_client() -> AsyncHttpClient:
     ).create()
 
 
-def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persistence: bool) -> object:
+def _create_public_http_lifespan(
+    context: PublicAppRuntimeContext, *, owns_persistence: bool, projection_bootstrap_timeout_seconds: float,
+) -> object:
 
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
@@ -606,7 +617,7 @@ def _create_public_http_lifespan(context: PublicAppRuntimeContext, *, owns_persi
                 if _effective_messaging_transport(context) == 'http' or _uses_http_runtime_data_readers(context):
                     runtime_http_client = _create_runtime_http_client()
                     stack.push_async_callback(runtime_http_client.aclose)
-                synchronizer = await _initialize_runtime_projection(context, runtime_http_client)
+                synchronizer = await _initialize_runtime_projection(context, runtime_http_client, bootstrap_timeout_seconds=projection_bootstrap_timeout_seconds)
                 await stack.enter_async_context(context.http_app.lifespan(context.http_app))
                 if context.settings.mcp.metrics_enabled:
                     metrics_server = context.telemetry.metrics_server_factory.create()
@@ -690,14 +701,16 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
     )
 
 
-async def _initialize_runtime_projection(context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient) -> RuntimeProjectionSynchronizer:
+async def _initialize_runtime_projection(
+    context: PublicAppRuntimeContext, runtime_http_client: _RuntimeHttpClient, *, bootstrap_timeout_seconds: float,
+) -> RuntimeProjectionSynchronizer:
     if isinstance(context.source_strategy, LocalConnectorRuntimeStateSourceStrategy):
         options = runtime_state_synchronizer_options(context, runtime_http_client)
         if options is None:
             raise ValueError('Local native synchronization requires target stores')
         await create_connector_runtime_state_synchronizer(options).sync_all()
     synchronizer = _create_runtime_projection_synchronizer(context, runtime_http_client)
-    await asyncio.wait_for(synchronizer.bootstrap(), timeout=_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS)
+    await asyncio.wait_for(synchronizer.bootstrap(), timeout=bootstrap_timeout_seconds)
     return synchronizer
 
 def api_base_url_from_settings(settings: MCPAppSettings) -> str | None:

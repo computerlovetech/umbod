@@ -133,11 +133,10 @@ async def test_projection_receiver_failure_is_isolated_from_other_receivers_and_
 
 @pytest.mark.asyncio
 async def test_projection_startup_deadline_preserves_timeout_without_failure_signal(
-    context: SimpleNamespace, adapters: Mock, monkeypatch: pytest.MonkeyPatch,
+    context: SimpleNamespace, adapters: Mock,
 ) -> None:
     failures = CapturingApplicationFailures()
     context.telemetry.application_failures.connect("capture", failures.send)
-    monkeypatch.setattr(public_app, "_INITIAL_RUNTIME_STATE_SYNC_TIMEOUT_SECONDS", 0.01)
     checkpoint_store = Mock(spec=EventCheckpointStore, wraps=adapters.create_checkpoint_store.return_value)
     adapters.create_checkpoint_store.return_value = checkpoint_store
     cancelled = asyncio.Event()
@@ -149,7 +148,7 @@ async def test_projection_startup_deadline_preserves_timeout_without_failure_sig
             cancelled.set()
 
     adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
-    app = await public_app.build_starlette_app(context)
+    app = await public_app.build_starlette_app_with_projection_bootstrap_timeout(context, timeout_seconds=0.01)
     with pytest.raises(TimeoutError):
         async with app.router.lifespan_context(app):
             pytest.fail("Timed out startup must not expose MCP")
