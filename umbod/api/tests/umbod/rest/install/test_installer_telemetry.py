@@ -739,7 +739,7 @@ def powershell(tmp_path: Path) -> list[str]:
 def test_powershell_reads_private_payload_from_script_scope(
     client: TestClient, tmp_path: Path, powershell: list[str], payload: str,
 ) -> None:
-    source = client.get("/api/install/v1/claude-code/install.ps1").text
+    source = client.get("/api/install/v1/claude-code/install.ps1").text.replace("\r\n", "\n")
     source = source.replace("        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Unsupported platform. Use install.sh on macOS or Linux.' }\n", "")
     source = source.replace("            Update-ClaudeTelemetry $Telemetry $false", r"""            $Original = '{"theme":"dark","env":{"CUSTOM":"value"},"count":1.000000000000000001}'
             $Merged = [UmbodTelemetrySettings]::Merge($Original, $Telemetry)

@@ -25,7 +25,7 @@ def test_public_installer_contains_entire_source_bound_only_to_instance_configur
     )
     assert response.status_code == spoofed.status_code == 200
     assert response.content == spoofed.content
-    source = (Path(__file__).resolve().parents[4] / f"src/umbod/rest/install/assets/install.{kind}").read_text()
+    source = (Path(__file__).resolve().parents[4] / f"src/umbod/rest/install/assets/install.{kind}").read_bytes().decode("utf-8")
     package_url = settings.endpoints.api_base_url + "/api/install/v1"
     if kind == "sh":
         assert response.text == (
