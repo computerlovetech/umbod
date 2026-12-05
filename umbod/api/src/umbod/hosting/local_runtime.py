@@ -6,7 +6,7 @@ from secrets import token_urlsafe
 from tempfile import NamedTemporaryFile
 
 from fastapi import FastAPI
-from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 from starlette.applications import Starlette
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -31,6 +31,14 @@ class LocalOperatorSettings(OperatorSettings):
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         return (init_settings,)
+
+
+class LocalEnvironmentSettings(BaseSettings):
+    """The deployment settings Local mode reads from its environment."""
+
+    model_config = SettingsConfigDict(env_prefix="UMBOD_", extra="ignore", hide_input_in_errors=True)
+
+    filesystem_enabled: bool = True
 
 
 def _initialize_file(path: Path, content: str) -> None:
@@ -73,6 +81,7 @@ def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int, access_
         mcp_port=mcp_port,
         feature_mcp_administrator_enabled=True,
         mcp_administrator_hosting="shared",
+        filesystem_enabled=LocalEnvironmentSettings().filesystem_enabled,
     ))
     settings.rest.metrics_enabled = False
     settings.mcp.metrics_enabled = False

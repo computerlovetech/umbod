@@ -13,13 +13,14 @@
   import type { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
 
   let { state, portableConnectors, section, diagnosticsAllowed, diagnostics, providerMappings }: {
-    state: FilesystemSettingsState;
+    state: FilesystemSettingsState | null;
     portableConnectors: PortableConnectorSettingsState;
     section: SystemSettingsSection;
     diagnosticsAllowed: boolean;
     diagnostics: Snippet;
     providerMappings: Snippet;
   } = $props();
+  const protectedSettingsNavigable = $derived(state?.canNavigateToProtectedSettings ?? true);
   const approvalLabel = 'Require approval for MCP file deletion';
   const detailLabels: Record<SystemSettingsSection, string> = {
     filesystem: 'Filesystem settings',
@@ -54,12 +55,14 @@
   </li>
 {/snippet}
 
-<AdminSplitWorkspace ariaLabel="System settings workspace" sidebarLabel="Settings sections" sidebarHeading="Settings sections" count={1 + Number(state.canNavigateToProtectedSettings) + Number(diagnosticsAllowed) + Number(portableConnectors.allowed)} detailLabel={detailLabels[section]}>
+<AdminSplitWorkspace ariaLabel="System settings workspace" sidebarLabel="Settings sections" sidebarHeading="Settings sections" count={Number(state !== null) + Number(protectedSettingsNavigable) + Number(diagnosticsAllowed) + Number(portableConnectors.allowed)} detailLabel={detailLabels[section]}>
   {#snippet sidebar()}
     <nav aria-label="Available sections">
       <ul class="sections">
-        {@render sectionLink(systemSettingsHref, 'Filesystem', 1, section === 'filesystem' ? 'page' : undefined, folderIcon)}
-        {#if state.canNavigateToProtectedSettings}
+        {#if state}
+          {@render sectionLink(systemSettingsHref, 'Filesystem', 1, section === 'filesystem' ? 'page' : undefined, folderIcon)}
+        {/if}
+        {#if protectedSettingsNavigable}
           {@render sectionLink(providerGroupMappingsHref, 'Group mappings', 1, section === 'provider-group-mappings' ? 'location' : undefined, providerMappingsIcon)}
         {/if}
         {#if diagnosticsAllowed}
@@ -82,9 +85,9 @@
     {:else if section === 'portable-connectors'}
       {@render detailHeader('Portable connectors', 'Instance-wide controls for portable connector drafts.', portableConnectorsIcon)}
       {@render portableConnectorSettings()}
-    {:else}
+    {:else if state}
       {@render detailHeader('Filesystem', 'Controls for file operations on this instance.', folderIcon)}
-      {@render filesystem()}
+      {@render filesystem(state)}
     {/if}
   {/snippet}
 </AdminSplitWorkspace>
@@ -99,7 +102,15 @@
   </header>
 {/snippet}
 
-{#snippet filesystem()}
+{#snippet filesystem(state: FilesystemSettingsState)}
+  {#snippet approvalDetails()}
+    {#if state.resetting}
+      <p role="status">Save changes to restore the instance default. The current value is shown until then.</p>
+    {/if}
+    {#if !state.checked}
+      <p class="notice">With approval off, new MCP file deletion requests won’t ask for confirmation. Approvals already in progress still need a response.</p>
+    {/if}
+  {/snippet}
 
     {#if state.loading}
       <p role="status">Loading filesystem settings…</p>
@@ -139,15 +150,6 @@
   {#if portableConnectors.ready}
     <AdminToggleSetting title="Enable portable connector authoring" description="Let administrators collaborate on drafts and submit revisions on the dedicated administrator MCP endpoint. This does not affect published tools." checked={portableConnectors.checked} disabled={portableConnectors.busy} onChange={portableConnectors.change} />
     <AdminSettingsActions busy={portableConnectors.busy} dirty={portableConnectors.dirty} onDiscard={portableConnectors.discard} onSave={portableConnectors.save} />
-  {/if}
-{/snippet}
-
-{#snippet approvalDetails()}
-  {#if state.resetting}
-    <p role="status">Save changes to restore the instance default. The current value is shown until then.</p>
-  {/if}
-  {#if !state.checked}
-    <p class="notice">With approval off, new MCP file deletion requests won’t ask for confirmation. Approvals already in progress still need a response.</p>
   {/if}
 {/snippet}
 

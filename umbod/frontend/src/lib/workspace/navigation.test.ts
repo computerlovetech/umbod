@@ -40,3 +40,17 @@ describe('contextual workspace navigation', (): void => {
     expect(administrationNavigation.filter((link): boolean => link.startsSection === true).map((link): string => link.href)).toEqual([]);
   });
 });
+
+describe('workspace navigation without the filesystem', (): void => {
+  test.each([false, true])('omits Files and keeps every other destination: administration %s', (adminAllowed: boolean): void => {
+    const withFilesystem = workspaceNavigation(adminAllowed);
+    const withoutFilesystem = workspaceNavigation(adminAllowed, false);
+    expect(withFilesystem.map(({ href }) => href)).toContain('/files');
+    expect(withoutFilesystem).toEqual(withFilesystem.filter(({ id }) => id !== 'files'));
+    expect(withoutFilesystem.map(({ label }) => label)).not.toContain('Files');
+  });
+
+  test('keeps Files when the setting is on', (): void => {
+    expect(workspaceNavigation(false, true)).toEqual(workspaceNavigation(false));
+  });
+});

@@ -48,3 +48,19 @@ describe('group permissions navigation', () => {
     expect(groups.list).toHaveBeenCalledOnce();
   });
 });
+
+describe('group permissions navigation without the filesystem', () => {
+  test.each(['connectors', 'filesystem'])('resolves the %s address to the connectors tab', (tab): void => {
+    const location = (): URL => new URL(`https://umbod.test/admin/access/permissions/${tab}?group=team&connector=billing&operation=list`);
+    const route = new GroupPermissionsRouteState(location, () => false);
+    expect(route.activeTab).toBe('connectors');
+    expect(route.initialTarget).toEqual({ connectorId: 'billing', operationId: 'list' });
+    expect(route.description).not.toMatch(/namespace|file/i);
+  });
+
+  test('keeps the filesystem tab when the setting is on or unspecified', (): void => {
+    const location = (): URL => new URL('https://umbod.test/admin/access/permissions/filesystem');
+    expect(new GroupPermissionsRouteState(location).activeTab).toBe('filesystem');
+    expect(new GroupPermissionsRouteState(location, () => true).activeTab).toBe('filesystem');
+  });
+});

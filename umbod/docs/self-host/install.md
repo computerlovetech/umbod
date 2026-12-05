@@ -83,6 +83,7 @@ What to change:
 | `config.publicOrigins.*` | The addresses users and agents use. Scheme and host only, no `/api` or `/mcp` path |
 | `persistence.enabled` | Keep `true`. Without it, all data is lost when the Pod restarts |
 | `ingress.*` | Your ingress class, hostname, and TLS secret |
+| `config.filesystem.enabled` | Optional. Defaults to `true`. Set it to `false` to install without [files](../use/files.md). You can [turn it on later](operate.md#turn-the-filesystem-off), and turning it off keeps stored files |
 
 All values and defaults are in the [Helm values reference](../reference/helm-values.md).
 
@@ -105,7 +106,7 @@ Leave these routes open, without gateway sign-in. Umbod authenticates them itsel
 | `GET /api/install/v1/codex/*` and `/api/install/v1/claude-code/*` | The agent installer |
 | `POST /api/install/v1/*/telemetry/redeem` | Installer telemetry setup |
 | `/api/oauth/downstream-mcp/callback` and below | Personal connector sign-in |
-| `PUT /api/filesystem/uploads/{upload_id}/transfer` | File uploads from agents |
+| `PUT /api/filesystem/uploads/{upload_id}/transfer` | File uploads from agents. Returns `404` when the filesystem is off |
 
 Do not add path rewrites to the ingress, and never expose `/v1/*` or ports `8001`, `8012`, `8013`, and `4318`.
 

@@ -6,6 +6,6 @@
   let { children, data }: LayoutProps = $props();
 </script>
 
-<WorkspaceFrame pathname={page.url.pathname} accountIdentity={data.accountIdentity}>
+<WorkspaceFrame pathname={page.url.pathname} accountIdentity={data.accountIdentity} filesystemEnabled={data.filesystemEnabled}>
   {@render children()}
 </WorkspaceFrame>

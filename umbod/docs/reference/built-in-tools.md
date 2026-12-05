@@ -6,12 +6,14 @@ description: Contracts for the built-in Umbod MCP tools for files, sharing, agen
 
 Use this reference to choose an Umbod built-in tool and understand its behavior. For the exact contract on your deployment, call `tools/list` on the relevant MCP endpoint and read the tool’s `inputSchema` and, when advertised, its `outputSchema`. Discovery reflects the signed-in caller’s permissions and the server’s configuration. Tools supplied by connectors are not covered here. On a tool failure, follow the recovery guidance in the returned content rather than assuming the operation did not run. See [response diagnostics](#response-guidance) for request correlation and operation states.
 
-- [Filesystem tools](#filesystem-tools) and [sharing](#filesystem-sharing-tools) use the [ordinary MCP endpoint](../use/connect-agents.md#with-any-mcp-client).
+- [Filesystem tools](#filesystem-tools) and [sharing](#filesystem-sharing-tools) use the [ordinary MCP endpoint](../use/connect-agents.md#with-any-mcp-client). They exist only while the filesystem is on.
 - [Agent diagnostics](#agent-diagnostics) uses the ordinary MCP endpoint and requires diagnostic reporting to be enabled.
 - [Administrator tools](#administrator-tools) use the private administrator endpoint by default, or the ordinary endpoint when shared hosting is configured.
 - [Connector discovery and execution](#connector-discovery-and-execution) depends on the configured connector tool exposure mode.
 
 ## Filesystem tools
+
+The filesystem can be [turned off for an instance](../self-host/operate.md#turn-the-filesystem-off). The tools in this section and the next, and the `umbod://filesystem/files/{node_id}` resources, are then not registered: `tools/list` omits them and a call fails as an unknown tool, not as a permission error. All other tools work as usual.
 
 These tools are permission-filtered and are not available on connector-scoped endpoints. Node and parent IDs are UUIDs. See [agent file access](#reading-and-uploading-files) for resource reads and destination selection.
 
@@ -147,6 +149,8 @@ Input: `request` object with `operation` and the fields below (`?` = optional). 
 | `admin_apply` | `update_group_permissions` | `group_id`, `connectors?`, `capabilities?`; at least one change | `{group_id, status: "applied"}` |
 | `admin_apply` | `create_namespace` | `namespace: {name, groups, description?}` | Created shared namespace view |
 | `admin_apply` | `update_namespace` | `namespace_id`, `namespace: {name, groups, expected_revision, description?, expected_root_revision?}`; supply both optional fields together | Updated shared namespace view |
+
+The namespace operations (`list_namespaces`, `create_namespace`, `update_namespace`) are offered only while the [filesystem is on](../self-host/operate.md#turn-the-filesystem-off).
 
 - **Connector reference:** `{connector_kind, connector_id}`. Kinds: `native`, `openapi`, `downstream_mcp`.
 - **Connector state:** `{connector, capabilities, capability_description, group_permissions}`. Capabilities include activation and, for tools, invocation policy and revision. Description state includes its revision.

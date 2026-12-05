@@ -103,6 +103,28 @@ Umbod encrypts the token at rest using the same key as native connector configur
 
 Approve only origins you trust with the credential. The broker supplies it to the upstream, and the connector can read validated response data. An upstream can disclose the credential in a response even though Umbod never gives the connector the Authorization header.
 
+## Turn the filesystem off
+
+The filesystem is on by default. Turn it off for an instance that should not have [files](../use/files.md):
+
+| Deployment | Setting |
+| --- | --- |
+| Helm | `config.filesystem.enabled: false` |
+| Docker Compose and other deployments | `UMBOD_FILESYSTEM_ENABLED=false` for the API, MCP, and workspace containers |
+
+The setting is read at startup, so apply it with `helm upgrade --install` or a restart. There is no switch in the workspace.
+
+With the filesystem off:
+
+- Agents see no filesystem tools or file resources, and the administrator MCP has no shared namespace operations.
+- The file API and upload transfers return `404`.
+- The workspace has no **Files** page and no filesystem parts in **Permissions** and **System Settings**.
+- Upload and preview limits and the [S3 settings](s3.md) are not checked or used, and `umbod migrate files-to-s3` stops with an error.
+
+Turning the filesystem off deletes nothing. Files, shares, and namespaces stay in the database and in content storage, and are available again when you turn it back on. Keep [backing up](#back-up-and-upgrade) both while it is off.
+
+**Check:** `/api/me/filesystem/namespaces` returns `404`, and `tools/list` on the MCP endpoint has no `filesystem_*` tools.
+
 ## Services and ports
 
 | Service | Port | Exposure |
@@ -123,6 +145,8 @@ API and MCP run in one Pod and share one data volume. The workspace runs separat
 | File upload size | 10 MiB | `config.filesystem.uploadMaxBytes`. Raise your gateway's body limit too |
 | File preview and MCP read size | 1 MiB | `config.filesystem.previewMaxBytes` |
 | Approval before an agent deletes a file | On | `UMBOD_REQUIRE_MCP_FILE_DELETION_APPROVAL` |
+
+The file limits apply only while the [filesystem is on](#turn-the-filesystem-off).
 
 ## Personal connectors
 

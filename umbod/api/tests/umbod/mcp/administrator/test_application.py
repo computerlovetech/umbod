@@ -50,7 +50,7 @@ def policy_operation(kind: str) -> dict[str, Any]:
     }
 
 
-def application_settings(*, administrator: bool = True, enabled: bool = True) -> AppConfig:
+def application_settings(*, administrator: bool = True, enabled: bool = True, filesystem: bool = True) -> AppConfig:
     token = jwt.encode(
         {'sub': 'caller', 'email': 'caller@example.test', 'groups': ['administrators'] if administrator else ['engineering']},
         key='', algorithm='none',
@@ -63,6 +63,7 @@ def application_settings(*, administrator: bool = True, enabled: bool = True) ->
         admin_authentication={'membership_claim': 'groups', 'required_membership': 'administrators', 'simulated_admin': administrator},
         feature_toggles={'mcp_administrator_enabled': enabled},
         connector_security={'configuration_secret': 'test-administrator-configuration-secret'},
+        filesystem={'enabled': filesystem},
     )
 
 
@@ -349,3 +350,106 @@ async def test_administrator_lifespan_does_not_close_caller_persistence(
         shutdown.assert_not_awaited()
     finally:
         await persistence.shutdown()
+
+
+def published_operations(descriptor: Tool) -> set[str]:
+    return {
+        branch["properties"]["operation"]["const"]
+        for branch in descriptor.input_schema["properties"]["request"]["oneOf"]
+    }
+
+
+def result_operations(descriptor: Tool) -> set[str]:
+    return {
+        match["const"]
+        for match in _find_operation_constants(descriptor.output_schema)
+    }
+
+
+def _find_operation_constants(schema: Any) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    if isinstance(schema, dict):
+        operation = schema.get("properties", {}).get("operation") if isinstance(schema.get("properties"), dict) else None
+        if isinstance(operation, dict) and "const" in operation:
+            found.append(operation)
+        for value in schema.values():
+            found.extend(_find_operation_constants(value))
+    elif isinstance(schema, list):
+        for value in schema:
+            found.extend(_find_operation_constants(value))
+    return found
+
+
+@pytest.mark.asyncio
+async def test_administrator_tools_without_filesystem_offer_no_namespace_operations(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings(filesystem=False)
+    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        descriptors = {tool.name: tool for tool in await client.list_tools()}
+        listed = await client.call_tool("admin_discover", {"request": {"operation": "list_namespaces"}}, raise_on_error=False)
+        created = await client.call_tool(
+            "admin_apply",
+            {"request": {"operation": "create_namespace", "namespace": {"name": "Shared", "groups": []}}},
+            raise_on_error=False,
+        )
+        updated = await client.call_tool(
+            "admin_apply",
+            {"request": {
+                "operation": "update_namespace", "namespace_id": NAMESPACE_ID,
+                "namespace": {"name": "Shared", "groups": [], "expected_revision": 1},
+            }},
+            raise_on_error=False,
+        )
+        groups = await client.call_tool("admin_discover", {"request": {"operation": "list_groups"}})
+        connectors = await client.call_tool("admin_discover", {"request": {"operation": "list_connectors"}})
+        permissions = await client.call_tool(
+            "admin_apply",
+            {"request": {"operation": "update_group_permissions", "group_id": "engineering", "connectors": [
+                {"connector_id": "absent", "permission_status": "disabled"},
+            ]}},
+        )
+        inspected = await client.call_tool(
+            "admin_inspect", {"request": {"operation": "read_group_permissions", "group_id": "engineering"}},
+        )
+
+    assert set(descriptors) == ADMIN_TOOLS
+    assert published_operations(descriptors["admin_discover"]) == {
+        "list_connectors", "list_groups", "list_permission_targets", "search_users",
+    }
+    assert published_operations(descriptors["admin_inspect"]) == {
+        "read_connector_configuration", "read_group_permissions",
+    }
+    assert published_operations(descriptors["admin_apply"]) == {
+        "update_connector_configuration", "update_group_permissions",
+    }
+    for descriptor in descriptors.values():
+        assert "namespace" not in (descriptor.description or "").lower()
+        assert "namespace" not in json.dumps(descriptor.input_schema).lower()
+        assert "namespace" not in json.dumps(descriptor.output_schema).lower()
+    assert result_operations(descriptors["admin_discover"]) == published_operations(descriptors["admin_discover"])
+    assert result_operations(descriptors["admin_apply"]) == published_operations(descriptors["admin_apply"])
+    for rejected in (listed, created, updated):
+        assert rejected.is_error
+        assert rejected.structured_content is None
+        assert "invalid_arguments" in rejected.content[0].text
+    assert groups.structured_content["result"] == {"operation": "list_groups", "result": []}
+    assert connectors.structured_content["result"]["operation"] == "list_connectors"
+    assert inspected.structured_content["result"]["operation"] == "read_group_permissions"
+    assert permissions.structured_content["result"] == {
+        "operation": "update_group_permissions", "result": {"group_id": "engineering", "status": "applied"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_administrator_tools_offer_namespace_operations_by_default(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        descriptors = {tool.name: tool for tool in await client.list_tools()}
+        listed = await client.call_tool("admin_discover", {"request": {"operation": "list_namespaces"}})
+
+    assert "list_namespaces" in published_operations(descriptors["admin_discover"])
+    assert {"create_namespace", "update_namespace"} <= published_operations(descriptors["admin_apply"])
+    assert listed.structured_content["result"] == {"operation": "list_namespaces", "result": []}

@@ -89,3 +89,30 @@ def test_local_serve_reports_occupied_explicit_port_without_announcing_readiness
     assert "Umbod is ready" not in result.output
     assert "Local MCP endpoint" not in result.output
     assert isinstance(result.exception, SystemExit)
+
+
+@pytest.mark.parametrize(("value", "enabled"), [(None, True), ("false", False)])
+def test_local_serve_passes_the_filesystem_setting_to_the_frontend(
+    tmp_path: Path, monkeypatch: MonkeyPatch, value: str | None, enabled: bool,
+) -> None:
+    frontend_options: list[dict[str, object]] = []
+
+    def assets_directory() -> Path:
+        return tmp_path
+
+    async def record_runtime(settings: object, sockets: object, configure_frontend: object, announce_ready: object) -> None:
+        frontend_options.append(dict(getattr(configure_frontend, "keywords")))
+        assert getattr(settings, "filesystem").enabled is enabled
+
+    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(tmp_path / "restored-after-test"))
+    monkeypatch.delenv("UMBOD_FILESYSTEM_ENABLED", raising=False)
+    if value is not None:
+        monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", value)
+    monkeypatch.setattr("umbod.hosting.frontend.validate_frontend_assets", assets_directory)
+    monkeypatch.setattr("umbod.hosting.local_runtime.serve_local_runtime", record_runtime)
+    monkeypatch.setattr("umbod.logging.configure_server_logging", lambda *arguments: None)
+
+    result = CliRunner().invoke(app, ["local", "serve", "--data-dir", str(tmp_path / "state")])
+
+    assert result.exit_code == 0, result.output
+    assert [options["filesystem_enabled"] for options in frontend_options] == [enabled]

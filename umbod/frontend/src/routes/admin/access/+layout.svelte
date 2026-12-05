@@ -2,18 +2,18 @@
   import { page } from '$app/state';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import SubpageNavigation from '#lib/components/shared/workspace/SubpageNavigation.svelte';
-  import { accessPaths, accessSection, accessSections } from '#lib/workspace/access-navigation.js';
+  import { accessPaths, accessSection, accessSectionLinks } from '#lib/workspace/access-navigation.js';
   import { matchedPathname } from '#lib/workspace/navigation.js';
   import type { LayoutProps } from './$types';
 
-  let { children }: LayoutProps = $props();
+  let { children, data }: LayoutProps = $props();
   const pathname = $derived(matchedPathname(page.url.pathname));
   const activeSection = $derived(accessSection(pathname));
 </script>
 
 <SubpageContainer title="Access" --subpage-heading-gap=".9rem">
   {#snippet navigation()}
-    <SubpageNavigation links={accessSections} activeId={activeSection} current={activeSection === 'permissions' && pathname !== accessPaths.connectors ? 'location' : 'page'} label="Access sections" />
+    <SubpageNavigation links={accessSectionLinks(data.filesystemEnabled)} activeId={activeSection} current={activeSection === 'permissions' && pathname !== accessPaths.connectors ? 'location' : 'page'} label="Access sections" />
   {/snippet}
   {@render children()}
 </SubpageContainer>

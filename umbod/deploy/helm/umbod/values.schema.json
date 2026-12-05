@@ -158,6 +158,7 @@
                         "UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED",
                         "UMBOD_REST_PORT",
                         "UMBOD_MCP_PORT",
+                        "UMBOD_FILESYSTEM_ENABLED",
                         "UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES",
                         "UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES"
                       ]
@@ -193,6 +194,7 @@
                         "UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED",
                         "UMBOD_REST_PORT",
                         "UMBOD_MCP_PORT",
+                        "UMBOD_FILESYSTEM_ENABLED",
                         "UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES",
                         "UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES"
                       ]
@@ -472,19 +474,39 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "uploadMaxBytes",
-            "previewMaxBytes"
+            "enabled"
           ],
           "properties": {
-            "uploadMaxBytes": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
+            "enabled": {
+              "type": "boolean",
+              "description": "Include the filesystem: its MCP tools, file API, and Files page. Turning it off keeps stored files and their data."
             },
-            "previewMaxBytes": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 9007199254740991
+            "uploadMaxBytes": {},
+            "previewMaxBytes": {}
+          },
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": false
+              }
+            }
+          },
+          "else": {
+            "required": [
+              "uploadMaxBytes",
+              "previewMaxBytes"
+            ],
+            "properties": {
+              "uploadMaxBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "previewMaxBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
             }
           }
         },

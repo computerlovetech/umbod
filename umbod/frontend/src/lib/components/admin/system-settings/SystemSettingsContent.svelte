@@ -15,8 +15,9 @@
   import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
   import { ProviderGroupMappingsState } from './provider-group-mappings-state.svelte';
 
-  let { query, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
+  let { query, filesystemEnabled = true, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
     query: Pick<URLSearchParams, 'get'>;
+    filesystemEnabled?: boolean;
     filesystemSettings: FilesystemSettingsAdministration;
     portableConnectorSettings: PortableConnectorSettingsAdministration;
     providerGroupMappings: ProviderGroupMappingsAdministration;
@@ -25,7 +26,7 @@
     diagnosticsConfiguration: ConfigurationPort;
   } = $props();
 
-  const filesystem = new FilesystemSettingsState(untrack(() => filesystemSettings));
+  const filesystem = untrack(() => filesystemEnabled ? new FilesystemSettingsState(filesystemSettings) : null);
   const portableConnectors = new PortableConnectorSettingsState(untrack(() => portableConnectorSettings));
   const mappings = untrack(() => new ProviderGroupMappingsState(providerGroupMappings, groups));
   const configuration = new ConfigurationState(untrack(() => diagnosticsConfiguration));
@@ -33,7 +34,7 @@
     const requested = query.get('section');
     return requested === 'agent-diagnostics' || requested === 'provider-group-mappings' || requested === 'portable-connectors'
       ? requested
-      : 'filesystem';
+      : filesystem ? 'filesystem' : 'provider-group-mappings';
   });
   let diagnosticsStarted = false;
 
@@ -58,9 +59,9 @@
   });
 
   onMount(() => {
-    void filesystem.load();
+    void filesystem?.load();
     return (): void => {
-      filesystem.dispose();
+      filesystem?.dispose();
       portableConnectors.dispose();
       mappings.dispose();
       configuration.dispose();

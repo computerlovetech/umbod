@@ -14,7 +14,7 @@
   import type { LayoutData } from './$types';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
-  const route = new GroupPermissionsRouteState(() => new URL(page.url.href));
+  const route = new GroupPermissionsRouteState(() => new URL(page.url.href), () => data.filesystemEnabled);
   function updateGroupLink(id: string): void {
     const url = new URL(page.url.href);
     url.searchParams.set('group', id);
@@ -33,7 +33,7 @@
   onDestroy(state.dispose);
 </script>
 
-<GroupPermissionsPage activeTab={route.activeTab} selectedGroupId={state.selectedGroupId} target={route.initialTarget} description={route.description} backHref={route.backHref}>
+<GroupPermissionsPage activeTab={route.activeTab} filesystemEnabled={data.filesystemEnabled} selectedGroupId={state.selectedGroupId} target={route.initialTarget} description={route.description} backHref={route.backHref}>
   <GroupPermissionsWorkspace {state}>
     {@render children()}
   </GroupPermissionsWorkspace>

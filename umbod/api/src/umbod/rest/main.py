@@ -71,7 +71,7 @@ from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_diagnostics
 from umbod.rest.settings import APISettings
 from umbod.rest.install import router as install_router
 from umbod.rest.system import router as system_router
-from umbod.rest.system_settings.routes import router as system_settings_router
+from umbod.rest.system_settings.routes import create_system_settings_router
 from umbod.rest.connectors.portable import (
     PORTABLE_CONNECTORS_PREFIX,
     router as portable_connector_router,
@@ -204,8 +204,9 @@ def _mount_admin_app(
     admin_router.include_router(oauth_router)
     admin_router.include_router(downstream_mcp_connector_router)
     admin_router.include_router(instance_configuration_router)
-    admin_router.include_router(filesystem_administration_router)
-    admin_router.include_router(system_settings_router)
+    if settings.filesystem.enabled:
+        admin_router.include_router(filesystem_administration_router)
+    admin_router.include_router(create_system_settings_router(filesystem=settings.filesystem.enabled))
     admin_router.include_router(portable_connector_router)
     admin_app = SubApiAppFactory(title="umbod-admin-api", router=admin_router).create()
     admin_app.dependency_overrides.update(oauth_dependencies)
@@ -256,7 +257,8 @@ def _mount_personal_app(
     user_router.include_router(personal_access_tokens_router)
     user_router.include_router(telemetry_setup_router)
     user_router.include_router(personal_install_claim_router)
-    user_router.include_router(filesystem_router)
+    if settings.filesystem.enabled:
+        user_router.include_router(filesystem_router)
     if settings.personal_connections.enabled:
         user_router.include_router(personal_connections_router)
     personal_app = SubApiAppFactory(
@@ -469,9 +471,10 @@ def _assemble_application(
     _mount_personal_app(
         app, app_settings, dependency_factories, analytics_runtime, application_failures,
     )
-    transfer_app = SubApiAppFactory(title="umbod-filesystem-transfer-api", router=filesystem_transfer_router).create()
-    _attach_dependency_factories(transfer_app, dependency_factories)
-    app.mount("/api/filesystem", transfer_app)
+    if app_settings.filesystem.enabled:
+        transfer_app = SubApiAppFactory(title="umbod-filesystem-transfer-api", router=filesystem_transfer_router).create()
+        _attach_dependency_factories(transfer_app, dependency_factories)
+        app.mount("/api/filesystem", transfer_app)
     _mount_personal_oauth_callback_app(app, app_settings, dependency_factories, application_failures)
     _mount_system_app(app, dependency_factories)
     public_install_router = APIRouter()

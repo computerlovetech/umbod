@@ -40,7 +40,7 @@ async function mountLayout(history = new WorkspaceNavigationHistory(route.url, t
     context: new Map([[workspaceNavigationHistoryKey, history]]),
     props: {
       children: createRawSnippet(() => ({ render: (): string => '<h1>Section content</h1>' })),
-      data: { accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession },
+      data: { accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession, filesystemEnabled: true },
       params: {}
     }
   });

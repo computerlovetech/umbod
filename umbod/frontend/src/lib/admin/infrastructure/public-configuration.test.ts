@@ -6,7 +6,7 @@ describe('public browser configuration', () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ apiBaseUrl: '/api', mcpBaseUrl: 'https://mcp.example.test', filesystemPreviewMaxBytes: 257 }));
     const provider = new BrowserPublicConfigurationProvider(request);
     const configurations = await Promise.all([provider.get(), provider.get()]);
-    expect(configurations).toEqual([{ apiBaseUrl: '/api', mcpBaseUrl: 'https://mcp.example.test', filesystemPreviewMaxBytes: 257 }, { apiBaseUrl: '/api', mcpBaseUrl: 'https://mcp.example.test', filesystemPreviewMaxBytes: 257 }]);
+    expect(configurations).toEqual([{ apiBaseUrl: '/api', mcpBaseUrl: 'https://mcp.example.test', filesystemPreviewMaxBytes: 257, filesystemEnabled: true }, { apiBaseUrl: '/api', mcpBaseUrl: 'https://mcp.example.test', filesystemPreviewMaxBytes: 257, filesystemEnabled: true }]);
     expect(request).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledWith('/app-config.json', expect.objectContaining({ credentials: 'same-origin', cache: 'no-store' }));
   });
@@ -30,7 +30,7 @@ describe('public browser configuration', () => {
     expect(publicConfigurationSchema.safeParse({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', logout }).success).toBe(false);
   });
   test('in-memory configuration satisfies the same validated port', async () => {
-    expect(await new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011' }).get()).toEqual({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011', filesystemPreviewMaxBytes: 1048576 });
+    expect(await new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011' }).get()).toEqual({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011', filesystemPreviewMaxBytes: 1048576, filesystemEnabled: true });
   });
 });
 
@@ -41,4 +41,17 @@ test.each([0, -1, 1.5, 9007199254740992, '257', null, '', Infinity, NaN])('rejec
 
 test.each([1, 257, Number.MAX_SAFE_INTEGER])('accepts safe positive preview limits %s', (filesystemPreviewMaxBytes: number): void => {
   expect(publicConfigurationSchema.parse({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes }).filesystemPreviewMaxBytes).toBe(filesystemPreviewMaxBytes);
+});
+
+test('enables the filesystem when the deployment does not declare the setting', async (): Promise<void> => {
+  const bases = { apiBaseUrl: '/api', mcpBaseUrl: '/mcp' };
+  const load = (body: object): Promise<{ filesystemEnabled: boolean }> => new BrowserPublicConfigurationProvider(vi.fn<typeof fetch>().mockResolvedValue(Response.json(body))).get();
+  expect((await load(bases)).filesystemEnabled).toBe(true);
+  expect((await load({ ...bases, filesystemEnabled: true })).filesystemEnabled).toBe(true);
+  expect((await load({ ...bases, filesystemEnabled: false })).filesystemEnabled).toBe(false);
+});
+
+test.each(['false', 'true', 0, 1, null])('rejects non-boolean filesystem setting %s', async (filesystemEnabled: unknown): Promise<void> => {
+  const provider = new BrowserPublicConfigurationProvider(vi.fn<typeof fetch>().mockResolvedValue(Response.json({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemEnabled })));
+  await expect(provider.get()).rejects.toThrow();
 });

@@ -53,6 +53,13 @@ class FilesToS3Command:
             raise typer.Exit(code=2)
         try:
             operator = OperatorSettings(_env_file=".env")
+            if not operator.filesystem_enabled:
+                typer.echo(
+                    "The filesystem is disabled (UMBOD_FILESYSTEM_ENABLED=false). "
+                    "Enable it before migrating file content; no data was moved.",
+                    err=True,
+                )
+                raise typer.Exit(code=2)
             content = build_app_config(operator).filesystem.content
             if not isinstance(content, S3FilesystemContentConfig):
                 typer.echo("Migration requires a configured S3 content backend.", err=True)

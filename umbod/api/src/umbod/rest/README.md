@@ -24,7 +24,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [identity_directory/](./identity_directory/README.md) — Verified observation capture and administrative searches.
 - [install/](./install/README.md) — Public instance-configured installer scripts and Codex/Claude Code package downloads.
 - [instance_configuration/](./instance_configuration/) — Client-visible instance settings.
-- [main.py](./main.py) — Application assembly and mounts.
+- [main.py](./main.py) — Application assembly and mounts; filesystem routes and the transfer app are mounted only when the filesystem is enabled.
 - [mcp_permissions/](./mcp_permissions/README.md) — Group-to-capability permissions.
 - [metrics/](./metrics/) — API instrumentation and application-owned recorder, exposition and listener contracts.
 - [proxies.py](./proxies.py) — Deferred bindings.

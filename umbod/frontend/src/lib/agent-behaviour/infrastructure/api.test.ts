@@ -8,7 +8,7 @@ import { configurationSchema } from '../domain/schemas';
 
 function fixture(): { api: AgentBehaviourApi; request: ReturnType<typeof vi.fn<typeof fetch>> } {
   const request = vi.fn<typeof fetch>();
-  const api = new AgentBehaviourApi(browserTransport({ fetch: request, configuration: { get: async () => ({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257 }) } }));
+  const api = new AgentBehaviourApi(browserTransport({ fetch: request, configuration: { get: async () => ({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257, filesystemEnabled: true }) } }));
   return { api, request };
 }
 
@@ -31,7 +31,7 @@ test('encodes all report filters and handles empty deletion responses', async ()
 
 test('reads and validates personal list and detail using only the owner-scoped paths', async (): Promise<void> => {
   const request = vi.fn<typeof fetch>();
-  const api = new PersonalAgentBehaviourApi(browserTransport({ fetch: request, configuration: { get: async () => ({ apiBaseUrl: '/api/', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257 }) } }));
+  const api = new PersonalAgentBehaviourApi(browserTransport({ fetch: request, configuration: { get: async () => ({ apiBaseUrl: '/api/', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257, filesystemEnabled: true }) } }));
   const signal = new AbortController().signal;
   const report = storedReport();
   request

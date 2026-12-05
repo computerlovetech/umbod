@@ -12,7 +12,7 @@
 </script>
 
 <svelte:document onclick={controls.navigate} />
-<AdminLayout data={{ accountIdentity: controls.identity, sessionPresentation: configuredWorkspaceSession }} params={{}}>
+<AdminLayout data={{ accountIdentity: controls.identity, sessionPresentation: configuredWorkspaceSession, filesystemEnabled: true }} params={{}}>
   <InsightsLayout accountIdentity={controls.identity} pathname={controls.pathname} {createState}>
     {#if controls.pathname === '/admin/agent-diagnostics'}
       <ConfigurationPage />

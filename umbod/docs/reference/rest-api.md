@@ -46,6 +46,8 @@ The response is `201` with `metadata` and the `token`. The token is shown once, 
 
 Requests act with the current identity’s permissions. IDs are UUIDs: use the ones the API returns.
 
+The filesystem can be [turned off for an instance](../self-host/operate.md#turn-the-filesystem-off). Every path in this section, and the upload transfer route under `/api/filesystem`, then returns `404` and is absent from the OpenAPI contract.
+
 | Method | Path | Does |
 | --- | --- | --- |
 | `POST` | `/api/me/filesystem/home` | Return your personal namespace, creating it if needed |

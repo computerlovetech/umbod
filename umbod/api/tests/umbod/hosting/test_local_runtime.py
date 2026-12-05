@@ -130,6 +130,7 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
             mount = partial(
                 mount_frontend, assets_directory=assets, mcp_origin=settings.endpoints.mcp_base_url,
                 filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
+                filesystem_enabled=settings.filesystem.enabled,
             )
             ready = asyncio.Event()
             ready_task = asyncio.create_task(ready.wait())
@@ -151,3 +152,23 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
                 serving.cancel()
                 with suppress(asyncio.CancelledError):
                     await serving
+
+
+@pytest.mark.parametrize(("value", "enabled"), [(None, True), ("true", True), ("false", False)])
+def test_local_runtime_honours_the_filesystem_setting(
+    tmp_path: Path, monkeypatch: MonkeyPatch, value: str | None, enabled: bool,
+) -> None:
+    monkeypatch.delenv("UMBOD_FILESYSTEM_ENABLED", raising=False)
+    if value is not None:
+        monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", value)
+
+    settings = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
+
+    assert settings.filesystem.enabled is enabled
+
+
+def test_local_runtime_rejects_a_non_boolean_filesystem_setting(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", "sometimes")
+
+    with pytest.raises(ValueError, match="filesystem_enabled"):
+        configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)

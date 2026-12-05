@@ -53,9 +53,10 @@ def _merge_schema(schema: dict[str, Any], definitions: dict[str, Any]) -> dict[s
     reference = schema.get("$ref")
     if isinstance(reference, str):
         resolved = _merge_mappings(resolved, definitions[reference.rsplit("/", maxsplit=1)[-1]])
-    for part in schema.get("allOf", []):
+    # An "else" branch holds the constraints of the default state, such as limits that apply unless a feature is off.
+    for part in (*schema.get("allOf", []), *([schema["else"]] if "else" in schema else [])):
         resolved = _merge_mappings(resolved, _merge_schema(part, definitions))
-    return _merge_mappings(resolved, {key: value for key, value in schema.items() if key not in {"$ref", "allOf"}})
+    return _merge_mappings(resolved, {key: value for key, value in schema.items() if key not in {"$ref", "allOf", "if", "else"}})
 
 
 def _constraint_text(schema: dict[str, Any]) -> str:

@@ -18,7 +18,9 @@ def configured_migration(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     )
     monkeypatch.setattr(
         "umbod.cli.migrate.OperatorSettings",
-        lambda **kwargs: SimpleNamespace(data_dir="/app/data", filesystem_content_directory="/configured/source"),
+        lambda **kwargs: SimpleNamespace(
+            data_dir="/app/data", filesystem_content_directory="/configured/source", filesystem_enabled=True,
+        ),
     )
     monkeypatch.setattr(
         "umbod.cli.migrate.build_app_config",
@@ -91,7 +93,7 @@ def test_migration_defaults_to_configured_local_source(
     monkeypatch.setattr(
         "umbod.cli.migrate.OperatorSettings",
         lambda **kwargs: SimpleNamespace(
-            data_dir=data_directory, filesystem_content_directory=directory,
+            data_dir=data_directory, filesystem_content_directory=directory, filesystem_enabled=True,
         ),
     )
 
@@ -110,7 +112,9 @@ def test_missing_default_source_fails_without_creating_directory(
     missing = tmp_path / "missing"
     monkeypatch.setattr(
         "umbod.cli.migrate.OperatorSettings",
-        lambda **kwargs: SimpleNamespace(data_dir=str(missing), filesystem_content_directory=None),
+        lambda **kwargs: SimpleNamespace(
+            data_dir=str(missing), filesystem_content_directory=None, filesystem_enabled=True,
+        ),
     )
     monkeypatch.setattr("umbod.cli.migrate.migrate_local_content", migrate_local_content)
 
@@ -133,3 +137,39 @@ def test_migration_failure_is_nonzero_and_does_not_expose_exception(
     assert result.exit_code == 1
     assert "Migration failed" in result.output
     assert "private credential" not in result.output
+
+
+def test_migration_refuses_when_filesystem_is_disabled(
+    configured_migration: AsyncMock, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "umbod.cli.migrate.OperatorSettings",
+        lambda **kwargs: SimpleNamespace(
+            data_dir="/app/data", filesystem_content_directory="/configured/source", filesystem_enabled=False,
+        ),
+    )
+
+    result = CliRunner().invoke(app, ["migrate", "files-to-s3", "--source", "/data/files", "--offline"])
+
+    assert result.exit_code == 2
+    assert "filesystem is disabled" in result.output
+    assert "UMBOD_FILESYSTEM_ENABLED" in result.output
+    assert "Migration failed" not in result.output
+    configured_migration.assert_not_awaited()
+
+
+def test_migration_reads_disabled_filesystem_from_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    migration = AsyncMock()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", "false")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_CONTENT_BACKEND", "s3")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_S3_BUCKET", "migration-bucket")
+    monkeypatch.setattr("umbod.cli.migrate.migrate_local_content", migration)
+
+    result = CliRunner().invoke(app, ["migrate", "files-to-s3", "--offline"])
+
+    assert result.exit_code == 2
+    assert "filesystem is disabled" in result.output
+    migration.assert_not_awaited()

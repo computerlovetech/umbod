@@ -13,6 +13,9 @@ People and agents work on the same files. Files live in namespaces:
 
 Use a shared namespace when a group needs the same files. Use a share when one person or group needs one file or folder.
 
+!!! note "Files can be turned off"
+    An operator can [turn the filesystem off](../self-host/operate.md#turn-the-filesystem-off) for an instance. The workspace then has no **Files** page and agents have no file tools. Existing files are kept and return when it is turned back on.
+
 ## Create a shared namespace
 
 You need to be an administrator.

@@ -44,6 +44,7 @@ def run_local_server(
             assets_directory=assets_directory,
             mcp_origin=settings.endpoints.mcp_base_url,
             filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
+            filesystem_enabled=settings.filesystem.enabled,
         )
 
         def announce_ready() -> None:

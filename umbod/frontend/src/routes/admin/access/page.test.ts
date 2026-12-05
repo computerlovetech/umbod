@@ -11,19 +11,19 @@ afterEach((): void => { vi.restoreAllMocks(); });
 
 describe('groups route', () => {
   it('loads validated metadata without loading permission inventories', async (): Promise<void> => {
-    vi.spyOn(publicConfigurationProvider, 'get').mockResolvedValue({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257 });
+    vi.spyOn(publicConfigurationProvider, 'get').mockResolvedValue({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257, filesystemEnabled: true });
     const groups = [{ group_id: ' /../exact ', label: 'Operators', description: 'Report owners', revision: 2 }];
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({ groups })));
     await expect(load({ fetch, parent: vi.fn() } as never)).resolves.toEqual({ groups });
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/admin/groups', expect.objectContaining({ method: 'GET' }));
   });
   it('rejects malformed catalogue responses', async (): Promise<void> => {
-    vi.spyOn(publicConfigurationProvider, 'get').mockResolvedValue({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257 });
+    vi.spyOn(publicConfigurationProvider, 'get').mockResolvedValue({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257, filesystemEnabled: true });
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({ groups: [{ group_id: 'exact', label: 'Label', description: '', revision: 0 }] })));
     await expect(load({ fetch, parent: vi.fn() } as never)).rejects.toBeInstanceOf(SchemaValidationError);
   });
   it.each([401, 403])('preserves authorization failure %s', async (status): Promise<void> => {
-    vi.spyOn(publicConfigurationProvider, 'get').mockResolvedValue({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257 });
+    vi.spyOn(publicConfigurationProvider, 'get').mockResolvedValue({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257, filesystemEnabled: true });
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('{}', { status }));
     if (status === 401) await expect(load({ fetch, parent: vi.fn() } as never)).rejects.toBeInstanceOf(AuthenticationRequiredError);
     else await expect(load({ fetch, parent: vi.fn() } as never)).rejects.toMatchObject({ status: 403 });
@@ -37,7 +37,7 @@ describe('groups route', () => {
   });
 
   it('renders the nested Groups heading and existing creation controls', (): void => {
-    const body = render(GroupsPage, { props: { data: { groups: [], accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession } } }).body;
+    const body = render(GroupsPage, { props: { data: { groups: [], accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession, filesystemEnabled: true } } }).body;
     const document = new Window().document;
     document.body.innerHTML = body;
     expect(document.querySelector('h2#groups-title')?.textContent).toBe('Groups');

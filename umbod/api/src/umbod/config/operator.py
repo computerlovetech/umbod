@@ -1,6 +1,14 @@
 from typing import Annotated, Literal, Optional, Self
 
-from pydantic import Field, FiniteFloat, ModelWrapValidatorHandler, field_validator, model_validator
+from pydantic import (
+    Field,
+    FiniteFloat,
+    ModelWrapValidatorHandler,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from umbod.config import defaults
@@ -12,6 +20,24 @@ from umbod.infrastructure import PostgreSQLOperatorFields, validate_telemetry_an
 Profile = str
 AuthRecipe = str
 PersonalConnectionsMode = bool | Literal["auto"]
+
+_FILESYSTEM_CONTENT_FIELDS = frozenset({
+    "filesystem_content_directory",
+    "filesystem_content_backend",
+    "filesystem_s3_bucket",
+    "filesystem_s3_region",
+    "filesystem_s3_endpoint_url",
+    "filesystem_s3_prefix",
+    "filesystem_s3_addressing_style",
+})
+_BOOLEAN = TypeAdapter(bool)
+
+
+def _filesystem_disabled(value: object) -> bool:
+    try:
+        return _BOOLEAN.validate_python(value) is False
+    except ValidationError:
+        return False
 
 
 def _parse_comma_separated_values(value: str | list[str]) -> list[str]:
@@ -101,6 +127,7 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         validation_alias="UMBOD_INTERNAL_API_ORIGIN",
     )
 
+    filesystem_enabled: bool = True
     require_mcp_file_deletion_approval: bool | None = None
     filesystem_upload_max_bytes: int = Field(
         default=defaults.FILESYSTEM_UPLOAD_MAX_BYTES, gt=0
@@ -125,6 +152,16 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
     filesystem_s3_endpoint_url: str = ""
     filesystem_s3_prefix: str = ""
     filesystem_s3_addressing_style: Literal["auto", "virtual", "path"] = "auto"
+
+    @model_validator(mode="before")
+    @classmethod
+    def ignore_content_settings_without_filesystem(cls, data: object) -> object:
+        if isinstance(data, dict) and _filesystem_disabled(data.get("filesystem_enabled", True)):
+            return {
+                name: value for name, value in data.items()
+                if name not in _FILESYSTEM_CONTENT_FIELDS
+            }
+        return data
 
     @model_validator(mode="after")
     def validate_filesystem_backend_settings(self) -> "OperatorSettings":

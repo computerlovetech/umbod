@@ -15,11 +15,11 @@ const groups = [
   { group_id: 'research / + team', label: 'Research team', description: '', revision: 1 }
 ];
 
-function renderPermissions(tab: string, query: string, permissionGroups = groups): Window['document'] {
+function renderPermissions(tab: string, query: string, permissionGroups = groups, filesystemEnabled = true): Window['document'] {
   state.page.url = new URL(`https://umbod.test/admin/access/permissions/${tab}${query}`);
   const children = createRawSnippet(() => ({ render: (): string => '<p>Active permission editor</p>' }));
   const document = new Window().document;
-  document.body.innerHTML = render(PermissionsLayout, { props: { data: { permissionGroups, accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession }, children } }).body;
+  document.body.innerHTML = render(PermissionsLayout, { props: { data: { permissionGroups, accountIdentity: { kind: 'hidden' }, sessionPresentation: configuredWorkspaceSession, filesystemEnabled }, children } }).body;
   return document;
 }
 
@@ -67,5 +67,20 @@ describe('persistent group permissions layout', () => {
       '/admin/access/permissions/connectors?group=admin&connector=billing%2Freports&operation=read%20details',
       '/admin/access/permissions/filesystem?group=admin'
     ]);
+  });
+});
+
+describe('group permissions without the filesystem', () => {
+  test.each(['connectors', 'filesystem'] as const)('offers only the connectors tab and keeps it current at the %s address', (tab): void => {
+    const document = renderPermissions(tab, '?group=research%20%2F%20%2B%20team', groups, false);
+    const navigation = document.querySelector('nav[aria-label="Group permission type"]')!;
+    expect([...navigation.querySelectorAll('a')].map((link) => ({
+      label: link.textContent, href: link.getAttribute('href'), current: link.getAttribute('aria-current')
+    }))).toEqual([
+      { label: 'Connectors', href: '/admin/access/permissions/connectors?group=research%20%2F%20%2B%20team', current: 'page' }
+    ]);
+    expect(document.querySelector('.group-header h3')?.textContent).toBe('Research team');
+    expect(document.querySelector('a[href*="/permissions/filesystem"]')).toBeNull();
+    expect(document.querySelector('section[aria-labelledby="group-permissions-title"] header .admin-lede')?.textContent).toBe('Choose a group to manage connector permissions.');
   });
 });

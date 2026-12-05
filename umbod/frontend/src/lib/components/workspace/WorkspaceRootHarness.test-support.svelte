@@ -5,8 +5,8 @@
   import { resolveWorkspaceSession } from '#lib/workspace/session-presentation.js';
   import AdminShell from '#lib/components/admin/AdminShell.svelte';
 
-  let { route, mode, administration = false }: { route: WorkspaceRoute; mode?: 'local' | 'configured'; administration?: boolean } = $props();
-  const data = $derived({ sessionPresentation: resolveWorkspaceSession(mode), accountIdentity: { kind: 'hidden' as const } });
+  let { route, mode, administration = false, filesystemEnabled = true }: { route: WorkspaceRoute; mode?: 'local' | 'configured'; administration?: boolean; filesystemEnabled?: boolean } = $props();
+  const data = $derived({ sessionPresentation: resolveWorkspaceSession(mode), filesystemEnabled, accountIdentity: { kind: 'hidden' as const } });
 </script>
 
 <RootLayout {data}>

@@ -21,8 +21,10 @@ from umbod.core.permissions.domain import (
 
 __all__ = [
     "ApplyOperation",
+    "ApplyOperationWithoutNamespaces",
     "CreateNamespace",
     "DiscoverOperation",
+    "DiscoverOperationWithoutNamespaces",
     "InspectOperation",
     "ListConnectors",
     "ListGroups",
@@ -182,5 +184,13 @@ InspectOperation = Annotated[
 ]
 ApplyOperation = Annotated[
     UpdateConnector | UpdateGroupPermissions | CreateNamespace | UpdateNamespace,
+    Field(discriminator="operation"),
+]
+DiscoverOperationWithoutNamespaces = Annotated[
+    ListConnectors | ListGroups | ListPermissionTargets | SearchUsers,
+    Field(discriminator="operation"),
+]
+ApplyOperationWithoutNamespaces = Annotated[
+    UpdateConnector | UpdateGroupPermissions,
     Field(discriminator="operation"),
 ]

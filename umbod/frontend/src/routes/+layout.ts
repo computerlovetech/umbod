@@ -4,6 +4,6 @@ import { resolveWorkspaceSession } from '#lib/workspace/session-presentation.js'
 
 export const ssr = false;
 export const load = (async () => {
-  const { mode } = await publicConfigurationProvider.get();
-  return { sessionPresentation: resolveWorkspaceSession(mode), accountIdentity: { kind: 'hidden' as const } };
+  const { mode, filesystemEnabled } = await publicConfigurationProvider.get();
+  return { sessionPresentation: resolveWorkspaceSession(mode), filesystemEnabled, accountIdentity: { kind: 'hidden' as const } };
 }) satisfies LayoutLoad;

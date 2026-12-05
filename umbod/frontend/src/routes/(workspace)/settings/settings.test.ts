@@ -44,7 +44,7 @@ test.each([
 ])('marks $label as the current account destination', ({ id, current, label }): void => {
   route.id = id;
   const children = createRawSnippet(() => ({ render: () => '<div>Page content</div>' }));
-  const { body } = render(SettingsLayout, { props: { children, params: {}, data: { sessionPresentation: configuredWorkspaceSession, accountIdentity: { kind: 'hidden' } } } });
+  const { body } = render(SettingsLayout, { props: { children, params: {}, data: { sessionPresentation: configuredWorkspaceSession, accountIdentity: { kind: 'hidden' }, filesystemEnabled: true } } });
 
   expect(body).toContain('aria-label="Breadcrumb"');
   expect(body).toMatch(new RegExp(`<li aria-current="page"[^>]*>.*?${label}</li>`, 's'));
@@ -89,7 +89,7 @@ test('Local mode settings show token content without account navigation', (): vo
   route.id = '/(workspace)/settings/tokens';
   const children = createRawSnippet(() => ({ render: (): string => '<h2>Access tokens</h2>' }));
   const { body } = render(SettingsLayout, {
-    props: { children, params: {}, data: { sessionPresentation: resolveWorkspaceSession('local'), accountIdentity: { kind: 'hidden' } } }
+    props: { children, params: {}, data: { sessionPresentation: resolveWorkspaceSession('local'), accountIdentity: { kind: 'hidden' }, filesystemEnabled: true } }
   });
   expect(body).toContain('>Local settings</h1>');
   expect(body).toContain('>Access tokens</h2>');
@@ -127,7 +127,7 @@ test('Profile does not render personal information when workspace scope hides id
 
 test('Access tokens renders personal token management at the legacy anchor', (): void => {
   const { body, head } = render(TokensPage, {
-    props: { data: { sessionPresentation: configuredWorkspaceSession, accountIdentity: { kind: 'hidden' } }, params: {} }
+    props: { data: { sessionPresentation: configuredWorkspaceSession, accountIdentity: { kind: 'hidden' }, filesystemEnabled: true }, params: {} }
   });
   expect(head).toContain('<title>Access tokens · Account settings · Umbod</title>');
   expect(body).toContain('id="telemetry-tokens"');

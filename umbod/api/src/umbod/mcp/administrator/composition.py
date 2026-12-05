@@ -32,6 +32,7 @@ from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.filesystem.errors import PolicyUnavailable
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     DeleteSharedNamespace,
@@ -57,7 +58,10 @@ from umbod.mcp.tools import McpObservedToolRegistrar
 
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .operation_facade import AdministratorOperationFacade
-from .operation_registration import register_administrator_operation_tools
+from .operation_registration import (
+    register_administrator_operation_tools,
+    register_administrator_operation_tools_without_namespaces,
+)
 
 
 class _DeferredNamespaceManagement:
@@ -77,6 +81,24 @@ class _DeferredNamespaceManagement:
 
     async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> None:
         await self._create_management().delete(namespace_id, command)
+
+
+class _UnavailableNamespaceManagement:
+    """Stands in when the filesystem is disabled; its operations are not registered."""
+
+    async def list(self) -> list[SharedNamespaceView]:
+        raise PolicyUnavailable
+
+    async def create(self, command: CreateSharedNamespace) -> SharedNamespaceView:
+        raise PolicyUnavailable
+
+    async def save(
+        self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription
+    ) -> SharedNamespaceView:
+        raise PolicyUnavailable
+
+    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> None:
+        raise PolicyUnavailable
 
 
 async def _native_configuration_store(
@@ -142,11 +164,15 @@ async def register_configured_administrator_tools(
             database, catalog, reader, descriptions, group_permissions,
         ),
     )
-    namespaces = _DeferredNamespaceManagement(partial(
-        create_filesystem_namespace_management,
-        database=database,
-        issuer=filesystem_managed_issuer(settings),
-    ))
+    namespaces: NamespaceManagement = (
+        _DeferredNamespaceManagement(partial(
+            create_filesystem_namespace_management,
+            database=database,
+            issuer=filesystem_managed_issuer(settings),
+        ))
+        if settings.filesystem.enabled
+        else _UnavailableNamespaceManagement()
+    )
     membership_claim = settings.admin_authentication.membership_claim
     required_membership = settings.admin_authentication.required_membership
     access = AdministratorAccess(required_membership)
@@ -162,4 +188,9 @@ async def register_configured_administrator_tools(
         AdministratorChanges(access, configuration, permissions, namespaces),
         membership_claim,
     )
-    register_administrator_operation_tools(registrar, facade, membership_claim, required_membership)
+    register_tools = (
+        register_administrator_operation_tools
+        if settings.filesystem.enabled
+        else register_administrator_operation_tools_without_namespaces
+    )
+    register_tools(registrar, facade, membership_claim, required_membership)

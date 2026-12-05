@@ -58,3 +58,7 @@ InspectResult = ConnectorConfiguration | GroupPermissions
 ApplyResult = (
     ConnectorUpdated | PermissionsUpdated | NamespaceCreated | NamespaceUpdated
 )
+DiscoverResultWithoutNamespaces = (
+    ConnectorList | GroupList | PermissionTargets | UserMatches
+)
+ApplyResultWithoutNamespaces = ConnectorUpdated | PermissionsUpdated

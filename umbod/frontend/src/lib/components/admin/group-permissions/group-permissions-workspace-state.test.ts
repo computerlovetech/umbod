@@ -3,6 +3,7 @@ import { InMemoryNamespaceAdministration } from '../../../../../tests/support/fi
 import { deferred } from '#lib/files/fixtures.test-support.js';
 import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
 import { createWorkspace } from './workspace.test-support';
+import { GroupPermissionsRouteState } from './group-permissions-route-state.svelte';
 
 describe('persistent group permissions state', (): void => {
   it('loads connectors once and retains drafts across namespace tab activation', async (): Promise<void> => {
@@ -204,5 +205,24 @@ describe('persistent group permissions state', (): void => {
     state.activate('connectors');
     expect(state.connectors).toBeNull();
     expect(detail).not.toHaveBeenCalled();
+  });
+});
+
+describe('group permissions state without the filesystem', (): void => {
+  it('never requests shared namespaces when the filesystem address is opened', async (): Promise<void> => {
+    const namespaces = new InMemoryNamespaceAdministration([], ['a', 'b']);
+    const list = vi.spyOn(namespaces, 'list');
+    const { state, detail } = createWorkspace(undefined, namespaces);
+    const route = new GroupPermissionsRouteState(() => new URL('https://umbod.test/admin/access/permissions/filesystem?group=b'), () => false);
+    try {
+      state.activate(route.activeTab, route.requestedGroupId);
+      await vi.waitFor(() => expect(state.connectors?.editorStatus).toBe('ready'));
+      state.requestSelection('a');
+      await vi.waitFor(() => expect(detail).toHaveBeenCalledTimes(2));
+      expect(state.connectors?.selectedGroupId).toBe('a');
+      expect(list).not.toHaveBeenCalled();
+    } finally {
+      state.dispose();
+    }
   });
 });

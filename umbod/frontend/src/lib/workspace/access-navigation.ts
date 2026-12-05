@@ -19,6 +19,12 @@ export const accessSections = [
   { id: 'permissions', label: 'Permissions', href: accessPaths.connectors }
 ] as const;
 
+export type AccessSectionLink = (typeof accessSections)[number];
+
+export function accessSectionLinks(filesystemEnabled: boolean): readonly AccessSectionLink[] {
+  return filesystemEnabled ? accessSections : accessSections.filter((link): boolean => link.id !== 'namespaces');
+}
+
 export type GroupPermissionsTab = 'connectors' | 'filesystem';
 
 export function accessSection(pathname: string): (typeof accessSections)[number]['id'] {

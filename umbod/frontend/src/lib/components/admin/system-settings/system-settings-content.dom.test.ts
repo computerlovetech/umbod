@@ -63,13 +63,13 @@ const builtInMappings: ProviderGroupMappings = { mappings: [], source: 'built_in
 function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: FilesystemSettingsAdministration['get'] = async () => filesystemValue, mappings: MappingsDependencies = {
   providerGroupMappings: { get: async () => builtInMappings, update: async () => builtInMappings },
   groups: { list: async () => [] }
-}, portableConnectorSettings: PortableConnectorSettingsAdministration = { get: async () => ({ enabled: false }), update: async (body) => body }): (nextPath: string) => void {
+}, portableConnectorSettings: PortableConnectorSettingsAdministration = { get: async () => ({ enabled: false }), update: async (body) => body }, filesystemEnabled?: boolean): (nextPath: string) => void {
   const current = writable(new URL(path, origin).searchParams);
   const query = fromStore(current);
   const filesystemSettings: FilesystemSettingsAdministration = { get, update: async () => filesystemValue };
   component = mount(SystemSettingsContent, {
     target: document.body,
-    props: { get query(): URLSearchParams { return query.current; }, filesystemSettings, portableConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
+    props: { get query(): URLSearchParams { return query.current; }, filesystemEnabled, filesystemSettings, portableConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
   });
   return (nextPath: string): void => current.set(new URL(nextPath, origin).searchParams);
 }
@@ -819,4 +819,35 @@ test('keeps an added draft when save fails and prevents duplicate requests while
   expect(update).toHaveBeenNthCalledWith(2, {
     operation: 'set', mappings: [{ external_value: ' Level 1 Support ', group_id: 'registered-team' }]
   }, expect.any(AbortSignal));
+});
+
+test('has no filesystem section and opens on group mappings when the filesystem is off', async (): Promise<void> => {
+  const get = vi.fn<FilesystemSettingsAdministration['get']>(async () => filesystemValue);
+  const navigate = mountSettings(configuredDiagnostics(), settingsPath, get, undefined, undefined, false);
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Group mapping settings"] header h2')?.textContent).toBe('Group mappings'));
+
+  const sidebar = element('aside[aria-label="Settings sections"]');
+  expect([...sidebar.querySelectorAll('a')].map((link) => [link.querySelector('strong')?.textContent, link.getAttribute('href'), link.getAttribute('aria-current')])).toEqual([
+    ['Group mappings', mappingsPath, 'location'],
+    ['Agent diagnostics', reportingPath, null],
+    ['Portable connectors', portableConnectorsPath, null]
+  ]);
+  expect(sidebar.textContent).not.toContain('Filesystem');
+  expect(document.querySelector('[aria-label="Filesystem settings"]')).toBeNull();
+  expect(document.querySelector('input[aria-label="Require approval for MCP file deletion"]')).toBeNull();
+  expect(document.body.textContent).not.toMatch(/filesystem settings/i);
+
+  navigate(portableConnectorsPath);
+  await vi.waitFor(() => expect(document.querySelector('input[aria-label="Enable portable connector authoring"]')).not.toBeNull());
+  navigate(settingsPath);
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Group mapping settings"]')).not.toBeNull());
+  expect(get).not.toHaveBeenCalled();
+});
+
+test('keeps Filesystem as the default section when the setting is on', async (): Promise<void> => {
+  const get = vi.fn<FilesystemSettingsAdministration['get']>(async () => filesystemValue);
+  mountSettings(configuredDiagnostics(), settingsPath, get, undefined, undefined, true);
+  await vi.waitFor(() => expect(document.querySelector('input[aria-label="Require approval for MCP file deletion"]')).not.toBeNull());
+  expect(element('aside a[aria-current="page"]').textContent).toMatch(/Filesystem\s*1 setting/);
+  expect(get).toHaveBeenCalledOnce();
 });

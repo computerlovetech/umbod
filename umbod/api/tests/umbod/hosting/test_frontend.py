@@ -40,6 +40,7 @@ def frontend_client(assets_directory: Path) -> Iterator[TestClient]:
         mcp_origin="http://127.0.0.1:8411",
         filesystem_preview_max_bytes=1024,
         assets_directory=assets_directory,
+        filesystem_enabled=True,
     )
     with TestClient(app) as client:
         yield client
@@ -54,6 +55,7 @@ def test_local_configuration_is_public_same_origin_and_not_cached(frontend_clien
         "mode": "local",
         "apiBaseUrl": "/api",
         "mcpBaseUrl": "http://127.0.0.1:8411",
+        "filesystemEnabled": True,
         "filesystemPreviewMaxBytes": 1024,
         "logout": None,
     }
@@ -164,6 +166,7 @@ def test_frontend_registration_rejects_partial_build(tmp_path: Path, missing: st
             mcp_origin="http://127.0.0.1:8411",
             filesystem_preview_max_bytes=1024,
             assets_directory=tmp_path,
+            filesystem_enabled=True,
         )
 
 
@@ -185,4 +188,36 @@ def test_frontend_registration_rejects_invalid_public_configuration(
             mcp_origin=origin,
             filesystem_preview_max_bytes=preview_limit,
             assets_directory=assets_directory,
+            filesystem_enabled=True,
+        )
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_local_configuration_publishes_whether_the_filesystem_is_enabled(
+    assets_directory: Path, enabled: bool,
+) -> None:
+    app = FastAPI()
+    mount_frontend(
+        app,
+        mcp_origin="http://127.0.0.1:8411",
+        filesystem_preview_max_bytes=1024,
+        assets_directory=assets_directory,
+        filesystem_enabled=enabled,
+    )
+
+    with TestClient(app) as client:
+        assert client.get("/app-config.json").json()["filesystemEnabled"] is enabled
+
+
+@pytest.mark.parametrize("enabled", ["false", 0, None])
+def test_frontend_registration_rejects_non_boolean_filesystem_setting(
+    assets_directory: Path, enabled: object,
+) -> None:
+    with pytest.raises(ValueError, match="Filesystem enabled"):
+        mount_frontend(
+            FastAPI(),
+            mcp_origin="http://127.0.0.1:8411",
+            filesystem_preview_max_bytes=1024,
+            assets_directory=assets_directory,
+            filesystem_enabled=enabled,  # type: ignore[arg-type]
         )

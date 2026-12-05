@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 
+ENABLED_ENVIRONMENT_KEY = "UMBOD_FILESYSTEM_ENABLED"
 PREVIEW_ENVIRONMENT_KEY = "UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES"
 UPLOAD_ENVIRONMENT_KEY = "UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES"
 
@@ -28,21 +29,54 @@ def render(chart: str, values: dict[str, Any]) -> subprocess.CompletedProcess[st
         )
 
 
-def validate_environment(container: str, name: str, key: str, expected: int) -> None:
+def validate_environment(container: str, name: str, key: str, expected: int | str) -> None:
     matches = re.findall(rf'name: {key}\s+value: "([^"]+)"', container)
     require(matches == [str(expected)], f"{name} must receive exactly one shared {key}: {matches}")
     require(container.count(f"name: {key}\n") == 1, f"{name} must not duplicate {key}")
 
 
-def validate_shared_limits(rendered: str, upload: int, preview: int) -> None:
+def workloads(rendered: str) -> tuple[tuple[str, str], ...]:
     core = next(item for item in rendered.split("---") if "/templates/core-deployment.yaml" in item)
     frontend = next(item for item in rendered.split("---") if "/templates/frontend-deployment.yaml" in item)
     api, mcp = core.split("        - name: mcp\n")
-    for name, container in (("API", api), ("MCP and administrator", mcp)):
+    return (("API", api), ("MCP and administrator", mcp), ("frontend", frontend))
+
+
+def validate_shared_limits(rendered: str, upload: int, preview: int) -> None:
+    api, mcp, frontend = workloads(rendered)
+    for name, container in (api, mcp, frontend):
+        validate_environment(container, name, ENABLED_ENVIRONMENT_KEY, "true")
+    for name, container in (api, mcp):
         validate_environment(container, name, UPLOAD_ENVIRONMENT_KEY, upload)
         validate_environment(container, name, PREVIEW_ENVIRONMENT_KEY, preview)
-    validate_environment(frontend, "frontend", PREVIEW_ENVIRONMENT_KEY, preview)
-    require(UPLOAD_ENVIRONMENT_KEY not in frontend, "frontend must not receive the upload limit")
+    validate_environment(frontend[1], "frontend", PREVIEW_ENVIRONMENT_KEY, preview)
+    require(UPLOAD_ENVIRONMENT_KEY not in frontend[1], "frontend must not receive the upload limit")
+
+
+def validate_disabled_filesystem(chart: str) -> None:
+    explicit = render(chart, {"config": {"filesystem": {"enabled": True}}})
+    require(explicit.returncode == 0, explicit.stderr)
+    require(explicit.stdout == render(chart, {}).stdout, "explicitly enabled filesystem must render the default chart")
+    for filesystem in (
+        {"enabled": False},
+        {"enabled": False, "uploadMaxBytes": 11534336, "previewMaxBytes": 2097152},
+        {"enabled": False, "uploadMaxBytes": None, "previewMaxBytes": None},
+        {"enabled": False, "uploadMaxBytes": 0, "previewMaxBytes": "unused"},
+    ):
+        for hosting in ("shared", "separate"):
+            result = render(chart, {
+                "config": {"filesystem": filesystem},
+                "core": {"mcp": {"administrator": {"hosting": hosting}}},
+            })
+            require(result.returncode == 0, f"disabled filesystem must not enforce limits: {filesystem!r}: {result.stderr}")
+            for name, container in workloads(result.stdout):
+                validate_environment(container, name, ENABLED_ENVIRONMENT_KEY, "false")
+            for key in (UPLOAD_ENVIRONMENT_KEY, PREVIEW_ENVIRONMENT_KEY):
+                require(key not in result.stdout, f"disabled filesystem must not render {key}")
+    for invalid in ("no", "false", "true", 0, 1, None, [], {}):
+        result = render(chart, {"config": {"filesystem": {"enabled": invalid}}})
+        require(result.returncode != 0, f"invalid filesystem enabled value accepted: {invalid!r}")
+        require("enabled" in result.stderr, result.stderr)
 
 
 def validate_configured_limits(chart: str) -> None:
@@ -83,7 +117,7 @@ def validate_invalid_limits(chart: str) -> None:
 
 def validate_managed_environment(chart: str) -> None:
     for component in ("api", "mcp"):
-        for key in (UPLOAD_ENVIRONMENT_KEY, PREVIEW_ENVIRONMENT_KEY):
+        for key in (ENABLED_ENVIRONMENT_KEY, UPLOAD_ENVIRONMENT_KEY, PREVIEW_ENVIRONMENT_KEY):
             result = render(chart, {"core": {component: {"env": {key: "2097152"}}}})
             require(result.returncode != 0, f"{component} managed {key} override accepted")
             require(key in result.stderr, result.stderr)
@@ -93,6 +127,7 @@ def main() -> None:
     chart = sys.argv[1]
     validate_configured_limits(chart)
     validate_invalid_limits(chart)
+    validate_disabled_filesystem(chart)
     validate_managed_environment(chart)
 
 

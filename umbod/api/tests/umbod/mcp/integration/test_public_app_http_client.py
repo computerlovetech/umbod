@@ -34,6 +34,8 @@ from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
 from umbod.mcp.connectors.native.tools import ConnectorToolRuntimeStateSynchronizer, InMemoryConnectorToolRuntimeStateStore
 from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
+from umbod.mcp import public_app
+from umbod.mcp.filesystem import FilesystemVisibilityMiddleware
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
 from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, LocalConnectorRuntimeStateSourceStrategy
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
@@ -66,9 +68,9 @@ def _echo_connector() -> Connector:
         return f'Echo resource: {message}'
     return connector
 
-async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['flat', 'gateway', 'codemode']='flat') -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
+async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['flat', 'gateway', 'codemode']='flat', *, filesystem_enabled: bool=True) -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
     token = jwt.encode({'email': 'agent@example.com', 'groups': ['agents']}, key='', algorithm='none')
-    settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, stateless_http=True, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
+    settings = MCPAppSettings(filesystem={'preview_max_bytes': 37, 'enabled': filesystem_enabled}, rest={'metrics_enabled': False}, mcp=MCPSettings(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, stateless_http=True, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
     persistence_runtime = create_inmemory_runtime()
     runtime_resources.push_async_callback(persistence_runtime.shutdown)
     await persistence_runtime.readiness.ensure_ready()
@@ -166,10 +168,74 @@ async def test_agent_without_valid_authentication_is_rejected_during_http_initia
 @pytest.mark.asyncio
 async def test_public_application_wires_configured_filesystem_resource_limit(runtime_resources: AsyncExitStack) -> None:
     _app, _token, context, _publishing_store = await _build_public_app(runtime_resources)
-    templates = await context.mcp.list_resource_templates(run_middleware=False)
+    templates = await context.mcp.local_provider.list_resource_templates()
     filesystem_template = next(template for template in templates if template.name == "filesystem_file")
     assert context.settings.filesystem.preview_max_bytes == 37
     assert filesystem_template.description == "Current authorized file content, complete reads up to 37 bytes."
+
+
+_FILESYSTEM_TOOL_NAMES = {
+    'filesystem_browse', 'filesystem_upload', 'filesystem_begin_upload', 'filesystem_complete_upload',
+    'filesystem_replace_content', 'filesystem_delete_file', 'filesystem_share',
+    'filesystem_search_sharing_recipients', 'create_filesystem_file', 'create_filesystem_directory',
+    'get_filesystem_node', 'list_filesystem_children', 'update_filesystem_node',
+}
+
+
+def _installs_filesystem_visibility(context: PublicAppRuntimeContext) -> bool:
+    return any(isinstance(middleware, FilesystemVisibilityMiddleware) for middleware in context.mcp.middleware)
+
+
+@pytest.mark.asyncio
+async def test_public_application_registers_the_filesystem_by_default(runtime_resources: AsyncExitStack) -> None:
+    _app, _token, context, _publishing_store = await _build_public_app(runtime_resources)
+
+    registered = {tool.name for tool in await context.mcp.local_provider.list_tools()}
+    templates = {template.name for template in await context.mcp.local_provider.list_resource_templates()}
+
+    assert _FILESYSTEM_TOOL_NAMES <= registered
+    assert 'filesystem_file' in templates
+    assert context.mcp.filesystem_discovery_runtime is not None
+    assert _installs_filesystem_visibility(context)
+
+
+@pytest.mark.asyncio
+async def test_public_application_without_filesystem_registers_no_filesystem_surface(
+    runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse_content_driver(_config: object) -> None:
+        raise AssertionError('content storage must not be constructed without the filesystem')
+
+    monkeypatch.setattr(public_app, 'create_content_driver', refuse_content_driver)
+    app, token, context, _publishing_store = await _build_public_app(runtime_resources, filesystem_enabled=False)
+
+    registered = {tool.name for tool in await context.mcp.local_provider.list_tools()}
+    resources = await context.mcp.local_provider.list_resources()
+    templates = await context.mcp.local_provider.list_resource_templates()
+
+    assert registered.isdisjoint(_FILESYSTEM_TOOL_NAMES)
+    assert not any('filesystem' in name for name in registered)
+    assert not any('filesystem' in resource.name or str(resource.uri).startswith('umbod://filesystem') for resource in resources)
+    assert not any('filesystem' in template.name or 'filesystem' in template.uri_template for template in templates)
+    assert not hasattr(context.mcp, 'filesystem_discovery_runtime')
+    assert not _installs_filesystem_visibility(context)
+
+    async with app.router.lifespan_context(app):
+        assert context.mcp.runtime_projection_health.ready
+        assert not context.mcp.runtime_projection_health.failed
+        async with Client(_http_transport(app, token)) as client:
+            visible = {tool.name for tool in await client.list_tools()}
+            visible_templates = {template.name for template in await client.list_resource_templates()}
+            result = await client.call_tool('echo_echo_message', {'message': 'no files'})
+            with pytest.raises(ToolError):
+                await client.call_tool('filesystem_browse', {'request': {'operation': 'home'}})
+
+    assert visible.isdisjoint(_FILESYSTEM_TOOL_NAMES)
+    assert 'echo_echo_message' in visible
+    assert 'echo_message' in visible_templates
+    assert 'filesystem_file' not in visible_templates
+    assert result.is_error is False
+    assert result.structured_content == {'message': 'no files'}
 
 
 @pytest.mark.asyncio

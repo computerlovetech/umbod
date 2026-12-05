@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import assert_never
+from typing import assert_never, cast
 
 from umbod.core.administrator import (
     AdministratorAccessDenied,
@@ -232,3 +232,31 @@ class AdministratorOperationFacade:
                         operation=request.operation, result=namespace
                     )
             assert_never(request)
+
+
+class AdministratorOperationFacadeWithoutNamespaces:
+    """The same operations for an instance without the filesystem: no shared-namespace branches."""
+
+    def __init__(self, facade: AdministratorOperationFacade) -> None:
+        self._facade = facade
+
+    async def admin_discover(
+        self, request: inputs.DiscoverOperationWithoutNamespaces
+    ) -> results.DiscoverResultWithoutNamespaces:
+        return cast(
+            results.DiscoverResultWithoutNamespaces,
+            await self._facade.admin_discover(request),
+        )
+
+    async def admin_inspect(
+        self, request: inputs.InspectOperation
+    ) -> results.InspectResult:
+        return await self._facade.admin_inspect(request)
+
+    async def admin_apply(
+        self, request: inputs.ApplyOperationWithoutNamespaces
+    ) -> results.ApplyResultWithoutNamespaces:
+        return cast(
+            results.ApplyResultWithoutNamespaces,
+            await self._facade.admin_apply(request),
+        )

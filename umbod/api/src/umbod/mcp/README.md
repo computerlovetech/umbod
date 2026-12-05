@@ -8,7 +8,7 @@ description: "MCP application composition, capability exposure, authentication a
 
 - [config.py](./config.py) — MCP runtime, discovery, and tool exposure settings.
 - [auth_settings.py](./auth_settings.py) — OIDC and OAuth client storage settings.
-- [filesystem_settings.py](./filesystem_settings.py) — MCP file size limits, content backend selection, and approval settings.
+- [filesystem_settings.py](./filesystem_settings.py) — Filesystem enabled switch, MCP file size limits, content backend selection, and approval settings.
 - [__init__.py](./__init__.py) — Package exports.
 - [administrator/](./administrator/README.md) — Shared administrator tools and the dedicated administrator-only HTTP application.
 - [agent_instructions.py](./agent_instructions.py) — Agent setup guidance resource.
