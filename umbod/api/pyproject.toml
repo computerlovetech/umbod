@@ -21,6 +21,7 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "pyjwt[crypto]>=2.15.1",
     "python-multipart>=0.0.34",
+    "pyyaml>=6.0.3,<7",
     "starlette>=1.10.0",
     "typer>=0.29.1",
     "uvicorn[standard]>=0.54.0",
@@ -100,7 +101,6 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7,<8",
     "pytest-xdist>=3.8,<4",
-    "pyyaml>=6.0.3,<7",
     "ruff>=0.17.5",
 ]
 
