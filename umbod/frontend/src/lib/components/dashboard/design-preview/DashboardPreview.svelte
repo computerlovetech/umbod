@@ -13,12 +13,14 @@
   import DailyActivityChart from '#lib/components/shared/dashboard/visualizations/DailyActivityChart.svelte';
   import ToolRankingList from '#lib/components/shared/dashboard/visualizations/ToolRankingList.svelte';
 
+  let { filesystemEnabled = true }: { filesystemEnabled?: boolean } = $props();
+
   const state = new DashboardPreviewState();
 </script>
 
 <svelte:head><title>Dashboard design preview · Umbod</title></svelte:head>
 
-<WorkspaceShell {...workspacePresentation} navigationItems={workspaceNavigation(false)} activeItem="dashboard" accountFallback="Design preview" contentWidth="wide">
+<WorkspaceShell {...workspacePresentation} navigationItems={workspaceNavigation(false, filesystemEnabled)} activeItem="dashboard" accountFallback="Design preview" contentWidth="wide">
   <div class="preview-heading"><h1 class="admin-title">Dashboard</h1></div>
   <DashboardContainer title="Your usage">
     {#snippet actions()}

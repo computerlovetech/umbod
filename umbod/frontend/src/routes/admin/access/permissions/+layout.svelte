@@ -2,6 +2,7 @@
   import type { Snippet } from 'svelte';
   import { onDestroy, untrack } from 'svelte';
   import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
+  import { filesystemEnabled } from '#lib/admin/infrastructure/public-configuration.js';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import GroupPermissionsPage from '#lib/components/admin/group-permissions/GroupPermissionsPage.svelte';
@@ -14,7 +15,7 @@
   import type { LayoutData } from './$types';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
-  const route = new GroupPermissionsRouteState(() => new URL(page.url.href));
+  const route = new GroupPermissionsRouteState(() => new URL(page.url.href), () => filesystemEnabled(data));
   function updateGroupLink(id: string): void {
     const url = new URL(page.url.href);
     url.searchParams.set('group', id);
@@ -33,7 +34,7 @@
   onDestroy(state.dispose);
 </script>
 
-<GroupPermissionsPage activeTab={route.activeTab} selectedGroupId={state.selectedGroupId} target={route.initialTarget} description={route.description} backHref={route.backHref}>
+<GroupPermissionsPage activeTab={route.activeTab} selectedGroupId={state.selectedGroupId} target={route.initialTarget} filesystemEnabled={filesystemEnabled(data)} description={route.description} backHref={route.backHref}>
   <GroupPermissionsWorkspace {state}>
     {@render children()}
   </GroupPermissionsWorkspace>

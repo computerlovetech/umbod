@@ -25,11 +25,17 @@ export type LogoutConfiguration = z.infer<typeof logoutConfigurationSchema>;
 export const publicConfigurationSchema = z.object({
   mode: z.enum(['local', 'configured']).optional(),
   filesystemPreviewMaxBytes: previewConfigurationSchema.shape.filesystemPreviewMaxBytes.default(1048576),
+  filesystemEnabled: z.boolean().optional(),
   apiBaseUrl: publicBaseSchema,
   mcpBaseUrl: publicBaseSchema,
   logout: logoutConfigurationSchema.nullable().optional()
 });
 export type PublicConfiguration = z.infer<typeof publicConfigurationSchema>;
+
+/** The deployment includes the filesystem unless its public configuration explicitly turns it off. */
+export function filesystemEnabled(configuration: Pick<PublicConfiguration, 'filesystemEnabled'>): boolean {
+  return configuration.filesystemEnabled !== false;
+}
 
 export interface PublicConfigurationProvider {
   get(): Promise<PublicConfiguration>;

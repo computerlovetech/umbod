@@ -5,10 +5,11 @@
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import GroupPermissionsTabs from './GroupPermissionsTabs.svelte';
 
-  let { activeTab, selectedGroupId = null, target = null, description, backHref = null, actions, children }: {
+  let { activeTab, selectedGroupId = null, target = null, filesystemEnabled = true, description, backHref = null, actions, children }: {
     activeTab: GroupPermissionsTab;
     selectedGroupId?: string | null;
     target?: GroupPermissionsInitialTarget | null;
+    filesystemEnabled?: boolean;
     description: string;
     backHref?: string | null;
     actions?: Snippet;
@@ -22,7 +23,7 @@
   {/if}
   <SubpageContainer title="Permissions" headingId="group-permissions-title" headingLevel={2} lede={description} {actions}>
     {#snippet navigation()}
-      <GroupPermissionsTabs {activeTab} {selectedGroupId} {target} />
+      <GroupPermissionsTabs {activeTab} {selectedGroupId} {target} {filesystemEnabled} />
     {/snippet}
     {@render children()}
   </SubpageContainer>

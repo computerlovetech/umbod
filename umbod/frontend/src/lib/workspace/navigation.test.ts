@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { availableAccessSections } from './access-navigation';
 import { administrationNavigation, workspaceAccountLinks, workspaceNavigation } from './navigation';
 
 describe('contextual workspace navigation', (): void => {
@@ -38,5 +39,23 @@ describe('contextual workspace navigation', (): void => {
     ]);
     expect(new Set(administrationNavigation.map((link): string => link.id)).size).toBe(5);
     expect(administrationNavigation.filter((link): boolean => link.startsSection === true).map((link): string => link.href)).toEqual([]);
+  });
+});
+
+describe('navigation without the filesystem', (): void => {
+  test.each([false, true])('leaves Files out of the workspace links (administrator: %s)', (adminAllowed): void => {
+    const links = workspaceNavigation(adminAllowed, false);
+    expect(links.map((link): string => link.id)).toEqual(['dashboard', 'connectors', 'insights', 'gettingStarted', ...(adminAllowed ? ['administration'] : [])]);
+    expect(links.some((link): boolean => link.href === '/files')).toBe(false);
+  });
+
+  test('keeps Files when the filesystem is enabled', (): void => {
+    expect(workspaceNavigation(false, true)).toEqual(workspaceNavigation(false));
+    expect(workspaceNavigation(false, true).some((link): boolean => link.href === '/files')).toBe(true);
+  });
+
+  test('leaves Shared namespaces out of the Access sections only when the filesystem is off', (): void => {
+    expect(availableAccessSections(false).map((section): string => section.id)).toEqual(['groups', 'agentTokens', 'permissions']);
+    expect(availableAccessSections(true).map((section): string => section.id)).toEqual(['groups', 'namespaces', 'agentTokens', 'permissions']);
   });
 });

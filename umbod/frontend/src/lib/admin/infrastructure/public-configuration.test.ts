@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { BrowserPublicConfigurationProvider, InMemoryPublicConfigurationProvider, publicConfigurationSchema } from './public-configuration';
+import { BrowserPublicConfigurationProvider, filesystemEnabled, InMemoryPublicConfigurationProvider, publicConfigurationSchema } from './public-configuration';
 
 describe('public browser configuration', () => {
   test('loads validated public deployment keys once for concurrent consumers', async () => {
@@ -41,4 +41,14 @@ test.each([0, -1, 1.5, 9007199254740992, '257', null, '', Infinity, NaN])('rejec
 
 test.each([1, 257, Number.MAX_SAFE_INTEGER])('accepts safe positive preview limits %s', (filesystemPreviewMaxBytes: number): void => {
   expect(publicConfigurationSchema.parse({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes }).filesystemPreviewMaxBytes).toBe(filesystemPreviewMaxBytes);
+});
+
+describe('optional filesystem', () => {
+  test.each([[undefined, true], [true, true], [false, false]])('reads filesystemEnabled %s as enabled=%s', async (declared, enabled): Promise<void> => {
+    const provider = new BrowserPublicConfigurationProvider(vi.fn<typeof fetch>().mockResolvedValue(Response.json({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemEnabled: declared })));
+    expect(filesystemEnabled(await provider.get())).toBe(enabled);
+  });
+  test.each(['false', 0, null])('rejects the non-boolean value %s instead of guessing', (declared): void => {
+    expect(publicConfigurationSchema.safeParse({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemEnabled: declared }).success).toBe(false);
+  });
 });

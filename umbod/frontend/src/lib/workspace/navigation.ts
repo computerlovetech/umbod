@@ -114,6 +114,7 @@ export function participatesInWorkspaceNavigation(pathname: string): boolean {
   return workspaceRoots.some((root): boolean => isWithin(pathname, root));
 }
 
-export function workspaceNavigation(adminAllowed: boolean): readonly WorkspaceNavigationItem[] {
-  return adminAllowed ? administratorWorkspaceNavigation : dashboardNavigation;
+export function workspaceNavigation(adminAllowed: boolean, filesystemEnabled = true): readonly WorkspaceNavigationItem[] {
+  const items = adminAllowed ? administratorWorkspaceNavigation : dashboardNavigation;
+  return filesystemEnabled ? items : items.filter((item): boolean => item.id !== 'files');
 }

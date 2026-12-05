@@ -7,10 +7,10 @@ const targetValue = z.string().min(1).max(200).regex(/^[^\u0000-\u001F\u007F]+$/
 const targetSchema = z.object({ connectorId: targetValue, operationId: targetValue });
 
 export class GroupPermissionsRouteState {
-  constructor(private readonly location: () => URL) {}
+  constructor(private readonly location: () => URL, private readonly filesystemEnabled: () => boolean = (): boolean => true) {}
 
   get activeTab(): GroupPermissionsTab {
-    return matchedPathname(this.location().pathname) === accessPaths.filesystem ? 'filesystem' : 'connectors';
+    return this.filesystemEnabled() && matchedPathname(this.location().pathname) === accessPaths.filesystem ? 'filesystem' : 'connectors';
   }
 
   get requestedGroupId(): string | null {
@@ -18,7 +18,9 @@ export class GroupPermissionsRouteState {
   }
 
   get description(): string {
-    return 'Choose a group to manage connector permissions and shared namespace access.';
+    return this.filesystemEnabled()
+      ? 'Choose a group to manage connector permissions and shared namespace access.'
+      : 'Choose a group to manage connector permissions.';
   }
 
   get initialTarget(): GroupPermissionsInitialTarget | null {
