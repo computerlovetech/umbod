@@ -19,6 +19,15 @@ if [[ "${UMBOD_TEST_CONTENT_BACKEND}" == "s3" ]]; then
     export UMBOD_TEST_AWS_ACCESS_KEY_ID="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
     export UMBOD_TEST_AWS_SECRET_ACCESS_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 fi
+export UMBOD_TEST_FILESYSTEM_ENABLED="${UMBOD_TEST_FILESYSTEM_ENABLED:-true}"
+if [[ "${UMBOD_TEST_FILESYSTEM_ENABLED}" != "true" && "${UMBOD_TEST_FILESYSTEM_ENABLED}" != "false" ]]; then
+    printf '%s\n' 'UMBOD_TEST_FILESYSTEM_ENABLED must be true or false' >&2
+    exit 1
+fi
+if [[ "${UMBOD_TEST_FILESYSTEM_ENABLED}" == "false" && "${UMBOD_TEST_CONTENT_BACKEND}" != "local" ]]; then
+    printf '%s\n' 'UMBOD_TEST_FILESYSTEM_ENABLED=false does not use content storage; leave UMBOD_TEST_CONTENT_BACKEND unset' >&2
+    exit 1
+fi
 api_b_forward_pid=""
 api_forward_pid=""
 otlp_forward_pid=""
@@ -148,6 +157,7 @@ helm --kube-context "${kube_context}" install "${release_name}" "${chart_directo
     --values "${chart_directory}/ci/kind-values.yaml" \
     --values "${script_directory}/values.yaml" \
     --set "config.filesystem.previewMaxBytes=${UMBOD_TEST_FILESYSTEM_PREVIEW_MAX_BYTES}" \
+    --set "config.filesystem.enabled=${UMBOD_TEST_FILESYSTEM_ENABLED}" \
     --set-string "core.mcp.administrator.baseUrl=${UMBOD_TEST_ADMIN_MCP_URL%/mcp}" \
     --wait --timeout 5m
 helm --kube-context "${kube_context}" test "${release_name}" --logs --timeout 2m
@@ -187,6 +197,19 @@ for attempt in $(seq 1 30); do
 done
 
 python3 "${script_directory}/bootstrap.py"
+if [[ "${UMBOD_TEST_FILESYSTEM_ENABLED}" == "false" ]]; then
+    # The filesystem-off run replaces the live suites, which assume the filesystem, with one focused check.
+    for container_name in api mcp; do
+        kubectl --context "${kube_context}" exec deployment/umbod-core --container "${container_name}" -- \
+            python -c 'import os; assert os.environ["UMBOD_FILESYSTEM_ENABLED"] == "false"'
+    done
+    (cd "${app_directory}/api" && uv run --locked python "${script_directory}/check_filesystem_disabled.py")
+    for container_name in api mcp; do
+        kubectl --context "${kube_context}" logs deployment/umbod-core --container "${container_name}" \
+            | python3 "${script_directory}/check_secret_logs.py"
+    done
+    exit 0
+fi
 (cd "${app_directory}/api" && uv run --locked pytest live_runtime_tests --ignore=live_runtime_tests/test_running_personal_usage.py --ignore=live_runtime_tests/test_running_personal_mcp_execution.py --ignore=live_runtime_tests/test_running_personal_oauth_setup.py --ignore=live_runtime_tests/test_running_personal_oauth_policy.py --ignore=live_runtime_tests/test_running_personal_tools_policy.py --ignore=live_runtime_tests/test_running_user_catalogue.py --ignore=live_runtime_tests/test_running_user_profile.py --ignore=live_runtime_tests/test_running_filesystem.py --ignore=live_runtime_tests/test_running_filesystem_uploads.py --ignore=live_runtime_tests/test_running_filesystem_homes.py --ignore=live_runtime_tests/test_running_filesystem_s3.py --ignore=live_runtime_tests/test_running_provider_group_mappings.py --ignore=live_runtime_tests/test_running_portable_connector_drafts.py --ignore=live_runtime_tests/test_running_portable_tools.py)
 kubectl --context "${kube_context}" logs deployment/umbod-core --container api \
     | python3 "${script_directory}/check_telemetry_logs.py"
