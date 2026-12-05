@@ -119,7 +119,8 @@ With the filesystem off:
 - Agents see no filesystem tools or file resources, and the administrator MCP has no shared namespace operations.
 - The file API and upload transfers return `404`.
 - The workspace has no **Files** page and no filesystem parts in **Permissions** and **System Settings**.
-- Upload and preview limits and the [S3 settings](s3.md) are not checked or used, and `umbod migrate files-to-s3` stops with an error.
+- The content storage settings, including the [S3 settings](s3.md), are not checked, and Umbod does not contact content storage. `umbod migrate files-to-s3` stops with an error.
+- The upload and preview limits are not used. The Helm chart does not check or pass them. If you set `UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES` or `UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES` yourself, they must still be valid.
 
 Turning the filesystem off deletes nothing. Files, shares, and namespaces stay in the database and in content storage, and are available again when you turn it back on. Keep [backing up](#back-up-and-upgrade) both while it is off.
 

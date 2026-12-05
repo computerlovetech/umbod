@@ -9,7 +9,7 @@ description: "Service startup, configuration inspection, connector validation an
 - [__init__.py](./__init__.py) — Package exports.
 - [api.py](./api.py) — REST service commands.
 - [cleanup.py](./cleanup.py) — Explicit one-shot retention jobs and shared persistence lifetime.
-- [config.py](./config.py) — Configuration inspection commands.
+- [config.py](./config.py) — Configuration inspection commands; the summary names the filesystem only when it is disabled.
 - [connectors.py](./connectors.py) — Structural connector validation with Python/SDK environment identification and explicit verification limits.
 - [local.py](./local.py) — Launches the standalone workspace, passes the filesystem setting to its frontend, and announces loopback URLs after startup.
 - [main.py](./main.py) — Command registration.

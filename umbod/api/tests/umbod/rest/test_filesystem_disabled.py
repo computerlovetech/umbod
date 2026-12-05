@@ -155,3 +155,35 @@ def test_dormant_filesystem_grant_still_blocks_group_deletion_when_disabled() ->
 
         assert client.delete("/api/admin/groups/team").status_code == 204
         assert client.get("/api/admin/groups").json() == {"groups": []}
+
+
+def test_turning_the_filesystem_off_and_on_again_keeps_its_data(tmp_path: Path) -> None:
+    store = {"type": "sqlite", "sqlite_path": str(tmp_path / "umbod.sqlite3")}
+    content = {"type": "local", "directory": str(tmp_path / "content")}
+
+    def restarted(*, filesystem_enabled: bool) -> TestClient:
+        settings = APISettings(
+            admin_authentication={"mode": "simulation", "simulated_admin": True},
+            connector_store=store,
+            rest={"metrics_enabled": False},
+            filesystem={"enabled": filesystem_enabled, "content": content},
+        )
+        return TestClient(create_app(settings=settings, connector_registrations=[]))
+
+    with restarted(filesystem_enabled=True) as client:
+        created = client.post("/api/admin/filesystem/namespaces", json={"name": "Kept", "groups": []})
+        assert created.status_code in (200, 201), created.text
+        home = client.post("/api/me/filesystem/home")
+        assert home.status_code == 200, home.text
+    stored = sorted(path.name for path in tmp_path.rglob("*") if path.is_file())
+
+    with restarted(filesystem_enabled=False) as client:
+        assert client.get("/api/admin/filesystem/namespaces").status_code == 404
+        assert client.post("/api/me/filesystem/home").status_code == 404
+        assert client.get("/api/admin/groups").status_code == 200
+    assert sorted(path.name for path in tmp_path.rglob("*") if path.is_file()) == stored
+
+    with restarted(filesystem_enabled=True) as client:
+        namespaces = client.get("/api/admin/filesystem/namespaces").json()["namespaces"]
+        assert [namespace["id"] for namespace in namespaces if namespace["name"] == "Kept"] == [created.json()["id"]]
+        assert client.post("/api/me/filesystem/home").json() == home.json()

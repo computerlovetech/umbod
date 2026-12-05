@@ -48,13 +48,29 @@ def _merge_mappings(base: dict[str, Any], addition: dict[str, Any]) -> dict[str,
     return merged
 
 
-def _merge_schema(schema: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+def _default_else_branch(schema: dict[str, Any], values: Any) -> list[dict[str, Any]]:
+    """The "else" branch, when the default values show that it is the one in force.
+
+    Only conditions made of "const" checks are decided, such as limits that apply unless a feature is off.
+    """
+    condition = schema.get("if")
+    if "else" not in schema or not isinstance(condition, dict) or not isinstance(values, dict):
+        return []
+    checks = condition.get("properties")
+    if set(condition) != {"properties"} or not isinstance(checks, dict) or not checks:
+        return []
+    if any(not isinstance(check, dict) or set(check) != {"const"} for check in checks.values()):
+        return []
+    holds = all(key not in values or values[key] == check["const"] for key, check in checks.items())
+    return [] if holds else [schema["else"]]
+
+
+def _merge_schema(schema: dict[str, Any], definitions: dict[str, Any], values: Any = None) -> dict[str, Any]:
     resolved: dict[str, Any] = {}
     reference = schema.get("$ref")
     if isinstance(reference, str):
         resolved = _merge_mappings(resolved, definitions[reference.rsplit("/", maxsplit=1)[-1]])
-    # An "else" branch holds the constraints of the default state, such as limits that apply unless a feature is off.
-    for part in (*schema.get("allOf", []), *([schema["else"]] if "else" in schema else [])):
+    for part in (*schema.get("allOf", []), *_default_else_branch(schema, values)):
         resolved = _merge_mappings(resolved, _merge_schema(part, definitions))
     return _merge_mappings(resolved, {key: value for key, value in schema.items() if key not in {"$ref", "allOf", "if", "else"}})
 
@@ -82,11 +98,11 @@ def _reference_rows(
     prefix: str = "",
 ) -> list[str]:
     rows: list[str] = []
-    resolved_schema = _merge_schema(schema, definitions)
+    resolved_schema = _merge_schema(schema, definitions, values)
     properties = resolved_schema.get("properties", {})
     for key, value in values.items():
         path = f"{prefix}.{key}" if prefix else key
-        property_schema = _merge_schema(properties.get(key, {}), definitions)
+        property_schema = _merge_schema(properties.get(key, {}), definitions, value)
         if isinstance(value, dict) and value:
             rows.extend(_reference_rows(value, property_schema, definitions, path))
             continue

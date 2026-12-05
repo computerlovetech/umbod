@@ -53,6 +53,21 @@ def test_config_show_summary_remains_backward_compatible(
     assert result["oidc"] == {"provider": "google"}
 
 
+def test_config_show_reports_a_disabled_filesystem(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _run_show(capsys, advanced=True)["filesystem"]["enabled"] is True
+    monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", "false")
+
+    summary = _run_show(capsys, advanced=False)
+    advanced = _run_show(capsys, advanced=True)
+
+    assert summary["filesystem"] == {"enabled": False}
+    assert advanced["filesystem"]["enabled"] is False
+    assert advanced["filesystem"]["content"] == {"type": "inmemory"}
+
+
 def test_config_show_advanced_uses_public_allow_list(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

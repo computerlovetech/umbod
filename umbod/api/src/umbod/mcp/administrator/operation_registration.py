@@ -10,21 +10,41 @@ from .operation_facade import (
     AdministratorOperationFacadeWithoutNamespaces,
 )
 
-_DISCOVER_WITHOUT_NAMESPACES = (
-    "Discover administration targets. Set request.operation to list_connectors, list_groups, "
-    "list_permission_targets, or search_users. Search users by a nonblank "
+_DISCOVER_OPERATIONS = "list_connectors, list_groups, list_permission_targets, "
+_DISCOVER_USERS = (
+    "Search users by a nonblank "
     "name or email query; only users observed by Umbod are included. Use exact IDs from results."
 )
-_APPLY_WITHOUT_NAMESPACES = (
-    "Apply one administration change. Set request.operation to update_connector_configuration "
-    "or update_group_permissions. Connector and group changes "
+_DISCOVER = (
+    "Discover administration targets. Set request.operation to " + _DISCOVER_OPERATIONS
+    + "search_users, or list_namespaces. " + _DISCOVER_USERS
+    + " List namespaces returns shared namespace policies and current revisions."
+)
+_DISCOVER_WITHOUT_NAMESPACES = (
+    "Discover administration targets. Set request.operation to " + _DISCOVER_OPERATIONS
+    + "or search_users. " + _DISCOVER_USERS
+)
+_APPLY_PATCHES = (
+    "Connector and group changes "
     "are patches; omitted targets stay unchanged. Connector activation and policy changes may "
     "target the same tool, but do not repeat targets within an operation type, send multiple "
     "description operations, or repeat group IDs or capability targets within a group. Empty "
     "connector operations only read; a group patch needs at least one change. Enabled adds a "
     "grant; disabled removes it (not a deny). Read connector revisions before changing "
     "invocation policies (tools only) or descriptions. "
-    "If the outcome is uncertain, inspect current state before retrying."
+)
+_APPLY_UNCERTAIN = "If the outcome is uncertain, inspect current state before retrying."
+_APPLY = (
+    "Apply one administration change. Set request.operation to update_connector_configuration, "
+    "update_group_permissions, create_namespace, or update_namespace. " + _APPLY_PATCHES
+    + "Namespace updates "
+    "replace the full group list and require expected_revision. To change a namespace description, "
+    "also send expected_root_revision; omit both description fields to preserve it, or send an empty "
+    "description to clear it. " + _APPLY_UNCERTAIN
+)
+_APPLY_WITHOUT_NAMESPACES = (
+    "Apply one administration change. Set request.operation to update_connector_configuration "
+    "or update_group_permissions. " + _APPLY_PATCHES + _APPLY_UNCERTAIN
 )
 
 
@@ -38,12 +58,7 @@ def register_administrator_operation_tools(
     registrar.register(
         facade.admin_discover,
         name="admin_discover",
-        description=(
-            "Discover administration targets. Set request.operation to list_connectors, list_groups, "
-            "list_permission_targets, search_users, or list_namespaces. Search users by a nonblank "
-            "name or email query; only users observed by Umbod are included. Use exact IDs from results. "
-            "List namespaces returns shared namespace policies and current revisions."
-        ),
+        description=_DISCOVER,
         auth=authorization,
         builtin_response=True,
     )
@@ -51,19 +66,7 @@ def register_administrator_operation_tools(
     registrar.register(
         facade.admin_apply,
         name="admin_apply",
-        description=(
-            "Apply one administration change. Set request.operation to update_connector_configuration, "
-            "update_group_permissions, create_namespace, or update_namespace. Connector and group changes "
-            "are patches; omitted targets stay unchanged. Connector activation and policy changes may "
-            "target the same tool, but do not repeat targets within an operation type, send multiple "
-            "description operations, or repeat group IDs or capability targets within a group. Empty "
-            "connector operations only read; a group patch needs at least one change. Enabled adds a "
-            "grant; disabled removes it (not a deny). Read connector revisions before changing "
-            "invocation policies (tools only) or descriptions. Namespace updates "
-            "replace the full group list and require expected_revision. To change a namespace description, "
-            "also send expected_root_revision; omit both description fields to preserve it, or send an empty "
-            "description to clear it. If the outcome is uncertain, inspect current state before retrying."
-        ),
+        description=_APPLY,
         auth=authorization,
         builtin_response=True,
     )

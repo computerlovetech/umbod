@@ -168,7 +168,7 @@ async def test_agent_without_valid_authentication_is_rejected_during_http_initia
 @pytest.mark.asyncio
 async def test_public_application_wires_configured_filesystem_resource_limit(runtime_resources: AsyncExitStack) -> None:
     _app, _token, context, _publishing_store = await _build_public_app(runtime_resources)
-    templates = await context.mcp.local_provider.list_resource_templates()
+    templates = await context.mcp.list_resource_templates(run_middleware=False)
     filesystem_template = next(template for template in templates if template.name == "filesystem_file")
     assert context.settings.filesystem.preview_max_bytes == 37
     assert filesystem_template.description == "Current authorized file content, complete reads up to 37 bytes."

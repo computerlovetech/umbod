@@ -52,7 +52,10 @@ class ShowCommand:
 
 
 def _summary_view(data: dict[str, Any]) -> dict[str, Any]:
+    # The summary keeps its established sections; a disabled filesystem is the one addition, so it is not missed.
+    filesystem = {} if data["filesystem"]["enabled"] else {"filesystem": {"enabled": False}}
     return {
+        **filesystem,
         "runtime": data["runtime"],
         "endpoints": data["endpoints"],
         "connector_store": {"type": data["connector_store"]["type"]},
