@@ -12,6 +12,22 @@ from umbod.infrastructure import S3ContentConfig, migrate_local_content
 app = typer.Typer(help="Offline deployment data migrations.", no_args_is_help=True)
 
 
+def _migration_operator(offline: bool) -> OperatorSettings:
+    try:
+        operator = OperatorSettings(_env_file=".env")
+    except ValueError:
+        if offline:
+            raise
+    else:
+        if not operator.filesystem_enabled:
+            typer.echo("The filesystem is disabled (UMBOD_FILESYSTEM_ENABLED=false). No content was migrated.", err=True)
+            raise typer.Exit(code=2)
+        if offline:
+            return operator
+    typer.echo("Stop all file writers, then pass --offline to confirm.", err=True)
+    raise typer.Exit(code=2)
+
+
 class FilesToS3Command:
     __name__ = "files_to_s3"
     __signature__ = Signature(
@@ -48,11 +64,8 @@ class FilesToS3Command:
     )
 
     def __call__(self, source: str, dry_run: bool, offline: bool) -> None:
-        if not offline:
-            typer.echo("Stop all file writers, then pass --offline to confirm.", err=True)
-            raise typer.Exit(code=2)
         try:
-            operator = OperatorSettings(_env_file=".env")
+            operator = _migration_operator(offline)
             content = build_app_config(operator).filesystem.content
             if not isinstance(content, S3FilesystemContentConfig):
                 typer.echo("Migration requires a configured S3 content backend.", err=True)

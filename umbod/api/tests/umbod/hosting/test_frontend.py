@@ -40,6 +40,7 @@ def frontend_client(assets_directory: Path) -> Iterator[TestClient]:
         mcp_origin="http://127.0.0.1:8411",
         filesystem_preview_max_bytes=1024,
         assets_directory=assets_directory,
+        filesystem_enabled=True,
     )
     with TestClient(app) as client:
         yield client
@@ -57,6 +58,25 @@ def test_local_configuration_is_public_same_origin_and_not_cached(frontend_clien
         "filesystemPreviewMaxBytes": 1024,
         "logout": None,
     }
+
+
+@pytest.mark.parametrize(("enabled", "expected"), [(True, {}), (False, {"filesystemEnabled": False})])
+def test_local_configuration_reports_a_disabled_filesystem(
+    assets_directory: Path, enabled: bool, expected: dict[str, bool],
+) -> None:
+    app = FastAPI()
+    mount_frontend(
+        app,
+        mcp_origin="http://127.0.0.1:8411",
+        filesystem_preview_max_bytes=1024,
+        assets_directory=assets_directory,
+        filesystem_enabled=enabled,
+    )
+
+    with TestClient(app) as client:
+        public_config = client.get("/app-config.json").json()
+
+    assert {key: value for key, value in public_config.items() if key == "filesystemEnabled"} == expected
 
 
 @pytest.mark.parametrize("path", ["/", "/admin/connectors/test/configuration", "/200.html"])
@@ -164,6 +184,7 @@ def test_frontend_registration_rejects_partial_build(tmp_path: Path, missing: st
             mcp_origin="http://127.0.0.1:8411",
             filesystem_preview_max_bytes=1024,
             assets_directory=tmp_path,
+            filesystem_enabled=True,
         )
 
 
@@ -185,4 +206,5 @@ def test_frontend_registration_rejects_invalid_public_configuration(
             mcp_origin=origin,
             filesystem_preview_max_bytes=preview_limit,
             assets_directory=assets_directory,
+            filesystem_enabled=True,
         )

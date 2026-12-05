@@ -103,6 +103,28 @@ async def test_local_mcp_exposes_administrator_tools_on_the_existing_endpoint(
     await mcp_server.serve_mcp(settings, LOOPBACK, settings.mcp.port, asyncio.Event())
 
 
+def test_local_runtime_has_the_filesystem_unless_the_setting_turns_it_off(
+    tmp_path: Path, monkeypatch: MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("UMBOD_FILESYSTEM_ENABLED", raising=False)
+    default = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
+    monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", "false")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_CONTENT_BACKEND", "s3")
+    disabled = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
+
+    assert default.filesystem.enabled is True
+    assert default.filesystem.content.type == "local"
+    assert disabled.filesystem.enabled is False
+    assert disabled.filesystem.content.type == "inmemory"
+
+
+def test_local_runtime_rejects_an_invalid_filesystem_setting(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", "sometimes")
+
+    with pytest.raises(ValueError, match="filesystem_enabled"):
+        configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
+
+
 def test_local_runtime_reuses_its_secret_across_restarts(tmp_path: Path) -> None:
     first = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
     restarted = configure_local_runtime(tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False)
@@ -130,6 +152,7 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
             mount = partial(
                 mount_frontend, assets_directory=assets, mcp_origin=settings.endpoints.mcp_base_url,
                 filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
+                filesystem_enabled=settings.filesystem.enabled,
             )
             ready = asyncio.Event()
             ready_task = asyncio.create_task(ready.wait())
