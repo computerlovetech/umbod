@@ -8,7 +8,7 @@ description: "MCP application composition, capability exposure, authentication a
 
 - [config.py](./config.py) — MCP runtime, discovery, and tool exposure settings.
 - [auth_settings.py](./auth_settings.py) — OIDC and OAuth client storage settings.
-- [filesystem_settings.py](./filesystem_settings.py) — MCP file size limits, content backend selection, and approval settings.
+- [filesystem_settings.py](./filesystem_settings.py) — Filesystem enabled switch, file size limits, content backend selection, and approval settings.
 - [__init__.py](./__init__.py) — Package exports.
 - [administrator/](./administrator/README.md) — Shared administrator tools and the dedicated administrator-only HTTP application.
 - [agent_instructions.py](./agent_instructions.py) — Agent setup guidance resource.
@@ -32,7 +32,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [portable_draft_names.py](./portable_draft_names.py) — Reserved private names for portable authoring and submission.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — Startup-scoped compatibility adapter for bounded HTTP bodies, preserving FastMCP authentication and sessions.
-- [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, and lifecycle ownership of persistence and the HTTP client shared by event polling and native data readers.
+- [public_app.py](./public_app.py) — Public app assembly, optional filesystem registration, administrator eligibility, and ownership of persistence and the shared HTTP client.
 - [responses/](./responses/README.md) — Built-in outcome metadata, safe argument issues, and explicit operation progress.
 - [runtime_adapters.py](./runtime_adapters.py) — Explicit production construction for injected invocation adapters.
 - [runtime_options.py](./runtime_options.py) — Runtime composition options.

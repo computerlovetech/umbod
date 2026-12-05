@@ -149,7 +149,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
     server = FastMCP("configuration-test")
     register_administrator_operation_tools(
         McpObservedToolRegistrar(server, Mock(spec=McpInvocationPublisher)),
-        facade, "groups", "umbod-administrators",
+        facade, "groups", "umbod-administrators", filesystem_enabled=True,
     )
     target = {"connector_kind": kind, "connector_id": "inventory"}
     operations = [

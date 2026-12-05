@@ -162,4 +162,7 @@ async def register_configured_administrator_tools(
         AdministratorChanges(access, configuration, permissions, namespaces),
         membership_claim,
     )
-    register_administrator_operation_tools(registrar, facade, membership_claim, required_membership)
+    register_administrator_operation_tools(
+        registrar, facade, membership_claim, required_membership,
+        filesystem_enabled=settings.filesystem.enabled,
+    )

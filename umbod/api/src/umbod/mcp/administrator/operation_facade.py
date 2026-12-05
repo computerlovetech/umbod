@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import assert_never
+from typing import assert_never, cast
 
 from umbod.core.administrator import (
     AdministratorAccessDenied,
@@ -160,6 +160,13 @@ class AdministratorOperationFacade:
                     )
             assert_never(request)
 
+    async def admin_discover_without_namespaces(
+        self, request: inputs.DiscoverOperationWithoutNamespaces
+    ) -> results.DiscoverResultWithoutNamespaces:
+        return cast(
+            results.DiscoverResultWithoutNamespaces, await self.admin_discover(request)
+        )
+
     async def admin_inspect(
         self, request: inputs.InspectOperation
     ) -> results.InspectResult:
@@ -184,6 +191,13 @@ class AdministratorOperationFacade:
                         operation=request.operation, result=grants
                     )
             assert_never(request)
+
+    async def admin_apply_without_namespaces(
+        self, request: inputs.ApplyOperationWithoutNamespaces
+    ) -> results.ApplyResultWithoutNamespaces:
+        return cast(
+            results.ApplyResultWithoutNamespaces, await self.admin_apply(request)
+        )
 
     async def admin_apply(self, request: inputs.ApplyOperation) -> results.ApplyResult:
         with self._operation() as principal:
