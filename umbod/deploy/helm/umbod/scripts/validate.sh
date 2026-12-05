@@ -136,4 +136,8 @@ python3 "${chart_directory}/scripts/validate-telemetry.py" "${chart_directory}"
 python3 "${chart_directory}/scripts/validate-mcp-administrator.py" "${chart_directory}"
 python3 "${chart_directory}/scripts/validate-mcp-public-ip.py" "${chart_directory}"
 python3 "${chart_directory}/scripts/validate-filesystem-limits.py" "${chart_directory}"
+helm lint --strict "${chart_directory}" -f "${chart_directory}/ci/ci-values.yaml" --set config.filesystem.enabled=false
+helm template umbod "${chart_directory}" -f "${chart_directory}/ci/ci-values.yaml" --set config.filesystem.enabled=false > "${workspace_directory}/filesystem-disabled.yaml"
+kubeconform -strict -summary "${workspace_directory}/filesystem-disabled.yaml"
+python3 "${chart_directory}/scripts/validate-rendered.py" "${workspace_directory}/filesystem-disabled.yaml"
 helm package "${chart_directory}" --destination "${workspace_directory}"

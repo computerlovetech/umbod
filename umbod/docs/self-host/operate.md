@@ -116,7 +116,45 @@ Approve only origins you trust with the credential. The broker supplies it to th
 
 API and MCP run in one Pod and share one data volume. The workspace runs separately.
 
+## Turn the filesystem off
+
+Every instance has the [filesystem](../use/files.md) unless you turn it off. Turn it off when the instance should only serve connectors.
+
+| Installation | Setting | Default |
+| --- | --- | --- |
+| Helm | `config.filesystem.enabled` | `true` |
+| Docker Compose | `UMBOD_FILESYSTEM_ENABLED` in `.env` | `true` |
+| Other deployments | `UMBOD_FILESYSTEM_ENABLED` on the API, MCP, and workspace containers | `true` |
+
+With Helm, set the value and rerun the install command:
+
+```yaml
+config:
+  filesystem:
+    enabled: false
+```
+
+The value must be a YAML boolean. The chart rejects the string `"false"`, and it rejects `UMBOD_FILESYSTEM_ENABLED` in `core.api.env` and `core.mcp.env`. Umbod reads the setting at startup, so a change takes effect when the containers restart. There is no switch in the workspace.
+
+With the filesystem off:
+
+| Part | Behaviour |
+| --- | --- |
+| MCP | The [filesystem tools](../reference/built-in-tools.md#filesystem-tools), the sharing tools, and the file resources are not listed. Calling one fails as an unknown tool |
+| Administrator MCP | The shared namespace operations are not offered. Other operations work as before |
+| REST API | The [file endpoints](../reference/rest-api.md#files), including the upload transfer route, return `404` |
+| Workspace | There is no **Files** page, no **Filesystem** tab under group permissions, and no filesystem section in **System settings** |
+| Configuration | Umbod does not read or check the file content settings, such as the [S3 bucket](s3.md), and does not contact content storage. The chart does not require or check `config.filesystem.uploadMaxBytes` and `previewMaxBytes` |
+
+Connectors, permissions, and all other tools are unchanged.
+
+**Turning the filesystem off keeps your data.** File records stay in the database and file contents stay on the volume or in the S3 bucket. Nothing is deleted. Set the value back to `true` and restart, and the same files are available again. This holds when the database and file contents are on storage that survives a restart. A Helm install without `persistence.enabled=true` uses an ephemeral volume, and changing the value replaces the Pod, so its data is lost as on any other restart. Keep both in your [backups](#back-up-and-upgrade) while the filesystem is off.
+
+**Check:** an agent's tool list contains no `filesystem_browse`, and `GET /api/me/filesystem/namespaces` returns `404`.
+
 ## Limits
+
+The file limits apply only while the [filesystem is on](#turn-the-filesystem-off).
 
 | Limit | Default | Change with |
 | --- | --- | --- |

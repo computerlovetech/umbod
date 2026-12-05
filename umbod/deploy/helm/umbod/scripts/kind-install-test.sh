@@ -128,6 +128,9 @@ with sqlite3.connect(application_path.as_uri() + "?mode=ro", uri=True) as connec
     assert connection.execute("SELECT name FROM sqlite_master WHERE name = ?", ("analytics_logs",)).fetchall() == []
 '
 helm --kube-context "${kube_context}" test "${release_name}" --logs --timeout 2m
+frontend_url="http://${release_name}-frontend:3000"
+kubectl --context "${kube_context}" exec -i "${core_pod}" --container api -- python - http://127.0.0.1:8000 "${frontend_url}" enabled < "${script_directory}/verify-filesystem-setting.py"
+kubectl --context "${kube_context}" exec "${core_pod}" --container mcp -- python -c 'import os; assert os.environ["UMBOD_FILESYSTEM_ENABLED"] == "true"'
 kubectl --context "${kube_context}" exec -i "${core_pod}" --container api -- python - http://127.0.0.1:8000 disabled < "${script_directory}/verify-otlp.py"
 kubectl --context "${kube_context}" create secret generic umbod-collector-ci \
     --from-literal="collector-token=$(python3 -c 'import secrets; import sys; sys.stdout.write(secrets.token_urlsafe(48))')"
@@ -155,3 +158,16 @@ core_pod="$(kubectl --context "${kube_context}" get pods \
     --output jsonpath='{.items[0].metadata.name}')"
 kubectl --context "${kube_context}" exec "${core_pod}" --container api -- python -c 'from pathlib import Path; assert Path("/app/data/cohost-marker").is_file()'
 kubectl --context "${kube_context}" exec -i "${core_pod}" --container api -- python - http://127.0.0.1:8000 "${collector_url}" < "${script_directory}/verify-otlp.py"
+helm --kube-context "${kube_context}" upgrade "${release_name}" "${chart_directory}" \
+    --reuse-values \
+    --set config.filesystem.enabled=false \
+    --wait --timeout 5m
+kubectl --context "${kube_context}" rollout status deployment "${release_name}-core" --timeout=3m
+kubectl --context "${kube_context}" rollout status deployment "${release_name}-frontend" --timeout=3m
+core_pod="$(kubectl --context "${kube_context}" get pods \
+    --selector "app.kubernetes.io/instance=${release_name},app.kubernetes.io/component=core" \
+    --output jsonpath='{.items[0].metadata.name}')"
+kubectl --context "${kube_context}" exec -i "${core_pod}" --container api -- python - http://127.0.0.1:8000 "${frontend_url}" disabled < "${script_directory}/verify-filesystem-setting.py"
+kubectl --context "${kube_context}" exec "${core_pod}" --container mcp -- python -c 'import os; assert os.environ["UMBOD_FILESYSTEM_ENABLED"] == "false"'
+kubectl --context "${kube_context}" exec "${core_pod}" --container api -- python -c 'from pathlib import Path; assert Path("/app/data/cohost-marker").is_file()'
+helm --kube-context "${kube_context}" test "${release_name}" --logs --timeout 2m
