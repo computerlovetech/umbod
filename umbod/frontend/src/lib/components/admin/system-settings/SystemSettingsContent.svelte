@@ -17,7 +17,7 @@
 
   let { query, filesystemSettings, portableConnectorSettings, providerGroupMappings, groups, groupDirectory, diagnosticsConfiguration }: {
     query: Pick<URLSearchParams, 'get'>;
-    filesystemSettings: FilesystemSettingsAdministration;
+    filesystemSettings: FilesystemSettingsAdministration | null;
     portableConnectorSettings: PortableConnectorSettingsAdministration;
     providerGroupMappings: ProviderGroupMappingsAdministration;
     groups: Pick<GroupCatalogue, 'list'>;
@@ -25,7 +25,7 @@
     diagnosticsConfiguration: ConfigurationPort;
   } = $props();
 
-  const filesystem = new FilesystemSettingsState(untrack(() => filesystemSettings));
+  const filesystem = untrack(() => filesystemSettings === null ? null : new FilesystemSettingsState(filesystemSettings));
   const portableConnectors = new PortableConnectorSettingsState(untrack(() => portableConnectorSettings));
   const mappings = untrack(() => new ProviderGroupMappingsState(providerGroupMappings, groups));
   const configuration = new ConfigurationState(untrack(() => diagnosticsConfiguration));
@@ -33,7 +33,7 @@
     const requested = query.get('section');
     return requested === 'agent-diagnostics' || requested === 'provider-group-mappings' || requested === 'portable-connectors'
       ? requested
-      : 'filesystem';
+      : filesystem === null ? 'provider-group-mappings' : 'filesystem';
   });
   let diagnosticsStarted = false;
 
@@ -58,9 +58,9 @@
   });
 
   onMount(() => {
-    void filesystem.load();
+    void filesystem?.load();
     return (): void => {
-      filesystem.dispose();
+      filesystem?.dispose();
       portableConnectors.dispose();
       mappings.dispose();
       configuration.dispose();

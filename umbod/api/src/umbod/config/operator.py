@@ -1,6 +1,6 @@
 from typing import Annotated, Literal, Optional, Self
 
-from pydantic import Field, FiniteFloat, ModelWrapValidatorHandler, field_validator, model_validator
+from pydantic import Field, FiniteFloat, ModelWrapValidatorHandler, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from umbod.config import defaults
@@ -101,6 +101,8 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         validation_alias="UMBOD_INTERNAL_API_ORIGIN",
     )
 
+    filesystem_enabled: bool = True
+
     require_mcp_file_deletion_approval: bool | None = None
     filesystem_upload_max_bytes: int = Field(
         default=defaults.FILESYSTEM_UPLOAD_MAX_BYTES, gt=0
@@ -125,6 +127,17 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
     filesystem_s3_endpoint_url: str = ""
     filesystem_s3_prefix: str = ""
     filesystem_s3_addressing_style: Literal["auto", "virtual", "path"] = "auto"
+
+    @field_validator(
+        "filesystem_content_directory", "filesystem_content_backend", "filesystem_s3_bucket",
+        "filesystem_s3_region", "filesystem_s3_endpoint_url", "filesystem_s3_prefix",
+        "filesystem_s3_addressing_style", mode="before",
+    )
+    @classmethod
+    def ignore_disabled_content_setting(cls, value: object, info: ValidationInfo) -> object:
+        if info.data.get("filesystem_enabled") is False:
+            return cls.model_fields[info.field_name].default
+        return value
 
     @model_validator(mode="after")
     def validate_filesystem_backend_settings(self) -> "OperatorSettings":
@@ -332,7 +345,7 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
     def validate_analytics_sqlite_path(cls, value: str) -> str:
         return validate_telemetry_analytics_sqlite_path(value)
 
-    @field_validator("filesystem_content_directory", mode="before")
+    @field_validator("filesystem_content_directory")
     @classmethod
     def validate_filesystem_content_directory(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

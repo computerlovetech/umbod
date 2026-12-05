@@ -19,9 +19,16 @@ export const accessSections = [
   { id: 'permissions', label: 'Permissions', href: accessPaths.connectors }
 ] as const;
 
+export type AccessSection = (typeof accessSections)[number];
+
+/** Shared namespaces belong to the filesystem, so the section is absent when the deployment has none. */
+export function availableAccessSections(filesystemEnabled: boolean): readonly AccessSection[] {
+  return filesystemEnabled ? accessSections : accessSections.filter((section): boolean => section.id !== 'namespaces');
+}
+
 export type GroupPermissionsTab = 'connectors' | 'filesystem';
 
-export function accessSection(pathname: string): (typeof accessSections)[number]['id'] {
+export function accessSection(pathname: string): AccessSection['id'] {
   if (pathname === accessPaths.permissions || pathname.startsWith(`${accessPaths.permissions}/`)) return 'permissions';
   return accessSections.find((link) => link.href === pathname)?.id ?? 'groups';
 }

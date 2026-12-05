@@ -92,6 +92,7 @@ def mount_frontend(
     mcp_origin: str,
     filesystem_preview_max_bytes: int,
     assets_directory: Path,
+    filesystem_enabled: bool,
 ) -> None:
     assets_directory = _validate_assets_directory(assets_directory)
     if type(filesystem_preview_max_bytes) is not int or not 1 <= filesystem_preview_max_bytes <= 2**53 - 1:
@@ -103,6 +104,8 @@ def mount_frontend(
         "filesystemPreviewMaxBytes": filesystem_preview_max_bytes,
         "logout": None,
     }
+    if not filesystem_enabled:
+        public_config["filesystemEnabled"] = False
     static_files = StaticFiles(directory=assets_directory)
 
     async def serve_frontend(request: Request) -> Response:

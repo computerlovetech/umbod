@@ -17,7 +17,7 @@ description: Actor-owned administration views and shared administration controls
 - [Agent tokens](./agent-tokens/README.md) — Agent token inventory and lifecycle dialogs.
 - [Group permissions](./group-permissions/README.md) — Persistent permissions workspace and tab editors.
 - [Shared namespaces](./filesystem/README.md) — Namespace metadata and revision-safe group access management.
-- [System settings](./system-settings/SystemSettingsContent.svelte) — Instance-wide filesystem approval, provider group mappings and diagnostic reporting settings.
+- [System settings](./system-settings/SystemSettingsContent.svelte) — Instance-wide filesystem approval (when the filesystem is enabled), group mappings and diagnostic reporting.
 
 # Shared controls
 

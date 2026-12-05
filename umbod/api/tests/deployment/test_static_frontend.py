@@ -88,6 +88,43 @@ def test_runtime_logout_configuration_rejects_partial_or_unsafe_values(override:
     assert "actual-client" not in result.stderr
 
 
+def _generate_public_configuration(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["/bin/sh", str(FRONTEND_ROOT / "deployment" / "generate-config.sh")],
+        env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin", **environment},
+        capture_output=True, text=True,
+    )
+
+
+@pytest.mark.parametrize("setting", ["true", "TRUE", "1", "yes", "on"])
+def test_runtime_configuration_omits_filesystem_key_when_filesystem_is_on(setting: str) -> None:
+    result = _generate_public_configuration({"UMBOD_FILESYSTEM_ENABLED": setting})
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == json.loads(_generate_public_configuration({}).stdout)
+    assert "filesystemEnabled" not in result.stdout
+
+
+@pytest.mark.parametrize("setting", ["false", "False", "0", "no", "off"])
+def test_runtime_configuration_reports_filesystem_off(setting: str) -> None:
+    result = _generate_public_configuration({"UMBOD_FILESYSTEM_ENABLED": setting})
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "apiBaseUrl": "/api", "mcpBaseUrl": "/mcp", "filesystemPreviewMaxBytes": 1048576,
+        "logout": None, "filesystemEnabled": False,
+    }
+
+
+@pytest.mark.parametrize("setting", ["", "maybe", "2", " false"])
+def test_runtime_configuration_rejects_invalid_filesystem_setting(setting: str) -> None:
+    result = _generate_public_configuration({"UMBOD_FILESYSTEM_ENABLED": setting})
+
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert "Invalid filesystem enabled setting" in result.stderr
+
+
 def test_signed_out_page_is_independent_and_requires_explicit_sign_in() -> None:
     page = (FRONTEND_ROOT / "static" / "signed-out.html").read_text()
     assert '<html lang="en">' in page

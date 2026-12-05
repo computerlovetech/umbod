@@ -1,5 +1,9 @@
 import socket
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pytest import MonkeyPatch
@@ -89,3 +93,34 @@ def test_local_serve_reports_occupied_explicit_port_without_announcing_readiness
     assert "Umbod is ready" not in result.output
     assert "Local MCP endpoint" not in result.output
     assert isinstance(result.exception, SystemExit)
+
+
+@pytest.mark.parametrize(("setting", "enabled"), [(None, True), ("true", True), ("false", False)])
+def test_local_server_passes_the_filesystem_setting_to_the_frontend(
+    tmp_path: Path, monkeypatch: MonkeyPatch, setting: str | None, enabled: bool,
+) -> None:
+    frontends: list[dict[str, object]] = []
+
+    @contextmanager
+    def reserve(ui_port: LocalPort, mcp_port: LocalPort, binding: LocalBinding) -> Iterator[SimpleNamespace]:
+        yield SimpleNamespace(ui_port=ui_port.preferred, mcp_port=mcp_port.preferred)
+
+    async def serve(
+        settings: object, sockets: object, configure_frontend: partial[None], announce_ready: Callable[[], None],
+    ) -> None:
+        frontends.append(dict(configure_frontend.keywords))
+
+    if setting is None:
+        monkeypatch.delenv("UMBOD_FILESYSTEM_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("UMBOD_FILESYSTEM_ENABLED", setting)
+    monkeypatch.setattr(local, "reserve_local_sockets", reserve)
+    monkeypatch.setattr("umbod.hosting.frontend.validate_frontend_assets", lambda: tmp_path)
+    monkeypatch.setattr("umbod.hosting.local_runtime.serve_local_runtime", serve)
+    monkeypatch.setattr("umbod.logging.configure_server_logging", lambda *arguments: None)
+
+    local.run_local_server(
+        tmp_path / "state", LocalPort(28000, False), LocalPort(28001, False), False, LocalBinding.LOOPBACK,
+    )
+
+    assert [frontend["filesystem_enabled"] for frontend in frontends] == [enabled]

@@ -11,10 +11,11 @@
   import { logoutNavigation } from '#lib/admin/infrastructure/logout.js';
   import WorkspaceShell from '#lib/components/shared/workspace/WorkspaceShell.svelte';
 
-  let { children, pathname, accountIdentity, createWorkspaceApi = workspaceApi }: {
+  let { children, pathname, accountIdentity, filesystemEnabled = true, createWorkspaceApi = workspaceApi }: {
     children: Snippet;
     pathname: string;
     accountIdentity: HeaderAccountIdentityState;
+    filesystemEnabled?: boolean;
     createWorkspaceApi?: () => WorkspaceApi;
   } = $props();
 
@@ -43,6 +44,6 @@
   }
 </script>
 
-<WorkspaceShell {...workspacePresentation} navigationItems={workspaceNavigation(access.adminAccess === 'allowed')} activeItem={navigation.activeItem} accountIdentity={access.effectiveAccountIdentity} accountLinks={workspaceAccountLinks} logout={{ logout }} contentWidth="wide">
+<WorkspaceShell {...workspacePresentation} navigationItems={workspaceNavigation(access.adminAccess === 'allowed', filesystemEnabled)} activeItem={navigation.activeItem} accountIdentity={access.effectiveAccountIdentity} accountLinks={workspaceAccountLinks} logout={{ logout }} contentWidth="wide">
   {@render children()}
 </WorkspaceShell>

@@ -16,6 +16,7 @@ from umbod.config.app import (
     FilesystemRuntimeConfig,
     S3FilesystemContentConfig,
     LocalFilesystemContentConfig,
+    InMemoryFilesystemContentConfig,
     McpAdministratorConfig,
     McpConfig,
     OAuthStorageConfig,
@@ -83,6 +84,8 @@ def _filesystem_content_directory(operator: OperatorSettings) -> Path:
 
 
 def _filesystem_content(operator: OperatorSettings) -> FilesystemContentConfig:
+    if not operator.filesystem_enabled:
+        return InMemoryFilesystemContentConfig()
     if operator.filesystem_content_backend == "s3":
         return S3FilesystemContentConfig(
             bucket=operator.filesystem_s3_bucket,
@@ -299,6 +302,7 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
             raw_archive_retention_days=operator.telemetry_analytics_raw_archive_retention_days,
         ),
         filesystem=FilesystemRuntimeConfig(
+            enabled=operator.filesystem_enabled,
             require_mcp_file_deletion_approval=operator.require_mcp_file_deletion_approval,
             content=_filesystem_content(operator),
             upload_max_bytes=operator.filesystem_upload_max_bytes,

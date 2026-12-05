@@ -2,6 +2,7 @@
   import { page } from '$app/state';
   import { agentBehaviourApi } from '#lib/agent-behaviour/infrastructure/api.js';
   import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
+  import { filesystemEnabled } from '#lib/admin/infrastructure/public-configuration.js';
   import { identityDirectoryApi } from '#lib/identity-directory/api.js';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import SystemSettingsContent from '#lib/components/admin/system-settings/SystemSettingsContent.svelte';
@@ -19,7 +20,7 @@
   {#snippet actions()}<span class="scope">Instance-wide</span>{/snippet}
   {#if data.accountIdentity.kind === 'visible'}
     {#key data.accountIdentity.hiddenValues.id}
-      <SystemSettingsContent query={page.url.searchParams} {filesystemSettings} {portableConnectorSettings} {providerGroupMappings} {groups} {groupDirectory} {diagnosticsConfiguration} />
+      <SystemSettingsContent query={page.url.searchParams} filesystemSettings={filesystemEnabled(data) ? filesystemSettings : null} {portableConnectorSettings} {providerGroupMappings} {groups} {groupDirectory} {diagnosticsConfiguration} />
     {/key}
   {:else}
     <p class="admin-message admin-message--error" role="alert">Administration access is no longer available. Reload or sign in again.</p>

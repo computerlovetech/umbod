@@ -51,10 +51,8 @@ PermissionsUpdated = OperationResult[
 NamespaceCreated = OperationResult[Literal["create_namespace"], SharedNamespaceView]
 NamespaceUpdated = OperationResult[Literal["update_namespace"], SharedNamespaceView]
 
-DiscoverResult = (
-    ConnectorList | GroupList | PermissionTargets | UserMatches | NamespaceList
-)
+DiscoverResultWithoutNamespaces = ConnectorList | GroupList | PermissionTargets | UserMatches
+DiscoverResult = DiscoverResultWithoutNamespaces | NamespaceList
 InspectResult = ConnectorConfiguration | GroupPermissions
-ApplyResult = (
-    ConnectorUpdated | PermissionsUpdated | NamespaceCreated | NamespaceUpdated
-)
+ApplyResultWithoutNamespaces = ConnectorUpdated | PermissionsUpdated
+ApplyResult = ApplyResultWithoutNamespaces | NamespaceCreated | NamespaceUpdated

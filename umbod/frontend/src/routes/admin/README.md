@@ -18,6 +18,7 @@ description: Capability-checked administration layout, workspaces and compatibil
 - [Portable connectors](./(connector-workspace)/portable-connectors/+page.svelte) — Configuration and Tools deep links, publication and activation for portable connectors in the shared inventory.
 - [Access](./access/README.md) — Groups, shared namespaces, group permissions, and agent tokens.
 - [System settings](./system-settings/+page.svelte) — Instance-wide filesystem approval and diagnostic reporting settings.
+- [System settings tests](./system-settings/page.dom.test.ts) — Filesystem section and its settings read only when the deployment has the filesystem.
 
 # Compatibility redirects
 

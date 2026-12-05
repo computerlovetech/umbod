@@ -16,6 +16,7 @@ config:
   mcp:
     requirePublicIp: false
   filesystem:
+    enabled: true
     uploadMaxBytes: 10485760
     previewMaxBytes: 1048576
   telemetryAnalytics:

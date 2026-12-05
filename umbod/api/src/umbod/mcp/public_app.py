@@ -243,38 +243,14 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
         await register_configured_administrator_tools(
             McpObservedToolRegistrar(mcp, publisher), settings, runtime, persistence_runtime,
         )
-    filesystem_content = create_content_driver(
-        TypeAdapter(ContentConfig).validate_python(settings.filesystem.content.model_dump())
-    )
-    filesystem_callers = CurrentFilesystemCallerCapture(
-        mcp,
-        RuntimeFilesystemGroupClaimFields(group_permission_runtime_state)
-        if group_permission_runtime_state is not None
-        else StaticFilesystemGroupClaimFields(settings.mcp.permission_group_claim),
-    )
-    filesystem_runtime = FilesystemDiscoveryRuntime(
-        DatabaseFilesystemAuthorizationReader(persistence_runtime.database),
-    )
-    mcp.filesystem_discovery_runtime = filesystem_runtime
-    filesystem_visibility = FilesystemToolVisibility(filesystem_callers, filesystem_runtime)
-    mcp.add_middleware(FilesystemVisibilityMiddleware(filesystem_visibility))
-    filesystem_services = DatabaseFilesystemServiceFactory(
-        persistence_runtime.database, filesystem_content, settings.filesystem.upload_max_bytes,
-        filesystem_managed_issuer(settings), settings.endpoints.api_base_url,
-        settings.filesystem.preview_max_bytes, site_base_url=settings.endpoints.site_base_url,
-    )
-    register_filesystem_tools(
-        McpObservedToolRegistrar(mcp, publisher), filesystem_callers,
-        filesystem_services, filesystem_visibility,
-        McpFilesystemDeletionApproval(
-            nonce_store=DatabaseApprovalNonceStore(persistence_runtime.database),
-            clock=time.time, random_token=random_approval_token,
-            policy=create_system_settings_service_with_defaults(
-                persistence_runtime.database, defaults=ConfiguredSystemSettingsDefaults(settings),
-            ),
-        ),
-    )
-    register_filesystem_resources(mcp, filesystem_callers, filesystem_services)
+    if settings.filesystem.enabled:
+        filesystem_callers = CurrentFilesystemCallerCapture(
+            mcp,
+            RuntimeFilesystemGroupClaimFields(group_permission_runtime_state)
+            if group_permission_runtime_state is not None
+            else StaticFilesystemGroupClaimFields(settings.mcp.permission_group_claim),
+        )
+        _register_filesystem(mcp, settings, persistence_runtime, filesystem_callers, publisher)
     mcp.agent_behaviour_service = register_configured_agent_behaviour(
         mcp, McpObservedToolRegistrar(mcp, publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',
@@ -310,6 +286,38 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     register_agent_instructions(mcp)
     mcp.middleware.insert(0, caller_snapshots)
     return mcp
+
+
+def _register_filesystem(
+    mcp: FastMCP, settings: MCPAppSettings, persistence_runtime: PersistenceRuntime,
+    filesystem_callers: CurrentFilesystemCallerCapture, publisher: McpInvocationPublisher,
+) -> None:
+    filesystem_content = create_content_driver(
+        TypeAdapter(ContentConfig).validate_python(settings.filesystem.content.model_dump())
+    )
+    filesystem_runtime = FilesystemDiscoveryRuntime(
+        DatabaseFilesystemAuthorizationReader(persistence_runtime.database),
+    )
+    mcp.filesystem_discovery_runtime = filesystem_runtime
+    filesystem_visibility = FilesystemToolVisibility(filesystem_callers, filesystem_runtime)
+    mcp.add_middleware(FilesystemVisibilityMiddleware(filesystem_visibility))
+    filesystem_services = DatabaseFilesystemServiceFactory(
+        persistence_runtime.database, filesystem_content, settings.filesystem.upload_max_bytes,
+        filesystem_managed_issuer(settings), settings.endpoints.api_base_url,
+        settings.filesystem.preview_max_bytes, site_base_url=settings.endpoints.site_base_url,
+    )
+    register_filesystem_tools(
+        McpObservedToolRegistrar(mcp, publisher), filesystem_callers,
+        filesystem_services, filesystem_visibility,
+        McpFilesystemDeletionApproval(
+            nonce_store=DatabaseApprovalNonceStore(persistence_runtime.database),
+            clock=time.time, random_token=random_approval_token,
+            policy=create_system_settings_service_with_defaults(
+                persistence_runtime.database, defaults=ConfiguredSystemSettingsDefaults(settings),
+            ),
+        ),
+    )
+    register_filesystem_resources(mcp, filesystem_callers, filesystem_services)
 
 
 @dataclass(frozen=True)
@@ -662,8 +670,11 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
     health = context.mcp.runtime_projection_health
     uses_http_readers = _uses_http_runtime_data_readers(context)
 
+    filesystem_discovery: FilesystemDiscoveryRuntime | None = getattr(context.mcp, "filesystem_discovery_runtime", None)
+
     async def reconcile() -> None:
-        await context.mcp.filesystem_discovery_runtime.reconcile()
+        if filesystem_discovery is not None:
+            await filesystem_discovery.reconcile()
         await context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities()
         await reconcile_openapi_discovery(context.mcp)
         if uses_http_readers:

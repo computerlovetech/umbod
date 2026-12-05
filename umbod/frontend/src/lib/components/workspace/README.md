@@ -6,7 +6,7 @@ description: Feature-owned persistent user sidebar and explicitly scoped access 
 
 # Files
 
-- [WorkspaceFrame.svelte](./WorkspaceFrame.svelte) — Owns one profile access state, shell and disposal scope across workspace child routes.
+- [WorkspaceFrame.svelte](./WorkspaceFrame.svelte) — Owns one profile access state, shell and disposal scope across workspace child routes; omits Files from navigation when the deployment has no filesystem.
 - [LocalModeControl.svelte](./LocalModeControl.svelte) — Displays Local mode with a link to access tokens instead of an account menu.
 - [Workspace state](../../workspace/README.md) — Typed scoped context, identity source fences and pathname-derived active navigation.
 - [workspace-lifecycle.dom.test.ts](./workspace-lifecycle.dom.test.ts) — Real root and group layouts retain account DOM, avoid repeated profile reads and fence group reentry.

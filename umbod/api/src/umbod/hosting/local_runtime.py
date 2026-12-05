@@ -73,6 +73,7 @@ def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int, access_
         mcp_port=mcp_port,
         feature_mcp_administrator_enabled=True,
         mcp_administrator_hosting="shared",
+        filesystem_enabled=os.environ.get("UMBOD_FILESYSTEM_ENABLED", True),
     ))
     settings.rest.metrics_enabled = False
     settings.mcp.metrics_enabled = False
