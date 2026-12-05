@@ -14,7 +14,7 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Connector permission detail and state-owned save controls.
 - [GroupPermissionsWorkspace.svelte](./GroupPermissionsWorkspace.svelte) — Persistent group sidebar, selected-group header and editor slot.
 - [group-permissions-context.ts](./group-permissions-context.ts) — Layout-scoped workspace context.
-- [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group, and validated operation deep links.
+- [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group and operation deep links; connectors only when the filesystem is off.
 - [group-permissions-workspace-state.svelte.ts](./group-permissions-workspace-state.svelte.ts) — Layout-owned namespace and connector states, lazy loading, shared selection and cross-tab discard guards.
 - [group-permissions-workspace-state.test.ts](./group-permissions-workspace-state.test.ts) — Lazy loading, draft retention, shared selection and disposal tests.
 - [group-permissions-workspace.dom.test.ts](./group-permissions-workspace.dom.test.ts) — Stable chrome, editor replacement and save-after-unmount tests.
@@ -27,6 +27,6 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-layout.test.ts](./group-permissions-layout.test.ts) — Shared page composition and group identity presentation tests.
 - [GroupPermissionsGroupList.svelte](./GroupPermissionsGroupList.svelte) — Connector catalogue group selection, styling and accessibility.
 - [group-permissions-group-list.dom.test.ts](./group-permissions-group-list.dom.test.ts) — Group selection callbacks and reactive presentation tests.
-- [GroupPermissionsTabs.svelte](./GroupPermissionsTabs.svelte) — Group-aware connector and filesystem links composed through shared subpage navigation.
+- [GroupPermissionsTabs.svelte](./GroupPermissionsTabs.svelte) — Group-aware connector links, plus the filesystem link when the filesystem is on.
 - [shared/](./shared/) — Native dialog compatibility export.
 - [Group management](../groups/README.md) — Central catalogue labels, descriptions and registration.

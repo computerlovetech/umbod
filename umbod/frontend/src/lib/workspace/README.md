@@ -13,9 +13,9 @@ description: "Neutral authenticated profile, workspace navigation and capability
 - [profile-identity.ts](./profile-identity.ts) — Trusted opaque profile identity keys mapped to account request fences without changing displayed user fields.
 - [admin-access.ts](./admin-access.ts) — Capability-based navigation eligibility with independent visible identity.
 - [admin-access.test.ts](./admin-access.test.ts) — Access presentation tests.
-- [navigation.ts](./navigation.ts) — Separate workspace and administration destinations, sidebar labels, icons and route matching.
-- [access-navigation.ts](./access-navigation.ts) — Canonical Access destinations, local section matching, and group-aware permission editor links.
-- [navigation.test.ts](./navigation.test.ts) — Eligible entry points, administration order and preview icon assignments.
+- [navigation.ts](./navigation.ts) — Workspace and administration destinations, labels, icons and route matching; omits Files when the filesystem is off.
+- [access-navigation.ts](./access-navigation.ts) — Access destinations, section matching and permission editor links; omits Shared namespaces when the filesystem is off.
+- [navigation.test.ts](./navigation.test.ts) — Eligible entry points, administration order, preview icons and Files omission when the filesystem is off.
 - [navigation-history.svelte.ts](./navigation-history.svelte.ts) — Root-owned successful workspace location history and directional sidebar transitions.
 - [navigation-history-context.ts](./navigation-history-context.ts) — Application-scoped navigation history composition for workspace shells.
 - [navigation-history.test.ts](./navigation-history.test.ts) — Safe return locations, isolated lifetimes and context-only transition rules.
