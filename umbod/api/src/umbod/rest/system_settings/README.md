@@ -6,7 +6,7 @@ description: Typed administration of instance-wide settings and their sources.
 
 # Files
 
-- [routes.py](./routes.py) — Register each new section's concrete router here.
+- [routes.py](./routes.py) — Register each new section's concrete router here; the filesystem section is included only when enabled.
 - [filesystem.py](./filesystem.py) — Filesystem request and response contracts.
 - [portable_connectors.py](./portable_connectors.py) — Administrator API for the default-off portable connector flag.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Whole-list mappings resource and indexed validation errors.

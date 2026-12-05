@@ -44,6 +44,8 @@ The response is `201` with `metadata` and the `token`. The token is shown once, 
 
 ## Files
 
+These endpoints exist only when the instance has the filesystem. An operator can [turn the filesystem off](../self-host/operate.md#turn-the-filesystem-off). The endpoints in this section and the upload transfer route under `/api/filesystem` then return `404` and are left out of the OpenAPI contract.
+
 Requests act with the current identity’s permissions. IDs are UUIDs: use the ones the API returns.
 
 | Method | Path | Does |
