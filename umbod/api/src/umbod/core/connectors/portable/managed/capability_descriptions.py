@@ -1,3 +1,4 @@
+from enum import Enum, auto
 from uuid import UUID
 
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
@@ -12,11 +13,24 @@ from .schema import (
 )
 
 
+class _DescriptionReadFailure(Enum):
+    CONNECTOR_NOT_FOUND = auto()
+    DESCRIPTION_UNAVAILABLE = auto()
+
+
 class DatabaseManagedCapabilityDescriptionReader:
     def __init__(self, database: Database) -> None:
         self._database = database
 
     async def read(self, connector_id: UUID) -> CapabilityDescription:
+        result = await self._read(connector_id)
+        if result is _DescriptionReadFailure.CONNECTOR_NOT_FOUND:
+            raise ManagedConnectorNotFound()
+        if result is _DescriptionReadFailure.DESCRIPTION_UNAVAILABLE:
+            raise ManagedCatalogUnavailable()
+        return result
+
+    async def _read(self, connector_id: UUID) -> CapabilityDescription | _DescriptionReadFailure:
         identifier = str(connector_id)
         try:
             async with self._database.read_session() as session:
@@ -25,12 +39,8 @@ class DatabaseManagedCapabilityDescriptionReader:
                     Query(Equals(CONNECTOR_ID, identifier), MANAGED_CATALOG_PROJECTION, Unordered()),
                 )
                 if connector is None:
-                    raise ManagedConnectorNotFound()
+                    return _DescriptionReadFailure.CONNECTOR_NOT_FOUND
                 description = await read_authored_description(session, identifier)
-                if description is None:
-                    raise ManagedCatalogUnavailable()
-                return description
-        except (ManagedConnectorNotFound, ManagedCatalogUnavailable):
-            raise
+                return _DescriptionReadFailure.DESCRIPTION_UNAVAILABLE if description is None else description
         except Exception:
             raise ManagedCatalogUnavailable() from None

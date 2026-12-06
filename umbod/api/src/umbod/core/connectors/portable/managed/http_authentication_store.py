@@ -23,8 +23,8 @@ from .http_authentication import (
     validate_bearer_token,
 )
 from .pinned_source import (
-    PinnedPortableHttpTargets, PinnedPortableSourceUnavailable, _read_http_targets,
-    read_effective_pin_metadata, read_managed_connector,
+    PinnedPortableHttpTargets, PinnedPortableSourceUnavailable, PinnedRead,
+    find_pinned_http_targets, require_pinned_read,
 )
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .schema import (
@@ -43,14 +43,20 @@ class DatabasePortableHttpAuthenticationStore:
     async def read(self, connector_id: UUID) -> PortableHttpAuthenticationSnapshot:
         try:
             async with self._database.read_session() as session:
-                return await self.read_in_session(session, connector_id)
-        except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
-            raise
+                result = await self._find_snapshot(session, connector_id)
         except Exception:
             raise ManagedCatalogUnavailable() from None
+        return require_pinned_read(result)
 
     async def read_in_session(self, session: ReadSession, connector_id: UUID) -> PortableHttpAuthenticationSnapshot:
-        scope = await _authentication_scope(session, connector_id)
+        return require_pinned_read(await self._find_snapshot(session, connector_id))
+
+    async def _find_snapshot(
+        self, session: ReadSession, connector_id: UUID,
+    ) -> PinnedRead[PortableHttpAuthenticationSnapshot]:
+        scope = await find_pinned_http_targets(session, connector_id)
+        if not isinstance(scope, PinnedPortableHttpTargets):
+            return scope
         rows = await session.find_many(
             MANAGED_HTTP_AUTHENTICATION_TABLE,
             Query(AllOf((
@@ -154,7 +160,7 @@ class DatabasePortableHttpAuthenticationStore:
     ) -> AsyncIterator[tuple[DatabaseSession, ManagedHttpTargetKey]]:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                scope = await _authentication_scope(session, key.connector_id)
+                scope = require_pinned_read(await find_pinned_http_targets(session, key.connector_id))
                 revision_id = scope.pin.revision.revision_id
                 if revision_id != key.expected_active_revision_id:
                     raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.STALE)
@@ -185,9 +191,3 @@ def _target_filter(target: ManagedHttpTargetKey) -> AllOf[ManagedHttpAuthenticat
 
 def _secret_scope(target: ManagedHttpTargetKey, origin: str, version: str) -> str:
     return "\n".join(("portable-http-bearer", target.connector_id, target.revision_id, target.target_id, origin, version, ""))
-
-
-async def _authentication_scope(session: ReadSession, connector_id: UUID) -> PinnedPortableHttpTargets:
-    managed = await read_managed_connector(session, connector_id)
-    pin = await read_effective_pin_metadata(session, managed)
-    return PinnedPortableHttpTargets(pin, await _read_http_targets(session, connector_id, pin))

@@ -1,4 +1,6 @@
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from hashlib import sha256
 from typing import Protocol
 from uuid import UUID
@@ -65,13 +67,34 @@ class PinnedPortableBundleReader(PinnedPortableHttpTargetReader, Protocol):
     async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle: ...
 
 
-async def read_managed_connector(session: ReadSession, connector_id: UUID) -> ManagedConnectorRow:
+class _MissingConnectorRow(Enum):
+    NOT_FOUND = auto()
+
+
+class _UnavailablePinnedEvidence(Enum):
+    UNAVAILABLE = auto()
+
+
+type PinnedRead[T] = T | _MissingConnectorRow | _UnavailablePinnedEvidence
+
+
+def require_pinned_read[T](result: PinnedRead[T]) -> T:
+    if isinstance(result, _MissingConnectorRow):
+        raise ManagedConnectorNotFound()
+    if isinstance(result, _UnavailablePinnedEvidence):
+        raise PinnedPortableSourceUnavailable()
+    return result
+
+
+async def _find_managed_connector(session: ReadSession, connector_id: UUID) -> ManagedConnectorRow | _MissingConnectorRow:
     managed = await session.find_one(
         MANAGED_CONNECTOR_TABLE, Query(Equals(CONNECTOR_ID, str(connector_id)), AllFields(), Unordered()),
     )
-    if managed is None:
-        raise ManagedConnectorNotFound()
-    return managed
+    return _MissingConnectorRow.NOT_FOUND if managed is None else managed
+
+
+async def read_managed_connector(session: ReadSession, connector_id: UUID) -> ManagedConnectorRow:
+    return require_pinned_read(await _find_managed_connector(session, connector_id))
 
 
 async def require_managed_permission_target(session: ReadSession, permission_id: str) -> None:
@@ -86,9 +109,11 @@ def effective_pin(draft_id: str, pin: ManagedPinRow | ManagedActiveRevision) -> 
     return EffectivePortablePin(DraftReceipt(UUID(draft_id), UUID(pin.revision_id), pin.source_sha256), pin.profile_id)
 
 
-async def _read_effective_pin(session: ReadSession, managed: ManagedConnectorRow) -> EffectivePortablePin:
+async def _find_effective_pin(
+    session: ReadSession, managed: ManagedConnectorRow,
+) -> EffectivePortablePin | _UnavailablePinnedEvidence:
     if not await shared_draft_ids(session, (managed.draft_id,)):
-        raise PinnedPortableSourceUnavailable()
+        return _UnavailablePinnedEvidence.UNAVAILABLE
     active = await session.find_one(
         MANAGED_ACTIVE_REVISION_TABLE,
         Query(Equals(ACTIVE_REVISION_CONNECTOR_ID, managed.connector_id), AllFields(), Unordered()),
@@ -96,27 +121,41 @@ async def _read_effective_pin(session: ReadSession, managed: ManagedConnectorRow
     return effective_pin(managed.draft_id, managed if active is None else active)
 
 
-async def read_effective_pin_metadata(session: ReadSession, managed: ManagedConnectorRow) -> EffectivePortablePin:
-    pin = await _read_effective_pin(session, managed)
+async def _find_effective_pin_metadata(
+    session: ReadSession, managed: ManagedConnectorRow,
+) -> EffectivePortablePin | _UnavailablePinnedEvidence:
+    pin = await _find_effective_pin(session, managed)
+    if isinstance(pin, _UnavailablePinnedEvidence):
+        return pin
     receipt = pin.revision
     digest = await session.find_one(
         REVISION_TABLE, Query(revision_filter(str(receipt.draft_id), str(receipt.revision_id)), REVISION_DIGEST, Unordered()),
     )
     if digest is None or digest.source_sha256 != receipt.source_sha256:
-        raise PinnedPortableSourceUnavailable()
+        return _UnavailablePinnedEvidence.UNAVAILABLE
     return pin
 
 
-async def read_pinned_revision(session: ReadSession, receipt: DraftReceipt) -> PinnedPortableSource:
+async def read_effective_pin_metadata(session: ReadSession, managed: ManagedConnectorRow) -> EffectivePortablePin:
+    return require_pinned_read(await _find_effective_pin_metadata(session, managed))
+
+
+async def _find_pinned_revision(
+    session: ReadSession, receipt: DraftReceipt,
+) -> PinnedPortableSource | _UnavailablePinnedEvidence:
     revision = await session.find_one(
         REVISION_TABLE,
         Query(revision_filter(str(receipt.draft_id), str(receipt.revision_id)), AllFields(), Unordered()),
     )
     if revision is None or revision.source_sha256 != receipt.source_sha256:
-        raise PinnedPortableSourceUnavailable()
+        return _UnavailablePinnedEvidence.UNAVAILABLE
     if sha256(revision.source.encode("utf-8")).hexdigest() != receipt.source_sha256:
-        raise PinnedPortableSourceUnavailable()
+        return _UnavailablePinnedEvidence.UNAVAILABLE
     return PinnedPortableSource(revision.source, revision.source_sha256)
+
+
+async def read_pinned_revision(session: ReadSession, receipt: DraftReceipt) -> PinnedPortableSource:
+    return require_pinned_read(await _find_pinned_revision(session, receipt))
 
 
 async def _read_http_targets(
@@ -135,45 +174,71 @@ async def _read_http_targets(
     )
 
 
+async def _find_connector_pin(
+    session: ReadSession, connector_id: UUID,
+) -> PinnedRead[tuple[ManagedConnectorRow, EffectivePortablePin]]:
+    managed = await _find_managed_connector(session, connector_id)
+    if isinstance(managed, _MissingConnectorRow):
+        return managed
+    pin = await _find_effective_pin(session, managed)
+    if isinstance(pin, _UnavailablePinnedEvidence):
+        return pin
+    return managed, pin
+
+
+async def find_pinned_http_targets(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableHttpTargets]:
+    managed = await _find_managed_connector(session, connector_id)
+    if isinstance(managed, _MissingConnectorRow):
+        return managed
+    pin = await _find_effective_pin_metadata(session, managed)
+    if isinstance(pin, _UnavailablePinnedEvidence):
+        return pin
+    return PinnedPortableHttpTargets(pin, await _read_http_targets(session, connector_id, pin))
+
+
+async def _find_pinned_source(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableSource]:
+    result = await _find_connector_pin(session, connector_id)
+    if isinstance(result, (_MissingConnectorRow, _UnavailablePinnedEvidence)):
+        return result
+    _, pin = result
+    return await _find_pinned_revision(session, pin.revision)
+
+
+async def _find_pinned_bundle(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableBundle]:
+    result = await _find_connector_pin(session, connector_id)
+    if isinstance(result, (_MissingConnectorRow, _UnavailablePinnedEvidence)):
+        return result
+    managed, pin = result
+    inventory = await read_tool_inventory(session, managed.connector_id)
+    if not isinstance(inventory, ManagedToolInventoryAvailable):
+        return _UnavailablePinnedEvidence.UNAVAILABLE
+    if await read_authored_description(session, managed.connector_id) is None:
+        return _UnavailablePinnedEvidence.UNAVAILABLE
+    source = await _find_pinned_revision(session, pin.revision)
+    if isinstance(source, _UnavailablePinnedEvidence):
+        return source
+    return PinnedPortableBundle(pin, source, inventory, await _read_http_targets(session, connector_id, pin))
+
+
 class DatabasePinnedPortableSourceReader:
     def __init__(self, database: Database) -> None:
         self._database = database
 
     async def read_pinned_http_targets(self, connector_id: UUID) -> PinnedPortableHttpTargets:
-        try:
-            async with self._database.read_session() as session:
-                managed = await read_managed_connector(session, connector_id)
-                pin = await read_effective_pin_metadata(session, managed)
-                return PinnedPortableHttpTargets(pin, await _read_http_targets(session, connector_id, pin))
-        except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
-            raise
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
+        return await self._read_pinned(connector_id, find_pinned_http_targets)
 
     async def read_pinned_source(self, connector_id: UUID) -> PinnedPortableSource:
-        try:
-            async with self._database.read_session() as session:
-                managed = await read_managed_connector(session, connector_id)
-                pin = await _read_effective_pin(session, managed)
-                return await read_pinned_revision(session, pin.revision)
-        except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
-            raise
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
+        return await self._read_pinned(connector_id, _find_pinned_source)
 
     async def read_pinned_bundle(self, connector_id: UUID) -> PinnedPortableBundle:
+        return await self._read_pinned(connector_id, _find_pinned_bundle)
+
+    async def _read_pinned[T](
+        self, connector_id: UUID, find: Callable[[ReadSession, UUID], Awaitable[PinnedRead[T]]],
+    ) -> T:
         try:
             async with self._database.read_session() as session:
-                managed = await read_managed_connector(session, connector_id)
-                pin = await _read_effective_pin(session, managed)
-                inventory = await read_tool_inventory(session, managed.connector_id)
-                if not isinstance(inventory, ManagedToolInventoryAvailable):
-                    raise PinnedPortableSourceUnavailable()
-                if await read_authored_description(session, managed.connector_id) is None:
-                    raise PinnedPortableSourceUnavailable()
-                source = await read_pinned_revision(session, pin.revision)
-                return PinnedPortableBundle(pin, source, inventory, await _read_http_targets(session, connector_id, pin))
-        except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
-            raise
+                result = await find(session, connector_id)
         except Exception:
             raise ManagedCatalogUnavailable() from None
+        return require_pinned_read(result)

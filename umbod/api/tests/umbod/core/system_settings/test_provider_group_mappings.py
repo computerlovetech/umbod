@@ -6,9 +6,11 @@ from umbod.core.system_settings import (
     SettingsStorageUnavailable,
 )
 from umbod.core.system_settings.provider_group_mappings import (
+    MappingsSaved,
     ProviderGroupMapping,
     ProviderGroupMappings,
     ProviderGroupMappingsService,
+    UnregisteredMappingGroups,
 )
 
 _ADMINISTRATOR = "administrator"
@@ -26,8 +28,9 @@ class MemoryMappings:
     async def read(self) -> ProviderGroupMappings | SettingsNotConfigured:
         return self._settings
 
-    async def replace(self, mappings: ProviderGroupMappings) -> None:
+    async def replace(self, mappings: ProviderGroupMappings) -> MappingsSaved | UnregisteredMappingGroups:
         self._settings = mappings
+        return MappingsSaved()
 
     async def reset(self) -> None:
         self._settings = SettingsNotConfigured.UNSET
@@ -47,6 +50,7 @@ async def test_save_and_idempotent_reset(mappings: ProviderGroupMappings) -> Non
     assert initial.source is SettingsSource.BUILT_IN_DEFAULT
 
     saved = await service.replace(_ADMINISTRATOR, mappings)
+    assert not isinstance(saved, UnregisteredMappingGroups)
     assert saved.mappings == mappings
     assert saved.source is SettingsSource.ADMIN_OVERRIDE
     assert await service.get(_ADMINISTRATOR) == saved

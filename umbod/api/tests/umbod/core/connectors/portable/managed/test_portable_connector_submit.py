@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
@@ -21,8 +22,18 @@ from umbod.core.connectors.portable.managed import (
     ManagedHttpTargetDeclaration, ManagedSubmissionConflict, PortableConnectorSubmit,
     UnsupportedManagedConfiguration, UnsupportedManagedManifest,
 )
-from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
-from umbod.core.connectors.portable.managed.ports import ManagedSubmissionMissing
+from umbod.core.connectors.portable.managed.models import (
+    InactiveConnectorSnapshot,
+    ManagedConnectorReceipt,
+    PortableConnectorSubmission,
+)
+from umbod.core.connectors.portable.managed.ports import (
+    ManagedConnectorStore,
+    ManagedSubmissionLookupUnavailable,
+    ManagedSubmissionMissing,
+)
+from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
+from umbod.core.persistence import Database, DatabaseSession, ReadSession, TransactionMode
 
 
 @dataclass
@@ -84,7 +95,7 @@ def _manifest(version: Literal[1, 2], targets: dict[str, str]) -> ValidatedManif
 
 
 def _submission_service(
-    drafts: PortableConnectorDrafts, store: _ManagedStore, manifest: ValidatedManifestSnapshot,
+    drafts: PortableConnectorDrafts, store: ManagedConnectorStore, manifest: ValidatedManifestSnapshot,
 ) -> PortableConnectorSubmit:
     validation = PortableDraftValidation(drafts, _SourceValidator("profile", manifest), 1)
     return PortableConnectorSubmit(drafts, lambda: validation, store)
@@ -113,6 +124,106 @@ async def test_exact_non_head_submission_is_inactive_and_idempotent(
     with pytest.raises(ManagedSubmissionConflict):
         await submission.submit(_AUTHOR, revision.draft_id, next_revision.revision_id)
     assert len(store.submissions) == 1
+
+
+@dataclass(frozen=True)
+class _StoredSubmission:
+    database: Database
+    submitted_revision: DraftReceipt
+    conflicting_revision: DraftReceipt
+    receipt: ManagedConnectorReceipt
+
+
+@pytest_asyncio.fixture
+async def stored_submission() -> AsyncIterator[_StoredSubmission]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        database = runtime.database
+        drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
+        first = await drafts.create(_AUTHOR, "validated source")
+        second = await drafts.save_revision(_AUTHOR, first.draft_id, first.revision_id, "another source")
+        store = DatabaseManagedConnectorStore(database)
+        assert await store.find_submission(first) is ManagedSubmissionMissing.NOT_SUBMITTED
+        receipt = await _submission_service(drafts, store, _manifest(1, {})).submit(
+            _SUBMITTER, first.draft_id, first.revision_id,
+        )
+        yield _StoredSubmission(database, first, second, receipt)
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_submission_lookup_distinguishes_existing_receipt_from_conflicting_revision(
+    stored_submission: _StoredSubmission,
+) -> None:
+    store = DatabaseManagedConnectorStore(stored_submission.database)
+
+    assert await store.find_submission(stored_submission.submitted_revision) == stored_submission.receipt
+    with pytest.raises(ManagedSubmissionConflict):
+        await store.find_submission(stored_submission.conflicting_revision)
+
+
+@pytest.mark.asyncio
+async def test_submission_lookup_exit_failure_takes_precedence_over_a_revision_conflict(
+    stored_submission: _StoredSubmission,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = stored_submission.database
+    read_session = database.read_session
+
+    @asynccontextmanager
+    async def failing_read_session() -> AsyncIterator[ReadSession]:
+        async with read_session() as session:
+            yield session
+            raise RuntimeError("Private lookup failure")
+
+    monkeypatch.setattr(database, "read_session", failing_read_session)
+    with pytest.raises(ManagedSubmissionLookupUnavailable) as failure:
+        await DatabaseManagedConnectorStore(database).find_submission(stored_submission.conflicting_revision)
+
+    assert not str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_conflicting_submission_raises_inside_the_write_transaction(
+    stored_submission: _StoredSubmission, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = stored_submission.database
+    write_session = database.session
+    rollbacks: list[ManagedSubmissionConflict] = []
+
+    @asynccontextmanager
+    async def observe_write_session(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        try:
+            async with write_session(mode=mode) as session:
+                yield session
+        except ManagedSubmissionConflict as error:
+            rollbacks.append(error)
+            raise
+
+    monkeypatch.setattr(database, "session", observe_write_session)
+    store = DatabaseManagedConnectorStore(database)
+    manifest = _manifest(1, {})
+    replacement = PortableConnectorSubmission(
+        revision=stored_submission.conflicting_revision,
+        profile_id="profile",
+        snapshot=InactiveConnectorSnapshot(
+            declared_connector_id=manifest.connector_id,
+            display_name=manifest.display_name,
+            description=manifest.description,
+            configuration_schema_json=manifest.configuration_schema_json,
+            tools=(),
+            capability_description=manifest.capability_description,
+            http_targets=(),
+        ),
+        submitted_by=_SUBMITTER.author,
+    )
+
+    with pytest.raises(ManagedSubmissionConflict) as failure:
+        await store.submit(replacement)
+
+    assert rollbacks == [failure.value]
+    assert await store.find_submission(stored_submission.submitted_revision) == stored_submission.receipt
 
 
 @pytest.mark.asyncio

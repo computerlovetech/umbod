@@ -1,3 +1,4 @@
+from enum import Enum, auto
 from uuid import UUID, uuid4
 
 from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals, InsertCommand, Query, ReadSession, TransactionMode, Unordered
@@ -27,6 +28,10 @@ from .schema import (
 )
 
 
+class _SubmissionLookupConflict(Enum):
+    DIFFERENT_REVISION = auto()
+
+
 class DatabaseManagedConnectorStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -34,18 +39,21 @@ class DatabaseManagedConnectorStore:
     async def find_submission(self, revision: DraftReceipt) -> ManagedConnectorReceipt | ManagedSubmissionMissing:
         try:
             async with self._database.read_session() as session:
-                return await _find_submission(session, revision)
-        except ManagedSubmissionConflict:
-            raise
+                result = await _find_submission(session, revision)
         except Exception:
             raise ManagedSubmissionLookupUnavailable() from None
+        if result is _SubmissionLookupConflict.DIFFERENT_REVISION:
+            raise ManagedSubmissionConflict()
+        return result
 
     async def submit(self, submission: PortableConnectorSubmission) -> ManagedConnectorReceipt:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                receipt = await _find_submission(session, submission.revision)
-                if isinstance(receipt, ManagedConnectorReceipt):
-                    return receipt
+                existing = await _find_submission(session, submission.revision)
+                if isinstance(existing, ManagedConnectorReceipt):
+                    return existing
+                if existing is _SubmissionLookupConflict.DIFFERENT_REVISION:
+                    raise ManagedSubmissionConflict()
                 await shared_draft(session, submission.revision.draft_id)
                 receipt = await _insert_submission(session, submission)
                 await _insert_submission_evidence(session, str(receipt.connector_id), submission)
@@ -99,14 +107,14 @@ async def _insert_http_targets(
 
 async def _find_submission(
     session: ReadSession, revision: DraftReceipt,
-) -> ManagedConnectorReceipt | ManagedSubmissionMissing:
+) -> ManagedConnectorReceipt | ManagedSubmissionMissing | _SubmissionLookupConflict:
     row = await session.find_one(
         MANAGED_CONNECTOR_TABLE, Query(Equals(DRAFT_ID, str(revision.draft_id)), AllFields(), Unordered()),
     )
     if row is None:
         return ManagedSubmissionMissing.NOT_SUBMITTED
     if row.revision_id != str(revision.revision_id):
-        raise ManagedSubmissionConflict()
+        return _SubmissionLookupConflict.DIFFERENT_REVISION
     if row.source_sha256 != revision.source_sha256 or row.status != "inactive":
         raise ValueError("Invalid managed submission record")
     return ManagedConnectorReceipt(UUID(row.connector_id), UUID(row.revision_id), "inactive")

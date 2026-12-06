@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, ConfigDict, StrictStr
@@ -38,6 +39,16 @@ def _validate_mappings(
 type ProviderGroupMappings = Annotated[
     tuple[ProviderGroupMapping, ...], AfterValidator(_validate_mappings)
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class MappingsSaved:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class UnregisteredMappingGroups:
+    indexes: tuple[int, ...]
 
 
 class EffectiveProviderGroupMappings(Model):

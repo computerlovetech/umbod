@@ -56,6 +56,26 @@
     "expected": {}
   },
   {
+    "name": "reraise-only-handlers",
+    "source": "try: operation()\nexcept OSError:\n    raise\nexcept (ValueError, KeyError) as error: raise error\nexcept:\n    raise  # Keep the original error\nfinally:\n    close()\n\ntry: operation()\nexcept (\n    OSError,\n    ValueError,\n) as caught:\n    # Reviewing dispatch\n    raise caught;\nelse:\n    complete()\n",
+    "expected": {"python.review-reraise-only-handler": {"3": 1, "4": 1, "6": 1, "16": 1}}
+  },
+  {
+    "name": "reraise-with-real-handling",
+    "source": "try: operation()\nexcept OSError:\n    close()\n    raise\nexcept ValueError as exc:\n    restore()\n    raise exc\nexcept KeyError as exc: raise PolicyDenied() from exc\nexcept LookupError as exc: raise exc from None\nexcept RuntimeError as exc: raise unrelated_error\nexcept Exception:\n    if critical:\n        raise\n    recover()\n\ntry: operation()\nexcept* OSError:\n    raise\n\ntext = '''\ntry: operation()\nexcept ValueError: raise\n'''\n",
+    "expected": {}
+  },
+  {
+    "name": "reraise-parentheses-and-continued-except-star",
+    "source": "try: operation()\nexcept OSError as exc: raise ((exc))\n\ntry: operation()\nexcept \\\n    * OSError:\n    raise\n",
+    "expected": {"python.review-reraise-only-handler": {"2": 1}}
+  },
+  {
+    "name": "reraise-http-response-suppression-is-local",
+    "source": "from fastapi import HTTPException\n\ntry: operation()\nexcept HTTPException:\n    raise  # nosemgrep: python.review-reraise-only-handler\nexcept OSError:\n    raise\nexcept Exception:\n    recover()\n\ntry: operation()\nexcept HTTPException as error:\n    raise error\n\ntry: operation()\nexcept (HTTPException, OSError):\n    raise\n\nclass HTTPException(Exception):\n    pass\n\ntry: operation()\nexcept HTTPException:\n    raise\n",
+    "expected": {"python.review-reraise-only-handler": {"7": 1, "13": 1, "17": 1, "24": 1}}
+  },
+  {
     "name": "existing-native-fastmcp-adapter",
     "path": "api/src/umbod/infrastructure/mcp_client/shared_connection.py",
     "source": "import httpx2\n",

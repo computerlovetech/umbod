@@ -1,6 +1,8 @@
 from asyncio import Event, create_task
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import SecretStr
@@ -10,6 +12,8 @@ from umbod.core.connectors.portable.draft_validation.models import PortableToolD
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts,
 )
+from umbod.core.connectors.portable.drafts.queries import revision_filter
+from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp, PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
@@ -19,13 +23,16 @@ from umbod.core.connectors.portable.managed.http_authentication_store import Dat
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot, ManagedHttpTargetDeclaration, PortableConnectorSubmission,
 )
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
+from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
     ManagedActiveRevision, ManagedHttpTargetRow,
 )
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
-from umbod.core.persistence import AllFields, Database, InsertCommand, NoFilter, Query, TransactionMode, Unordered
+from umbod.core.persistence import (
+    AllFields, Database, DeleteQuery, InsertCommand, NoFilter, Query, ReadSession, TransactionMode, Unordered,
+)
 
 _SECRET = "test-portable-configuration-secret"
 _TOKEN = "private-tracker-token"
@@ -164,6 +171,42 @@ async def test_connector_deletion_removes_stored_authentication() -> None:
         await authentication.read(fixture.connector_id)
     async with fixture.database.read_session() as session:
         assert not await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connector_exists", [False, True], ids=["missing-connector", "missing-revision"])
+async def test_authentication_read_exit_failure_takes_precedence_over_lookup_rejection(
+    catalog_database: Database, connector_exists: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    authentication = DatabasePortableHttpAuthenticationStore(catalog_database, _SECRET)
+    connector_id = uuid4()
+    error_type: type[Exception] = ManagedConnectorNotFound
+    if connector_exists:
+        fixture = await _prepare(catalog_database)
+        connector_id = fixture.connector_id
+        receipt = fixture.receipt
+        revision = revision_filter(str(receipt.draft_id), str(receipt.revision_id))
+        async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.delete(REVISION_TABLE, DeleteQuery(revision))
+        error_type = PinnedPortableSourceUnavailable
+
+    with pytest.raises(error_type):
+        await authentication.read(connector_id)
+
+    read_session = catalog_database.read_session
+
+    @asynccontextmanager
+    async def failing_read_session() -> AsyncIterator[ReadSession]:
+        async with read_session() as session:
+            yield session
+        raise RuntimeError("Private read-session failure")
+
+    monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
+    with pytest.raises(ManagedCatalogUnavailable) as failure:
+        await authentication.read(connector_id)
+
+    assert not str(failure.value)
+
 
 @pytest.mark.asyncio
 async def test_bearer_authentication_fails_closed_with_the_wrong_key() -> None:

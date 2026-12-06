@@ -1,8 +1,13 @@
 import pytest
+from jsonschema import Draft202012Validator
 
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, ToolIdentity, ValidatedJsonObject
 from umbod.core.connectors.downstream_mcp.personal.tools import ReplacePersonalToolPolicy
-from umbod.core.connectors.downstream_mcp.personal.tools.contract_validation import validate_arguments
+from umbod.core.connectors.downstream_mcp.personal.tools.contract_validation import (
+    PersonalToolPolicyInvalid,
+    validate_arguments,
+    validate_contract_schema,
+)
 
 
 def approved(schema: ValidatedJsonObject) -> ReplacePersonalToolPolicy:
@@ -38,6 +43,41 @@ def test_schema_keywords_are_not_interpreted_inside_properties_or_default_data()
     schema = {"type": "object", "properties": {"$id": {"type": "string"}, "$ref": {"type": "string"}}, "default": {"$id": "ordinary-data", "$ref": "https://not-a-schema.example"}}
     command = approved(schema)
     validate_arguments(command.tools[0], {"$id": "value", "$ref": "text"})
+
+
+@pytest.mark.parametrize("schema", [
+    {"type": "private-invalid-type"},
+    {"$ref": "#/allOf/private-invalid-index", "allOf": [{"type": "string"}]},
+    {"$ref": "#/additionalProperties/private-invalid-member", "additionalProperties": False},
+])
+def test_invalid_draft_schema_or_pointer_is_reported_without_private_details(schema: ValidatedJsonObject) -> None:
+    with pytest.raises(PersonalToolPolicyInvalid, match="^Invalid or unresolved contract schema$") as failure:
+        validate_contract_schema(schema)
+
+    assert failure.value.__context__ is None
+
+
+@pytest.mark.parametrize("failure_type", [OverflowError, RecursionError])
+def test_schema_checker_limit_failures_are_safe_rejections(
+    monkeypatch: pytest.MonkeyPatch, failure_type: type[Exception],
+) -> None:
+    def fail_check(schema: ValidatedJsonObject) -> None:
+        raise failure_type("Private schema details")
+
+    monkeypatch.setattr(Draft202012Validator, "check_schema", staticmethod(fail_check))
+    with pytest.raises(PersonalToolPolicyInvalid, match="^Invalid or unresolved contract schema$") as failure:
+        validate_contract_schema({"type": "string"})
+
+    assert failure.value.__context__ is None
+
+
+def test_unexpected_schema_checker_failure_is_not_an_input_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_check(schema: ValidatedJsonObject) -> None:
+        raise RuntimeError("Checker failed unexpectedly")
+
+    monkeypatch.setattr(Draft202012Validator, "check_schema", staticmethod(fail_check))
+    with pytest.raises(RuntimeError, match="^Checker failed unexpectedly$"):
+        validate_contract_schema({"type": "string"})
 
 
 def test_schema_complexity_is_bounded_before_recursive_validation() -> None:

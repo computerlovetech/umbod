@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
+from enum import Enum, auto
 from functools import partial
 from typing import Protocol
 from uuid import UUID
@@ -226,6 +227,8 @@ class PortableToolExecution:
         arguments: dict[str, JsonValue],
     ) -> JsonValue:
         connector = await self._prepare(runtime, operation, initial.tool)
+        if connector is _PortableBundleAdmission.DENIED:
+            raise _PortableAdmissionDenied()
         final = await self._admit(token, operation)
         if final != initial or self._pool.runtime is not runtime:
             raise _PortableAdmissionDenied()
@@ -277,16 +280,14 @@ class PortableToolExecution:
         runtime: OfflinePortableToolRuntime,
         operation: PortableOperation,
         admission: PortableToolAdmission,
-    ) -> PreparedPortableConnector:
+    ) -> PreparedPortableConnector | _PortableBundleAdmission:
         try:
             bundle = await DatabasePinnedPortableSourceReader(self._database).read_pinned_bundle(operation.connector_id)
             if bundle.pin != admission.pin or admission.descriptor not in bundle.inventory.tools:
-                raise _PortableAdmissionDenied()
+                return _PortableBundleAdmission.DENIED
             return await prepare_portable_bundle(runtime, bundle)
-        except _PortableAdmissionDenied:
-            raise
         except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
-            raise _PortableAdmissionDenied() from None
+            return _PortableBundleAdmission.DENIED
         except Exception:
             raise _PortableRuntimeFailed() from None
 
@@ -305,6 +306,10 @@ def _validate_portable_arguments(
 
 def _portable_result_is_error(result: object) -> bool:
     return False
+
+
+class _PortableBundleAdmission(Enum):
+    DENIED = auto()
 
 
 class _PortableAdmissionDenied(ConnectorInvocationDenied):

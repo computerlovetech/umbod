@@ -48,11 +48,17 @@ def validate_configuration(
     values: Mapping[str, object],
 ) -> SavedConfiguration:
     result = check_configuration(fields, values)
-    if isinstance(result, ConfigurationFieldRejection):
-        raise ManagedConfigurationFieldRejected(result.code, result.field_name)
-    if isinstance(result, UnknownConfigurationFields):
-        raise ManagedConfigurationRejected("unknown_field")
-    return result
+    if isinstance(result, SavedConfiguration):
+        return result
+    raise configuration_rejection_error(result)
+
+
+def configuration_rejection_error(
+    rejection: ConfigurationFieldRejection | UnknownConfigurationFields,
+) -> ManagedConfigurationRejected:
+    if isinstance(rejection, ConfigurationFieldRejection):
+        return ManagedConfigurationFieldRejected(rejection.code, rejection.field_name)
+    return ManagedConfigurationRejected("unknown_field")
 
 
 def check_configuration(

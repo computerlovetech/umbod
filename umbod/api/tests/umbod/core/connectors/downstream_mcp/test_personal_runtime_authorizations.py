@@ -1,6 +1,8 @@
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import pytest_asyncio
@@ -17,6 +19,7 @@ from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import (
     ExpiringPersonalToken,
     PersonalOAuthGrant,
+    PresentPersonalRefreshToken,
     UnknownPersonalTokenLifetime,
     authorize_personal_grant,
 )
@@ -26,7 +29,11 @@ from umbod.core.connectors.downstream_mcp.personal.connections.models import (
     ReplacePersonalAuthorization,
     SetPersonalConnectionEnabled,
 )
+from umbod.core.connectors.downstream_mcp.personal.connections.health_models import (
+    RejectPersonalAuthorization,
+)
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import (
+    PersonalAuthorizationRequired,
     PersonalRuntimeUnavailable,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
@@ -34,18 +41,30 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthSettings,
     ReplacePersonalOAuthConfiguration,
 )
+from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import (
+    PersonalRefreshCommand,
+    ReservePersonalRefresh,
+)
 from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
     create_downstream_mcp_stores,
 )
+from umbod.core.connectors.downstream_mcp.stores import personal_runtime_authorizations
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import (
     PERSONAL_OAUTH_CONFIGURATION_TABLE,
+)
+from umbod.core.connectors.downstream_mcp.stores.personal_refresh import (
+    EncryptedPersonalRefreshStore,
 )
 from umbod.core.connectors.downstream_mcp.stores.schema import (
     CONNECTOR_DEFINITION_TABLE,
     PERSONAL_CONNECTION_TABLE,
     PersonalConnectionRecord,
     PersonalConnectionRecordKey,
+)
+from umbod.core.invocation.diagnostics import (
+    PERSONAL_RUNTIME_FAILURE,
+    InvocationFailureDiagnostic,
 )
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
@@ -208,8 +227,20 @@ async def test_invalid_grant_binding_and_lifetime_are_denied(
         runtime_case,
         authorize_personal_grant(runtime_case.grant.model_copy(update=changes[change])),
     )
-    with pytest.raises(PersonalRuntimeUnavailable):
-        await runtime_case.store.resolve(runtime_case.query)
+    if change in ("expired", "zero"):
+        with pytest.raises(PersonalAuthorizationRequired) as caught:
+            await runtime_case.store.resolve(runtime_case.query)
+        assert str(caught.value) == "Personal authorization required"
+        assert caught.value.reason == "expired"
+        assert caught.value.diagnostic == InvocationFailureDiagnostic(
+            execution_mode="personal", stage="authorization", reason="authorization_expired"
+        )
+    else:
+        with pytest.raises(PersonalRuntimeUnavailable) as caught_runtime:
+            await runtime_case.store.resolve(runtime_case.query)
+        assert type(caught_runtime.value) is PersonalRuntimeUnavailable
+        assert str(caught_runtime.value) == "Personal authorization requires reconnect"
+        assert caught_runtime.value.diagnostic == PERSONAL_RUNTIME_FAILURE
 
 
 @pytest.mark.asyncio
@@ -251,10 +282,17 @@ async def test_opaque_legacy_and_malformed_authorization_is_preserved_but_denied
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "missing", ["definition", "configuration", "publication", "grant", "connection"]
+    "missing, message",
+    [
+        ("definition", "Personal connector unavailable"),
+        ("configuration", "Personal authorization requires reconnect"),
+        ("publication", "Personal connector unavailable"),
+        ("grant", "Personal connector unavailable"),
+        ("connection", "Personal authorization unavailable"),
+    ],
 )
 async def test_missing_current_admission_state_denies(
-    runtime_case: RuntimeCase, missing: str
+    runtime_case: RuntimeCase, missing: str, message: str
 ) -> None:
     async with runtime_case.database.session(
         mode=TransactionMode.SERIALIZED_WRITE
@@ -271,8 +309,120 @@ async def test_missing_current_admission_state_denies(
             await session.delete(CONNECTOR_PERMISSION_TABLE, DeleteQuery(NoFilter()))
         else:
             await session.delete(PERSONAL_CONNECTION_TABLE, DeleteQuery(NoFilter()))
-    with pytest.raises(PersonalRuntimeUnavailable):
+    with pytest.raises(PersonalRuntimeUnavailable) as caught:
         await runtime_case.store.resolve(runtime_case.query)
+    assert type(caught.value) is PersonalRuntimeUnavailable
+    assert str(caught.value) == message
+    assert caught.value.diagnostic == PERSONAL_RUNTIME_FAILURE
+
+
+@pytest.mark.asyncio
+async def test_rejection_precedes_expiry_in_runtime_target(
+    runtime_case: RuntimeCase,
+) -> None:
+    target = await runtime_case.store.resolve(runtime_case.query)
+    await runtime_case.store.reject_authorization(
+        RejectPersonalAuthorization(
+            key=target.key, expected_connection_revision=target.authorization_revision
+        )
+    )
+    expired_query = runtime_case.query.model_copy(update={"now": target.expires_at})
+    with pytest.raises(PersonalAuthorizationRequired) as caught:
+        await runtime_case.store.resolve(expired_query)
+    assert str(caught.value) == "Personal authorization required"
+    assert caught.value.reason == "rejected"
+    assert caught.value.diagnostic == PERSONAL_RUNTIME_FAILURE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "seconds, reason", [(0, "refresh_in_progress"), (31, "refresh_blocked")]
+)
+async def test_runtime_target_distinguishes_active_and_expired_refresh_exchange(
+    runtime_case: RuntimeCase, seconds: int, reason: str
+) -> None:
+    grant = runtime_case.grant.model_copy(
+        update={"refresh_token": PresentPersonalRefreshToken(token=SecretStr("refresh-token"))}
+    )
+    await install_authorization(runtime_case, authorize_personal_grant(grant))
+    key, groups, now = runtime_case.query.key, runtime_case.query.group_ids, runtime_case.query.now
+    store = EncryptedPersonalRefreshStore(
+        runtime_case.database, AuthenticatedTextCipher("runtime-secret"), lambda: now
+    )
+    await store.reserve(ReservePersonalRefresh(key=key, group_ids=groups, claim_id="claim", now=now))
+    await store.exchange(PersonalRefreshCommand(key=key, claim_id="claim", now=now))
+    query = runtime_case.query.model_copy(update={"now": now + timedelta(seconds=seconds)})
+    with pytest.raises(PersonalAuthorizationRequired) as caught:
+        await runtime_case.store.resolve(query)
+    assert str(caught.value) == "Personal authorization required"
+    assert caught.value.reason == reason
+    assert caught.value.diagnostic == PERSONAL_RUNTIME_FAILURE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dependency", ["configuration", "grant", "target_connection"])
+async def test_delegated_runtime_failure_retains_class_and_diagnostic(
+    runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch, dependency: str
+) -> None:
+    failure = PersonalAuthorizationRequired(
+        "rejected",
+        diagnostic=InvocationFailureDiagnostic(
+            execution_mode="personal", stage="authorization", reason="authorization_rejected"
+        ),
+    )
+    if dependency == "configuration":
+        monkeypatch.setattr(
+            personal_runtime_authorizations,
+            "load_personal_oauth_configuration",
+            AsyncMock(side_effect=failure),
+        )
+    elif dependency == "grant":
+        monkeypatch.setattr(
+            personal_runtime_authorizations, "validated_bound_grant", Mock(side_effect=failure)
+        )
+    else:
+        connection = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
+        monkeypatch.setattr(
+            personal_runtime_authorizations,
+            "load_personal_connection",
+            AsyncMock(side_effect=[connection, failure]),
+        )
+    with pytest.raises(PersonalAuthorizationRequired) as caught:
+        await runtime_case.store.resolve(runtime_case.query)
+    assert caught.value is failure
+
+
+@pytest.mark.asyncio
+async def test_runtime_target_read_failure_is_not_an_authorization_requirement(
+    runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        personal_runtime_authorizations,
+        "matching_refresh",
+        AsyncMock(side_effect=RuntimeError("private storage detail")),
+    )
+    with pytest.raises(PersonalRuntimeUnavailable) as caught:
+        await runtime_case.store.resolve(runtime_case.query)
+    assert type(caught.value) is PersonalRuntimeUnavailable
+    assert str(caught.value) == "Personal authorization unavailable"
+    assert caught.value.diagnostic == PERSONAL_RUNTIME_FAILURE
+    assert caught.value.__suppress_context__
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "dependency", ["load_personal_oauth_configuration", "matching_refresh"]
+)
+async def test_runtime_read_does_not_translate_cancellation(
+    runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch, dependency: str
+) -> None:
+    cancellation = asyncio.CancelledError()
+    monkeypatch.setattr(
+        personal_runtime_authorizations, dependency, AsyncMock(side_effect=cancellation)
+    )
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await runtime_case.store.resolve(runtime_case.query)
+    assert caught.value is cancellation
 
 
 @pytest.mark.asyncio

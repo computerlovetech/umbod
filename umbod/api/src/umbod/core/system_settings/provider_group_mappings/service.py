@@ -3,7 +3,7 @@ from typing import Final
 from ..models import SettingsSource
 from ..ports import SettingsNotConfigured
 from ..service import require_administrator
-from .models import EffectiveProviderGroupMappings, ProviderGroupMappings
+from .models import EffectiveProviderGroupMappings, ProviderGroupMappings, UnregisteredMappingGroups
 from .ports import ProviderGroupMappingsStore
 
 _EMPTY_MAPPINGS: Final = EffectiveProviderGroupMappings(
@@ -27,9 +27,11 @@ class ProviderGroupMappingsService:
 
     async def replace(
         self, actor_role: str, mappings: ProviderGroupMappings
-    ) -> EffectiveProviderGroupMappings:
+    ) -> EffectiveProviderGroupMappings | UnregisteredMappingGroups:
         require_administrator(actor_role)
-        await self._store.replace(mappings)
+        outcome = await self._store.replace(mappings)
+        if isinstance(outcome, UnregisteredMappingGroups):
+            return outcome
         return EffectiveProviderGroupMappings(
             mappings=mappings, source=SettingsSource.ADMIN_OVERRIDE
         )

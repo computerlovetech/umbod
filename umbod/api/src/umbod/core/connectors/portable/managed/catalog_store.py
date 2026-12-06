@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from enum import Enum, auto
 from uuid import UUID
 
 from umbod.core.persistence import (
@@ -7,26 +8,29 @@ from umbod.core.persistence import (
     Equals,
     NoFilter,
     Query,
+    ReadSession,
     TransactionMode,
     Unordered,
     UpsertCommand,
 )
 
 from ..drafts.queries import shared_draft_ids
-from .catalog import validate_configuration
+from .catalog import check_configuration, configuration_rejection_error, validate_configuration
 from .catalog_models import (
-    ManagedConfigurationRejected,
+    ConfigurationFieldRejection,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
     ManagedPermissionTarget,
     ManagedToolInventory,
     ManagedToolInventoryAvailable,
     ManagedToolInventoryUnavailable,
+    SavedConfiguration,
+    UnknownConfigurationFields,
     UnsavedConfiguration,
 )
 from .configuration_schema import pinned_configuration_fields
 from .evidence import interpret_tool_inventory, read_tool_inventory
-from .pinned_source import read_effective_pin_metadata, read_managed_connector
+from .pinned_source import read_effective_pin_metadata
 from .ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
@@ -46,8 +50,13 @@ from .schema import (
     ManagedCatalogRow,
     ManagedConfigurationKey,
     ManagedConfigurationRow,
+    ManagedConnectorRow,
     ManagedValues,
 )
+
+
+class _MissingConnectorRow(Enum):
+    NOT_FOUND = auto()
 
 
 class DatabaseManagedConnectorCatalogStore:
@@ -104,43 +113,57 @@ class DatabaseManagedConnectorCatalogStore:
             raise ManagedCatalogUnavailable() from None
 
     async def read_permission_target(self, connector_id: UUID) -> ManagedPermissionTarget:
-        connector, inventory = await self._read_tool_inventory(connector_id)
+        result = await self._read_tool_inventory(connector_id)
+        if isinstance(result, _MissingConnectorRow):
+            raise ManagedConnectorNotFound()
+        connector, inventory = result
         if isinstance(inventory, ManagedToolInventoryAvailable):
             return ManagedPermissionTarget(connector_id, connector.display_name, tuple(tool.operation_name for tool in inventory.tools))
         raise ManagedConnectorNotFound()
 
     async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory:
-        _, inventory = await self._read_tool_inventory(connector_id)
+        result = await self._read_tool_inventory(connector_id)
+        if isinstance(result, _MissingConnectorRow):
+            raise ManagedConnectorNotFound()
+        _, inventory = result
         return inventory
 
-    async def _read_tool_inventory(self, connector_id: UUID) -> tuple[ManagedCatalogRow, ManagedToolInventory]:
+    async def _read_tool_inventory(
+        self, connector_id: UUID,
+    ) -> tuple[ManagedCatalogRow, ManagedToolInventory] | _MissingConnectorRow:
         try:
             async with self._database.read_session() as session:
                 connector = await session.find_one(
                     MANAGED_CONNECTOR_TABLE, Query(Equals(CONNECTOR_ID, str(connector_id)), MANAGED_CATALOG_DRAFT_PROJECTION, Unordered()),
                 )
                 if connector is None:
-                    raise ManagedConnectorNotFound()
+                    return _MissingConnectorRow.NOT_FOUND
                 if not await shared_draft_ids(session, (connector.draft_id,)):
                     return connector, ManagedToolInventoryUnavailable.NOT_SAVED
                 return connector, await read_tool_inventory(session, connector.connector_id)
-        except ManagedConnectorNotFound:
-            raise
         except Exception:
             raise ManagedCatalogUnavailable() from None
 
     async def require_connector(self, connector_id: UUID) -> None:
         try:
             async with self._database.read_session() as session:
-                await read_managed_connector(session, connector_id)
-        except ManagedConnectorNotFound:
-            raise
+                connector = await _find_connector(session, connector_id)
         except Exception:
             raise ManagedCatalogUnavailable() from None
+        if isinstance(connector, _MissingConnectorRow):
+            raise ManagedConnectorNotFound()
 
     async def read_configuration(
         self, connector_id: UUID
     ) -> ManagedConnectorConfiguration:
+        result = await self._read_configuration(connector_id)
+        if isinstance(result, _MissingConnectorRow):
+            raise ManagedConnectorNotFound()
+        return result
+
+    async def _read_configuration(
+        self, connector_id: UUID,
+    ) -> ManagedConnectorConfiguration | _MissingConnectorRow:
         try:
             async with self._database.read_session() as session:
                 connector = await session.find_one(
@@ -152,7 +175,7 @@ class DatabaseManagedConnectorCatalogStore:
                     ),
                 )
                 if connector is None:
-                    raise ManagedConnectorNotFound()
+                    return _MissingConnectorRow.NOT_FOUND
                 configuration = await session.find_one(
                     MANAGED_CONFIGURATION_TABLE,
                     Query(
@@ -169,25 +192,41 @@ class DatabaseManagedConnectorCatalogStore:
                 if configuration is None
                 else validate_configuration(fields, configuration.configuration.root),
             )
-        except ManagedConnectorNotFound:
-            raise
         except Exception:
             raise ManagedCatalogUnavailable() from None
 
     async def read_active_revision_id(self, connector_id: UUID) -> UUID:
+        result = await self._read_active_revision_id(connector_id)
+        if isinstance(result, _MissingConnectorRow):
+            raise ManagedConnectorNotFound()
+        return result
+
+    async def _read_active_revision_id(self, connector_id: UUID) -> UUID | _MissingConnectorRow:
         try:
             async with self._database.read_session() as session:
-                managed = await read_managed_connector(session, connector_id)
+                managed = await _find_connector(session, connector_id)
+                if isinstance(managed, _MissingConnectorRow):
+                    return managed
                 pin = await read_effective_pin_metadata(session, managed)
                 return pin.revision.revision_id
-        except ManagedConnectorNotFound:
-            raise
         except Exception:
             raise ManagedCatalogUnavailable() from None
 
     async def replace_configuration(
         self, connector_id: UUID, values: Mapping[str, object],
     ) -> ManagedConnectorConfiguration:
+        result = await self._replace_configuration(connector_id, values)
+        if isinstance(result, _MissingConnectorRow):
+            raise ManagedConnectorNotFound()
+        if isinstance(result, ManagedConnectorConfiguration):
+            return result
+        raise configuration_rejection_error(result)
+
+    async def _replace_configuration(
+        self, connector_id: UUID, values: Mapping[str, object],
+    ) -> (
+        ManagedConnectorConfiguration | _MissingConnectorRow | ConfigurationFieldRejection | UnknownConfigurationFields
+    ):
         try:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
@@ -201,9 +240,11 @@ class DatabaseManagedConnectorCatalogStore:
                     ),
                 )
                 if connector is None:
-                    raise ManagedConnectorNotFound()
+                    return _MissingConnectorRow.NOT_FOUND
                 fields = pinned_configuration_fields(connector.configuration_schema_json)
-                configuration = validate_configuration(fields, values)
+                configuration = check_configuration(fields, values)
+                if not isinstance(configuration, SavedConfiguration):
+                    return configuration
                 updated = ManagedConnectorConfiguration(_summary(connector, True), fields, configuration)
                 await session.upsert(
                     MANAGED_CONFIGURATION_TABLE,
@@ -217,10 +258,15 @@ class DatabaseManagedConnectorCatalogStore:
                 )
                 await replace_configuration_generation(session, connector_id)
             return updated
-        except (ManagedConnectorNotFound, ManagedConfigurationRejected):
-            raise
         except Exception:
             raise ManagedConfigurationWriteUnconfirmed() from None
+
+
+async def _find_connector(session: ReadSession, connector_id: UUID) -> ManagedConnectorRow | _MissingConnectorRow:
+    connector = await session.find_one(
+        MANAGED_CONNECTOR_TABLE, Query(Equals(CONNECTOR_ID, str(connector_id)), AllFields(), Unordered()),
+    )
+    return _MissingConnectorRow.NOT_FOUND if connector is None else connector
 
 
 def _summary(row: ManagedCatalogRow, configured: bool) -> ManagedConnectorSummary:

@@ -7,6 +7,7 @@ Records are accepted unless marked **Proposed**. Two records share the number AD
 - [ADR-003: Umbod connector CLI](./ADR-003-umbod-specific-connector-cli.md) — Connector development commands and SDK CLI scope.
 - [ADR-004: One backend API and a thin Desktop boundary](./ADR-004-single-backend-api-and-desktop-boundary.md) — Backend API ownership and Desktop integration.
 - [ADR-013: Signal-owned logging and side effects](./ADR-013-signal-owned-application-logging.md) — Application diagnostics and optional effects such as logging, metrics, and audit observation.
+- [ADR-016: Explicit Outcomes and Exception Boundaries](./ADR-016-explicit-outcomes-and-exception-boundaries.md) — **Proposed.** Typed results, exception translation, and truthful operation state.
 
 ## Persistence, storage, and data access
 

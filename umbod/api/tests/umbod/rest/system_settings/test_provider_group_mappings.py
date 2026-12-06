@@ -1,6 +1,6 @@
 import json
-from collections.abc import Iterator
-from contextlib import AbstractAsyncContextManager, closing
+from collections.abc import AsyncIterator, Iterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, closing
 from pathlib import Path
 
 import pytest
@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import load_app_config_without_env_file
-from umbod.core.persistence import ReadSession
+from umbod.core.persistence import DatabaseSession, ReadSession, TransactionMode
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app, create_app_with_dependency_factories
@@ -142,6 +142,7 @@ def test_unknown_targets_are_reported_by_index_without_replacing_override(
             "mappings": [
                 _RULE,
                 {**_RULE, "group_id": "private-unregistered-id"},
+                {"external_value": "another provider value", "group_id": "private-unregistered-id"},
             ],
         },
         headers=_ADMIN,
@@ -149,7 +150,16 @@ def test_unknown_targets_are_reported_by_index_without_replacing_override(
 
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.json()["detail"][0]["loc"] == ["body", "mappings", 1, "group_id"]
+    assert response.json() == {
+        "detail": [
+            {
+                "loc": ["body", "mappings", index, "group_id"],
+                "type": "unregistered_group",
+                "msg": "Mapping target group is not registered",
+            }
+            for index in (1, 2)
+        ],
+    }
     assert "private-unregistered-id" not in response.text
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
@@ -276,6 +286,33 @@ def test_database_read_failure_does_not_return_built_in_default(
     assert response.status_code == 503
     assert response.json() == _UNAVAILABLE
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_write_failure_before_commit_does_not_report_saved_override(
+    runtime_environment: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = create_inmemory_runtime()
+    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
+    open_session = runtime.database.session
+
+    @asynccontextmanager
+    async def fail_before_commit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with open_session(mode=mode) as session:
+            yield session
+            if mode is TransactionMode.SERIALIZED_WRITE:
+                raise OSError("Private storage information")
+
+    with TestClient(create_app_with_dependency_factories(factories)) as client:
+        _register(client, _RULE["group_id"])
+        saved = _set(client, _RULE)
+        monkeypatch.setattr(runtime.database, "session", fail_before_commit)
+        response = client.patch(_PATH, json={"operation": "set", "mappings": []}, headers=_ADMIN)
+
+        assert response.status_code == 503
+        assert response.json() == _UNAVAILABLE
+        assert response.headers["Cache-Control"] == "no-store"
+        assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
 class UnavailableReadiness:

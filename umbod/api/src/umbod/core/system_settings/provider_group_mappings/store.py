@@ -15,8 +15,7 @@ from umbod.core.persistence import (
 
 from ..errors import SettingsStorageUnavailable
 from ..ports import SettingsNotConfigured
-from .errors import UnregisteredMappingGroups
-from .models import ProviderGroupMappings
+from .models import MappingsSaved, ProviderGroupMappings, UnregisteredMappingGroups
 from .schema import (
     MAPPINGS_KEY,
     PROVIDER_GROUP_MAPPINGS_TABLE,
@@ -51,7 +50,7 @@ class DatabaseProviderGroupMappingsStore:
         except Exception:
             raise SettingsStorageUnavailable() from None
 
-    async def replace(self, mappings: ProviderGroupMappings) -> None:
+    async def replace(self, mappings: ProviderGroupMappings) -> MappingsSaved | UnregisteredMappingGroups:
         try:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
@@ -63,7 +62,7 @@ class DatabaseProviderGroupMappingsStore:
                     if mapping.group_id not in registered_groups
                 )
                 if unknown:
-                    raise UnregisteredMappingGroups(unknown)
+                    return UnregisteredMappingGroups(unknown)
                 await session.upsert(
                     PROVIDER_GROUP_MAPPINGS_TABLE,
                     UpsertCommand(
@@ -74,10 +73,9 @@ class DatabaseProviderGroupMappingsStore:
                         ),
                     ),
                 )
-        except UnregisteredMappingGroups:
-            raise
         except Exception:
             raise SettingsStorageUnavailable() from None
+        return MappingsSaved()
 
     async def reset(self) -> None:
         try:

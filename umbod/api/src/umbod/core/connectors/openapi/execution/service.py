@@ -1,5 +1,4 @@
 import ipaddress
-import asyncio
 import re
 from functools import partial
 from typing import Literal, Protocol, TypeAlias
@@ -483,8 +482,6 @@ class OpenApiCapabilityExecutionService:
                 partial(self._prepare_execution, operation_input, groups),
             )
             return self._success_result(response)
-        except asyncio.CancelledError:
-            raise
         except OpenApiCapabilityUnavailable:
             return self._error("capability_unavailable")
         except ValueError:

@@ -14,7 +14,9 @@ from umbod.core.system_settings import (
     create_system_settings_service,
 )
 from umbod.core.system_settings.provider_group_mappings import (
+    EffectiveProviderGroupMappings,
     ProviderGroupMapping,
+    UnregisteredMappingGroups,
     create_provider_group_mappings_service,
 )
 
@@ -43,6 +45,7 @@ async def test_sqlite_persists_empty_override_and_reset_independently_of_approva
         assert default.mappings == ()
 
         saved_mappings = await mappings.replace(_ADMINISTRATOR, ())
+        assert isinstance(saved_mappings, EffectiveProviderGroupMappings)
         assert saved_mappings.source is SettingsSource.ADMIN_OVERRIDE
         saved_approval = await approval.set_settings(
             _ADMINISTRATOR,
@@ -82,6 +85,11 @@ async def test_sqlite_persists_whole_list_replacement_after_reopen(
 
         await mappings.replace(_ADMINISTRATOR, (first,))
         saved = await mappings.replace(_ADMINISTRATOR, (second, first))
+        assert isinstance(saved, EffectiveProviderGroupMappings)
+        rejected = await mappings.replace(
+            _ADMINISTRATOR, (first, ProviderGroupMapping(external_value="staff", group_id="unregistered")),
+        )
+        assert rejected == UnregisteredMappingGroups(indexes=(1,))
 
     async with _open_database(path) as database:
         mappings = create_provider_group_mappings_service(database)

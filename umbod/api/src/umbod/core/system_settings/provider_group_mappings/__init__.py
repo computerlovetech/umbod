@@ -1,10 +1,11 @@
 from umbod.core.persistence import Database
 
-from .errors import UnregisteredMappingGroups
 from .models import (
     EffectiveProviderGroupMappings,
+    MappingsSaved,
     ProviderGroupMapping,
     ProviderGroupMappings,
+    UnregisteredMappingGroups,
 )
 from .service import ProviderGroupMappingsService
 from .store import (
@@ -14,6 +15,7 @@ from .store import (
 
 __all__ = [
     "EffectiveProviderGroupMappings",
+    "MappingsSaved",
     "ProviderGroupMapping",
     "ProviderGroupMappings",
     "ProviderGroupMappingsService",

@@ -30,6 +30,41 @@ rules:
             (?<items> [^()\[\]{}"'\#]++ | (?&group) | (?&quoted) | \#[^\r\n]* )
           )
 
+  - id: python.review-reraise-only-handler
+    languages: [python]
+    severity: WARNING
+    message: >-
+      This handler only re-raises the caught exception. Let it propagate if removing the handler
+      preserves exception dispatch. If the handler must remain, use bare raise rather than raise
+      with the caught name. A verified FastAPI or Starlette HTTPException passthrough that
+      preserves a public response may use an inline suppression for this rule.
+    patterns:
+      - pattern-either:
+          - pattern: raise
+          - pattern: raise $ERROR
+      - pattern-regex: |-
+          (?mx)
+          ^(?&indent_reset)(?<indent>[\t ]*)except\b(?!(?&joined_space)\*)
+          (?: [^:\r\n(\[\{"'\#\\] | (?&group) | (?&quoted) | \\ \r?\n )*?
+          (?: (?<!\w) as [\t ]+ (?<caught>[^\W\d]\w*) [\t ]* )? :
+          (?(?=(?&trivia))
+              (?&trivia) (?&trivia)*+
+              (?&indent_reset)(?P=indent)[\t ]+(?&reraise)
+              (?=\z|\r?\n (?&trivia)*+ (?!(?&indent_reset)(?P=indent)[\t ]+\S))
+            | (?&joined_space)(?&reraise)(?=\r?$)
+          )
+          (?(DEFINE)
+            (?<reraise> raise \b (?(caught) (?:(?&joined_space)(?&caught_operand))? )
+              (?&joined_space) ;? (?&joined_space) (?:\#[^\r\n]*)? )
+            (?<caught_operand> (?P=caught) | \( (?&joined_space)(?&caught_operand)(?&joined_space) \) )
+            (?<joined_space> (?:[\t \f]++ | \\ \r?\n)*+ )
+            (?<indent_reset> (?:[\t ]*\f)*+ )
+            (?<trivia> [\t \f]*(?:\#[^\r\n]*)?\r?\n )
+            (?<quoted> "(?:[^"\\\r\n]|\\.)*" | '(?:[^'\\\r\n]|\\.)*' )
+            (?<group> \( (?&items)*+ \) | \[ (?&items)*+ \] | \{ (?&items)*+ \} )
+            (?<items> [^()\[\]{}"'\#]++ | (?&group) | (?&quoted) | \#[^\r\n]* )
+          )
+
   - id: python.no-contextlib-suppress
     languages: [python]
     severity: WARNING

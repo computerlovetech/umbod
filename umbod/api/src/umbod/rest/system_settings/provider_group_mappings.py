@@ -53,9 +53,8 @@ async def patch_provider_group_mappings(
     await access.ensure_ready()
     if isinstance(body, ResetProviderGroupMappings):
         return await access.service.reset(access.actor)
-    try:
-        return await access.service.replace(access.actor, body.mappings)
-    except UnregisteredMappingGroups as error:
+    outcome = await access.service.replace(access.actor, body.mappings)
+    if isinstance(outcome, UnregisteredMappingGroups):
         raise HTTPException(
             status_code=422,
             detail=[
@@ -64,6 +63,7 @@ async def patch_provider_group_mappings(
                     "type": "unregistered_group",
                     "msg": "Mapping target group is not registered",
                 }
-                for index in error.indexes
+                for index in outcome.indexes
             ],
-        ) from None
+        )
+    return outcome

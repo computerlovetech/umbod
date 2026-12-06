@@ -1,4 +1,3 @@
-import asyncio
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -113,8 +112,6 @@ class InvocationPolicyToolExecutionInterceptor:
     ) -> None:
         try:
             await evaluate_direct_invocation(self._invocation_policy, context.invocation)
-        except asyncio.CancelledError:
-            raise
         except ConnectorInvocationDenied:
             raise
         except Exception as error:

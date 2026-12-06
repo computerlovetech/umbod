@@ -1,3 +1,7 @@
+from dataclasses import dataclass
+from enum import Enum
+from typing import Literal
+
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic
 from umbod.core.permissions.stores.schema import (
@@ -45,26 +49,25 @@ async def load_personal_runtime_target(
 ) -> PersonalRuntimeTarget:
     target = await load_personal_runtime_binding(session, cipher, query)
     try:
-        connection = await load_personal_connection(session, cipher, query.key)
-        if not isinstance(connection, PersonalConnection):
-            raise PersonalRuntimeUnavailable("Personal authorization unavailable")
-        refresh = await matching_refresh(session, cipher, connection, query.now)
-        if refresh is not None:
-            raise PersonalAuthorizationRequired("refresh_in_progress" if refresh.status in ("preparing", "exchanging") and refresh.deadline > query.now else "refresh_blocked")
-        if await matching_rejection(session, cipher, connection):
-            raise PersonalAuthorizationRequired("rejected")
-        if target.expires_at <= query.now:
-            raise PersonalAuthorizationRequired(
-                "expired",
-                diagnostic=InvocationFailureDiagnostic(
-                    execution_mode="personal", stage="authorization", reason="authorization_expired",
-                ),
-            )
-        return target
+        result = await _read_target(session, cipher, query, target)
     except PersonalRuntimeUnavailable:
         raise
     except Exception:
         raise PersonalRuntimeUnavailable("Personal authorization unavailable") from None
+    if isinstance(result, _RuntimeRejection):
+        raise PersonalRuntimeUnavailable(result.value)
+    if isinstance(result, _AuthorizationRequired):
+        if result.reason == "expired":
+            raise PersonalAuthorizationRequired(
+                result.reason,
+                diagnostic=InvocationFailureDiagnostic(
+                    execution_mode="personal",
+                    stage="authorization",
+                    reason="authorization_expired",
+                ),
+            )
+        raise PersonalAuthorizationRequired(result.reason)
+    return result
 
 
 async def load_personal_runtime_binding(
@@ -73,30 +76,65 @@ async def load_personal_runtime_binding(
     query: PersonalRuntimeAuthorizationQuery,
 ) -> PersonalRuntimeTarget:
     try:
-        return await _load_target(session, cipher, query)
+        result = await _read_binding(session, cipher, query)
     except PersonalRuntimeUnavailable:
         raise
     except Exception:
         raise PersonalRuntimeUnavailable(
             "Personal authorization requires reconnect"
         ) from None
+    if isinstance(result, _RuntimeRejection):
+        raise PersonalRuntimeUnavailable(result.value)
+    return result
 
 
-async def _load_target(
+class _RuntimeRejection(Enum):
+    CONNECTOR_UNAVAILABLE = "Personal connector unavailable"
+    AUTHORIZATION_UNAVAILABLE = "Personal authorization unavailable"
+    UNSUPPORTED_LIFETIME = "Personal authorization has unsupported lifetime"
+
+
+@dataclass(frozen=True)
+class _AuthorizationRequired:
+    reason: Literal["expired", "rejected", "refresh_blocked", "refresh_in_progress"]
+
+
+async def _read_target(
     session: DatabaseSession,
     cipher: TextCipher,
     query: PersonalRuntimeAuthorizationQuery,
-) -> PersonalRuntimeTarget:
+    target: PersonalRuntimeTarget,
+) -> PersonalRuntimeTarget | _RuntimeRejection | _AuthorizationRequired:
+    connection = await load_personal_connection(session, cipher, query.key)
+    if not isinstance(connection, PersonalConnection):
+        return _RuntimeRejection.AUTHORIZATION_UNAVAILABLE
+    refresh = await matching_refresh(session, cipher, connection, query.now)
+    if refresh is not None:
+        if refresh.status in ("preparing", "exchanging") and refresh.deadline > query.now:
+            return _AuthorizationRequired("refresh_in_progress")
+        return _AuthorizationRequired("refresh_blocked")
+    if await matching_rejection(session, cipher, connection):
+        return _AuthorizationRequired("rejected")
+    if target.expires_at <= query.now:
+        return _AuthorizationRequired("expired")
+    return target
+
+
+async def _read_binding(
+    session: DatabaseSession,
+    cipher: TextCipher,
+    query: PersonalRuntimeAuthorizationQuery,
+) -> PersonalRuntimeTarget | _RuntimeRejection:
     connector_id = query.key.connector_id
     definition_row = await session.find_one(
         CONNECTOR_DEFINITION_TABLE,
         _query(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, connector_id)),
     )
     if definition_row is None:
-        raise PersonalRuntimeUnavailable("Personal connector unavailable")
+        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
     definition = CONNECTOR_DEFINITION_ADAPTER.validate_python(definition_row.document)
     if definition.connector_id != connector_id or not uses_personal_oauth(definition):
-        raise PersonalRuntimeUnavailable("Personal connector unavailable")
+        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
     configuration = await load_personal_oauth_configuration(
         session, cipher, connector_id
     )
@@ -106,13 +144,13 @@ async def _load_target(
         or not connection.enabled
         or not isinstance(connection.authorization, Authorized)
     ):
-        raise PersonalRuntimeUnavailable("Personal authorization unavailable")
+        return _RuntimeRejection.AUTHORIZATION_UNAVAILABLE
     publication = await session.find_one(
         PUBLICATION_STATE_TABLE,
         _query(Equals(PUBLICATION_STATE_CONNECTOR_ID, connector_id)),
     )
     if publication is None or not publication.published or not query.group_ids:
-        raise PersonalRuntimeUnavailable("Personal connector unavailable")
+        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
     permission = await session.find_one(
         CONNECTOR_PERMISSION_TABLE,
         _query(
@@ -125,11 +163,13 @@ async def _load_target(
         ),
     )
     if permission is None:
-        raise PersonalRuntimeUnavailable("Personal connector unavailable")
-    grant = validated_bound_grant(connection.authorization, query.key, query.now, definition, configuration.policy)
+        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
     policy = configuration.policy
+    grant = validated_bound_grant(
+        connection.authorization, query.key, query.now, definition, policy
+    )
     if not isinstance(grant.lifetime, ExpiringPersonalToken):
-        raise PersonalRuntimeUnavailable("Personal authorization has unsupported lifetime")
+        return _RuntimeRejection.UNSUPPORTED_LIFETIME
     return PersonalRuntimeTarget(
         key=query.key,
         authorization_revision=connection.revision,

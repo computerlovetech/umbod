@@ -86,6 +86,7 @@ from umbod.core.connectors.portable.managed.models import (
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
     EffectivePortablePin,
+    PinnedPortableBundle,
 )
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import (
@@ -925,6 +926,24 @@ async def test_active_pin_switch_fences_calls_that_have_not_dispatched(
             assert result.structured_content == {"result": "Hallo, world!"}
             assert session.guest.invocations == [operation]
         assert session.guest.prepared_sources == ["pinned source"]
+
+
+@pytest.mark.asyncio
+async def test_pin_changed_before_bundle_read_is_denied_without_preparing_the_guest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _session(monkeypatch, "exact") as session:
+        read_bundle = DatabasePinnedPortableSourceReader.read_pinned_bundle
+
+        async def read_after_pin_change(reader: DatabasePinnedPortableSourceReader, connector_id: UUID) -> PinnedPortableBundle:
+            await _switch_ready_pin(session)
+            return await read_bundle(reader, connector_id)
+
+        monkeypatch.setattr(DatabasePinnedPortableSourceReader, "read_pinned_bundle", read_after_pin_change)
+        with pytest.raises(ToolError, match="Portable tool is not available"):
+            await session.client.call_tool(session.public_name("hallo_world"), {})
+        assert not session.guest.prepared_sources
+        assert not session.guest.invocations
 
 
 @pytest.mark.asyncio

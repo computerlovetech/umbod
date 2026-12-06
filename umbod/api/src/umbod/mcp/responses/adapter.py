@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from typing import Any
@@ -71,7 +70,7 @@ class BuiltinToolResponseAdapter:
                 if isinstance(result, BuiltinToolResult):
                     return result
                 return self.prepare(result, arguments)
-            except (asyncio.CancelledError, AuthorizationError, MCPError):
+            except (AuthorizationError, MCPError):
                 raise
             except Exception as error:
                 return self.prepare_failure(error, arguments)
