@@ -30,6 +30,32 @@
     "expected": {"python.diagnostics.publish-side-effects": {"1": 1}}
   },
   {
+    "name": "contextlib-suppress-qualified-and-imported",
+    "source": "import contextlib\nimport contextlib as context\nfrom contextlib import suppress\nfrom contextlib import suppress as ignore_error\nfrom other import suppress as unrelated\n\nwith contextlib.suppress(OSError):\n    operation()\nwith context.suppress(ValueError):\n    operation()\nwith suppress(KeyError):\n    operation()\nwith ignore_error(Exception):\n    operation()\ncontext_manager = contextlib.suppress\nwith unrelated(OSError):\n    operation()\nwith service.suppress(OSError):\n    operation()\n",
+    "expected": {"python.no-contextlib-suppress":{"7":1,"9":1,"11":1,"13":1,"15":1}}
+  },
+  {
+    "name": "except-pass-only-handlers",
+    "path": "packages/umbod-sdk/src/probe.py",
+    "source": "try:\n    operation()\nexcept (\n    OSError,\n    ValueError,\n) as error:\n    # Optional operation\n    pass\nexcept LookupError:\n    recover()\nexcept:\n    pass\nelse:\n    complete()\nfinally:\n    close()\n\ntry: operation()\nexcept* OSError: pass\n\ntry: operation()\nexcept ValueError: pass; pass\n\ndef nested() -> None:\n    try: operation()\n    except OSError:\n        pass\n        pass\n",
+    "expected": {"python.no-except-pass": {"8": 1, "12": 1, "19": 1, "22": 2, "27": 1, "28": 1}}
+  },
+  {
+    "name": "except-pass-on-continued-lines",
+    "source": "try: operation()\nexcept OSError: \\\n    pass\ntry: operation()\nexcept ValueError: pass; \\\n    pass\n",
+    "expected": {"python.no-except-pass":{"3":1,"5":1,"6":1}}
+  },
+  {
+    "name": "except-pass-before-form-feed-and-raise",
+    "source": "try: operation()\nexcept OSError:\n    pass\n\f    raise\n",
+    "expected": {}
+  },
+  {
+    "name": "except-pass-with-real-handling",
+    "source": "try:\n    pass\nexcept OSError:\n    pass\n    # Keep the original error\n    raise\nexcept ValueError: pass; recover()\nexcept LookupError:\n    if optional:\n        pass\n    else:\n        recover()\nfinally:\n    pass\n\ntext = '''\ntry: operation()\nexcept OSError:\n    pass\n'''\n",
+    "expected": {}
+  },
+  {
     "name": "existing-native-fastmcp-adapter",
     "path": "api/src/umbod/infrastructure/mcp_client/shared_connection.py",
     "source": "import httpx2\n",

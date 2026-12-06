@@ -60,6 +60,25 @@ class ManagedConnectorConfiguration:
     configuration: SavedConfiguration | UnsavedConfiguration
 
 
+type ConfigurationFieldRejectionCode = Literal[
+    "required_field", "invalid_type", "invalid_length", "invalid_choice", "invalid_value",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigurationFieldRejection:
+    code: ConfigurationFieldRejectionCode
+    field_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownConfigurationFields:
+    pass
+
+
+type ConfigurationCheckResult = SavedConfiguration | ConfigurationFieldRejection | UnknownConfigurationFields
+
+
 class ManagedConfigurationRejected(ValueError):
     def __init__(self, code: str) -> None:
         super().__init__(code)

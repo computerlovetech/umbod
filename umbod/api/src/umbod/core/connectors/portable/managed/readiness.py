@@ -8,6 +8,7 @@ from .catalog_models import SavedConfiguration
 from .evidence import runtime_inventory_tools
 from .pinned_source import PinnedPortableBundle, PinnedPortableBundleReader, PinnedPortableSourceUnavailable
 from .readiness_ports import (
+    ConfigurationReadinessRecheck,
     ManagedPortablePreparationRuntime,
     ManagedPortableReadinessStore,
     PortableReadinessMissing,
@@ -34,20 +35,25 @@ class ManagedPortableReadiness:
         self._store = store
 
     async def establish(self, connector_id: UUID) -> bool:
+        return await self.recheck(connector_id) == "ready"
+
+    async def recheck(self, connector_id: UUID) -> ConfigurationReadinessRecheck:
         try:
             configuration = await self._store.begin_configuration_check(connector_id)
             if not isinstance(configuration, SavedConfigurationGeneration):
-                return False
+                return "not_ready"
             prepared = await self._prepare_pinned(connector_id)
             checked = await self._runtime.check_configuration(
                 prepared, dict(configuration.values),
             )
             if not checked.valid:
                 await self._store.record_rejected(connector_id, configuration.generation)
-                return False
-            return await self._store.record_ready(connector_id, configuration.generation)
-        except (PinnedPortableSourceUnavailable, PortableExecutionError):
-            return False
+                return "not_ready"
+            return "ready" if await self._store.record_ready(connector_id, configuration.generation) else "not_ready"
+        except (PinnedPortableSourceUnavailable, PortablePinnedInventoryUnsupported):
+            return "not_ready"
+        except PortableExecutionError:
+            return "unavailable"
 
     async def check_proposed(
         self, connector_id: UUID, configuration: SavedConfiguration,

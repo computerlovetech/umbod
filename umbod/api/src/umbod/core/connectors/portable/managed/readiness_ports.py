@@ -20,6 +20,7 @@ class PortableReadinessMissing(Enum):
 
 
 type SavedPortableReadiness = Literal["not_configured", "unchecked", "rejected", "ready"]
+type ConfigurationReadinessRecheck = Literal["ready", "not_ready", "unavailable"]
 
 
 class ManagedPortableReadinessStore(Protocol):

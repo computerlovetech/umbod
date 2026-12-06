@@ -54,6 +54,10 @@ class Ownership(Model):
     owner: Principal
 
 
+class NoOwnership:
+    __slots__ = ()
+
+
 class AccessGrant(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 

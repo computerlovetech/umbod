@@ -7,7 +7,7 @@ from umbod.core.mcp_registry import (
     McpRegistry,
     RegistryPage,
     RegistrySearch,
-    RegistryUnavailableError,
+    RegistryUnavailable,
 )
 from umbod.infrastructure import open_official_mcp_registry
 
@@ -24,10 +24,10 @@ async def search_mcp_registry(
     query: Annotated[RegistrySearch, Query()],
     registry: Annotated[McpRegistry, Depends(get_mcp_registry)],
 ) -> RegistryPage:
-    try:
-        return await registry.search(query)
-    except RegistryUnavailableError:
+    result = await registry.search(query)
+    if isinstance(result, RegistryUnavailable):
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail={"code": "mcp_registry_unavailable"},
-        ) from None
+        )
+    return result

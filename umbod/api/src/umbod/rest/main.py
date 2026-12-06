@@ -76,6 +76,7 @@ from umbod.rest.connectors.portable import (
     PORTABLE_CONNECTORS_PREFIX,
     router as portable_connector_router,
 )
+from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
 from umbod.rest.connectors.portable.runtime import open_admin_portable_runtime
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse
@@ -216,6 +217,7 @@ def _mount_admin_app(
 
     _attach_dependency_factories(admin_app, dependency_factories)
     install_oauth_diagnostics(admin_app, application_failures)
+    install_portable_diagnostics(admin_app, application_failures)
     install_analytics_dependencies(admin_app, analytics_runtime)
     admin_app.dependency_overrides[get_app_config] = provide_app_config
     _attach_admin_authorization(admin_app, settings, verifier_factory)

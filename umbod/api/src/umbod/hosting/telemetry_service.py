@@ -1,10 +1,13 @@
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from starlette.types import ASGIApp
 from uvicorn import Config, Server
 from uvicorn.supervisors import ChangeReload, Multiprocess
 
 from umbod.config.telemetry import load_telemetry_app_config
-from umbod.core.access_logging.adapters import with_access_logging
+from umbod.core.access_logging.adapters import create_access_log_delivery, with_access_logging
 from umbod.hosting.listener_sockets import bind_telemetry_sockets
 from umbod.infrastructure import create_telemetry_app
 from umbod.logging import configure_logging, configure_server_logging
@@ -20,7 +23,19 @@ def _create_managed_app(access_log_enabled: bool) -> ASGIApp:
     settings = load_telemetry_app_config(".env")
     configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
     application = create_telemetry_app(settings)
-    return with_access_logging(application, application.routes, enabled=access_log_enabled)
+    if not access_log_enabled:
+        return application
+
+    delivery = create_access_log_delivery()
+    application_lifespan = application.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[Mapping[str, object] | None]:
+        async with application_lifespan(app) as state, delivery.running():
+            yield state
+
+    application.router.lifespan_context = lifespan
+    return with_access_logging(application, application.routes, delivery)
 
 
 def _create_access_logging_app() -> ASGIApp:

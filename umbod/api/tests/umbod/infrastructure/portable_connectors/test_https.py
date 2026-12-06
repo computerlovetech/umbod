@@ -3,6 +3,7 @@ import socket
 import ssl
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import anyio
 import pytest
@@ -247,17 +248,33 @@ async def test_post_writes_json_with_byte_length_and_host_authorization(
     HttpRequest("api", "GET", ("..",), (), "status"),
     HttpRequest("api", "GET", ("embedded/slash",), (), "status"),
     HttpRequest("api", "GET", ("literal%",), (), "status"),
+    HttpRequest("api", "GET", ("é" * 1025,), (), "status"),
+    HttpRequest("api", "GET", (), (("q", "é" * 700),), "status"),
+    HttpRequest("api", "GET", (), (("q", "value"),) * 33, "status"),
+    HttpRequest("api", "GET", (), (("", "value"),), "status"),
+    HttpRequest("api", "GET", (), cast(tuple[tuple[str, str], ...], (("only-key",),)), "status"),
+    HttpRequest("api", "GET", ("\ud800",), (), "status"),
+    HttpRequest("api", "GET", (), (("q", "\ud800"),), "status"),
+    HttpRequest("api", "GET", (), (), "unsupported"),
+    HttpPostRequest("api", "POST", ("invalid/path",), (), "status", b"{}"),
 ], ids=[
     "missing-target", "post-without-post-shape", "get-with-post-shape", "unsupported-method",
     "empty-post-body", "oversized-post-body", "dot-segment", "embedded-slash", "literal-percent",
+    "oversized-utf8-path", "oversized-encoded-query", "too-many-query-pairs", "empty-query-key", "malformed-query-pair",
+    "unencodable-path", "unencodable-query", "unsupported-response-mode", "invalid-post-path",
 ])
 @pytest.mark.asyncio
 async def test_denied_requests_never_resolve_or_connect(
-    request_value: HttpRequest, transport: HttpTransport, network: ControlledNetwork,
+    request_value: HttpRequest, network: ControlledNetwork,
 ) -> None:
-    with pytest.raises(HttpPolicyDenied):
+    async def unexpected_credential_lookup() -> TrustedAuthorization:
+        pytest.fail("Denied requests must not look up credentials")
+
+    transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, unexpected_credential_lookup)})
+    with pytest.raises(HttpPolicyDenied, match="^Portable HTTPS request denied$") as failure:
         await transport.send(request_value)
 
+    assert failure.value.__context__ is None
     assert not network.lookups
     assert not network.attempts
 

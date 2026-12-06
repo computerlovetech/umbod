@@ -7,7 +7,6 @@ import re
 import sys
 import time
 from collections.abc import Mapping
-from contextlib import suppress
 from copy import copy
 from dataclasses import dataclass
 from enum import Enum, StrEnum
@@ -95,6 +94,7 @@ class _StdoutLogDelivery:
 class _LogDetailProfile(StrEnum):
     STANDARD = "standard"
     CONCISE = "concise"
+    RAW = "raw"
 
 
 class _ConciseDiscoveryOutput(logging.Filter):
@@ -125,7 +125,7 @@ def _configured_detail_profile() -> _LogDetailProfile:
     try:
         return _LogDetailProfile(value)
     except ValueError:
-        raise ValueError("UMBOD_LOG_DETAIL_PROFILE must be standard or concise") from None
+        raise ValueError("UMBOD_LOG_DETAIL_PROFILE must be standard, concise, or raw") from None
 
 
 class _StdoutLogHandler(logging.StreamHandler):
@@ -136,12 +136,13 @@ class _StdoutLogHandler(logging.StreamHandler):
             delivery.completed = True
 
     def handleError(self, record: logging.LogRecord) -> None:
-        if isinstance(getattr(record, "_umbod_stdout_delivery", None), _StdoutLogDelivery):
+        if record.name == "umbod.http.access" or isinstance(
+            getattr(record, "_umbod_stdout_delivery", None), _StdoutLogDelivery,
+        ):
             raise StdoutLogDeliveryError("Stdout logging failed") from None
         if record.name == COLLECTOR_OUTAGE_LOGGER:
-            with suppress(Exception):
-                sys.stderr.write(self.format(record) + self.terminator)
-                sys.stderr.flush()
+            sys.stderr.write(self.format(record) + self.terminator)
+            sys.stderr.flush()
             return
         sys.stderr.write("Logging delivery failed\n")
 
@@ -201,11 +202,14 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
 
 
 class ServerLogJsonFormatter(OpenTelemetryJsonFormatter):
-    def __init__(self, service_name: str, *, debug_enabled: bool) -> None:
+    def __init__(self, service_name: str, *, debug_enabled: bool, raw_messages: bool) -> None:
         super().__init__(service_name)
         self._debug_enabled = debug_enabled
+        self._raw_messages = raw_messages
 
     def _body(self, record: logging.LogRecord, trusted: bool) -> str:
+        if self._raw_messages:
+            return record.getMessage()
         if self._debug_enabled and record.name == "uvicorn.error" and type(record.msg) is str:
             if record.msg in _UVICORN_LIFECYCLE_BODIES:
                 return _UVICORN_LIFECYCLE_BODIES[record.msg]
@@ -213,17 +217,20 @@ class ServerLogJsonFormatter(OpenTelemetryJsonFormatter):
 
 
 def configure_logging(service_name: str, level: str) -> None:
-    formatter = ServerLogJsonFormatter(service_name, debug_enabled=level.upper() == "DEBUG")
-    _configure_logging(formatter, level, access_logger_propagates=True)
+    _configure_logging(service_name, level, access_logger_propagates=True)
 
 
 def configure_server_logging(service_name: str, level: str) -> None:
-    formatter = ServerLogJsonFormatter(service_name, debug_enabled=level.upper() == "DEBUG")
-    _configure_logging(formatter, level, access_logger_propagates=False)
+    _configure_logging(service_name, level, access_logger_propagates=False)
 
 
-def _configure_logging(formatter: OpenTelemetryJsonFormatter, level: str, *, access_logger_propagates: bool) -> None:
+def _configure_logging(service_name: str, level: str, *, access_logger_propagates: bool) -> None:
     detail_profile = _configured_detail_profile()
+    formatter = ServerLogJsonFormatter(
+        service_name,
+        debug_enabled=level.upper() == "DEBUG",
+        raw_messages=detail_profile is _LogDetailProfile.RAW,
+    )
     root = logging.getLogger()
     owned_handlers = [handler for handler in root.handlers if getattr(handler, _HANDLER_MARKER, False)]
     if owned_handlers:

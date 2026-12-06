@@ -16,7 +16,7 @@ from umbod.core.persistence import (
 )
 from ..namespaces.models import NamespacePolicy
 from ..errors import OwnershipNotFound, PolicyDecodingFailure
-from ..models import AccessGrant, NodeId, Ownership, Principal, PrincipalType
+from ..models import AccessGrant, NodeId, NoOwnership, Ownership, Principal, PrincipalType
 from .schema import (
     GRANT_ISSUER,
     GRANT_NODE,
@@ -82,6 +82,10 @@ class DatabaseAccessControl:
             from .namespaces import namespace_policies
             return await namespace_policies(session)
 
+    async def find_owner(self, node_id: NodeId) -> Ownership | NoOwnership:
+        async with storage_session(self._database, TransactionMode.READ_WRITE) as session:
+            return await SessionAccessControl(session).find_owner(node_id)
+
     async def get_owner(self, node_id: NodeId) -> Ownership:
         async with storage_session(self._database, TransactionMode.READ_WRITE) as session:
             return await SessionAccessControl(session).get_owner(node_id)
@@ -119,7 +123,7 @@ class SessionAccessReader:
         from .namespaces import namespace_policies
         return await namespace_policies(self._reader)
 
-    async def get_owner(self, node_id: NodeId) -> Ownership:
+    async def find_owner(self, node_id: NodeId) -> Ownership | NoOwnership:
         record = await self._reader.find_one(
             OWNER_TABLE,
             Query(
@@ -129,8 +133,14 @@ class SessionAccessReader:
             ),
         )
         if record is None:
-            raise OwnershipNotFound(str(node_id))
+            return NoOwnership()
         return record.payload.model_copy(deep=True)
+
+    async def get_owner(self, node_id: NodeId) -> Ownership:
+        ownership = await self.find_owner(node_id)
+        if isinstance(ownership, NoOwnership):
+            raise OwnershipNotFound(str(node_id))
+        return ownership
 
     async def list_grants(self, node_id: NodeId) -> list[AccessGrant]:
         try:

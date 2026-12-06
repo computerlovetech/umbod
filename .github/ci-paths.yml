@@ -38,6 +38,7 @@ semgrep:
   - 'packages/umbod-sdk/**'
   - 'umbod/pyproject.toml'
   - 'umbod/uv.lock'
+  - '**/*.py'
 sdk:
   - '.github/workflows/**'
   - '.github/actions/**'

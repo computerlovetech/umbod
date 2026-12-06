@@ -8,9 +8,12 @@ from messaging.in_memory import InMemoryEventCheckpointStoreFactory, InMemoryEve
 from messaging.models import StreamEvent
 from messaging.ports import EventCheckpointStore
 from umbod.core.messaging import DatabaseEventStream
-from umbod.core.network.http import AsyncHttpClient, HttpRedirectPolicy, HttpRequest, NoHttpBody
+from umbod.core.network.http import AsyncHttpClient, HttpRedirectPolicy, HttpRequest, HttpTimeoutError, NoHttpBody
 from umbod.core.persistence import Database
-from umbod.mcp.messaging.projection import ProjectionEventReader
+from umbod.mcp.messaging.projection import ProjectionEventReader, TransientProjectionReadError
+
+
+_RETRYABLE_EVENT_HTTP_STATUSES = frozenset({502, 503, 504})
 
 
 class ProjectionEventHttpError(RuntimeError):
@@ -34,12 +37,18 @@ class HttpProjectionEventReader:
             timeout=10.0,
             redirects=HttpRedirectPolicy.CLIENT_DEFAULT,
         )
-        async with self._client.stream(request) as response:
-            if not 200 <= response.status_code < 300:
-                raise ProjectionEventHttpError(response.status_code)
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                body.extend(chunk)
+        try:
+            async with self._client.stream(request) as response:
+                if not 200 <= response.status_code < 300:
+                    error = ProjectionEventHttpError(response.status_code)
+                    if response.status_code in _RETRYABLE_EVENT_HTTP_STATUSES:
+                        raise TransientProjectionReadError("Projection event source temporarily unavailable") from error
+                    raise error
+                body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+        except HttpTimeoutError as error:
+            raise TransientProjectionReadError("Projection event read timed out") from error
         return TypeAdapter(list[StreamEvent]).validate_python(json.loads(body))
 
 

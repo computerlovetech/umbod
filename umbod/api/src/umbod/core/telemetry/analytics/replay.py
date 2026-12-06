@@ -53,8 +53,11 @@ class LogArchiveReplay:
                 source.model_dump() | {"records": projected.model_dump()["records"]}
             )
         except Exception:
-            pass
-        raise ReplayNormalizationFailed("Archived log normalization failed")
+            failure = ReplayNormalizationFailed("Archived log normalization failed")
+        try:
+            raise failure from None
+        finally:
+            failure.__context__ = None
 
 
 def replay_summary(batch: ReplayBatch, projection: ArchivedLogWriteBatch) -> ReplaySummary:

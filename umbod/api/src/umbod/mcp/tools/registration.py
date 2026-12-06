@@ -7,11 +7,11 @@ from typing import Any, TypedDict, Unpack
 from fastmcp import FastMCP
 from fastmcp.tools import FunctionTool, InputRequiredToolResult, ToolResult
 from fastmcp.tools.base import Tool
-from pydantic import PrivateAttr
 from jsonschema.exceptions import SchemaError
 from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 from jsonschema.protocols import Validator
 from jsonschema.validators import validator_for
+from pydantic import PrivateAttr
 from referencing import Registry
 from referencing.exceptions import Unresolvable
 
@@ -42,6 +42,14 @@ def _response_validator(serialized_schema: str) -> Validator:
     validator_type = validator_for(schema)
     validator_type.check_schema(schema)
     return validator_type(schema, registry=Registry())
+
+
+def _matches_response_schema(schema: dict[str, Any], content: dict[str, Any]) -> bool:
+    try:
+        serialized_schema = json.dumps(schema, sort_keys=True, separators=(",", ":"))
+        return _response_validator(serialized_schema).is_valid(content)
+    except (SchemaError, JsonSchemaValidationError, Unresolvable, TypeError, ValueError):
+        return False
 
 
 def tool_result_is_error(result: ToolResult) -> bool:
@@ -141,16 +149,8 @@ class ObservedFunctionTool(Tool):
     def _validate_response(self, result: ToolResult) -> None:
         if self.output_schema is None:
             return
-        if result.structured_content is None:
+        if result.structured_content is None or not _matches_response_schema(self.output_schema, result.structured_content):
             raise ToolResponseContractError()
-        try:
-            serialized_schema = json.dumps(self.output_schema, sort_keys=True, separators=(",", ":"))
-            _response_validator(serialized_schema).validate(result.structured_content)
-        except (JsonSchemaValidationError, SchemaError, Unresolvable, TypeError, ValueError):
-            pass
-        else:
-            return
-        raise ToolResponseContractError()
 
 
 class McpObservedToolRegistrar:

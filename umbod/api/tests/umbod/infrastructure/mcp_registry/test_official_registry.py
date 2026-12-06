@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -10,7 +11,7 @@ from umbod.core.mcp_registry import (
     RegistryPage,
     RegistrySearch,
     RegistryServer,
-    RegistryUnavailableError,
+    RegistryUnavailable,
 )
 from umbod.infrastructure.http import (
     AsyncJsonHttpClient,
@@ -222,8 +223,9 @@ async def test_search_preserves_cursor_when_every_listing_is_filtered() -> None:
         (200, b"private invalid JSON"),
         (200, b'{"servers":"private invalid field","metadata":{}}'),
         (200, b'{"servers":[],"metadata":{"nextCursor":{"private":"invalid"}}}'),
+        (200, b'{"servers":[],"metadata":{"nextCursor":"' + b"x" * 2049 + b'"}}'),
     ],
-    ids=["upstream-status", "malformed-json", "invalid-listings", "invalid-cursor"],
+    ids=["upstream-status", "malformed-json", "invalid-listings", "invalid-cursor", "oversized-cursor"],
 )
 async def test_search_normalizes_provider_response_errors(
     status: int, body: bytes
@@ -232,12 +234,7 @@ async def test_search_normalizes_provider_response_errors(
         return httpx.Response(status, content=body)
 
     async with _registry(respond) as registry:
-        with pytest.raises(
-            RegistryUnavailableError, match="^Official MCP registry is unavailable$"
-        ) as error:
-            await registry.search(_QUERY)
-
-    assert error.value.__context__ is None
+        assert await registry.search(_QUERY) == RegistryUnavailable()
 
 
 @pytest.mark.asyncio
@@ -246,10 +243,22 @@ async def test_search_normalizes_transport_failures() -> None:
         raise httpx.ConnectError("private network details", request=request)
 
     async with _registry(disconnect) as registry:
-        with pytest.raises(
-            RegistryUnavailableError, match="^Official MCP registry is unavailable$"
-        ):
+        assert await registry.search(_QUERY) == RegistryUnavailable()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_search_does_not_convert_unexpected_errors_or_cancellation(error_type: type[BaseException]) -> None:
+    error = error_type()
+
+    def fail(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    async with _registry(fail) as registry:
+        with pytest.raises(error_type) as caught:
             await registry.search(_QUERY)
+
+    assert caught.value is error
 
 
 @pytest.mark.asyncio

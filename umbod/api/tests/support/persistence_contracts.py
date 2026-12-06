@@ -112,6 +112,7 @@ async def serialized_claim_observations(
     first_read = asyncio.Event()
     contender_started = asyncio.Event()
     contender_read = asyncio.Event()
+    observation_finished = asyncio.Event()
 
     async def claim(database: Database, first: bool) -> str:
         if not first:
@@ -126,12 +127,15 @@ async def serialized_claim_observations(
             if first:
                 first_read.set()
                 await contender_started.wait()
+                timer = asyncio.get_running_loop().call_later(0.1, observation_finished.set)
                 try:
-                    await asyncio.wait_for(contender_read.wait(), timeout=0.1)
-                except TimeoutError:
-                    pass
+                    await observation_finished.wait()
+                finally:
+                    timer.cancel()
+                assert not contender_read.is_set(), "Contender read before the first claimant committed"
             else:
                 contender_read.set()
+                observation_finished.set()
             if existing.payload == "available":
                 await session.upsert(
                     contract_table,

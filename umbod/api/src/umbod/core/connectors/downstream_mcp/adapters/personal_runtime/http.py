@@ -158,11 +158,8 @@ class PersonalHttpTransport(httpx2.AsyncBaseTransport):
             return self._response(request, response)
         except Exception as error:
             _capture_http_failure(error)
-            try:
-                with anyio.move_on_after(0.25, shield=True):
-                    await response.aclose()
-            except Exception:
-                pass
+            with anyio.move_on_after(0.25, shield=True):
+                await response.aclose()
             self._state.fail(_http_failure_diagnostic(error))
 
     async def _request_body(self, request: httpx2.Request) -> bytes:

@@ -10,11 +10,13 @@ from fastmcp.exceptions import ResourceError
 from fastmcp.resources.base import ResourceResult
 
 from umbod.core.callers import AuthenticationProvenance
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.content import FilesystemContent
 from umbod.core.filesystem.content.models import ContentDownload
 from umbod.core.filesystem.errors import StorageFailure
 from umbod.core.filesystem.models import NodeKind, NodeMetadata
+from umbod.core.signals import SignalPublisher
 from umbod.mcp.filesystem.ports import FilesystemCallerCapture, FilesystemServiceFactory
 from umbod.mcp.filesystem.resources import FilesystemFileResource
 
@@ -111,7 +113,8 @@ class ReadHarness:
         self.services.read_max_bytes.return_value = READ_LIMIT
         self.content = Mock(spec=FilesystemContent)
         self.services.content.return_value = self.content
-        self.resource = FilesystemFileResource(self.node_id, self.callers, self.services)
+        self.application_failures = Mock(spec=SignalPublisher)
+        self.resource = FilesystemFileResource(self.node_id, self.callers, self.services, self.application_failures)
 
     async def read(self, stream: AsyncIterator[bytes], size: int) -> ResourceResult:
         self.content.open_download = AsyncMock(return_value=ContentDownload(
@@ -137,6 +140,7 @@ async def test_complete_read_at_configured_boundary(harness: ReadHarness, size: 
     harness.content.open_download.assert_awaited_once_with(harness.snapshot, harness.node_id)
     assert stream.exhausted
     assert stream.close_count == 1
+    harness.application_failures.send.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -194,6 +198,11 @@ async def test_invalid_text_is_safe_and_cleanup_failure_preserves_rejection(
     with pytest.raises(ResourceError, match=INVALID_ENCODING):
         await harness.read(stream, len(data))
     assert stream.close_count == 1
+    harness.application_failures.send.assert_called_once()
+    event: ApplicationFailure = harness.application_failures.send.call_args.args[0]
+    assert event.kind is ApplicationFailureKind.MCP_FILESYSTEM_STREAM_CLOSE
+    assert dict(event.attributes)["exception.type"] == "RuntimeError"
+    assert "SECRET" not in event.model_dump_json()
 
 
 @pytest.mark.asyncio
@@ -294,9 +303,39 @@ async def test_asyncio_task_cancellation_completes_shielded_close(harness: ReadH
 
 
 @pytest.mark.asyncio
-async def test_cleanup_cancellation_preserves_primary_rejection(harness: ReadHarness) -> None:
+@pytest.mark.parametrize("grouped", [False, True])
+async def test_cleanup_cancellation_preserves_primary_rejection(harness: ReadHarness, grouped: bool) -> None:
     stream = FakeStream([b"unread"])
-    stream.close_failures.append(asyncio.CancelledError())
+    cancellation = asyncio.CancelledError("SECRET")
+    close_failure = BaseExceptionGroup("SECRET", [cancellation, RuntimeError("SECRET")]) if grouped else cancellation
+    stream.close_failures.append(close_failure)
     with pytest.raises(ResourceError, match=TOO_LARGE):
         await harness.read(stream, READ_LIMIT + 1)
     assert stream.close_count == 1
+    harness.application_failures.send.assert_called_once()
+    event: ApplicationFailure = harness.application_failures.send.call_args.args[0]
+    assert event.kind is ApplicationFailureKind.MCP_FILESYSTEM_STREAM_CLOSE
+    assert dict(event.attributes)["exception.type"] == type(close_failure).__name__
+    assert "SECRET" not in event.model_dump_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grouped", [False, True])
+async def test_failed_cleanup_diagnostic_preserves_primary_cancellation(harness: ReadHarness, grouped: bool) -> None:
+    stream = FakeStream([b"partial"])
+    cancellation = asyncio.CancelledError()
+    cause = RuntimeError("read interrupted")
+    cancellation.__cause__ = cause
+    stream.failure = cancellation
+    stream.close_failures.append(RuntimeError("SECRET"))
+    publisher_failure = RuntimeError("SECRET")
+    harness.application_failures.send.side_effect = (
+        BaseExceptionGroup("SECRET", [publisher_failure, asyncio.CancelledError()]) if grouped else publisher_failure
+    )
+    with pytest.raises(asyncio.CancelledError) as error:
+        await harness.read(stream, 20)
+    assert error.value is cancellation
+    assert error.value.__cause__ is cause
+    assert error.value.__notes__ == ["Could not publish the MCP filesystem stream cleanup failure."]
+    assert stream.close_count == 1
+    harness.application_failures.send.assert_called_once()

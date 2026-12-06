@@ -42,9 +42,11 @@ async def test_registry_callers_can_continue_using_the_returned_cursor() -> None
     )
     registry: McpRegistry = InMemoryRegistry(servers)
     first = await registry.search(RegistrySearch(term="  demo  ", limit=1))
+    assert isinstance(first, RegistryPage)
     final = await registry.search(
         RegistrySearch(term="demo", limit=1, cursor=first.next_cursor)
     )
+    assert isinstance(final, RegistryPage)
     assert first.servers + final.servers == servers
     assert final.next_cursor == ""
 

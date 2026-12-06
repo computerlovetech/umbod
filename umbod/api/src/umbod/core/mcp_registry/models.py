@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Annotated
 
 from pydantic import AfterValidator, ConfigDict, Field, StringConstraints
@@ -54,3 +55,8 @@ class RegistryPage(Model):
 
     servers: tuple[RegistryServer, ...]
     next_cursor: Annotated[str, StringConstraints(max_length=2048)]
+
+
+@dataclass(frozen=True, slots=True)
+class RegistryUnavailable:
+    pass

@@ -126,6 +126,7 @@ def test_logging_receiver_failure_is_terminal_and_other_receivers_continue(
 
     assert len(calls) == 2
     assert len(failures.events) == 1
+    assert signal.unreported_receiver_failures == int(fallback_fails)
     assert calls[1]["structured_attributes"]["reason"] == "receiver_failed"
     assert calls[1]["structured_attributes"]["receiver.name"] == "application.failure.logging"
     assert "secret" not in json.dumps(calls)

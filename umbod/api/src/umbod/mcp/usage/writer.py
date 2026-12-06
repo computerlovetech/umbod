@@ -1,5 +1,7 @@
 import asyncio
 
+import anyio
+
 from umbod.core.usage.models import UsageBatch, UsageRecord
 from umbod.core.usage.otel import serialize_usage_otel
 from umbod.core.usage.ports import UsageWriter
@@ -67,28 +69,34 @@ class UsageWriteBehind:
             return
         budget = self._settings.shutdown_timeout_seconds
         deadline = asyncio.get_running_loop().time() + budget
-        drain_budget = budget - min(1.0, budget / 2)
+        drain_deadline = deadline - min(1.0, budget / 2)
         try:
-            try:
-                await asyncio.wait_for(self._queue.join(), timeout=drain_budget)
-            except TimeoutError:
-                pass
-            finally:
-                worker.cancel()
-                async with asyncio.timeout_at(deadline):
-                    results = await asyncio.gather(worker, return_exceptions=True)
-                    failure = results[0]
-                    if isinstance(failure, Exception):
-                        raise failure
+            await self._wait_for_drain(worker, drain_deadline)
         finally:
-            if worker.done():
-                self._worker = None
-                count = 0
-                while not self._queue.empty():
-                    self._queue.get_nowait()
-                    self._queue.task_done()
-                    count += 1
-                self._observations.drop(UsageDropReason.SHUTDOWN, count)
+            try:
+                within_budget = await _settle_worker(worker, deadline)
+            finally:
+                if worker.done() and self._worker is worker:
+                    self._worker = None
+                    self._discard_queued_records()
+        if not within_budget:
+            raise TimeoutError("Usage writer cleanup exceeded the shutdown deadline")
+
+    async def _wait_for_drain(self, worker: asyncio.Task[None], deadline: float) -> None:
+        drained = asyncio.create_task(self._queue.join())
+        try:
+            await asyncio.wait((drained, worker), timeout=_remaining(deadline), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            drained.cancel()
+            with anyio.CancelScope(shield=True):
+                await asyncio.wait((drained,))
+
+    def _discard_queued_records(self) -> None:
+        count = self._queue.qsize()
+        for _ in range(count):
+            self._queue.get_nowait()
+            self._queue.task_done()
+        self._observations.drop(UsageDropReason.SHUTDOWN, count)
 
     async def _run(self) -> None:
         try:
@@ -138,3 +146,26 @@ class UsageWriteBehind:
                 if attempt < self._settings.max_retries:
                     await self._sleep(0.25 * 4**attempt)
         return False
+
+
+def _remaining(deadline: float) -> float:
+    return max(0, deadline - asyncio.get_running_loop().time())
+
+
+async def _settle_worker(worker: asyncio.Task[None], deadline: float) -> bool:
+    if not worker.done():
+        worker.cancel()
+    within_budget = True
+    cancellation: asyncio.CancelledError | None = None
+    with anyio.CancelScope(shield=True):
+        while not worker.done():
+            try:
+                finished, _ = await asyncio.wait((worker,), timeout=_remaining(deadline) if within_budget else None)
+                within_budget = within_budget and bool(finished) and _remaining(deadline) > 0
+            except asyncio.CancelledError as error:
+                cancellation = error
+        if not worker.cancelled():
+            worker.result()
+    if cancellation is not None:
+        raise cancellation
+    return within_budget

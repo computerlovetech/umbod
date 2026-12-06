@@ -32,6 +32,7 @@ from ...connections import (
     UnavailablePersonalCaller,
     require_personal_caller,
 )
+from .cleanup import settle_failed_attempt
 from .models import (
     ClaimPersonalOAuthAttempt,
     CompletePersonalOAuthAttempt,
@@ -50,7 +51,7 @@ from .models import (
     ReservePersonalOAuthAttempt,
 )
 from .ports import PersonalOAuthAttemptStore, PersonalOAuthProvider
-from ..diagnostics import PersonalOAuthFailureObserver
+from ..diagnostics import OAuthCleanupOperation, PersonalOAuthFailureObserver
 from ..failures import OAuthFailureEvidence, oauth_failure_evidence
 
 
@@ -139,12 +140,12 @@ class PersonalOAuthService:
             evidence = oauth_failure_evidence(error, "discovery")
             if isinstance(error, Exception) and not isinstance(error, (PersonalOAuthUnavailable, PersonalOAuthConflict)):
                 self._failures.report(connector_id, evidence)
-            try:
-                await asyncio.shield(self._attempts.abort_preparation(PersonalOAuthAttemptQuery(
+            await settle_failed_attempt(
+                lambda: self._attempts.abort_preparation(PersonalOAuthAttemptQuery(
                     key=key, attempt_id=attempt_id, now=self._clock(),
-                )))
-            except Exception:
-                pass
+                )),
+                error, connector_id, OAuthCleanupOperation.ABORT_PREPARATION, self._failures,
+            )
             if isinstance(error, (PersonalOAuthProviderUnsupported, PersonalOAuthProviderFailure,
                                   PersonalOAuthUnavailable, PersonalOAuthConflict, asyncio.CancelledError)):
                 raise
@@ -196,13 +197,13 @@ class PersonalOAuthCallbackService:
             evidence = oauth_failure_evidence(failure, "token_exchange")
             if isinstance(failure, Exception):
                 self._failures.report(attempt.query.key.connector_id, evidence)
-            try:
-                await asyncio.shield(self._attempts.fail(FailPersonalOAuthAttempt(
+            await settle_failed_attempt(
+                lambda: self._attempts.fail(FailPersonalOAuthAttempt(
                     query=attempt.query.model_copy(update={"now": self._clock()}),
                     claim_id=attempt.claim_id,
-                )))
-            except Exception:
-                pass
+                )),
+                failure, attempt.query.key.connector_id, OAuthCleanupOperation.FAIL_ATTEMPT, self._failures,
+            )
             if not isinstance(failure, Exception):
                 raise
             raise PersonalOAuthProviderFailure(evidence=evidence) from None

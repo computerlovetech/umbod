@@ -8,7 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from messaging.models import MessagingEvent, StreamEvent
-from umbod.core.network.http import AsyncHttpStreamResponse, HttpRedirectPolicy, HttpRequest, NoHttpBody
+from umbod.core.network.http import AsyncHttpStreamResponse, HttpRedirectPolicy, HttpRequest, HttpTimeoutError, NoHttpBody
+from umbod.mcp.messaging.projection import TransientProjectionReadError
 from umbod.mcp.messaging.transport import HttpProjectionEventReader, ProjectionEventHttpError
 
 
@@ -70,12 +71,47 @@ async def test_list_after_sends_event_request_and_validates_events() -> None:
     ]
 
 
-@pytest.mark.parametrize('status_code', [302, 404, 503])
+@pytest.mark.parametrize('status_code', [302, 401, 403, 404, 500])
 async def test_list_after_rejects_unsuccessful_responses_before_parsing(status_code: int) -> None:
     reader = HttpProjectionEventReader(_BASE_URL, EventHttpClient(status_code, b'invalid JSON'))
 
     with pytest.raises(ProjectionEventHttpError, match=f'HTTP {status_code}'):
         await reader.list_after(0, 10)
+
+
+@pytest.mark.parametrize('status_code', [502, 503, 504])
+async def test_list_after_classifies_temporary_http_failures_before_parsing(status_code: int) -> None:
+    reader = HttpProjectionEventReader(_BASE_URL, EventHttpClient(status_code, b'invalid JSON'))
+
+    with pytest.raises(TransientProjectionReadError) as raised:
+        await reader.list_after(0, 10)
+
+    cause = raised.value.__cause__
+    assert isinstance(cause, ProjectionEventHttpError)
+    assert cause.status_code == status_code
+
+
+class TimedOutEventResponse(EventResponse):
+    async def aiter_bytes(self) -> AsyncIterator[bytes]:
+        async for chunk in super().aiter_bytes():
+            yield chunk
+            raise HttpTimeoutError("event transport timed out")
+
+
+class TimedOutEventHttpClient(EventHttpClient):
+    @asynccontextmanager
+    async def stream(self, request: HttpRequest) -> AsyncIterator[AsyncHttpStreamResponse]:
+        self.requests.append(request)
+        yield TimedOutEventResponse(200, {}, _EVENT_BODY)
+
+
+async def test_list_after_classifies_transport_timeout() -> None:
+    reader = HttpProjectionEventReader(_BASE_URL, TimedOutEventHttpClient(200, _EVENT_BODY))
+
+    with pytest.raises(TransientProjectionReadError) as raised:
+        await reader.list_after(0, 10)
+
+    assert isinstance(raised.value.__cause__, HttpTimeoutError)
 
 
 @pytest.mark.parametrize('body', [b'{"events":[]}', b'[{"sequence":4,"event":{}}]'])

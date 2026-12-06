@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 
 from prometheus_client import CONTENT_TYPE_LATEST
 from starlette.applications import Starlette
@@ -68,8 +68,7 @@ class McpMetricsHttpServer:
             done, pending = await asyncio.wait([task], timeout=10)
             if pending:
                 task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+                await task
                 raise TimeoutError("MCP metrics listener shutdown timed out")
             if task in done and not task.cancelled():
                 task.result()

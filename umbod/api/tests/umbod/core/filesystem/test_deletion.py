@@ -188,6 +188,7 @@ class FailingCleanupTransactions:
     async def transaction(self) -> AsyncIterator[FilesystemSession]:
         async with self._transactions.transaction() as session:
             policies = create_autospec(AccessControlDriver, instance=True)
+            policies.find_owner.side_effect = session.access_control.find_owner
             policies.get_owner.side_effect = session.access_control.get_owner
             policies.list_namespace_policies.side_effect = session.access_control.list_namespace_policies
             policies.list_grants.side_effect = session.access_control.list_grants

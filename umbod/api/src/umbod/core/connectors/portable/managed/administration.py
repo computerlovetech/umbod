@@ -20,13 +20,14 @@ from .evidence import runtime_inventory_tools
 from .pinned_source import PinnedPortableSourceUnavailable
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .readiness import PortablePinnedInventoryUnsupported
-from .readiness_ports import SavedPortableReadiness
+from .readiness_ports import ConfigurationReadinessRecheck, SavedPortableReadiness
 
 
 type PortableRuntimeBlocker = Literal[
     "unsupported_deployment", "unsupported_inventory", "pinned_source_unavailable", "temporarily_unavailable",
     "missing_http_authentication",
 ]
+type PublishedConfigurationRecheck = ConfigurationReadinessRecheck | Literal["not_published"]
 type PortableRuntimeSupport = PortableRuntimeBlocker | Literal["supported"]
 type PortableRuntimeDiagnostic = PortableRuntimeBlocker | SavedPortableReadiness | Literal["preparation_failed"]
 
@@ -41,6 +42,8 @@ class PortableRuntimeReadiness(Protocol):
     async def configuration_state(self, connector_id: UUID) -> SavedPortableReadiness: ...
 
     async def establish(self, connector_id: UUID) -> bool: ...
+
+    async def recheck(self, connector_id: UUID) -> ConfigurationReadinessRecheck: ...
 
     async def verify_tool_inventory(self, connector_id: UUID) -> bool: ...
 
@@ -194,9 +197,13 @@ class ManagedPortableAdministration:
         except Exception:
             raise PortableRuntimeUnavailable() from None
 
-    async def recheck_published_configuration(self, connector_id: UUID) -> None:
-        if await _confirmed(self._publication.is_published(connector_id)):
-            await _confirmed(self._readiness.establish(connector_id))
+    async def recheck_published_configuration(self, connector_id: UUID) -> PublishedConfigurationRecheck:
+        try:
+            if not await _confirmed(self._publication.is_published(connector_id)):
+                return "not_published"
+            return await _confirmed(self._readiness.recheck(connector_id))
+        except (PortableRuntimeUnavailable, ManagedConnectorNotFound):
+            return "unavailable"
 
     async def _publish(self, connector_id: UUID, inventory: ManagedToolInventory) -> None:
         await self._require_runtime_support(connector_id, inventory)

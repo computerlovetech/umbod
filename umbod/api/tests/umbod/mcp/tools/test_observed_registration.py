@@ -5,7 +5,7 @@ import socket
 
 from unittest.mock import Mock
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any, Optional
 
 import pytest
@@ -406,10 +406,20 @@ async def test_metrics_failure_preserves_result_and_log() -> None:
     assert len(logger.events) == 1
 
 
+@pytest.fixture
+def framework_caplog(caplog: pytest.LogCaptureFixture) -> Iterator[pytest.LogCaptureFixture]:
+    framework_logger = logging.getLogger("fastmcp.server.server")
+    framework_logger.addHandler(caplog.handler)
+    try:
+        yield caplog
+    finally:
+        framework_logger.removeHandler(caplog.handler)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("structured_content", [{"value": "payload-secret-sentinel"}, None])
 async def test_client_receives_safe_contract_error_after_mutation_without_success(
-    structured_content: Optional[dict[str, Any]],
+    structured_content: Optional[dict[str, Any]], framework_caplog: pytest.LogCaptureFixture,
 ) -> None:
     logger = RecordingLogger()
     metrics = RecordingMetrics()
@@ -447,6 +457,8 @@ async def test_client_receives_safe_contract_error_after_mutation_without_succes
     assert "content-secret-sentinel" not in repr(event)
     assert "payload-secret-sentinel" not in repr(result)
     assert "content-secret-sentinel" not in repr(result)
+    assert "payload-secret-sentinel" not in framework_caplog.text
+    assert "content-secret-sentinel" not in framework_caplog.text
     assert len(metrics.invocations) == 1
     assert metrics.invocations[0].outcome == InvocationOutcome.FAILURE
 
@@ -455,9 +467,10 @@ async def test_client_receives_safe_contract_error_after_mutation_without_succes
 @pytest.mark.parametrize("schema", [
     {"type": "schema-secret-sentinel"},
     {"$ref": "https://schema-secret-sentinel.invalid/private-schema-path"},
+    {"$ref": "#/default", "default": 7},
 ])
 async def test_invalid_or_remote_schema_fails_safely_without_network(
-    schema: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
+    schema: dict[str, Any], monkeypatch: pytest.MonkeyPatch, framework_caplog: pytest.LogCaptureFixture,
 ) -> None:
     logger = RecordingLogger()
     mcp = FastMCP("test")
@@ -497,6 +510,9 @@ async def test_invalid_or_remote_schema_fails_safely_without_network(
     assert "schema-secret-sentinel" not in repr(result)
     assert "private-schema-path" not in repr(result)
     assert "payload-secret-sentinel" not in repr(result)
+    assert "schema-secret-sentinel" not in framework_caplog.text
+    assert "private-schema-path" not in framework_caplog.text
+    assert "payload-secret-sentinel" not in framework_caplog.text
 
 
 @pytest.mark.asyncio

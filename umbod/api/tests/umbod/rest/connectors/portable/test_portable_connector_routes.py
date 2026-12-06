@@ -9,7 +9,10 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import JsonValue
+from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from fastapi.testclient import TestClient
+from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.system_settings import save_raw_settings
@@ -39,11 +42,13 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationKey
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import PortableConnectorSubmission
-from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableHttpTargets, PinnedPortableSourceUnavailable
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle, PinnedPortableHttpTargets, PinnedPortableSourceUnavailable
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_ports import SavedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
+from umbod.core.connectors.portable.ports import PortableExecutionError
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
@@ -52,6 +57,7 @@ from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database, DatabaseSession, PersistenceRuntime, TransactionMode
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.rest.connectors.portable.dependencies import ReadyPortablePublication
+from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
 from umbod.rest.connectors.portable.runtime import AdminPortableRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
@@ -1186,8 +1192,9 @@ def test_configuration_read_failure_does_not_hide_publication_or_activation_with
     assert client.put(activation, json=_activation("probe", "disabled"), headers=headers).json()["tools"][0]["activation_status"] == "disabled"
 
 
+@pytest.mark.parametrize("failure_point", ["publication", "pinned_source", "runtime"])
 def test_configuration_confirmation_survives_a_followup_runtime_failure(
-    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch, failure_point: str,
 ) -> None:
     client = portable_admin.client
     headers = _headers("umbod-admins")
@@ -1196,15 +1203,35 @@ def test_configuration_confirmation_survives_a_followup_runtime_failure(
     assert client.put(publication, headers=headers).status_code == 200
     updated = {**_VALID, "workspace": "replacement"}
 
+    captured: list[ApplicationFailure] = []
+    admin = next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
+    admin.dependency_overrides[get_portable_application_failures]().connect("test.portable.recheck", captured.append)
+
     async def unavailable(_publication: ReadyPortablePublication, _id: UUID) -> bool:
-        raise ManagedCatalogUnavailable()
+        raise ManagedCatalogUnavailable("private publication state")
+
+    async def missing(_source: DatabasePinnedPortableSourceReader, _id: UUID) -> PinnedPortableBundle:
+        raise ManagedConnectorNotFound()
+
+    async def timed_out(
+        _runtime: AdminPortableRuntime, _connector: PreparedPortableConnector, _configuration: dict[str, JsonValue],
+    ) -> ConnectorConfigurationCheckResult:
+        raise PortableExecutionError("Portable connector execution timed out")
 
     with monkeypatch.context() as patch:
-        patch.setattr(ReadyPortablePublication, "is_published", unavailable)
+        if failure_point == "publication":
+            patch.setattr(ReadyPortablePublication, "is_published", unavailable)
+        elif failure_point == "pinned_source":
+            patch.setattr(DatabasePinnedPortableSourceReader, "read_pinned_bundle", missing)
+        else:
+            patch.setattr(AdminPortableRuntime, "check_configuration", timed_out)
         saved = client.put(portable_admin.url, json={"configuration": updated}, headers=headers)
 
     assert saved.status_code == 200
     assert saved.json()["configuration"] == updated
+    (event,) = captured
+    assert event.kind is ApplicationFailureKind.PORTABLE_READINESS_RECHECK
+    assert "private publication state" not in repr(event)
     assert client.get(portable_admin.url, headers=headers).json() == saved.json()
     assert client.get(f"{portable_admin.connector_url}/runtime", headers=headers).json()["ready"] is False
 

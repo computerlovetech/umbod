@@ -78,10 +78,7 @@ class PersonalDiscoveryOperation:
         self.active = False
         if self._load is not None and not self._load.done():
             self._load.cancel()
-            try:
-                await self._load
-            except asyncio.CancelledError:
-                pass
+            await self._load
         self._load = None
         self._index = MappingProxyType({})
         self.caller = UnavailablePersonalCaller(kind="unavailable")

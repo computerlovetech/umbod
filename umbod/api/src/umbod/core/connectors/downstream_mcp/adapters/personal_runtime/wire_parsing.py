@@ -35,16 +35,13 @@ class ProtocolInputValidator:
             self._state.reject("protocol_rejected")
 
     def envelope(self, data: str) -> None:
-        try:
-            value = json.loads(data, object_pairs_hook=unique_json_object, parse_constant=reject_json_constant)
-            if contains_secret(value, self._token):
-                self._state.reject("protocol_rejected")
-            message = JSON_RPC_MESSAGE.validate_python(value, strict=True, extra="forbid", by_alias=True, by_name=False)
-            if isinstance(message, types.JSONRPCResponse) and message.id in self._state.call_request_ids:
-                StrictCallToolResult.model_validate(value["result"], strict=True, extra="forbid", by_alias=True, by_name=False)
-            return
-        except Exception:
-            pass
+        value = json.loads(data, object_pairs_hook=unique_json_object, parse_constant=reject_json_constant)
+        if contains_secret(value, self._token):
+            self._state.reject("protocol_rejected")
+        message = JSON_RPC_MESSAGE.validate_python(value, strict=True, extra="forbid", by_alias=True, by_name=False)
+        if isinstance(message, types.JSONRPCResponse) and message.id in self._state.call_request_ids:
+            StrictCallToolResult.model_validate(value["result"], strict=True, extra="forbid", by_alias=True, by_name=False)
+        return
         self._state.reject("protocol_rejected")
 
     def frame(self, lines: list[str]) -> bytes:
@@ -99,10 +96,7 @@ class EventFrameBuffer:
             self._state.reject("protocol_rejected")
 
     def _decode(self, value: bytes) -> str:
-        try:
-            return value.decode("utf-8", errors="strict")
-        except UnicodeError:
-            pass
+        return value.decode("utf-8", errors="strict")
         self._state.reject("protocol_rejected")
 
 

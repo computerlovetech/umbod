@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import ConfigDict, TypeAdapter, ValidationError
+from pydantic import ConfigDict, ValidationError
 
 from umbod.proxies import Model
 from umbod.core.callers import CallerSnapshot
@@ -25,7 +25,6 @@ from .errors import filesystem_errors
 router = APIRouter()
 Caller = Annotated[CallerSnapshot, Depends(get_filesystem_caller)]
 Sharing = Annotated[FilesystemSharing, Depends(get_filesystem_sharing)]
-RECIPIENT_TYPE = TypeAdapter(SharingRecipientType)
 RECIPIENT_QUERY = {
     "name": "recipient_type", "in": "query",
     "schema": {"type": "string", "enum": ["group", "user"]},
@@ -45,10 +44,9 @@ class ReplaceNodeAccessRequest(Model):
 def required_recipient_type(request: Request) -> SharingRecipientType:
     values = request.query_params.getlist("recipient_type")
     if len(values) == 1:
-        try:
-            return RECIPIENT_TYPE.validate_python(values[0])
-        except ValidationError:
-            pass
+        value = values[0]
+        if value == "group" or value == "user":
+            return value
     raise HTTPException(422, detail=[{
         "loc": ["query", "recipient_type"], "type": "value_error",
         "msg": "Expected exactly one recipient_type: group or user.",

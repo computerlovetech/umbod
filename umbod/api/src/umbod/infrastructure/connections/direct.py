@@ -2,7 +2,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Generic, TypeVar
 
-from .lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 
 T = TypeVar("T")
 

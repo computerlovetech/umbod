@@ -28,7 +28,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models im
 )
 from umbod.rest.main import create_app
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback import (
-    CALLBACK_PATH, CALLBACK_QUERY_KEY, PersonalOAuthQueryRedactionMiddleware,
+    CALLBACK_PATH, CALLBACK_QUERY_KEY, InvalidCallbackQuery, ParsedCallbackQuery, PersonalOAuthQueryRedactionMiddleware,
 )
 from starlette.types import Message, Receive, Scope, Send
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_dependencies import get_personal_oauth_provider
@@ -247,7 +247,10 @@ def test_callback_is_public_secret_free_and_exchanges_once(oauth_api: OAuthApi) 
     assert selection["runtime_available"] is False
 
 
-@pytest.mark.parametrize("suffix", ["&state=duplicate", "&return_url=https://evil.example", "&scope=unexpected", "&error=secret-canary", "&code=duplicate", "&iss=https://issuer.example"])
+@pytest.mark.parametrize("suffix", [
+    "&state=duplicate", "&return_url=https://evil.example", "&scope=unexpected", "&error=secret-canary",
+    "&code=duplicate", "&iss=https://issuer.example", "&scope=%FF", "&scope=%00",
+])
 def test_callback_rejects_ambiguous_unknown_or_scoped_responses(oauth_api: OAuthApi, suffix: str) -> None:
     oauth_api.start()
     response = oauth_api.client.get(oauth_api.callback() + suffix)
@@ -408,7 +411,13 @@ def anyio_backend() -> str:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("query", [b"state=secret-state&code=secret-code&iss=https%3A%2F%2Fissuer.example", b"state=secret-state&code=secret-code&state=duplicate", b"unknown=secret-code"])
+@pytest.mark.parametrize(("query", "result_type"), [
+    (b"state=secret-state&code=secret-code&iss=https%3A%2F%2Fissuer.example", ParsedCallbackQuery),
+    (b"state=secret-state&code=secret-code&state=duplicate", InvalidCallbackQuery),
+    (b"unknown=secret-code", InvalidCallbackQuery),
+    (b"state=secret-state&code=secret-code&scope=%ZZ", InvalidCallbackQuery),
+    (b"state=secret-state&code=secret-code&scope=\xff", InvalidCallbackQuery),
+])
 @pytest.mark.parametrize("path,root_path", [
     (CALLBACK_PATH, ""),
     (CALLBACK_PATH + "/", ""),
@@ -422,14 +431,14 @@ def anyio_backend() -> str:
     (CALLBACK_PATH, "/embedded"),
 ])
 async def test_redaction_changes_original_scope_before_downstream_errors(
-    query: bytes, path: str, root_path: str,
+    query: bytes, result_type: type[ParsedCallbackQuery] | type[InvalidCallbackQuery], path: str, root_path: str,
 ) -> None:
     original: Scope = {"type": "http", "path": path, "root_path": root_path, "query_string": query}
 
     async def failing_application(scope: Scope, receive: Receive, send: Send) -> None:
         assert scope is original
         assert scope["query_string"] == b""
-        assert CALLBACK_QUERY_KEY in scope["state"]
+        assert isinstance(scope["state"][CALLBACK_QUERY_KEY], result_type)
         raise RuntimeError("routing failure")
 
     async def receive() -> Message:
@@ -442,3 +451,4 @@ async def test_redaction_changes_original_scope_before_downstream_errors(
     with pytest.raises(RuntimeError, match="routing failure"):
         await middleware(original, receive, send)
     assert original["query_string"] == b""
+    assert CALLBACK_QUERY_KEY not in original["state"]

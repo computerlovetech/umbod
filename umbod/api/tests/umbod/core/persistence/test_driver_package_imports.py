@@ -214,16 +214,8 @@ def test_external_modules_do_not_deep_import_infrastructure() -> None:
     violations: list[str] = []
     for root in (source_root, tests_root):
         for path in root.rglob('*.py'):
-            try:
-                path.relative_to(infra_src_root)
+            if path.is_relative_to(infra_src_root) or path.is_relative_to(infra_tests_root):
                 continue
-            except ValueError:
-                pass
-            try:
-                path.relative_to(infra_tests_root)
-                continue
-            except ValueError:
-                pass
             if path == Path(__file__):
                 continue
             tree = _parse_source(path)

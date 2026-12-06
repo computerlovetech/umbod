@@ -12,7 +12,7 @@ from umbod.core.mcp_registry import (
     RegistryPage,
     RegistrySearch,
     RegistryServer,
-    RegistryUnavailableError,
+    RegistryUnavailable,
 )
 from umbod.rest.connectors.downstream_mcp import registry
 from umbod.rest.main import create_app
@@ -25,8 +25,7 @@ _CURSOR = "opaque+cursor/="
 class InMemoryRegistry:
     def __init__(self) -> None:
         self.queries: list[RegistrySearch] = []
-        self.page = RegistryPage(servers=(), next_cursor="")
-        self.unavailable = False
+        self.result: RegistryPage | RegistryUnavailable = RegistryPage(servers=(), next_cursor="")
         self.active = False
         self.open_count = 0
 
@@ -39,13 +38,11 @@ class InMemoryRegistry:
         finally:
             self.active = False
 
-    async def search(self, query: RegistrySearch) -> RegistryPage:
+    async def search(self, query: RegistrySearch) -> RegistryPage | RegistryUnavailable:
         if not self.active:
             raise RuntimeError("Registry is not open")
         self.queries.append(query)
-        if self.unavailable:
-            raise RegistryUnavailableError("Provider payload: private data")
-        return self.page
+        return self.result
 
 
 @pytest.fixture
@@ -106,7 +103,7 @@ def test_registry_search_returns_listings_and_forwards_pagination(
     registry_provider: InMemoryRegistry,
     admin_headers: dict[str, str],
 ) -> None:
-    registry_provider.page = RegistryPage(
+    registry_provider.result = RegistryPage(
         servers=(
             RegistryServer(
                 name="example/demo",
@@ -194,12 +191,12 @@ def test_registry_search_rejects_invalid_query_without_searching(
     assert not registry_provider.queries
 
 
-def test_registry_search_sanitizes_provider_failure(
+def test_registry_search_returns_bad_gateway_when_provider_is_unavailable(
     client: TestClient,
     registry_provider: InMemoryRegistry,
     admin_headers: dict[str, str],
 ) -> None:
-    registry_provider.unavailable = True
+    registry_provider.result = RegistryUnavailable()
 
     response = client.get(_SEARCH_PATH, params={"term": "demo"}, headers=admin_headers)
 

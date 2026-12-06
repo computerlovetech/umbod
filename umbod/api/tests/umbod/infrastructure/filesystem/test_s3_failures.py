@@ -58,14 +58,18 @@ async def test_invalid_small_input_fails_without_any_object_write(invalid: objec
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure_type", [UploadLengthMismatch, UploadTooLarge, RuntimeError])
-@pytest.mark.parametrize("multipart", [False, True])
+@pytest.mark.parametrize(("multipart", "abort_fails"), [(False, False), (True, False), (True, True)])
 async def test_source_validation_errors_preserve_identity_after_storage_cleanup(
-    monkeypatch: pytest.MonkeyPatch, failure_type: type[Exception], multipart: bool,
+    monkeypatch: pytest.MonkeyPatch, failure_type: type[Exception], multipart: bool, abort_fails: bool,
 ) -> None:
     monkeypatch.setattr("umbod.infrastructure.filesystem.s3_content.PART_SIZE", 8)
     backend = FakeBackend()
+    if abort_fails:
+        backend.failure = "abort"
     content: ContentDriver = S3Content(configuration(), backend.provider)
     failure = failure_type("input validation failed")
+    if abort_fails:
+        vars(failure)["__notes__"] = None
 
     async def rejected_stream() -> AsyncIterator[bytes]:
         yield b"x" * (17 if multipart else 1)
@@ -75,8 +79,9 @@ async def test_source_validation_errors_preserve_identity_after_storage_cleanup(
         await content.put(rejected_stream())
 
     assert caught.value is failure
+    assert getattr(failure, "__notes__", []) == (["S3 multipart abort failed."] if abort_fails else [])
     assert not backend.objects
-    assert not backend.uploads
+    assert bool(backend.uploads) == abort_fails
     assert backend.aborts == int(multipart)
     assert backend.active == 0
 
@@ -116,8 +121,10 @@ async def test_repeated_cancellation_during_abort_finishes_cleanup(
     await asyncio.sleep(0)
     task.cancel()
     backend.release.set()
-    with pytest.raises(StorageFailure):
+    with pytest.raises(StorageFailure) as raised:
         await asyncio.wait_for(task, 2)
+    assert str(raised.value) == "Cannot store content object"
+    assert raised.value.__notes__ == ["Cancellation occurred while aborting the S3 multipart upload."]
     assert not backend.uploads
     assert backend.active == 0
 

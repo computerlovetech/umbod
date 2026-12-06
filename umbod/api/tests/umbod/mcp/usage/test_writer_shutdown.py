@@ -1,4 +1,5 @@
 import asyncio
+from time import sleep
 
 import pytest
 
@@ -14,6 +15,7 @@ class CleanupWriter:
     def __init__(self, cleanup_seconds: float) -> None:
         self.cleanup_seconds = cleanup_seconds
         self.started = asyncio.Event()
+        self.cleaning = asyncio.Event()
         self.finished = asyncio.Event()
 
     async def append_usage(self, batch: UsageBatch) -> None:
@@ -21,12 +23,23 @@ class CleanupWriter:
         try:
             await asyncio.Event().wait()
         finally:
+            self.cleaning.set()
             cleanup = asyncio.create_task(asyncio.sleep(self.cleanup_seconds))
             while not cleanup.done():
                 try:
                     await asyncio.shield(cleanup)
                 except asyncio.CancelledError:
                     continue
+            self.finished.set()
+
+
+class LoopStallingWriter(CleanupWriter):
+    async def append_usage(self, batch: UsageBatch) -> None:
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            sleep(self.cleanup_seconds)
             self.finished.set()
 
 
@@ -58,18 +71,44 @@ async def test_shutdown_reserves_one_shared_budget_for_drain_and_cancellation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("writer_type", [CleanupWriter, LoopStallingWriter])
 async def test_cleanup_overrun_is_reported_only_after_worker_termination(
     usage_settings: PersonalUsageConfig, usage_failures: FailureCollector, record: UsageRecord,
+    writer_type: type[CleanupWriter],
 ) -> None:
     usage_settings.shutdown_timeout_seconds = 0.04
     usage_settings.write_timeout_seconds = 5
-    writer = CleanupWriter(0.06)
+    writer = writer_type(0.06)
     worker = runtime(usage_settings, writer, usage_failures)
     worker.start()
     worker.enqueue(record)
     await asyncio.wait_for(writer.started.wait(), 1)
     with pytest.raises(TimeoutError):
         await worker.stop()
+    assert writer.finished.is_set()
+    assert not worker.running
+    assert dict(worker.statistics.dropped)[UsageDropReason.SHUTDOWN] == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelling_stop_still_waits_for_worker_to_release_its_write(
+    usage_settings: PersonalUsageConfig, usage_failures: FailureCollector, record: UsageRecord,
+) -> None:
+    usage_settings.shutdown_timeout_seconds = 0.2
+    usage_settings.write_timeout_seconds = 5
+    writer = CleanupWriter(0.04)
+    worker = runtime(usage_settings, writer, usage_failures)
+    worker.start()
+    worker.enqueue(record)
+
+    async with asyncio.timeout(1), asyncio.TaskGroup() as tasks:
+        await writer.started.wait()
+        stopping = tasks.create_task(worker.stop())
+        await writer.cleaning.wait()
+        stopping.cancel("shutdown caller cancelled")
+        with pytest.raises(asyncio.CancelledError, match="shutdown caller cancelled"):
+            await stopping
+
     assert writer.finished.is_set()
     assert not worker.running
     assert dict(worker.statistics.dropped)[UsageDropReason.SHUTDOWN] == 1

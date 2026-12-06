@@ -74,6 +74,8 @@ def filters() -> dict[str, list[str]]:
         ("umbod/scripts/tests/test_release_versions.py", {"scripts", "website", "semgrep"}),
         ("umbod/scripts/repository_check.py", {"scripts", "semgrep"}),
         ("umbod/tests/kind-runtime/fixtures/connector.py", {"semgrep"}),
+        ("skills/development/write-module-readme/scripts/check_module_readmes.py", {"scripts", "semgrep"}),
+        ("connectors/slack_channel/connector.py", {"semgrep"}),
         ("umbod/deploy/helm/umbod/values.yaml", {"helm", "kind", "website", "semgrep"}),
         (".dockerignore", {"core", "connector", "kind"}),
         ("umbod/README.md", set()),
@@ -316,6 +318,7 @@ def test_semgrep_ci_runs_blocking_and_advisory_scans_without_targets(workflow: d
     assert commands == [
         ["bash", "scripts/run_semgrep.sh"],
         ["bash", "scripts/run_semgrep.sh", "--frontend-advisory"],
+        ["bash", "scripts/run_semgrep.sh", "--python-advisory"],
     ]
 
 
@@ -324,6 +327,7 @@ def test_semgrep_ci_runs_blocking_and_advisory_scans_without_targets(workflow: d
     [
         ([], {"../.semgrep.yml", "../.semgrep/production-design.yml", "../.semgrep/test-correctness.yml"}, True, "."),
         (["--frontend-advisory"], {"../.semgrep/frontend-advisory.yml"}, False, "frontend/src"),
+        (["--python-advisory"], {"../.semgrep/python-advisory.yml"}, False, ".."),
     ],
 )
 @pytest.mark.parametrize("targets", [(), ("umbod/api", "umbod/folder with spaces")])

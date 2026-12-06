@@ -4,8 +4,8 @@ from typing import Literal
 
 from ..draft_validation.models import DeclaredOutputSchema, ValidatedManifestSnapshot, ValidatedToolSnapshot
 from ..validation import json_snapshot
-from .catalog import validate_configuration
-from .catalog_models import ManagedConfigurationRejected, SavedConfiguration, UnsavedConfiguration
+from .catalog import check_configuration
+from .catalog_models import SavedConfiguration, UnsavedConfiguration
 from .configuration_schema import (
     UnsupportedManagedConfiguration,
     UnsupportedManagedManifest,
@@ -205,10 +205,7 @@ def _configuration_retention(
         return "unsaved", ("unsaved_configuration",)
     if isinstance(schema, _UnsupportedSchema):
         return "not_checkable", ()
-    try:
-        validated = validate_configuration(pinned_configuration_fields(schema), saved.values)
-        if validated.values == saved.values:
-            return "retained", ()
-    except ManagedConfigurationRejected:
-        pass
+    checked = check_configuration(pinned_configuration_fields(schema), saved.values)
+    if isinstance(checked, SavedConfiguration) and checked.values == saved.values:
+        return "retained", ()
     return "rejected", ("saved_configuration_rejected",)

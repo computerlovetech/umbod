@@ -6,19 +6,19 @@ from starlette.types import ASGIApp
 
 from ..transformation import AccessLogTransformation
 from .asgi import AccessLogMiddleware
+from .queued import QueuedAccessLog
 from .routing import RegisteredRouteTemplates
 from .stdout import StdoutAccessLogSink
 
 
-def with_access_logging(application: ASGIApp, routes: Sequence[BaseRoute], *, enabled: bool) -> ASGIApp:
-    if not enabled:
-        return application
+def create_access_log_delivery() -> QueuedAccessLog:
+    return QueuedAccessLog(AccessLogTransformation(StdoutAccessLogSink()), capacity=1024, drain_timeout=1.0)
+
+
+def with_access_logging(application: ASGIApp, routes: Sequence[BaseRoute], delivery: QueuedAccessLog) -> ASGIApp:
     return AccessLogMiddleware(
-        application,
-        AccessLogTransformation(StdoutAccessLogSink()),
-        RegisteredRouteTemplates(routes),
-        monotonic_ns,
+        application, delivery, RegisteredRouteTemplates(routes), monotonic_ns, delivery.observation_failed,
     )
 
 
-__all__ = ["with_access_logging"]
+__all__ = ["QueuedAccessLog", "create_access_log_delivery", "with_access_logging"]

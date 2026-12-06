@@ -22,7 +22,7 @@ from umbod.infrastructure.connections import (
     ConnectionPoolUnavailableError,
     ConnectionProvider,
 )
-from umbod.infrastructure.connections.lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 from umbod.infrastructure.connections.sqlite import SQLiteConnectionDriver
 
 from .retention import archive_cutoff_us, expire_raw_archives, utc_now

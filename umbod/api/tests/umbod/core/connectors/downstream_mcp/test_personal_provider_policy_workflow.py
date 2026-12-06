@@ -20,6 +20,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models im
     ReservePersonalOAuthAttempt,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.ports import PersonalOAuthAttemptStore
+from umbod.core.connectors.downstream_mcp.personal.oauth.diagnostics import OAuthCleanupOperation
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse
 from umbod.core.connectors.downstream_mcp.personal.oauth.callback import GenericRoute, PresentCallbackIssuer
@@ -147,6 +148,7 @@ async def test_callback_cleanup_failure_does_not_replace_original_provider_evide
     evidence = OAuthFailureEvidence(stage="token_exchange", reason="provider_rejected", downstream_response=DownstreamHttpResponse(status_code=403))
     assert caught.value.evidence == evidence
     assert failures.failures == [("personal", evidence)]
+    assert failures.cleanup_failures == [("personal", OAuthCleanupOperation.FAIL_ATTEMPT)]
     assert len(store.failures) == 1
     assert "sentinel" not in str(caught.value)
     assert len(transport.requests) == 1

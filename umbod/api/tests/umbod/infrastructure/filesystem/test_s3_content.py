@@ -387,7 +387,8 @@ async def test_abort_failure_preserves_cancelled_error_and_closes_client(
     await asyncio.wait_for(backend.entered.wait(), 2)
     task.cancel()
     backend.release.set()
-    with pytest.raises(asyncio.CancelledError):
+    with pytest.raises(asyncio.CancelledError) as raised:
         await task
+    assert raised.value.__notes__ == ["S3 multipart abort failed."]
     assert backend.aborts == 1
     assert backend.active == 0

@@ -22,7 +22,9 @@ from umbod.core.callers import (
     GroupMembership,
     SubjectIdentity,
 )
+from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.invocation import DatabaseApprovalNonceStore
+from umbod.core.signals import SignalPublisher
 from umbod.infrastructure import (
     InMemoryContentConfig, create_content_driver, create_filesystem_transactions,
 )
@@ -97,6 +99,7 @@ class FilesystemState:
 @dataclass
 class FilesystemMcp(FilesystemState):
     server: FastMCP
+    application_failures: SignalPublisher[ApplicationFailure]
 
 
 class InvocationFilesystemToolVisibility(FilesystemToolVisibility):
@@ -152,11 +155,11 @@ def create_filesystem_server(
         McpObservedToolRegistrar(server, McpInvocationPublisher(signals)),
         state.callers, state.services, visibility, state.approval,
     )
-    register_filesystem_resources(server, state.callers, state.services)
+    register_filesystem_resources(server, state.callers, state.services, application_failures)
     return FilesystemMcp(
         callers=state.callers, metrics=state.metrics, services=state.services, content=state.content,
         files=state.files, database=state.database, runtime=state.runtime, visibility=visibility,
-        approval=state.approval, server=server,
+        approval=state.approval, server=server, application_failures=application_failures,
     )
 
 

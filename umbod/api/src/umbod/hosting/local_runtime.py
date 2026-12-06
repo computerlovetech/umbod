@@ -39,10 +39,7 @@ def _initialize_file(path: Path, content: str) -> None:
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete_on_close=False) as pending:
         pending.write(content)
         pending.close()
-        try:
-            os.link(pending.name, path)
-        except FileExistsError:
-            pass
+        os.link(pending.name, path)
 
 
 def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int, access_log_enabled: bool) -> AppConfig:

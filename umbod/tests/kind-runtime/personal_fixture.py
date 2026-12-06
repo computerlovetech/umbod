@@ -303,11 +303,8 @@ async def application(scope: dict[str, Any], receive: Any, send: Any) -> None:
             return
         if scope["method"] == "POST":
             body = await Request(scope, receive).body()
-            try:
-                if json.loads(body).get("method") == "tools/list":
-                    counters["discoveries"] += 1
-            except (ValueError, AttributeError):
-                pass
+            if json.loads(body).get("method") == "tools/list":
+                counters["discoveries"] += 1
 
             body_delivered = False
 

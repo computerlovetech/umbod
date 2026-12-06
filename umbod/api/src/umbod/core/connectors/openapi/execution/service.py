@@ -196,9 +196,10 @@ class ExactHttpsDestinationPolicy:
         try:
             ipaddress.ip_address(host)
         except ValueError:
-            pass
-        else:
-            raise ValueError("IP literal is forbidden")
+            return self._canonical_dns_host(host)
+        raise ValueError("IP literal is forbidden")
+
+    def _canonical_dns_host(self, host: str) -> str:
         labels = host.split(".")
         if len(labels) < 2 or any(
             not label

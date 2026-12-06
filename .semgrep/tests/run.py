@@ -71,6 +71,8 @@ def run() -> int:
                 str(directory.parent / "production-design.yml"),
                 "--config",
                 str(directory.parent / "frontend-advisory.yml"),
+                "--config",
+                str(directory.parent / "python-advisory.yml"),
                 "--no-rewrite-rule-ids",
                 "--no-git-ignore",
                 "--json",

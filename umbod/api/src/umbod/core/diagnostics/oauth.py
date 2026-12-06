@@ -1,5 +1,6 @@
 from typing import Literal
 
+from umbod.core.connectors.downstream_mcp.personal.oauth.diagnostics import OAuthCleanupOperation
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse
 from umbod.core.signals import SignalPublisher
@@ -22,6 +23,21 @@ class PublishingOAuthFailureObserver:
                 _safe_correlation_id(correlation.span_id, 16) if correlation.span_id is not None else None,
             ) if isinstance(correlation, CorrelatedFailureContext) else NoFailureContext()
         )
+
+    def report_cleanup(self, connector_id: str, operation: OAuthCleanupOperation) -> None:
+        self._publisher.send(ApplicationFailure(
+            kind=ApplicationFailureKind.PERSONAL_OAUTH_CLEANUP,
+            attributes=(
+                ("event.name", "application.failure"),
+                ("component", "personal_oauth"),
+                ("operation", operation.value),
+                ("reason", "attempt_cleanup_failed"),
+                ("outcome", "failure"),
+                ("failure.origin", "internal"),
+                ("connector.id_hash", _identifier_fingerprint(connector_id)),
+            ),
+            correlation=self._correlation,
+        ))
 
     def report(self, connector_id: str, evidence: OAuthFailureEvidence) -> None:
         response = evidence.downstream_response

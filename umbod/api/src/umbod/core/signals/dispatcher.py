@@ -1,3 +1,4 @@
+from threading import Lock
 from typing import Generic, TypeVar
 
 from .ports import SignalFailureHandler, SignalReceiver
@@ -9,6 +10,13 @@ class Signal(Generic[EventT]):
     def __init__(self, failure_handler: SignalFailureHandler) -> None:
         self._failure_handler = failure_handler
         self._receivers: dict[str, SignalReceiver[EventT]] = {}
+        self._failure_count_lock = Lock()
+        self._unreported_receiver_failures = 0
+
+    @property
+    def unreported_receiver_failures(self) -> int:
+        with self._failure_count_lock:
+            return self._unreported_receiver_failures
 
     def connect(self, receiver_name: str, receiver: SignalReceiver[EventT]) -> None:
         if receiver_name in self._receivers:
@@ -25,7 +33,11 @@ class Signal(Generic[EventT]):
             try:
                 receiver(event)
             except Exception as error:
-                try:
-                    self._failure_handler.handles(receiver_name, error)
-                except Exception:
-                    pass
+                self._report_receiver_failure(receiver_name, error)
+
+    def _report_receiver_failure(self, receiver_name: str, error: Exception) -> None:
+        try:
+            self._failure_handler.handles(receiver_name, error)
+        except Exception:
+            with self._failure_count_lock:
+                self._unreported_receiver_failures += 1

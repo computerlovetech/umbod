@@ -58,6 +58,7 @@ from .dependencies import (
     PortableHttpAuthenticationAccess,
     PortableRevisionAuthoringAccess, PortableRevisionReviewAccess, PortableRevisionStatusAccess,
 )
+from .diagnostics import PortableRecheckDiagnostics
 from .models import (
     ActiveRevisionResponse,
     ApplyRevisionInput,
@@ -396,14 +397,13 @@ async def replace_portable_configuration(
     catalog: PortableCatalogAccess,
     request: Request,
     administration: PortableAdministrationAccess,
+    diagnostics: PortableRecheckDiagnostics,
 ) -> ConnectorConfigurationResponse:
     managed_id = _managed_id(connector_id)
     body = await _configuration_input(request)
     updated = await catalog.replace_configuration(managed_id, body.configuration)
-    try:
-        await administration.recheck_published_configuration(managed_id)
-    except PortableRuntimeUnavailable:
-        pass
+    if await administration.recheck_published_configuration(managed_id) == "unavailable":
+        diagnostics.report_unavailable()
     return configuration_response(updated)
 
 

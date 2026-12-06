@@ -1,7 +1,6 @@
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass
 
 from umbod.core.diagnostics import ApplicationFailure
@@ -74,6 +73,12 @@ class PeriodicDiscoveryRunner:
         self._refresh_listed = refresh_listed
         self._application_failures = application_failures
         self._stopped = asyncio.Event()
+        self._wake_up = asyncio.Event()
+        self._unreported_diagnostics = 0
+
+    @property
+    def unreported_diagnostics(self) -> int:
+        return self._unreported_diagnostics
 
     async def run(self) -> None:
         self._stopped.clear()
@@ -101,17 +106,23 @@ class PeriodicDiscoveryRunner:
         return False
 
     async def _wait_for_tick(self) -> None:
+        self._wake_up.clear()
         try:
-            await asyncio.wait_for(self._stopped.wait(), timeout=self._refresh_interval_seconds)
-        except TimeoutError:
-            pass
+            timer = asyncio.get_running_loop().call_later(self._refresh_interval_seconds, self._wake_up.set)
+            try:
+                await self._wake_up.wait()
+            finally:
+                timer.cancel()
         except Exception:
             self._report(DiscoverySweepStage.WAIT_FOR_TICK, DiscoverySweepFailureReason.UNEXPECTED_TASK_EXIT)
             raise
 
     def _report(self, stage: DiscoverySweepStage, reason: DiscoverySweepFailureReason) -> None:
-        with suppress(Exception):
+        try:
             self._application_failures.send(discovery_sweep_failure(stage, reason))
+        except Exception:
+            self._unreported_diagnostics += 1
 
     def stop(self) -> None:
         self._stopped.set()
+        self._wake_up.set()

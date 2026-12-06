@@ -10,3 +10,4 @@ description: Durable authorization attempts and the authorization workflow.
 - [models.py](./models.py) — Durable authorization attempts.
 - [ports.py](./ports.py) — Attempt and provider contracts.
 - [service.py](./service.py) — Authorization orchestration.
+- [cleanup.py](./cleanup.py) — Settles failed attempt cleanup and reports secondary failures.

@@ -1,4 +1,3 @@
-import asyncio
 from typing import Any
 from uuid import UUID
 
@@ -10,9 +9,11 @@ from fastmcp.resources.base import ResourceContent, ResourceResult
 from pydantic import PrivateAttr
 from mcp.types import ResourceTemplate as SDKResourceTemplate
 
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind, NoFailureContext, report_application_failure
 from umbod.core.filesystem.content import ContentDownload
 from umbod.core.filesystem.errors import StorageFailure
 from umbod.core.filesystem.ports import ByteStream
+from umbod.core.signals import SignalPublisher
 from umbod.mcp.connectors.downstream_mcp.provider import _REQUEST_CONNECTOR_SCOPE
 
 from .errors import FILESYSTEM_ACCESS_DENIED, InvalidReadEncoding, ReadTooLarge, filesystem_resource_operation
@@ -31,7 +32,41 @@ async def close_stream(stream: ByteStream) -> None:
             await stream.aclose()
 
 
-async def bounded_content(download: ContentDownload, max_bytes: int) -> str | bytes:
+def _can_report_cleanup_error(error: BaseException) -> bool:
+    if isinstance(error, BaseExceptionGroup):
+        return all(_can_report_cleanup_error(nested) for nested in error.exceptions)
+    return isinstance(error, (Exception, anyio.get_cancelled_exc_class()))
+
+
+def _note_cleanup_diagnostic_failure(read_error: BaseException) -> None:
+    attributes = BaseException.__getattribute__(read_error, "__dict__")
+    notes = attributes.get("__notes__")
+    previous = notes if type(notes) is list else []
+    attributes["__notes__"] = [*previous, "Could not publish the MCP filesystem stream cleanup failure."]
+
+
+async def _close_after_failed_read(
+    stream: ByteStream, read_error: BaseException, application_failures: SignalPublisher[ApplicationFailure],
+) -> None:
+    try:
+        await close_stream(stream)
+    except BaseException as close_error:
+        if not _can_report_cleanup_error(close_error):
+            raise
+        try:
+            report_application_failure(
+                application_failures, ApplicationFailureKind.MCP_FILESYSTEM_STREAM_CLOSE,
+                close_error, NoFailureContext(),
+            )
+        except BaseException as diagnostic_error:
+            if not _can_report_cleanup_error(diagnostic_error):
+                raise
+            _note_cleanup_diagnostic_failure(read_error)
+
+
+async def bounded_content(
+    download: ContentDownload, max_bytes: int, application_failures: SignalPublisher[ApplicationFailure],
+) -> str | bytes:
     try:
         if download.size < 0:
             raise StorageFailure("Invalid stored content size")
@@ -45,11 +80,8 @@ async def bounded_content(download: ContentDownload, max_bytes: int) -> str | by
         if len(data) != download.size:
             raise StorageFailure("Stored content size mismatch")
         result = resource_content(bytes(data), normalized_mime_type(download.node.metadata.content_type))
-    except BaseException:
-        try:
-            await close_stream(download.data)
-        except (Exception, asyncio.CancelledError):
-            pass
+    except BaseException as read_error:
+        await _close_after_failed_read(download.data, read_error, application_failures)
         raise
     else:
         await close_stream(download.data)
@@ -78,8 +110,12 @@ class FilesystemFileResource(Resource):
     _callers: FilesystemCallerCapture = PrivateAttr()
     _services: FilesystemServiceFactory = PrivateAttr()
     _node_id: UUID = PrivateAttr()
+    _application_failures: SignalPublisher[ApplicationFailure] = PrivateAttr()
 
-    def __init__(self, node_id: UUID, callers: FilesystemCallerCapture, services: FilesystemServiceFactory) -> None:
+    def __init__(
+        self, node_id: UUID, callers: FilesystemCallerCapture, services: FilesystemServiceFactory,
+        application_failures: SignalPublisher[ApplicationFailure],
+    ) -> None:
         super().__init__(
             uri=file_resource_uri(node_id), name="filesystem_file", mime_type="application/octet-stream",
             description=f"Current authorized file content, complete reads up to {services.read_max_bytes()} bytes.",
@@ -87,13 +123,14 @@ class FilesystemFileResource(Resource):
         self._node_id = node_id
         self._callers = callers
         self._services = services
+        self._application_failures = application_failures
 
     async def read(self) -> ResourceResult:
         ensure_resource_scope()
         with filesystem_resource_operation():
             caller = self._callers.capture()
             download = await self._services.content().open_download(caller, self._node_id)
-            data = await bounded_content(download, self._services.read_max_bytes())
+            data = await bounded_content(download, self._services.read_max_bytes(), self._application_failures)
             mime_type = normalized_mime_type(download.node.metadata.content_type)
             return ResourceResult([ResourceContent(
                 data, mime_type=mime_type,
@@ -105,7 +142,12 @@ class FilesystemFileResourceTemplate(ResourceTemplate):
     _callers: FilesystemCallerCapture = PrivateAttr()
     _services: FilesystemServiceFactory = PrivateAttr()
 
-    def __init__(self, callers: FilesystemCallerCapture, services: FilesystemServiceFactory) -> None:
+    _application_failures: SignalPublisher[ApplicationFailure] = PrivateAttr()
+
+    def __init__(
+        self, callers: FilesystemCallerCapture, services: FilesystemServiceFactory,
+        application_failures: SignalPublisher[ApplicationFailure],
+    ) -> None:
         super().__init__(
             name="filesystem_file", uri_template=FILE_RESOURCE_TEMPLATE,
             description=f"Current authorized file content, complete reads up to {services.read_max_bytes()} bytes.",
@@ -114,6 +156,7 @@ class FilesystemFileResourceTemplate(ResourceTemplate):
         )
         self._callers = callers
         self._services = services
+        self._application_failures = application_failures
 
     def to_mcp_template(self, **overrides: Any) -> SDKResourceTemplate:
         return super().to_mcp_template(**{**overrides, "mimeType": None})
@@ -126,8 +169,11 @@ class FilesystemFileResourceTemplate(ResourceTemplate):
                 raise ValueError()
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ResourceError("filesystem_invalid_read: Invalid file resource URI") from None
-        return FilesystemFileResource(node_id, self._callers, self._services)
+        return FilesystemFileResource(node_id, self._callers, self._services, self._application_failures)
 
 
-def register_filesystem_resources(mcp: FastMCP, callers: FilesystemCallerCapture, services: FilesystemServiceFactory) -> None:
-    mcp.add_template(FilesystemFileResourceTemplate(callers, services))
+def register_filesystem_resources(
+    mcp: FastMCP, callers: FilesystemCallerCapture, services: FilesystemServiceFactory,
+    application_failures: SignalPublisher[ApplicationFailure],
+) -> None:
+    mcp.add_template(FilesystemFileResourceTemplate(callers, services, application_failures))

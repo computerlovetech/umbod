@@ -59,7 +59,7 @@ def context() -> BreadcrumbMocks:
     target = root.model_copy(update={"id": uuid4(), "parent_id": root.id, "name": "target", "kind": NodeKind.FILE})
     nodes = {anchor.id: anchor, root.id: root, target.id: target}
     namespace.get_node.side_effect = nodes.__getitem__
-    policies.get_owner.side_effect = lambda node_id: Ownership(node_id=node_id, owner=user)
+    policies.find_owner.side_effect = lambda node_id: Ownership(node_id=node_id, owner=user)
     transactions = SuppliedTransactions(FilesystemSession(namespace, policies))
     service = BrowsingService(
         outside_namespace, create_autospec(FilesystemAuthorization, instance=True), resolver, transactions,

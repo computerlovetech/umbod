@@ -8,8 +8,8 @@ from ..contracts import PreparedPortableConnector
 from ..draft_validation.models import AbsentOutputSchema, DeclaredOutputSchema, PortableToolDescription, ValidatedManifestSnapshot
 from ..drafts import AdministratorDraftAuthor
 from ..validation import json_snapshot
-from .catalog import validate_configuration
-from .catalog_models import ManagedConfigurationRejected, SavedConfiguration
+from .catalog import check_configuration
+from .catalog_models import SavedConfiguration
 from .configuration_schema import (
     UnsupportedManagedConfiguration,
     UnsupportedManagedManifest,
@@ -179,11 +179,9 @@ def compare_checked_configuration(
     if comparison.configuration.saved_configuration != "not_required" or not comparison.no_static_blockers:
         return comparison
     catalog = inactive_connector_snapshot(candidate)
-    try:
-        if validate_configuration(pinned_configuration_fields(catalog.configuration_schema_json), configuration.values) == configuration:
-            return comparison
-    except ManagedConfigurationRejected:
-        pass
+    checked = check_configuration(pinned_configuration_fields(catalog.configuration_schema_json), configuration.values)
+    if isinstance(checked, SavedConfiguration) and checked.values == configuration.values:
+        return comparison
     return replace(
         comparison, configuration=replace(comparison.configuration, saved_configuration="rejected"),
         blockers=("saved_configuration_rejected",),

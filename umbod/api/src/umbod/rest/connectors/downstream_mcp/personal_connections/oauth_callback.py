@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import re
+from dataclasses import dataclass
+from enum import Enum, auto
 from html import escape
 from typing import Annotated
 from urllib.parse import parse_qsl
@@ -28,21 +30,33 @@ CALLBACK_QUERY_KEY = "personal_oauth_callback_parameters"
 router = APIRouter()
 
 
-def parse_callback_query(raw: bytes) -> dict[str, str]:
+@dataclass(frozen=True)
+class ParsedCallbackQuery:
+    parameters: dict[str, str]
+
+
+class InvalidCallbackQuery(Enum):
+    MALFORMED = auto()
+
+
+def parse_callback_query(raw: bytes) -> ParsedCallbackQuery | InvalidCallbackQuery:
     if len(raw) > 16384 or re.search(rb"%(?![0-9A-Fa-f]{2})", raw):
-        raise ValueError()
-    pairs = parse_qsl(raw.decode("ascii"), keep_blank_values=True, strict_parsing=True,
-                      max_num_fields=5, encoding="utf-8", errors="strict")
+        return InvalidCallbackQuery.MALFORMED
+    try:
+        pairs = parse_qsl(raw.decode("ascii"), keep_blank_values=True, strict_parsing=True,
+                          max_num_fields=5, encoding="utf-8", errors="strict")
+    except ValueError:
+        return InvalidCallbackQuery.MALFORMED
     parameters = dict(pairs)
     if len(parameters) != len(pairs) or set(parameters) - {"state", "code", "iss", "error", "scope"}:
-        raise ValueError()
+        return InvalidCallbackQuery.MALFORMED
     if any((not value and key != "scope") or len(value) > 8192
            or any(ord(c) < 32 or ord(c) == 127 for c in value)
            for key, value in parameters.items()):
-        raise ValueError()
+        return InvalidCallbackQuery.MALFORMED
     if not parameters.get("state") or (("code" in parameters) == ("error" in parameters)):
-        raise ValueError()
-    return parameters
+        return InvalidCallbackQuery.MALFORMED
+    return ParsedCallbackQuery(parameters)
 
 
 class PersonalOAuthQueryRedactionMiddleware:
@@ -59,12 +73,7 @@ class PersonalOAuthQueryRedactionMiddleware:
         if scope["type"] == "http" and callback_namespace:
             raw = scope.get("query_string", b"")
             scope["query_string"] = b""
-            parameters: dict[str, str] = {}
-            try:
-                parameters = parse_callback_query(raw)
-            except (ValueError, UnicodeError):
-                pass
-            scope.setdefault("state", {})[CALLBACK_QUERY_KEY] = parameters
+            scope.setdefault("state", {})[CALLBACK_QUERY_KEY] = parse_callback_query(raw)
         try:
             await self.app(scope, receive, send)
         finally:
@@ -170,9 +179,10 @@ def canonical_callback_path(request: Request, route: CallbackRoute) -> bool:
 async def finish_callback(
     request: Request, service: PersonalOAuthCallbackService, route: CallbackRoute, return_destination: str,
 ) -> HTMLResponse:
-    parameters = getattr(request.state, CALLBACK_QUERY_KEY, {})
-    if not parameters or not canonical_callback_path(request, route):
+    query = getattr(request.state, CALLBACK_QUERY_KEY, InvalidCallbackQuery.MALFORMED)
+    if not isinstance(query, ParsedCallbackQuery) or not canonical_callback_path(request, route):
         return callback_response(400, return_destination)
+    parameters = query.parameters
     if isinstance(route, GenericRoute) and not parameters.get("iss"):
         return callback_response(400, return_destination)
     try:

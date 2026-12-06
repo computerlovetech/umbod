@@ -142,7 +142,7 @@ async def test_namespace_policy_and_retained_resource_revocation_are_fresh(files
     async with Client(filesystem.server) as client:
         node_id = UUID(await create_node(client, str(policy.root_node_id), "empty", "file"))
         select_caller(filesystem, "bob", (policy.groups[0].group_id,))
-        resource = FilesystemFileResource(node_id, filesystem.callers, filesystem.services)
+        resource = FilesystemFileResource(node_id, filesystem.callers, filesystem.services, filesystem.application_failures)
         result = await client.read_resource(file_resource_uri(node_id))
         assert isinstance(result[0], BlobResourceContents)
         await save_namespace_access(filesystem, policy, None)
@@ -164,7 +164,10 @@ async def test_direct_grant_and_retained_resource_revocation_are_fresh(filesyste
         filesystem_invocation_mcp.callers.current.set(caller_snapshot(
             "bob", "https://issuer", (), AuthenticationProvenance.UPSTREAM_VERIFIED,
         ))
-        resource = FilesystemFileResource(node_id, filesystem_invocation_mcp.callers, filesystem_invocation_mcp.services)
+        resource = FilesystemFileResource(
+            node_id, filesystem_invocation_mcp.callers, filesystem_invocation_mcp.services,
+            filesystem_invocation_mcp.application_failures,
+        )
         result = await client.read_resource(file_resource_uri(node_id))
         assert isinstance(result[0], BlobResourceContents)
         await policies.remove_grant(node_id, principal)
@@ -177,7 +180,9 @@ async def test_direct_grant_and_retained_resource_revocation_are_fresh(filesyste
 @pytest.mark.asyncio
 async def test_scope_guard_blocks_retained_resource_before_capture_and_services(filesystem_invocation_mcp: FilesystemMcp) -> None:
     services = Mock(spec=FilesystemServiceFactory)
-    resource = FilesystemFileResource(uuid4(), filesystem_invocation_mcp.callers, services)
+    resource = FilesystemFileResource(
+        uuid4(), filesystem_invocation_mcp.callers, services, filesystem_invocation_mcp.application_failures,
+    )
     captures = filesystem_invocation_mcp.callers.count
     token = set_request_connector_scope("connector-only")
     try:
@@ -197,7 +202,10 @@ async def test_scope_guard_blocks_retained_resource_before_capture_and_services(
 async def test_noncanonical_uri_fails_before_capture(filesystem_invocation_mcp: FilesystemMcp, suffix: str) -> None:
     node_id = uuid4()
     uri = "umbod://filesystem/files/" + suffix.format(uuid=node_id, hex=node_id.hex, upper=str(node_id).upper())
-    template = FilesystemFileResourceTemplate(filesystem_invocation_mcp.callers, filesystem_invocation_mcp.services)
+    template = FilesystemFileResourceTemplate(
+        filesystem_invocation_mcp.callers, filesystem_invocation_mcp.services,
+        filesystem_invocation_mcp.application_failures,
+    )
     captures = filesystem_invocation_mcp.callers.count
     with pytest.raises(ResourceError, match="filesystem_invalid_read"):
         await template.create_resource(uri, {"node_id": uri.rsplit("/", 1)[-1]})
@@ -215,7 +223,9 @@ async def test_reads_create_fresh_services_and_capture_each_caller(filesystem_in
     for service in services:
         service.open_download = AsyncMock(side_effect=filesystem_invocation_mcp.files.open_download)
     factory.content.side_effect = services
-    resource = FilesystemFileResource(node_id, filesystem_invocation_mcp.callers, factory)
+    resource = FilesystemFileResource(
+        node_id, filesystem_invocation_mcp.callers, factory, filesystem_invocation_mcp.application_failures,
+    )
     captures = filesystem_invocation_mcp.callers.count
     await resource.read()
     await resource.read()
@@ -229,7 +239,10 @@ async def test_reads_create_fresh_services_and_capture_each_caller(filesystem_in
 async def test_concurrent_callers_remain_isolated(filesystem_invocation_mcp: FilesystemMcp) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         published = await publish(client, b"secret", "text/plain")
-    resource = FilesystemFileResource(UUID(published["id"]), filesystem_invocation_mcp.callers, filesystem_invocation_mcp.services)
+    resource = FilesystemFileResource(
+        UUID(published["id"]), filesystem_invocation_mcp.callers, filesystem_invocation_mcp.services,
+        filesystem_invocation_mcp.application_failures,
+    )
 
     async def read_as(subject: str) -> str:
         token = filesystem_invocation_mcp.callers.current.set(caller_snapshot(
@@ -281,7 +294,7 @@ async def test_resource_read_cap_is_independent_of_upload_limit(filesystem_invoc
     factory = DatabaseFilesystemServiceFactory(
         filesystem_invocation_mcp.database, filesystem_invocation_mcp.content, 0, "https://issuer", "https://api.example", max_read_bytes=1_048_576, site_base_url="https://admin.example")
     result = await FilesystemFileResource(
-        UUID(published["id"]), filesystem_invocation_mcp.callers, factory,
+        UUID(published["id"]), filesystem_invocation_mcp.callers, factory, filesystem_invocation_mcp.application_failures,
     ).read()
     assert result.contents[0].content == "readable"
 
@@ -304,7 +317,7 @@ async def test_nondefault_read_limit_controls_descriptions_links_and_complete_re
         max_read_bytes=37, site_base_url="https://admin.example",
     )
     server = server_for(filesystem, services)
-    register_filesystem_resources(server, filesystem.callers, services)
+    register_filesystem_resources(server, filesystem.callers, services, filesystem.application_failures)
     async with Client(server) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert "maximum 37 bytes" in tools["filesystem_browse"].description

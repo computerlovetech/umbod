@@ -104,9 +104,14 @@ def test_safe_exception_log_exports_frames_without_sensitive_message(
     assert attributes["reason"] == "sink_failed"
 
 
+@pytest.mark.parametrize(
+    ("profile", "expected_body"),
+    [("standard", "Log message omitted"), ("concise", "Log message omitted"), ("raw", "Framework debug message: ready")],
+)
 def test_configure_logging_is_idempotent_and_routes_framework_loggers(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: str, expected_body: str,
 ) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
     root = logging.getLogger()
     original_handlers = root.handlers[:]
     original_level = root.level
@@ -129,11 +134,11 @@ def test_configure_logging_is_idempotent_and_routes_framework_loggers(
         configure_logging("first", "INFO")
         configure_logging("second", "DEBUG")
 
-        message = "framework-debug-delivery-after-reconfiguration"
-        framework_logger.debug(message)
+        framework_logger.debug("Framework debug message: %s", "ready")
         records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        matching_records = [record for record in records if record["body"] == "Log message omitted"]
+        matching_records = [record for record in records if record["attributes"]["logger.name"] == "uvicorn.access"]
         assert len(matching_records) == 1
+        assert matching_records[0]["body"] == expected_body
         assert matching_records[0]["resource"] == {"service.name": "second"}
         assert matching_records[0]["severity_text"] == "DEBUG"
         assert matching_records[0]["severity_number"] == 5
@@ -225,7 +230,7 @@ def test_only_allowlisted_uvicorn_lifecycle_messages_are_visible_in_debug_mode(
 ) -> None:
     record = logging.LogRecord(logger_name, logging.INFO, "", 0, message, ("private-argument",), None)
     record.color_message = "private-extra"
-    formatter = ServerLogJsonFormatter("test", debug_enabled=debug_enabled)
+    formatter = ServerLogJsonFormatter("test", debug_enabled=debug_enabled, raw_messages=False)
 
     payload = json.loads(formatter.format(record))
 
@@ -240,7 +245,7 @@ def test_native_uvicorn_access_arguments_are_never_rendered_in_debug_mode() -> N
         ("127.0.0.1:8000", "GET", "/private-id?code=private-token", "1.1", 404), None,
     )
 
-    serialized = ServerLogJsonFormatter("test", debug_enabled=True).format(record)
+    serialized = ServerLogJsonFormatter("test", debug_enabled=True, raw_messages=False).format(record)
 
     assert json.loads(serialized)["body"] == "Log message omitted"
     assert "private-" not in serialized

@@ -4,7 +4,7 @@ from threading import Event
 
 import aiosqlite
 
-from umbod.infrastructure.connections.lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 
 
 async def _rollback_and_clear_progress(connection: aiosqlite.Connection, failed: bool) -> None:

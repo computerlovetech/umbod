@@ -143,6 +143,25 @@ def test_telemetry_serve_reports_occupied_port_without_switching(
     assert isinstance(result.exception, SystemExit)
 
 
+def _wait_for_telemetry_health(client: httpx.Client, process: subprocess.Popen[bytes]) -> httpx.Response:
+    deadline = time.monotonic() + 20
+    last_probe = "no health probe completed"
+    while True:
+        exit_code = process.poll()
+        assert exit_code is None, f"Telemetry process exited before readiness (code {exit_code})"
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, f"Telemetry receiver did not become healthy; last probe: {last_probe}"
+        try:
+            health = client.get("/health", timeout=min(1.0, remaining))
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout) as error:
+            last_probe = f"{type(error).__name__}: {error}"
+        else:
+            if health.status_code == 200 and time.monotonic() < deadline:
+                return health
+            last_probe = f"HTTP {health.status_code}"
+        time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+
+
 def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(
     unused_tcp_port: int, tmp_path: Path
 ) -> None:
@@ -181,18 +200,7 @@ def test_telemetry_cli_serves_authenticated_production_receiver_in_subprocess(
                 timeout=1.0,
                 trust_env=False,
             ) as client:
-                deadline = time.monotonic() + 20
-                while True:
-                    assert process.poll() is None, "Telemetry process exited before readiness"
-                    try:
-                        health = client.get("/health")
-                        if health.status_code == 200:
-                            break
-                    except httpx.TransportError:
-                        pass
-                    assert time.monotonic() < deadline, "Telemetry receiver did not become healthy"
-                    time.sleep(0.05)
-
+                health = _wait_for_telemetry_health(client, process)
                 assert health.json() == {"status": "ok"}
                 assert client.post("/v1/logs", json={}).status_code == 401
                 response = client.post(

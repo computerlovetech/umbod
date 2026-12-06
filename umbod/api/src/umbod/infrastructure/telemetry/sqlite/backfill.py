@@ -9,7 +9,7 @@ import aiosqlite
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.core.telemetry.analytics.backfill import BackfillSelectionLimitExceeded, BackfillWindow
 from umbod.core.telemetry.analytics.replay import LogArchiveReplay, ReplayBatch, ReplaySummary
-from umbod.infrastructure.connections.lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 from umbod.infrastructure.connections.sqlite import open_connection
 
 from .database import validate_path

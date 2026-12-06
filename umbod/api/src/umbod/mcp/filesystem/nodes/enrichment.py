@@ -3,8 +3,6 @@ from uuid import UUID
 
 from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem.access import AccessMetadataService, CallerNodeSummary
-from umbod.core.filesystem.authorization import PermissionDenied
-from umbod.core.filesystem.errors import PolicyDecodingFailure
 from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.sharing import FilesystemSharing, ShareableNodeSharingSummary
 
@@ -27,14 +25,10 @@ async def enrich_projected_nodes(
     node_ids = tuple(dict.fromkeys(node.id for node in nodes))
     indexed = {}
     if node_ids or not nodes:
-        try:
-            summaries = await sharing.summarize_nodes(caller, node_ids)
-        except (PermissionDenied, PolicyDecodingFailure):
-            pass
-        else:
-            indexed = {summary.node_id: summary for summary in summaries.nodes}
-            if len(indexed) != len(summaries.nodes) or set(indexed) != set(node_ids):
-                raise ValueError("Invalid sharing summary response")
+        summaries = await sharing.summarize_nodes(caller, node_ids)
+        indexed = {summary.node_id: summary for summary in summaries.nodes}
+        if len(indexed) != len(summaries.nodes) or set(indexed) != set(node_ids):
+            raise ValueError("Invalid sharing summary response")
     enriched: list[FilesystemNodeSummary] = []
     for node in nodes:
         summary = indexed.get(node.id)

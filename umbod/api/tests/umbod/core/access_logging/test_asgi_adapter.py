@@ -1,5 +1,6 @@
 import json
 from collections.abc import Callable
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -19,6 +20,10 @@ from umbod.logging import OpenTelemetryJsonFormatter
 def _clock() -> Callable[[], int]:
     timestamps = iter((1_000_000, 8_000_000))
     return timestamps.__next__
+
+
+def _ignore_observation_failure() -> None:
+    pytest.fail("Expected observation to succeed")
 
 
 @pytest.mark.asyncio
@@ -48,7 +53,7 @@ async def test_records_only_trusted_registered_route_details(
     personal.include_router(files)
     app = FastAPI()
     app.mount("/api/me", personal)
-    observed = AccessLogMiddleware(app, AccessLogTransformation(access_records), RegisteredRouteTemplates(app.routes), _clock())
+    observed = AccessLogMiddleware(app, AccessLogTransformation(access_records), RegisteredRouteTemplates(app.routes), _clock(), _ignore_observation_failure)
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(observed, client=("192.0.2.1", 12345)), base_url="http://localhost",
@@ -104,7 +109,7 @@ async def test_logs_body_bytes_only_when_complete_before_response_start(
     async def accept_response(message: Message) -> None:
         pass
 
-    observed = AccessLogMiddleware(application, AccessLogTransformation(StdoutAccessLogSink()), RegisteredRouteTemplates([]), _clock())
+    observed = AccessLogMiddleware(application, AccessLogTransformation(StdoutAccessLogSink()), RegisteredRouteTemplates([]), _clock(), _ignore_observation_failure)
     scope: Scope = {"type": "http", "method": "POST", "headers": [(b"content-length", b"999")]}
 
     with caplog.at_level("INFO", logger="umbod.http.access"):
@@ -130,7 +135,7 @@ async def test_dispatch_label_survives_scope_rewrite_without_using_raw_path(acce
         select_access_route(rewritten_scope, DispatchRoute.MCP_PROXY)
         await transport_app(rewritten_scope, receive, send)
 
-    observed = AccessLogMiddleware(proxy, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock())
+    observed = AccessLogMiddleware(proxy, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock(), _ignore_observation_failure)
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(observed), base_url="http://localhost") as client:
         response = await client.post("/mcp/proxies/private-slug/subpath?code=private-token")
@@ -156,7 +161,7 @@ async def test_disconnect_before_response_does_not_invent_a_status_or_hide_the_e
     async def no_response(message: Message) -> None:
         pytest.fail("The disconnected request must not send a response")
 
-    observed = AccessLogMiddleware(request_body_reader, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock())
+    observed = AccessLogMiddleware(request_body_reader, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock(), _ignore_observation_failure)
 
     with pytest.raises(ClientDisconnect) as failure:
         await observed({"type": "http", "method": "POST"}, receive_disconnect, no_response)
@@ -186,7 +191,7 @@ async def test_disconnect_while_reading_a_matched_request_retains_its_template(
     async def accept_response(message: Message) -> None:
         pass
 
-    observed = AccessLogMiddleware(app, AccessLogTransformation(access_records), RegisteredRouteTemplates(app.routes), _clock())
+    observed = AccessLogMiddleware(app, AccessLogTransformation(access_records), RegisteredRouteTemplates(app.routes), _clock(), _ignore_observation_failure)
     scope: Scope = {
         "type": "http", "method": "POST", "path": "/uploads/private-upload",
         "query_string": b"private-query", "headers": [],
@@ -209,7 +214,7 @@ async def test_stream_is_logged_at_headers_and_not_logged_again_when_closed(acce
         await send({"type": "http.response.body", "body": b"private-event", "more_body": True})
         await send({"type": "http.response.body", "body": b"", "more_body": False})
 
-    observed = AccessLogMiddleware(stream, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock())
+    observed = AccessLogMiddleware(stream, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock(), _ignore_observation_failure)
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(observed), base_url="http://localhost") as client:
         response = await client.get("/mcp")
@@ -242,13 +247,15 @@ async def test_failed_access_clock_cannot_replace_the_original_request_error(
     async def failed_send(message: Message) -> None:
         raise original_error
 
-    observed = AccessLogMiddleware(application, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), failing_clock)
+    observation_failed = Mock()
+    observed = AccessLogMiddleware(application, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), failing_clock, observation_failed)
 
     with pytest.raises(RuntimeError) as failure:
         await observed({"type": "http", "method": "GET"}, unused_receive, failed_send)
 
     assert failure.value is original_error
     assert access_records.records == []
+    assert observation_failed.call_count == (2 if response_started else 1)
 
 
 @pytest.mark.asyncio
@@ -263,9 +270,11 @@ async def test_responding_is_unaffected_when_the_access_observer_fails() -> None
     async def ready() -> Response:
         return Response(content="ok", status_code=200)
 
-    observed = AccessLogMiddleware(app, UnavailableObserver(), RegisteredRouteTemplates(app.routes), _clock())
+    observation_failed = Mock()
+    observed = AccessLogMiddleware(app, UnavailableObserver(), RegisteredRouteTemplates(app.routes), _clock(), observation_failed)
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(observed), base_url="http://localhost") as client:
         response = await client.get("/ready")
 
     assert (response.status_code, response.text) == (200, "ok")
+    observation_failed.assert_called_once_with()

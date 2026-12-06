@@ -31,7 +31,7 @@ from umbod.core.connectors.portable.managed.pinned_source import (
 )
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
-from umbod.core.connectors.portable.managed.readiness_ports import SavedPortableReadiness
+from umbod.core.connectors.portable.managed.readiness_ports import ConfigurationReadinessRecheck, SavedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.revision_application import (
     PortableRevisionApplication, RevisionApplyError, RevisionApplyErrorCode,
@@ -158,6 +158,9 @@ class ConfiguredPortableReadiness:
 
     async def establish(self, connector_id: UUID) -> bool:
         return await self._readiness.establish(connector_id)
+
+    async def recheck(self, connector_id: UUID) -> ConfigurationReadinessRecheck:
+        return await self._readiness.recheck(connector_id)
 
     async def verify_tool_inventory(self, connector_id: UUID) -> bool:
         prepared = await self._readiness.prepare_pinned(connector_id)

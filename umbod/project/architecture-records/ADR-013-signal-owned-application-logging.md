@@ -15,6 +15,16 @@ Application operations publish typed facts through the existing `umbod.core.sign
 
 This extends the existing MCP invocation pattern to application-failure logging. It establishes the default for new and modified application-level observational behavior; it does not claim every legacy log site has already been migrated. It supplements, rather than supersedes, ADR-004 and ADR-008.
 
+### Formatters and log detail profiles
+
+Log detail profiles (`UMBOD_LOG_DETAIL_PROFILE`) control how much detail appears in an emitted log record. They are independent of log levels (`UMBOD_LOG_LEVEL`), which control which severities are emitted.
+
+Formatters own how the selected profile controls detail at the output boundary, including any handler-side filtering used before serialization. Producers publish the same sanitized diagnostics and receivers emit the same structured records regardless of profile. The OpenTelemetry JSON format stays the same across profiles.
+
+- `standard` (default) retains sanitized downstream discovery stack traces and omits unapproved message text.
+- `concise` applies the same message rules but omits downstream discovery stack traces from stdout.
+- `raw` renders the original formatted log message, including its arguments. It is for local debugging only: raw messages can contain sensitive data. It does not change what application signals publish.
+
 ## Context and rationale
 
 The investigation behind [issue #33](https://github.com/computerlovetech/umbod/issues/33) found lost diagnostic distinctions alongside code paths permitting raw exception content. This establishes a design inconsistency, not evidence of a production disclosure.

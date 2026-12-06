@@ -145,7 +145,8 @@ def test_failure_handler_failure_does_not_stop_later_receivers() -> None:
             raise RuntimeError("failure handler failed")
 
     handler: SignalFailureHandler = FailingHandler()
-    signal: DocumentSignal = Signal[DocumentPublished](handler)
+    signal = Signal[DocumentPublished](handler)
+    other = Signal[DocumentPublished](handler)
     received: list[DocumentPublished] = []
 
     def failing_receiver(event: DocumentPublished) -> None:
@@ -159,6 +160,8 @@ def test_failure_handler_failure_does_not_stop_later_receivers() -> None:
     assert signal.send(event) is None
     assert received == [event]
     assert failures == ["first-failure", "second-failure"]
+    assert signal.unreported_receiver_failures == 2
+    assert other.unreported_receiver_failures == 0
 
 
 def test_receivers_registered_during_send_start_on_next_send(

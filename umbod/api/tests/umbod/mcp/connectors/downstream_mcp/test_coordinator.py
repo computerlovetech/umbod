@@ -180,12 +180,12 @@ async def test_run_refreshes_on_startup_and_periodically_until_stopped() -> None
     try:
         await asyncio.wait_for(fixture.discovery.started.wait(), timeout=1)
         fixture.clock.advance(1)
-        while len(fixture.discovery.calls) < 2:
-            await asyncio.sleep(0.011)
+        async with asyncio.timeout(1):
+            while len(fixture.discovery.calls) < 2:
+                await asyncio.sleep(0.011)
+    finally:
         fixture.coordinator.stop()
         await asyncio.wait_for(task, timeout=1)
-    finally:
-        task.cancel()
     assert fixture.discovery.calls[:2] == ['weather', 'weather']
     assert fixture.application_failures.events == []
 

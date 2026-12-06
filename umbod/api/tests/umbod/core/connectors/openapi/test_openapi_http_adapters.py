@@ -357,6 +357,22 @@ async def test_outbound_transport_returns_only_allowlisted_normalized_response_h
     assert response.headers == expected_headers
 
 
+def test_destination_policy_normalizes_an_exact_approved_https_host() -> None:
+    result = ExactHttpsDestinationPolicy().validate(
+        "https://Api.Example.Test:443/items?limit=1", ("API.Example.Test",),
+    )
+    assert result == "https://api.example.test:443/items?limit=1"
+
+
+@pytest.mark.parametrize("host,url_host", [("127.0.0.1", "127.0.0.1"), ("::1", "[::1]")])
+def test_destination_policy_rejects_ip_literals_for_destinations_and_approvals(host: str, url_host: str) -> None:
+    policy = ExactHttpsDestinationPolicy()
+    with pytest.raises(ValueError, match="^IP literal is forbidden$"):
+        policy.validate(f"https://{url_host}", ("api.example.test",))
+    with pytest.raises(ValueError, match="^Approved host is malformed$"):
+        policy.validate("https://api.example.test", (host,))
+
+
 @pytest.mark.parametrize(
     "url,approved_hosts",
     [
@@ -369,7 +385,6 @@ async def test_outbound_transport_returns_only_allowlisted_normalized_response_h
         ("https://api.example.test/path#fragment", ("api.example.test",)),
         ("http://api.example.test", ("api.example.test",)),
         ("https://api.example.test:444", ("api.example.test",)),
-        ("https://127.0.0.1", ("127.0.0.1",)),
         ("https://localhost", ("localhost",)),
         ("https://internal", ("internal",)),
         ("https://api.example.test.", ("api.example.test",)),

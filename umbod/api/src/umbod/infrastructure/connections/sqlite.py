@@ -4,7 +4,7 @@ from typing import Optional
 
 import aiosqlite
 
-from .lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 
 
 async def open_connection(connection: aiosqlite.Connection) -> None:

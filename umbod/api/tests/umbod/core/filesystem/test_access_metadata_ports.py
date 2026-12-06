@@ -55,6 +55,7 @@ async def test_direct_policy_representability_is_irrelevant_to_namespace_authori
     )
     result = (await service.enrich_nodes(snapshot("alice", "issuer", ()), [summary(node)]))[0]
     assert result.visible_to.type == "namespace"
+    policies.find_owner.assert_not_awaited()
     policies.get_owner.assert_not_awaited()
     policies.list_grants.assert_not_awaited()
     assert result.permissions.can_delete is True

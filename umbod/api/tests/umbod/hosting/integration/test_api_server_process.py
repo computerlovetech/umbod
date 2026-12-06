@@ -51,12 +51,9 @@ def _healthy(client: httpx.Client, origins: tuple[str, str]) -> bool:
 def _metrics_recorded(
     client: httpx.Client, origin: str, samples: frozenset[str],
 ) -> Optional[httpx.Response]:
-    try:
-        response = client.get(f"{origin}/metrics", timeout=0.5)
-        if response.status_code == 200 and samples.issubset(response.text.splitlines()):
-            return response
-    except httpx.TransportError:
-        pass
+    response = client.get(f"{origin}/metrics", timeout=0.5)
+    if response.status_code == 200 and samples.issubset(response.text.splitlines()):
+        return response
     return None
 
 

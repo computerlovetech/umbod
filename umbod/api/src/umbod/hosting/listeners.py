@@ -12,7 +12,7 @@ from starlette.applications import Starlette
 from starlette.responses import Response
 from starlette.types import Receive, Scope, Send
 
-from umbod.core.access_logging.adapters import with_access_logging
+from umbod.core.access_logging.adapters import QueuedAccessLog, create_access_log_delivery, with_access_logging
 from umbod.hosting.listener_sockets import bind_listener
 
 STARTUP_TIMEOUT = 30.0
@@ -54,12 +54,13 @@ class _ListenerApp:
         state: Mapping[str, object],
         ready: asyncio.Event,
         shutdown_requested: asyncio.Event,
+        access_log: QueuedAccessLog | None,
     ) -> None:
         self.app = listener.app
         self.state = state
         self.ready = ready
         self.shutdown_requested = shutdown_requested
-        self._observed = with_access_logging(self._serve, self.app.routes, enabled=listener.access_log_enabled)
+        self._observed = self._serve if access_log is None else with_access_logging(self._serve, self.app.routes, access_log)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in {"http", "websocket"}:
@@ -213,9 +214,12 @@ class _ListenerHost:
                 state = await self.stack.enter_async_context(
                     _bounded_lifespan(listener.app)
                 )
+                access_log = create_access_log_delivery() if listener.access_log_enabled else None
+                if access_log is not None:
+                    await self.stack.enter_async_context(access_log.running())
                 server = _ListenerServer(
                     uvicorn.Config(
-                        _ListenerApp(listener, state, self.ready, self.shutdown_requested),
+                        _ListenerApp(listener, state, self.ready, self.shutdown_requested, access_log),
                         host=listener.host,
                         port=listener.port,
                         lifespan="off",

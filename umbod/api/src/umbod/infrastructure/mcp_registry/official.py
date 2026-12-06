@@ -11,7 +11,7 @@ from umbod.core.mcp_registry import (
     RegistryPage,
     RegistrySearch,
     RegistryServer,
-    RegistryUnavailableError,
+    RegistryUnavailable,
 )
 from umbod.infrastructure.http import (
     AsyncJsonHttpClient,
@@ -30,7 +30,7 @@ class OfficialMcpRegistry:
     def __init__(self, client: AsyncJsonHttpClient) -> None:
         self._client = client
 
-    async def search(self, query: RegistrySearch) -> RegistryPage:
+    async def search(self, query: RegistrySearch) -> RegistryPage | RegistryUnavailable:
         params: dict[str, str | int] = {
             "search": query.term,
             "version": "latest",
@@ -40,10 +40,12 @@ class OfficialMcpRegistry:
             params["cursor"] = query.cursor
         try:
             body = await self._client.get_json("/v0.1/servers", params=params)
+        except HttpRequestError:
+            return RegistryUnavailable()
+        try:
             return _to_page(RegistrySearchResponse.model_validate_json(body))
-        except HttpRequestError, ValidationError:
-            pass
-        raise RegistryUnavailableError("Official MCP registry is unavailable")
+        except ValidationError:
+            return RegistryUnavailable()
 
 
 @asynccontextmanager

@@ -1,0 +1,40 @@
+rules:
+  - id: python.no-except-pass
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Do not ignore exceptions. Remove the handler to let the failure propagate, or re-raise the
+      original exception after cleanup. At a boundary, translate a specific exception into a
+      chained exception or an explicit typed error result. Do not suppress the failure or report success.
+    patterns:
+      - pattern: pass
+      - pattern-regex: |-
+          (?mx)
+          ^(?&indent_reset)(?<indent>[\t ]*)except\b\*?
+          (?: [^:\r\n(\["'\#\\]++ | (?&group) | (?&quoted) | \\ \r?\n )*+ :
+          (?(?=(?&trivia))
+              (?&trivia) (?&trivia)*+
+              (?&indent_reset)(?<body>(?P=indent)[\t ]+)(?&passes)
+              (?:\r?\n (?&trivia)*+ (?&indent_reset)(?P=body)(?&passes))*+
+              (?=\z|\r?\n (?&trivia)*+ (?!(?&indent_reset)(?P=indent)[\t ]+\S))
+            | (?&joined_space)(?&passes)(?=\r?$)
+          )
+          (?(DEFINE)
+            (?<passes> pass (?: (?&joined_space) ; (?&joined_space) pass )* (?&joined_space)
+              ;? (?&joined_space) (?:\#[^\r\n]*)? )
+            (?<joined_space> (?:[\t \f]++ | \\ \r?\n)*+ )
+            (?<indent_reset> (?:[\t ]*\f)*+ )
+            (?<trivia> [\t \f]*(?:\#[^\r\n]*)?\r?\n )
+            (?<quoted> "(?:[^"\\\r\n]|\\.)*" | '(?:[^'\\\r\n]|\\.)*' )
+            (?<group> \( (?&items)*+ \) | \[ (?&items)*+ \] | \{ (?&items)*+ \} )
+            (?<items> [^()\[\]{}"'\#]++ | (?&group) | (?&quoted) | \#[^\r\n]* )
+          )
+
+  - id: python.no-contextlib-suppress
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Do not use contextlib.suppress. Let the failure propagate, re-raise the original exception
+      after cleanup, or translate a specific exception at a boundary into a chained exception or
+      an explicit typed error result. Do not ignore the failure or report success.
+    pattern: contextlib.suppress

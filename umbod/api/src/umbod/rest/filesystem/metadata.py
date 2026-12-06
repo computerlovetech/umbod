@@ -4,45 +4,33 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Response
 
 from umbod.core.callers import CallerSnapshot
-from umbod.core.filesystem.authorization import PermissionDenied
 from umbod.core.filesystem.browsing import FilesystemBrowsing
 from umbod.core.filesystem.access import CallerNodeSummary
-from umbod.core.filesystem.deletion import FilesystemDeletion
-from umbod.core.filesystem.errors import WrongNodeKind
 from umbod.core.filesystem.updates import FilesystemNodeUpdates, NodeChanges
 
+from .access import Access
 from .deletion import expected_revision
-from .deps import (
-    get_filesystem_browsing, get_filesystem_caller, get_filesystem_deletion, get_filesystem_updates,
-)
+from .deps import get_filesystem_browsing, get_filesystem_caller, get_filesystem_updates
 from .errors import filesystem_errors
 
 router = APIRouter()
 Caller = Annotated[CallerSnapshot, Depends(get_filesystem_caller)]
 Updates = Annotated[FilesystemNodeUpdates, Depends(get_filesystem_updates)]
 Browsing = Annotated[FilesystemBrowsing, Depends(get_filesystem_browsing)]
-Deletion = Annotated[FilesystemDeletion, Depends(get_filesystem_deletion)]
 
 
 @router.options("/nodes/{node_id}", status_code=204, response_class=Response)
 async def check_node_eligibility(
-    node_id: UUID, caller: Caller, browsing: Browsing, updates: Updates, deletion: Deletion,
+    node_id: UUID, caller: Caller, browsing: Browsing, access: Access,
 ) -> Response:
-    allowed = ["GET", "OPTIONS"]
     with filesystem_errors():
-        await browsing.get_node(caller, node_id)
-        try:
-            await updates.check_update_eligibility(caller, node_id)
-        except PermissionDenied:
-            pass
-        else:
-            allowed.append("PATCH")
-        try:
-            await deletion.check_delete_eligibility(caller, node_id)
-        except (PermissionDenied, WrongNodeKind):
-            pass
-        else:
-            allowed.append("DELETE")
+        node = await browsing.get_node(caller, node_id)
+        projected_node, = await access.enrich_nodes(caller, [node])
+    allowed = ["GET", "OPTIONS"]
+    if projected_node.permissions.can_write:
+        allowed.append("PATCH")
+    if projected_node.permissions.can_delete:
+        allowed.append("DELETE")
     return Response(status_code=204, headers={"Allow": ", ".join(allowed), "Cache-Control": "no-store"})
 
 

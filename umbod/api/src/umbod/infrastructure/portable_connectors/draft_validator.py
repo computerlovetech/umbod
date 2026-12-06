@@ -201,10 +201,7 @@ async def _validate_manifest_frame(payload: bytes) -> ValidatedManifestSnapshot 
     try:
         frame, _ = await worker.communicate(payload)
     except CancelledError:
-        try:
-            worker.kill()
-        except ProcessLookupError:
-            pass
+        worker.kill()
         await worker.wait()
         raise
     if worker.returncode == 0 and len(frame) <= MAX_MANIFEST_FRAME_BYTES:

@@ -1,5 +1,5 @@
-from .models import RegistryEndpoint, RegistryPage, RegistrySearch, RegistryServer
-from .ports import McpRegistry, RegistryUnavailableError
+from .models import RegistryEndpoint, RegistryPage, RegistrySearch, RegistryServer, RegistryUnavailable
+from .ports import McpRegistry
 
 __all__ = [
     "McpRegistry",
@@ -7,5 +7,5 @@ __all__ = [
     "RegistryPage",
     "RegistrySearch",
     "RegistryServer",
-    "RegistryUnavailableError",
+    "RegistryUnavailable",
 ]

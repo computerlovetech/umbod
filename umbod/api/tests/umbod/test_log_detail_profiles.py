@@ -139,7 +139,7 @@ def test_logging_rejects_an_unknown_profile_without_echoing_its_value(
 ) -> None:
     monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "private-config-value")
 
-    with pytest.raises(ValueError, match="^UMBOD_LOG_DETAIL_PROFILE must be standard or concise$"):
+    with pytest.raises(ValueError, match="^UMBOD_LOG_DETAIL_PROFILE must be standard, concise, or raw$"):
         configure_server_logging("test", "INFO")
 
     assert capsys.readouterr().out == ""

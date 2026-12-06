@@ -95,9 +95,16 @@ async def test_event_failure_restores_personal_mutation(discovery_runtime_case: 
     before = await rollback_snapshot(discovery_runtime_case.database)
     previous_events = await events(discovery_runtime_case.database)
     reject_events(discovery_runtime_case.database, monkeypatch)
-    error = PersonalAuthorizationHealthUnavailable if operation == "rejection" else RuntimeError
-    with pytest.raises(error):
-        await run()
+    if operation == "rejection":
+        try:
+            raise RuntimeError("private upstream failure")
+        except RuntimeError:
+            with pytest.raises(PersonalAuthorizationHealthUnavailable) as failure:
+                await run()
+        assert failure.value.__context__ is None
+    else:
+        with pytest.raises(RuntimeError):
+            await run()
     assert await rollback_snapshot(discovery_runtime_case.database) == before
     assert await events(discovery_runtime_case.database) == previous_events
 

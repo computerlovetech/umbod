@@ -6,7 +6,7 @@ import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from io import StringIO
 from typing import Optional
 
@@ -47,11 +47,8 @@ async def _response(
         while True:
             if len(addresses) > index:
                 host, port = addresses[index]
-                try:
-                    async with httpx.AsyncClient(trust_env=False) as client:
-                        return await client.get(f"http://{host}:{port}{path}")
-                except httpx.TransportError:
-                    pass
+                async with httpx.AsyncClient(trust_env=False) as client:
+                    return await client.get(f"http://{host}:{port}{path}")
             await asyncio.sleep(0.01)
 
 
@@ -270,12 +267,13 @@ async def test_lifespan_startup_failure_exits_previous_lifespan_and_releases_por
         yield
 
     listeners = (
-        _listener("first", FastAPI(lifespan=first_lifespan)),
+        replace(_listener("first", FastAPI(lifespan=first_lifespan)), access_log_enabled=True),
         _listener("second", FastAPI(lifespan=failing_lifespan)),
     )
     with pytest.raises(RuntimeError, match="startup failed"):
         await serve_listeners(listeners, asyncio.Event())
     assert exited.is_set()
+    assert not any(task.get_name() == "http-access-log-writer" for task in asyncio.all_tasks())
     _assert_released(addresses)
 
 

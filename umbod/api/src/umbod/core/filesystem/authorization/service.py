@@ -1,6 +1,6 @@
 from umbod.core.callers import CallerSnapshot
 
-from ..errors import MissingNode, OwnershipNotFound, PolicyDecodingFailure
+from ..errors import MissingNode, PolicyDecodingFailure
 from ..models import AccessGrant, NodeId, Ownership, Permission, RootParent
 from ..ports import AccessControlReader, NodeReader
 from ..namespaces.models import NamespacePolicy
@@ -91,12 +91,9 @@ async def resolved_access(
             return policy, policy.permissions(identity.principals)
         if policy.kind == "personal" and policy.owners.intersection(identity.principals):
             return policy, frozenset(Permission)
-        owners: list[Ownership] = []
-        try:
-            owners.append(await access_control.get_owner(node_id))
-        except OwnershipNotFound:
-            pass
-        if any(owner.node_id == node_id and owner.owner in identity.principals for owner in owners):
+        owner = await access_control.find_owner(node_id)
+        owners = (owner,) if isinstance(owner, Ownership) else ()
+        if isinstance(owner, Ownership) and owner.node_id == node_id and owner.owner in identity.principals:
             return policy, frozenset(Permission)
         grants: list[AccessGrant] = []
         for node in nodes:

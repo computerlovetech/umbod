@@ -18,10 +18,7 @@ class ToolListChangedClientNotifier(Middleware):
         result = await call_next(context)
         fastmcp_context = context.fastmcp_context
         if fastmcp_context is not None:
-            try:
-                self._sessions.add(fastmcp_context.session)
-            except RuntimeError:
-                pass
+            self._sessions.add(fastmcp_context.session)
         return result
 
     def notify_tool_list_changed(self) -> bool:

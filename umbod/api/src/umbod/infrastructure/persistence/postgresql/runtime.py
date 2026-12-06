@@ -5,7 +5,7 @@ from psycopg_pool import PoolTimeout
 
 from umbod.core.persistence import Database, PersistenceReadiness
 from umbod.core.persistence.runtime import PersistenceStartupError
-from umbod.infrastructure.connections.lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
 from umbod.infrastructure.persistence.postgresql.factories import create_postgresql_pool
 from umbod.infrastructure.persistence.postgresql.schema_preparation import (

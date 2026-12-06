@@ -35,10 +35,11 @@ from umbod.infrastructure import (
     create_content_driver,
     open_portable_tool_runtime,
 )
+from umbod.async_lifecycle import complete_cleanup
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -274,7 +275,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
             ),
         ),
     )
-    register_filesystem_resources(mcp, filesystem_callers, filesystem_services)
+    register_filesystem_resources(mcp, filesystem_callers, filesystem_services, telemetry.application_failures)
     mcp.agent_behaviour_service = register_configured_agent_behaviour(
         mcp, McpObservedToolRegistrar(mcp, publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',
@@ -608,6 +609,25 @@ def _create_runtime_http_client() -> AsyncHttpClient:
     ).create()
 
 
+async def _shutdown_runtime_projection(
+    synchronizer: RuntimeProjectionSynchronizer, task: asyncio.Task[None],
+) -> None:
+    synchronizer.stop()
+    cancelled_for_shutdown = task.cancelling() == 0 and task.cancel()
+    try:
+        await asyncio.wait((task,))
+        if not (cancelled_for_shutdown and task.cancelled()):
+            task.result()
+    except BaseException as projection_error:
+        try:
+            flush_logging()
+        except Exception as logging_error:
+            raise BaseExceptionGroup("Projection shutdown and log flushing failed", [projection_error, logging_error]) from None
+        raise
+    else:
+        flush_logging()
+
+
 def _create_public_http_lifespan(
     context: PublicAppRuntimeContext, *, owns_persistence: bool, projection_bootstrap_timeout_seconds: float,
 ) -> object:
@@ -642,11 +662,7 @@ def _create_public_http_lifespan(
                             downstream_task.cancel()
                             await asyncio.gather(downstream_task, return_exceptions=True)
                     finally:
-                        synchronizer.stop()
-                        synchronizer_task.cancel()
-                        with suppress(asyncio.CancelledError):
-                            await synchronizer_task
-                        flush_logging()
+                        await complete_cleanup(_shutdown_runtime_projection(synchronizer, synchronizer_task))
         finally:
             usage_runtime: McpUsageRuntime = context.mcp.usage_runtime
             try:

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 import pytest
-from psycopg import AsyncConnection, Error, sql
+from psycopg import AsyncConnection, sql
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import TupleRow
 
@@ -32,11 +32,8 @@ class PostgreSQLNamespace:
 
 
 async def _connect(dsn: str) -> AsyncConnection[TupleRow]:
-    try:
-        async with asyncio.timeout(5):
-            return await AsyncConnection.connect(dsn, autocommit=True, connect_timeout=4)
-    except (Error, TimeoutError):
-        pass
+    async with asyncio.timeout(5):
+        return await AsyncConnection.connect(dsn, autocommit=True, connect_timeout=4)
     pytest.fail(
         f"Cannot connect to PostgreSQL using {DSN_VARIABLE}; check the DSN and that the server is reachable.",
         pytrace=False,

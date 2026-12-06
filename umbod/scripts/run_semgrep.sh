@@ -3,16 +3,23 @@ set -e
 
 app_directory=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 scan_arguments=(--no-rewrite-rule-ids --metrics=off)
-frontend_advisory=false
+advisory=
 targets=()
 
 for argument in "$@"; do
   case "$argument" in
     --json) scan_arguments+=(--json) ;;
-    --frontend-advisory) frontend_advisory=true ;;
+    --frontend-advisory|--python-advisory)
+      if [[ -n "$advisory" && "$advisory" != "$argument" ]]; then
+        printf 'Select only one advisory scan.\n' >&2
+        exit 2
+      fi
+      advisory="$argument"
+      ;;
     -h|--help)
-      printf 'Usage: %s [--json] [--frontend-advisory] [PATH ...]\n' "$0"
+      printf 'Usage: %s [--json] [--frontend-advisory | --python-advisory] [PATH ...]\n' "$0"
       printf '  --frontend-advisory  Scan only advisory frontend rules without failing on findings.\n'
+      printf '  --python-advisory    Scan only advisory Python rules without failing on findings.\n'
       exit 0
       ;;
     -*)
@@ -24,21 +31,28 @@ for argument in "$@"; do
   esac
 done
 
-if [[ "$frontend_advisory" == true ]]; then
-  scan_arguments+=(--config ../.semgrep/frontend-advisory.yml)
-  default_target=frontend/src
-else
-  scan_arguments+=(
-    --config ../.semgrep.yml
-    --config ../.semgrep/production-design.yml
-    --config ../.semgrep/test-correctness.yml
-    --error
-  )
-  default_target=.
-fi
+case "$advisory" in
+  --frontend-advisory)
+    scan_arguments+=(--config ../.semgrep/frontend-advisory.yml)
+    default_targets=(frontend/src)
+    ;;
+  --python-advisory)
+    scan_arguments+=(--config ../.semgrep/python-advisory.yml)
+    default_targets=(..)
+    ;;
+  *)
+    scan_arguments+=(
+      --config ../.semgrep.yml
+      --config ../.semgrep/production-design.yml
+      --config ../.semgrep/test-correctness.yml
+      --error
+    )
+    default_targets=(.)
+    ;;
+esac
 
 if [[ ${#targets[@]} -eq 0 ]]; then
-  targets=("$default_target")
+  targets=("${default_targets[@]}")
 fi
 
 cd -- "$app_directory"

@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from enum import Enum, auto
 from uuid import uuid4
 
 from umbod.core.filesystem import ByteStream, ContentRef, StorageFailure, StorageKey
@@ -23,6 +24,21 @@ from .s3.uploads import S3UploadTransfer
 PART_SIZE = 8 * 1024 * 1024
 MAX_PARTS = 10000
 READ_SIZE = 64 * 1024
+_MULTIPART_ABORT_FAILED = "S3 multipart abort failed."
+_MULTIPART_ABORT_CANCELLED = "Cancellation occurred while aborting the S3 multipart upload."
+
+
+class _MultipartAbortOutcome(Enum):
+    ABORTED = auto()
+    FAILED = auto()
+
+
+def _attach_multipart_abort_notes(failure: BaseException, notes: list[str]) -> None:
+    if notes:
+        attributes = vars(failure)
+        existing = attributes.get("__notes__")
+        previous = existing if isinstance(existing, list) else []
+        attributes["__notes__"] = [*previous, *notes]
 
 
 class ContentSourceFailure(Exception):
@@ -88,14 +104,25 @@ class MultipartWrite:
         ))
         ObjectWritten.model_validate(response)
 
-    async def abort(self) -> None:
-        if self._upload_ids:
-            try:
-                await finish(self._client.abort_multipart_upload(
-                    **self._location, UploadId=self._upload_ids[0],
-                ))
-            except (Exception, asyncio.CancelledError):
-                pass
+    async def abort_after_failure(self, notes: list[str]) -> None:
+        if not self._upload_ids:
+            return
+
+        def record_outcome(outcome: _MultipartAbortOutcome) -> None:
+            if outcome is _MultipartAbortOutcome.FAILED:
+                notes.append(_MULTIPART_ABORT_FAILED)
+
+        try:
+            await settle(self._abort(self._upload_ids[0]), record_outcome)
+        except asyncio.CancelledError:
+            notes.append(_MULTIPART_ABORT_CANCELLED)
+
+    async def _abort(self, upload_id: str) -> _MultipartAbortOutcome:
+        try:
+            await self._client.abort_multipart_upload(**self._location, UploadId=upload_id)
+        except Exception:
+            return _MultipartAbortOutcome.FAILED
+        return _MultipartAbortOutcome.ABORTED
 
 
 class S3Content(S3UploadTransfer):
@@ -115,15 +142,22 @@ class S3Content(S3UploadTransfer):
 
     async def put_at(self, key: StorageKey, data: ByteStream) -> ContentRef:
         validate_key(key)
+        abort_notes: list[str] = []
         try:
             async with client_scope(self._provider) as client:
-                return await self._put(client, key, data)
+                return await self._put(client, key, data, abort_notes)
+        except asyncio.CancelledError as error:
+            _attach_multipart_abort_notes(error, abort_notes)
+            raise
         except ContentSourceFailure as error:
+            _attach_multipart_abort_notes(error.error, abort_notes)
             raise error.error from None
         except Exception:
-            raise StorageFailure("Cannot store content object") from None
+            failure = StorageFailure("Cannot store content object")
+            _attach_multipart_abort_notes(failure, abort_notes)
+            raise failure from None
 
-    async def _put(self, client: S3Client, key: str, data: ByteStream) -> ContentRef:
+    async def _put(self, client: S3Client, key: str, data: ByteStream, abort_notes: list[str]) -> ContentRef:
         parts = stream_parts(data)
         try:
             first = await anext(parts, b"")
@@ -148,7 +182,7 @@ class S3Content(S3UploadTransfer):
                 await upload.complete()
                 return ContentRef(key=key, size=size)
             except BaseException:
-                await upload.abort()
+                await upload.abort_after_failure(abort_notes)
                 raise
         finally:
             await parts.aclose()
@@ -191,7 +225,4 @@ class S3Content(S3UploadTransfer):
                 if isinstance(response, dict):
                     body = response.get("Body")
                     if isinstance(body, ResponseBody):
-                        try:
-                            body.close()
-                        except Exception:
-                            pass
+                        body.close()

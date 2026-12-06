@@ -154,12 +154,42 @@ async def test_reset_failure_discards_connection_and_replaces_lazily(
 async def test_body_error_survives_reset_failure(
     driver: FakeConnectionDriver, provider: ConnectionProvider[object]
 ) -> None:
+    class LeaseFailure(ValueError):
+        @property
+        def __dict__(self) -> dict[str, object]:
+            raise AttributeError("Not exposed")
+
     driver.fail_reset = True
-    with pytest.raises(ValueError, match="body failed"):
+    primary = LeaseFailure("body failed")
+    primary.add_note("Existing note.")
+    with pytest.raises(ValueError, match="body failed") as raised:
         async with provider.get_connection():
-            raise ValueError("body failed")
+            raise primary
+    assert raised.value is primary
+    assert primary.__notes__ == [
+        "Existing note.",
+        "Connection pool cleanup raised while releasing a connection after its lease failed.",
+    ]
     driver.fail_reset = False
     assert len(driver.closed) == 1
+
+
+async def test_close_failure_after_reset_preserves_error_and_restores_capacity(
+    driver: FakeConnectionDriver, provider: ConnectionProvider[object],
+) -> None:
+    driver.fail_reset = True
+    driver.fail_close = True
+    with pytest.raises(RuntimeError, match="reset failed") as raised:
+        await lease(provider)
+    assert raised.value.__notes__ == ["Connection pool cleanup raised while closing a connection after reset failed."]
+    assert len(driver.closed) == 1
+    driver.fail_reset = False
+    driver.fail_close = False
+    async with asyncio.timeout(2):
+        async with provider.get_connection() as first:
+            async with provider.get_connection() as second:
+                assert first is not second
+                assert driver.closed[0] not in (first, second)
 
 
 async def test_replacement_failure_returns_reserved_capacity(
@@ -202,8 +232,9 @@ async def test_initialization_failure_closes_every_opened_connection(
     pool = ConnectionPool(driver, 3)
     driver.fail_connect_at = 3
     driver.fail_close = True
-    with pytest.raises(RuntimeError, match="connect failed"):
+    with pytest.raises(RuntimeError, match="connect failed") as raised:
         await pool.initialize()
+    assert raised.value.__notes__ == ["Connection pool cleanup raised while closing connections after initialization failed."]
     assert len(driver.closed) == 2
     assert set(driver.closed) == set(driver.opened)
     with pytest.raises(ConnectionPoolUnavailableError):
@@ -211,11 +242,35 @@ async def test_initialization_failure_closes_every_opened_connection(
     await pool.close()
 
 
+async def test_initialization_cleanup_does_not_hide_fatal_close_failure(
+    driver: FakeConnectionDriver, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool = ConnectionPool(driver, 3)
+    driver.fail_connect_at = 3
+    fatal = BaseExceptionGroup("shutdown", [KeyboardInterrupt()])
+    close = driver.close
+
+    async def close_with_failure(connection: object) -> None:
+        await close(connection)
+        if connection is driver.opened[0]:
+            raise RuntimeError("close failed")
+        raise fatal
+
+    monkeypatch.setattr(driver, "close", close_with_failure)
+    with pytest.raises(BaseExceptionGroup) as raised:
+        await pool.initialize()
+
+    assert raised.value is fatal
+    assert set(driver.closed) == set(driver.opened)
+
+
 @pytest.mark.parametrize("pause_connect_at", [1, 2])
+@pytest.mark.parametrize("close_fails", [False, True])
 async def test_cancelled_initialization_closes_late_connection(
-    driver: FakeConnectionDriver, pause_connect_at: int
+    driver: FakeConnectionDriver, pause_connect_at: int, close_fails: bool,
 ) -> None:
     pool = ConnectionPool(driver, 2)
+    driver.fail_close = close_fails
     driver.pause_connect_at = pause_connect_at
     driver.connect_allowed.clear()
     async with running_task(pool.initialize(), driver) as initializing:
@@ -224,8 +279,11 @@ async def test_cancelled_initialization_closes_late_connection(
         await asyncio.sleep(0)
         initializing.cancel()
         driver.connect_allowed.set()
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError) as raised:
             await asyncio.wait_for(initializing, 2)
+    notes = getattr(raised.value, "__notes__", [])
+    if close_fails:
+        assert "Connection pool cleanup raised while discarding a connection after opening was cancelled." in notes
     assert len(driver.opened) == pause_connect_at
     assert set(driver.closed) == set(driver.opened)
     with pytest.raises(ConnectionPoolUnavailableError):

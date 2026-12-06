@@ -226,7 +226,8 @@ async def test_expiry_while_applying_rolls_back_replacement(
 
 
 async def test_parse_failure_does_not_change_rows_or_expose_payload(runtime: SqliteAnalyticsRuntime) -> None:
-    await runtime.create_writer().append_logs(_codex_batch("json"))
+    batch = _codex_batch("json")
+    await runtime.create_writer().append_logs(batch)
     async with runtime.connection() as connection:
         async with connection.execute(
             "UPDATE analytics_raw_batches SET raw_payload = ?", (_SKILL.encode(),)
@@ -234,9 +235,19 @@ async def test_parse_failure_does_not_change_rows_or_expose_payload(runtime: Sql
             await connection.commit()
     before = await _log_rows(runtime)
 
-    with pytest.raises(ReplayNormalizationFailed, match="^Archived log normalization failed$"):
-        await create_log_archive_replay(runtime).apply(_BATCH)
+    replay = create_log_archive_replay(runtime)
+    with pytest.raises(ReplayNormalizationFailed, match="^Archived log normalization failed$") as failure:
+        await replay.apply(_BATCH)
 
+    assert failure.value.__context__ is None
+    assert await _log_rows(runtime) == before
+
+    async with runtime.connection() as connection:
+        async with connection.execute(
+            "UPDATE analytics_raw_batches SET raw_payload = ?", (batch.raw_payload,)
+        ):
+            await connection.commit()
+    assert await replay.apply(_BATCH) == ReplaySummary(batch_id=1, received_at=_RECEIPT, record_count=2)
     assert await _log_rows(runtime) == before
 
 

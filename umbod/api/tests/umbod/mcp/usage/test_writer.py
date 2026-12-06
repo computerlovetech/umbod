@@ -41,6 +41,7 @@ async def test_queue_drops_newest_without_blocking_and_drains_batches(harness: U
     assert snapshot.accepted == 4
     assert snapshot.persisted == 0
     assert harness.runtime.statistics.persisted == 4
+    assert dict(harness.runtime.statistics.dropped)[UsageDropReason.SHUTDOWN] == 0
     assert dict(harness.runtime.statistics.dropped)[UsageDropReason.OVERFLOW] == 2
     assert len(harness.failures.events) == 1
 

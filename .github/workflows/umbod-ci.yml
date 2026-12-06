@@ -23,6 +23,7 @@ on:
       - 'packages/umbod-sdk/**'
       - '**/README.md'
       - 'skills/**'
+      - '**/*.py'
       - 'LICENSE'
       - '.github/workflows/**'
       - '.github/actions/**'
@@ -135,6 +136,8 @@ jobs:
         run: bash scripts/run_semgrep.sh
       - name: Scan for native frontend buttons
         run: bash scripts/run_semgrep.sh --frontend-advisory
+      - name: Scan for silently ignored Python exceptions
+        run: bash scripts/run_semgrep.sh --python-advisory
 
   sdk-tests:
     needs: changes

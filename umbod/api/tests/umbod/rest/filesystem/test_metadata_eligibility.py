@@ -1,11 +1,14 @@
+from collections.abc import Sequence
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 
 from umbod.core.callers import CallerSnapshot
+from umbod.core.filesystem.access import CallerNodeSummary
+from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.errors import StorageFailure
-from umbod.rest.filesystem.deps import get_filesystem_deletion, get_filesystem_updates
+from umbod.rest.filesystem.deps import get_filesystem_access
 
 from .conftest import FilesystemHttp
 from .test_content import upload_file
@@ -70,20 +73,15 @@ def test_options_inaccessible_and_missing_are_indistinguishable(
     assert responses[0].json() == responses[1].json()
 
 
-class FailingEligibility:
-    async def check_update_eligibility(self, snapshot: CallerSnapshot, node_id: UUID) -> None:
-        raise StorageFailure()
-
-    async def check_delete_eligibility(self, snapshot: CallerSnapshot, node_id: UUID) -> None:
+class FailingAccessProjection:
+    async def enrich_nodes(self, caller: CallerSnapshot, nodes: Sequence[NodeSummary]) -> list[CallerNodeSummary]:
         raise StorageFailure()
 
 
-@pytest.mark.parametrize("operation", ["metadata", "deletion"])
 def test_options_does_not_mask_storage_failure(
-    filesystem_http: FilesystemHttp, editable_node: dict[str, object], operation: str,
+    filesystem_http: FilesystemHttp, editable_node: dict[str, object],
 ) -> None:
-    provider = get_filesystem_updates if operation == "metadata" else get_filesystem_deletion
-    filesystem_http.app.dependency_overrides[provider] = FailingEligibility
+    filesystem_http.app.dependency_overrides[get_filesystem_access] = FailingAccessProjection
     response = filesystem_http.client.options(f"{BASE}/nodes/{editable_node['id']}")
     assert response.status_code == 500
     assert response.json()["detail"]["code"] == "filesystem_storage_failure"

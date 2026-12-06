@@ -2,6 +2,8 @@ from collections.abc import Mapping
 from uuid import UUID
 
 from .catalog_models import (
+    ConfigurationCheckResult,
+    ConfigurationFieldRejection,
     ManagedConfigurationField,
     ManagedConfigurationFieldRejected,
     ManagedConfigurationRejected,
@@ -9,6 +11,7 @@ from .catalog_models import (
     ManagedConnectorSummary,
     ManagedToolInventory,
     SavedConfiguration,
+    UnknownConfigurationFields,
 )
 from .ports import ManagedConnectorCatalogStore
 
@@ -44,28 +47,44 @@ def validate_configuration(
     fields: tuple[ManagedConfigurationField, ...],
     values: Mapping[str, object],
 ) -> SavedConfiguration:
-    if values.keys() - {field.name for field in fields}:
+    result = check_configuration(fields, values)
+    if isinstance(result, ConfigurationFieldRejection):
+        raise ManagedConfigurationFieldRejected(result.code, result.field_name)
+    if isinstance(result, UnknownConfigurationFields):
         raise ManagedConfigurationRejected("unknown_field")
-    validated: dict[str, str] = {}
+    return result
+
+
+def check_configuration(
+    fields: tuple[ManagedConfigurationField, ...],
+    values: Mapping[str, object],
+) -> ConfigurationCheckResult:
+    if values.keys() - {field.name for field in fields}:
+        return UnknownConfigurationFields()
+    checked: dict[str, str] = {}
     for field in fields:
-        if field.name in values:
-            validated[field.name] = _validate_value(field, values[field.name])
-        elif field.required:
-            raise ManagedConfigurationFieldRejected("required_field", field.name)
-    return SavedConfiguration(validated)
+        if field.name not in values:
+            if field.required:
+                return ConfigurationFieldRejection("required_field", field.name)
+            continue
+        result = _check_value(field, values[field.name])
+        if isinstance(result, ConfigurationFieldRejection):
+            return result
+        checked[field.name] = result
+    return SavedConfiguration(checked)
 
 
-def _validate_value(field: ManagedConfigurationField, value: object) -> str:
+def _check_value(field: ManagedConfigurationField, value: object) -> str | ConfigurationFieldRejection:
     if not isinstance(value, str):
-        raise ManagedConfigurationFieldRejected("invalid_type", field.name)
+        return ConfigurationFieldRejection("invalid_type", field.name)
     if not field.min_length <= len(value) <= field.max_length:
-        raise ManagedConfigurationFieldRejected("invalid_length", field.name)
+        return ConfigurationFieldRejection("invalid_length", field.name)
     if field.choices and value not in field.choices:
-        raise ManagedConfigurationFieldRejected("invalid_choice", field.name)
+        return ConfigurationFieldRejection("invalid_choice", field.name)
     if "\r" in value or "\n" in value:
-        raise ManagedConfigurationFieldRejected("invalid_value", field.name)
+        return ConfigurationFieldRejection("invalid_value", field.name)
     try:
         value.encode("utf-8")
     except UnicodeEncodeError:
-        raise ManagedConfigurationFieldRejected("invalid_value", field.name) from None
+        return ConfigurationFieldRejection("invalid_value", field.name)
     return value

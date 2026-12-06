@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from umbod.core.groups.models import Group
+from umbod.core.filesystem.models import NoOwnership
 from umbod.core.filesystem.namespace import ROOT_ID, initial_root
 from umbod.core.filesystem.namespaces import NamespacePolicy
 from umbod.core.identity_directory.ports import ObservedUserDirectory
@@ -69,6 +70,9 @@ class SharingPolicies:
 
     async def list_namespace_policies(self) -> list[NamespacePolicy]:
         return [sharing_namespace_policy()]
+
+    async def find_owner(self, node_id: NodeId) -> Ownership | NoOwnership:
+        return self.owners.get(node_id, NoOwnership())
 
     async def get_owner(self, node_id: NodeId) -> Ownership:
         try:

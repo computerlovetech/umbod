@@ -1,6 +1,13 @@
+import asyncio
+from unittest.mock import Mock
+
+import pytest
+
+from umbod.core.signals import SignalPublisher
 from umbod.mcp.connectors.downstream_mcp.discovery_scheduling import (
     ConnectorDiscoverySchedule,
     ConnectorDiscoveryScheduleOptions,
+    PeriodicDiscoveryRunner,
 )
 
 
@@ -14,3 +21,49 @@ def test_backoff_remains_capped_after_a_long_failure_streak() -> None:
     assert failures == 1200
     assert not schedule.is_due("weather", 149.9)
     assert schedule.is_due("weather", 150.0)
+
+
+@pytest.mark.asyncio
+async def test_stop_wakes_idle_runner_without_another_sweep() -> None:
+    refreshed = asyncio.Event()
+    sweeps: list[bool] = []
+    diagnostics = Mock(spec=SignalPublisher)
+
+    async def list_ids() -> tuple[str, ...]:
+        return ("connector",)
+
+    async def refresh(ids: tuple[str, ...], force: bool) -> None:
+        sweeps.append(force)
+        refreshed.set()
+
+    runner = PeriodicDiscoveryRunner(60, list_ids, refresh, diagnostics)
+    task = asyncio.create_task(runner.run())
+    try:
+        await asyncio.wait_for(refreshed.wait(), timeout=1)
+    finally:
+        runner.stop()
+        await asyncio.wait_for(task, timeout=1)
+
+    assert sweeps == [True]
+    diagnostics.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failed_diagnostic_is_counted_without_replacing_discovery_error() -> None:
+    original = RuntimeError("listing failed")
+    diagnostics = Mock(spec=SignalPublisher)
+    diagnostics.send.side_effect = RuntimeError("publication failed")
+
+    async def list_ids() -> tuple[str, ...]:
+        raise original
+
+    async def refresh(ids: tuple[str, ...], force: bool) -> None:
+        pytest.fail("A failed listing must not run a sweep")
+
+    runner = PeriodicDiscoveryRunner(60, list_ids, refresh, diagnostics)
+    with pytest.raises(RuntimeError) as raised:
+        await runner.run()
+
+    assert raised.value is original
+    assert runner.unreported_diagnostics == 1
+    diagnostics.send.assert_called_once()

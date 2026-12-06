@@ -5,6 +5,7 @@ import socket
 import ssl
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from unicodedata import category
 from urllib.parse import quote, urlencode
@@ -49,6 +50,15 @@ class PortableHttpsDestination:
             raise ValueError("Invalid portable HTTPS host")
 
 
+@dataclass(frozen=True, slots=True)
+class _ValidatedRequestTarget:
+    value: str = field(repr=False)
+
+
+class _RequestTargetDenied(Enum):
+    INVALID = auto()
+
+
 class BoundPortableHttpsTransport(HttpTransport):
     def __init__(self, destinations: Mapping[str, PortableHttpsDestination]) -> None:
         self._destinations = dict(destinations)
@@ -61,7 +71,9 @@ class BoundPortableHttpsTransport(HttpTransport):
         if type(request.target) is not str or request.target not in self._destinations:
             raise HttpPolicyDenied("Portable HTTPS request denied")
         destination = self._destinations[request.target]
-        target = _request_target(request)
+        target = _validate_request_target(request)
+        if target is _RequestTargetDenied.INVALID:
+            raise HttpPolicyDenied("Portable HTTPS request denied")
         deadline = asyncio.get_running_loop().time() + _DEADLINE_SECONDS
         try:
             async with asyncio.timeout_at(deadline):
@@ -80,7 +92,7 @@ class BoundPortableHttpsTransport(HttpTransport):
 
     async def _exchange(
         self, destination: PortableHttpsDestination, address: IPv4Address | IPv6Address,
-        target: str, request: HttpRequest, body: bytes,
+        target: _ValidatedRequestTarget, request: HttpRequest, body: bytes,
     ) -> RawHttpResponse:
         reader, writer = await asyncio.open_connection(
             str(address), 443, ssl=self._tls, server_hostname=destination.host,
@@ -96,7 +108,7 @@ class BoundPortableHttpsTransport(HttpTransport):
                     raise HttpPolicyDenied("Portable HTTPS credential unavailable")
             protocol = h11.Connection(h11.CLIENT)
             headers = _request_headers(destination.host, authorization, body)
-            message = h11.Request(method=request.method, target=target, headers=headers.items())
+            message = h11.Request(method=request.method, target=target.value, headers=headers.items())
             writer.write(_encode_request(protocol, message, body))
             await writer.drain()
             return await _read_response(reader, protocol, request.response_mode, credential)
@@ -143,24 +155,32 @@ def _encode_request(protocol: h11.Connection, message: h11.Request, body: bytes)
     return start + data + (protocol.send(h11.EndOfMessage()) or b"")
 
 
-def _request_target(request: HttpRequest) -> str:
+def _validate_request_target(request: HttpRequest) -> _ValidatedRequestTarget | _RequestTargetDenied:
+    if request.response_mode not in ("json", "status"):
+        return _RequestTargetDenied.INVALID
+    if not isinstance(request.path, (tuple, list)) or not all(_is_path_segment(segment) for segment in request.path):
+        return _RequestTargetDenied.INVALID
+    if not isinstance(request.query, (tuple, list)) or len(request.query) > 32:
+        return _RequestTargetDenied.INVALID
+    if not all(_is_query_pair(pair) for pair in request.query):
+        return _RequestTargetDenied.INVALID
     try:
-        if request.response_mode not in ("json", "status") or len(request.query) > 32:
-            raise ValueError
-        if not all(_is_path_segment(segment) for segment in request.path):
-            raise ValueError
         if len("/".join(request.path).encode("utf-8")) > 2048:
-            raise ValueError
-        if not all(key and isinstance(key, str) and isinstance(value, str) for key, value in request.query):
-            raise ValueError
+            return _RequestTargetDenied.INVALID
         query = urlencode(request.query)
         if len(query) > 4096:
-            raise ValueError
+            return _RequestTargetDenied.INVALID
         path = "/" + "/".join(quote(segment, safe="") for segment in request.path)
-        return f"{path}?{query}" if query else path
-    except (TypeError, ValueError):
-        pass
-    raise HttpPolicyDenied("Portable HTTPS request denied")
+    except UnicodeEncodeError:
+        return _RequestTargetDenied.INVALID
+    return _ValidatedRequestTarget(f"{path}?{query}" if query else path)
+
+
+def _is_query_pair(pair: object) -> bool:
+    return (
+        isinstance(pair, tuple) and len(pair) == 2
+        and isinstance(pair[0], str) and bool(pair[0]) and isinstance(pair[1], str)
+    )
 
 
 def _is_path_segment(segment: str) -> bool:

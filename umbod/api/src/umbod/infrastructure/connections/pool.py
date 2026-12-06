@@ -1,13 +1,14 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from enum import Enum, auto
 from typing import Generic, TypeVar
 
-from .lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 from .ports import ConnectionDriver
 
 T = TypeVar("T")
+_EXCEPTION_ATTRIBUTES = vars(BaseException)["__dict__"]
 
 
 class ConnectionPoolUnavailableError(RuntimeError):
@@ -19,6 +20,24 @@ class _State(Enum):
     OPEN = auto()
     CLOSING = auto()
     CLOSED = auto()
+
+
+def _is_cleanup_failure(error: BaseException) -> bool:
+    if isinstance(error, BaseExceptionGroup):
+        return all(_is_cleanup_failure(item) for item in error.exceptions)
+    return isinstance(error, (Exception, asyncio.CancelledError))
+
+
+async def _cleanup_after_failure(operation: Awaitable[None], primary: BaseException, stage: str) -> None:
+    try:
+        await operation
+    except BaseException as error:
+        if not _is_cleanup_failure(error):
+            raise
+        attributes = _EXCEPTION_ATTRIBUTES.__get__(primary)
+        notes = attributes.get("__notes__")
+        previous = notes if type(notes) is list else []
+        attributes["__notes__"] = [*previous, f"Connection pool cleanup raised while {stage}."]
 
 
 class ConnectionPool(Generic[T]):
@@ -43,12 +62,12 @@ class ConnectionPool(Generic[T]):
             try:
                 for _ in range(self._size):
                     opened.append(await self._open_connection())
-            except BaseException:
+            except BaseException as error:
                 self._state = _State.CLOSED
-                try:
-                    await complete_cleanup(self._close_connections(opened))
-                except BaseException:
-                    pass
+                await _cleanup_after_failure(
+                    complete_cleanup(self._close_connections(opened)), error,
+                    "closing connections after initialization failed",
+                )
                 raise
             self._available = opened
             self._state = _State.OPEN
@@ -57,18 +76,17 @@ class ConnectionPool(Generic[T]):
         opening = asyncio.ensure_future(self._driver.connect())
         try:
             return await asyncio.shield(opening)
-        except BaseException:
-
-            async def discard_opening() -> None:
-                await asyncio.gather(opening, return_exceptions=True)
-                if not opening.cancelled() and opening.exception() is None:
-                    await self._driver.close(opening.result())
-
-            try:
-                await complete_cleanup(discard_opening())
-            except BaseException:
-                pass
+        except asyncio.CancelledError as error:
+            await _cleanup_after_failure(
+                complete_cleanup(self._discard_opening(opening)), error,
+                "discarding a connection after opening was cancelled",
+            )
             raise
+
+    async def _discard_opening(self, opening: asyncio.Future[T]) -> None:
+        await asyncio.wait((opening,))
+        if not opening.cancelled():
+            await self._driver.close(opening.result())
 
     @asynccontextmanager
     async def get_connection(self) -> AsyncIterator[T]:
@@ -84,16 +102,19 @@ class ConnectionPool(Generic[T]):
                 self._available.pop()
         try:
             connection = reserved[0] if reserved else await self._open_connection()
-        except BaseException:
-            await complete_cleanup(self._return_capacity())
+        except BaseException as error:
+            await _cleanup_after_failure(
+                complete_cleanup(self._return_capacity()), error,
+                "returning capacity after a connection open failed",
+            )
             raise
         try:
             yield connection
-        except BaseException:
-            try:
-                await complete_cleanup(self._release(connection))
-            except BaseException:
-                pass
+        except BaseException as error:
+            await _cleanup_after_failure(
+                complete_cleanup(self._release(connection)), error,
+                "releasing a connection after its lease failed",
+            )
             raise
         else:
             await complete_cleanup(self._release(connection))
@@ -107,11 +128,11 @@ class ConnectionPool(Generic[T]):
         try:
             try:
                 await self._driver.reset(connection)
-            except BaseException:
-                try:
-                    await self._driver.close(connection)
-                except BaseException:
-                    pass
+            except BaseException as error:
+                await _cleanup_after_failure(
+                    self._driver.close(connection), error,
+                    "closing a connection after reset failed",
+                )
                 raise
             self._available.append(connection)
         finally:
@@ -139,6 +160,9 @@ class ConnectionPool(Generic[T]):
             *(self._driver.close(connection) for connection in connections),
             return_exceptions=True,
         )
-        for result in results:
-            if isinstance(result, BaseException):
-                raise result
+        failures = [result for result in results if isinstance(result, BaseException)]
+        for failure in failures:
+            if not _is_cleanup_failure(failure):
+                raise failure
+        if failures:
+            raise failures[0]

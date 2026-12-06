@@ -37,12 +37,16 @@ async def get_personal_authorization(
     health: Annotated[PersonalAuthorizationHealthStore, Depends(get_personal_authorization_health)],
 ) -> PersonalAuthorizationHealth:
     response.headers["Cache-Control"] = "no-store"
-    owner = caller.principal
+    connector_query = PersonalConnectorQuery(connector_id=connector_id)
+    health_query = PersonalAuthorizationHealthQuery(
+        key=PersonalConnectionKey(principal=caller.principal, connector_id=connector_id),
+        now=utc_clock(),
+    )
     try:
-        await inventory.get(PersonalConnectorQuery(connector_id=connector_id))
-        return await health.get(PersonalAuthorizationHealthQuery(key=PersonalConnectionKey(principal=owner, connector_id=connector_id), now=utc_clock()))
+        await inventory.get(connector_query)
+        return await health.get(health_query)
     except PersonalConnectorUnavailable:
         raise HTTPException(status_code=404, detail={"code": "personal_connector_not_found"}, headers={"Cache-Control": "no-store"}) from None
     except Exception:
-        pass
-    raise HTTPException(status_code=503, detail={"code": "personal_authorization_health_unavailable"}, headers={"Cache-Control": "no-store"})
+        failure = HTTPException(status_code=503, detail={"code": "personal_authorization_health_unavailable"}, headers={"Cache-Control": "no-store"})
+    raise failure

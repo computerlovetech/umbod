@@ -1,6 +1,7 @@
 import asyncio
 import socket
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from pytest import MonkeyPatch
 
 from umbod.config import defaults
-from umbod.hosting import create_rest_app, mcp_server
+from umbod.hosting import create_rest_app, local_runtime, mcp_server
 from umbod.hosting.frontend import mount_frontend
 from umbod.hosting.listeners import HttpListener, ListenerStartup
 from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
@@ -115,6 +116,14 @@ def test_local_runtime_reuses_its_secret_across_restarts(tmp_path: Path) -> None
 async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
     tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int,
 ) -> None:
+    shutdown_events: list[asyncio.Event] = []
+
+    @contextmanager
+    def capture_shutdown_request(shutdown_requested: asyncio.Event) -> Iterator[None]:
+        shutdown_events.append(shutdown_requested)
+        yield
+
+    monkeypatch.setattr(local_runtime, "capture_shutdown_signals", capture_shutdown_request)
     assets = tmp_path / "assets"
     (assets / "_app").mkdir(parents=True)
     (assets / "200.html").write_text("<html></html>", encoding="utf-8")
@@ -132,22 +141,29 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
                 filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
             )
             ready = asyncio.Event()
-            ready_task = asyncio.create_task(ready.wait())
-            serving = asyncio.create_task(serve_local_runtime(settings, sockets, mount, ready.set))
             try:
-                completed, _ = await asyncio.wait(
-                    [serving, ready_task], timeout=15, return_when=asyncio.FIRST_COMPLETED,
-                )
-                if serving in completed:
-                    await serving
-                assert ready_task in completed
-                async with httpx2.AsyncClient() as client:
-                    config = await client.get(f"{settings.endpoints.site_base_url}/app-config.json")
-                    assert config.status_code == 200
-                    assert config.json()["mcpBaseUrl"] == f"http://{LOOPBACK}:{sockets.mcp_port}"
-                    assert (await client.get(f'{config.json()["mcpBaseUrl"]}/system/health')).status_code == 200
-            finally:
-                ready_task.cancel()
-                serving.cancel()
-                with suppress(asyncio.CancelledError):
-                    await serving
+                async with asyncio.TaskGroup() as test_tasks:
+                    ready_task = test_tasks.create_task(ready.wait())
+                    serving = test_tasks.create_task(serve_local_runtime(settings, sockets, mount, ready.set))
+                    completed, _ = await asyncio.wait(
+                        [serving, ready_task], timeout=15, return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if serving in completed:
+                        await serving
+                        pytest.fail("Local runtime exited before the readiness checks")
+                    assert ready_task in completed, "Local runtime did not become ready"
+                    async with httpx2.AsyncClient() as client:
+                        config = await client.get(f"{settings.endpoints.site_base_url}/app-config.json")
+                        assert config.status_code == 200
+                        assert config.json()["mcpBaseUrl"] == f"http://{LOOPBACK}:{sockets.mcp_port}"
+                        assert (await client.get(f'{config.json()["mcpBaseUrl"]}/system/health')).status_code == 200
+                    assert not serving.done(), "Local runtime exited before shutdown was requested"
+                    shutdown_requested, = shutdown_events
+                    shutdown_requested.set()
+                    async with asyncio.timeout(15):
+                        await asyncio.shield(serving)
+            except ExceptionGroup as failure:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise asyncio.CancelledError from failure
+                raise

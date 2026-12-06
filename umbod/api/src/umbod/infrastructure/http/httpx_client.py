@@ -19,7 +19,7 @@ from umbod.core.network.http import (
     HttpTransportError,
     JsonHttpBody,
 )
-from umbod.infrastructure.connections.lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 
 
 _HTTP_LIBRARY_ERRORS = (

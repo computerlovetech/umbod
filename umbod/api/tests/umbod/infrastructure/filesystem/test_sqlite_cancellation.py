@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import aiosqlite
@@ -112,9 +112,12 @@ async def test_task_cancelled_after_sqlite_mutation_rolls_back_before_returning(
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5)
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        if not task.done():
+            task.cancel()
+            _, pending = await asyncio.wait((task,), timeout=5)
+            assert not pending, "Cancelled SQLite operation did not stop"
+            if not task.cancelled():
+                task.result()
 
     assert tuple(await namespace.list_children(root.id)) == ()
     retained = await asyncio.wait_for(namespace.create_node(

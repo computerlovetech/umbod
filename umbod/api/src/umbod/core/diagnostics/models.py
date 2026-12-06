@@ -17,6 +17,9 @@ class ApplicationFailureKind(Enum):
     USAGE_SHUTDOWN = ('MCP usage shutdown loss', 'mcp_usage', 'shutdown', 'shutdown_loss')
     USAGE_RETENTION = ('MCP usage retention failed', 'mcp_usage', 'prune', 'prune_failed')
     PERSONAL_OAUTH = ("Personal OAuth operation failed", "personal_oauth", "authorize", "oauth_failed")
+    PERSONAL_OAUTH_CLEANUP = (
+        "Personal OAuth attempt cleanup failed", "personal_oauth", "cleanup", "attempt_cleanup_failed",
+    )
     DOWNSTREAM_DISCOVERY = (
         "Downstream MCP discovery failed", "downstream_mcp", "discover", "discovery_failed",
     )
@@ -28,6 +31,12 @@ class ApplicationFailureKind(Enum):
     )
     MCP_RUNTIME_PROJECTION = (
         "MCP runtime projection synchronization failed", "mcp_runtime_projection", "synchronize", "synchronization_failed",
+    )
+    MCP_FILESYSTEM_STREAM_CLOSE = (
+        "MCP filesystem stream cleanup failed", "mcp_filesystem", "close_read_stream", "stream_close_failed",
+    )
+    PORTABLE_READINESS_RECHECK = (
+        "Portable connector readiness recheck unavailable", "portable_connector", "recheck_readiness", "runtime_unavailable",
     )
     REST_METRICS = ("REST metrics recording failed", "rest_metrics", "record_request", "recorder_failed")
     CONNECTOR_LOOKUP = (

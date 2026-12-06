@@ -54,10 +54,7 @@ class PersonalRefreshService:
             if isinstance(error, Exception):
                 self._failures.report(connector_id, oauth_failure_evidence(error, "refresh"))
             reason = "refresh_denied" if isinstance(error, PersonalOAuthRefreshDenied) else "refresh_uncertain"
-            try:
-                await asyncio.shield(asyncio.wait_for(self._store.fail(FailPersonalRefresh(key=key, claim_id=claim_id, now=self._clock(), reason=reason)), timeout=2))
-            except Exception:
-                pass
+            await asyncio.shield(asyncio.wait_for(self._store.fail(FailPersonalRefresh(key=key, claim_id=claim_id, now=self._clock(), reason=reason)), timeout=2))
             if not isinstance(error, Exception):
                 raise
             if isinstance(error, PersonalOAuthRefreshDenied):

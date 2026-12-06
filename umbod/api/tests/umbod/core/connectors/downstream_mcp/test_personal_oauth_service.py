@@ -15,6 +15,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections.inventory_ports i
 from umbod.core.connectors.downstream_mcp.personal.connections.models import CanonicalPrincipal, PersonalConnection, PersonalConnectionKey, Unauthorized
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import PersonalOAuthConflict, PersonalOAuthProviderFailure, PreparedPersonalOAuth
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.ports import PersonalOAuthAttemptStore, PersonalOAuthProvider
+from umbod.core.connectors.downstream_mcp.personal.oauth.diagnostics import OAuthCleanupOperation
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.service import PersonalOAuthService
@@ -75,18 +76,57 @@ async def test_reservation_conflict_never_contacts_provider(
     provider.prepare.assert_not_awaited()
 
 
+@pytest.mark.parametrize("cleanup_outcome", ["succeeds", "fails", "cancelled"])
 @pytest.mark.parametrize("failure", [ValueError("secret-provider-error"), asyncio.CancelledError()])
 async def test_failed_or_cancelled_preparation_aborts_reserved_attempt(
     service_dependencies: tuple[PersonalOAuthService, AsyncMock, AsyncMock], failure: BaseException,
+    failure_observer: RecordingOAuthFailureObserver, cleanup_outcome: str,
 ) -> None:
     service, attempts, provider = service_dependencies
     provider.prepare.side_effect = failure
+    if cleanup_outcome == "fails":
+        attempts.abort_preparation.side_effect = RuntimeError("secret-cleanup-error")
+    if cleanup_outcome == "cancelled":
+        attempts.abort_preparation.side_effect = asyncio.CancelledError("secret-cleanup-error")
     expected = asyncio.CancelledError if isinstance(failure, asyncio.CancelledError) else PersonalOAuthProviderFailure
-    with pytest.raises(expected):
+    with pytest.raises(expected) as caught:
         await service.start("connector")
+    if isinstance(failure, asyncio.CancelledError):
+        assert caught.value is failure
+    assert failure_observer.cleanup_failures == (
+        [] if cleanup_outcome == "succeeds" else [("connector", OAuthCleanupOperation.ABORT_PREPARATION)]
+    )
     attempts.reserve.assert_awaited_once()
     attempts.abort_preparation.assert_awaited_once()
     attempts.publish.assert_not_awaited()
+
+
+async def test_blocked_abort_does_not_delay_preparation_cancellation(
+    service_dependencies: tuple[PersonalOAuthService, AsyncMock, AsyncMock],
+    failure_observer: RecordingOAuthFailureObserver, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, attempts, provider = service_dependencies
+    provider_cancelled = asyncio.CancelledError()
+    stopped = asyncio.Event()
+    provider.prepare.side_effect = provider_cancelled
+
+    async def blocked_abort(query: object) -> None:
+        try:
+            await asyncio.Future[None]()
+        finally:
+            stopped.set()
+
+    attempts.abort_preparation.side_effect = blocked_abort
+    monkeypatch.setattr(
+        "umbod.core.connectors.downstream_mcp.personal.oauth.authorization.cleanup._CLEANUP_TIMEOUT_SECONDS", 0.01,
+    )
+    async with asyncio.timeout(1):
+        with pytest.raises(asyncio.CancelledError) as caught:
+            await service.start("connector")
+        await stopped.wait()
+
+    assert caught.value is provider_cancelled
+    assert failure_observer.cleanup_failures == [("connector", OAuthCleanupOperation.ABORT_PREPARATION)]
 
 
 async def test_provider_evidence_is_reported_once_and_preserved_in_public_failure(

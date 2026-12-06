@@ -197,6 +197,78 @@ async def test_projection_startup_deadline_preserves_timeout_without_failure_sig
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('flush_fails', [False, True])
+async def test_lifespan_reports_projection_failure_and_still_flushes_logs(
+    context: SimpleNamespace, adapters: Mock, monkeypatch: pytest.MonkeyPatch, flush_fails: bool,
+) -> None:
+    failure = OSError("projection source unavailable")
+    logging_failure = RuntimeError("could not flush logs")
+    failed = asyncio.Event()
+    flush = Mock(side_effect=logging_failure if flush_fails else None)
+    monkeypatch.setattr(public_app, 'flush_logging', flush)
+
+    async def read(sequence: int, limit: int) -> list[StreamEvent]:
+        if context.mcp.runtime_projection_health.ready:
+            failed.set()
+            raise failure
+        return []
+
+    adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
+    app = await public_app.build_starlette_app(context)
+
+    expected_error = ExceptionGroup if flush_fails else OSError
+    with pytest.raises(expected_error) as raised:
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(failed.wait(), timeout=1)
+
+    if isinstance(raised.value, ExceptionGroup):
+        assert raised.value.exceptions == (failure, logging_failure)
+    else:
+        assert raised.value is failure
+    flush.assert_called_once()
+    context.persistence_runtime.shutdown.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_lifespan_cancellation_waits_for_projection_cleanup(
+    context: SimpleNamespace, adapters: Mock,
+) -> None:
+    polling = asyncio.Event()
+    cleaning_up = asyncio.Event()
+    finish_cleanup = asyncio.Event()
+
+    async def read(sequence: int, limit: int) -> list[StreamEvent]:
+        if context.mcp.runtime_projection_health.ready:
+            polling.set()
+            try:
+                await asyncio.Future[None]()
+            finally:
+                cleaning_up.set()
+                await finish_cleanup.wait()
+        return []
+
+    adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
+    app = await public_app.build_starlette_app(context)
+
+    async def serve() -> None:
+        async with app.router.lifespan_context(app):
+            await polling.wait()
+
+    lifespan_task = asyncio.create_task(serve())
+    try:
+        await asyncio.wait_for(cleaning_up.wait(), timeout=1)
+        lifespan_task.cancel()
+        await asyncio.sleep(0)
+        context.persistence_runtime.shutdown.assert_not_awaited()
+    finally:
+        finish_cleanup.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(lifespan_task, timeout=1)
+
+    context.persistence_runtime.shutdown.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('owns_persistence', [True, False])
 async def test_lifespan_cancels_its_projection_consumer_and_respects_persistence_ownership(context: SimpleNamespace, adapters: Mock, owns_persistence: bool) -> None:
     started = asyncio.Event()

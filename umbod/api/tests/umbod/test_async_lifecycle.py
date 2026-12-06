@@ -3,7 +3,7 @@ import asyncio
 import anyio
 import pytest
 
-from umbod.infrastructure.connections.lifecycle import complete_cleanup
+from umbod.async_lifecycle import complete_cleanup
 
 pytestmark = pytest.mark.asyncio
 
