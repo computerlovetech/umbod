@@ -32,7 +32,7 @@ from ...connections import (
     UnavailablePersonalCaller,
     require_personal_caller,
 )
-from .cleanup import settle_failed_attempt
+from .cleanup import CLEANUP_TIMEOUT_SECONDS, settle_failed_attempt
 from .models import (
     ClaimPersonalOAuthAttempt,
     CompletePersonalOAuthAttempt,
@@ -67,7 +67,7 @@ class PersonalOAuthService:
         redirect_uri: str,
         clock: Callable[[], datetime],
         configurations: PersonalOAuthConfigurationStore,
-        *, failures: PersonalOAuthFailureObserver,
+        *, failures: PersonalOAuthFailureObserver, cleanup_timeout_seconds: float,
     ) -> None:
         self._caller = caller
         self._inventory = inventory
@@ -79,6 +79,7 @@ class PersonalOAuthService:
         self._clock = clock
         self._configurations = configurations
         self._failures = failures
+        self._cleanup_timeout_seconds = cleanup_timeout_seconds
 
     async def _key(self, connector_id: str) -> PersonalConnectionKey:
         principal = require_personal_caller(self._caller).principal
@@ -145,6 +146,7 @@ class PersonalOAuthService:
                     key=key, attempt_id=attempt_id, now=self._clock(),
                 )),
                 error, connector_id, OAuthCleanupOperation.ABORT_PREPARATION, self._failures,
+                timeout_seconds=self._cleanup_timeout_seconds,
             )
             if isinstance(error, (PersonalOAuthProviderUnsupported, PersonalOAuthProviderFailure,
                                   PersonalOAuthUnavailable, PersonalOAuthConflict, asyncio.CancelledError)):
@@ -203,6 +205,7 @@ class PersonalOAuthCallbackService:
                     claim_id=attempt.claim_id,
                 )),
                 failure, attempt.query.key.connector_id, OAuthCleanupOperation.FAIL_ATTEMPT, self._failures,
+                timeout_seconds=CLEANUP_TIMEOUT_SECONDS,
             )
             if not isinstance(failure, Exception):
                 raise

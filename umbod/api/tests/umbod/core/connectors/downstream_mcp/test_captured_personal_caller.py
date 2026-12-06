@@ -11,6 +11,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalP
 from umbod.core.connectors.downstream_mcp.personal.connections.caller import PersonalCaller, UnavailablePersonalCaller
 from umbod.core.connectors.downstream_mcp.personal.connections.ports import PersonalConnectionStore
 from umbod.core.connectors.downstream_mcp.personal.connections.inventory_ports import PersonalConnectorInventory
+from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.cleanup import CLEANUP_TIMEOUT_SECONDS
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.ports import PersonalOAuthAttemptStore, PersonalOAuthProvider
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.service import PersonalOAuthService
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.ports import PersonalRefreshStore
@@ -39,6 +40,7 @@ async def test_unavailable_caller_cannot_start_oauth_before_any_owner_lookup() -
         AsyncMock(spec=ConnectorDefinitionStore), connections, attempts,
         AsyncMock(spec=PersonalOAuthProvider), "https://umbod.example/callback",
         lambda: datetime.now(UTC), AsyncMock(spec=PersonalOAuthConfigurationStore), failures=RecordingOAuthFailureObserver(),
+        cleanup_timeout_seconds=CLEANUP_TIMEOUT_SECONDS,
     )
     with pytest.raises(MissingCanonicalPrincipal):
         await service.start("connector")

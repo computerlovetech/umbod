@@ -62,7 +62,7 @@ def service_dependencies(failure_observer: RecordingOAuthFailureObserver) -> tup
     return PersonalOAuthService(
         captured_personal_caller(principal, ("team",)), inventory, definitions,
         connections, attempts, provider, "https://api.example/api/oauth/downstream-mcp/callback",
-        lambda: next(ticks), configurations, failures=failure_observer,
+        lambda: next(ticks), configurations, failures=failure_observer, cleanup_timeout_seconds=0.1,
     ), attempts, provider
 
 
@@ -103,7 +103,7 @@ async def test_failed_or_cancelled_preparation_aborts_reserved_attempt(
 
 async def test_blocked_abort_does_not_delay_preparation_cancellation(
     service_dependencies: tuple[PersonalOAuthService, AsyncMock, AsyncMock],
-    failure_observer: RecordingOAuthFailureObserver, monkeypatch: pytest.MonkeyPatch,
+    failure_observer: RecordingOAuthFailureObserver,
 ) -> None:
     service, attempts, provider = service_dependencies
     provider_cancelled = asyncio.CancelledError()
@@ -117,9 +117,6 @@ async def test_blocked_abort_does_not_delay_preparation_cancellation(
             stopped.set()
 
     attempts.abort_preparation.side_effect = blocked_abort
-    monkeypatch.setattr(
-        "umbod.core.connectors.downstream_mcp.personal.oauth.authorization.cleanup._CLEANUP_TIMEOUT_SECONDS", 0.01,
-    )
     async with asyncio.timeout(1):
         with pytest.raises(asyncio.CancelledError) as caught:
             await service.start("connector")

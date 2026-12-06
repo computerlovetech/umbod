@@ -6,19 +6,20 @@ import anyio
 from ..diagnostics import OAuthCleanupOperation, PersonalOAuthFailureObserver
 
 
-_CLEANUP_TIMEOUT_SECONDS = 5.0
+CLEANUP_TIMEOUT_SECONDS = 5.0
 
 
 async def settle_failed_attempt(
     cleanup: Callable[[], Awaitable[None]], primary: BaseException, connector_id: str,
     operation: OAuthCleanupOperation, failures: PersonalOAuthFailureObserver,
+    *, timeout_seconds: float,
 ) -> None:
     async def run_cleanup() -> None:
         await cleanup()
 
     task = asyncio.create_task(run_cleanup())
     clock = asyncio.get_running_loop().time
-    deadline = clock() + _CLEANUP_TIMEOUT_SECONDS
+    deadline = clock() + timeout_seconds
     cancellation: asyncio.CancelledError | None = None
     with anyio.CancelScope(shield=True):
         while not task.done() and clock() < deadline:

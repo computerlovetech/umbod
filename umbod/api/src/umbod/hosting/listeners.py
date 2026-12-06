@@ -6,13 +6,14 @@ import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from functools import partial
 
 import uvicorn
 from starlette.applications import Starlette
 from starlette.responses import Response
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-from umbod.core.access_logging.adapters import QueuedAccessLog, create_access_log_delivery, with_access_logging
+from umbod.core.access_logging.adapters import create_access_log_delivery, with_access_logging
 from umbod.hosting.listener_sockets import bind_listener
 
 STARTUP_TIMEOUT = 30.0
@@ -47,6 +48,10 @@ class ListenerStartup:
 DEFAULT_LISTENER_STARTUP = ListenerStartup(HttpListener.bind, _ignore_ready)
 
 
+def _without_access_logging(app: ASGIApp) -> ASGIApp:
+    return app
+
+
 class _ListenerApp:
     def __init__(
         self,
@@ -54,13 +59,13 @@ class _ListenerApp:
         state: Mapping[str, object],
         ready: asyncio.Event,
         shutdown_requested: asyncio.Event,
-        access_log: QueuedAccessLog | None,
+        observe: Callable[[ASGIApp], ASGIApp],
     ) -> None:
         self.app = listener.app
         self.state = state
         self.ready = ready
         self.shutdown_requested = shutdown_requested
-        self._observed = self._serve if access_log is None else with_access_logging(self._serve, self.app.routes, access_log)
+        self._observed = observe(self._serve)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] in {"http", "websocket"}:
@@ -214,12 +219,10 @@ class _ListenerHost:
                 state = await self.stack.enter_async_context(
                     _bounded_lifespan(listener.app)
                 )
-                access_log = create_access_log_delivery() if listener.access_log_enabled else None
-                if access_log is not None:
-                    await self.stack.enter_async_context(access_log.running())
+                observe = await self._access_log_wrapper(listener)
                 server = _ListenerServer(
                     uvicorn.Config(
-                        _ListenerApp(listener, state, self.ready, self.shutdown_requested, access_log),
+                        _ListenerApp(listener, state, self.ready, self.shutdown_requested, observe),
                         host=listener.host,
                         port=listener.port,
                         lifespan="off",
@@ -248,6 +251,13 @@ class _ListenerHost:
             _check_servers(self.tasks)
             if not self.shutdown_requested.is_set():
                 self.ready.set()
+
+    async def _access_log_wrapper(self, listener: HttpListener) -> Callable[[ASGIApp], ASGIApp]:
+        if not listener.access_log_enabled:
+            return _without_access_logging
+        delivery = create_access_log_delivery()
+        await self.stack.enter_async_context(delivery.running())
+        return partial(with_access_logging, routes=listener.app.routes, delivery=delivery)
 
     async def close(self) -> None:
         self.ready.clear()

@@ -13,6 +13,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import (
     PersonalOAuthProvider,
     PersonalOAuthService,
 )
+from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.cleanup import CLEANUP_TIMEOUT_SECONDS
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 
@@ -65,6 +66,7 @@ async def get_personal_oauth_service(
         stores.personal_oauth_attempts, provider,
         factories.settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback",
         oauth_clock, stores.personal_oauth_configurations, failures=failures,
+        cleanup_timeout_seconds=CLEANUP_TIMEOUT_SECONDS,
     )
 
 

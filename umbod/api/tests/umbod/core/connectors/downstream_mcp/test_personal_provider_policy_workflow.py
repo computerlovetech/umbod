@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import SecretStr
+from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.cleanup import CLEANUP_TIMEOUT_SECONDS
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import (
     FinishCallback, ClaimPersonalOAuthAttempt, ClaimedPersonalOAuthAttempt, CompletePersonalOAuthAttempt,
     FailPersonalOAuthAttempt, PersonalOAuthAttemptQuery, PersonalOAuthAttemptView, PublishPersonalOAuthAttempt,
@@ -68,6 +69,7 @@ async def start_configured(case: AttemptCase, method: str) -> tuple[str, str]:
         case.bundle.personal_connections, case.bundle.personal_oauth_attempts,
         DiscoveredPersonalOAuthProvider(CallbackURLPolicy.STRICT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock), "https://umbod.example/api/oauth/downstream-mcp/callback",
         case.clock, case.bundle.personal_oauth_configurations, failures=RecordingOAuthFailureObserver(),
+        cleanup_timeout_seconds=CLEANUP_TIMEOUT_SECONDS,
     )
     started = await service.start("personal")
     state = parse_qs(urlsplit(started.authorization_url.get_secret_value()).query)["state"][0]
