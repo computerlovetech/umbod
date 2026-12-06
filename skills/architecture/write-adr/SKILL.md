@@ -1,7 +1,7 @@
 ---
 name: write-adr
 description: >
-  Write a concise Architecture Decision Record and keep the AGENTS.md ADR index current. Use when explicitly invoked by the user only.
+  Write a concise Architecture Decision Record and keep the dedicated ADR index current. Use when explicitly invoked by the user only.
 disable-model-invocation: true
 ---
 
@@ -21,14 +21,15 @@ An explicitly requested ADR records a factual decision and keeps the architectur
 
 - R1: Apply only when explicitly invoked by the user; read references/guide.md completely before applying. Writing an ADR never authorizes implementation.
 - R2: Never invent rationale, evidence, alternatives, advice, owners, confidence, or approval; use Accepted only when team acceptance is established.
-- R3: Preserve accepted text; changes require a new ADR. On accepted replacement, synchronize dated supersession links both ways and the root AGENTS.md index.
+- R3: Preserve accepted text; changes require a new ADR. On accepted replacement, synchronize dated supersession links both ways.
+- R4: Maintain ADR entries in `umbod/project/architecture-records/index.md`. Leave `AGENTS.md` unchanged unless its pointer to the ADR index is missing or incorrect; never list individual ADRs there.
 
 ## Workflow
 
-1. Confirm explicit invocation, read the complete guide, repository instructions, and related ADRs; ask about missing decisions or essential rationale.
-2. Use the next number after the highest existing ADR and the repository location; draft with the guide's existing template, defaulting to Proposed.
-3. Preserve accepted records; update lifecycle metadata for accepted replacements and synchronize exactly one numbered index entry per ADR, including statuses and reading guidance.
-4. Review brevity, factual accuracy, template coverage, bidirectional supersession links, and every ADR/index link; report unresolved questions.
+1. Confirm explicit invocation; read the guide, repository instructions, ADR index, and related records.
+2. Draft in the repository's ADR directory using the guide's template and the next number after the highest existing ADR.
+3. Update lifecycle metadata as needed and synchronize the dedicated index, preserving topic groups and reading guidance.
+4. Review factual accuracy, brevity, template coverage, and ADR and index links.
 
 ## Decisions
 
@@ -42,7 +43,7 @@ An explicitly requested ADR records a factual decision and keeps the architectur
 ## Output
 
 Return:
-- Changed ADR and root AGENTS.md paths.
+- Changed ADR and index paths, plus `AGENTS.md` only if its index pointer was added or corrected.
 - Factual, template, lifecycle, index, and link review results.
 - Unresolved questions and implementation authorization limitations.
 
@@ -53,4 +54,4 @@ Return:
 
 ## References
 
-- Read `references/guide.md` when applying this skill; the full workflow and existing ADR template are mandatory. Command paths remain skill-root-relative; repository paths retain their repository-relative meaning.
+- Read `references/guide.md` when applying the skill; it contains the full workflow and mandatory ADR template.

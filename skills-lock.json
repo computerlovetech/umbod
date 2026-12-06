@@ -77,7 +77,8 @@
       "sourceType": "local"
     },
     "write-adr": {
-      "computedHash": "9d17d290d71f5234e5e58fd43c1f8ed39bb32e3506035f3311285d4ac86ca91a",
+      "computedHash": "cb2d01f70f930d2fa53dd25c6d6f88b3abb5b3cf066e508852cd5f4f92bdb16f",
+      "installMode": "copy",
       "source": "./skills",
       "sourceType": "local"
     },
