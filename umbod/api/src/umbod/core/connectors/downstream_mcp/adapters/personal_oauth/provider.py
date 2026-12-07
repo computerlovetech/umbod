@@ -51,6 +51,7 @@ from ...personal.oauth.authorization import (
     PreparedPersonalOAuth,
 )
 from ...personal.oauth.configuration import (
+    DynamicConfidentialOAuthClient,
     PersonalOAuthClient,
     PersonalOAuthPolicy,
     PreconfiguredConfidentialOAuthClient,
@@ -310,6 +311,32 @@ class DiscoveredPersonalOAuthProvider:
             evidence = progress.failure_evidence(error)
         raise PersonalOAuthProviderFailure(evidence) from None
 
+    async def _resolve_exchange_client(
+        self, command: ExchangePersonalOAuth, context: ProviderContext, client: DynamicConfidentialOAuthClient,
+    ) -> PreconfiguredConfidentialOAuthClient:
+        attempt = command.attempt
+        policy = attempt.preparation.policy
+        if context.application_reference.kind != "registered":
+            raise ValueError("Application store required")
+        if attempt.preparation.connector_id != attempt.query.key.connector_id:
+            raise ValueError("Invalid application owner")
+        application = await self._applications.resolve(ResolveOAuthApplication(
+            reference=context.application_reference, client_id=context.client_id,
+            binding=OAuthApplicationBinding(
+                connector_id=attempt.preparation.connector_id, configuration_revision=policy.revision,
+                issuer=context.issuer, resource=context.resource, redirect_uri=context.redirect_uri,
+                token_endpoint=context.token_endpoint, requested_scopes=policy.requested_scopes,
+                token_endpoint_auth_method=client.token_endpoint_auth_method,
+            ),
+        ))
+        lifetime = application.credentials.lifetime
+        if lifetime.kind == "expiring" and lifetime.expires_at <= max(attempt.query.now, self._clock()):
+            raise ValueError("Expired application credentials")
+        return PreconfiguredConfidentialOAuthClient(
+            issuer_url=context.issuer, client_id=context.client_id,
+            token_endpoint_auth_method=client.token_endpoint_auth_method, client_secret=application.credentials.client_secret,
+        )
+
     async def _exchange(self, command: ExchangePersonalOAuth, progress: OAuthOperationProgress) -> Authorized:
         with oauth_failure_boundary("token_exchange", NoDownstreamResponse()):
             attempt = command.attempt
@@ -361,26 +388,7 @@ class DiscoveredPersonalOAuthProvider:
                 "code_verifier": attempt.preparation.code_verifier.get_secret_value(), "resource": context.resource,
             }
             if client.kind == "dynamic_confidential":
-                if context.application_reference.kind != "registered":
-                    raise ValueError("Application store required")
-                if attempt.preparation.connector_id != attempt.query.key.connector_id:
-                    raise ValueError("Invalid application owner")
-                application = await self._applications.resolve(ResolveOAuthApplication(
-                    reference=context.application_reference, client_id=context.client_id,
-                    binding=OAuthApplicationBinding(
-                        connector_id=attempt.preparation.connector_id, configuration_revision=policy.revision,
-                        issuer=context.issuer, resource=context.resource, redirect_uri=context.redirect_uri,
-                        token_endpoint=context.token_endpoint, requested_scopes=policy.requested_scopes,
-                        token_endpoint_auth_method=client.token_endpoint_auth_method,
-                    ),
-                ))
-                lifetime = application.credentials.lifetime
-                if lifetime.kind == "expiring" and lifetime.expires_at <= max(attempt.query.now, self._clock()):
-                    raise ValueError("Expired application credentials")
-                client = PreconfiguredConfidentialOAuthClient(
-                    issuer_url=context.issuer, client_id=context.client_id,
-                    token_endpoint_auth_method=client.token_endpoint_auth_method, client_secret=application.credentials.client_secret,
-                )
+                client = await self._resolve_exchange_client(command, context, client)
             authentication: OAuthHttpAuthentication = NoOAuthHttpAuthentication()
             if client.kind == "preconfigured_confidential" and client.token_endpoint_auth_method == "client_secret_basic":
                 authentication = BasicOAuthHttpAuthentication(client_id=SecretStr(client.client_id), client_secret=client.client_secret)

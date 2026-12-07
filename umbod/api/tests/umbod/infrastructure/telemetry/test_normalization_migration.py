@@ -92,7 +92,7 @@ async def test_failed_normalization_upgrade_rolls_back_column_and_version(
     monkeypatch.setattr(database, "ensure_schema", fail_after_upgrade)
     runtime = SqliteAnalyticsRuntime(path, (), retention_events=create_archive_retention_signal())
     try:
-        with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
+        with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"):
             await runtime.ensure_ready()
     finally:
         await runtime.shutdown()

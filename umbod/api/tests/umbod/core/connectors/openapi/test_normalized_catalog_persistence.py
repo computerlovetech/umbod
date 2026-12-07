@@ -1,3 +1,4 @@
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from unittest.mock import Mock
@@ -88,7 +89,7 @@ async def test_header_read_propagates_persistence_decoding_failure(store: OpenAp
 
     unreadable_database = Mock(spec=Database, wraps=database)
     unreadable_database.session.side_effect = unreadable_session
-    with pytest.raises(PersistenceDecodingError, match='openapi_current_catalog_headers.operation_ids') as captured:
+    with pytest.raises(PersistenceDecodingError, match=re.escape('openapi_current_catalog_headers.operation_ids')) as captured:
         await _store(unreadable_database).read_current_catalog_header('connector')
     assert captured.value is failure
 

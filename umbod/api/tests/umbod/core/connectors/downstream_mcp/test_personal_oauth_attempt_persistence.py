@@ -937,7 +937,7 @@ async def test_connection_binding_mismatch_rolls_back_policy_replacement(case: A
         await session.upsert(PERSONAL_CONNECTION_TABLE, UpsertCommand(key=key, row=row))
 
     configurations = case.bundle.personal_oauth_configurations
-    with pytest.raises(PersonalOAuthConfigurationUnavailable, match="^Personal OAuth configuration unavailable$"):
+    with pytest.raises(PersonalOAuthConfigurationUnavailable, match=r"^Personal OAuth configuration unavailable$"):
         await configurations.replace(ReplacePersonalOAuthConfiguration(
             connector_id=key.connector_id, expected_revision="legacy", settings=confidential_settings(),
         ))

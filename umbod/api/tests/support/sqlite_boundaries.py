@@ -184,82 +184,110 @@ def import_aliases(tree: ast.Module) -> dict[str, str]:
             for item in node.names:
                 aliases[item.asname or item.name] = f"{node.module or ''}.{item.name}"
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            if node.value is None:
-                continue
-            name = qualified_name(node.value, aliases)
-            if isinstance(node.value, ast.Call):
-                constructor = qualified_name(node.value.func, aliases)
-                if constructor.rsplit(".", 1)[-1].endswith("Config"):
-                    name = constructor
-                elif constructor.rsplit(".", 1)[-1] in {"model_validate", "model_construct", "model_copy"}:
-                    name = constructor.rsplit(".", 1)[0]
-            if name:
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                for target in targets:
-                    if isinstance(target, ast.Name):
-                        aliases[target.id] = name
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+            continue
+        name = _assignment_alias(node.value, aliases)
+        if name:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    aliases[target.id] = name
     return aliases
 
 
-def node_reasons(node: ast.AST, aliases: dict[str, str], config_allowed: bool, imports_allowed: bool) -> list[str]:
+def _assignment_alias(value: ast.expr, aliases: dict[str, str]) -> str:
+    if not isinstance(value, ast.Call):
+        return qualified_name(value, aliases)
+    constructor = qualified_name(value.func, aliases)
+    tail = constructor.rsplit(".", 1)[-1]
+    if tail.endswith("Config"):
+        return constructor
+    if tail in {"model_validate", "model_construct", "model_copy"}:
+        return constructor.rsplit(".", 1)[0]
+    return ""
+
+
+def _import_reasons(node: ast.Import | ast.ImportFrom, imports_allowed: bool) -> list[str]:
+    imported = (
+        [item.name for item in node.names]
+        if isinstance(node, ast.Import)
+        else [f"{node.module or ''}.{item.name}" for item in node.names]
+    )
     reasons: list[str] = []
-    imported: list[str] = []
-    if isinstance(node, ast.Import):
-        imported = [item.name for item in node.names]
-    if isinstance(node, ast.ImportFrom):
-        imported = [f"{node.module or ''}.{item.name}" for item in node.names]
     for name in imported:
         if registry_name(name):
             reasons.append("physical database adapter registry import")
         if not imports_allowed and (backend_name(name) or backend_factory(name)):
             reasons.append("SQLite backend import")
-    if isinstance(node, ast.Call):
-        name = qualified_name(node.func, aliases)
-        if backend_factory(name):
-            reasons.append("SQLite database factory or connection")
-        if config_allowed and name.rsplit(".", 1)[-1] in {
-            "create_configured_analytics_runtime", "ConfiguredPersistenceRuntimeProvider",
-        }:
-            reasons.append("configuration policy must not construct persistence runtimes")
-        if registry_name(name):
-            reasons.append("physical database adapter registry call")
-        if name.endswith("import_module") or name == "__import__":
-            if node.args and backend_name(str(literal(node.args[0]))) and not imports_allowed:
-                reasons.append("SQLite dynamic backend import")
-        if not config_allowed:
-            reason = configuration_reason(node, name)
-            if reason:
-                reasons.append(reason)
-            environment_args = node.args
-            if name.endswith(".setitem") and node.args and qualified_name(node.args[0], aliases) == "os.environ":
-                environment_args = node.args[1:]
-            if name.endswith((".setenv", ".setitem")) and len(environment_args) >= 2:
-                reason = environment_reason(literal(environment_args[0]), literal(environment_args[1]))
-                if reason:
-                    reasons.append(reason)
-    if not config_allowed:
-        if isinstance(node, ast.Dict):
-            reason = fields_reason(dictionary(node))
-            if reason:
-                reasons.append(reason)
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Attribute):
-                    reason = configuration_assignment_reason(target, node.value, aliases)
-                    if reason:
-                        reasons.append(reason)
-                if isinstance(target, ast.Subscript) and qualified_name(target.value, aliases) == "os.environ":
-                    reason = environment_reason(literal(target.slice), literal(node.value))
-                    if reason:
-                        reasons.append(reason)
-        if isinstance(node, ast.Attribute) and node.attr == "sqlite_path":
-            reasons.append("SQLite configuration path reference")
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
-            if any(argument.arg in PHYSICAL_FIXTURES for argument in arguments):
-                reasons.append("physical connector database fixture")
     return reasons
+
+
+def _environment_call_reason(node: ast.Call, name: str, aliases: dict[str, str]) -> str:
+    arguments = node.args
+    if name.endswith(".setitem") and arguments and qualified_name(arguments[0], aliases) == "os.environ":
+        arguments = arguments[1:]
+    if name.endswith((".setenv", ".setitem")) and len(arguments) >= 2:
+        return environment_reason(literal(arguments[0]), literal(arguments[1]))
+    return ""
+
+
+def _call_reasons(node: ast.Call, aliases: dict[str, str], config_allowed: bool, imports_allowed: bool) -> list[str]:
+    name = qualified_name(node.func, aliases)
+    reasons: list[str] = []
+    if backend_factory(name):
+        reasons.append("SQLite database factory or connection")
+    if config_allowed and name.rsplit(".", 1)[-1] in {
+        "create_configured_analytics_runtime", "ConfiguredPersistenceRuntimeProvider",
+    }:
+        reasons.append("configuration policy must not construct persistence runtimes")
+    if registry_name(name):
+        reasons.append("physical database adapter registry call")
+    if not imports_allowed and (name.endswith("import_module") or name == "__import__"):
+        if node.args and backend_name(str(literal(node.args[0]))):
+            reasons.append("SQLite dynamic backend import")
+    if not config_allowed:
+        configuration = configuration_reason(node, name)
+        if configuration:
+            reasons.append(configuration)
+        environment = _environment_call_reason(node, name, aliases)
+        if environment:
+            reasons.append(environment)
+    return reasons
+
+
+def _assignment_reasons(node: ast.Assign, aliases: dict[str, str]) -> list[str]:
+    reasons: list[str] = []
+    for target in node.targets:
+        if isinstance(target, ast.Attribute):
+            reason = configuration_assignment_reason(target, node.value, aliases)
+            if reason:
+                reasons.append(reason)
+        if isinstance(target, ast.Subscript) and qualified_name(target.value, aliases) == "os.environ":
+            reason = environment_reason(literal(target.slice), literal(node.value))
+            if reason:
+                reasons.append(reason)
+    return reasons
+
+
+def node_reasons(node: ast.AST, aliases: dict[str, str], config_allowed: bool, imports_allowed: bool) -> list[str]:
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return _import_reasons(node, imports_allowed)
+    if isinstance(node, ast.Call):
+        return _call_reasons(node, aliases, config_allowed, imports_allowed)
+    if config_allowed:
+        return []
+    if isinstance(node, ast.Dict):
+        reason = fields_reason(dictionary(node))
+        return [reason] if reason else []
+    if isinstance(node, ast.Assign):
+        return _assignment_reasons(node, aliases)
+    if isinstance(node, ast.Attribute) and node.attr == "sqlite_path":
+        return ["SQLite configuration path reference"]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+        if any(argument.arg in PHYSICAL_FIXTURES for argument in arguments):
+            return ["physical connector database fixture"]
+    return []
 
 
 def scan_sqlite_boundaries(source: str, relative_path: str) -> tuple[BoundaryViolation, ...]:

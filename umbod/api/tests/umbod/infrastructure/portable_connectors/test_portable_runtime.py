@@ -224,7 +224,7 @@ async def test_invalid_check_result_is_sanitized(runtime: PortableConnectorRunti
     source = _source("greeting.py").replace("return ConfigurationCheckResult.valid()", f"return {invalid_return}")
     prepared = await runtime.prepare(source)
 
-    with pytest.raises(PortableExecutionError, match="^Invalid portable configuration check result$"):
+    with pytest.raises(PortableExecutionError, match=r"^Invalid portable configuration check result$"):
         await runtime.check_configuration(prepared, {"prefix": "Hello"})
 
 
@@ -235,7 +235,7 @@ async def test_unexpected_sdk_result_field_fails_the_check(runtime: PortableConn
     )
     prepared = await runtime.prepare(source)
 
-    with pytest.raises(PortableExecutionError, match="^Portable connector execution failed[.]$"):
+    with pytest.raises(PortableExecutionError, match=r"^Portable connector execution failed[.]$"):
         await runtime.check_configuration(prepared, {"prefix": "Hello"})
 
 
@@ -258,7 +258,7 @@ async def test_tool_output_schema_is_enforced(runtime: PortableConnectorRuntime)
     source = _source("greeting.py").replace('output_schema={"type": "string"}', 'output_schema={"type": "integer"}')
     prepared = await runtime.prepare(source)
 
-    with pytest.raises(PortableExecutionError, match="^Invalid portable tool output$"):
+    with pytest.raises(PortableExecutionError, match=r"^Invalid portable tool output$"):
         await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
 
 
@@ -303,7 +303,7 @@ async def test_execution_deadline_cancels_pending_transport(sandbox: MontyPortab
     runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(1, 8))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    with pytest.raises(PortableExecutionTimeout, match="^Portable connector execution timed out$"):
+    with pytest.raises(PortableExecutionTimeout, match=r"^Portable connector execution timed out$"):
         await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ)
     assert transport.cancelled["42"].is_set()
 
@@ -315,7 +315,7 @@ async def test_sandbox_timeout_before_execution_deadline_remains_an_execution_er
 
     runtime = PortableConnectorRuntime(UnavailableSandbox(), transport, _LIMITS)
 
-    with pytest.raises(PortableExecutionError, match="^Portable connector execution timed out$") as failure:
+    with pytest.raises(PortableExecutionError, match=r"^Portable connector execution timed out$") as failure:
         await runtime.prepare("unused source")
     assert type(failure.value) is PortableExecutionError
 

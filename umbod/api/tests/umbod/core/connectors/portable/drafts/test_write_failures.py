@@ -138,7 +138,7 @@ async def test_failed_session_exit_can_leave_a_committed_draft_write_unconfirmed
         raise PersistenceOperationError(_PRIVATE)
 
     monkeypatch.setattr(draft_database, "session", failing_exit)
-    with pytest.raises(DraftWriteUnconfirmed, match="^Could not confirm the draft write$"):
+    with pytest.raises(DraftWriteUnconfirmed, match=r"^Could not confirm the draft write$"):
         await drafts.create(_AUTHOR, "source")
     assert len((await drafts.list_drafts(_AUTHOR, 1, None)).drafts) == 1
 
@@ -148,7 +148,7 @@ async def test_explicit_negative_insert_acknowledgement_stays_unconfirmed(
 ) -> None:
     draft = _revision(uuid4(), "source")
     await draft_store.create(_AUTHOR, draft)
-    with pytest.raises(DraftWriteUnconfirmed, match="^Could not confirm the draft write$"):
+    with pytest.raises(DraftWriteUnconfirmed, match=r"^Could not confirm the draft write$"):
         await draft_store.create(_AUTHOR, draft)
     assert await draft_store.read(_AUTHOR, draft.receipt.draft_id, draft.receipt.revision_id) == draft
 

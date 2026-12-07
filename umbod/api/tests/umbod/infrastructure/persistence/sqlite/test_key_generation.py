@@ -102,7 +102,7 @@ async def test_incompatible_schema_requires_migration_without_changing_rows_or_i
         connection.execute("INSERT INTO legacy_records(sequence, payload) VALUES (71, 'original')")
     table, _ = non_reusing_generated_table("legacy_records")
     preceding, _ = non_reusing_generated_table("must_rollback")
-    with pytest.raises(ValueError, match="legacy_records.*explicit migration"):
+    with pytest.raises(ValueError, match=r"legacy_records.*explicit migration"):
         await create_unpooled_sqlite_database(str(path), create_parent_dirs=False).ensure_schema((preceding, table))
     with closing(sqlite3.connect(path)) as connection, connection:
         rows = connection.execute("SELECT sequence, payload FROM legacy_records").fetchall()
@@ -128,7 +128,7 @@ async def test_runtime_readiness_rejects_plain_legacy_event_table_without_data_l
         connection.execute("INSERT INTO messaging_events VALUES (42, 'opaque', 'original')")
     runtime = create_sqlite_runtime(path)
     try:
-        with pytest.raises(ValueError, match="messaging_events.*explicit migration"):
+        with pytest.raises(ValueError, match=r"messaging_events.*explicit migration"):
             await runtime.readiness.ensure_ready()
     finally:
         await runtime.shutdown()

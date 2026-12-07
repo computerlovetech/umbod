@@ -24,6 +24,18 @@ def _error_response(status_code: int, detail: str) -> JSONResponse:
     )
 
 
+def _http_error_response(error: HTTPException) -> JSONResponse:
+    if error.status_code == 401:
+        return _error_response(401, "Unauthorized")
+    if error.status_code == 403:
+        return _error_response(403, "Forbidden")
+    if error.status_code in (400, 422):
+        return _error_response(422, "Invalid agent token request")
+    if error.status_code == 503:
+        return _error_response(503, "Agent token storage unavailable")
+    return _error_response(500, "Agent token request failed")
+
+
 class AgentTokenRoute(APIRoute):
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
@@ -46,15 +58,7 @@ class AgentTokenRoute(APIRoute):
             except AdministratorAccessDenied:
                 return _error_response(403, "Forbidden")
             except HTTPException as error:
-                if error.status_code == 401:
-                    return _error_response(401, "Unauthorized")
-                if error.status_code == 403:
-                    return _error_response(403, "Forbidden")
-                if error.status_code in (400, 422):
-                    return _error_response(422, "Invalid agent token request")
-                if error.status_code == 503:
-                    return _error_response(503, "Agent token storage unavailable")
-                return _error_response(500, "Agent token request failed")
+                return _http_error_response(error)
             except Exception:
                 return _error_response(500, "Agent token request failed")
             response.headers["Cache-Control"] = "no-store"

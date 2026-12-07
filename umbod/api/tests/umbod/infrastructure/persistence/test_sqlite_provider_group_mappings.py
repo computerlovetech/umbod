@@ -118,7 +118,7 @@ async def test_invalid_stored_mappings_are_reported_without_payload_details(
             await connection.commit()
 
         mappings = create_provider_group_mappings_service(database)
-        with pytest.raises(SettingsStorageUnavailable, match="^System settings storage is unavailable$") as raised:
+        with pytest.raises(SettingsStorageUnavailable, match=r"^System settings storage is unavailable$") as raised:
             await mappings.get(_ADMINISTRATOR)
 
     assert raised.value.__cause__ is None

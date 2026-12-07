@@ -105,7 +105,10 @@ dev = [
 ]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "PLR0912", "B904", "B017", "RUF100", "ASYNC210", "ASYNC251", "RUF043"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/umbod/mcp/usage/test_writer_shutdown.py" = ["ASYNC251"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

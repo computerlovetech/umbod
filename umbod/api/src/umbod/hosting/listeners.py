@@ -3,7 +3,7 @@ import signal
 import socket
 import sys
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -175,7 +175,7 @@ def _attempt_shutdown(operation: Callable[[], None], errors: list[Exception]) ->
 
 
 async def _finish_tasks(
-    tasks: list[asyncio.Task[None]], errors: list[Exception]
+    tasks: Sequence[asyncio.Task[object]], errors: list[Exception]
 ) -> None:
     if not tasks:
         return
@@ -287,21 +287,24 @@ class _ListenerHost:
             for transport in transports:
                 await _finish_tasks([asyncio.create_task(transport.wait_closed())], errors)
         finally:
-            try:
-                for bound in self.sockets:
-                    try:
-                        bound.close()
-                    except OSError as error:
-                        errors.append(error)
-            finally:
-                try:
-                    await self.stack.aclose()
-                except Exception as error:
-                    errors.append(error)
+            await self._close_resources(errors)
         if len(errors) == 1:
             raise errors[0]
         if errors:
             raise ExceptionGroup("HTTP listener cleanup failed", errors)
+
+    async def _close_resources(self, errors: list[Exception]) -> None:
+        try:
+            for bound in self.sockets:
+                try:
+                    bound.close()
+                except OSError as error:
+                    errors.append(error)
+        finally:
+            try:
+                await self.stack.aclose()
+            except Exception as error:
+                errors.append(error)
 
 
 async def serve_listeners(
@@ -326,24 +329,7 @@ async def serve_configured_listeners(
     startup = asyncio.create_task(host.start())
     shutdown = asyncio.create_task(shutdown_requested.wait())
     try:
-        completed, _ = await asyncio.wait(
-            [startup, shutdown],
-            timeout=STARTUP_TIMEOUT,
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if not completed:
-            raise TimeoutError(
-                "HTTP listeners did not start before the startup deadline"
-            )
-        if startup.done():
-            await startup
-        if shutdown.done():
-            return
-        await startup
-        if host.ready.is_set() and not shutdown_requested.is_set():
-            listener_startup.on_ready()
-        await asyncio.wait([shutdown, *host.tasks], return_when=asyncio.FIRST_COMPLETED)
-        _check_servers(host.tasks)
+        await _serve_until_shutdown(host, startup, shutdown, listener_startup)
     finally:
         shutdown_requested.set()
         primary_error = sys.exception()
@@ -371,7 +357,33 @@ async def serve_configured_listeners(
             raise caller_cancellation
 
 
-async def _close_listener_host(host: _ListenerHost, tasks: list[asyncio.Task[None]]) -> None:
+async def _serve_until_shutdown(
+    host: _ListenerHost,
+    startup: asyncio.Task[None],
+    shutdown: asyncio.Task[bool],
+    listener_startup: ListenerStartup,
+) -> None:
+    completed, _ = await asyncio.wait(
+        [startup, shutdown],
+        timeout=STARTUP_TIMEOUT,
+        return_when=asyncio.FIRST_COMPLETED,
+    )
+    if not completed:
+        raise TimeoutError("HTTP listeners did not start before the startup deadline")
+    if startup.done():
+        await startup
+    if shutdown.done():
+        return
+    await startup
+    if host.ready.is_set() and not host.shutdown_requested.is_set():
+        listener_startup.on_ready()
+    await asyncio.wait([shutdown, *host.tasks], return_when=asyncio.FIRST_COMPLETED)
+    _check_servers(host.tasks)
+
+
+async def _close_listener_host(
+    host: _ListenerHost, tasks: Sequence[asyncio.Task[object]]
+) -> None:
     errors: list[Exception] = []
     try:
         await _finish_tasks(tasks, errors)

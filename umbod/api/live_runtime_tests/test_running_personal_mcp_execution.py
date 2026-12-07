@@ -456,7 +456,10 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
 
 @pytest.mark.asyncio
 async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(runtime_endpoints: RuntimeEndpoints) -> None:
-    assert httpx.get(runtime_endpoints.api_base_url + "/api/me/connectors/mcp").status_code == 401
+    unauthorized_connectors = await asyncio.to_thread(
+        httpx.get, runtime_endpoints.api_base_url + "/api/me/connectors/mcp",
+    )
+    assert unauthorized_connectors.status_code == 401
     with personal_clients(runtime_endpoints) as (alice, bob, fixture, connector_id):
         initial_counters = checked(fixture.get("/control"))
         health_url = f"/api/me/connectors/mcp/{connector_id}/authorization"
@@ -606,5 +609,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             await owner_result(b, name, "bob")
         for token in (None, "invalid-user"):
             headers = {} if token is None else {"Authorization": "Bearer " + token}
-            response = httpx.post(runtime_endpoints.mcp_url, headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            response = await asyncio.to_thread(
+                httpx.post, runtime_endpoints.mcp_url, headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            )
             assert response.status_code == 401

@@ -137,9 +137,9 @@ async def test_memory_runtime_shutdown_invalidates_handles_without_owning_databa
     await writer.append_logs(batch)
     await analytics.shutdown()
     await analytics.shutdown()
-    with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
+    with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"):
         await reader.count_logs(query)
-    with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
+    with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"):
         await writer.append_logs(batch)
     with pytest.raises(TelemetryAnalyticsUnavailable):
         await analytics.ensure_ready()
@@ -161,11 +161,11 @@ async def test_memory_runtime_revalidates_entire_batch_and_query(
     writer = analytics.create_writer()
     await writer.append_logs(LogWriteBatch(records=(valid,)))
     invalid_batch = LogWriteBatch(records=(valid,)).model_copy(update={"records": (valid, invalid)})
-    with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
+    with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"):
         await writer.append_logs(invalid_batch)
     reader = analytics.create_reader()
     assert (await reader.count_logs(query)).rows[0].count == 1
-    with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
+    with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"):
         await reader.count_logs(query.model_copy(update={"pagination": PaginationQuery.model_construct(limit=0, offset=0)}))
     assert (await reader.count_logs(query)).rows[0].count == 1
 

@@ -67,10 +67,7 @@ class PersonalToolDiscoveryStore:
                 continue
             if executable_only and (observation.expires_at <= query.now or observation.authorization_revision != state.authorization_revision):
                 continue
-            if observation.authorization_revision == state.authorization_revision:
-                if observation.expires_at <= state.issued_at or observation.expires_at > state.expires_at:
-                    continue
-            elif observation.authorization_revision != state.expected_authorization_revision:
+            if _observation_conflicts_with_authorization(observation, state):
                 continue
             records.extend(PersonalToolRecord(definition=definition, tool=tool, inventory_revision=observation.inventory_revision, fingerprint=contract_fingerprint(tool)) for tool in observation.tools)
         return tuple(records)
@@ -87,3 +84,11 @@ class PersonalToolDiscoveryStore:
         except (ConnectorConfigurationDecryptionError, ValidationError):
             return None
         return observation if observation.key == key else None
+
+
+def _observation_conflicts_with_authorization(
+    observation: PersonalToolObservation, state: AvailableDiscovery,
+) -> bool:
+    if observation.authorization_revision == state.authorization_revision:
+        return observation.expires_at <= state.issued_at or observation.expires_at > state.expires_at
+    return observation.authorization_revision != state.expected_authorization_revision

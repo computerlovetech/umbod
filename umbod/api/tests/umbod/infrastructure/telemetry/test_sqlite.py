@@ -81,7 +81,7 @@ async def test_invalid_query_is_rejected_before_filesystem_io(
     runtime = create_sqlite_analytics_runtime(path, ())
     invalid = query.model_copy(update={"pagination": PaginationQuery.model_construct(limit=0, offset=0)})
     with pytest.raises(
-        TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"
+        TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"
     ):
         await runtime.create_reader().count_logs(invalid)
     await runtime.shutdown()
@@ -103,7 +103,7 @@ async def test_invalid_batch_is_rejected_before_filesystem_io(
         }
     )
     with pytest.raises(
-        TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"
+        TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"
     ):
         await runtime.create_writer().append_logs(invalid)
     await runtime.shutdown()
@@ -263,7 +263,7 @@ async def test_unknown_database_is_not_adopted(tmp_path: Path) -> None:
     before = path.read_bytes()
     runtime = create_sqlite_analytics_runtime(path, ())
     with pytest.raises(
-        TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"
+        TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"
     ):
         await runtime.ensure_ready()
     await runtime.shutdown()
@@ -328,7 +328,7 @@ async def test_batch_transaction_rolls_back_on_sql_failure(
         )
         await connection.commit()
     with pytest.raises(
-        TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"
+        TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"
     ):
         await runtime.create_writer().append_logs(batch)
     try:
@@ -356,7 +356,7 @@ async def test_corrupt_schema_is_unavailable(tmp_path: Path) -> None:
         await connection.commit()
     restarted = create_sqlite_analytics_runtime(path, ())
     with pytest.raises(
-        TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"
+        TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"
     ):
         await restarted.ensure_ready()
     await restarted.shutdown()
@@ -368,7 +368,7 @@ async def test_corrupt_database_errors_are_safe(tmp_path: Path) -> None:
     path.write_bytes(b"not a sqlite database")
     runtime = create_sqlite_analytics_runtime(path, ())
     with pytest.raises(
-        TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"
+        TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"
     ):
         await runtime.ensure_ready()
     await runtime.shutdown()

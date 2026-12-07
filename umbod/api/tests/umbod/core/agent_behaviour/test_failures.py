@@ -65,7 +65,7 @@ async def test_failed_configuration_read_never_seeds_defaults(phase: ReadPhase, 
             await store.get_configuration()
         assert captured.value is failure
     else:
-        with pytest.raises(StorageUnavailable, match="^storage_unavailable$"):
+        with pytest.raises(StorageUnavailable, match=r"^storage_unavailable$"):
             await store.get_configuration()
     database.session.assert_not_called()
 

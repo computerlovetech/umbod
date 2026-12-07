@@ -170,7 +170,7 @@ async def test_invalid_stored_document_fails_closed_and_cannot_be_overwritten(
     assert update_error.value.__context__ is None
 
     with pytest.raises(
-        SettingsStorageUnavailable, match="^System settings storage is unavailable$"
+        SettingsStorageUnavailable, match=r"^System settings storage is unavailable$"
     ) as reset_error:
         await service.reset_mcp_file_deletion_approval(_ADMINISTRATOR)
 
@@ -190,7 +190,7 @@ async def test_read_translates_typed_session_failure_without_leaking_details(
     monkeypatch.setattr(database, "read_session", fail_read)
 
     with pytest.raises(
-        SettingsStorageUnavailable, match="^System settings storage is unavailable$"
+        SettingsStorageUnavailable, match=r"^System settings storage is unavailable$"
     ) as failure:
         await DatabaseSystemSettingsStore(database).read()
 
@@ -248,7 +248,7 @@ async def test_update_sanitizes_invalid_merged_overrides_without_writing(
     command = UpdateSystemSettings.model_construct(require_mcp_file_deletion_approval=None)
 
     with pytest.raises(
-        SettingsStorageUnavailable, match="^System settings storage is unavailable$"
+        SettingsStorageUnavailable, match=r"^System settings storage is unavailable$"
     ) as failure:
         await DatabaseSystemSettingsStore(database).update(command)
 

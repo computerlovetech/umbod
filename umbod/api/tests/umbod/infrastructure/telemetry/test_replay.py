@@ -236,7 +236,7 @@ async def test_parse_failure_does_not_change_rows_or_expose_payload(runtime: Sql
     before = await _log_rows(runtime)
 
     replay = create_log_archive_replay(runtime)
-    with pytest.raises(ReplayNormalizationFailed, match="^Archived log normalization failed$") as failure:
+    with pytest.raises(ReplayNormalizationFailed, match=r"^Archived log normalization failed$") as failure:
         await replay.apply(_BATCH)
 
     assert failure.value.__context__ is None
@@ -271,7 +271,7 @@ async def test_preview_does_not_initialize_configured_runtime(tmp_path: Path) ->
 
 
 async def test_disabled_runtime_has_no_replay() -> None:
-    with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry archive replay is unavailable$"):
+    with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry archive replay is unavailable$"):
         create_log_archive_replay(create_disabled_analytics_runtime())
 
 
@@ -288,7 +288,7 @@ async def test_partial_write_failure_restores_prior_batch(runtime: SqliteAnalyti
             await connection.commit()
     before = await _log_rows(runtime)
 
-    with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
+    with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"):
         await create_log_archive_replay(runtime).apply(_BATCH)
 
     assert await _log_rows(runtime) == before

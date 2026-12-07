@@ -35,6 +35,7 @@ from .transport import (
     NoOAuthHttpAuthentication,
     OAuthHttpAuthentication,
     OAuthHttpRequest,
+    OAuthHttpResponse,
     OAuthHttpTransport,
 )
 from .validation import TokenResponse, parse_json, validated_url
@@ -135,33 +136,39 @@ class StoredPersonalOAuthRefreshProvider:
                 method="POST", url=grant.token_endpoint, body=SecretStr(urlencode(parameters)),
                 content_type="application/x-www-form-urlencoded", authentication=authentication,
             ), progress, "refresh")
-        if not 200 <= response.status < 300:
-            evidence = rejected_response("refresh", response.status).evidence
-            try:
-                denied = _definitive_denial(response.status, parse_json(response.body))
-            except (ValueError, TypeError):
-                denied = False
-            if denied:
-                raise PersonalOAuthRefreshDenied(evidence)
-            raise PersonalOAuthRefreshUncertain(evidence)
-        with oauth_failure_boundary("refresh", DownstreamHttpResponse(status_code=response.status)):
-            raw = parse_json(response.body)
-            token = TokenResponse.model_validate(raw)
-            if "error" in raw or token.token_type.lower() != "bearer" or token.expires_in <= 0:
-                raise ValueError("Unsupported refresh response")
-            scopes = parse_oauth_scopes(token.scope) if "scope" in raw else grant.granted_scopes
-            if not set(scopes).issubset(grant.granted_scopes):
-                raise ValueError("Expanded refresh scopes")
-            expiry = command.now + timedelta(seconds=token.expires_in)
-            if expiry <= command.now:
-                raise ValueError("Unsupported refresh expiry")
-            refresh_token = PresentPersonalRefreshToken(token=token.refresh_token) if "refresh_token" in raw else grant.refresh_token
-            renewed = PersonalOAuthGrant.model_validate({
-                **grant.model_dump(),
-                "issued_at": command.now,
-                "lifetime": ExpiringPersonalToken(expires_at=expiry),
-                "access_token": token.access_token,
-                "refresh_token": refresh_token,
-                "granted_scopes": scopes,
-            })
-            return authorize_personal_grant(renewed)
+        return _authorize_refresh_response(command, grant, response)
+
+
+def _authorize_refresh_response(
+    command: RefreshPersonalOAuth, grant: PersonalOAuthGrant, response: OAuthHttpResponse,
+) -> Authorized:
+    if not 200 <= response.status < 300:
+        evidence = rejected_response("refresh", response.status).evidence
+        try:
+            denied = _definitive_denial(response.status, parse_json(response.body))
+        except (ValueError, TypeError):
+            denied = False
+        if denied:
+            raise PersonalOAuthRefreshDenied(evidence)
+        raise PersonalOAuthRefreshUncertain(evidence)
+    with oauth_failure_boundary("refresh", DownstreamHttpResponse(status_code=response.status)):
+        raw = parse_json(response.body)
+        token = TokenResponse.model_validate(raw)
+        if "error" in raw or token.token_type.lower() != "bearer" or token.expires_in <= 0:
+            raise ValueError("Unsupported refresh response")
+        scopes = parse_oauth_scopes(token.scope) if "scope" in raw else grant.granted_scopes
+        if not set(scopes).issubset(grant.granted_scopes):
+            raise ValueError("Expanded refresh scopes")
+        expiry = command.now + timedelta(seconds=token.expires_in)
+        if expiry <= command.now:
+            raise ValueError("Unsupported refresh expiry")
+        refresh_token = PresentPersonalRefreshToken(token=token.refresh_token) if "refresh_token" in raw else grant.refresh_token
+        renewed = PersonalOAuthGrant.model_validate({
+            **grant.model_dump(),
+            "issued_at": command.now,
+            "lifetime": ExpiringPersonalToken(expires_at=expiry),
+            "access_token": token.access_token,
+            "refresh_token": refresh_token,
+            "granted_scopes": scopes,
+        })
+        return authorize_personal_grant(renewed)

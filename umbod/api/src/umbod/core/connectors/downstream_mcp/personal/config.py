@@ -25,13 +25,7 @@ class PersonalConnectionsConfig(ConfigModel):
         runtime: "RuntimeConfig", authentication: "AdminAuthConfig",
         mcp: "McpConfig", oidc: "OidcConfig",
     ) -> None:
-        if self.oauth_enabled:
-            if not self.enabled:
-                raise ValueError("Personal OAuth requires personal connections to be enabled")
-            if not persistence.is_durable:
-                raise ValueError("Personal OAuth requires persistent storage")
-            if not security.configuration_secret.strip():
-                raise ValueError("Personal OAuth requires a configured encryption secret")
+        self._validate_oauth_requirements(persistence, security)
         if not self.enabled:
             return
         namespace = self.identity_namespace
@@ -81,3 +75,15 @@ class PersonalConnectionsConfig(ConfigModel):
             )
         if oidc.provider == "azure_entra_id" and not oidc.tenant_id.strip():
             raise ValueError("Personal connections require an Entra tenant")
+
+    def _validate_oauth_requirements(
+        self, persistence: PersistenceDurability, security: "ConnectorSecurityConfig",
+    ) -> None:
+        if not self.oauth_enabled:
+            return
+        if not self.enabled:
+            raise ValueError("Personal OAuth requires personal connections to be enabled")
+        if not persistence.is_durable:
+            raise ValueError("Personal OAuth requires persistent storage")
+        if not security.configuration_secret.strip():
+            raise ValueError("Personal OAuth requires a configured encryption secret")

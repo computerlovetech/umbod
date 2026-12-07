@@ -1,3 +1,4 @@
+import re
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
@@ -137,7 +138,9 @@ async def test_public_resource_composition_sanitizes_every_read_stage(
         monkeypatch.setattr(DatabaseFilesystemServiceFactory, "content", Mock(return_value=service))
     try:
         async with Client(server) as client:
-            with pytest.raises(MCPError, match="filesystem_operation_failed: Filesystem operation failed.") as error:
+            with pytest.raises(
+                MCPError, match=re.escape("filesystem_operation_failed: Filesystem operation failed."),
+            ) as error:
                 await client.read_resource("umbod://filesystem/files/00000000-0000-0000-0000-000000000001")
         assert "SECRET" not in str(error.value)
         assert "/private/path" not in str(error.value)

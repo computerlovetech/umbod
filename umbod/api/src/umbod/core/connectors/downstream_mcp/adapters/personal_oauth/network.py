@@ -44,6 +44,49 @@ def response_failure_evidence(
     })
 
 
+def _prepare_request(command: OAuthHttpRequest) -> tuple[bytes, list[tuple[bytes, bytes]]]:
+    validated_url(command.url)
+    body = command.body.get_secret_value().encode("utf-8")
+    if len(body) > MAX_BODY_BYTES:
+        raise ValueError("Request too large")
+    headers = [(b"accept", b"application/json")]
+    if command.content_type:
+        headers.append((b"content-type", command.content_type.encode("ascii")))
+    if isinstance(command.authentication, BasicOAuthHttpAuthentication):
+        client_id = quote_plus(command.authentication.client_id.get_secret_value(), encoding="utf-8")
+        client_secret = quote_plus(command.authentication.client_secret.get_secret_value(), encoding="utf-8")
+        credentials = base64.b64encode(f"{client_id}:{client_secret}".encode("ascii"))
+        headers.append((b"authorization", b"Basic " + credentials))
+    return body, headers
+
+
+def _record_response_evidence(
+    response: httpcore.Response, downstream_response: DownstreamHttpResponse, progress: OAuthOperationProgress,
+) -> OAuthFailureEvidence | None:
+    progress.evidence = progress.evidence.model_copy(update={"downstream_response": downstream_response})
+    if not 200 <= response.status < 300:
+        evidence = rejected_response(progress.stage, response.status).evidence
+        progress.evidence = evidence
+        return evidence
+    return None
+
+
+async def _read_bounded_response(response: httpcore.Response) -> OAuthHttpResponse:
+    if 300 <= response.status < 400:
+        raise ValueError("Redirect is unsupported")
+    for key, value in response.headers:
+        if key.lower() == b"content-encoding" and value.lower() != b"identity":
+            raise ValueError("Encoded responses are unsupported")
+        if key.lower() == b"content-length" and int(value) > MAX_BODY_BYTES:
+            raise ValueError("Response too large")
+    content = bytearray()
+    async for chunk in response.aiter_stream():
+        if len(content) + len(chunk) > MAX_BODY_BYTES:
+            raise ValueError("Response too large")
+        content.extend(chunk)
+    return OAuthHttpResponse(status=response.status, body=bytes(content))
+
+
 class SafeOAuthHttpTransport:
     def __init__(self, pool: httpcore.AsyncConnectionPool, address_policy: McpAddressPolicy) -> None:
         self._pool = pool
@@ -67,42 +110,16 @@ class SafeOAuthHttpTransport:
         deadline: anyio.CancelScope | None = None
         downstream_response: DownstreamResponseEvidence = NoDownstreamResponse()
         try:
-            validated_url(command.url)
-            body = command.body.get_secret_value().encode("utf-8")
-            if len(body) > MAX_BODY_BYTES:
-                raise ValueError("Request too large")
-            headers = [(b"accept", b"application/json")]
-            if command.content_type:
-                headers.append((b"content-type", command.content_type.encode("ascii")))
-            if isinstance(command.authentication, BasicOAuthHttpAuthentication):
-                client_id = quote_plus(command.authentication.client_id.get_secret_value(), encoding="utf-8")
-                client_secret = quote_plus(command.authentication.client_secret.get_secret_value(), encoding="utf-8")
-                credentials = base64.b64encode(f"{client_id}:{client_secret}".encode("ascii"))
-                headers.append((b"authorization", b"Basic " + credentials))
+            body, headers = _prepare_request(command)
             with anyio.fail_after(20) as deadline:
                 async with self._pool.stream(
                     method=command.method, url=command.url, content=body, headers=headers,
                     extensions={"timeout": {"connect": 10.0, "read": 10.0, "write": 10.0, "pool": 10.0}},
                 ) as response:
                     downstream_response = DownstreamHttpResponse(status_code=response.status)
-                    progress.evidence = progress.evidence.model_copy(update={"downstream_response": downstream_response})
-                    if not 200 <= response.status < 300:
-                        evidence = rejected_response(progress.stage, response.status).evidence
-                        progress.evidence = evidence
+                    evidence = _record_response_evidence(response, downstream_response, progress)
                     try:
-                        if 300 <= response.status < 400:
-                            raise ValueError("Redirect is unsupported")
-                        for key, value in response.headers:
-                            if key.lower() == b"content-encoding" and value.lower() != b"identity":
-                                raise ValueError("Encoded responses are unsupported")
-                            if key.lower() == b"content-length" and int(value) > MAX_BODY_BYTES:
-                                raise ValueError("Response too large")
-                        content = bytearray()
-                        async for chunk in response.aiter_stream():
-                            if len(content) + len(chunk) > MAX_BODY_BYTES:
-                                raise ValueError("Response too large")
-                            content.extend(chunk)
-                        return OAuthHttpResponse(status=response.status, body=bytes(content))
+                        return await _read_bounded_response(response)
                     except cancelled_error as error:
                         cancellation = error
                         raise

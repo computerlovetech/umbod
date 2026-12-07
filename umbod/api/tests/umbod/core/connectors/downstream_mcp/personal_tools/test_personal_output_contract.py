@@ -27,7 +27,7 @@ async def test_approved_output_schema_requires_valid_structured_content(runtime_
     execution.transport.inventories[runtime_case.query.key] = PersonalToolInventory(tools=(tool,))
     execution.transport.results[(runtime_case.query.key, "read")] = PersonalToolResult(result=payload)
     command = execution.command.model_copy(update={"inventory_revision": (await read_available(runtime_case.bundle, runtime_case.query))[0].inventory_revision, "fingerprint": contract_fingerprint(tool)})
-    with pytest.raises(PersonalRuntimeUnavailable, match="^Personal tool unavailable$"):
+    with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tool unavailable$"):
         await execution.runtime.execute(command)
     assert len(execution.transport.calls) == 1
 

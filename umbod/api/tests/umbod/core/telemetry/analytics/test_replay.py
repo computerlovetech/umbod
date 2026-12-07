@@ -54,7 +54,7 @@ async def test_projection_failure_is_sanitized_and_leaves_projection(
     try:
         raise RuntimeError("private surrounding failure")
     except RuntimeError:
-        with pytest.raises(ReplayNormalizationFailed, match="^Archived log normalization failed$") as failure:
+        with pytest.raises(ReplayNormalizationFailed, match=r"^Archived log normalization failed$") as failure:
             await project(ReplayBatch(batch_id=1))
 
     assert failure.value.__cause__ is None

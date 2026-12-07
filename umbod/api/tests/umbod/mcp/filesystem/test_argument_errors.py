@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from typing import Any, Callable, Literal
 from uuid import UUID
 
@@ -132,7 +133,7 @@ async def test_unknown_fields_report_only_known_parent(location: str) -> None:
 @pytest.mark.parametrize("content", [{}, {"encoding": SENTINEL}])
 @pytest.mark.asyncio
 async def test_missing_or_invalid_content_discriminator_names_declared_field(content: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="content.encoding: Use utf-8 or base64") as caught:
+    with pytest.raises(ValidationError, match=re.escape("content.encoding: Use utf-8 or base64")) as caught:
         await _model_tool(UploadCommand).run({
             "parent_id": NODE_ID, "name": "file", "metadata": {}, "content": content,
         })

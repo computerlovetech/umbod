@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import re
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
@@ -92,7 +93,13 @@ async def test_template_only_no_read_tool_or_file_enumeration(filesystem_mcp: Fi
 async def test_invalid_text_has_safe_resource_error(filesystem_invocation_mcp: FilesystemMcp) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         published = await publish(client, b"\xffSECRET", "text/plain")
-        with pytest.raises(MCPError, match="filesystem_read_invalid_encoding: File is not valid UTF-8. Use an authorized HTTP download to retrieve the original bytes.") as error:
+        with pytest.raises(
+            MCPError,
+            match=re.escape(
+                "filesystem_read_invalid_encoding: File is not valid UTF-8. "
+                "Use an authorized HTTP download to retrieve the original bytes."
+            ),
+        ) as error:
             await client.read_resource(file_resource_uri(UUID(published["id"])))
     assert "base64" not in str(error.value)
     assert "SECRET" not in str(error.value)

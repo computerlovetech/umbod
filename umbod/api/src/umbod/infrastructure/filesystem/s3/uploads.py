@@ -94,25 +94,7 @@ class S3UploadTransfer:
                         raise UploadLengthMismatch()
                     if metadata.ContentType != request.content_type:
                         raise UploadMediaTypeMismatch()
-                    body = response["Body"]
-                    digest = hashlib.sha256()
-                    size = 0
-                    while True:
-                        chunk = await finish(body.read(min(65536, request.size_bytes - size + 1)))
-                        if not isinstance(chunk, bytes) or len(chunk) > 65536:
-                            raise StorageFailure("Invalid upload response")
-                        size += len(chunk)
-                        if size > request.size_bytes:
-                            raise UploadLengthMismatch()
-                        if not chunk:
-                            break
-                        digest.update(chunk)
-                    if size != request.size_bytes:
-                        raise UploadLengthMismatch()
-                    return UploadedContent(
-                        content=ContentRef(key=request.transfer.storage_key, size=size),
-                        receipt=VerifiedReceipt(size_bytes=size, sha256=digest.hexdigest()),
-                    )
+                    return await _verify_transfer_body(response["Body"], request)
                 finally:
                     for response in responses:
                         if isinstance(response, dict) and isinstance(response.get("Body"), ResponseBody):
@@ -121,3 +103,24 @@ class S3UploadTransfer:
             raise
         except Exception:
             raise StorageFailure("Cannot verify upload content") from None
+
+
+async def _verify_transfer_body(body: ResponseBody, request: ExternalTransferRequest) -> UploadedContent:
+    digest = hashlib.sha256()
+    size = 0
+    while True:
+        chunk = await finish(body.read(min(65536, request.size_bytes - size + 1)))
+        if not isinstance(chunk, bytes) or len(chunk) > 65536:
+            raise StorageFailure("Invalid upload response")
+        size += len(chunk)
+        if size > request.size_bytes:
+            raise UploadLengthMismatch()
+        if not chunk:
+            break
+        digest.update(chunk)
+    if size != request.size_bytes:
+        raise UploadLengthMismatch()
+    return UploadedContent(
+        content=ContentRef(key=request.transfer.storage_key, size=size),
+        receipt=VerifiedReceipt(size_bytes=size, sha256=digest.hexdigest()),
+    )

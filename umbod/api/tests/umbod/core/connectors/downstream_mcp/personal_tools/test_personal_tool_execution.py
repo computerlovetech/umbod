@@ -62,7 +62,7 @@ async def test_missing_context_and_disabled_runtime_never_fall_back(runtime_case
     unavailable_runtime = runtime_for_caller(execution, UnavailablePersonalCaller(kind="unavailable"))
     for runtime in (unavailable_runtime, DisabledPersonalToolRuntime()):
 
-        with pytest.raises(PersonalRuntimeUnavailable, match="^Personal tool unavailable$"):
+        with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tool unavailable$"):
             await runtime.execute(execution.command)
     assert execution.transport.calls == []
 
@@ -170,5 +170,5 @@ async def test_downstream_error_without_content_is_preserved(runtime_case: Runti
 async def test_malformed_results_are_rejected(runtime_case: RuntimeCase, result: dict[str, object]) -> None:
     execution = await execution_case(runtime_case)
     execution.transport.results[(runtime_case.query.key, "read")] = PersonalToolResult(result=result)
-    with pytest.raises(PersonalRuntimeUnavailable, match="^Personal tool unavailable$"):
+    with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tool unavailable$"):
         await execution.runtime.execute(execution.command)

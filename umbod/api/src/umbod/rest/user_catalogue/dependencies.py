@@ -30,7 +30,7 @@ from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
-from umbod.core.user_catalogue.read_state import plan_catalogue_state
+from umbod.core.user_catalogue.read_state import CatalogueReadState, plan_catalogue_state
 from umbod.core.user_catalogue.readiness import RequestConnectorReadiness
 from umbod.core.user_catalogue.shared import IndexedCapabilityPermissions, SharedCatalogueSource
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import OAuthPolicy
@@ -49,6 +49,44 @@ def get_personal_catalogue_store_supplier(
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
 ) -> PersonalCatalogueStoreSupplier:
     return factories.personal_catalogue_stores
+
+
+async def _project_personal_catalogue(
+    resolution: ResolvedPersonalIdentity,
+    group_ids: tuple[str, ...],
+    definitions: tuple[ConnectorDefinitionModel, ...],
+    state: CatalogueReadState,
+    supplier: PersonalCatalogueStoreSupplier,
+    descriptions: ConnectorCapabilityDescriptionOverrideStore,
+    oauth_policy: OAuthPolicy,
+) -> tuple[InMemoryCatalogueSource, dict[CapabilityNameKey, str]]:
+    stores = await supplier.create()
+    granted_connectors: set[str] = set()
+    for group_id in group_ids:
+        granted_connectors.update((await state.permissions.list_group_permissions(group_id)).connector_ids)
+    selected_definitions = tuple([
+        definition for definition in sorted(definitions, key=lambda item: item.connector_id)
+        if uses_personal_oauth(definition) and definition.connector_id in granted_connectors
+        and await state.publishing.is_published(definition.connector_id)
+    ])
+    described_definitions: list[ConnectorDefinitionModel] = []
+    for definition in selected_definitions:
+        override = await descriptions.get(ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=definition.connector_id))
+        described_definitions.append(definition.model_copy(update={"capability_description": override.description}) if isinstance(override, OverriddenCapabilityDescription) else definition)
+    personal_source = PersonalCatalogueSource(
+        tuple(described_definitions), stores.personal_tool_discovery, resolution.principal,
+        oauth_policy.enabled, utc_clock,
+    )
+    personal_connectors = await personal_source.list_connectors()
+    source = InMemoryCatalogueSource(personal_connectors)
+    by_id = {definition.connector_id: definition for definition in definitions}
+    names: dict[CapabilityNameKey, str] = {}
+    for connector in personal_connectors:
+        for capability in connector.capabilities:
+            names[("downstream_mcp", connector.connector_id, "tool", capability.key)] = mangle_public_tool_name(
+                by_id[connector.connector_id].tool_name_prefix, capability.key,
+            )
+    return source, names
 
 
 async def get_user_catalogue(
@@ -132,34 +170,12 @@ async def get_user_catalogue(
             if identity.capability_kind == "prompt" else identity.capability_key
         )
         names[("downstream_mcp", identity.connector_id, identity.capability_kind, identity.capability_key)] = name
-    if settings.personal_connections.enabled:
-        resolution = captured.personal_identity
-        if isinstance(resolution, ResolvedPersonalIdentity):
-            stores = await supplier.create()
-            granted_connectors: set[str] = set()
-            for group_id in groups.group_ids:
-                granted_connectors.update((await state.permissions.list_group_permissions(group_id)).connector_ids)
-            selected_definitions = tuple([
-                definition for definition in sorted(definition_list.definitions, key=lambda item: item.connector_id)
-                if uses_personal_oauth(definition) and definition.connector_id in granted_connectors
-                and await publishing.is_published(definition.connector_id)
-            ])
-            described_definitions: list[ConnectorDefinitionModel] = []
-            for definition in selected_definitions:
-                override = await descriptions.get(ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=definition.connector_id))
-                described_definitions.append(definition.model_copy(update={"capability_description": override.description}) if isinstance(override, OverriddenCapabilityDescription) else definition)
-            personal_source = PersonalCatalogueSource(
-                tuple(described_definitions), stores.personal_tool_discovery, resolution.principal,
-                oauth_policy.enabled, utc_clock,
-            )
-            personal_connectors = await personal_source.list_connectors()
-            sources.append(InMemoryCatalogueSource(personal_connectors))
-            by_id = {definition.connector_id: definition for definition in definition_list.definitions}
-            for connector in personal_connectors:
-                for capability in connector.capabilities:
-                    names[("downstream_mcp", connector.connector_id, "tool", capability.key)] = mangle_public_tool_name(
-                        by_id[connector.connector_id].tool_name_prefix, capability.key,
-                    )
+    if settings.personal_connections.enabled and isinstance(resolution := captured.personal_identity, ResolvedPersonalIdentity):
+        personal_source, personal_names = await _project_personal_catalogue(
+            resolution, groups.group_ids, definition_list.definitions, state, supplier, descriptions, oauth_policy,
+        )
+        sources.append(personal_source)
+        names.update(personal_names)
     namespace = PersonalNamespace(definition_list.definitions)
     blocked = duplicate_names(names)
     personal_ids = {

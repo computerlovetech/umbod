@@ -88,7 +88,7 @@ async def test_agent_grant_read_failures_reject_the_call_without_retaining_priva
 ) -> None:
     reader = _FailingGrantReader(error_type("private grant-store details"))
 
-    with pytest.raises(AuthorizationError, match="^Agent capability permissions are unavailable$") as denied:
+    with pytest.raises(AuthorizationError, match=r"^Agent capability permissions are unavailable$") as denied:
         await _dispatch_agent_call(reader)
 
     assert denied.value.__cause__ is None

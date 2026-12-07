@@ -184,7 +184,7 @@ async def test_first_cancellation_takes_precedence_over_late_sdk_failure() -> No
     task.cancel("second cancellation")
     backend.release.set()
 
-    with pytest.raises(asyncio.CancelledError, match="^first cancellation$") as raised:
+    with pytest.raises(asyncio.CancelledError, match=r"^first cancellation$") as raised:
         await asyncio.wait_for(task, 2)
 
     assert raised.value.__suppress_context__

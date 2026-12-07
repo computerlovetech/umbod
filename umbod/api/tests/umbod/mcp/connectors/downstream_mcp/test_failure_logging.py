@@ -16,7 +16,7 @@ from fastmcp.server.providers.proxy import ProxyTool
 from umbod.logging import create_application_failure_signal
 from umbod.core.invocation.failure_evidence import current_invocation_failure
 
-from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
+from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import ExecutionCase, execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import provider_for
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthUnavailable
@@ -212,6 +212,31 @@ async def test_shared_access_rejection_does_not_invoke_the_proxy(
     assert raised.value is rejection
 
 
+def _script_personal_transport_failure(
+    execution: ExecutionCase, monkeypatch: pytest.MonkeyPatch, reason: str, stage: str,
+) -> None:
+    result_key = (execution.case.query.key, "read")
+    if reason == "invalid_output":
+        execution.transport.results[result_key] = PersonalToolResult(result={"content": [{"type": "text", "text": SENSITIVE}], "structuredContent": SENSITIVE})
+        return
+    if reason == "downstream_tool_error":
+        execution.transport.results[result_key] = PersonalToolResult(result={"content": [{"type": "text", "text": SENSITIVE}], "isError": True, "_meta": {"secret": SENSITIVE}})
+        return
+
+    async def fail(command: PersonalToolCall) -> PersonalToolResult:
+        if reason == "authorization_rejected":
+            raise PersonalAuthorizationRejected(SENSITIVE)
+        if reason == "authorization_health_unavailable":
+            raise PersonalAuthorizationHealthUnavailable(SENSITIVE)
+        if reason == "runtime_failure":
+            raise RuntimeError(SENSITIVE)
+        if reason == "transport_failure":
+            raise PersonalRuntimeUnavailable(SENSITIVE)
+        raise PersonalRuntimeUnavailable(SENSITIVE, diagnostic=InvocationFailureDiagnostic(execution_mode="personal", stage=stage, reason=reason))
+
+    monkeypatch.setattr(execution.transport, "call_tool", fail)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reason,stage", [("context_unavailable", "context"), ("admission_denied", "admission"), ("invalid_arguments", "arguments"), ("contract_mismatch", "arguments"), ("invalid_output", "output"), ("authorization_rejected", "authorization"), ("authorization_health_unavailable", "authorization"), ("transport_failure", "transport"), ("runtime_failure", "runtime"), ("contract_mismatch", "transport"), ("target_expired", "transport"), ("timeout", "transport"), ("downstream_tool_error", "downstream")])
 async def test_personal_failures_enrich_normal_stdout_completion(runtime_case: RuntimeCase, configured_signals: McpSignals, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, reason: str, stage: str) -> None:
@@ -228,25 +253,11 @@ async def test_personal_failures_enrich_normal_stdout_completion(runtime_case: R
         arguments = {"value": 12}
     elif reason == "contract_mismatch" and stage == "arguments":
         held.parameters = {"type": "invalid-schema-type"}
-    elif reason == "invalid_output":
-        execution.transport.results[(runtime_case.query.key, "read")] = PersonalToolResult(result={"content": [{"type": "text", "text": SENSITIVE}], "structuredContent": SENSITIVE})
-    elif reason == "downstream_tool_error":
-        execution.transport.results[(runtime_case.query.key, "read")] = PersonalToolResult(result={"content": [{"type": "text", "text": SENSITIVE}], "isError": True, "_meta": {"secret": SENSITIVE}})
     else:
-        async def fail(command: PersonalToolCall) -> PersonalToolResult:
-            if reason == "authorization_rejected":
-                raise PersonalAuthorizationRejected(SENSITIVE)
-            if reason == "authorization_health_unavailable":
-                raise PersonalAuthorizationHealthUnavailable(SENSITIVE)
-            if reason == "runtime_failure":
-                raise RuntimeError(SENSITIVE)
-            if reason == "transport_failure":
-                raise PersonalRuntimeUnavailable(SENSITIVE)
-            raise PersonalRuntimeUnavailable(SENSITIVE, diagnostic=InvocationFailureDiagnostic(execution_mode="personal", stage=stage, reason=reason))
-        monkeypatch.setattr(execution.transport, "call_tool", fail)
+        _script_personal_transport_failure(execution, monkeypatch, reason, stage)
     if reason == "invalid_arguments" or (reason == "contract_mismatch" and stage == "arguments"):
         failure_type = ToolValidationError if reason == "invalid_arguments" else RuntimeError
-        with pytest.raises(failure_type, match="^Personal tool unavailable$"):
+        with pytest.raises(failure_type, match=r"^Personal tool unavailable$"):
             await held.run(arguments)
     else:
         result = await held.run(arguments)

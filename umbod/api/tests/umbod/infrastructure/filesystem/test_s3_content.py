@@ -347,7 +347,7 @@ async def test_malformed_sdk_timestamp_becomes_storage_failure(
         }, shape)
 
     monkeypatch.setattr(FakeClient, "get_object", parse_response)
-    with pytest.raises(StorageFailure, match="^Cannot read content object$"):
+    with pytest.raises(StorageFailure, match=r"^Cannot read content object$"):
         await collect(content.get("a" * 32))
     assert backend.active == 0
 

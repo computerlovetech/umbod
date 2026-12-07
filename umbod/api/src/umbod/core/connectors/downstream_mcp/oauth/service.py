@@ -138,7 +138,7 @@ class OAuthService:
                 self.host.set_authorized(key, True)
                 await self.host.reconnect(key)
             # nosemgrep: python.no-catch-all
-            except Exception as exc:  # noqa: BLE001 - detached task owns failure state and redirect settlement
+            except Exception as exc:
                 authorized = session.token_received
                 self.results[key] = "discovery_failed" if authorized else "failed"
                 stage = "discovery" if authorized else self.stages.get(key, "authorization")
@@ -311,7 +311,7 @@ class OAuthService:
         try:
             outcome = await self._refresh(key)
         # nosemgrep: python.no-catch-all
-        except Exception as exc:  # noqa: BLE001 - refresh boundary must redact storage, transport and reconnect failures
+        except Exception as exc:
             failure = self.failure_message(exc)
         else:
             if outcome is _RefreshOutcome.REFRESHED:

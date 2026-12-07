@@ -314,15 +314,20 @@ class InMemoryDownstreamConnectorUnitOfWork:
             await self._activations.reconcile(
                 "downstream_mcp", command.definition.connector_id, "tool", command.activation.operation_names
             )
+        await self._apply_publication_mutation(command)
+
+        if isinstance(command, ReplaceDownstreamConnectorAggregate):
+            await self._validate_namespace(command.definition, command.native_identities, False)
+
+    async def _apply_publication_mutation(
+        self, command: CreateDownstreamConnectorAggregate | ReplaceDownstreamConnectorAggregate
+    ) -> None:
         if not isinstance(command.publication, PreservePublication):
             self._phase("publication")
             if isinstance(command.publication, UnpublishConnector):
                 await self._publishing.unpublish_connector(command.definition.connector_id)
             elif isinstance(command.publication, DeletePublication):
                 await self._publishing.delete_connector(command.definition.connector_id)
-
-        if isinstance(command, ReplaceDownstreamConnectorAggregate):
-            await self._validate_namespace(command.definition, command.native_identities, False)
 
     async def _definition(self, connector_id: str) -> ConnectorDefinition:
         result = await self._definitions.get(ConnectorIdQuery(connector_id=connector_id))

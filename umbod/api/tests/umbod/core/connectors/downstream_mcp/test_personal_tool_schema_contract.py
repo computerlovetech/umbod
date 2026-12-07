@@ -51,7 +51,7 @@ def test_schema_keywords_are_not_interpreted_inside_properties_or_default_data()
     {"$ref": "#/additionalProperties/private-invalid-member", "additionalProperties": False},
 ])
 def test_invalid_draft_schema_or_pointer_is_reported_without_private_details(schema: ValidatedJsonObject) -> None:
-    with pytest.raises(PersonalToolPolicyInvalid, match="^Invalid or unresolved contract schema$") as failure:
+    with pytest.raises(PersonalToolPolicyInvalid, match=r"^Invalid or unresolved contract schema$") as failure:
         validate_contract_schema(schema)
 
     assert failure.value.__context__ is None
@@ -65,7 +65,7 @@ def test_schema_checker_limit_failures_are_safe_rejections(
         raise failure_type("Private schema details")
 
     monkeypatch.setattr(Draft202012Validator, "check_schema", staticmethod(fail_check))
-    with pytest.raises(PersonalToolPolicyInvalid, match="^Invalid or unresolved contract schema$") as failure:
+    with pytest.raises(PersonalToolPolicyInvalid, match=r"^Invalid or unresolved contract schema$") as failure:
         validate_contract_schema({"type": "string"})
 
     assert failure.value.__context__ is None
@@ -76,7 +76,7 @@ def test_unexpected_schema_checker_failure_is_not_an_input_rejection(monkeypatch
         raise RuntimeError("Checker failed unexpectedly")
 
     monkeypatch.setattr(Draft202012Validator, "check_schema", staticmethod(fail_check))
-    with pytest.raises(RuntimeError, match="^Checker failed unexpectedly$"):
+    with pytest.raises(RuntimeError, match=r"^Checker failed unexpectedly$"):
         validate_contract_schema({"type": "string"})
 
 

@@ -71,7 +71,7 @@ async def test_sqlite_runtime_reports_inaccessible_database_as_startup_failure(t
     config = AppConfig(connector_store={'type': 'sqlite', 'sqlite_path': str(database_path)}).connector_store
     runtime = ConfiguredPersistenceRuntimeProvider(config).create()
     try:
-        with pytest.raises(PersistenceStartupError, match='^SQLite database could not be made ready$'):
+        with pytest.raises(PersistenceStartupError, match=r'^SQLite database could not be made ready$'):
             await runtime.readiness.ensure_ready()
     finally:
         await runtime.shutdown()

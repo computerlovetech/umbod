@@ -2,7 +2,7 @@ from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 
 from .development_identity import local_personal_identity_enabled
 from .identity_models import (
-    AbsentIssuer, DeclaredIssuer, ObservedIdentityString,
+    AbsentIssuer, DeclaredIssuer, MalformedIssuer, ObservedIdentityString,
     PersonalIdentityFacts, PersonalIdentityPolicy, PersonalIdentityRejection,
     PersonalIdentityResolution, ResolvedPersonalIdentity, UnresolvedPersonalIdentity,
 )
@@ -32,10 +32,7 @@ def canonical_principal(
         return ResolvedPersonalIdentity(principal=CanonicalPrincipal(
             namespace=policy.identity_namespace, subject=facts.subject.value,
         ))
-    if isinstance(facts.issuer, DeclaredIssuer):
-        if not policy.expected_issuer or facts.issuer.value != policy.expected_issuer:
-            return UnresolvedPersonalIdentity(reason=PersonalIdentityRejection.ISSUER)
-    elif not (isinstance(facts.issuer, AbsentIssuer) and policy.provider == "google"):
+    if _issuer_is_rejected(policy, facts.issuer):
         return UnresolvedPersonalIdentity(reason=PersonalIdentityRejection.ISSUER)
     if policy.provider == "azure_entra_id":
         if not isinstance(facts.tenant_id, ObservedIdentityString) or facts.tenant_id.value != policy.expected_tenant or not facts.tenant_id.value.strip():
@@ -52,3 +49,11 @@ def canonical_principal(
     return ResolvedPersonalIdentity(principal=CanonicalPrincipal(
         namespace=policy.identity_namespace, subject=subject,
     ))
+
+
+def _issuer_is_rejected(
+    policy: PersonalIdentityPolicy, issuer: AbsentIssuer | DeclaredIssuer | MalformedIssuer,
+) -> bool:
+    if isinstance(issuer, DeclaredIssuer):
+        return not policy.expected_issuer or issuer.value != policy.expected_issuer
+    return not (isinstance(issuer, AbsentIssuer) and policy.provider == "google")

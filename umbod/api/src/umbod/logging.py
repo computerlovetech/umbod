@@ -425,24 +425,32 @@ def _normalize_bounded_value(value: Any, depth: int, budget: list[int]) -> Any:
     if type(value) is str:
         return value if len(value) <= _MAX_METADATA_TEXT else _OMITTED
     if type(value) is dict:
-        result: dict[str, Any] = {}
-        for key, item in islice(value.items(), _MAX_METADATA_ITEMS):
-            if isinstance(key, StrEnum):
-                key = str.__str__(key)
-            if type(key) is str and len(key) <= _MAX_METADATA_KEY_TEXT:
-                result[key] = _normalize_bounded_value(item, depth + 1, budget)
-            if budget[0] <= 0:
-                break
-        if len(value) > len(result):
-            result["logging.metadata.omitted"] = True
-        return result
+        return _normalize_bounded_mapping(value, depth, budget)
     if type(value) in (list, tuple):
-        result_items = []
-        for item in islice(value, _MAX_METADATA_ITEMS):
-            result_items.append(_normalize_bounded_value(item, depth + 1, budget))
-            if budget[0] <= 0:
-                break
-        if len(value) > len(result_items):
-            result_items.append(_OMITTED)
-        return result_items
+        return _normalize_bounded_sequence(value, depth, budget)
     return _OMITTED
+
+
+def _normalize_bounded_mapping(value: dict[Any, Any], depth: int, budget: list[int]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, item in islice(value.items(), _MAX_METADATA_ITEMS):
+        if isinstance(key, StrEnum):
+            key = str.__str__(key)
+        if type(key) is str and len(key) <= _MAX_METADATA_KEY_TEXT:
+            result[key] = _normalize_bounded_value(item, depth + 1, budget)
+        if budget[0] <= 0:
+            break
+    if len(value) > len(result):
+        result["logging.metadata.omitted"] = True
+    return result
+
+
+def _normalize_bounded_sequence(value: list[Any] | tuple[Any, ...], depth: int, budget: list[int]) -> list[Any]:
+    result: list[Any] = []
+    for item in islice(value, _MAX_METADATA_ITEMS):
+        result.append(_normalize_bounded_value(item, depth + 1, budget))
+        if budget[0] <= 0:
+            break
+    if len(value) > len(result):
+        result.append(_OMITTED)
+    return result

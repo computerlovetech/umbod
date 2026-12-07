@@ -65,22 +65,24 @@ def _validate_oidc_recipe(operator: OperatorSettings, auth_recipe: str) -> None:
         )
 
 
-def validate_operator(operator: OperatorSettings, auth_recipe: str) -> None:
-    if resolve_personal_connections_enabled(operator):
-        namespace = operator.personal_connections_identity_namespace
-        if not namespace.strip() or namespace != namespace.strip():
-            raise ValueError(
-                "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"
-            )
-        if auth_recipe == "none":
-            raise ValueError("Personal connections require authenticated REST access")
-        if auth_recipe == "dev" and (
-            not namespace.startswith("test:")
-            or not namespace.removeprefix("test:").strip()
-        ):
-            raise ValueError(
-                "Development personal connections require a test: identity namespace"
-            )
+def _validate_personal_connections(operator: OperatorSettings, auth_recipe: str) -> None:
+    if not resolve_personal_connections_enabled(operator):
+        return
+    namespace = operator.personal_connections_identity_namespace
+    if not namespace.strip() or namespace != namespace.strip():
+        raise ValueError("UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required")
+    if auth_recipe == "none":
+        raise ValueError("Personal connections require authenticated REST access")
+    if auth_recipe == "dev" and (
+        not namespace.startswith("test:")
+        or not namespace.removeprefix("test:").strip()
+    ):
+        raise ValueError(
+            "Development personal connections require a test: identity namespace"
+        )
+
+
+def _validate_user_profile(operator: OperatorSettings, auth_recipe: str) -> None:
     profile = UserProfileConfig(
         mode=operator.user_profile_mode,
         jwt_header_name=operator.user_profile_jwt_header,
@@ -94,6 +96,9 @@ def validate_operator(operator: OperatorSettings, auth_recipe: str) -> None:
         operator.profile != "production" or auth_recipe not in _OIDC_AUTH_RECIPES
     ):
         raise ValueError("ID-token profiles require real production JWT authentication")
+
+
+def _validate_distinct_ports(operator: OperatorSettings) -> None:
     ports = (
         ("UMBOD_REST_PORT", operator.rest_port),
         ("UMBOD_REST_METRICS_PORT", operator.rest_metrics_port),
@@ -106,8 +111,9 @@ def validate_operator(operator: OperatorSettings, auth_recipe: str) -> None:
         for other_name, other_port in ports[index + 1 :]:
             if port == other_port:
                 raise ValueError(f"{other_name} must be distinct from {name}")
-    if operator.profile == "production" and not operator.root_secret.strip():
-        raise ValueError("UMBOD_ROOT_SECRET is required in production")
+
+
+def _validate_otlp_auth(operator: OperatorSettings) -> None:
     if operator.otlp_allow_unauthenticated and operator.profile != "local":
         raise ValueError(
             "UMBOD_OTLP_ALLOW_UNAUTHENTICATED is only allowed with UMBOD_PROFILE=local"
@@ -119,9 +125,17 @@ def validate_operator(operator: OperatorSettings, auth_recipe: str) -> None:
             )
         if any(character.isspace() for character in operator.otlp_bearer_token):
             raise ValueError("UMBOD_OTLP_BEARER_TOKEN must not contain whitespace")
+
+
+def validate_operator(operator: OperatorSettings, auth_recipe: str) -> None:
+    _validate_personal_connections(operator, auth_recipe)
+    _validate_user_profile(operator, auth_recipe)
+    _validate_distinct_ports(operator)
+    if operator.profile == "production" and not operator.root_secret.strip():
+        raise ValueError("UMBOD_ROOT_SECRET is required in production")
+    _validate_otlp_auth(operator)
     if auth_recipe in _OIDC_AUTH_RECIPES:
         _validate_oidc_recipe(operator, auth_recipe)
-        return
 
 
 def resolve_local_test_subject(operator: OperatorSettings) -> str:

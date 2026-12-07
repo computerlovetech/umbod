@@ -89,7 +89,7 @@ class DownstreamConnectorPreparation:
         except (ValidationError, ValueError):
             raise DownstreamConnectorValidationError(
                 DownstreamConnectorValidationFailed(code="invalid_mcp_protocol")
-            )
+            ) from None
         return PreparedCatalogConnector(
             definition=definition,
             credential=(credential.model_copy(update={"authorization": result.oauth_authorization})

@@ -68,7 +68,7 @@ async def test_query_reports_driver_failure_inside_open_session(
     async with database.read_session() as session:
         with monkeypatch.context() as patch:
             patch.setattr(aiosqlite.Cursor if backend == "sqlite" else AsyncCursor, "fetchone", fail_fetch)
-            with pytest.raises(PersistenceOperationError, match="^Persistence operation failed$") as failure:
+            with pytest.raises(PersistenceOperationError, match=r"^Persistence operation failed$") as failure:
                 await session.find_one(records, Query(NoFilter(), AllFields(), Unordered()))
     _assert_sanitized(failure.value)
 
@@ -88,7 +88,7 @@ async def test_mutation_reports_driver_failure_inside_open_session(
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         with monkeypatch.context() as patch:
             patch.setattr(aiosqlite.Connection if backend == "sqlite" else AsyncCursor, "execute", fail_execute)
-            with pytest.raises(PersistenceOperationError, match="^Persistence operation failed$") as failure:
+            with pytest.raises(PersistenceOperationError, match=r"^Persistence operation failed$") as failure:
                 await session.insert(records, InsertCommand(row=row("record")))
     _assert_sanitized(failure.value)
 
@@ -96,7 +96,7 @@ async def test_mutation_reports_driver_failure_inside_open_session(
 @pytest.mark.asyncio
 async def test_sqlite_unopenable_database_maps_checkout_at_port_only(tmp_path: Path) -> None:
     database = create_unpooled_sqlite_database(str(tmp_path / "absent" / "db.sqlite"), create_parent_dirs=False)
-    with pytest.raises(PersistenceOperationError, match="^Persistence operation failed$"):
+    with pytest.raises(PersistenceOperationError, match=r"^Persistence operation failed$"):
         async with database.read_session():
             pytest.fail("an unopenable database must not yield a reader")
     with pytest.raises(sqlite3.OperationalError, match="unable to open"):
@@ -179,7 +179,7 @@ async def test_missing_backing_table_reports_persistence_unavailable(
     records, _, _, _ = table("missing_backing_table")
     recovery, _, _, _ = table("driver_recovery")
     await database.ensure_schema((recovery,))
-    with pytest.raises(PersistenceOperationError, match="^Persistence operation failed$"):
+    with pytest.raises(PersistenceOperationError, match=r"^Persistence operation failed$"):
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.find_one(records, Query(NoFilter(), AllFields(), Unordered()))
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

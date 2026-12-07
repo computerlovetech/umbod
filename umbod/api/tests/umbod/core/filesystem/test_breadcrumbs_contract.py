@@ -118,7 +118,7 @@ async def test_missing_node_after_successful_authorization_is_storage_failure(co
         return nodes[node_id]
 
     context.namespace.get_node.side_effect = get_node
-    with pytest.raises(StorageFailure, match="^Invalid filesystem ancestry$"):
+    with pytest.raises(StorageFailure, match=r"^Invalid filesystem ancestry$"):
         await context.service.get_breadcrumbs(caller("alice"), context.target.id)
 
 

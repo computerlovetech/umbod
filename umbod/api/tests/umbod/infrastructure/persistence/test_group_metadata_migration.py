@@ -173,7 +173,7 @@ async def test_failed_instance_backfill_rolls_back_and_can_be_retried(
         with monkeypatch.context() as patch:
             patch.setattr(legacy_schema, "uuid4", lambda: repeated_id)
             with pytest.raises(
-                PersistenceStartupError, match="^SQLite database could not be made ready$"
+                PersistenceStartupError, match=r"^SQLite database could not be made ready$"
             ):
                 await runtime.readiness.ensure_ready()
 

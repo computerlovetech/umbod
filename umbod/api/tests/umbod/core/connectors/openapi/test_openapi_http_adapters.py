@@ -166,7 +166,7 @@ async def test_outbound_transport_denies_destination_without_streaming() -> None
         update={"url": "http://api.example.test/private?token=query-canary"}
     )
 
-    with pytest.raises(OutboundPolicyError, match="^destination_denied$") as caught:
+    with pytest.raises(OutboundPolicyError, match=r"^destination_denied$") as caught:
         await StreamingOutboundOperationAdapter(client).send(request)
 
     assert client.calls == []
@@ -179,7 +179,7 @@ async def test_outbound_transport_denies_every_redirect_before_consuming_body(st
     response = FakeStreamResponse(status, {}, (b"upstream-body-canary",))
     response.aiter_bytes = Mock(side_effect=AssertionError("body consumed"))
 
-    with pytest.raises(OutboundRedirectError, match="^redirect_denied$"):
+    with pytest.raises(OutboundRedirectError, match=r"^redirect_denied$"):
         await StreamingOutboundOperationAdapter(RecordingAsyncHttpClient(response)).send(
             _outbound_request(False)
         )
@@ -246,7 +246,7 @@ async def test_outbound_tls_failure_captures_underlying_cause_as_evidence(
                 raise HttpTlsError("connect-canary") from cause
             except HttpTlsError as source_error:
                 transport = StreamingOutboundOperationAdapter(RaisingAsyncHttpClient(source_error))
-                with pytest.raises(OutboundTlsError, match="^outbound_tls_failed$") as caught:
+                with pytest.raises(OutboundTlsError, match=r"^outbound_tls_failed$") as caught:
                     await transport.send(_outbound_request(False))
         evidence = current_invocation_failure()
 
@@ -367,9 +367,9 @@ def test_destination_policy_normalizes_an_exact_approved_https_host() -> None:
 @pytest.mark.parametrize("host,url_host", [("127.0.0.1", "127.0.0.1"), ("::1", "[::1]")])
 def test_destination_policy_rejects_ip_literals_for_destinations_and_approvals(host: str, url_host: str) -> None:
     policy = ExactHttpsDestinationPolicy()
-    with pytest.raises(ValueError, match="^IP literal is forbidden$"):
+    with pytest.raises(ValueError, match=r"^IP literal is forbidden$"):
         policy.validate(f"https://{url_host}", ("api.example.test",))
-    with pytest.raises(ValueError, match="^Approved host is malformed$"):
+    with pytest.raises(ValueError, match=r"^Approved host is malformed$"):
         policy.validate("https://api.example.test", (host,))
 
 

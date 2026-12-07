@@ -204,7 +204,7 @@ def test_file_tool_with_another_public_parameter_is_rejected() -> None:
     def operation(file: UploadedFile, title: str) -> None:
         return None
 
-    with pytest.raises(ValueError, match="no other public parameters|only one required"):
+    with pytest.raises(ValueError, match=r"no other public parameters|only one required"):
         _file_connector(operation).registration()
 
 
@@ -334,7 +334,7 @@ async def test_backend_invocation_validates_file_and_denies_while_disabled() -> 
     assert uploaded.read() == image
 
     registrations["images_inspect"].disable()
-    with pytest.raises(Exception, match="no longer eligible|not found|Unknown"):
+    with pytest.raises(Exception, match=r"no longer eligible|not found|Unknown"):
         await mcp.call_tool(backend_name, payload)
 
     registrar.register(mcp, mapping, invoker)

@@ -152,7 +152,7 @@ async def test_cancellation_is_preserved_and_client_is_closed(operation: str) ->
 async def test_invalid_storage_key_fails_without_client_access(key: str) -> None:
     backend = DownloadBackend()
     request = download_request().model_copy(update={"content": ContentRef(key=key, size=123)})
-    with pytest.raises(StorageFailure, match="^Cannot prepare download transfer$"):
+    with pytest.raises(StorageFailure, match=r"^Cannot prepare download transfer$"):
         await S3Content(configuration(), backend.provider).prepare_download(request)
     assert backend.opens == 0
 
@@ -162,7 +162,7 @@ async def test_unencodable_download_name_fails_without_client_access() -> None:
     backend = DownloadBackend()
     request = download_request(name="\ud800")
 
-    with pytest.raises(StorageFailure, match="^Cannot prepare download transfer$"):
+    with pytest.raises(StorageFailure, match=r"^Cannot prepare download transfer$"):
         await S3Content(configuration(), backend.provider).prepare_download(request)
 
     assert backend.opens == 0

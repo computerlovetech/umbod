@@ -1,4 +1,5 @@
 import asyncio
+import re
 from typing import Any, Literal
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -66,19 +67,23 @@ async def shared_namespace(
     group_id = str(uuid4())
     await groups.register_group(RegisterGroup(group_id=group_id))
     management = create_filesystem_namespace_management(database=filesystem.database, issuer="https://issuer")
-    return await management.create(CreateSharedNamespace(
+    created = await management.create(CreateSharedNamespace(
         name="Shared reference", groups=[NamespaceGroupAccess(group_id=group_id, access=access)],
     ))
+    assert isinstance(created, SharedNamespaceView)
+    return created
 
 
 async def save_namespace_access(
     filesystem: FilesystemMcp, namespace: SharedNamespaceView, access: Literal["read", "read_write"] | None,
 ) -> SharedNamespaceView:
     management = create_filesystem_namespace_management(database=filesystem.database, issuer="https://issuer")
-    return await management.save(namespace.id, SaveSharedNamespace(
+    saved = await management.save(namespace.id, SaveSharedNamespace(
         expected_revision=namespace.revision, name=namespace.name,
         groups=[] if access is None else [NamespaceGroupAccess(group_id=namespace.groups[0].group_id, access=access)],
     ))
+    assert isinstance(saved, SharedNamespaceView)
+    return saved
 
 
 @pytest.mark.asyncio
@@ -350,7 +355,13 @@ async def test_revoked_last_witness_rejects_retained_invocation_before_discovery
     )
     assert await listed_tools(filesystem_mcp) == FILE_READ_TOOLS
     async with Client(filesystem_mcp.server) as client:
-        with pytest.raises(MCPError, match="filesystem_permission_denied: Filesystem access denied. Choose an accessible node or ask an administrator for namespace access."):
+        with pytest.raises(
+            MCPError,
+            match=re.escape(
+                "filesystem_permission_denied: Filesystem access denied. "
+                "Choose an accessible node or ask an administrator for namespace access."
+            ),
+        ):
             await client.read_resource(file_resource_uri(node_id))
     await filesystem_mcp.runtime.reconcile()
     assert await listed_tools(filesystem_mcp) == {"filesystem_browse"}

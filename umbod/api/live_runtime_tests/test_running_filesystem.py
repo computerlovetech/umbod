@@ -401,7 +401,10 @@ async def test_verified_personal_filesystem_is_consistent_across_transports_and_
     second_mcp = os.environ["UMBOD_TEST_MCP_B_URL"]
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": "Bearer " + issuer_bearer}, timeout=30) as alice, httpx.Client(base_url=second_api, headers={"Authorization": "Bearer " + second_bearer}, timeout=30) as bob, httpx.Client(base_url=second_api, headers={"Authorization": "Bearer " + issuer_bearer}, timeout=30) as alice_second, httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30, follow_redirects=False) as identity:
-        assert httpx.get(runtime_endpoints.api_base_url + FILESYSTEM + "/browse", timeout=30).status_code == 401
+        unauthorized_browse = await asyncio.to_thread(
+            httpx.get, runtime_endpoints.api_base_url + FILESYSTEM + "/browse", timeout=30,
+        )
+        assert unauthorized_browse.status_code == 401
         assert alice.get(FILESYSTEM + "/browse", params={"node_id": STRUCTURAL_ROOT}).status_code == 403
         root = checked_namespace_browse(alice.get(FILESYSTEM + "/browse"))
         root_listing = alice_second.get(FILESYSTEM + "/browse")
@@ -429,7 +432,10 @@ async def test_verified_personal_filesystem_is_consistent_across_transports_and_
         missing_breadcrumbs = bob.get(FILESYSTEM + "/nodes/" + str(uuid4()) + "/breadcrumbs")
         assert denied_breadcrumbs.status_code == missing_breadcrumbs.status_code == 403
         assert denied_breadcrumbs.json() == missing_breadcrumbs.json()
-        assert httpx.get(runtime_endpoints.api_base_url + breadcrumb_path, timeout=30).status_code == 401
+        unauthorized_breadcrumbs = await asyncio.to_thread(
+            httpx.get, runtime_endpoints.api_base_url + breadcrumb_path, timeout=30,
+        )
+        assert unauthorized_breadcrumbs.status_code == 401
         uploads_path = FILESYSTEM + "/nodes/" + alice_directory["id"] + "/uploads"
         uploaded_bytes = b"\x00\xff\x80runtime upload\r\n\x00"
         upload_request = {
@@ -617,7 +623,10 @@ async def test_verified_personal_filesystem_is_consistent_across_transports_and_
             assert bob.options(uploaded_path).status_code == 403
             assert alice_second.delete(uploaded_path).status_code == 428
             assert alice_second.delete(uploaded_path, headers={"If-Match": 'W/"1"'}).status_code == 422
-            assert httpx.delete(runtime_endpoints.api_base_url + uploaded_path, headers=delete_headers, timeout=30).status_code == 401
+            unauthorized_delete = await asyncio.to_thread(
+                httpx.delete, runtime_endpoints.api_base_url + uploaded_path, headers=delete_headers, timeout=30,
+            )
+            assert unauthorized_delete.status_code == 401
             hidden_delete = bob.delete(uploaded_path, headers=delete_headers)
             absent_delete = bob.delete(FILESYSTEM + "/nodes/" + str(uuid4()), headers=delete_headers)
             assert hidden_delete.status_code == absent_delete.status_code == 403

@@ -171,7 +171,7 @@ async def test_health_sanitizes_mismatched_persisted_connection_owner(runtime_ca
     async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.upsert(PERSONAL_CONNECTION_TABLE, UpsertCommand(key=record_key, row=record))
 
-    with pytest.raises(PersonalAuthorizationHealthUnavailable, match="^Personal authorization health unavailable$") as caught:
+    with pytest.raises(PersonalAuthorizationHealthUnavailable, match=r"^Personal authorization health unavailable$") as caught:
         await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
@@ -182,7 +182,7 @@ async def test_health_sanitizes_session_open_failure(runtime_case: RuntimeCase, 
     session = AsyncMock(spec=AbstractAsyncContextManager)
     session.__aenter__.side_effect = PersistenceOperationError("private session failure")
     monkeypatch.setattr(runtime_case.database, "session", Mock(return_value=session))
-    with pytest.raises(PersonalAuthorizationHealthUnavailable, match="^Personal authorization health unavailable$") as caught:
+    with pytest.raises(PersonalAuthorizationHealthUnavailable, match=r"^Personal authorization health unavailable$") as caught:
         await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None
@@ -207,7 +207,7 @@ async def test_rejection_sanitizes_session_exit_failure_and_rolls_back(runtime_c
         try:
             raise RuntimeError("private upstream failure")
         except RuntimeError:
-            with pytest.raises(PersonalAuthorizationHealthUnavailable, match="^Personal authorization health unavailable$") as caught:
+            with pytest.raises(PersonalAuthorizationHealthUnavailable, match=r"^Personal authorization health unavailable$") as caught:
                 await runtime_case.store.reject_authorization(command)
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None

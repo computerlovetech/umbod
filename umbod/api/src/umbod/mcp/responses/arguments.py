@@ -56,6 +56,15 @@ class DeclaredArgumentFields:
             for name, child in properties.items():
                 if isinstance(name, str):
                     self._visit(child, (*path, name), root, references, depth + 1)
+        self._visit_union_branches(node, path, root, references, depth)
+        if isinstance(node.get("items"), dict):
+            self.arrays.add(path)
+            self._visit(node["items"], path, root, references, depth + 1)
+
+    def _visit_union_branches(
+        self, node: dict[str, Any], path: tuple[str, ...], root: dict[str, Any],
+        references: frozenset[str], depth: int,
+    ) -> None:
         discriminator = node.get("discriminator")
         if isinstance(discriminator, dict):
             name = discriminator.get("propertyName")
@@ -79,9 +88,6 @@ class DeclaredArgumentFields:
                 if isinstance(mapping, dict):
                     labels.update(label for label in mapping if isinstance(label, str))
                 self._visit(branch, path, root, references, depth + 1)
-        if isinstance(node.get("items"), dict):
-            self.arrays.add(path)
-            self._visit(node["items"], path, root, references, depth + 1)
 
     def canonical_path(self, location: tuple[Any, ...]) -> tuple[str, ...]:
         path: tuple[str, ...] = ()

@@ -308,7 +308,7 @@ async def test_listener_exit_during_startup_stops_sibling(
     try:
         await _response(addresses, 0, "/missing")
         exit_server.set()
-        with pytest.raises(RuntimeError, match="listener failed|stopped unexpectedly"):
+        with pytest.raises(RuntimeError, match=r"listener failed|stopped unexpectedly"):
             await asyncio.wait_for(task, 3)
     finally:
         if not task.done():

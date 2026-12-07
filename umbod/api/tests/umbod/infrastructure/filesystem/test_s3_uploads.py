@@ -84,7 +84,7 @@ async def test_unencodable_upload_content_type_fails_before_signing() -> None:
     backend = TransferBackend()
     request = transfer_request().model_copy(update={"content_type": "application/\ud800"})
 
-    with pytest.raises(StorageFailure, match="^Cannot prepare upload transfer$"):
+    with pytest.raises(StorageFailure, match=r"^Cannot prepare upload transfer$"):
         await S3UploadTransfer(configuration(), backend.provider).prepare_transfer(request)
 
     assert backend.calls == []
@@ -124,7 +124,7 @@ async def test_signing_failure_or_malformed_url_is_sanitized(failure: str) -> No
     else:
         backend.url = "https://[malformed-storage-host/secret"
 
-    with pytest.raises(StorageFailure, match="^Cannot prepare upload transfer$") as caught:
+    with pytest.raises(StorageFailure, match=r"^Cannot prepare upload transfer$") as caught:
         await S3UploadTransfer(configuration(), backend.provider).prepare_transfer(transfer_request())
 
     assert caught.value.__suppress_context__
@@ -237,7 +237,7 @@ async def test_missing_like_client_exit_error_is_a_storage_failure_not_upload_co
             yield client
         raise ClientError({"Error": {"Code": "NotFound", "Message": "secret storage URL"}}, "CloseClient")
 
-    with pytest.raises(StorageFailure, match="^Cannot verify upload content$") as error:
+    with pytest.raises(StorageFailure, match=r"^Cannot verify upload content$") as error:
         await S3UploadTransfer(configuration(), provider).verify_transfer(transfer_request())
 
     assert error.value.__cause__ is None

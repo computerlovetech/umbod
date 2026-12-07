@@ -59,7 +59,7 @@ async def test_sqlite_reset_reports_invalid_utf8_as_sanitized_storage_failure(tm
             await connection.commit()
 
         service = create_system_settings_service(runtime.database)
-        with pytest.raises(SettingsStorageUnavailable, match="^System settings storage is unavailable$") as failure:
+        with pytest.raises(SettingsStorageUnavailable, match=r"^System settings storage is unavailable$") as failure:
             await service.reset_mcp_file_deletion_approval(_ADMINISTRATOR)
         assert failure.value.__context__ is failure.value.__cause__ is None
     finally:

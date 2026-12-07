@@ -65,7 +65,7 @@ async def test_read_session_exit_failure_takes_precedence_over_discovery_denial(
     error = error_type("read session exit failed")
     _fail_on_read_exit(database, monkeypatch, error)
 
-    with pytest.raises(StorageFailure, match="^Filesystem exploration read failed$") as failure:
+    with pytest.raises(StorageFailure, match=r"^Filesystem exploration read failed$") as failure:
         await DatabaseBrowseScopeReader(database).read_scope(uuid4(), identity)
 
     assert failure.value.__cause__ is error
@@ -95,7 +95,7 @@ async def test_read_session_exit_failure_prevents_returning_a_discoverable_scope
     await reader.read_scope(discoverable_directory_id, identity)
     _fail_on_read_exit(database, monkeypatch, PersistenceOperationError("read session exit failed"))
 
-    with pytest.raises(StorageFailure, match="^Filesystem exploration read failed$"):
+    with pytest.raises(StorageFailure, match=r"^Filesystem exploration read failed$"):
         await reader.read_scope(discoverable_directory_id, identity)
 
 
@@ -122,7 +122,7 @@ async def test_duplicate_namespace_roots_fail_closed_as_storage_failure(
         policies = await namespace_policies(session)
         await persist_policy(session, policies[0].model_copy(update={"id": uuid4()}))
 
-    with pytest.raises(StorageFailure, match="^Filesystem exploration read failed$"):
+    with pytest.raises(StorageFailure, match=r"^Filesystem exploration read failed$"):
         await DatabaseBrowseScopeReader(database).read_scope(discoverable_directory_id, identity)
 
 
@@ -137,7 +137,7 @@ async def test_invalid_stored_namespace_record_fails_closed_as_storage_failure(
         record = NamespaceRecord.model_construct(namespace_id=key.namespace_id, root_node_id=str(uuid4()), payload=policy)
         await session.upsert(NAMESPACE_TABLE, UpsertCommand(key=key, row=record))
 
-    with pytest.raises(StorageFailure, match="^Filesystem exploration read failed$") as failure:
+    with pytest.raises(StorageFailure, match=r"^Filesystem exploration read failed$") as failure:
         await DatabaseBrowseScopeReader(database).read_scope(discoverable_directory_id, identity)
 
     assert isinstance(failure.value.__cause__, PersistenceDecodingError)

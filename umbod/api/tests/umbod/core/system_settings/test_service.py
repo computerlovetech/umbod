@@ -217,7 +217,7 @@ async def test_read_failure_requires_approval_even_with_permissive_defaults(
 
     assert await service.requires_mcp_file_deletion_approval() is True
     with pytest.raises(
-        SettingsStorageUnavailable, match="^System settings storage is unavailable$"
+        SettingsStorageUnavailable, match=r"^System settings storage is unavailable$"
     ):
         await service.get_settings(_ADMINISTRATOR)
 

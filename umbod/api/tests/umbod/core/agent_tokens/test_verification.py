@@ -51,7 +51,7 @@ async def test_wrong_secret_with_the_same_public_agent_locator_is_denied(
     bearer = issued.token.get_secret_value()
     wrong = bearer[:-1] + ("A" if not bearer.endswith("A") else "B")
     with pytest.raises(
-        InvalidAgentCredential, match="^Invalid agent credential$"
+        InvalidAgentCredential, match=r"^Invalid agent credential$"
     ) as failure:
         await service.verify_for_public_mcp(SecretStr(wrong))
     assert wrong not in repr(failure.value)
@@ -70,7 +70,7 @@ async def test_wrong_secret_with_the_same_public_agent_locator_is_denied(
 async def test_malformed_and_unknown_bearers_are_denied_uniformly(
     service: AgentCredentialService, bearer: str
 ) -> None:
-    with pytest.raises(InvalidAgentCredential, match="^Invalid agent credential$"):
+    with pytest.raises(InvalidAgentCredential, match=r"^Invalid agent credential$"):
         await service.verify_for_public_mcp(SecretStr(bearer))
 
 
@@ -78,7 +78,7 @@ async def test_personal_access_token_cannot_verify_as_an_agent(
     service: AgentCredentialService,
 ) -> None:
     generated = SecurePersonalAccessTokenGenerator().generate()
-    with pytest.raises(InvalidAgentCredential, match="^Invalid agent credential$"):
+    with pytest.raises(InvalidAgentCredential, match=r"^Invalid agent credential$"):
         await service.verify_for_public_mcp(generated.token)
 
 
@@ -92,7 +92,7 @@ async def test_verification_denies_at_and_after_expiry(
     expiry = issued.metadata.expires_at
     assert isinstance(expiry, datetime)
     clock.instant = expiry + offset
-    with pytest.raises(InvalidAgentCredential, match="^Invalid agent credential$"):
+    with pytest.raises(InvalidAgentCredential, match=r"^Invalid agent credential$"):
         await service.verify_for_public_mcp(issued.token)
 
 
@@ -127,7 +127,7 @@ async def test_verification_denies_when_group_id_is_deleted_even_with_same_label
     await group_management.register_group_metadata(
         RegisterGroupMetadata(group_id="unrelated", label="Agent group", description="")
     )
-    with pytest.raises(InvalidAgentCredential, match="^Invalid agent credential$"):
+    with pytest.raises(InvalidAgentCredential, match=r"^Invalid agent credential$"):
         await service.verify_for_public_mcp(issued.token)
 
 
@@ -196,7 +196,7 @@ async def test_verification_denies_when_group_lookup_reports_a_persistence_failu
 ) -> None:
     groups.lookup = FailingGroupLookup(failure)
     with pytest.raises(
-        InvalidAgentCredential, match="^Invalid agent credential$"
+        InvalidAgentCredential, match=r"^Invalid agent credential$"
     ) as denied:
         await service.verify_for_public_mcp(issued.token)
     assert denied.value.__suppress_context__

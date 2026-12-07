@@ -245,7 +245,7 @@ async def test_proxy_translates_stream_read_timeout_and_closes_response(native: 
         return native.Response(200, stream=stream)
 
     async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
-        with pytest.raises(HttpTimeoutError, match="^HTTP request timed out$"):
+        with pytest.raises(HttpTimeoutError, match=r"^HTTP request timed out$"):
             async with client.stream(_get_request()) as response:
                 assert await anext(response.aiter_bytes()) == b"first"
                 await anext(response.aiter_bytes())
@@ -328,7 +328,7 @@ async def test_proxy_closes_every_redirect_response_when_limit_is_exhausted(nati
     raw_client = native.AsyncClient(follow_redirects=True, max_redirects=2, transport=native.MockTransport(respond))
     async with aclosing(HttpxClientProxy(raw_client)) as client:
         request = replace(_get_request(), redirects=HttpRedirectPolicy.CLIENT_DEFAULT)
-        with pytest.raises(HttpTransportError, match="^HTTP redirect limit exceeded$"):
+        with pytest.raises(HttpTransportError, match=r"^HTTP redirect limit exceeded$"):
             async with client.stream(request):
                 pytest.fail("the redirect chain should have failed")
 
@@ -346,7 +346,7 @@ async def test_proxy_maps_response_close_failure_to_neutral_error(native: Module
         return native.Response(200, stream=FailedCloseStream())
 
     async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
-        with pytest.raises(HttpTransportError, match="^HTTP request failed$"):
+        with pytest.raises(HttpTransportError, match=r"^HTTP request failed$"):
             async with client.stream(_get_request()) as response:
                 assert await anext(response.aiter_bytes()) == b"first"
 
@@ -358,7 +358,7 @@ async def test_proxy_maps_client_close_failure_to_neutral_error(native: ModuleTy
             raise native.WriteTimeout("private close failure")
 
     raw_client = native.AsyncClient(transport=FailedCloseTransport())
-    with pytest.raises(HttpTimeoutError, match="^HTTP request timed out$"):
+    with pytest.raises(HttpTimeoutError, match=r"^HTTP request timed out$"):
         await HttpxClientProxy(raw_client).aclose()
 
 

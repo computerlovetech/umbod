@@ -48,6 +48,16 @@ class OpenApiSchemaParser:
                 schema_type = "object"
             else:
                 return UnspecifiedSchema(description=description)
+        if schema_type == "array":
+            items = self.parse(raw.get("items"), (*location, "items"))
+            return ArraySchema(items=items, description=description) if items is not None else None
+        if schema_type == "object":
+            return self._parse_object(raw, location, description)
+        return self._parse_leaf_schema(raw, location, description, schema_type)
+
+    def _parse_leaf_schema(
+        self, raw: Mapping[object, object], location: Location, description: str, schema_type: str
+    ) -> OpenApiSchema | None:
         if schema_type in ("string", "integer", "number", "boolean"):
             schema_format = raw.get("format", "")
             if not isinstance(schema_format, str):
@@ -69,11 +79,6 @@ class OpenApiSchemaParser:
             )
         if schema_type == "null":
             return NullSchema(description=description)
-        if schema_type == "array":
-            items = self.parse(raw.get("items"), (*location, "items"))
-            return ArraySchema(items=items, description=description) if items is not None else None
-        if schema_type == "object":
-            return self._parse_object(raw, location, description)
         self._issues.add("unsupported_schema", (*location, "type"), "Schema type is unsupported")
         return None
 

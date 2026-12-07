@@ -45,11 +45,11 @@ async def test_ineligible_discovery_and_direct_access_fail_closed(diagnostic_mcp
             assert await client.list_prompts() == []
             assert await client.list_resources() == []
             assert await client.list_resource_templates() == []
-            with pytest.raises(Exception, match="unauthorized|not found|Unknown|authorized"):
+            with pytest.raises(Exception, match=r"unauthorized|not found|Unknown|authorized"):
                 await client.get_prompt("run_diagnostics", {"playbook_id": "review"})
-            with pytest.raises(Exception, match="unauthorized|not found|Unknown|authorized"):
+            with pytest.raises(Exception, match=r"unauthorized|not found|Unknown|authorized"):
                 await client.read_resource("umbod://agent-behaviour/playbooks/review")
-            with pytest.raises(Exception, match="unauthorized|not found|Unknown|authorized"):
+            with pytest.raises(Exception, match=r"unauthorized|not found|Unknown|authorized"):
                 await client.call_tool("report_diagnostic", {})
     finally:
         if token is not None:

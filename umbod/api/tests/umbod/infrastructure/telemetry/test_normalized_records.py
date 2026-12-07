@@ -218,7 +218,7 @@ async def test_rejected_archived_append_rolls_back_raw_batch_and_first_normalize
                 "WHEN NEW.raw_record_index = 1 BEGIN SELECT RAISE(ABORT, 'private error'); END"
             )
             await connection.commit()
-        with pytest.raises(TelemetryAnalyticsUnavailable, match="^Telemetry analytics is unavailable$"):
+        with pytest.raises(TelemetryAnalyticsUnavailable, match=r"^Telemetry analytics is unavailable$"):
             await runtime.create_writer().append_logs(archived_batch)
         async with runtime.connection() as connection:
             async with connection.execute(

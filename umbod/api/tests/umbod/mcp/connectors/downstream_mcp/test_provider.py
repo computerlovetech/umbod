@@ -43,6 +43,7 @@ from umbod.mcp.metrics import McpMetricsRecorder
 from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier, NativeCapabilityChangeMonitor
 from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector_scope, set_request_connector_scope
 from fastmcp import Client, FastMCP
+from fastmcp.exceptions import ValidationError as ToolValidationError
 
 from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
 from umbod.infrastructure import DownstreamMcpProxyClient
@@ -223,7 +224,7 @@ async def test_invalid_downstream_arguments_skip_policy_and_tools_call() -> None
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events)
     (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
-    with pytest.raises(Exception):
+    with pytest.raises(ToolValidationError, match="Invalid tool arguments"):
         await provider.execute_tool('weather_forecast', {'city': 42})
     assert events == []
     assert calls == []

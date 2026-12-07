@@ -107,7 +107,7 @@ def test_stdout_observable_emitter_failure_is_safe(
     logger.addFilter(failing_filter)
     try:
         sink: TelemetrySink = StdoutTelemetrySink()
-        with pytest.raises(TelemetryUnavailable, match="^Telemetry sink unavailable$") as error:
+        with pytest.raises(TelemetryUnavailable, match=r"^Telemetry sink unavailable$") as error:
             batch = TelemetryExport(
                 signal=TelemetrySignal.LOGS, payload={"private": "data"}, item_count=1
             )

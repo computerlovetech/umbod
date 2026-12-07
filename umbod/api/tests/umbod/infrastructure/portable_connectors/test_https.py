@@ -271,7 +271,7 @@ async def test_denied_requests_never_resolve_or_connect(
         pytest.fail("Denied requests must not look up credentials")
 
     transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, unexpected_credential_lookup)})
-    with pytest.raises(HttpPolicyDenied, match="^Portable HTTPS request denied$") as failure:
+    with pytest.raises(HttpPolicyDenied, match=r"^Portable HTTPS request denied$") as failure:
         await transport.send(request_value)
 
     assert failure.value.__context__ is None
@@ -340,7 +340,7 @@ async def test_unsafe_responses_are_rejected_without_exposing_upstream_data(
 ) -> None:
     network.response = b"HTTP/1.1 200 OK\r\n" + response
 
-    with pytest.raises(RuntimeError, match="^Portable HTTPS request failed$") as failure:
+    with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$") as failure:
         await transport.send(HttpRequest("api", "GET", (), (), "json"))
 
     assert failure.value.__context__ is None
@@ -366,7 +366,7 @@ async def test_connection_failure_is_sanitized_and_never_retried(
 ) -> None:
     network.answers = (_PUBLIC_IPV4, _PUBLIC_IPV6)
     network.fail_connection = True
-    with pytest.raises(RuntimeError, match="^Portable HTTPS request failed$") as failure:
+    with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$") as failure:
         await transport.send(request_value)
 
     assert failure.value.__context__ is None
@@ -380,7 +380,7 @@ async def test_post_is_not_retried_after_request_was_written(
     network.answers = (_PUBLIC_IPV4, _PUBLIC_IPV6)
     network.response = b""
 
-    with pytest.raises(RuntimeError, match="^Portable HTTPS request failed$"):
+    with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$"):
         await transport.send(HttpPostRequest("api", "POST", (), (), "status", b"{}"))
 
     assert len(network.attempts) == 1
@@ -396,7 +396,7 @@ async def test_deadline_covers_dns_and_response_reading(
     network.stall_lookup = phase == "dns"
     network.stall_response = phase == "response"
 
-    with pytest.raises(TimeoutError, match="^Portable HTTPS request timed out$"):
+    with pytest.raises(TimeoutError, match=r"^Portable HTTPS request timed out$"):
         await transport.send(HttpRequest("api", "GET", (), (), "json"))
 
     if phase == "dns":

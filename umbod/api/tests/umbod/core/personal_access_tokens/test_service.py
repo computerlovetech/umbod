@@ -119,7 +119,7 @@ async def test_owner_revocation_deletes_token_and_validation_is_immediately_deni
     assert await store.find(issued.metadata.token_id) is None
     assert await service.list_tokens(caller) == (retained.metadata,)
     with pytest.raises(
-        InvalidPersonalAccessToken, match="^Invalid personal access token$"
+        InvalidPersonalAccessToken, match=r"^Invalid personal access token$"
     ):
         await service.validate(validation(issued.token))
 
