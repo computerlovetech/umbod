@@ -1,6 +1,8 @@
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from importlib.metadata import entry_points
+from functools import partial
+from importlib.metadata import EntryPoint, entry_points
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import ModuleType
@@ -56,12 +58,11 @@ def load_connector_plugins(
 def _entry_point_plugins(diagnostics: list[ConnectorPluginDiagnostic]) -> list[ConnectorPlugin]:
     plugins: list[ConnectorPlugin] = []
     for entry_point in entry_points(group=CONNECTOR_PLUGIN_ENTRY_POINT_GROUP):
-        try:
-            plugins.extend(_coerce_plugins(entry_point.load()))
-        except Exception as error:
-            diagnostics.append(
-                ConnectorPluginDiagnostic(source=str(entry_point), message=str(error))
+        plugins.extend(
+            _load_plugin_source(
+                str(entry_point), partial(_plugins_from_entry_point, entry_point), diagnostics
             )
+        )
     return plugins
 
 
@@ -74,13 +75,34 @@ def _folder_plugins(
     for plugin_file in sorted(path.glob("*.py")):
         if plugin_file.name.startswith("_"):
             continue
-        try:
-            plugins.extend(_plugins_from_module(_load_module(plugin_file)))
-        except Exception as error:
-            diagnostics.append(
-                ConnectorPluginDiagnostic(source=str(plugin_file), message=str(error))
+        plugins.extend(
+            _load_plugin_source(
+                str(plugin_file), partial(_plugins_from_file, plugin_file), diagnostics
             )
+        )
     return plugins
+
+
+def _load_plugin_source(
+    source: str,
+    load_plugins: Callable[[], list[ConnectorPlugin]],
+    diagnostics: list[ConnectorPluginDiagnostic],
+) -> list[ConnectorPlugin]:
+    try:
+        return load_plugins()
+    except Exception:
+        diagnostics.append(
+            ConnectorPluginDiagnostic(source=source, message="Connector plugin load failed.")
+        )
+        return []
+
+
+def _plugins_from_entry_point(entry_point: EntryPoint) -> list[ConnectorPlugin]:
+    return _coerce_plugins(entry_point.load())
+
+
+def _plugins_from_file(plugin_file: Path) -> list[ConnectorPlugin]:
+    return _plugins_from_module(_load_module(plugin_file))
 
 
 def _plugin_dir() -> Path:
