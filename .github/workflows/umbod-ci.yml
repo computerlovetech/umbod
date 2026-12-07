@@ -136,7 +136,7 @@ jobs:
         run: bash scripts/run_semgrep.sh
       - name: Scan for native frontend buttons
         run: bash scripts/run_semgrep.sh --frontend-advisory
-      - name: Scan for silently ignored Python exceptions
+      - name: Scan for Python exception handling advisories
         run: bash scripts/run_semgrep.sh --python-advisory
 
   sdk-tests:
