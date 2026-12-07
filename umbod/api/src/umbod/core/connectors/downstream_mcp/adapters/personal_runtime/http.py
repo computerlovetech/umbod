@@ -156,12 +156,29 @@ class PersonalHttpTransport(httpx2.AsyncBaseTransport):
         self._state.authorize(request, body)
         response = await self._send(self._outgoing(request, body))
         try:
-            return self._response(request, response)
-        except Exception as error:
-            _capture_http_failure(error)
-            with anyio.move_on_after(0.25, shield=True):
+            try:
+                return self._response(request, response)
+            except Exception as error:  # nosemgrep: python.no-catch-all
+                if isinstance(error, PersonalRuntimeUnavailable):
+                    raise
+                _capture_http_failure(error)
+                diagnostic = _http_failure_diagnostic(error)
+            self._state.fail(diagnostic)
+        except BaseException as failure:
+            await self._close_rejected_response(response, failure)
+            raise
+
+    async def _close_rejected_response(self, response: httpcore2.Response, failure: BaseException) -> None:
+        try:
+            with anyio.fail_after(0.25, shield=True) as deadline:
                 await response.aclose()
-            self._state.fail(_http_failure_diagnostic(error))
+        except TimeoutError:
+            failure.add_note("Personal MCP response cleanup timed out")
+        except Exception:  # nosemgrep: python.no-catch-all
+            failure.add_note("Personal MCP response cleanup failed")
+        else:
+            if deadline.cancel_called:
+                failure.add_note("Personal MCP response cleanup timed out")
 
     async def _request_body(self, request: httpx2.Request) -> bytes:
         body = bytearray()

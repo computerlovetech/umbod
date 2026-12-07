@@ -6,6 +6,9 @@ from umbod.core.persistence import (
     Database,
     DeleteQuery,
     Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
     Query,
     ReadSession,
     TransactionMode,
@@ -46,9 +49,12 @@ class DatabaseProviderGroupMappingsStore:
     async def read(self) -> ProviderGroupMappings | SettingsNotConfigured:
         try:
             async with self._database.read_session() as session:
-                return await read_saved_provider_group_mappings(session)
-        except Exception:
-            raise SettingsStorageUnavailable() from None
+                mappings = await read_saved_provider_group_mappings(session)
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = SettingsStorageUnavailable()
+        else:
+            return mappings
+        raise failure from None
 
     async def replace(self, mappings: ProviderGroupMappings) -> MappingsSaved | UnregisteredMappingGroups:
         try:
@@ -73,9 +79,11 @@ class DatabaseProviderGroupMappingsStore:
                         ),
                     ),
                 )
-        except Exception:
-            raise SettingsStorageUnavailable() from None
-        return MappingsSaved()
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = SettingsStorageUnavailable()
+        else:
+            return MappingsSaved()
+        raise failure from None
 
     async def reset(self) -> None:
         try:
@@ -86,5 +94,8 @@ class DatabaseProviderGroupMappingsStore:
                     PROVIDER_GROUP_MAPPINGS_TABLE,
                     DeleteQuery(Equals(MAPPINGS_KEY, _SINGLETON)),
                 )
-        except Exception:
-            raise SettingsStorageUnavailable() from None
+        except (PersistenceBusyError, PersistenceOperationError):
+            failure = SettingsStorageUnavailable()
+        else:
+            return
+        raise failure from None

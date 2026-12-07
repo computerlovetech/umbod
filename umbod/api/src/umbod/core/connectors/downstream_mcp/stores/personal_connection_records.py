@@ -1,5 +1,5 @@
 from umbod.core.configuration.persistence import TextCipher
-from umbod.core.persistence import AllFields, AllOf, DatabaseSession, Equals, Query, Unordered
+from umbod.core.persistence import AllFields, AllOf, DatabaseSession, Equals, PersistenceDecodingError, Query, Unordered
 
 from ..personal.connections import (
     MissingPersonalConnection,
@@ -7,7 +7,13 @@ from ..personal.connections import (
     PersonalConnectionKey,
     PersonalConnectionState,
 )
-from .schema import PERSONAL_CONNECTION_TABLE, PERSONAL_CONNECTION_NAMESPACE, PERSONAL_CONNECTION_SUBJECT, PERSONAL_CONNECTION_CONNECTOR_ID
+from .schema import (
+    PERSONAL_CONNECTION_CONNECTOR_ID,
+    PERSONAL_CONNECTION_DOCUMENT,
+    PERSONAL_CONNECTION_NAMESPACE,
+    PERSONAL_CONNECTION_SUBJECT,
+    PERSONAL_CONNECTION_TABLE,
+)
 
 
 async def load_personal_connection(
@@ -33,7 +39,11 @@ async def load_personal_connection(
     expected = (key.principal.namespace, key.principal.subject, key.connector_id)
     stored = (row.namespace, row.subject, row.connector_id)
     if stored != expected or state.key != key:
-        raise ValueError("Personal connection ownership mismatch")
+        raise PersistenceDecodingError(
+            PERSONAL_CONNECTION_TABLE.name,
+            PERSONAL_CONNECTION_DOCUMENT.name,
+            ValueError("Personal connection ownership mismatch"),
+        )
     return state
 
 

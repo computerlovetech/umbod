@@ -94,7 +94,13 @@ class McpCapabilityCompletionMiddleware(Middleware):
             observation = self._start(method, context)
         except Exception as error:
             self._report_failure(error)
-            return await call_next(context)
+        else:
+            return await self._observe_completion(observation, context, call_next)
+        return await call_next(context)
+
+    async def _observe_completion[T, R](
+        self, observation: _Observation, context: MiddlewareContext[T], call_next: CallNext[T, R],
+    ) -> R:
         try:
             result = await call_next(context)
         except CancelledError as error:

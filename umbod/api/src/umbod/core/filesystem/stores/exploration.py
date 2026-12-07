@@ -1,4 +1,16 @@
-from umbod.core.persistence import AllFields, Database, Equals, Query, ReadSession, Unordered
+from pydantic import ValidationError
+
+from umbod.core.persistence import (
+    AllFields,
+    Database,
+    Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    Query,
+    ReadSession,
+    Unordered,
+)
 
 from ..authorization import ResolvedIdentity
 from ..authorization.discovery import AuthorizationGrant, AuthorizationNode, EffectivePermissionEvaluator
@@ -23,7 +35,12 @@ class DatabaseBrowseScopeReader:
         try:
             async with self._database.read_session() as session:
                 outcome = await _read_browse_scope(session, node_id, identity)
-        except Exception as error:
+        except (
+            PersistenceBusyError,
+            PersistenceDecodingError,
+            PersistenceOperationError,
+            ValidationError,
+        ) as error:
             raise StorageFailure("Filesystem exploration read failed") from error
         if isinstance(outcome, _DiscoveryDenied):
             raise discover_denied(node_id)
@@ -49,7 +66,10 @@ async def _read_browse_scope(
             break
         current = record.payload
         nodes[current.id] = current
-    policies = tuple(await namespace_policies(session))
+    try:
+        policies = tuple(await namespace_policies(session))
+    except ValueError as error:
+        raise StorageFailure("Filesystem exploration read failed") from error
     ancestry = tuple(
         AuthorizationNode(node_id=node.id, kind=node.kind, parent_id=node.parent_id)
         for node in nodes.values()

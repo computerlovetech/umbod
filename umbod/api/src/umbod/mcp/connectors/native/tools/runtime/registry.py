@@ -133,9 +133,9 @@ def _create_native_runtime(
     )
 
     async def admit_execution(identity: CapabilityIdentity) -> None:
+        tool_ref = ConnectorToolRef(identity.connector_id, identity.capability_key)
         try:
             scope = configuration.execution_authorization_scope()
-            tool_ref = ConnectorToolRef(identity.connector_id, identity.capability_key)
             if scope.allows(tool_ref) and await availability.is_available(identity):
                 return
         except Exception:

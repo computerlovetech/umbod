@@ -4,7 +4,7 @@ from urllib.parse import quote_plus
 import anyio
 import httpcore
 
-from ...personal.oauth.failures import OAuthFailureEvidence
+from ...personal.oauth.failures import OAuthFailureEvidence, OAuthFailureStage
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse, DownstreamResponseEvidence, NoDownstreamResponse
 from .failure import OAuthOperationProgress, OAuthTransportFailure, adapter_failure_evidence, rejected_response
 from .transport import BasicOAuthHttpAuthentication, OAuthDestination, OAuthHttpRequest, OAuthHttpResponse
@@ -12,17 +12,36 @@ from .validation import MAX_BODY_BYTES, validated_url
 from umbod.core.network import McpAddressPolicy, resolve_checked_addresses
 
 
-def request_cancellation(error: BaseException) -> BaseException | None:
-    current: BaseException | None = error
+def request_cancellation(error: BaseException, cancelled_error: type[BaseException]) -> BaseException | None:
+    pending: list[tuple[BaseException, BaseExceptionGroup[BaseException] | None]] = [(error, None)]
     visited: set[int] = set()
-    for _ in range(8):
-        if current is None or id(current) in visited:
-            break
+    while pending:
+        current, group = pending.pop()
+        if id(current) in visited:
+            continue
         visited.add(id(current))
-        if isinstance(current, anyio.get_cancelled_exc_class()):
-            return current
-        current = current.__cause__ or current.__context__
+        if isinstance(current, cancelled_error):
+            return group or current
+        if isinstance(current, BaseExceptionGroup) and not isinstance(current, Exception):
+            group = group or current
+        if isinstance(current, (TimeoutError, httpcore.TimeoutException)):
+            continue
+        for linked_error in (current.__context__, current.__cause__):
+            if linked_error is not None:
+                pending.append((linked_error, group))
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend((child, group) for child in reversed(current.exceptions))
     return None
+
+
+def response_failure_evidence(
+    error: Exception, stage: OAuthFailureStage, response: DownstreamResponseEvidence,
+) -> OAuthFailureEvidence:
+    evidence = adapter_failure_evidence(error, stage)
+    return evidence.model_copy(update={
+        "downstream_response": response,
+        "reason": "invalid_response" if isinstance(error, (ValueError, httpcore.ProtocolError)) else evidence.reason,
+    })
 
 
 class SafeOAuthHttpTransport:
@@ -42,6 +61,7 @@ class SafeOAuthHttpTransport:
         return await self.request_with_progress(command, OAuthOperationProgress("discovery"))
 
     async def request_with_progress(self, command: OAuthHttpRequest, progress: OAuthOperationProgress) -> OAuthHttpResponse:
+        cancelled_error = anyio.get_cancelled_exc_class()
         evidence: OAuthFailureEvidence | None = None
         cancellation: BaseException | None = None
         deadline: anyio.CancelScope | None = None
@@ -83,27 +103,32 @@ class SafeOAuthHttpTransport:
                                 raise ValueError("Response too large")
                             content.extend(chunk)
                         return OAuthHttpResponse(status=response.status, body=bytes(content))
-                    except BaseException as error:
-                        cancellation = request_cancellation(error)
-                        if cancellation is not None:
-                            raise cancellation
-                        if isinstance(error, Exception) and evidence is None:
-                            evidence = adapter_failure_evidence(error, progress.stage).model_copy(update={
-                                "downstream_response": downstream_response,
-                                "reason": "invalid_response" if isinstance(error, (ValueError, httpcore.ProtocolError)) else adapter_failure_evidence(error, progress.stage).reason,
-                            })
+                    except cancelled_error as error:
+                        cancellation = error
+                        raise
+                    except Exception as error:
+                        cancellation = request_cancellation(error, cancelled_error)
+                        if cancellation is None and evidence is None:
+                            evidence = response_failure_evidence(error, progress.stage, downstream_response)
                             progress.evidence = evidence
                         raise
+                    except BaseExceptionGroup as error:
+                        cancellation = request_cancellation(error, cancelled_error)
+                        raise
+        except (TimeoutError, httpcore.TimeoutException) as error:
+            if deadline is not None and deadline.cancel_called:
+                evidence = evidence or progress.evidence
+            elif cancellation is not None:
+                raise cancellation from None
+            else:
+                evidence = evidence or response_failure_evidence(error, progress.stage, downstream_response)
         except Exception as error:
-            cancellation = cancellation or request_cancellation(error)
-            if cancellation is not None and (deadline is None or not deadline.cancel_called):
-                raise cancellation
-            if evidence is None and deadline is not None and deadline.cancel_called and (cancellation is not None or isinstance(error, TimeoutError)):
-                evidence = progress.evidence
-            if evidence is None:
-                evidence = adapter_failure_evidence(error, progress.stage).model_copy(update={
-                    "downstream_response": downstream_response,
-                    "reason": "invalid_response" if isinstance(error, (ValueError, httpcore.ProtocolError)) else adapter_failure_evidence(error, progress.stage).reason,
-                })
-            progress.evidence = evidence
-            raise OAuthTransportFailure(evidence) from None
+            cancellation = cancellation or request_cancellation(error, cancelled_error)
+            if cancellation is not None:
+                if deadline is None or not deadline.cancel_called:
+                    raise cancellation from None
+                evidence = evidence or progress.evidence
+            else:
+                evidence = evidence or response_failure_evidence(error, progress.stage, downstream_response)
+        progress.evidence = evidence
+        raise OAuthTransportFailure(evidence) from None

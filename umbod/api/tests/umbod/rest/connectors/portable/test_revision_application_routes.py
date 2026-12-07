@@ -1,7 +1,7 @@
 import json
 from asyncio import CancelledError
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -10,6 +10,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import JsonValue
+from pydantic_monty import AsyncMonty, MontyError
 from starlette.routing import Mount
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
@@ -20,13 +21,16 @@ from umbod.core.callers import AuthenticationProvenance, CallerContext, Declared
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
 from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.system_settings import SettingsStorageUnavailable, create_system_settings_service
 from umbod.core.system_settings.models import SystemSettings
 from umbod.core.system_settings.ports import SettingsNotConfigured
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
+from umbod.infrastructure import portable_connectors
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.portable.dependencies import PortableRevisionAuthoring
+from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
 from umbod.rest.connectors.portable.runtime import AdminPortableRuntime, BoundedDraftValidator
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
@@ -328,6 +332,91 @@ def test_revision_operations_do_not_report_storage_failure_as_authoring_disabled
     assert client.get(_revision_endpoint(command), headers=headers).json() == {
         "active_revision_id": str(command.expected_active_revision_id),
     }
+
+
+@pytest.mark.parametrize("action", ["inspect", "apply"])
+@pytest.mark.parametrize("failure_type", [OSError, MontyError, RuntimeError])
+def test_revision_validator_startup_failure_leaves_active_revision_unchanged(
+    admin_client: tuple[TestClient, ApplyPortableRevision], monkeypatch: pytest.MonkeyPatch,
+    action: str, failure_type: type[Exception],
+) -> None:
+    client, command = admin_client
+    overrides = _admin_app(client).dependency_overrides
+    overrides[get_caller_context] = _verified_subject
+    captured: list[ApplicationFailure] = []
+    overrides[get_portable_application_failures]().connect("test.portable.startup", captured.append)
+    headers = _headers("umbod-admins")
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    private_detail = "private validator startup diagnostics"
+
+    @asynccontextmanager
+    async def fail(*, max_processes: int) -> AsyncIterator[None]:
+        assert max_processes == 1
+        if failure_type is MontyError:
+            async with AsyncMonty(max_processes=1) as pool, pool.checkout() as session:
+                await session.feed_run(f"def invalid(  # {private_detail}")
+        else:
+            raise failure_type(private_detail)
+        pytest.fail("the simulated pool must not open")
+        yield
+
+    async def open_failing_validator(_runtime: AdminPortableRuntime) -> BoundedDraftValidator:
+        async with portable_connectors.open_portable_draft_validator(max_processes=1, deadline_seconds=8.0) as validator:
+            return BoundedDraftValidator(validator)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(portable_connectors, "AsyncMonty", fail)
+        patch.setattr(AdminPortableRuntime, "draft_validator", open_failing_validator)
+        response = client.post(f"{_revision_endpoint(command)}/{action}", headers=headers, json=_body(command))
+
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "portable_revision_apply_unavailable"}}
+    assert [event.kind for event in captured] == [ApplicationFailureKind.PORTABLE_DRAFT_VALIDATION_STARTUP]
+    assert private_detail not in repr(captured)
+    assert client.get(_revision_endpoint(command), headers=headers).json() == {
+        "active_revision_id": str(command.expected_active_revision_id),
+    }
+    assert client.post(f"{_revision_endpoint(command)}/{action}", headers=headers, json=_body(command)).status_code == 200
+
+
+@pytest.mark.parametrize("action", ["inspect", "apply"])
+@pytest.mark.parametrize("failure_type", [ValueError, RuntimeError])
+def test_revision_dependency_does_not_translate_unexpected_validator_defect(
+    admin_client: tuple[TestClient, ApplyPortableRevision], monkeypatch: pytest.MonkeyPatch,
+    action: str, failure_type: type[Exception],
+) -> None:
+    client, command = admin_client
+    _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
+    headers = _headers("umbod-admins")
+    assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
+    failure = failure_type("unexpected validator construction defect")
+
+    async def fail(_runtime: AdminPortableRuntime) -> BoundedDraftValidator:
+        raise failure
+
+    monkeypatch.setattr(AdminPortableRuntime, "draft_validator", fail)
+    with pytest.raises(failure_type) as raised:
+        client.post(f"{_revision_endpoint(command)}/{action}", headers=headers, json=_body(command))
+
+    assert raised.value is failure
+
+
+@pytest.mark.asyncio
+async def test_validator_opening_preserves_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
+    cancellation = CancelledError('validator opening cancelled')
+
+    @asynccontextmanager
+    async def cancelled_pool(*, max_processes: int) -> AsyncIterator[None]:
+        if max_processes == 1:
+            raise cancellation
+        yield
+
+    monkeypatch.setattr(portable_connectors, 'AsyncMonty', cancelled_pool)
+    with pytest.raises(CancelledError) as raised:
+        async with portable_connectors.open_portable_draft_validator(max_processes=1, deadline_seconds=8.0):
+            pytest.fail('cancelled pool must not open')
+    assert raised.value is cancellation
 
 
 class FailingReadiness:

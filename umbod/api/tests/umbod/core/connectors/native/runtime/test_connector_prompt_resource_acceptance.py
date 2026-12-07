@@ -23,19 +23,6 @@ class ConnectorCapabilityParameter:
 
 
 @dataclass(frozen=True)
-class ConnectorCapabilityValidationError:
-    connector_id: str
-    capability_name: str
-    message: str
-
-
-@dataclass(frozen=True)
-class ConnectorCapabilityValidationResult:
-    accepted: bool
-    errors: Sequence[ConnectorCapabilityValidationError]
-
-
-@dataclass(frozen=True)
 class ConnectorPromptDescription:
     connector_id: str
     name: str
@@ -56,11 +43,6 @@ class ConnectorPromptResponse:
 
 
 class ConnectorPromptAcceptancePort(Protocol):
-    def validate_connector_prompts(
-        self,
-        connector_id: str,
-    ) -> ConnectorCapabilityValidationResult: ...
-
     def list_available_prompts(
         self,
         *,
@@ -95,11 +77,6 @@ class ConnectorResourceResponse:
 
 
 class ConnectorResourceAcceptancePort(Protocol):
-    def validate_connector_resources(
-        self,
-        connector_id: str,
-    ) -> ConnectorCapabilityValidationResult: ...
-
     def list_available_resources(
         self,
         *,
@@ -123,35 +100,6 @@ class KnowledgeBaseConfiguration(Model):
 class ConnectorPromptAcceptanceDriver(ConnectorPromptAcceptancePort):
     def __init__(self, plugin: Any) -> None:
         self._plugin = plugin
-
-    def validate_connector_prompts(
-        self,
-        connector_id: str,
-    ) -> ConnectorCapabilityValidationResult:
-        try:
-            registration = self._plugin.registration()
-            descriptions = registration.get("prompt_descriptions", [])
-            errors = [
-                ConnectorCapabilityValidationError(
-                    connector_id=connector_id,
-                    capability_name=str(description.get("name", "")),
-                    message="Prompt declaration is missing required metadata.",
-                )
-                for description in descriptions
-                if not description.get("name") or not description.get("description")
-            ]
-            return ConnectorCapabilityValidationResult(accepted=not errors, errors=errors)
-        except Exception as exc:
-            return ConnectorCapabilityValidationResult(
-                accepted=False,
-                errors=[
-                    ConnectorCapabilityValidationError(
-                        connector_id=connector_id,
-                        capability_name=connector_id,
-                        message=str(exc),
-                    )
-                ],
-            )
 
     def list_available_prompts(
         self,
@@ -201,37 +149,6 @@ class ConnectorPromptAcceptanceDriver(ConnectorPromptAcceptancePort):
 class ConnectorResourceAcceptanceDriver(ConnectorResourceAcceptancePort):
     def __init__(self, plugin: Any) -> None:
         self._plugin = plugin
-
-    def validate_connector_resources(
-        self,
-        connector_id: str,
-    ) -> ConnectorCapabilityValidationResult:
-        try:
-            registration = self._plugin.registration()
-            descriptions = registration.get("resource_descriptions", [])
-            errors = [
-                ConnectorCapabilityValidationError(
-                    connector_id=connector_id,
-                    capability_name=str(description.get("uri_template", "")),
-                    message="Resource declaration is missing required metadata.",
-                )
-                for description in descriptions
-                if not description.get("uri_template")
-                or not description.get("name")
-                or not description.get("description")
-            ]
-            return ConnectorCapabilityValidationResult(accepted=not errors, errors=errors)
-        except Exception as exc:
-            return ConnectorCapabilityValidationResult(
-                accepted=False,
-                errors=[
-                    ConnectorCapabilityValidationError(
-                        connector_id=connector_id,
-                        capability_name=connector_id,
-                        message=str(exc),
-                    )
-                ],
-            )
 
     def list_available_resources(
         self,
@@ -438,19 +355,19 @@ async def test_resource_mapping_exposes_fastmcp_registration_metadata() -> None:
 
 
 @pytest.mark.parametrize(
-    "plugin,expected_fragment",
+    "variant,expected_message",
     [
-        (lambda: _knowledge_base_connector(variant="invalid_resource_uri"), "uri"),
-        (lambda: _knowledge_base_connector(variant="missing_resource_metadata"), "metadata"),
+        ("invalid_resource_uri", "resource requires a FastMCP-compatible URI template"),
+        ("missing_resource_metadata", "resource declaration is missing required metadata"),
     ],
 )
-def test_invalid_resource_declarations_are_rejected(plugin: Any, expected_fragment: str) -> None:
-    resource_driver = ConnectorResourceAcceptanceDriver(plugin())
+def test_invalid_resource_declarations_are_rejected(variant: str, expected_message: str) -> None:
+    plugin = _knowledge_base_connector(variant=variant)
 
-    result = resource_driver.validate_connector_resources("knowledge_base")
+    with pytest.raises(ValueError) as error:
+        plugin.registration()
 
-    assert result.accepted is False
-    assert expected_fragment in result.errors[0].message.lower()
+    assert str(error.value) == expected_message
 
 
 @pytest.mark.parametrize(
@@ -461,12 +378,10 @@ def test_invalid_resource_declarations_are_rejected(plugin: Any, expected_fragme
     ],
 )
 def test_invalid_prompt_declaration_is_rejected(variant: str, expected_fragment: str) -> None:
-    prompt_driver = ConnectorPromptAcceptanceDriver(_knowledge_base_connector(variant=variant))
+    plugin = _knowledge_base_connector(variant=variant)
 
-    result = prompt_driver.validate_connector_prompts("knowledge_base")
-
-    assert result.accepted is False
-    assert expected_fragment in result.errors[0].message.lower()
+    with pytest.raises(ValueError, match=expected_fragment):
+        plugin.registration()
 
 
 async def _knowledge_base_configuration_store() -> InMemoryConnectorCurrentConfigurationStore:

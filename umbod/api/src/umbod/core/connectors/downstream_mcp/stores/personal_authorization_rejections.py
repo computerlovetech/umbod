@@ -1,11 +1,13 @@
-from .personal_discovery_projection import update_personal_discovery
+from pydantic import ValidationError
 
-from . import personal_authorization_rejection_records as rejection_records
-
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import Database, Equals, TransactionMode, UpsertCommand
+from umbod.core.persistence import Database, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, TransactionMode, UpsertCommand
+
+from . import personal_authorization_rejection_records as rejection_records
+from .personal_discovery_projection import update_personal_discovery
 
 from ..models import uses_personal_oauth
 from ..personal.connections import (
@@ -27,7 +29,13 @@ async def record_rejection(database: Database, cipher: TextCipher, command: Reje
     try:
         await _record_rejection(database, cipher, command)
         return
-    except Exception:
+    except (
+        ConnectorConfigurationDecryptionError,
+        PersistenceBusyError,
+        PersistenceDecodingError,
+        PersistenceOperationError,
+        ValidationError,
+    ):
         failure = PersonalAuthorizationHealthUnavailable("Personal authorization health unavailable")
     try:
         raise failure from None

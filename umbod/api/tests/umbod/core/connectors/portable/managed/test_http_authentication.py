@@ -1,4 +1,4 @@
-from asyncio import Event, create_task
+from asyncio import CancelledError, Event, create_task
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -27,11 +27,12 @@ from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableS
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
-    ManagedActiveRevision, ManagedHttpTargetRow,
+    ManagedActiveRevision, ManagedHttpAuthenticationRow, ManagedHttpTargetRow,
 )
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.persistence import (
-    AllFields, Database, DeleteQuery, InsertCommand, NoFilter, Query, ReadSession, TransactionMode, Unordered,
+    AllFields, Database, DeleteQuery, InsertCommand, NoFilter, PersistenceDecodingError, PersistenceOperationError,
+    Query, ReadSession, TransactionMode, Unordered,
 )
 
 _SECRET = "test-portable-configuration-secret"
@@ -199,13 +200,113 @@ async def test_authentication_read_exit_failure_takes_precedence_over_lookup_rej
     async def failing_read_session() -> AsyncIterator[ReadSession]:
         async with read_session() as session:
             yield session
-        raise RuntimeError("Private read-session failure")
+        raise PersistenceOperationError(_TOKEN)
 
     monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
     with pytest.raises(ManagedCatalogUnavailable) as failure:
         await authentication.read(connector_id)
 
     assert not str(failure.value)
+    assert failure.value.__context__ is failure.value.__cause__ is None
+
+
+@pytest.mark.asyncio
+async def test_authentication_read_propagates_unrelated_session_value_error(
+    catalog_database: Database, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read_session = catalog_database.read_session
+    error = ValueError("Unrelated session failure")
+
+    @asynccontextmanager
+    async def failing_read_session() -> AsyncIterator[ReadSession]:
+        async with read_session() as session:
+            yield session
+        raise error
+
+    monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
+    with pytest.raises(ValueError) as failure:
+        await DatabasePortableHttpAuthenticationStore(catalog_database, _SECRET).read(uuid4())
+    assert failure.value is error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("origin,version", [(_TOKEN, "00000000-0000-4000-8000-000000000001"), (_AUTHENTICATION.origin, _TOKEN)])
+async def test_authentication_read_rejects_malformed_metadata_without_exposing_values(origin: str, version: str) -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    async with fixture.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_HTTP_AUTHENTICATION_TABLE, InsertCommand(row=ManagedHttpAuthenticationRow(
+            connector_id=str(fixture.connector_id), revision_id=str(fixture.receipt.revision_id), target_id=_TARGET,
+            origin=origin, authentication_type="none", encrypted_bearer_token="", version=version,
+        )))
+
+    with pytest.raises(ManagedCatalogUnavailable) as failure:
+        await authentication.read(fixture.connector_id)
+
+    assert not str(failure.value)
+    assert failure.value.__context__ is failure.value.__cause__ is None
+
+
+@pytest.mark.asyncio
+async def test_bearer_authentication_returns_no_token_if_the_read_session_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    await authentication.put(fixture.key, _AUTHENTICATION)
+    version = (await authentication.read(fixture.connector_id)).configured[_TARGET].version
+    read_session = fixture.database.read_session
+
+    @asynccontextmanager
+    async def failing_read_session() -> AsyncIterator[ReadSession]:
+        async with read_session() as session:
+            yield session
+        raise PersistenceDecodingError(MANAGED_HTTP_AUTHENTICATION_TABLE.name, "bearer", ValueError(_TOKEN))
+
+    monkeypatch.setattr(fixture.database, "read_session", failing_read_session)
+    with pytest.raises(PortableHttpAuthorizationUnavailable) as failure:
+        await authentication.bearer_token_for(fixture.key, version)
+
+    assert not str(failure.value)
+    assert failure.value.__context__ is failure.value.__cause__ is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retrieve_token", [False, True], ids=["read", "bearer"])
+async def test_authentication_read_operations_propagate_cancellation(
+    retrieve_token: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime = create_inmemory_runtime()
+    fixture = PortableHttpAuthenticationKey(uuid4(), uuid4(), _TARGET)
+    authentication = DatabasePortableHttpAuthenticationStore(runtime.database, _SECRET)
+    started = Event()
+    blocked = Event()
+    read_session = runtime.database.read_session
+
+    @asynccontextmanager
+    async def blocked_read_session() -> AsyncIterator[ReadSession]:
+        started.set()
+        await blocked.wait()
+        async with read_session() as session:
+            yield session
+
+    async def read_authentication() -> None:
+        if retrieve_token:
+            await authentication.bearer_token_for(fixture, uuid4())
+        else:
+            await authentication.read(fixture.connector_id)
+
+    monkeypatch.setattr(runtime.database, "read_session", blocked_read_session)
+    task = create_task(read_authentication())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(CancelledError):
+        await task
+    assert task.cancelled()
 
 
 @pytest.mark.asyncio
@@ -222,8 +323,11 @@ async def test_bearer_authentication_fails_closed_with_the_wrong_key() -> None:
     unreadable = await wrong_key.read(fixture.connector_id)
     assert not unreadable.ready
     assert unreadable.configured[_TARGET].authentication.authentication_type == "bearer"
-    with pytest.raises(PortableHttpAuthorizationUnavailable):
+    with pytest.raises(PortableHttpAuthorizationUnavailable) as failure:
         await wrong_key.bearer_token_for(fixture.key, saved.configured[_TARGET].version)
+
+    assert not str(failure.value)
+    assert failure.value.__context__ is failure.value.__cause__ is None
 
 
 @pytest.mark.asyncio

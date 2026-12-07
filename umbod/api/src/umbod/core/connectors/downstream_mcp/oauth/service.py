@@ -3,6 +3,7 @@
 import asyncio
 import secrets
 import time
+from enum import Enum, auto
 from urllib.parse import parse_qs, urlsplit
 
 from mcp.client.auth import AuthorizationCodeResult
@@ -19,6 +20,11 @@ from .ports import (
     ReplaceOAuthScopes,
 )
 from .provider import CLIENT_METADATA_URL, OAuthFailure, registration_mode
+
+
+class _RefreshOutcome(Enum):
+    REFRESHED = auto()
+    MISSING_REFRESH_TOKEN = auto()
 
 
 class OAuthService:
@@ -131,28 +137,24 @@ class OAuthService:
                     await session.discover_tools()
                 self.host.set_authorized(key, True)
                 await self.host.reconnect(key)
+            # nosemgrep: python.no-catch-all
+            except Exception as exc:  # noqa: BLE001 - detached task owns failure state and redirect settlement
+                authorized = session.token_received
+                self.results[key] = "discovery_failed" if authorized else "failed"
+                stage = "discovery" if authorized else self.stages.get(key, "authorization")
+                self._record_failure(key, stage, self.failure_message(exc))
+                if not redirect.done():
+                    redirect.set_exception(ValueError("Browser sign-in failed"))
+                if authorized:
+                    self.host.set_authorized(key, True)
+            else:
                 self.results[key] = "signed_in"
                 self.record(key, "connected", False)
                 if not redirect.done():
                     redirect.set_result("")
-            except Exception as exc:  # noqa: BLE001 - never expose upstream exception text
-                authorized = session.token_received
-                if authorized:
-                    self.host.set_authorized(key, True)
-                self.results[key] = "discovery_failed" if authorized else "failed"
-                self.record(
-                    key,
-                    "discovery"
-                    if authorized
-                    else self.stages.get(key, "authorization"),
-                    failed=True,
-                )
-                self.errors[key] = self.failure_message(exc)
-                if not redirect.done():
-                    redirect.set_exception(ValueError("Browser sign-in failed"))
             finally:
                 if not redirect.done():
-                    redirect.set_result("")
+                    redirect.cancel()
                 self.callbacks.pop(nonce, None)
                 self.expected_states.pop(nonce, None)
 
@@ -168,16 +170,17 @@ class OAuthService:
             raise
         return {"url": url, "status": self.results.get(key, "pending")}
 
-    def record(self, key, stage, failed):
+    def record(self, key: str, stage: str, failed: bool) -> None:
+        self._record_event(key, stage, {"result": "failed" if failed else "started"})
+
+    def _record_failure(self, key: str, stage: str, message: str) -> None:
+        self.errors[key] = message
+        self._record_event(key, stage, {"result": "failed", "error": message})
+
+    def _record_event(self, key: str, stage: str, details: dict[str, str]) -> None:
         self.stages[key] = stage
         events = self.events.setdefault(key, [])
-        events.append(
-            {
-                "time": int(time.time()),
-                "stage": stage,
-                "result": "failed" if failed else "started",
-            }
-        )
+        events.append({"time": int(time.time()), "stage": stage, **details})
         del events[:-20]
 
     async def discover(self, key: str) -> dict:
@@ -306,31 +309,34 @@ class OAuthService:
         self._shared_connection(key)
         self.record(key, "refresh", False)
         try:
-            result = await self._refresh(key)
-        except Exception as exc:  # noqa: BLE001 - sanitize transport task groups too
-            self.record(key, "refresh", failed=True)
-            self.errors[key] = (
-                "Could not refresh authorization. Use Sign in with browser to reconnect. "
-                + self.failure_message(exc)
-            )
-            raise OAuthFailure(self.errors[key]) from None
-        self.errors.pop(key, None)
-        self.results[key] = "signed_in"
-        self.record(key, "connected", False)
-        return result
+            outcome = await self._refresh(key)
+        # nosemgrep: python.no-catch-all
+        except Exception as exc:  # noqa: BLE001 - refresh boundary must redact storage, transport and reconnect failures
+            failure = self.failure_message(exc)
+        else:
+            if outcome is _RefreshOutcome.REFRESHED:
+                self.errors.pop(key, None)
+                self.results[key] = "signed_in"
+                self.record(key, "connected", False)
+                return {"status": "refreshed"}
+            failure = "This provider did not issue a refresh token. Sign in with browser to renew access."
+        message = (
+            "Could not refresh authorization. Use Sign in with browser to reconnect. "
+            + failure
+        )
+        self._record_failure(key, "refresh", message)
+        raise OAuthFailure(message) from None
 
-    async def _refresh(self, key: str) -> dict:
-        self._shared_connection(key)
+    async def _refresh(self, key: str) -> _RefreshOutcome:
         storage = self.host.storage(key)
         await storage.load()
-        if storage.document.tokens is None or not storage.document.tokens.refresh_token:
-            raise OAuthFailure(
-                "This provider did not issue a refresh token. Sign in with browser to renew access."
-            )
+        tokens = storage.document.tokens
+        if tokens is None or not tokens.refresh_token:
+            return _RefreshOutcome.MISSING_REFRESH_TOKEN
         async with self.sessions.refresh(storage) as session:
             await session.discover_tools()
         await self.host.reconnect(key)
-        return {"status": "refreshed"}
+        return _RefreshOutcome.REFRESHED
 
     async def forget(self, key: str) -> None:
         self._shared_connection(key)

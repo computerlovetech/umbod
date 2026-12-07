@@ -3,6 +3,8 @@ from collections.abc import AsyncIterator
 from contextlib import aclosing
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from umbod.core.filesystem import ByteStream, ContentRef, StorageFailure, StorageKey
 from umbod.core.filesystem.content.delivery import ExternalDownloadInstructions, ExternalDownloadRequest
 
@@ -181,20 +183,27 @@ class S3Content(S3UploadTransfer):
 
     async def get(self, key: StorageKey) -> ByteStream:
         validate_key(key)
+
+        from aiohttp import ClientPayloadError
+        from botocore.exceptions import BotoCoreError, ClientError
+
         try:
             async with client_scope(self._provider) as client:
                 async with aclosing(self._read(client, self._object_key(key))) as stream:
                     async for chunk in stream:
                         yield chunk
-        except Exception:
+        except (BotoCoreError, ClientError, ClientPayloadError, StorageFailure, ValidationError):
             raise StorageFailure("Cannot read content object") from None
 
     async def _read(self, client: S3Client, key: str) -> ByteStream:
         responses: list[object] = []
         try:
-            response = await settle(client.get_object(
-                Bucket=self._config.bucket, Key=key,
-            ), responses.append)
+            try:
+                response = await settle(client.get_object(
+                    Bucket=self._config.bucket, Key=key,
+                ), responses.append)
+            except ValueError:
+                raise StorageFailure("Invalid content response") from None
             if not isinstance(response, dict) or not isinstance(response.get("Body"), ResponseBody):
                 raise StorageFailure("Invalid content response")
             body = response["Body"]

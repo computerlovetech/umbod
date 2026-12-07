@@ -1,9 +1,17 @@
 import asyncio
 from collections.abc import Callable
 from datetime import datetime
+from typing import Literal
 from uuid import uuid4
 
+from pydantic import ValidationError
+
+from umbod.async_lifecycle import complete_cleanup
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
+from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
+
 from ...connections import (
+    Authorized,
     PersonalCaller,
     PersonalConnectionKey,
     PersonalConnectorInventory,
@@ -11,9 +19,17 @@ from ...connections import (
     UnavailablePersonalCaller,
     require_personal_caller,
 )
-from .models import CompletePersonalRefresh, FailPersonalRefresh, PersonalRefreshCommand, PersonalRefreshUnavailable, ReservePersonalRefresh
+from .models import (
+    CompletePersonalRefresh,
+    FailPersonalRefresh,
+    PersonalRefreshChanged,
+    PersonalRefreshCommand,
+    PersonalRefreshReconnectRequired,
+    PersonalRefreshUnavailable,
+    ReservePersonalRefresh,
+)
 from .ports import PersonalRefreshStore
-from .provider_models import PersonalOAuthRefreshDenied, RefreshPersonalOAuth
+from .provider_models import PersonalOAuthRefreshDenied, PersonalOAuthRefreshUncertain, RefreshPersonalOAuth
 from .provider_ports import PersonalOAuthRefreshProvider
 from ..diagnostics import PersonalOAuthFailureObserver
 from ..failures import oauth_failure_evidence
@@ -47,18 +63,47 @@ class PersonalRefreshService:
             if remaining <= 0:
                 raise TimeoutError()
             command = RefreshPersonalOAuth(grant=claim.grant, policy=claim.policy, now=self._clock(), timeout_seconds=remaining)
-            async with asyncio.timeout(remaining):
-                authorization = await self._provider.refresh(command)
+            authorization = await self._refresh_at_provider(command)
             await self._store.complete(CompletePersonalRefresh(key=key, claim_id=claim_id, now=self._clock(), authorization=authorization))
-        except BaseException as error:
-            if isinstance(error, Exception):
-                self._failures.report(connector_id, oauth_failure_evidence(error, "refresh"))
-            reason = "refresh_denied" if isinstance(error, PersonalOAuthRefreshDenied) else "refresh_uncertain"
-            await asyncio.shield(asyncio.wait_for(self._store.fail(FailPersonalRefresh(key=key, claim_id=claim_id, now=self._clock(), reason=reason)), timeout=2))
-            if not isinstance(error, Exception):
-                raise
-            if isinstance(error, PersonalOAuthRefreshDenied):
-                from .models import PersonalRefreshReconnectRequired
-
-                raise PersonalRefreshReconnectRequired() from None
+        except PersonalOAuthRefreshDenied as error:
+            self._failures.report(connector_id, oauth_failure_evidence(error, "refresh"))
+            await self._fail(key, claim_id, reason="refresh_denied")
+            raise PersonalRefreshReconnectRequired() from None
+        except (
+            PersonalOAuthRefreshUncertain,
+            PersonalRefreshChanged,
+            PersistenceBusyError,
+            PersistenceDecodingError,
+            PersistenceOperationError,
+            ConnectorConfigurationDecryptionError,
+            ValidationError,
+            TimeoutError,
+        ) as error:
+            self._failures.report(connector_id, oauth_failure_evidence(error, "refresh"))
+            await self._fail(key, claim_id, reason="refresh_uncertain")
             raise PersonalRefreshUnavailable() from None
+        except BaseException:
+            await self._fail(key, claim_id, reason="refresh_uncertain")
+            raise
+
+    async def _refresh_at_provider(self, command: RefreshPersonalOAuth) -> Authorized:
+        async with asyncio.timeout(command.timeout_seconds):
+            try:
+                return await self._provider.refresh(command)
+            except (PersonalOAuthRefreshDenied, PersonalOAuthRefreshUncertain) as error:
+                failure = error
+            except Exception as error:
+                failure = PersonalOAuthRefreshUncertain(oauth_failure_evidence(error, "refresh"))
+        raise failure from None
+
+    async def _fail(self, key: PersonalConnectionKey, claim_id: str, *, reason: Literal["refresh_uncertain", "refresh_denied"]) -> None:
+        async def record_failure() -> None:
+            try:
+                command = FailPersonalRefresh(key=key, claim_id=claim_id, now=self._clock(), reason=reason)
+                await asyncio.wait_for(self._store.fail(command), timeout=2)
+            except asyncio.CancelledError as error:
+                self._failures.report(key.connector_id, oauth_failure_evidence(error, "refresh"))
+            except Exception as error:
+                self._failures.report(key.connector_id, oauth_failure_evidence(error, "refresh"))
+
+        await complete_cleanup(record_failure())

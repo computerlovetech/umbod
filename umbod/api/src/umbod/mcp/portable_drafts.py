@@ -1,4 +1,3 @@
-import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from importlib.resources import files
@@ -26,7 +25,10 @@ from umbod.core.connectors.portable.managed import (
     ManagedSubmissionLookupUnavailable, ManagedSubmissionWriteUnconfirmed, PortableConnectorSubmit,
     UnsupportedManagedConfiguration, UnsupportedManagedManifest,
 )
-from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind, NoFailureContext, report_application_failure
+from umbod.core.diagnostics import (
+    ApplicationFailure, ApplicationFailureKind, NoFailureContext, report_application_failure,
+    report_optional_application_failure,
+)
 from umbod.core.persistence import Database
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.core.signals import SignalPublisher
@@ -52,7 +54,6 @@ PORTABLE_AUTHORING_GUIDE_URI = "umbod://admin/portable-connectors/authoring"
 _VALIDATION_CONCURRENCY = 1
 _VALIDATION_DEADLINE_SECONDS = 8.0
 _AUTHOR_GUIDANCE = "Sign in to the dedicated administrator MCP endpoint with a verified administrator identity."
-_LOGGER = logging.getLogger(__name__)
 
 
 def _verified_draft_caller(caller: CallerContext, provider: object) -> CallerContext:
@@ -149,8 +150,9 @@ class PortableDraftVisibility(Middleware):
 
 
 class PortableDraftValidationRuntime:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, application_failures: SignalPublisher[ApplicationFailure]) -> None:
         self._database = database
+        self._application_failures = application_failures
         self._validation: PortableDraftValidation | None = None
 
     @asynccontextmanager
@@ -168,13 +170,19 @@ class PortableDraftValidationRuntime:
                     validator,
                     max_concurrent_validations=_VALIDATION_CONCURRENCY,
                 )
-            except Exception:
-                await stack.aclose()
-                _LOGGER.error("Portable connector draft validation could not initialize")
-            try:
-                yield
-            finally:
-                self._validation = None
+            except Exception as error:
+                report_optional_application_failure(
+                    self._application_failures, ApplicationFailureKind.PORTABLE_DRAFT_VALIDATION_STARTUP,
+                    error, NoFailureContext(),
+                )
+            else:
+                try:
+                    yield
+                finally:
+                    self._validation = None
+                return
+            await stack.aclose()
+            yield
 
     def current(self) -> PortableDraftValidation:
         if self._validation is None:

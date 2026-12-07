@@ -2,6 +2,7 @@ from time import perf_counter
 from typing import Optional, Sequence, cast
 
 from fastapi.routing import iter_route_contexts
+from pydantic import ValidationError
 from starlette._utils import get_route_path
 from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -64,20 +65,29 @@ class AdminRestMetricsMiddleware:
     ) -> None:
         method = scope["method"].upper()
         bounded_method = method if method in KNOWN_METHODS else "OTHER"
+        context = RestFailureContext(bounded_method, status_code, normalized_route)
+        status_class = f"{status_code // 100}xx"
+        duration_seconds = max(perf_counter() - started_at, 1e-12)
         try:
-            self.recorder.record_completed_request(
-                CompletedRestRequest(
-                    method=bounded_method,
-                    normalized_route=normalized_route,
-                    status_class=f"{status_code // 100}xx",
-                    duration_seconds=max(perf_counter() - started_at, 1e-12),
-                )
+            request = CompletedRestRequest(
+                method=bounded_method,
+                normalized_route=normalized_route,
+                status_class=status_class,
+                duration_seconds=duration_seconds,
             )
+        except ValidationError as error:
+            self._report_metrics_failure(error, context)
+            return
+        self._record_best_effort(request, context)
+
+    def _record_best_effort(self, request: CompletedRestRequest, context: RestFailureContext) -> None:
+        try:
+            self.recorder.record_completed_request(request)
         except Exception as error:
-            report_application_failure(
-                self.application_failures, ApplicationFailureKind.REST_METRICS, error,
-                RestFailureContext(bounded_method, status_code, normalized_route),
-            )
+            self._report_metrics_failure(error, context)
+
+    def _report_metrics_failure(self, error: Exception, context: RestFailureContext) -> None:
+        report_application_failure(self.application_failures, ApplicationFailureKind.REST_METRICS, error, context)
 
     def _matched_route(self, scope: Scope) -> Optional[str]:
         if self.mount_path:

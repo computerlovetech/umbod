@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from asyncio import CancelledError
 
 import pytest
 
@@ -33,8 +34,11 @@ class RecordingSink:
 
 
 class FailingSink:
+    def __init__(self, failure: BaseException) -> None:
+        self._failure = failure
+
     def record_mcp_activity(self, event: McpAuditEvent) -> None:
-        raise RuntimeError("secret-canary")
+        raise self._failure
 
 
 def _identity() -> McpAuditIdentity:
@@ -120,9 +124,12 @@ def test_record_tool_invocation_uses_provided_outcome_and_timestamp() -> None:
     assert event.actor.authenticated_user_id == "user@example.com"
 
 
-def test_record_publishes_sink_failure_without_logging(caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("failure_type", [OSError, RuntimeError, ValueError])
+def test_record_publishes_sink_failure_without_logging(
+    caplog: pytest.LogCaptureFixture, failure_type: type[Exception]
+) -> None:
     failures = CapturingApplicationFailures()
-    recorder = McpAuditRecorder(FailingSink(), "umbod", application_failures=failures)
+    recorder = McpAuditRecorder(FailingSink(failure_type("secret-canary")), "umbod", application_failures=failures)
 
     recorder.record_client_connection(_identity(), McpAuditCorrelation("a" * 32, None))
 
@@ -135,8 +142,10 @@ def test_record_publishes_sink_failure_without_logging(caplog: pytest.LogCapture
     assert "secret-canary" not in event.model_dump_json()
 
 
-def test_record_swallows_sink_failure(caplog: pytest.LogCaptureFixture) -> None:
-    recorder = McpAuditRecorder(FailingSink(), "umbod", application_failures=create_application_failure_signal())
+def test_record_reports_sanitized_sink_failure(caplog: pytest.LogCaptureFixture) -> None:
+    recorder = McpAuditRecorder(
+        FailingSink(RuntimeError("secret-canary")), "umbod", application_failures=create_application_failure_signal()
+    )
 
     recorder.record_client_connection(_identity(), McpAuditCorrelation("a" * 32, "b" * 16))
 
@@ -149,3 +158,16 @@ def test_record_swallows_sink_failure(caplog: pytest.LogCaptureFixture) -> None:
     assert payload["attributes"]["exception.type"] == "RuntimeError"
     assert payload["attributes"]["reason"] == "sink_failed"
     assert "record_mcp_activity" in payload["attributes"]["exception.stacktrace"]
+
+
+@pytest.mark.parametrize("failure_type", [CancelledError, KeyboardInterrupt, SystemExit])
+def test_record_preserves_sink_cancellation_and_process_interrupts(failure_type: type[BaseException]) -> None:
+    failure = failure_type("interrupted")
+    failures = CapturingApplicationFailures()
+    recorder = McpAuditRecorder(FailingSink(failure), "umbod", application_failures=failures)
+
+    with pytest.raises(failure_type) as caught:
+        recorder.record_client_connection(_identity(), _correlation())
+
+    assert caught.value is failure
+    assert failures.events == []

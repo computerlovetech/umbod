@@ -1,5 +1,6 @@
 from tests.umbod.core.connectors.downstream_mcp.adapters.credential_fakes import MemoryCredentialStore
 
+from asyncio import CancelledError
 from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Never, cast
@@ -14,12 +15,14 @@ from pydantic import SecretStr
 from umbod.core.connectors.downstream_mcp.connection import (
     DownstreamMcpConnectionConfiguration,
     NoAuthConnectionConfiguration,
+    OAuthConnectionConfiguration,
 )
 from umbod.core.connectors.downstream_mcp.discovery_evidence import (
     DiscoveryDeadlineEvidence,
     DiscoveryExceptionEvidence,
     DiscoveryFailureEvidence,
     DiscoveryHttpResponseEvidence,
+    ProbeFailureCode,
 )
 from umbod.core.connectors.downstream_mcp.oauth.provider import OAuthTokenResponseFailure
 from umbod.core.connectors.downstream_mcp.probe import ProbeCapabilities, ProbeFailed
@@ -70,6 +73,60 @@ class ProbeFactory:
         self.configurations.append(configuration)
         error = self.error if len(self.configurations) == 1 else None
         return ProbeStrategy(configuration, error)
+
+
+class FailingSetupFactory:
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+    def create(self, configuration: DownstreamMcpConnectionConfiguration) -> Never:
+        raise self.error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("oauth_enabled", "authorization", "expected_code", "exception_type"),
+    [
+        (False, "private-oauth-data", "oauth_disabled", "DownstreamConnectorValidationError"),
+        (True, "private-oauth-data", "invalid_mcp_protocol", "ValidationError"),
+        (True, '{"endpoint_url":"https://other.example/private-oauth-data"}', "auth_rejected", "SignInRequired"),
+    ],
+    ids=["oauth-disabled", "malformed-authorization", "mismatched-endpoint"],
+)
+async def test_probe_reports_sanitized_connection_setup_failure(
+    oauth_enabled: bool, authorization: str, expected_code: ProbeFailureCode, exception_type: str,
+) -> None:
+    factory = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=oauth_enabled)
+    probe = FastMCPDownstreamConnection(True, 1, factory)
+
+    failure = await probe.probe(OAuthConnectionConfiguration(
+        endpoint_url="https://tools.example/mcp",
+        connector_id="one",
+        authorization=SecretStr(authorization),
+        persist_refresh=False,
+    ))
+
+    assert isinstance(failure, ProbeFailed)
+    assert failure.model_dump() == {"status": "failed", "code": expected_code}
+    assert isinstance(failure.evidence, DiscoveryFailureEvidence)
+    assert failure.evidence.reason == expected_code
+    assert failure.evidence.stage == "connection_setup"
+    (exception,) = failure.evidence.details
+    assert isinstance(exception, DiscoveryExceptionEvidence)
+    assert exception.exception_type == exception_type
+    assert "private-oauth-data" not in failure.evidence.model_dump_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [RuntimeError, CancelledError])
+async def test_probe_propagates_unclassified_setup_failure(error_type: type[BaseException]) -> None:
+    error = error_type("connection setup interrupted")
+    probe = FastMCPDownstreamConnection(True, 1, FailingSetupFactory(error))
+
+    with pytest.raises(error_type) as raised:
+        await probe.probe(NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp"))
+
+    assert raised.value is error
 
 
 def redirect_factory(endpoint: str, location: str) -> ProbeFactory:

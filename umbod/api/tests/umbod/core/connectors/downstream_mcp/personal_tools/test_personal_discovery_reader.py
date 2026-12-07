@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Literal
 
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_audit import DiscoveryReadAudit, RowT, KeyT, ResultT
-from umbod.core.persistence import PersistenceDecodingError, ReadSession, Table, TableIdentity
+from umbod.core.persistence import PersistenceDecodingError, PersistenceOperationError, ReadSession, Table, TableIdentity
 from umbod.core.connectors.downstream_mcp.personal.connections import SetPersonalConnectionEnabled
 
 import pytest
@@ -147,7 +147,7 @@ async def test_failed_snapshot_aborts_discovery_without_exposing_database_error(
 ) -> None:
     await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
     await second_connector(runtime_case)
-    database = FailingSnapshotDatabase(runtime_case, failure, RuntimeError("private database failure sentinel"))
+    database = FailingSnapshotDatabase(runtime_case, failure, PersistenceOperationError("private database failure sentinel"))
     reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
     read = reader.read_available if executable_only else reader.read
     query = await discovery_query(runtime_case)
@@ -181,6 +181,18 @@ async def test_cancelled_snapshot_read_propagates_cancellation(runtime_case: Run
     with pytest.raises(CancelledError) as failure_info:
         await reader.read(query)
     assert failure_info.value is cancellation
+
+
+@pytest.mark.asyncio
+async def test_unexpected_discovery_query_error_is_not_translated(runtime_case: RuntimeCase) -> None:
+    await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
+    await second_connector(runtime_case)
+    error = RuntimeError("unexpected query error")
+    database = FailingSnapshotDatabase(runtime_case, PERSONAL_DISCOVERY_IDENTITY, error)
+    reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
+    with pytest.raises(RuntimeError) as failure_info:
+        await reader.read(await discovery_query(runtime_case))
+    assert failure_info.value is error
 
 
 class InterleavedReadAudit(DiscoveryReadAudit):

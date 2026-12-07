@@ -186,13 +186,15 @@ async def test_each_execution_passes_its_resources_and_pipeline_to_a_fresh_servi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [KeyError, RuntimeError])
 async def test_lookup_failure_publishes_without_logging_and_execution_continues(
     caplog: pytest.LogCaptureFixture,
+    error_type: type[Exception],
 ) -> None:
     class LookupFailureHarness(AdapterHarness):
         async def create_store(self) -> SimpleNamespace:
             store = await super().create_store()
-            store.get_connector.side_effect = RuntimeError("secret-canary")
+            store.get_connector.side_effect = error_type("secret-canary")
             return store
 
     harness = LookupFailureHarness("none")
@@ -209,4 +211,28 @@ async def test_lookup_failure_publishes_without_logging_and_execution_continues(
     assert dict(event.attributes)["reason"] == "lookup_failed"
     assert "secret-canary" not in event.model_dump_json()
     assert "private-operation" not in event.model_dump_json()
+    assert harness.closed == ["client", "reader", "store"]
+
+
+@pytest.mark.asyncio
+async def test_cancelling_display_name_lookup_skips_execution_and_closes_resources() -> None:
+    class BlockingLookupHarness(AdapterHarness):
+        async def create_store(self) -> SimpleNamespace:
+            store = await super().create_store()
+            store.get_connector.side_effect = self.block_lookup
+            return store
+
+        async def block_lookup(self, connector_id: str) -> None:
+            self.entered.set()
+            await self.release.wait()
+
+    harness = BlockingLookupHarness("none")
+    task = asyncio.create_task(harness.execute("first"))
+    await asyncio.wait_for(harness.entered.wait(), timeout=1)
+    task.cancel("cancel display-name lookup")
+    with pytest.raises(asyncio.CancelledError, match="cancel display-name lookup"):
+        await task
+
+    assert harness.factory.resources == []
+    assert harness.application_failures.events == []
     assert harness.closed == ["client", "reader", "store"]

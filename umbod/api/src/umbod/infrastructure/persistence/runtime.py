@@ -11,6 +11,8 @@ from umbod.infrastructure.persistence.postgresql.config import PostgreSQLConnect
 from umbod.infrastructure.persistence.settings import InMemoryConnectorStoreConfig, SQLiteConnectorStoreConfig
 from umbod.core.persistence import (
     Database,
+    PersistenceBusyError,
+    PersistenceOperationError,
     PersistenceReadiness,
     PersistenceRuntime,
 )
@@ -84,7 +86,7 @@ class SQLitePersistenceRuntime:
         try:
             await self._connections.initialize()
             await self._schema_readiness.ensure_ready()
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error, PersistenceBusyError, PersistenceOperationError):
             raise PersistenceStartupError("SQLite database could not be made ready") from None
 
     async def shutdown(self) -> None:

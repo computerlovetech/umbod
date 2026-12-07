@@ -2,7 +2,7 @@ from pydantic import ValidationError
 
 from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
-from umbod.core.persistence import AllOf, Database, Equals, PersistenceDecodingError, ReadSession
+from umbod.core.persistence import AllOf, Database, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, ReadSession
 
 from ..models import uses_personal_oauth
 from ..personal.connections import PersonalConnectionKey
@@ -34,7 +34,7 @@ class PersonalToolDiscoveryStore:
         try:
             async with self._database.read_session() as session:
                 records = await self._read_snapshot(session, query, executable_only=executable_only)
-        except Exception:
+        except (PersistenceBusyError, PersistenceOperationError):
             unavailable = PersonalRuntimeUnavailable("Personal tools are temporarily unavailable")
         else:
             return records

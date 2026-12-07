@@ -32,7 +32,7 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.messaging import EVENT_TABLE, DatabaseEventStream
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals, InsertCommand, Query, TransactionMode, Unordered
+from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals, InsertCommand, PersistenceOperationError, Query, TransactionMode, Unordered
 from umbod.infrastructure.persistence.inmemory.database import InMemoryDatabase
 
 
@@ -166,7 +166,7 @@ async def _saved_state(database: Database, connector_id: UUID) -> ManagedReadine
 
 async def _unconfirmed_event(session: DatabaseSession, event: MessagingEvent) -> StreamEvent:
     await append_event_in_session(session, event)
-    raise RuntimeError("Event write failed")
+    raise PersistenceOperationError("Event write failed")
 
 
 @pytest.mark.asyncio

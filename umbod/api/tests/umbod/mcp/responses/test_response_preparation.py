@@ -17,7 +17,7 @@ from umbod.mcp.tools import McpObservedToolRegistrar
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("boundary", "failure"), [
     ("serialized_payload_content", ValueError("SECRET renderer payload")),
-    ("render_response_guidance", ValueError("SECRET renderer payload")),
+    ("render_response_guidance", RuntimeError("SECRET renderer payload")),
     ("wire_conversion", ValueError("SECRET wire payload")),
     ("wire_conversion", AuthorizationError("SECRET authorization failure")),
     ("wire_conversion", MCPError(-32602, "SECRET protocol failure")),
@@ -45,7 +45,10 @@ async def test_response_preparation_failure_publishes_one_failure_without_repeat
     async def mutate() -> ToolResult:
         mutations.append("created")
         result_type = FailingWireResult if boundary == "wire_conversion" else ToolResult
-        return result_type(structured_content={"value": 4})
+        return result_type(
+            content="SECRET result content", structured_content={"value": "SECRET result payload"},
+            meta={"vendor": "SECRET result metadata"},
+        )
 
     server = FastMCP()
     McpObservedToolRegistrar(server, publisher).register(

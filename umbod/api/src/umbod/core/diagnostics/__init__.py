@@ -1,4 +1,9 @@
-from .capture import PublishingSignalFailureHandler, capture_application_failure, report_application_failure
+from .capture import (
+    PublishingSignalFailureHandler,
+    capture_application_failure,
+    report_application_failure,
+    report_optional_application_failure,
+)
 from .models import (
     ApplicationFailure,
     ApplicationFailureKind,
@@ -22,4 +27,5 @@ __all__ = [
     "SignalFailureContext",
     "capture_application_failure",
     "report_application_failure",
+    "report_optional_application_failure",
 ]

@@ -120,22 +120,26 @@ class McpAuditRecorder:
         correlation: McpAuditCorrelation,
         occurred_at_unix_nano: int,
     ) -> None:
+        event = McpAuditEvent(
+            activity_type=activity_type,
+            actor=identity.actor,
+            client=identity.client,
+            target=target,
+            result=result,
+            occurred_at_unix_nano=occurred_at_unix_nano,
+            correlation=correlation,
+        )
+        self._deliver_best_effort(event)
+
+    def _deliver_best_effort(self, event: McpAuditEvent) -> None:
         try:
-            self._sink.record_mcp_activity(
-                McpAuditEvent(
-                    activity_type=activity_type,
-                    actor=identity.actor,
-                    client=identity.client,
-                    target=target,
-                    result=result,
-                    occurred_at_unix_nano=occurred_at_unix_nano,
-                    correlation=correlation,
-                )
-            )
+            self._sink.record_mcp_activity(event)
         except Exception as error:
             report_application_failure(
-                self._application_failures, ApplicationFailureKind.AUDIT_SINK, error,
-                CorrelatedFailureContext(correlation.trace_id, correlation.span_id),
+                self._application_failures,
+                ApplicationFailureKind.AUDIT_SINK,
+                error,
+                CorrelatedFailureContext(event.correlation.trace_id, event.correlation.span_id),
             )
 
 

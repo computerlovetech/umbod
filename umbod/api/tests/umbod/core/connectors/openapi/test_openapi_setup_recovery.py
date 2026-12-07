@@ -79,6 +79,20 @@ class InMemorySetupPorts:
             raise self.failures[step]
 
 
+class SelfCancellingCredentialClear(InMemorySetupPorts):
+    async def clear(self, connector_id: str) -> OpenApiConfigurationStatus:
+        await self._checkpoint("clear")
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel("private-token")
+        await asyncio.sleep(0)
+        return await self.status(connector_id)
+
+
+class UnexpectedCredentialClearError(Exception):
+    pass
+
+
 @pytest.fixture
 def setup_request() -> SetupOpenApiConnector:
     return SetupOpenApiConnector(
@@ -192,7 +206,7 @@ async def test_import_failure_is_not_reported_as_invalid_request_after_mutation(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("clear_failure_type", [OSError, asyncio.CancelledError])
+@pytest.mark.parametrize("clear_failure_type", [OSError, UnexpectedCredentialClearError, asyncio.CancelledError])
 async def test_both_cleanup_failures_are_retained_without_secondary_error_messages(
     setup_request: SetupOpenApiConnector, clear_failure_type: type[BaseException],
 ) -> None:
@@ -208,6 +222,31 @@ async def test_both_cleanup_failures_are_retained_without_secondary_error_messag
     assert captured.value.__notes__ == [
         f"Could not clear credentials ({clear_failure_type.__name__})", "Could not delete connector (RuntimeError)",
     ]
+
+
+@pytest.mark.asyncio
+async def test_caller_cancellation_during_rollback_takes_precedence_over_cleanup_task_cancellation(
+    setup_request: SetupOpenApiConnector,
+) -> None:
+    ports = SelfCancellingCredentialClear()
+    primary = RuntimeError("initial write failure")
+    ports.failures["configure"] = primary
+    ports.pause_at.add("clear")
+    task = asyncio.create_task(setup_service(ports).setup(setup_request))
+
+    async with asyncio.timeout(2):
+        await ports.started["clear"].wait()
+        task.cancel("caller cancellation")
+        ports.resume["clear"].set()
+        with pytest.raises(asyncio.CancelledError) as captured:
+            await task
+
+    assert captured.value.args == ("caller cancellation",)
+    assert captured.value.__cause__ is primary
+    assert captured.value.__notes__ == [
+        "OpenAPI setup cleanup failed for connector new-connector", "Could not clear credentials (CancelledError)",
+    ]
+    assert ports.catalogs == ports.connectors == {}
 
 
 @pytest.mark.asyncio

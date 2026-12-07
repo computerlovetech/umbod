@@ -7,14 +7,18 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from uuid import uuid4
 
+from pydantic import ValidationError
+
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import AllOf, Database, DatabaseSession, Equals, OneOf, TransactionMode, UpsertCommand
+from umbod.core.persistence import AllOf, Database, DatabaseSession, Equals, OneOf, PersistenceDecodingError, TransactionMode, UpsertCommand
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, CONNECTOR_PERMISSION_CONNECTOR_ID, CONNECTOR_PERMISSION_GROUP_ID
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE, PUBLICATION_STATE_CONNECTOR_ID
 
 from ..models import uses_personal_oauth
+from ..personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
 from ..personal.oauth.grants import (
     ExpiringPersonalToken,
     PersonalOAuthGrant,
@@ -149,15 +153,23 @@ class EncryptedPersonalRefreshStore:
             claim = await self._owned(session, command)
             if claim.status != "exchanging":
                 raise PersonalRefreshChanged()
+            now = max(command.now, self._clock())
             try:
-                now = max(command.now, self._clock())
                 await self._revalidate(session, claim, now)
                 grant = PersonalOAuthGrant.model_validate_json(command.authorization.authorization.get_secret_value())
                 old_binding = claim.grant.model_dump(exclude={"access_token", "refresh_token", "issued_at", "lifetime", "granted_scopes"})
                 new_binding = grant.model_dump(exclude={"access_token", "refresh_token", "issued_at", "lifetime", "granted_scopes"})
                 if old_binding != new_binding or not set(grant.granted_scopes).issubset(claim.grant.granted_scopes) or not isinstance(grant.lifetime, ExpiringPersonalToken) or grant.lifetime.expires_at <= now or grant.issued_at > now or not isinstance(grant.refresh_token, PresentPersonalRefreshToken):
                     raise PersonalRefreshChanged()
-            except Exception:
+            except (
+                PersonalRefreshChanged,
+                PersonalRefreshReconnectRequired,
+                PersonalRefreshUnsupported,
+                PersonalOAuthConfigurationUnavailable,
+                ConnectorConfigurationDecryptionError,
+                PersistenceDecodingError,
+                ValidationError,
+            ):
                 connection = await load_personal_connection(session, self._cipher, command.key)
                 if isinstance(connection, PersonalConnection) and isinstance(connection.authorization, Authorized) and authorization_fingerprint(connection.authorization) == claim.credential_fingerprint:
                     await save_refresh(session, self._cipher, claim.model_copy(update={"status": "refresh_uncertain"}))

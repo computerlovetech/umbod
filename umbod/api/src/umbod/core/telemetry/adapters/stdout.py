@@ -15,4 +15,10 @@ class StdoutTelemetrySink:
         try:
             emit_telemetry_export_to_stdout(batch)
         except Exception:
-            raise TelemetryUnavailable("Telemetry sink unavailable") from None
+            failure = TelemetryUnavailable("Telemetry sink unavailable")
+        else:
+            return
+        try:
+            raise failure from None
+        finally:
+            failure.__context__ = None

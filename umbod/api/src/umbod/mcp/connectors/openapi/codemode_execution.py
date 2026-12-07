@@ -60,7 +60,7 @@ class OpenApiCodeModeExecutionAdapter:
             store_scope.push_async_callback(_close_resource, store)
             client = self._server.openapi_outbound_http_client_factory.create()
             invocation_scope.push_async_callback(_close_resource, client)
-            connector_name = await self._connector_display_name(store, invocation)
+            connector_name = await self._connector_display_name_or_id(store, invocation)
             execution_pipeline = self._execution_pipelines.create(connector_name, openapi_response_is_error)
             service = await self._execution_services.create(store, permissions.reader, client, execution_pipeline)
             operation_input = self._operation_input(invocation)
@@ -79,16 +79,18 @@ class OpenApiCodeModeExecutionAdapter:
             body=body,
         )
 
-    async def _connector_display_name(self, store: OpenApiConnectorStore, invocation: OpenApiCodeModeInvocation) -> str:
-        connector_name = invocation.connector_id
+    async def _connector_display_name_or_id(
+        self, store: OpenApiConnectorStore, invocation: OpenApiCodeModeInvocation,
+    ) -> str:
         try:
-            connector_name = (await store.get_connector(invocation.connector_id)).display_name
+            connector = await store.get_connector(invocation.connector_id)
         except Exception as error:
             report_application_failure(
                 self._application_failures, ApplicationFailureKind.CONNECTOR_LOOKUP, error,
                 ConnectorLookupFailureContext(invocation.connector_id, invocation.operation_id),
             )
-        return connector_name
+            return invocation.connector_id
+        return connector.display_name
 
 
 class OpenApiCodeModeExecutionAdapterFactory:

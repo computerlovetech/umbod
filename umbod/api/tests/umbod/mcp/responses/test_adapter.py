@@ -21,7 +21,41 @@ from umbod.mcp.tools.errors import (
     BuiltinToolArgumentError,
     BuiltinToolAuthorizationDenied,
     BuiltinToolError,
+    ToolResponseContractError,
 )
+
+
+def test_prepare_detaches_projection_failure_and_ambient_exception(
+    adapter: BuiltinToolResponseAdapter,
+) -> None:
+    class FailingWireResult(ToolResult):
+        def to_mcp_result(self) -> CallToolResult:
+            raise RuntimeError("private projection failure")
+
+    with pytest.raises(ToolResponseContractError) as caught:
+        try:
+            raise LookupError("private ambient failure")
+        except LookupError:
+            adapter.prepare(FailingWireResult(structured_content={"value": 4}), {})
+
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    assert "private" not in str(caught.value)
+
+
+def test_prepare_propagates_wire_conversion_cancellation_by_identity(
+    adapter: BuiltinToolResponseAdapter,
+) -> None:
+    cancellation = asyncio.CancelledError()
+
+    class CancelledWireResult(ToolResult):
+        def to_mcp_result(self) -> CallToolResult:
+            raise cancellation
+
+    with pytest.raises(asyncio.CancelledError) as caught:
+        adapter.prepare(CancelledWireResult(structured_content={"value": 4}), {})
+
+    assert caught.value is cancellation
 
 
 @pytest.mark.asyncio

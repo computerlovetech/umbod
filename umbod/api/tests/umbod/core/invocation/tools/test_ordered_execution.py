@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import dataclass
 
 import pytest
@@ -11,6 +12,7 @@ from umbod.core.invocation.failure_evidence import (
 from umbod.core.invocation.tools.ordered_execution import (
     OrderedExecutionRunner,
     PreparedExecution,
+    ToolExecutionFailed,
     ToolExecutionOutcome,
     ToolExecutionSucceeded,
 )
@@ -36,6 +38,102 @@ class CalculationInterceptor:
         self, request: CalculationRequest, outcome: ToolExecutionOutcome, state: object
     ) -> None:
         self._events.append(("finished", request.quantity, outcome, state))
+
+
+class FailingCleanupInterceptor(CalculationInterceptor):
+    def __init__(self, events: list[object], error: BaseException) -> None:
+        super().__init__(events)
+        self._error = error
+
+    async def after_tool_execution(
+        self, request: CalculationRequest, outcome: ToolExecutionOutcome, state: object
+    ) -> None:
+        self._events.append(("cleanup failed", self._error, outcome))
+        raise self._error
+
+
+async def _prepare_calculation() -> PreparedExecution[int, int]:
+    async def operation() -> int:
+        return 12
+
+    return PreparedExecution(context=12, operation=operation)
+
+
+@pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit, BaseException])
+@pytest.mark.asyncio
+async def test_runner_unwinds_remaining_interceptors_before_raising_cleanup_interrupt(
+    error_type: type[BaseException],
+) -> None:
+    events: list[object] = []
+    interrupt = error_type("interrupted")
+    secondary_error = RuntimeError("secondary cleanup failure")
+    runner = OrderedExecutionRunner[CalculationRequest, int, int](
+        (
+            CalculationInterceptor(events),
+            FailingCleanupInterceptor(events, secondary_error),
+            FailingCleanupInterceptor(events, interrupt),
+        )
+    )
+
+    with pytest.raises(error_type) as raised:
+        await runner.execute(CalculationRequest(quantity=3), _prepare_calculation)
+
+    outcome = ToolExecutionSucceeded(12)
+    assert raised.value is interrupt
+    assert events[-3:] == [
+        ("cleanup failed", interrupt, outcome),
+        ("cleanup failed", secondary_error, outcome),
+        ("finished", 3, outcome, 3),
+    ]
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, KeyboardInterrupt, SystemExit, asyncio.CancelledError])
+@pytest.mark.asyncio
+async def test_runner_preserves_primary_error_after_cleanup_failure(error_type: type[BaseException]) -> None:
+    events: list[object] = []
+    primary_error = error_type("operation failed")
+    cleanup_error = ValueError("cleanup failed")
+    runner = OrderedExecutionRunner[CalculationRequest, int, int](
+        (CalculationInterceptor(events), FailingCleanupInterceptor(events, cleanup_error))
+    )
+
+    async def prepare() -> PreparedExecution[int, int]:
+        async def operation() -> int:
+            raise primary_error
+
+        return PreparedExecution(context=12, operation=operation)
+
+    with pytest.raises(error_type) as raised:
+        await runner.execute(CalculationRequest(quantity=3), prepare)
+
+    outcome = ToolExecutionFailed(primary_error)
+    assert raised.value is primary_error
+    assert events[-2:] == [("cleanup failed", cleanup_error, outcome), ("finished", 3, outcome, 3)]
+
+
+@pytest.mark.asyncio
+async def test_runner_prioritizes_cleanup_cancellation_after_attempting_all_cleanup() -> None:
+    events: list[object] = []
+    interrupt = KeyboardInterrupt("interrupted")
+    cancellation = asyncio.CancelledError("cancelled")
+    runner = OrderedExecutionRunner[CalculationRequest, int, int](
+        (
+            CalculationInterceptor(events),
+            FailingCleanupInterceptor(events, cancellation),
+            FailingCleanupInterceptor(events, interrupt),
+        )
+    )
+
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await runner.execute(CalculationRequest(quantity=3), _prepare_calculation)
+
+    outcome = ToolExecutionSucceeded(12)
+    assert raised.value is cancellation
+    assert events[-3:] == [
+        ("cleanup failed", interrupt, outcome),
+        ("cleanup failed", cancellation, outcome),
+        ("finished", 3, outcome, 3),
+    ]
 
 
 @pytest.mark.asyncio

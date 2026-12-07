@@ -4,7 +4,12 @@ from contextlib import asynccontextmanager
 import pytest
 
 from tests.support.system_settings import read_raw_settings, save_raw_settings
-from umbod.core.persistence import Database, DatabaseSession, TransactionMode
+from umbod.core.persistence import (
+    Database,
+    DatabaseSession,
+    PersistenceOperationError,
+    TransactionMode,
+)
 from umbod.core.system_settings import (
     SettingsStorageUnavailable,
     UpdatePortableConnectorSettings,
@@ -90,7 +95,7 @@ async def test_failed_flag_update_does_not_report_success_or_change_stored_value
         assert mode is TransactionMode.SERIALIZED_WRITE
         async with original_session(mode=mode) as session:
             yield session
-            raise OSError()
+            raise PersistenceOperationError()
 
     monkeypatch.setattr(database, "session", interrupt_write)
 

@@ -396,6 +396,85 @@ async def test_cancellation_releases_ports_and_exits_lifespans(
 
 
 @pytest.mark.asyncio
+async def test_cancellation_during_shutdown_preserves_lifespan_failure_as_cause(
+    addresses: list[tuple[str, int]],
+) -> None:
+    closing = asyncio.Event()
+    release = asyncio.Event()
+    shutdown = asyncio.Event()
+    cleanup_error = LookupError("lifespan shutdown failed")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        closing.set()
+        await release.wait()
+        raise cleanup_error
+
+    task = asyncio.create_task(
+        hosting.serve_configured_listeners(
+            (_listener("first", FastAPI(lifespan=lifespan)),),
+            shutdown,
+            listener_startup=replace(hosting.DEFAULT_LISTENER_STARTUP, on_ready=shutdown.set),
+        )
+    )
+    try:
+        await asyncio.wait_for(closing.wait(), 2)
+        task.cancel("listener caller cancelled during shutdown")
+        release.set()
+        with pytest.raises(
+            asyncio.CancelledError, match="listener caller cancelled during shutdown"
+        ) as failure:
+            await asyncio.wait_for(task, 2)
+        assert failure.value.__cause__ is cleanup_error
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    _assert_released(addresses)
+
+
+@pytest.mark.asyncio
+async def test_repeated_cancellation_during_task_join_and_lifespan_close_releases_listener(
+    addresses: list[tuple[str, int]],
+) -> None:
+    closing, finish_close, closed = (asyncio.Event() for _ in range(3))
+
+    def fail_readiness() -> None:
+        asyncio.get_running_loop().call_soon(task.cancel, "cancelled during join")
+        raise LookupError("readiness callback failed")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        closing.set()
+        await finish_close.wait()
+        closed.set()
+
+    task = asyncio.create_task(hosting.serve_configured_listeners(
+        (_listener("first", FastAPI(lifespan=lifespan)),),
+        asyncio.Event(),
+        listener_startup=replace(hosting.DEFAULT_LISTENER_STARTUP, on_ready=fail_readiness),
+    ))
+    try:
+        await asyncio.wait_for(closing.wait(), 2)
+        task.cancel("cancelled again during close")
+        await asyncio.sleep(0)
+        assert not task.done()
+        finish_close.set()
+        with pytest.raises(asyncio.CancelledError, match="cancelled during join"):
+            await asyncio.wait_for(task, 2)
+        assert closed.is_set()
+    finally:
+        finish_close.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    _assert_released(addresses)
+
+
+@pytest.mark.asyncio
 async def test_shutdown_drains_requests_before_exiting_lifespan(
     addresses: list[tuple[str, int]],
 ) -> None:

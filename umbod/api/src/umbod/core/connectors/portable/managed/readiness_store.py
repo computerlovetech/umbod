@@ -10,6 +10,9 @@ from umbod.core.persistence import (
     Database,
     DatabaseSession,
     Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
     Query,
     ReadSession,
     TransactionMode,
@@ -46,7 +49,7 @@ class DatabaseManagedPortableReadinessStore:
         try:
             async with self._database.read_session() as session:
                 yield session
-        except Exception:
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             raise ManagedCatalogUnavailable() from None
 
     async def is_ready(self, connector_id: UUID) -> bool:
@@ -93,8 +96,9 @@ class DatabaseManagedPortableReadinessStore:
                 if previous is not None and previous.ready:
                     await emit_discovery_change(session, connector_id)
                 return _snapshot(state, configuration)
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = ManagedCatalogUnavailable()
+        raise failure from None
 
     async def read_ready_configuration(
         self, connector_id: UUID,
@@ -112,7 +116,7 @@ class DatabaseManagedPortableReadinessStore:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 state = await _read_state(session, connector_id)
-                if state is None or UUID(state.generation) != checked_generation:
+                if state is None or _decode_generation(state) != checked_generation:
                     return False
                 if not await _configuration_exists(session, connector_id) or not await _has_runtime_evidence(session, connector_id):
                     return False
@@ -120,9 +124,9 @@ class DatabaseManagedPortableReadinessStore:
                     await _write_state(session, connector_id, checked_generation, ready=True)
                     await emit_discovery_change(session, connector_id)
                 return True
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
-
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = ManagedCatalogUnavailable()
+        raise failure from None
 
     async def record_rejected(self, connector_id: UUID, checked_generation: UUID) -> None:
         try:
@@ -133,8 +137,11 @@ class DatabaseManagedPortableReadinessStore:
                 key = ManagedReadinessKey(connector_id=str(connector_id))
                 rejection = ManagedConfigurationRejectionRow(connector_id=key.connector_id, generation=state.generation)
                 await session.upsert(MANAGED_CONFIGURATION_REJECTION_TABLE, UpsertCommand(key=key, row=rejection))
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = ManagedCatalogUnavailable()
+        else:
+            return
+        raise failure from None
 
 
 async def _has_runtime_evidence(session: ReadSession, connector_id: UUID) -> bool:
@@ -194,8 +201,15 @@ async def _read_configuration(session: ReadSession, connector_id: UUID) -> Manag
     )
 
 
+def _decode_generation(state: ManagedReadinessRow) -> UUID:
+    try:
+        return UUID(state.generation)
+    except ValueError as error:
+        raise PersistenceDecodingError(MANAGED_READINESS_TABLE.name, "generation", error) from error
+
+
 def _snapshot(state: ManagedReadinessRow, configuration: ManagedConfigurationRow) -> SavedConfigurationGeneration:
-    return SavedConfigurationGeneration(UUID(state.generation), dict(configuration.configuration.root))
+    return SavedConfigurationGeneration(_decode_generation(state), dict(configuration.configuration.root))
 
 
 async def emit_discovery_change(session: DatabaseSession, connector_id: UUID) -> None:

@@ -4,10 +4,16 @@ from pydantic import ConfigDict, Field
 
 from umbod.proxies import Model
 from umbod.core.configuration.persistence import TextCipher
-from umbod.core.persistence import AllOf, DatabaseSession, DeleteQuery, Equals
+from umbod.core.persistence import AllOf, DatabaseSession, DeleteQuery, Equals, PersistenceDecodingError
 
 from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
-from .personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID, PERSONAL_AUTHORIZATION_REJECTION_NAMESPACE, PERSONAL_AUTHORIZATION_REJECTION_SUBJECT, PERSONAL_AUTHORIZATION_REJECTION_TABLE
+from .personal_authorization_health_schema import (
+    PERSONAL_AUTHORIZATION_REJECTION_CONNECTOR_ID,
+    PERSONAL_AUTHORIZATION_REJECTION_DOCUMENT,
+    PERSONAL_AUTHORIZATION_REJECTION_NAMESPACE,
+    PERSONAL_AUTHORIZATION_REJECTION_SUBJECT,
+    PERSONAL_AUTHORIZATION_REJECTION_TABLE,
+)
 from .queries import query_all
 
 
@@ -36,7 +42,11 @@ async def matching_rejection(session: DatabaseSession, cipher: TextCipher, conne
         return False
     rejection = AuthorizationRejection.model_validate_json(cipher.decrypt(row.document))
     if rejection.key != connection.key or (row.namespace, row.subject, row.connector_id) != (connection.key.principal.namespace, connection.key.principal.subject, connection.key.connector_id):
-        raise ValueError("Invalid rejection ownership")
+        raise PersistenceDecodingError(
+            PERSONAL_AUTHORIZATION_REJECTION_TABLE.name,
+            PERSONAL_AUTHORIZATION_REJECTION_DOCUMENT.name,
+            ValueError("Invalid rejection ownership"),
+        )
     return isinstance(connection.authorization, Authorized) and rejection.credential_fingerprint == authorization_fingerprint(connection.authorization)
 
 

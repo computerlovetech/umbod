@@ -57,6 +57,7 @@ from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database, DatabaseSession, PersistenceRuntime, TransactionMode
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing.factories import create_connector_publishing_store
+from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.rest.connectors.portable.dependencies import ReadyPortablePublication
 from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
 from umbod.rest.connectors.portable.runtime import AdminPortableRuntime
@@ -250,6 +251,35 @@ def test_catalog_does_not_translate_unexpected_readiness_failure_to_unavailabili
     monkeypatch.setattr(portable_admin.runtime.readiness, "ensure_ready", fail)
     with pytest.raises(RuntimeError) as raised:
         portable_admin.client.get(_BASE, headers=_headers("umbod-admins"))
+
+    assert raised.value is failure
+
+
+def test_runtime_dependency_distinguishes_missing_runtime_from_unauthorized_caller(portable_admin: PortableAdmin) -> None:
+    client = portable_admin.client
+    del client.app_state["admin_portable_runtime"]
+    url = f"{portable_admin.connector_url}/runtime"
+
+    denied = client.get(url, headers=_headers("members"))
+    unavailable = client.get(url, headers=_headers("umbod-admins"))
+
+    assert denied.status_code == 403
+    assert unavailable.status_code == 503
+    assert unavailable.json() == {"detail": {"code": "portable_runtime_unavailable"}}
+    assert unavailable.headers["Cache-Control"] == "no-store"
+
+
+def test_runtime_dependency_does_not_translate_unexpected_composition_failure(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failure = RuntimeError("unexpected publishing store construction defect")
+
+    async def fail(_database: Database) -> ConnectorPublishingStoreService:
+        raise failure
+
+    monkeypatch.setattr("umbod.rest.connectors.portable.dependencies.create_connector_publishing_store", fail)
+    with pytest.raises(RuntimeError) as raised:
+        portable_admin.client.get(f"{portable_admin.connector_url}/runtime", headers=_headers("umbod-admins"))
 
     assert raised.value is failure
 

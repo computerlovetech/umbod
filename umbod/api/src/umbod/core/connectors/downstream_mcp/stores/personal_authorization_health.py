@@ -1,9 +1,14 @@
+from pydantic import ValidationError
+
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
+from umbod.core.persistence import Database, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, TransactionMode
+
 from .personal_oauth_applications import require_grant_application
-from umbod.core.persistence import Database, Equals, TransactionMode
 
 from ..models import uses_personal_oauth
 from ..personal.oauth.applications import OAuthApplicationUnavailable
+from ..personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
 from ..personal.oauth.grants import ExpiringPersonalToken, PresentPersonalRefreshToken, validated_bound_grant
 from ..personal.connections.health_models import RefreshingAuthorization
 from .personal_refresh_records import matching_refresh
@@ -34,7 +39,14 @@ class EncryptedPersonalAuthorizationHealthStore:
     async def get(self, query: PersonalAuthorizationHealthQuery) -> PersonalAuthorizationHealth:
         try:
             return await self._read_health(query)
-        except Exception:
+        except (
+            ConnectorConfigurationDecryptionError,
+            PersistenceBusyError,
+            PersistenceDecodingError,
+            PersistenceOperationError,
+            PersonalOAuthConfigurationUnavailable,
+            ValidationError,
+        ):
             failure = PersonalAuthorizationHealthUnavailable("Personal authorization health unavailable")
         try:
             raise failure from None

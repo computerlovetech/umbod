@@ -25,7 +25,7 @@ class MemoryUsageWriter:
     def __init__(self) -> None:
         self.batches: list[UsageBatch] = []
         self.pruned: list[date] = []
-        self.failures_remaining = 0
+        self.failures: list[Exception] = []
         self.blocked = False
         self.attempted = asyncio.Event()
         self.release = asyncio.Event()
@@ -35,9 +35,8 @@ class MemoryUsageWriter:
         self.attempted.set()
         if self.blocked:
             await self.release.wait()
-        if self.failures_remaining:
-            self.failures_remaining -= 1
-            raise RuntimeError('SECRET backend failure')
+        if self.failures:
+            raise self.failures.pop(0)
 
     async def prune_usage(self, before: date) -> None:
         self.pruned.append(before)

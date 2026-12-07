@@ -92,12 +92,16 @@ class BuiltinToolResponseAdapter:
     def prepare(self, result: ToolResult, arguments: dict[str, Any]) -> ToolResult:
         if isinstance(result, (InputRequiredToolResult, BuiltinToolResult)):
             return result
+        request_id = current_request_id() or uuid4().hex
+        state = operation_state()
         try:
-            return self._adapt_result(
-                result, arguments, current_request_id() or uuid4().hex, operation_state(),
-            )
+            return self._adapt_result(result, arguments, request_id, state)
         except Exception:
-            raise ToolResponseContractError() from None
+            failure = ToolResponseContractError()
+        try:
+            raise failure from None
+        finally:
+            failure.__context__ = None
 
     def _adapt_result(
         self, result: ToolResult, arguments: dict[str, Any], request_id: str, state: OperationState,

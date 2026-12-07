@@ -204,7 +204,7 @@ class _DownstreamMcpProbeSession:
             self._before_cleanup = DiscoveryEvidenceUnavailable()
             try:
                 connection = self._probe.connection_factory.create(configuration)
-            except Exception as error:
+            except (DownstreamConnectorValidationError, SignInRequired, ValidationError) as error:
                 return self._classified_failure(error)
             try:
                 return await self._collect_capabilities(connection)

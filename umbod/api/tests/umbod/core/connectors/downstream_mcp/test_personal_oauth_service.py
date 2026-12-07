@@ -142,6 +142,26 @@ async def test_provider_evidence_is_reported_once_and_preserved_in_public_failur
     attempts.abort_preparation.assert_awaited_once()
 
 
+async def test_failing_diagnostic_observer_does_not_replace_provider_failure(
+    service_dependencies: tuple[PersonalOAuthService, AsyncMock, AsyncMock],
+    failure_observer: RecordingOAuthFailureObserver, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, attempts, provider = service_dependencies
+    evidence = OAuthFailureEvidence(stage="registration", reason="provider_rejected", downstream_response=DownstreamHttpResponse(status_code=403))
+    provider.prepare.side_effect = PersonalOAuthProviderFailure(evidence=evidence)
+
+    def fail_publication(connector_id: str, evidence: OAuthFailureEvidence) -> None:
+        raise RuntimeError("secret-diagnostic-error")
+
+    monkeypatch.setattr(failure_observer, "report", fail_publication)
+    with pytest.raises(PersonalOAuthProviderFailure) as caught:
+        await service.start("connector")
+
+    assert caught.value.evidence == evidence
+    assert caught.value.__notes__ == ["Personal OAuth failure diagnostic could not be published"]
+    attempts.abort_preparation.assert_awaited_once()
+
+
 async def test_publication_uses_reserved_preparation_and_fresh_time(
     service_dependencies: tuple[PersonalOAuthService, AsyncMock, AsyncMock],
 ) -> None:

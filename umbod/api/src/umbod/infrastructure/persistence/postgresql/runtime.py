@@ -3,7 +3,12 @@ import asyncio
 from psycopg import Error
 from psycopg_pool import PoolTimeout
 
-from umbod.core.persistence import Database, PersistenceReadiness
+from umbod.core.persistence import (
+    Database,
+    PersistenceBusyError,
+    PersistenceOperationError,
+    PersistenceReadiness,
+)
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.async_lifecycle import complete_cleanup
 from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
@@ -61,9 +66,11 @@ class PostgreSQLPersistenceRuntime:
             raise PersistenceStartupError(
                 "PostgreSQL application schema is incompatible"
             ) from None
-        except Error as error:
+        except (Error, PersistenceOperationError, PersistenceBusyError) as error:
+            driver_error = error if isinstance(error, Error) else error.__context__
+            sqlstate = driver_error.sqlstate if isinstance(driver_error, Error) else None
             raise PersistenceStartupError(
-                f"PostgreSQL application schema setup failed ({error.sqlstate or 'driver error'}); "
+                f"PostgreSQL application schema setup failed ({sqlstate or 'driver error'}); "
                 "check that the schema exists and the runtime role can manage its objects"
             ) from None
 

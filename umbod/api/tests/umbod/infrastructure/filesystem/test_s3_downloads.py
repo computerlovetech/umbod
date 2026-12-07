@@ -33,8 +33,10 @@ class DownloadBackend(FakeBackend):
             await self.step("enter")
             yield cast(S3Client, DownloadClient(self))
         finally:
-            await self.step("exit")
-            self.active -= 1
+            try:
+                await self.step("exit")
+            finally:
+                self.active -= 1
 
 
 def download_request(
@@ -114,6 +116,21 @@ async def test_signing_and_client_failures_are_sanitized(failure: str) -> None:
     assert str(caught.value) == "Cannot prepare download transfer"
     assert caught.value.__cause__ is None
     assert caught.value.__suppress_context__
+    assert backend.active == 0
+
+
+@pytest.mark.asyncio
+async def test_unexpected_signing_failure_propagates_after_client_close() -> None:
+    backend = DownloadBackend()
+    backend.failure = "get_object"
+    failure = RuntimeError("signing invariant failed")
+    backend.failure_error = failure
+
+    with pytest.raises(RuntimeError) as caught:
+        await S3Content(configuration(), backend.provider).prepare_download(download_request())
+
+    assert caught.value is failure
+    assert backend.active == 0
 
 
 @pytest.mark.asyncio
@@ -137,6 +154,17 @@ async def test_invalid_storage_key_fails_without_client_access(key: str) -> None
     request = download_request().model_copy(update={"content": ContentRef(key=key, size=123)})
     with pytest.raises(StorageFailure, match="^Cannot prepare download transfer$"):
         await S3Content(configuration(), backend.provider).prepare_download(request)
+    assert backend.opens == 0
+
+
+@pytest.mark.asyncio
+async def test_unencodable_download_name_fails_without_client_access() -> None:
+    backend = DownloadBackend()
+    request = download_request(name="\ud800")
+
+    with pytest.raises(StorageFailure, match="^Cannot prepare download transfer$"):
+        await S3Content(configuration(), backend.provider).prepare_download(request)
+
     assert backend.opens == 0
 
 

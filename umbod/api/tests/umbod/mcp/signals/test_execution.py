@@ -6,7 +6,9 @@ import pytest
 from fastmcp.exceptions import AuthorizationError, ToolError, ValidationError
 from pydantic import ValidationError as ModelValidationError
 
+from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.capabilities import CapabilityIdentity
+from umbod.core.diagnostics import ApplicationFailureKind, PublishingSignalFailureHandler
 from umbod.core.usage.models import ConnectorUsageToolTarget
 from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic, NoInvocationFailureDiagnostic
 from umbod.core.invocation.failure_evidence import (
@@ -37,7 +39,7 @@ from umbod.mcp.connectors.native.approval import ModernConnectorApprovalRequired
 from umbod.mcp.signals import McpInvocationContext, reset_mcp_invocation_context, set_mcp_invocation_context
 from umbod.mcp.signals.diagnostics import invocation_failure
 from umbod.mcp.signals import McpInvocationActor, McpInvocationCorrelation, McpToolIdentity, McpToolInvocationFailureCategory, McpToolInvocationSucceeded
-from umbod.mcp.signals import ConnectorInvocationSignalInterceptor
+from umbod.mcp.signals import ConnectorInvocationSignalInterceptor, SignalToolExecutionPipelineFactory
 from umbod.mcp.tools.errors import ToolAuthorizationDenied
 from umbod.mcp.signals.lifecycle import McpToolInvocationLifecycle, UnavailableToolInvocationLifecycle
 
@@ -136,17 +138,25 @@ async def test_returned_openapi_failure_has_origin_without_exception(execution_r
 
 
 @pytest.mark.asyncio
-async def test_result_classifier_exception_becomes_internal_failure_without_raising(execution_request: ToolExecutionRequest) -> None:
-    signals = McpSignals(InMemorySignalFailureHandler())
+async def test_classifier_exception_preserves_tool_result_and_publishes_safe_failures(execution_request: ToolExecutionRequest) -> None:
+    failures = CapturingApplicationFailures()
+    signals = McpSignals(PublishingSignalFailureHandler(failures))
     events: list[McpToolInvocationCompleted] = []
     signals.invocation_completed.connect("capture", events.append)
+    result = {"content": "private-result-payload"}
 
     def classify(result: object) -> bool:
-        raise RuntimeError("secret")
+        raise RuntimeError("private-classifier-message")
 
-    interceptor: ToolExecutionInterceptor = ConnectorInvocationSignalInterceptor("name", McpInvocationPublisher(signals), classify)
-    state = await interceptor.before_tool_preparation(execution_request)
-    await interceptor.after_tool_execution(execution_request, ToolExecutionSucceeded(object()), state)
+    async def execute() -> dict[str, str]:
+        return result
+
+    async def prepare() -> PreparedToolExecution[dict[str, str]]:
+        return prepare_tool_execution({}, execute, {})
+
+    pipeline = SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()).create("name", classify)
+
+    assert await pipeline.execute(execution_request, prepare) is result
     assert len(events) == 1
     event = events[0]
     assert isinstance(event, McpToolInvocationFailed)
@@ -154,7 +164,36 @@ async def test_result_classifier_exception_becomes_internal_failure_without_rais
     assert isinstance(event.evidence, InvocationExceptionEvidence)
     assert event.evidence.origin == InvocationFailureOrigin.INTERNAL
     assert event.evidence.exception_type == "RuntimeError"
-    assert "secret" not in repr(event)
+    assert len(failures.events) == 1
+    failure = failures.events[0]
+    assert failure.kind is ApplicationFailureKind.SIGNAL_RECEIVER
+    assert dict(failure.attributes)["exception.type"] == "RuntimeError"
+    for private_value in ("private-classifier-message", "private-result-payload"):
+        assert private_value not in repr(event)
+        assert private_value not in failure.model_dump_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", [asyncio.CancelledError, KeyboardInterrupt])
+async def test_classifier_interrupt_propagates_without_reporting_failure(
+    execution_request: ToolExecutionRequest, interrupt: type[BaseException],
+) -> None:
+    publisher = RecordingInvocationPublisher()
+    interruption = interrupt()
+
+    def classify(result: object) -> bool:
+        raise interruption
+
+    interceptor = ConnectorInvocationSignalInterceptor("name", publisher, classify)
+    state = await interceptor.before_tool_preparation(execution_request)
+
+    with pytest.raises(interrupt) as caught:
+        await interceptor.after_tool_execution(execution_request, ToolExecutionSucceeded(object()), state)
+
+    assert caught.value is interruption
+    assert publisher.reported_errors == []
+    assert publisher.failures == []
+    assert publisher.successes == []
 
 
 @pytest.mark.asyncio

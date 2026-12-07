@@ -21,6 +21,7 @@ from .schema import (
     VALIDATION_REVISION_ID,
     DraftKey,
     DraftRow,
+    RevisionActorRow,
     RevisionRow,
 )
 
@@ -111,14 +112,26 @@ async def find_draft_metadata(session: ReadSession, draft: DraftRow, source_sha2
             Unordered(),
         ),
     )
+    summary = (
+        DraftValidationSummary(validation.status, validation.profile_id) if validation is not None else NoDraftValidation()
+    )
+    return _decode_draft_metadata(draft, actor, source_sha256, summary)
+
+
+def _decode_draft_metadata(
+    draft: DraftRow, actor: RevisionActorRow, source_sha256: str, validation: DraftValidationSummary | NoDraftValidation,
+) -> DraftMetadata | DraftReadFailure:
+    try:
+        draft_id = UUID(draft.draft_id)
+        head_revision_id = UUID(draft.head_revision_id)
+    except ValueError:
+        return DraftReadFailure.UNAVAILABLE
     return DraftMetadata(
-        draft_id=UUID(draft.draft_id),
+        draft_id=draft_id,
         visibility="shared",
-        head_revision_id=UUID(draft.head_revision_id),
+        head_revision_id=head_revision_id,
         source_sha256=source_sha256,
         created_by=DraftAuthor(draft.issuer, draft.subject),
         head_authored_by=DraftAuthor(actor.issuer, actor.subject),
-        validation=DraftValidationSummary(validation.status, validation.profile_id)
-        if validation is not None
-        else NoDraftValidation(),
+        validation=validation,
     )

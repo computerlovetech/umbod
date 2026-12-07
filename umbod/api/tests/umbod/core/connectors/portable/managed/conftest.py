@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -58,3 +58,25 @@ def failing_catalog_read(
                 raise failure
 
     monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
+
+
+@pytest.fixture(params=("lookup", "exit"))
+def inject_catalog_read_failure(
+    catalog_database: Database, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+) -> Callable[[Exception], None]:
+    read_session = catalog_database.read_session
+
+    def inject(failure: Exception) -> None:
+        @asynccontextmanager
+        async def failing_read_session() -> AsyncIterator[ReadSession]:
+            async with read_session() as session:
+                if request.param == "lookup":
+                    monkeypatch.setattr(session, "find_one", AsyncMock(side_effect=failure))
+                    monkeypatch.setattr(session, "find_many", AsyncMock(side_effect=failure))
+                yield session
+                if request.param == "exit":
+                    raise failure
+
+        monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
+
+    return inject

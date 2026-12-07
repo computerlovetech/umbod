@@ -1,12 +1,22 @@
-import json
 from uuid import uuid4
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import AllOf, Database, DatabaseSession, Equals, TransactionMode, UpsertCommand
+from umbod.core.persistence import (
+    AllOf,
+    Database,
+    DatabaseSession,
+    Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    TransactionMode,
+    UpsertCommand,
+)
 
 from ..personal.connections import PersonalConnectionKey, RejectPersonalAuthorization
 from ..personal.tools import (
@@ -41,6 +51,8 @@ from .personal_tools_schema import (
 from .ports import CONNECTOR_DEFINITION_ADAPTER
 from .schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
 
+_OBSERVATION_DOCUMENT_ADAPTER = TypeAdapter(dict[str, object])
+
 
 class EncryptedPersonalToolAccessStore:
     def __init__(self, database: Database, cipher: TextCipher) -> None:
@@ -56,8 +68,8 @@ class EncryptedPersonalToolAccessStore:
             return None
         if (row.namespace, row.subject, row.connector_id) != (query.key.principal.namespace, query.key.principal.subject, query.key.connector_id):
             raise PersonalRuntimeUnavailable("Personal inventory unavailable")
-        document = json.loads(self._cipher.decrypt(row.document))
-        if PersonalConnectionKey.model_validate(document["key"]) != query.key:
+        document = _OBSERVATION_DOCUMENT_ADAPTER.validate_json(self._cipher.decrypt(row.document))
+        if PersonalConnectionKey.model_validate(document.get("key")) != query.key:
             raise PersonalRuntimeUnavailable("Personal inventory unavailable")
         try:
             return PersonalToolObservation.model_validate(document)
@@ -81,20 +93,23 @@ class EncryptedPersonalToolAccessStore:
                 raise PersonalRuntimeUnavailable("Personal inventory unavailable") from None
 
     async def save_observation(self, command: SavePersonalToolObservation) -> None:
-        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            target = await load_personal_runtime_target(session, self._cipher, command.query)
-            try:
+        try:
+            async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+                target = await load_personal_runtime_target(session, self._cipher, command.query)
                 revision = await self._inventory_revision(session, command.query)
-            except Exception:
-                raise PersonalRuntimeUnavailable("Personal inventory unavailable") from None
-            if target != command.target or revision != command.expected_inventory_revision:
-                raise PersonalRuntimeUnavailable("Personal discovery became stale")
-            if command.expires_at > target.expires_at or command.expires_at <= command.query.now:
-                raise PersonalRuntimeUnavailable("Invalid personal observation")
-            observation = PersonalToolObservation(version=3, key=target.key, authorization_revision=target.authorization_revision, configuration_revision=target.configuration_revision, inventory_revision=str(uuid4()), tools=command.tools, expires_at=command.expires_at)
-            key = PersonalToolObservationRecordKey(namespace=target.key.principal.namespace, subject=target.key.principal.subject, connector_id=target.key.connector_id)
-            await session.upsert(PERSONAL_TOOL_OBSERVATION_TABLE, UpsertCommand(key=key, row=PersonalToolObservationRecord(**key.model_dump(), document=self._cipher.encrypt(observation.model_dump_json()))))
-            await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", target.key.connector_id))
+                if target != command.target or revision != command.expected_inventory_revision:
+                    raise PersonalRuntimeUnavailable("Personal discovery became stale")
+                if command.expires_at > target.expires_at or command.expires_at <= command.query.now:
+                    raise PersonalRuntimeUnavailable("Invalid personal observation")
+                observation = PersonalToolObservation(version=3, key=target.key, authorization_revision=target.authorization_revision, configuration_revision=target.configuration_revision, inventory_revision=str(uuid4()), tools=command.tools, expires_at=command.expires_at)
+                key = PersonalToolObservationRecordKey(namespace=target.key.principal.namespace, subject=target.key.principal.subject, connector_id=target.key.connector_id)
+                await session.upsert(PERSONAL_TOOL_OBSERVATION_TABLE, UpsertCommand(key=key, row=PersonalToolObservationRecord(**key.model_dump(), document=self._cipher.encrypt(observation.model_dump_json()))))
+                await append_event_in_session(session, connector_discovery_changed_event("downstream_mcp", target.key.connector_id))
+        except (PersistenceBusyError, PersistenceOperationError, PersistenceDecodingError, ConnectorConfigurationDecryptionError, ValidationError):
+            unavailable = PersonalRuntimeUnavailable("Personal inventory unavailable")
+        else:
+            return
+        raise unavailable from None
 
     async def _available(self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery, target: PersonalRuntimeTarget, *, require_fresh_observation: bool) -> tuple[PersonalToolRecord, ...]:
         observation = await self._observation(session, query)

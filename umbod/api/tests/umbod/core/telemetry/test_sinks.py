@@ -91,8 +91,9 @@ def test_stdout_filtered_info_is_unavailable(
     assert structured_output.getvalue() == ""
 
 
+@pytest.mark.parametrize("ambient_failure", [False, True])
 def test_stdout_observable_emitter_failure_is_safe(
-    structured_output: io.StringIO,
+    structured_output: io.StringIO, ambient_failure: bool,
 ) -> None:
     records: list[logging.LogRecord] = []
 
@@ -106,13 +107,19 @@ def test_stdout_observable_emitter_failure_is_safe(
     logger.addFilter(failing_filter)
     try:
         sink: TelemetrySink = StdoutTelemetrySink()
-        with pytest.raises(TelemetryUnavailable) as error:
-            sink.export(
-                TelemetryExport(
-                    signal=TelemetrySignal.LOGS, payload={"private": "data"}, item_count=1
-                )
+        with pytest.raises(TelemetryUnavailable, match="^Telemetry sink unavailable$") as error:
+            batch = TelemetryExport(
+                signal=TelemetrySignal.LOGS, payload={"private": "data"}, item_count=1
             )
-        assert "private" not in str(error.value)
+            if ambient_failure:
+                try:
+                    raise RuntimeError("private caller failure")
+                except RuntimeError:
+                    sink.export(batch)
+            else:
+                sink.export(batch)
+        assert error.value.__cause__ is None
+        assert error.value.__context__ is None
         assert structured_output.getvalue() == ""
         assert len(records) == 1
         assert records[0].getMessage() == "Telemetry export received"

@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from typing import cast
 
 import pytest
+from aiohttp import ClientPayloadError
 
 from tests.umbod.infrastructure.filesystem.test_s3_content import (
     FakeBackend,
@@ -17,17 +18,38 @@ from umbod.infrastructure.filesystem.s3_content import S3Content
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["get", "read"])
-async def test_read_sdk_failure_sanitizes_error_and_closes_resources(failure: str) -> None:
+@pytest.mark.parametrize("failure", ["get", "read", "payload"])
+async def test_read_dependency_failure_sanitizes_error_and_closes_resources(failure: str) -> None:
     backend = FakeBackend()
     content: ContentDriver = S3Content(configuration(), backend.provider)
     reference = await content.put(chunks(b"data"))
-    backend.failure = failure
+    backend.failure = "read" if failure == "payload" else failure
+    if failure == "payload":
+        backend.failure_error = ClientPayloadError("secret connection details")
     with pytest.raises(StorageFailure) as error:
         await collect(content.get(reference.key))
     assert str(error.value) == "Cannot read content object"
+    assert error.value.__suppress_context__
     assert backend.active == 0
     assert all(body.closed for body in backend.bodies)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [RuntimeError, ValueError])
+async def test_unexpected_read_failure_propagates_after_body_and_client_close(error_type: type[Exception]) -> None:
+    backend = FakeBackend()
+    content: ContentDriver = S3Content(configuration(), backend.provider)
+    reference = await content.put(chunks(b"data"))
+    backend.failure = "read"
+    failure = error_type("read invariant failed")
+    backend.failure_error = failure
+
+    with pytest.raises(error_type) as caught:
+        await collect(content.get(reference.key))
+
+    assert caught.value is failure
+    assert backend.bodies[0].closed
+    assert backend.active == 0
 
 
 @pytest.mark.asyncio

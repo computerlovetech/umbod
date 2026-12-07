@@ -280,7 +280,11 @@ def _is_expected_application_failure(event: ApplicationFailure) -> bool:
     match event.kind:
         case ApplicationFailureKind.PERSONAL_OAUTH:
             return dict(event.attributes).get("oauth.reason") != "unexpected_failure"
-        case ApplicationFailureKind.DOWNSTREAM_DISCOVERY | ApplicationFailureKind.DOWNSTREAM_CAPABILITY_COLLISION:
+        case (
+            ApplicationFailureKind.DOWNSTREAM_DISCOVERY
+            | ApplicationFailureKind.DOWNSTREAM_CAPABILITY_COLLISION
+            | ApplicationFailureKind.FAVICON_DISCOVERY_STRATEGY
+        ):
             return True
         case _:
             return False

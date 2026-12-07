@@ -253,6 +253,39 @@ async def test_rejected_response_start_does_not_record_success(send_error: type[
     assert recorder.metric_samples()[0].labels["status_class"] == "5xx"
 
 
+@pytest.mark.asyncio
+async def test_recorder_failure_does_not_mask_request_cancellation() -> None:
+    class FailingRecorder:
+        def record_completed_request(self, request: CompletedRestRequest) -> None:
+            raise OSError("private-recorder-path")
+
+    cancellation = asyncio.CancelledError()
+
+    async def application(scope: Scope, receive: Receive, send: Send) -> None:
+        raise cancellation
+
+    async def unused_receive() -> Message:
+        pytest.fail("The metrics middleware must not read the request body")
+
+    async def unused_send(message: Message) -> None:
+        pytest.fail("The metrics middleware must not send a response")
+
+    diagnostics = CapturingApplicationFailures()
+    middleware = AdminRestMetricsMiddleware(
+        application, FailingRecorder(), [Route("/items/{item_id}", Response)], "", diagnostics,
+    )
+
+    with pytest.raises(asyncio.CancelledError) as failure:
+        await middleware({"type": "http", "method": "GET", "path": "/items/private-id"}, unused_receive, unused_send)
+
+    assert failure.value is cancellation
+    (event,) = diagnostics.events
+    attributes = dict(event.attributes)
+    assert attributes["status_code"] == 500
+    assert attributes["exception.type"] == "OSError"
+    assert "private-recorder-path" not in event.model_dump_json()
+
+
 def test_failing_failure_receivers_do_not_change_rest_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

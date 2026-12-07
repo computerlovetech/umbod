@@ -6,6 +6,9 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizat
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import FailPersonalRefresh, PersonalRefreshChanged, PersonalRefreshConflict
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.ports import PersonalRefreshStore
+from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_TABLE
+from umbod.core.persistence import DatabaseSession, PersistenceOperationError, Query, Table, TransactionMode
+from umbod.core.persistence.ports import KeyT, ResultT, RowT
 
 __all__ = ["runtime_case", "refresh_store"]
 OPERATIONS = ("reserve", "exchange", "release", "fail", "complete", "uncertain")
@@ -53,6 +56,32 @@ async def test_refresh_event_failure_restores_state_including_uncertainty(runtim
     with pytest.raises(RuntimeError, match="event append failed"):
         await run()
     assert await snapshot(runtime_case.database) == before
+    assert await events(runtime_case.database) == previous_events
+
+
+@pytest.mark.asyncio
+async def test_revalidation_persistence_failure_rolls_back_without_publishing(runtime_case: RuntimeCase, refresh_store: PersonalRefreshStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
+    run = await mutation(runtime_case, refresh_store, "complete")
+    before = await snapshot(runtime_case.database)
+    previous_events = await events(runtime_case.database)
+    async with runtime_case.database.session(mode=TransactionMode.READ_WRITE) as session:
+        session_type = type(session)
+    find_one = session_type.find_one
+    fail_next_definition_lookup = True
+
+    async def find_one_with_transient_failure(session: DatabaseSession, table: Table[RowT, KeyT], query: Query[RowT, ResultT]) -> ResultT | None:
+        nonlocal fail_next_definition_lookup
+        if fail_next_definition_lookup and table.identity == CONNECTOR_DEFINITION_TABLE.identity:
+            fail_next_definition_lookup = False
+            raise PersistenceOperationError("Storage operation failed")
+        return await find_one(session, table, query)
+
+    monkeypatch.setattr(session_type, "find_one", find_one_with_transient_failure)
+    with pytest.raises(PersistenceOperationError):
+        await run()
+    assert await snapshot(runtime_case.database) == before
+    assert await runtime_case.bundle.personal_connections.get(runtime_case.query.key) == old
     assert await events(runtime_case.database) == previous_events
 
 

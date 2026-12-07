@@ -5,11 +5,17 @@ from datetime import datetime
 from pydantic import SecretStr
 
 from umbod.core.configuration.persistence import TextCipher
-from umbod.core.persistence import AllOf, DatabaseSession, DeleteQuery, Equals, UpsertCommand
+from umbod.core.persistence import AllOf, DatabaseSession, DeleteQuery, Equals, PersistenceDecodingError, UpsertCommand
 
 from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey
 from ..personal.oauth.refresh import PersonalRefreshClaim
-from .personal_refresh_schema import PERSONAL_REFRESH_NAMESPACE, PERSONAL_REFRESH_SUBJECT, PERSONAL_REFRESH_CONNECTOR_ID, PERSONAL_REFRESH_TABLE
+from .personal_refresh_schema import (
+    PERSONAL_REFRESH_CONNECTOR_ID,
+    PERSONAL_REFRESH_DOCUMENT,
+    PERSONAL_REFRESH_NAMESPACE,
+    PERSONAL_REFRESH_SUBJECT,
+    PERSONAL_REFRESH_TABLE,
+)
 from .queries import query_all
 from .schema import PersonalConnectionRecord, PersonalConnectionRecordKey
 
@@ -24,7 +30,11 @@ async def load_refresh(session: DatabaseSession, cipher: TextCipher, key: Person
         return None
     claim = PersonalRefreshClaim.model_validate_json(cipher.decrypt(row.document))
     if claim.key != key or (row.namespace, row.subject, row.connector_id) != (key.principal.namespace, key.principal.subject, key.connector_id) or claim.grant.key != key:
-        raise ValueError("Invalid refresh ownership")
+        raise PersistenceDecodingError(
+            PERSONAL_REFRESH_TABLE.name,
+            PERSONAL_REFRESH_DOCUMENT.name,
+            ValueError("Invalid refresh ownership"),
+        )
     return claim
 
 

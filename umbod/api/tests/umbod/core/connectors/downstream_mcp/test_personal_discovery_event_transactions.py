@@ -12,7 +12,7 @@ from tests.support.personal_discovery_events import (
     rollback_snapshot as snapshot,
 )
 from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
-from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, PersonalAuthorizationHealthUnavailable, RejectPersonalAuthorization
+from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized, ReplacePersonalAuthorization, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery, PersonalOAuthSettings, ReplacePersonalOAuthConfiguration
@@ -95,16 +95,8 @@ async def test_event_failure_restores_personal_mutation(discovery_runtime_case: 
     before = await rollback_snapshot(discovery_runtime_case.database)
     previous_events = await events(discovery_runtime_case.database)
     reject_events(discovery_runtime_case.database, monkeypatch)
-    if operation == "rejection":
-        try:
-            raise RuntimeError("private upstream failure")
-        except RuntimeError:
-            with pytest.raises(PersonalAuthorizationHealthUnavailable) as failure:
-                await run()
-        assert failure.value.__context__ is None
-    else:
-        with pytest.raises(RuntimeError):
-            await run()
+    with pytest.raises(RuntimeError, match="event append failed"):
+        await run()
     assert await rollback_snapshot(discovery_runtime_case.database) == before
     assert await events(discovery_runtime_case.database) == previous_events
 

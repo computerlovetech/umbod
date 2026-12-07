@@ -7,6 +7,9 @@ from umbod.core.persistence import (
     Database,
     Equals,
     NoFilter,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
     Query,
     TransactionMode,
     Unordered,
@@ -14,7 +17,7 @@ from umbod.core.persistence import (
 )
 
 from ..drafts.queries import shared_draft_ids
-from .catalog import check_configuration, configuration_rejection_error, validate_configuration
+from .catalog import check_configuration, configuration_rejection_error
 from .catalog_models import (
     ConfigurationFieldRejection,
     ManagedConnectorConfiguration,
@@ -27,9 +30,13 @@ from .catalog_models import (
     UnknownConfigurationFields,
     UnsavedConfiguration,
 )
-from .configuration_schema import pinned_configuration_fields
+from .configuration_schema import UnsupportedManagedConfiguration, pinned_configuration_fields
 from .evidence import interpret_tool_inventory, read_tool_inventory
-from .pinned_source import find_managed_connector, read_effective_pin_metadata
+from .pinned_source import (
+    PinnedPortableSourceUnavailable,
+    find_managed_connector,
+    read_effective_pin_metadata,
+)
 from .ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
@@ -58,6 +65,10 @@ class _MissingConnectorRow(Enum):
     NOT_FOUND = auto()
 
 
+class _InvalidManagedCatalogRow(ValueError):
+    pass
+
+
 class DatabaseManagedConnectorCatalogStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -83,7 +94,7 @@ class DatabaseManagedConnectorCatalogStore:
                         key=lambda row: (row.display_name.casefold(), row.connector_id),
                     )
                 )
-        except Exception:
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, _InvalidManagedCatalogRow):
             raise ManagedCatalogUnavailable() from None
 
     async def list_permission_targets(self) -> tuple[ManagedPermissionTarget, ...]:
@@ -92,7 +103,10 @@ class DatabaseManagedConnectorCatalogStore:
                 connectors = await session.find_many(
                     MANAGED_CONNECTOR_TABLE, Query(NoFilter(), MANAGED_CATALOG_DRAFT_PROJECTION, Unordered()),
                 )
-                shared = await shared_draft_ids(session, tuple(sorted({row.draft_id for row in connectors})))
+                draft_ids = tuple(sorted({row.draft_id for row in connectors}))
+                for draft_id in draft_ids:
+                    _catalog_uuid(draft_id, "Invalid managed draft identifier")
+                shared = await shared_draft_ids(session, draft_ids)
                 if not shared:
                     return ()
                 catalogs = await session.find_many(
@@ -104,11 +118,15 @@ class DatabaseManagedConnectorCatalogStore:
                 if isinstance(inventory := interpret_tool_inventory(catalog.tool_keys), ManagedToolInventoryAvailable)
             }
             return tuple(
-                ManagedPermissionTarget(UUID(connector.connector_id), connector.display_name, keys_by_id[connector.connector_id])
+                ManagedPermissionTarget(
+                    _catalog_connector_id(connector.connector_id, connector.status),
+                    connector.display_name,
+                    keys_by_id[connector.connector_id],
+                )
                 for connector in connectors
                 if connector.draft_id in shared and connector.connector_id in keys_by_id
             )
-        except Exception:
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, _InvalidManagedCatalogRow):
             raise ManagedCatalogUnavailable() from None
 
     async def read_permission_target(self, connector_id: UUID) -> ManagedPermissionTarget:
@@ -137,17 +155,21 @@ class DatabaseManagedConnectorCatalogStore:
                 )
                 if connector is None:
                     return _MissingConnectorRow.NOT_FOUND
+                _catalog_connector_id(connector.connector_id, connector.status)
+                _catalog_uuid(connector.draft_id, "Invalid managed draft identifier")
                 if not await shared_draft_ids(session, (connector.draft_id,)):
                     return connector, ManagedToolInventoryUnavailable.NOT_SAVED
                 return connector, await read_tool_inventory(session, connector.connector_id)
-        except Exception:
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, _InvalidManagedCatalogRow):
             raise ManagedCatalogUnavailable() from None
 
     async def require_connector(self, connector_id: UUID) -> None:
         try:
             async with self._database.read_session() as session:
                 connector = await find_managed_connector(session, connector_id)
-        except Exception:
+                if isinstance(connector, ManagedConnectorRow):
+                    _catalog_connector_id(connector.connector_id, connector.status)
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, _InvalidManagedCatalogRow):
             raise ManagedCatalogUnavailable() from None
         if not isinstance(connector, ManagedConnectorRow):
             raise ManagedConnectorNotFound()
@@ -184,14 +206,16 @@ class DatabaseManagedConnectorCatalogStore:
                     ),
                 )
             fields = pinned_configuration_fields(connector.configuration_schema_json)
-            return ManagedConnectorConfiguration(
-                _summary(connector, configuration is not None),
-                fields,
-                UnsavedConfiguration.NOT_SAVED
-                if configuration is None
-                else validate_configuration(fields, configuration.configuration.root),
-            )
-        except Exception:
+            if configuration is None:
+                return ManagedConnectorConfiguration(_summary(connector, False), fields, UnsavedConfiguration.NOT_SAVED)
+            saved = check_configuration(fields, configuration.configuration.root)
+            if not isinstance(saved, SavedConfiguration):
+                raise _InvalidManagedCatalogRow("Invalid saved managed configuration")
+            return ManagedConnectorConfiguration(_summary(connector, True), fields, saved)
+        except (
+            PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
+            _InvalidManagedCatalogRow, UnsupportedManagedConfiguration,
+        ):
             raise ManagedCatalogUnavailable() from None
 
     async def read_active_revision_id(self, connector_id: UUID) -> UUID:
@@ -206,9 +230,14 @@ class DatabaseManagedConnectorCatalogStore:
                 managed = await find_managed_connector(session, connector_id)
                 if not isinstance(managed, ManagedConnectorRow):
                     return _MissingConnectorRow.NOT_FOUND
+                _catalog_connector_id(managed.connector_id, managed.status)
+                _catalog_uuid(managed.draft_id, "Invalid managed draft identifier")
                 pin = await read_effective_pin_metadata(session, managed)
                 return pin.revision.revision_id
-        except Exception:
+        except (
+            PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
+            _InvalidManagedCatalogRow, PinnedPortableSourceUnavailable,
+        ):
             raise ManagedCatalogUnavailable() from None
 
     async def replace_configuration(
@@ -241,10 +270,11 @@ class DatabaseManagedConnectorCatalogStore:
                 if connector is None:
                     return _MissingConnectorRow.NOT_FOUND
                 fields = pinned_configuration_fields(connector.configuration_schema_json)
+                summary = _summary(connector, True)
                 configuration = check_configuration(fields, values)
                 if not isinstance(configuration, SavedConfiguration):
                     return configuration
-                updated = ManagedConnectorConfiguration(_summary(connector, True), fields, configuration)
+                updated = ManagedConnectorConfiguration(summary, fields, configuration)
                 await session.upsert(
                     MANAGED_CONFIGURATION_TABLE,
                     UpsertCommand(
@@ -257,15 +287,29 @@ class DatabaseManagedConnectorCatalogStore:
                 )
                 await replace_configuration_generation(session, connector_id)
             return updated
-        except Exception:
+        except (
+            PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
+            _InvalidManagedCatalogRow, UnsupportedManagedConfiguration,
+        ):
             raise ManagedConfigurationWriteUnconfirmed() from None
 
 
+def _catalog_uuid(value: str, message: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError as error:
+        raise _InvalidManagedCatalogRow(message) from error
+
+
+def _catalog_connector_id(connector_id: str, status: str) -> UUID:
+    if status != "inactive":
+        raise _InvalidManagedCatalogRow("Invalid managed connector state")
+    return _catalog_uuid(connector_id, "Invalid managed connector identifier")
+
+
 def _summary(row: ManagedCatalogRow, configured: bool) -> ManagedConnectorSummary:
-    if row.status != "inactive":
-        raise ValueError("Invalid managed connector state")
     return ManagedConnectorSummary(
-        UUID(row.connector_id),
+        _catalog_connector_id(row.connector_id, row.status),
         row.display_name,
         row.description,
         "inactive",

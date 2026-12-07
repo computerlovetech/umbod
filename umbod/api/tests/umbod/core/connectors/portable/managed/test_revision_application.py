@@ -1,4 +1,4 @@
-from asyncio import Event, create_task, gather, wait_for
+from asyncio import CancelledError, Event, create_task, gather, wait_for
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -41,7 +41,7 @@ from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, Connector
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
-from umbod.core.persistence import DatabaseSession, DeleteQuery, Equals, TransactionMode
+from umbod.core.persistence import DatabaseSession, DeleteQuery, Equals, PersistenceOperationError, TransactionMode
 from umbod.core.publishing.factories import create_connector_publishing_store
 
 pytestmark = pytest.mark.asyncio
@@ -239,6 +239,73 @@ async def _malformed_configuration_check() -> None:
     raise PortableExecutionError("Private contract failure")
 
 
+@pytest.mark.parametrize("stage", ["prepare", "check"])
+async def test_guest_runtime_failure_is_sanitized(
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch, stage: Literal["prepare", "check"],
+) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+
+    async def fail_prepare(_source: str) -> PreparedPortableConnector:
+        raise OSError("private startup failure")
+
+    if stage == "prepare":
+        monkeypatch.setattr(scenario.runtime, "prepare", fail_prepare)
+    else:
+        scenario.runtime.after_check = _malformed_configuration_check
+
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
+    assert failure.value.__context__ is None
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
+
+
+@pytest.mark.parametrize("stage", ["prepare", "check"])
+async def test_runtime_cancellation_does_not_switch_revision(
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch, stage: Literal["prepare", "check"],
+) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+    entered = Event()
+
+    async def wait_for_cancellation() -> None:
+        entered.set()
+        await Event().wait()
+
+    async def block_prepare(_source: str) -> PreparedPortableConnector:
+        await wait_for_cancellation()
+        pytest.fail("Preparation must not complete")
+
+    if stage == "prepare":
+        monkeypatch.setattr(scenario.runtime, "prepare", block_prepare)
+    else:
+        scenario.runtime.after_check = wait_for_cancellation
+
+    task = create_task(scenario.application.apply(EDITOR, command))
+    try:
+        await wait_for(entered.wait(), timeout=2)
+    finally:
+        task.cancel()
+    with pytest.raises(CancelledError):
+        await task
+
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
+
+
+async def test_unexpected_runtime_check_failure_propagates(scenario: RevisionApplyScenario) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    unexpected = ValueError("unexpected configuration check failure")
+
+    async def fail_check() -> None:
+        raise unexpected
+
+    scenario.runtime.after_check = fail_check
+    with pytest.raises(ValueError) as failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert failure.value is unexpected
+
+
 async def test_http_target_candidate_cannot_be_applied(scenario: RevisionApplyScenario) -> None:
     _, original, command = await prepare_apply_scenario(scenario)
     manifest = scenario.runtime.manifests[CANDIDATE_SOURCE]
@@ -339,6 +406,35 @@ async def test_switch_rejects_an_invalid_metadata_pin_inside_the_write_session(
 
     assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
     assert rejected_in_session == [RevisionApplyErrorCode.UNAVAILABLE]
+
+
+@pytest.mark.parametrize("stage,expected", [
+    ("open", RevisionApplyErrorCode.UNAVAILABLE),
+    ("acknowledge", RevisionApplyErrorCode.WRITE_UNCONFIRMED),
+])
+async def test_switch_distinguishes_unavailable_storage_from_unconfirmed_acknowledgement(
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
+    stage: Literal["open", "acknowledge"], expected: RevisionApplyErrorCode,
+) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    open_session = scenario.database.session
+
+    @asynccontextmanager
+    async def lose_acknowledgement(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        if stage == "open":
+            raise PersistenceOperationError("private storage failure")
+        async with open_session(mode=mode) as session:
+            yield session
+        raise PersistenceOperationError("private acknowledgement failure")
+
+    monkeypatch.setattr(scenario.database, "session", lose_acknowledgement)
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert failure.value.code == expected
+    assert failure.value.__context__ is None
+    active = command.expected_active_revision_id if stage == "open" else command.candidate_revision_id
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision.revision_id == active
 
 
 async def test_two_applications_from_the_same_pin_emit_one_event(scenario: RevisionApplyScenario) -> None:

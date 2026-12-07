@@ -350,23 +350,35 @@ async def serve_configured_listeners(
         host.ready.clear()
         startup.cancel()
         shutdown.cancel()
-        errors: list[Exception] = []
-        await _finish_tasks([startup, shutdown], errors)
-        cleanup = asyncio.create_task(host.close())
+        cleanup = asyncio.create_task(_close_listener_host(host, [startup, shutdown]))
+        caller_cancellation: asyncio.CancelledError | None = None
         try:
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                await cleanup
-                raise
-            if errors:
-                raise errors[0]
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError as cancellation:
+                    if cleanup.cancelled():
+                        raise
+                    if caller_cancellation is None:
+                        caller_cancellation = cancellation
+            cleanup.result()
         except Exception as cleanup_error:
-            if primary_error is cleanup_error:
+            failure = caller_cancellation if caller_cancellation is not None else primary_error
+            if failure is None or failure is cleanup_error:
                 raise
-            if primary_error is not None:
-                raise primary_error from cleanup_error
-            raise
+            raise failure from cleanup_error
+        if caller_cancellation is not None:
+            raise caller_cancellation
+
+
+async def _close_listener_host(host: _ListenerHost, tasks: list[asyncio.Task[None]]) -> None:
+    errors: list[Exception] = []
+    try:
+        await _finish_tasks(tasks, errors)
+    finally:
+        await host.close()
+    if errors:
+        raise errors[0]
 
 
 @contextmanager

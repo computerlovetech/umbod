@@ -198,7 +198,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
                 await stack.enter_async_context(portable_pool.lifespan())
             yield {}
 
-    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, clock=time.monotonic), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=PORTABLE_DRAFT_CHANGE_TOOL_NAMES)]
+    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, time.monotonic, telemetry.application_failures), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=PORTABLE_DRAFT_CHANGE_TOOL_NAMES)]
     approval_state_key = settings.connector_security.approval_state_key
     if not approval_state_key:
         if settings.admin_authentication.environment == 'production':
@@ -622,10 +622,39 @@ async def _shutdown_runtime_projection(
         try:
             flush_logging()
         except Exception as logging_error:
-            raise BaseExceptionGroup("Projection shutdown and log flushing failed", [projection_error, logging_error]) from None
+            if isinstance(projection_error, Exception):
+                raise ExceptionGroup("Projection shutdown and log flushing failed", [projection_error, logging_error]) from None
+            BaseException.add_note(projection_error, "Log flushing failed during projection shutdown.")
         raise
     else:
         flush_logging()
+
+
+async def _finish_runtime_projection_shutdown(
+    synchronizer: RuntimeProjectionSynchronizer, task: asyncio.Task[None],
+    _error_type: object, active_error: object, _traceback: object,
+) -> None:
+    shutdown_error: Exception | asyncio.CancelledError | None = None
+    failure_note = "Projection shutdown or log flushing did not complete during lifespan exit."
+
+    async def settle() -> None:
+        nonlocal shutdown_error
+        try:
+            await _shutdown_runtime_projection(synchronizer, task)
+        except (Exception, asyncio.CancelledError) as error:
+            shutdown_error = error
+
+    try:
+        await complete_cleanup(settle())
+    except asyncio.CancelledError as cancellation:
+        if shutdown_error is not None:
+            BaseException.add_note(cancellation, failure_note)
+        raise
+    if shutdown_error is not None:
+        if isinstance(active_error, BaseException) and not isinstance(active_error, Exception):
+            BaseException.add_note(active_error, failure_note)
+        else:
+            raise shutdown_error
 
 
 def _create_public_http_lifespan(
@@ -651,18 +680,16 @@ def _create_public_http_lifespan(
                 if downstream_coordinator is not None:
                     await downstream_coordinator.initialize_native_capabilities()
                 synchronizer_task = asyncio.create_task(synchronizer.run())
+                stack.push_async_exit(partial(_finish_runtime_projection_shutdown, synchronizer, synchronizer_task))
                 downstream_task = asyncio.create_task(downstream_coordinator.run()) if downstream_coordinator is not None and getattr(context.mcp, 'downstream_mcp_periodic_discovery_enabled', False) else None
                 try:
                     yield
                 finally:
-                    try:
-                        if downstream_coordinator is not None:
-                            downstream_coordinator.stop()
-                        if downstream_task is not None:
-                            downstream_task.cancel()
-                            await asyncio.gather(downstream_task, return_exceptions=True)
-                    finally:
-                        await complete_cleanup(_shutdown_runtime_projection(synchronizer, synchronizer_task))
+                    if downstream_coordinator is not None:
+                        downstream_coordinator.stop()
+                    if downstream_task is not None:
+                        downstream_task.cancel()
+                        await asyncio.gather(downstream_task, return_exceptions=True)
         finally:
             usage_runtime: McpUsageRuntime = context.mcp.usage_runtime
             try:

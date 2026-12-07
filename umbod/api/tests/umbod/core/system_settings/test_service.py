@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from umbod.core.persistence import (
     Database,
     DatabaseSession,
+    PersistenceOperationError,
     ReadSession,
     TransactionMode,
 )
@@ -210,7 +211,7 @@ async def test_read_failure_requires_approval_even_with_permissive_defaults(
     assert await service.requires_mcp_file_deletion_approval() is False
 
     def fail_read() -> ReadSession:
-        raise OSError("Private database connection information")
+        raise PersistenceOperationError("Private database connection information")
 
     monkeypatch.setattr(database, "read_session", fail_read)
 
@@ -237,13 +238,15 @@ async def test_read_cancellation_propagates_through_policy_lookup(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("transaction_error", "expected_error"),
+    ("operation", "transaction_error", "expected_error"),
     [
-        (OSError, SettingsStorageUnavailable),
-        (asyncio.CancelledError, asyncio.CancelledError),
+        ("set", PersistenceOperationError, SettingsStorageUnavailable),
+        ("reset", PersistenceOperationError, SettingsStorageUnavailable),
+        ("reset", OSError, OSError),
+        ("set", asyncio.CancelledError, asyncio.CancelledError),
+        ("reset", asyncio.CancelledError, asyncio.CancelledError),
     ],
 )
-@pytest.mark.parametrize("operation", ["set", "reset"])
 async def test_failed_write_transaction_rolls_back_without_reporting_success(
     database: Database,
     monkeypatch: pytest.MonkeyPatch,

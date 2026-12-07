@@ -1,8 +1,12 @@
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from pydantic import SecretStr
 
+from tests.support.personal_discovery_events import events, rollback_snapshot
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate, DownstreamConnectorUnitOfWorkService, utc_clock
@@ -13,7 +17,8 @@ from umbod.core.connectors.downstream_mcp.personal.connections.models import Aut
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
-from umbod.core.persistence import AllFields, NoFilter, Query, TransactionMode, Unordered
+from umbod.core.connectors.downstream_mcp.stores.schema import PERSONAL_CONNECTION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
+from umbod.core.persistence import AllFields, DatabaseSession, NoFilter, PersistenceOperationError, Query, TransactionMode, Unordered, UpsertCommand
 
 __all__ = ["runtime_case"]
 
@@ -150,6 +155,64 @@ async def test_wrong_cipher_is_operational_failure_not_unsupported(runtime_case:
         await recreated.personal_authorization_health.get(health_query(runtime_case))
     assert caught.value.__context__ is None
     assert str(caught.value) == "Personal authorization health unavailable"
+
+
+@pytest.mark.asyncio
+async def test_health_sanitizes_mismatched_persisted_connection_owner(runtime_case: RuntimeCase) -> None:
+    key = runtime_case.query.key
+    connection = await runtime_case.bundle.personal_connections.get(key)
+    different_owner = key.model_copy(update={"principal": CanonicalPrincipal(namespace=key.principal.namespace, subject="private-other-owner")})
+    misplaced_connection = connection.model_copy(update={"key": different_owner})
+    record_key = PersonalConnectionRecordKey(namespace=key.principal.namespace, subject=key.principal.subject, connector_id=key.connector_id)
+    record = PersonalConnectionRecord(
+        **record_key.model_dump(),
+        document=AuthenticatedTextCipher("runtime-secret").encrypt(misplaced_connection.model_dump_json()),
+    )
+    async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.upsert(PERSONAL_CONNECTION_TABLE, UpsertCommand(key=record_key, row=record))
+
+    with pytest.raises(PersonalAuthorizationHealthUnavailable, match="^Personal authorization health unavailable$") as caught:
+        await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+@pytest.mark.asyncio
+async def test_health_sanitizes_session_open_failure(runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch) -> None:
+    session = AsyncMock(spec=AbstractAsyncContextManager)
+    session.__aenter__.side_effect = PersistenceOperationError("private session failure")
+    monkeypatch.setattr(runtime_case.database, "session", Mock(return_value=session))
+    with pytest.raises(PersonalAuthorizationHealthUnavailable, match="^Personal authorization health unavailable$") as caught:
+        await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+
+
+@pytest.mark.asyncio
+async def test_rejection_sanitizes_session_exit_failure_and_rolls_back(runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = await rollback_snapshot(runtime_case.database)
+    previous_events = await events(runtime_case.database)
+    original_session = runtime_case.database.session
+
+    @asynccontextmanager
+    async def failing_session(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with original_session(mode=mode) as session:
+            yield session
+            raise PersistenceOperationError("private session failure")
+
+    target = await runtime_case.store.resolve(runtime_case.query)
+    command = RejectPersonalAuthorization(key=target.key, expected_connection_revision=target.authorization_revision)
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime_case.database, "session", failing_session)
+        try:
+            raise RuntimeError("private upstream failure")
+        except RuntimeError:
+            with pytest.raises(PersonalAuthorizationHealthUnavailable, match="^Personal authorization health unavailable$") as caught:
+                await runtime_case.store.reject_authorization(command)
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    assert await rollback_snapshot(runtime_case.database) == before
+    assert await events(runtime_case.database) == previous_events
 
 
 @pytest.mark.asyncio

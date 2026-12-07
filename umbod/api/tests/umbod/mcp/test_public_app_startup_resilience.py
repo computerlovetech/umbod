@@ -201,10 +201,21 @@ async def test_projection_startup_deadline_preserves_timeout_without_failure_sig
 async def test_lifespan_reports_projection_failure_and_still_flushes_logs(
     context: SimpleNamespace, adapters: Mock, monkeypatch: pytest.MonkeyPatch, flush_fails: bool,
 ) -> None:
-    failure = OSError("projection source unavailable")
+    failure = OSError("private projection source details")
     logging_failure = RuntimeError("could not flush logs")
     failed = asyncio.Event()
-    flush = Mock(side_effect=logging_failure if flush_fails else None)
+    failures = CapturingApplicationFailures()
+    context.telemetry.application_failures.connect("capture", failures.send)
+
+    def flush_after_projection_diagnostic() -> None:
+        event, = failures.events
+        assert event.kind is ApplicationFailureKind.MCP_RUNTIME_PROJECTION
+        assert dict(event.attributes)["projection.phase"] == "poll"
+        assert "private projection source details" not in repr(event)
+        if flush_fails:
+            raise logging_failure
+
+    flush = Mock(side_effect=flush_after_projection_diagnostic)
     monkeypatch.setattr(public_app, 'flush_logging', flush)
 
     async def read(sequence: int, limit: int) -> list[StreamEvent]:
@@ -230,12 +241,82 @@ async def test_lifespan_reports_projection_failure_and_still_flushes_logs(
 
 
 @pytest.mark.asyncio
-async def test_lifespan_cancellation_waits_for_projection_cleanup(
-    context: SimpleNamespace, adapters: Mock,
+async def test_lifespan_reports_flush_only_failure_after_stopping_projection(
+    context: SimpleNamespace, adapters: Mock, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    polling = asyncio.Event()
+    stopped = asyncio.Event()
+    failure = OSError("could not flush logs")
+
+    async def read(sequence: int, limit: int) -> list[StreamEvent]:
+        if context.mcp.runtime_projection_health.ready:
+            polling.set()
+            try:
+                await asyncio.Future[None]()
+            finally:
+                stopped.set()
+        return []
+
+    def flush() -> None:
+        assert stopped.is_set()
+        raise failure
+
+    monkeypatch.setattr(public_app, 'flush_logging', flush)
+    adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
+    app = await public_app.build_starlette_app(context)
+
+    with pytest.raises(OSError) as raised:
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(polling.wait(), timeout=1)
+
+    assert raised.value is failure
+    context.mcp.usage_runtime.stop.assert_awaited_once()
+    context.persistence_runtime.shutdown.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_lifespan_preserves_independent_projection_cancellation_when_log_flush_fails(
+    context: SimpleNamespace, adapters: Mock, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cancelling = asyncio.Event()
+    flush = Mock(side_effect=OSError("private log destination"))
+    monkeypatch.setattr(public_app, 'flush_logging', flush)
+
+    async def read(sequence: int, limit: int) -> list[StreamEvent]:
+        if context.mcp.runtime_projection_health.ready:
+            cancelling.set()
+            raise asyncio.CancelledError("projection cancelled independently")
+        return []
+
+    adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
+    app = await public_app.build_starlette_app(context)
+
+    async def serve() -> None:
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(cancelling.wait(), timeout=1)
+
+    lifespan_task = asyncio.create_task(serve())
+    with pytest.raises(asyncio.CancelledError, match="projection cancelled independently") as raised:
+        await asyncio.wait_for(lifespan_task, timeout=1)
+
+    assert lifespan_task.cancelled()
+    assert raised.value.__notes__ == ["Log flushing failed during projection shutdown."]
+    assert raised.value.__context__ is None
+    flush.assert_called_once()
+    context.mcp.usage_runtime.stop.assert_awaited_once()
+    context.persistence_runtime.shutdown.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('cancel_during_cleanup', 'flush_fails'), [(True, False), (False, True), (True, True)])
+async def test_lifespan_cancellation_waits_for_projection_cleanup_even_if_flush_fails(
+    context: SimpleNamespace, adapters: Mock, monkeypatch: pytest.MonkeyPatch, cancel_during_cleanup: bool, flush_fails: bool,
 ) -> None:
     polling = asyncio.Event()
     cleaning_up = asyncio.Event()
     finish_cleanup = asyncio.Event()
+    flush = Mock(side_effect=OSError("private log destination") if flush_fails else None)
+    monkeypatch.setattr(public_app, 'flush_logging', flush)
 
     async def read(sequence: int, limit: int) -> list[StreamEvent]:
         if context.mcp.runtime_projection_health.ready:
@@ -253,18 +334,30 @@ async def test_lifespan_cancellation_waits_for_projection_cleanup(
     async def serve() -> None:
         async with app.router.lifespan_context(app):
             await polling.wait()
+            if not cancel_during_cleanup:
+                await asyncio.Future[None]()
 
     lifespan_task = asyncio.create_task(serve())
     try:
+        if not cancel_during_cleanup:
+            await asyncio.wait_for(polling.wait(), timeout=1)
+            lifespan_task.cancel("lifespan cancelled")
         await asyncio.wait_for(cleaning_up.wait(), timeout=1)
-        lifespan_task.cancel()
+        if cancel_during_cleanup:
+            lifespan_task.cancel("lifespan cancelled")
         await asyncio.sleep(0)
+        flush.assert_not_called()
         context.persistence_runtime.shutdown.assert_not_awaited()
     finally:
         finish_cleanup.set()
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError, match="lifespan cancelled") as raised:
             await asyncio.wait_for(lifespan_task, timeout=1)
 
+    assert lifespan_task.cancelled()
+    expected_notes = ["Projection shutdown or log flushing did not complete during lifespan exit."] if flush_fails else []
+    assert getattr(raised.value, "__notes__", []) == expected_notes
+    assert raised.value.__context__ is None
+    flush.assert_called_once()
     context.persistence_runtime.shutdown.assert_awaited_once()
 
 

@@ -38,10 +38,20 @@ class ApplicationFailureKind(Enum):
     PORTABLE_DRAFT_SETTINGS = (
         "Portable connector draft settings unavailable", "portable_connector", "read_draft_settings", "settings_unavailable",
     )
+    PORTABLE_DRAFT_VALIDATION_STARTUP = (
+        "Portable connector draft validation could not initialize", "portable_connector",
+        "initialize_draft_validation", "startup_failed",
+    )
     PORTABLE_READINESS_RECHECK = (
         "Portable connector readiness recheck unavailable", "portable_connector", "recheck_readiness", "runtime_unavailable",
     )
+    FAVICON_DISCOVERY_STRATEGY = (
+        "Favicon discovery strategy failed", "favicon_discovery", "discover", "strategy_failed",
+    )
     REST_METRICS = ("REST metrics recording failed", "rest_metrics", "record_request", "recorder_failed")
+    MCP_PROTOCOL_METRICS_CLOCK = ("MCP protocol metrics clock failed", "mcp_protocol_metrics", "start_timing", "clock_failed")
+    MCP_PROTOCOL_METRICS_REQUEST = ("MCP protocol metrics recording failed", "mcp_protocol_metrics", "record_request", "observation_failed")
+    MCP_PROTOCOL_METRICS_TOOL_LIST = ("MCP tool list metrics recording failed", "mcp_protocol_metrics", "record_tool_list", "recorder_failed")
     CONNECTOR_LOOKUP = (
         "OpenAPI connector display name lookup failed", "openapi_codemode",
         "lookup_display_name", "lookup_failed",

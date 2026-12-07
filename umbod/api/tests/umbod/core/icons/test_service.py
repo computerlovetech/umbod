@@ -3,6 +3,8 @@ from collections.abc import Awaitable, Callable
 
 import pytest
 
+from tests.support.icons import InMemoryFaviconDiscoveryStrategy, InMemoryFaviconHttpClient
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.icons import (
     FaviconDiscovery,
     FaviconDiscoveryRequest,
@@ -12,7 +14,16 @@ from umbod.core.icons import (
     FaviconNotFound,
     StrategyFaviconDiscovery,
 )
-from tests.support.icons import InMemoryFaviconDiscoveryStrategy
+from umbod.core.icons.http_models import FaviconHttpResponse
+from umbod.core.icons.web_strategies import OriginFaviconStrategy
+
+
+class RecordingApplicationFailures:
+    def __init__(self) -> None:
+        self.events: list[ApplicationFailure] = []
+
+    def send(self, event: ApplicationFailure) -> None:
+        self.events.append(event)
 
 
 class FunctionStrategy:
@@ -54,11 +65,13 @@ class ControlledStrategy:
 
 def discovery(
     batches: tuple[tuple[FaviconDiscoveryStrategy, ...], ...],
+    failures: RecordingApplicationFailures | None = None,
 ) -> FaviconDiscovery:
     return StrategyFaviconDiscovery(
         batches=batches,
         strategy_timeout_seconds=10.0,
         overall_timeout_seconds=20.0,
+        application_failures=failures if failures is not None else RecordingApplicationFailures(),
     )
 
 
@@ -117,26 +130,43 @@ async def test_all_misses_return_not_found(
 
 
 @pytest.mark.asyncio
-async def test_strategy_exception_isolated_without_logging_secrets(
+async def test_strategy_exception_isolated_without_publishing_secrets(
     discovery_request: FaviconDiscoveryRequest,
     found: FaviconFound,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def fail(incoming: FaviconDiscoveryRequest) -> FaviconFound | FaviconNotFound:
-        raise RuntimeError("private-endpoint-secret")
+        raise RuntimeError(f"private-endpoint-secret: {incoming.endpoint_url}")
 
     fallback: FaviconDiscoveryStrategy = InMemoryFaviconDiscoveryStrategy(
         {str(discovery_request.endpoint_url): found}
     )
-    service = discovery(((FunctionStrategy(fail),), (fallback,)))
+    failures = RecordingApplicationFailures()
+    service = discovery(((FunctionStrategy(fail),), (fallback,)), failures)
 
     assert await service.discover(discovery_request) == found
-    assert len(caplog.records) == 1
-    assert caplog.records[0].exception_type == "RuntimeError"
-    assert caplog.records[0].strategy_type == "FunctionStrategy"
-    assert "private-endpoint-secret" not in caplog.text
-    assert str(discovery_request.endpoint_url) not in caplog.text
-    assert caplog.records[0].exc_info is None
+    (event,) = failures.events
+    assert event.kind is ApplicationFailureKind.FAVICON_DISCOVERY_STRATEGY
+    assert dict(event.attributes)["exception.type"] == "RuntimeError"
+    assert "private-endpoint-secret" not in event.model_dump_json()
+    assert str(discovery_request.endpoint_url) not in event.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_svg_with_unknown_encoding_does_not_skip_later_strategy(
+    discovery_request: FaviconDiscoveryRequest, found: FaviconFound
+) -> None:
+    url = "https://connector.example/favicon.ico"
+    response = FaviconHttpResponse(
+        url=url,
+        status=200,
+        content_type="image/svg+xml",
+        body=b'<?xml version="1.0" encoding="unrecognized-encoding"?><svg/>',
+    )
+    client = InMemoryFaviconHttpClient({url: response})
+    fallback = InMemoryFaviconDiscoveryStrategy({str(discovery_request.endpoint_url): found})
+    service = discovery(((OriginFaviconStrategy(client),), (fallback,)))
+
+    assert await service.discover(discovery_request) == found
 
 
 @pytest.mark.asyncio
@@ -151,6 +181,7 @@ async def test_strategy_timeout_awaits_cleanup_then_tries_next(
         batches=((blocked,), (fallback,)),
         strategy_timeout_seconds=0.01,
         overall_timeout_seconds=10.0,
+        application_failures=RecordingApplicationFailures(),
     )
 
     assert await service.discover(discovery_request) == found
@@ -244,6 +275,7 @@ async def test_overall_deadline_cancels_and_awaits_all_strategies(
         batches=(strategies,),
         strategy_timeout_seconds=10.0,
         overall_timeout_seconds=0.01,
+        application_failures=RecordingApplicationFailures(),
     )
 
     assert await service.discover(discovery_request) == FaviconDiscoveryTimedOut()
@@ -259,7 +291,8 @@ async def test_caller_cancellation_propagates_after_all_cleanup(
         ControlledStrategy(FaviconNotFound()),
         ControlledStrategy(FaviconNotFound()),
     )
-    service = discovery((strategies,))
+    failures = RecordingApplicationFailures()
+    service = discovery((strategies,), failures)
     task = asyncio.create_task(service.discover(discovery_request))
     await asyncio.gather(*(strategy.started.wait() for strategy in strategies))
     task.cancel()
@@ -268,6 +301,7 @@ async def test_caller_cancellation_propagates_after_all_cleanup(
         await task
     assert all(strategy.cancelled.is_set() for strategy in strategies)
     assert all(strategy.cleaned.is_set() for strategy in strategies)
+    assert failures.events == []
 
 
 @pytest.mark.parametrize("completion", ["win", "deadline", "caller"])
@@ -302,6 +336,7 @@ async def test_discovery_waits_for_asynchronous_cancellation_cleanup(
         batches=(strategies,),
         strategy_timeout_seconds=10.0,
         overall_timeout_seconds=0.01 if completion == "deadline" else 20.0,
+        application_failures=RecordingApplicationFailures(),
     )
     task = asyncio.create_task(service.discover(discovery_request))
     await started.wait()
@@ -334,4 +369,4 @@ def test_timeouts_must_be_positive_and_finite(invalid: float, field: str) -> Non
     timeouts[field] = invalid
 
     with pytest.raises(ValueError, match=field):
-        StrategyFaviconDiscovery(batches=(), **timeouts)
+        StrategyFaviconDiscovery(batches=(), application_failures=RecordingApplicationFailures(), **timeouts)

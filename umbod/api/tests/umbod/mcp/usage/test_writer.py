@@ -4,8 +4,9 @@ from uuid import UUID
 
 import pytest
 
+from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.usage.config import PersonalUsageConfig
-from umbod.core.usage.models import BuiltinUsageToolTarget, UsageRecord, UsageTool
+from umbod.core.usage.models import BuiltinUsageToolTarget, UsageBatch, UsageRecord, UsageTool
 from umbod.mcp.usage.statistics import UsageDropReason, UsageObservations
 from umbod.core.usage.otel import serialize_usage_otel
 from umbod.mcp.usage import writer as writer_module
@@ -90,7 +91,11 @@ async def test_queue_drops_newest_without_blocking_and_drains_batches(harness: U
 
 @pytest.mark.asyncio
 async def test_retry_keeps_identical_batch_and_uses_bounded_backoff(harness: UsageHarness, record: UsageRecord) -> None:
-    harness.writer.failures_remaining = 3
+    harness.writer.failures = [
+        PersistenceBusyError('unavailable'),
+        PersistenceDecodingError('usage', 'count', ValueError('invalid count')),
+        PersistenceBusyError('unavailable'),
+    ]
     harness.runtime.start()
     harness.runtime.enqueue(record)
     await harness.runtime.stop()
@@ -102,7 +107,7 @@ async def test_retry_keeps_identical_batch_and_uses_bounded_backoff(harness: Usa
 
 @pytest.mark.asyncio
 async def test_exhausted_write_drops_once_without_sensitive_failure_evidence(harness: UsageHarness, record: UsageRecord) -> None:
-    harness.writer.failures_remaining = 10
+    harness.writer.failures = [PersistenceOperationError('SECRET backend failure') for _ in range(10)]
     harness.runtime.start()
     harness.runtime.enqueue(record)
     await harness.runtime.stop()
@@ -113,6 +118,72 @@ async def test_exhausted_write_drops_once_without_sensitive_failure_evidence(har
     assert 'SECRET' not in failure_evidence
     assert record.owner_id not in failure_evidence
     assert 'exception.stacktrace' not in failure_evidence
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('defect_type', [RuntimeError, TimeoutError])
+async def test_unexpected_append_failure_surfaces_on_shutdown_without_retry(
+    harness: UsageHarness, record: UsageRecord, defect_type: type[Exception],
+) -> None:
+    harness.writer.failures = [defect_type('unexpected append failure')]
+    harness.runtime.start()
+    harness.runtime.enqueue(record)
+    harness.runtime.enqueue(record)
+    harness.runtime.enqueue(record)
+    async with asyncio.timeout(1):
+        while harness.runtime.running:
+            await asyncio.sleep(0)
+    assert dict(harness.runtime.statistics.dropped)[UsageDropReason.SHUTDOWN] == 3
+    harness.runtime.start()
+    assert not harness.runtime.running
+    harness.runtime.enqueue(record)
+    assert harness.runtime.statistics.accepted == 3
+    with pytest.raises(defect_type, match='unexpected append failure'):
+        await harness.runtime.stop()
+
+    assert not harness.runtime.running
+    assert harness.delays == []
+    assert len(harness.writer.batches) == 1
+    assert harness.runtime.statistics.persisted == 0
+    dropped = dict(harness.runtime.statistics.dropped)
+    assert dropped[UsageDropReason.WRITE] == 0
+    assert dropped[UsageDropReason.SHUTDOWN] == 4
+
+
+@pytest.mark.asyncio
+async def test_shutdown_cancellation_survives_worker_cleanup_failure(
+    usage_settings: PersonalUsageConfig, usage_failures: FailureCollector, record: UsageRecord,
+) -> None:
+    entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    usage_settings.write_timeout_seconds = 10
+
+    class FailingCleanupWriter(MemoryUsageWriter):
+        async def append_usage(self, batch: UsageBatch) -> None:
+            entered.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleaning.set()
+                await release.wait()
+                raise RuntimeError('private cleanup failure')
+
+    clock = asyncio.get_running_loop().time
+    runtime = UsageWriteBehind(usage_settings, FailingCleanupWriter(), UsageObservations(usage_failures, clock), clock, asyncio.sleep)
+    runtime.start()
+    runtime.enqueue(record)
+    await asyncio.wait_for(entered.wait(), 1)
+    stopping = asyncio.create_task(runtime.stop())
+    try:
+        await asyncio.wait_for(cleaning.wait(), 1)
+        stopping.cancel('shutdown cancelled by caller')
+        release.set()
+        with pytest.raises(asyncio.CancelledError, match='shutdown cancelled by caller') as cancelled:
+            await asyncio.wait_for(stopping, 1)
+        assert cancelled.value.__notes__ == ['Usage worker cleanup failed during cancellation']
+        assert dict(runtime.statistics.dropped)[UsageDropReason.SHUTDOWN] == 1
+    finally:
+        release.set()
+        await asyncio.gather(stopping, return_exceptions=True)
 
 
 @pytest.mark.asyncio

@@ -5,8 +5,21 @@ from hashlib import sha256
 from typing import Protocol
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from umbod.core.identity.portable import managed_id_from_permission_id
-from umbod.core.persistence import AllFields, AllOf, Database, Equals, Query, ReadSession, Unordered
+from umbod.core.persistence import (
+    AllFields,
+    AllOf,
+    Database,
+    Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    Query,
+    ReadSession,
+    Unordered,
+)
 
 from ..drafts import DraftReceipt
 from ..drafts.queries import revision_filter, shared_draft_ids
@@ -105,6 +118,10 @@ async def require_managed_permission_target(session: ReadSession, permission_id:
     await read_managed_connector(session, connector_id)
 
 
+class _InvalidPinIdentity(PersistenceDecodingError):
+    pass
+
+
 def effective_pin(draft_id: str, pin: ManagedPinRow | ManagedActiveRevision) -> EffectivePortablePin:
     return EffectivePortablePin(DraftReceipt(UUID(draft_id), UUID(pin.revision_id), pin.source_sha256), pin.profile_id)
 
@@ -118,7 +135,12 @@ async def _find_effective_pin(
         MANAGED_ACTIVE_REVISION_TABLE,
         Query(Equals(ACTIVE_REVISION_CONNECTOR_ID, managed.connector_id), AllFields(), Unordered()),
     )
-    return effective_pin(managed.draft_id, managed if active is None else active)
+    try:
+        return effective_pin(managed.draft_id, managed if active is None else active)
+    except ValueError:
+        table = MANAGED_CONNECTOR_TABLE if active is None else MANAGED_ACTIVE_REVISION_TABLE
+        failure = _InvalidPinIdentity(table.name, "pin", ValueError("Invalid stored pin identity"))
+    raise failure from None
 
 
 async def find_effective_pin_metadata(
@@ -168,10 +190,14 @@ async def _read_http_targets(
             Equals(HTTP_TARGET_REVISION_ID, str(pin.revision.revision_id)),
         )), AllFields(), Unordered()),
     )
-    return tuple(
-        ManagedHttpTargetDeclaration(target_id=row.target_id, description=row.description)
-        for row in sorted(rows, key=lambda row: row.target_id)
-    )
+    try:
+        return tuple(
+            ManagedHttpTargetDeclaration(target_id=row.target_id, description=row.description)
+            for row in sorted(rows, key=lambda row: row.target_id)
+        )
+    except ValidationError:
+        failure = PersistenceDecodingError(MANAGED_HTTP_TARGET_TABLE.name, "target", ValueError("Invalid stored HTTP target"))
+    raise failure from None
 
 
 async def _find_connector_pin(
@@ -239,6 +265,14 @@ class DatabasePinnedPortableSourceReader:
         try:
             async with self._database.read_session() as session:
                 result = await find(session, connector_id)
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
-        return require_pinned_read(result)
+        except (
+            PersistenceBusyError,
+            PersistenceDecodingError,
+            PersistenceOperationError,
+            UnicodeEncodeError,
+            ValidationError,
+        ):
+            failure = ManagedCatalogUnavailable()
+        else:
+            return require_pinned_read(result)
+        raise failure from None

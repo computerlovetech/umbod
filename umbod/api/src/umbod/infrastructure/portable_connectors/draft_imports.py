@@ -42,7 +42,7 @@ async def inspect_handler_imports(
         ), True
     try:
         tree = ast.parse(source)
-    except SyntaxError, UnicodeError, RecursionError:
+    except (SyntaxError, UnicodeError, RecursionError):
         return (
             _unverified("Saved source could not be inspected for handler imports.", ()),
         ), False
@@ -81,7 +81,7 @@ def module_on_import_line(source: str, line: int) -> str:
         return ""
     try:
         tree = ast.parse(source)
-    except SyntaxError, UnicodeError, RecursionError:
+    except (SyntaxError, UnicodeError, RecursionError):
         return ""
     lines = _source_lines(source)
     matches = (

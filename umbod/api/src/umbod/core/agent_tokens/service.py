@@ -11,6 +11,7 @@ from umbod.core.administrator.connector_configuration import AdministratorPrinci
 from umbod.core.administrator.operations import AdministratorAccess
 from umbod.core.credential_expiry import CredentialExpiry, is_expired
 from umbod.core.groups import GroupInstance, GroupInstanceId, GroupInstanceLookup
+from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError
 
 from .errors import (
     AgentCredentialConflict,
@@ -94,7 +95,7 @@ class AgentCredentialVerifier:
             raise InvalidAgentCredential()
         try:
             group = await _require_group_instance(self._groups, metadata.group_id)
-        except Exception:
+        except (AgentGroupNotFound, PersistenceBusyError, PersistenceDecodingError):
             raise InvalidAgentCredential() from None
         if (
             group.instance_id != record.group_instance_id

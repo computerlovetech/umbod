@@ -109,8 +109,10 @@ class McpCallerSnapshotMiddleware(Middleware):
         try:
             grants = await self._instance_permissions.read_for_group_instance(group)
         except Exception:
-            raise AuthorizationError("Agent capability permissions are unavailable") from None
-        return grants if grants.group_id == group.group_id else _EMPTY_AGENT_GRANTS
+            denial = AuthorizationError("Agent capability permissions are unavailable")
+        else:
+            return grants if grants.group_id == group.group_id else _EMPTY_AGENT_GRANTS
+        raise denial from None
 
     def current(self, access_token: AccessToken) -> CallerSnapshot | GroupPermissionSet | None:
         caller = self._caller.get(None)

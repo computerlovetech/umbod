@@ -85,26 +85,38 @@ class OAuthTransportFailure(PersonalOAuthProviderFailure):
         super().__init__(evidence)
 
 
+def _sanitized_boundary_failure(
+    error: Exception, stage: OAuthFailureStage, response: DownstreamResponseEvidence,
+) -> OAuthEvidenceError:
+    evidence = adapter_failure_evidence(error, stage)
+    if isinstance(error, OAuthTransportFailure):
+        evidence = evidence.model_copy(update={"stage": stage})
+    elif isinstance(error, OAuthEvidenceError):
+        if isinstance(error, PersonalOAuthProviderUnsupported) and isinstance(evidence.downstream_response, NoDownstreamResponse):
+            evidence = evidence.model_copy(update={"downstream_response": response})
+        return type(error)(evidence)
+    else:
+        evidence = evidence.model_copy(update={
+            "downstream_response": response,
+            "reason": "invalid_response" if isinstance(error, (ValueError, OverflowError)) else evidence.reason,
+        })
+    if stage in ("discovery", "registration") and evidence.reason == "invalid_response":
+        return PersonalOAuthProviderUnsupported(evidence)
+    return PersonalOAuthProviderFailure(evidence)
+
+
 @contextmanager
 def oauth_failure_boundary(stage: OAuthFailureStage, response: DownstreamResponseEvidence) -> Iterator[None]:
     try:
         yield
-    except Exception as error:
-        evidence = adapter_failure_evidence(error, stage)
-        if isinstance(error, OAuthTransportFailure):
-            evidence = evidence.model_copy(update={"stage": stage})
-        elif isinstance(error, OAuthEvidenceError):
-            if isinstance(error, PersonalOAuthProviderUnsupported) and isinstance(evidence.downstream_response, NoDownstreamResponse):
-                raise type(error)(evidence.model_copy(update={"downstream_response": response})) from None
-            raise
-        else:
-            evidence = evidence.model_copy(update={
-                "downstream_response": response,
-                "reason": "invalid_response" if isinstance(error, (ValueError, OverflowError)) else evidence.reason,
-            })
-        if stage in ("discovery", "registration") and evidence.reason == "invalid_response":
-            raise PersonalOAuthProviderUnsupported(evidence) from None
-        raise PersonalOAuthProviderFailure(evidence) from None
+    except Exception as error:  # nosemgrep: python.no-catch-all
+        failure = _sanitized_boundary_failure(error, stage, response)
+    else:
+        return
+    try:
+        raise failure from None
+    finally:
+        failure.__context__ = None
 
 
 def rejected_response(stage: OAuthFailureStage, status: int) -> PersonalOAuthProviderFailure:

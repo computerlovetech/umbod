@@ -1,6 +1,13 @@
 import asyncio
-import logging
 import math
+
+from umbod.core.diagnostics import (
+    ApplicationFailure,
+    ApplicationFailureKind,
+    NoFailureContext,
+    report_application_failure,
+)
+from umbod.core.signals import SignalPublisher
 
 from .models import (
     FaviconDiscoveryRequest,
@@ -11,8 +18,6 @@ from .models import (
 )
 from .ports import FaviconDiscoveryStrategy
 
-logger = logging.getLogger(__name__)
-
 
 class StrategyFaviconDiscovery:
     def __init__(
@@ -20,6 +25,7 @@ class StrategyFaviconDiscovery:
         batches: tuple[tuple[FaviconDiscoveryStrategy, ...], ...],
         strategy_timeout_seconds: float,
         overall_timeout_seconds: float,
+        application_failures: SignalPublisher[ApplicationFailure],
     ) -> None:
         for name, value in (
             ("strategy_timeout_seconds", strategy_timeout_seconds),
@@ -30,6 +36,7 @@ class StrategyFaviconDiscovery:
         self._batches = batches
         self._strategy_timeout_seconds = strategy_timeout_seconds
         self._overall_timeout_seconds = overall_timeout_seconds
+        self._application_failures = application_failures
 
     async def discover(
         self, request: FaviconDiscoveryRequest
@@ -81,11 +88,10 @@ class StrategyFaviconDiscovery:
             async with asyncio.timeout(self._strategy_timeout_seconds):
                 return await strategy.discover(request)
         except Exception as error:
-            logger.warning(
-                "Favicon discovery strategy failed",
-                extra={
-                    "strategy_type": type(strategy).__name__,
-                    "exception_type": type(error).__name__,
-                },
+            report_application_failure(
+                self._application_failures,
+                ApplicationFailureKind.FAVICON_DISCOVERY_STRATEGY,
+                error,
+                NoFailureContext(),
             )
             return FaviconNotFound()

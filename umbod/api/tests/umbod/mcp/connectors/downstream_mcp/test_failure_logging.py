@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -103,11 +103,43 @@ def assert_failure(record: dict[str, Any], connector_id: str, name: str, tool: s
         assert "exception.message" not in attributes
 
 
+def _shared_proxy(
+    signals: McpSignals,
+    ensure_access: Callable[[], Awaitable[None]],
+    invoke: Callable[[], Awaitable[ToolResult]],
+) -> AuthorizedDownstreamProxyTool:
+    class ScriptedProxyTool(ProxyTool):
+        async def run(self, arguments: dict[str, Any], **options: Any) -> ToolResult:
+            return await invoke()
+
+    def unused_client_factory() -> Client:
+        raise AssertionError("Downstream client must not be created")
+
+    return AuthorizedDownstreamProxyTool(
+        identity=McpToolIdentity(tool_name="Weather_forecast", connector_id="weather", connector_name="Weather", operation_name="forecast"),
+        backend_tool=ScriptedProxyTool(
+            client_factory=unused_client_factory,
+            name="forecast",
+            parameters={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+        ),
+        ensure_access=ensure_access,
+        public_name="Weather_forecast",
+        execution_pipeline=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()).create(
+            "Weather", lambda result: isinstance(result, ToolResult) and result.is_error,
+        ),
+    )
+
+
+async def _allow_shared_access() -> None:
+    return None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["exception", "internal", "result"])
 async def test_shared_failures_enrich_normal_stdout_completion(configured_signals: McpSignals, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
     configure_logging("failure-test", "INFO")
-    async def invoke(self: object, arguments: dict[str, Any], **options: Any) -> ToolResult:
+
+    async def invoke() -> ToolResult:
         if failure in {"exception", "internal"}:
             try:
                 raise ValueError(SENSITIVE)
@@ -117,29 +149,7 @@ async def test_shared_failures_enrich_normal_stdout_completion(configured_signal
                 raise RuntimeError(SENSITIVE) from error
         return ToolResult(content=SENSITIVE, structured_content={"secret": SENSITIVE}, meta={"secret": SENSITIVE}, is_error=True)
 
-    class FailingProxyTool(ProxyTool):
-        async def run(self, arguments: dict[str, Any], **options: Any) -> ToolResult:
-            return await invoke(self, arguments, **options)
-
-    def unused_client_factory() -> Client:
-        raise AssertionError("Downstream client must not be created")
-
-    async def ensure_access() -> None:
-        return None
-
-    held = AuthorizedDownstreamProxyTool(
-        identity=McpToolIdentity(tool_name="Weather_forecast", connector_id="weather", connector_name="Weather", operation_name="forecast"),
-        backend_tool=FailingProxyTool(
-            client_factory=unused_client_factory,
-            name="forecast",
-            parameters={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
-        ),
-        ensure_access=ensure_access,
-        public_name="Weather_forecast",
-        execution_pipeline=SignalToolExecutionPipelineFactory(configured_signals, PermitAllConnectorInvocationPolicy()).create(
-            "Weather", lambda result: isinstance(result, ToolResult) and result.is_error,
-        ),
-    )
+    held = _shared_proxy(configured_signals, _allow_shared_access, invoke)
     monkeypatch.setattr("umbod.mcp.connectors.downstream_mcp.tool_invocation.get_context", lambda: object())
     result = await held.run({"city": SENSITIVE})
     assert result.is_error
@@ -160,6 +170,46 @@ async def test_shared_failures_enrich_normal_stdout_completion(configured_signal
         assert "ValueError" in attributes["exception.stacktrace"]
         assert "in invoke" in attributes["exception.stacktrace"]
     assert current_invocation_failure() is None
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_initial_shared_proxy_call_propagates(
+    configured_signals: McpSignals, capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_logging("failure-test", "INFO")
+    cancellation = asyncio.CancelledError()
+
+    async def invoke() -> ToolResult:
+        raise cancellation
+
+    held = _shared_proxy(configured_signals, _allow_shared_access, invoke)
+    monkeypatch.setattr("umbod.mcp.connectors.downstream_mcp.tool_invocation.get_context", lambda: object())
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await held.run({"city": SENSITIVE})
+
+    assert raised.value is cancellation
+    assert completion_records(capsys, caplog) == []
+
+
+@pytest.mark.asyncio
+async def test_shared_access_rejection_does_not_invoke_the_proxy(
+    configured_signals: McpSignals, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rejection = ToolError("Downstream capability is not available")
+
+    async def reject_access() -> None:
+        raise rejection
+
+    async def invoke() -> ToolResult:
+        pytest.fail("Rejected calls must not reach the proxy")
+
+    held = _shared_proxy(configured_signals, reject_access, invoke)
+    monkeypatch.setattr("umbod.mcp.connectors.downstream_mcp.tool_invocation.get_context", lambda: object())
+    with pytest.raises(ToolError) as raised:
+        await held.run({"city": SENSITIVE})
+
+    assert raised.value is rejection
 
 
 @pytest.mark.asyncio

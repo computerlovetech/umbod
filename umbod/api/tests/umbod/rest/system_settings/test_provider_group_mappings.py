@@ -8,7 +8,13 @@ from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import load_app_config_without_env_file
-from umbod.core.persistence import DatabaseSession, ReadSession, TransactionMode
+from umbod.core.persistence import (
+    DatabaseSession,
+    PersistenceBusyError,
+    PersistenceOperationError,
+    ReadSession,
+    TransactionMode,
+)
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app, create_app_with_dependency_factories
@@ -277,7 +283,7 @@ def test_database_read_failure_does_not_return_built_in_default(
     factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
 
     def fail_read() -> AbstractAsyncContextManager[ReadSession]:
-        raise OSError("Private storage information")
+        raise PersistenceBusyError("Private storage information")
 
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         monkeypatch.setattr(runtime.database, "read_session", fail_read)
@@ -288,9 +294,11 @@ def test_database_read_failure_does_not_return_built_in_default(
     assert response.headers["Cache-Control"] == "no-store"
 
 
-def test_write_failure_before_commit_does_not_report_saved_override(
+@pytest.mark.parametrize("body", [{"operation": "set", "mappings": []}, _RESET])
+def test_write_failure_before_commit_preserves_saved_override(
     runtime_environment: None,
     monkeypatch: pytest.MonkeyPatch,
+    body: dict[str, object],
 ) -> None:
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
@@ -301,13 +309,13 @@ def test_write_failure_before_commit_does_not_report_saved_override(
         async with open_session(mode=mode) as session:
             yield session
             if mode is TransactionMode.SERIALIZED_WRITE:
-                raise OSError("Private storage information")
+                raise PersistenceOperationError("Private storage information")
 
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         _register(client, _RULE["group_id"])
         saved = _set(client, _RULE)
         monkeypatch.setattr(runtime.database, "session", fail_before_commit)
-        response = client.patch(_PATH, json={"operation": "set", "mappings": []}, headers=_ADMIN)
+        response = client.patch(_PATH, json=body, headers=_ADMIN)
 
         assert response.status_code == 503
         assert response.json() == _UNAVAILABLE

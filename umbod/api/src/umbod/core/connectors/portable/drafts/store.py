@@ -3,7 +3,20 @@ from contextlib import asynccontextmanager
 from functools import partial
 from uuid import UUID
 
-from umbod.core.persistence import AllFields, Database, DatabaseSession, InsertCommand, Query, ReadSession, TransactionMode, Unordered, UpsertCommand
+from umbod.core.persistence import (
+    AllFields,
+    Database,
+    DatabaseSession,
+    InsertCommand,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    Query,
+    ReadSession,
+    TransactionMode,
+    Unordered,
+    UpsertCommand,
+)
 
 from .errors import DraftAuthorRequired, DraftHeadChanged, DraftReadUnavailable, DraftRevisionNotFound, DraftWriteUnconfirmed
 from .models import (
@@ -111,7 +124,7 @@ class DatabaseDraftStore:
         try:
             async with self._database.read_session() as session:
                 result = await find(session)
-        except Exception:
+        except (PersistenceBusyError, PersistenceOperationError, PersistenceDecodingError):
             raise DraftReadUnavailable("Could not read the draft revision") from None
         return require_draft_read(result)
 

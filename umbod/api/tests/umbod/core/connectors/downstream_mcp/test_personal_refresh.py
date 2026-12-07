@@ -15,7 +15,7 @@ from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConn
 from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import ExpiringPersonalToken, PresentPersonalRefreshToken, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, RejectPersonalAuthorization
-from umbod.core.connectors.downstream_mcp.personal.connections.models import SetPersonalConnectionEnabled
+from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import ClaimPersonalOAuthAttempt, CompletePersonalOAuthAttempt, PersonalOAuthAttemptQuery, PersonalOAuthConflict, PreparePersonalOAuth, PreparedPersonalOAuth, PublishPersonalOAuthAttempt, ReservePersonalOAuthAttempt
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import CompletePersonalRefresh, FailPersonalRefresh, PersonalRefreshChanged, PersonalRefreshCommand, PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshUnsupported, ReservePersonalRefresh
@@ -186,13 +186,14 @@ async def test_disconnect_write_failure_rolls_back_claim_removal(refresh_store: 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["scope", "resource", "expiry", "client"])
+@pytest.mark.parametrize("change", ["scope", "resource", "expiry", "client", "malformed"])
 async def test_invalid_provider_result_preserves_old_grant_and_blocks_reuse(refresh_store: PersonalRefreshStore, runtime_case: RuntimeCase, change: str) -> None:
     old = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
     claim = await refresh_store.reserve(reservation(runtime_case))
     await refresh_store.exchange(command(runtime_case))
-    updates = {"scope": {"granted_scopes": ("read", "write")}, "resource": {"resource": "https://other.example/mcp"}, "expiry": {"lifetime": ExpiringPersonalToken(expires_at=runtime_case.query.now)}, "client": {"client_id": "other"}}[change]
-    bad = CompletePersonalRefresh(**command(runtime_case).model_dump(), authorization=authorize_personal_grant(claim.grant.model_copy(update=updates)))
+    updates = {"scope": {"granted_scopes": ("read", "write")}, "resource": {"resource": "https://other.example/mcp"}, "expiry": {"lifetime": ExpiringPersonalToken(expires_at=runtime_case.query.now)}, "client": {"client_id": "other"}}
+    authorization = Authorized(authorization="malformed-private-authorization") if change == "malformed" else authorize_personal_grant(claim.grant.model_copy(update=updates[change]))
+    bad = CompletePersonalRefresh(**command(runtime_case).model_dump(), authorization=authorization)
     with pytest.raises(PersonalRefreshChanged):
         await refresh_store.complete(bad)
     assert await runtime_case.bundle.personal_connections.get(runtime_case.query.key) == old

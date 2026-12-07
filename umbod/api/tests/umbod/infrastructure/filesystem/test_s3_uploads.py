@@ -18,14 +18,14 @@ from tests.umbod.infrastructure.filesystem.test_s3_content import FakeBackend, F
 
 
 class TransferClient(FakeClient):
-    def __init__(self, backend: FakeBackend, content_type: str, signed_headers: str) -> None:
+    def __init__(self, backend: FakeBackend, content_type: str, url: str) -> None:
         super().__init__(backend)
         self.content_type = content_type
-        self.signed_headers = signed_headers
+        self.url = url
 
     async def generate_presigned_url(self, operation: str, **kwargs: object) -> str:
         await self._call(operation, kwargs)
-        return "https://storage.example.test/bucket/object?X-Amz-SignedHeaders=" + self.signed_headers
+        return self.url
 
     async def get_object(self, **kwargs: object) -> object:
         if self.backend.failure.startswith("sdk:"):
@@ -40,11 +40,14 @@ class TransferBackend(FakeBackend):
     def __init__(self) -> None:
         super().__init__()
         self.content_type = "application/octet-stream"
-        self.signed_headers = "content-length;content-type;host;if-none-match"
+        self.url = (
+            "https://storage.example.test/bucket/object"
+            "?X-Amz-SignedHeaders=content-length;content-type;host;if-none-match"
+        )
 
     @asynccontextmanager
     async def provider(self) -> AsyncIterator[S3Client]:
-        yield cast(S3Client, TransferClient(self, self.content_type, self.signed_headers))
+        yield cast(S3Client, TransferClient(self, self.content_type, self.url))
 
 
 def transfer_request(size: int = 3) -> ExternalTransferRequest:
@@ -77,6 +80,17 @@ async def test_sdk_signs_conditional_exact_length_put_with_prefix_and_no_browser
 
 
 @pytest.mark.asyncio
+async def test_unencodable_upload_content_type_fails_before_signing() -> None:
+    backend = TransferBackend()
+    request = transfer_request().model_copy(update={"content_type": "application/\ud800"})
+
+    with pytest.raises(StorageFailure, match="^Cannot prepare upload transfer$"):
+        await S3UploadTransfer(configuration(), backend.provider).prepare_transfer(request)
+
+    assert backend.calls == []
+
+
+@pytest.mark.asyncio
 async def test_presign_parameters_are_server_owned_and_fixed() -> None:
     backend = TransferBackend()
     config = configuration().model_copy(update={"prefix": "private"})
@@ -96,9 +110,37 @@ async def test_presign_parameters_are_server_owned_and_fixed() -> None:
 @pytest.mark.parametrize("headers", ["host", "host;content-type;if-none-match", "host;content-type;content-length"])
 async def test_incompatible_signatures_fail_closed(headers: str) -> None:
     backend = TransferBackend()
-    backend.signed_headers = headers
+    backend.url = f"https://storage.example.test/object?X-Amz-SignedHeaders={headers}"
     with pytest.raises(StorageFailure, match="Cannot prepare upload transfer"):
         await S3UploadTransfer(configuration(), backend.provider).prepare_transfer(transfer_request())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["signing", "malformed_url"])
+async def test_signing_failure_or_malformed_url_is_sanitized(failure: str) -> None:
+    backend = TransferBackend()
+    if failure == "signing":
+        backend.failure = "put_object"
+    else:
+        backend.url = "https://[malformed-storage-host/secret"
+
+    with pytest.raises(StorageFailure, match="^Cannot prepare upload transfer$") as caught:
+        await S3UploadTransfer(configuration(), backend.provider).prepare_transfer(transfer_request())
+
+    assert caught.value.__suppress_context__
+
+
+@pytest.mark.asyncio
+async def test_unexpected_upload_signing_failure_propagates() -> None:
+    backend = TransferBackend()
+    backend.failure = "put_object"
+    failure = ValueError("signing invariant failed")
+    backend.failure_error = failure
+
+    with pytest.raises(ValueError) as caught:
+        await S3UploadTransfer(configuration(), backend.provider).prepare_transfer(transfer_request())
+
+    assert caught.value is failure
 
 
 @pytest.mark.asyncio
@@ -116,8 +158,17 @@ async def test_readback_hashes_actual_bytes_with_bounded_reads_and_closes(size: 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["missing", "short", "long", "type", "metadata", "read"])
-async def test_failed_verification_is_sanitized_and_closes_response(failure: str) -> None:
+@pytest.mark.parametrize(("failure", "error"), [
+    ("missing", UploadConflict),
+    ("short", UploadLengthMismatch),
+    ("long", UploadLengthMismatch),
+    ("type", UploadMediaTypeMismatch),
+    ("metadata", StorageFailure),
+    ("read", StorageFailure),
+])
+async def test_failed_verification_is_sanitized_and_closes_response(
+    failure: str, error: type[Exception],
+) -> None:
     backend = TransferBackend()
     if failure != "missing":
         backend.objects["a" * 32] = b"abc"
@@ -129,7 +180,6 @@ async def test_failed_verification_is_sanitized_and_closes_response(failure: str
         backend.malformed = "metadata"
     if failure == "read":
         backend.failure = "read"
-    error = UploadLengthMismatch if failure in ("short", "long") else UploadMediaTypeMismatch if failure == "type" else StorageFailure
     with pytest.raises(error) as caught:
         await S3UploadTransfer(configuration(), backend.provider).verify_transfer(transfer_request())
     assert "secret" not in str(caught.value)

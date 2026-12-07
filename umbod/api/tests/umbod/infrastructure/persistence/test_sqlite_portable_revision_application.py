@@ -7,6 +7,7 @@ from messaging.models import MessagingEvent, StreamEvent
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.portable_revision_application import EDITOR, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from umbod.core.connectors.portable.drafts.queries import DraftReadFailure
 from umbod.core.connectors.portable.drafts.schema import DraftRow
 from umbod.core.connectors.portable.managed import readiness_store, revision_application_store
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
@@ -18,12 +19,12 @@ from umbod.core.connectors.portable.managed.revision_review import PortableRevis
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection, PortableToolAdmission, read_portable_admission
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import DatabaseSession, ReadSession
+from umbod.core.persistence import DatabaseSession, PersistenceOperationError, ReadSession
 
 
 async def _unconfirmed_event(session: DatabaseSession, event: MessagingEvent) -> StreamEvent:
     await append_event_in_session(session, event)
-    raise RuntimeError("Event append acknowledgement failed")
+    raise PersistenceOperationError("Event append acknowledgement failed")
 
 
 @pytest.mark.asyncio
@@ -72,15 +73,15 @@ async def test_status_uses_same_sqlite_snapshot_for_active_pin_and_shared_head(
         scenario = RevisionApplyScenario(persistence.database, RevisionTestRuntime())
         _, original, command = await prepare_apply_scenario(scenario)
         store = DatabaseRevisionReviewStore(scenario.database)
-        shared_draft = revision_application_store.shared_draft
+        find_shared_draft = revision_application_store.find_shared_draft
 
-        async def advance_before_head_read(session: ReadSession, draft_id: UUID) -> DraftRow:
-            monkeypatch.setattr(revision_application_store, "shared_draft", shared_draft)
+        async def advance_before_head_read(session: ReadSession, draft_id: UUID) -> DraftRow | DraftReadFailure:
+            monkeypatch.setattr(revision_application_store, "find_shared_draft", find_shared_draft)
             await scenario.application.apply(EDITOR, command)
             await scenario.drafts.save_revision(EDITOR, draft_id, command.candidate_revision_id, "later head")
-            return await shared_draft(session, draft_id)
+            return await find_shared_draft(session, draft_id)
 
-        monkeypatch.setattr(revision_application_store, "shared_draft", advance_before_head_read)
+        monkeypatch.setattr(revision_application_store, "find_shared_draft", advance_before_head_read)
 
         status = await wait_for(store.read_status(command.connector_id, authoring_enabled=True), timeout=5)
 

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import aiosqlite
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
@@ -10,6 +11,7 @@ from umbod.core.system_settings import (
     UpdateSystemSettings,
     create_system_settings_service,
 )
+from umbod.core.system_settings.errors import SettingsStorageUnavailable
 
 _ADMINISTRATOR = "administrator"
 
@@ -42,6 +44,26 @@ async def test_sqlite_persists_settings_after_runtime_reopens(tmp_path: Path) ->
         assert settings.settings.require_mcp_file_deletion_approval is True
     finally:
         await after_reset.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_reset_reports_invalid_utf8_as_sanitized_storage_failure(tmp_path: Path) -> None:
+    database_path = tmp_path / "system-settings.sqlite"
+    runtime = await prepared_sqlite_runtime(database_path)
+    try:
+        async with aiosqlite.connect(database_path) as connection:
+            await connection.execute(
+                "INSERT INTO system_settings (singleton, settings) VALUES (1, CAST(? AS TEXT))",
+                (b"private stored data\xff",),
+            )
+            await connection.commit()
+
+        service = create_system_settings_service(runtime.database)
+        with pytest.raises(SettingsStorageUnavailable, match="^System settings storage is unavailable$") as failure:
+            await service.reset_mcp_file_deletion_approval(_ADMINISTRATOR)
+        assert failure.value.__context__ is failure.value.__cause__ is None
+    finally:
+        await runtime.shutdown()
 
 
 @pytest.mark.asyncio

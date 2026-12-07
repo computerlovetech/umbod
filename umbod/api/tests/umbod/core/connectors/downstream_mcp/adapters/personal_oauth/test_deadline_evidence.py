@@ -57,6 +57,29 @@ class StalledBodyStream(MemoryStream):
             raise httpcore.ReadError("cleanup-credential-sentinel")
 
 
+class BackendReadTimeoutStream(StalledBodyStream):
+    async def read(self, max_bytes: int, timeout: Optional[float]) -> bytes:
+        try:
+            with anyio.fail_after(0.01):
+                return await super().read(max_bytes, timeout)
+        except TimeoutError as error:
+            raise httpcore.ReadTimeout() from error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cleanup_failure", [False, True])
+async def test_backend_read_deadline_remains_a_provider_timeout(
+    public_dns: list[str], cleanup_failure: bool,
+) -> None:
+    network = MemoryNetwork(BackendReadTimeoutStream(200, cleanup_failure))
+    async with httpcore.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(network), retries=0) as pool:
+        transport = SafeOAuthHttpTransport(pool, address_policy=McpAddressPolicy(require_public_ip=True))
+        with pytest.raises(PersonalOAuthProviderFailure) as caught:
+            await transport.request(OAuthHttpRequest(method="POST", url="https://issuer.example/token", body="", content_type=""))
+    assert caught.value.evidence.reason == "timeout"
+    assert caught.value.evidence.downstream_response == DownstreamHttpResponse(status_code=200)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status,error,reason", [
     (403, httpcore.ReadTimeout("provider-credential-sentinel"), "provider_rejected"),

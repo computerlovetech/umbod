@@ -8,7 +8,7 @@ from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCall
 from typing import cast
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from umbod.core.persistence import ReadSession
+from umbod.core.persistence import PersistenceOperationError, ReadSession
 from umbod.core.persistence.ports import RowT, KeyT, ResultT
 from umbod.core.persistence.query import Table, Query
 
@@ -264,7 +264,7 @@ async def test_gateway_search_reports_sanitized_snapshot_outage_and_retries(
     async def failing_read_session() -> AsyncIterator[ReadSession]:
         async with read_session() as session:
             yield session
-        raise RuntimeError("private database failure sentinel")
+        raise PersistenceOperationError("private database failure sentinel")
 
     async with Client(public) as client:
         arguments = {"query": "read", "limit": 50}

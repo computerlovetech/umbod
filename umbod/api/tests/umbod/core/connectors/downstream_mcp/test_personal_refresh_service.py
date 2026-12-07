@@ -12,12 +12,13 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import au
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery
 from umbod.core.connectors.downstream_mcp.personal.connections.inventory_models import PersonalConnectorQuery, PersonalConnectorSelection
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized
-from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshUnavailable
+from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import CompletePersonalRefresh, FailPersonalRefresh, PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshUnavailable
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.ports import PersonalRefreshStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.provider_models import PersonalOAuthRefreshDenied, RefreshPersonalOAuth
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.service import PersonalRefreshService
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence
 from umbod.core.invocation.diagnostics import NoDownstreamResponse
+from umbod.core.persistence import PersistenceBusyError, PersistenceOperationError
 
 __all__ = ["runtime_case", "refresh_store"]
 
@@ -91,6 +92,36 @@ async def test_failure_is_secret_free_and_durable(refresh_store: PersonalRefresh
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [PersistenceBusyError, PersistenceOperationError])
+async def test_completion_persistence_failure_preserves_old_grant_and_records_sanitized_uncertainty(
+    refresh_store: PersonalRefreshStore,
+    runtime_case: RuntimeCase,
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[RuntimeError],
+) -> None:
+    async def unavailable_completion(command: CompletePersonalRefresh) -> None:
+        raise error_type("private-persistence-error")
+
+    monkeypatch.setattr(refresh_store, "complete", unavailable_completion)
+    old = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
+    failures = RecordingOAuthFailureObserver()
+    refresh = PersonalRefreshService(
+        captured_personal_caller(runtime_case.query.key.principal, runtime_case.query.group_ids),
+        AvailableInventory(), refresh_store, ControlledRefreshProvider(success), lambda: runtime_case.query.now, failures=failures,
+    )
+
+    with pytest.raises(PersonalRefreshUnavailable) as caught:
+        await refresh.refresh("personal")
+    assert "private-persistence-error" not in str(caught.value)
+    assert failures.failures == [("personal", OAuthFailureEvidence(
+        stage="refresh", reason="unexpected_failure", downstream_response=NoDownstreamResponse(),
+    ))]
+    health = await runtime_case.bundle.personal_authorization_health.get(PersonalAuthorizationHealthQuery(key=runtime_case.query.key, now=runtime_case.query.now))
+    assert health.model_dump() == {"state": "reconnect_required", "reason": "refresh_uncertain"}
+    assert await runtime_case.bundle.personal_connections.get(runtime_case.query.key) == old
+
+
+@pytest.mark.asyncio
 async def test_actual_cancellation_is_preserved_after_durable_uncertainty(refresh_store: PersonalRefreshStore, runtime_case: RuntimeCase) -> None:
     provider = ControlledRefreshProvider(success, hold=True)
     task = asyncio.create_task(service(runtime_case, refresh_store, provider).refresh("personal"))
@@ -101,6 +132,38 @@ async def test_actual_cancellation_is_preserved_after_durable_uncertainty(refres
     health = await runtime_case.bundle.personal_authorization_health.get(PersonalAuthorizationHealthQuery(key=runtime_case.query.key, now=runtime_case.query.now))
     assert health.model_dump() == {"state": "reconnect_required", "reason": "refresh_uncertain"}
     assert len(provider.commands) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_secondary_recovery_failure_preserves_primary_refresh_outcome(
+    refresh_store: PersonalRefreshStore,
+    runtime_case: RuntimeCase,
+    monkeypatch: pytest.MonkeyPatch,
+    cancelled: bool,
+) -> None:
+    async def unavailable_recovery(command: FailPersonalRefresh) -> None:
+        raise PersistenceOperationError("private recovery failure")
+
+    monkeypatch.setattr(refresh_store, "fail", unavailable_recovery)
+    failures = RecordingOAuthFailureObserver()
+    provider = ControlledRefreshProvider(denial, hold=cancelled)
+    refresh = PersonalRefreshService(
+        captured_personal_caller(runtime_case.query.key.principal, runtime_case.query.group_ids),
+        AvailableInventory(), refresh_store, provider, lambda: runtime_case.query.now, failures=failures,
+    )
+    task = asyncio.create_task(refresh.refresh("personal"))
+    if cancelled:
+        await provider.started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        with pytest.raises(PersonalRefreshReconnectRequired):
+            await task
+    reasons = [failure.reason for _, failure in failures.failures]
+    assert reasons == (["unexpected_failure"] if cancelled else ["provider_rejected", "unexpected_failure"])
+    assert "private recovery failure" not in repr(failures.failures)
 
 
 @pytest.mark.asyncio

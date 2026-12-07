@@ -1,9 +1,23 @@
 from enum import Enum, auto
+from re import fullmatch
 from uuid import UUID, uuid4
 
-from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals, InsertCommand, Query, ReadSession, TransactionMode, Unordered
+from umbod.core.persistence import (
+    AllFields,
+    Database,
+    DatabaseSession,
+    Equals,
+    InsertCommand,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    Query,
+    ReadSession,
+    TransactionMode,
+    Unordered,
+)
 
-from ..drafts import DraftReceipt
+from ..drafts import DraftReadUnavailable, DraftReceipt, DraftRevisionNotFound
 from .evidence import authored_description_row
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
 from ..drafts.queries import shared_draft
@@ -32,6 +46,10 @@ class _SubmissionLookupConflict(Enum):
     DIFFERENT_REVISION = auto()
 
 
+class _MalformedStoredSubmission(ValueError):
+    pass
+
+
 class DatabaseManagedConnectorStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -40,13 +58,14 @@ class DatabaseManagedConnectorStore:
         try:
             async with self._database.read_session() as session:
                 result = await _find_submission(session, revision)
-        except Exception:
+        except (PersistenceOperationError, PersistenceBusyError, PersistenceDecodingError, _MalformedStoredSubmission):
             raise ManagedSubmissionLookupUnavailable() from None
         if result is _SubmissionLookupConflict.DIFFERENT_REVISION:
             raise ManagedSubmissionConflict()
         return result
 
     async def submit(self, submission: PortableConnectorSubmission) -> ManagedConnectorReceipt:
+        write_started = False
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 existing = await _find_submission(session, submission.revision)
@@ -55,12 +74,20 @@ class DatabaseManagedConnectorStore:
                 if existing is _SubmissionLookupConflict.DIFFERENT_REVISION:
                     raise ManagedSubmissionConflict()
                 await shared_draft(session, submission.revision.draft_id)
+                write_started = True
                 receipt = await _insert_submission(session, submission)
                 await _insert_submission_evidence(session, str(receipt.connector_id), submission)
                 await _insert_http_targets(session, receipt, submission)
                 return receipt
         except (ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed):
             raise
+        except (
+            PersistenceOperationError, PersistenceBusyError, PersistenceDecodingError,
+            _MalformedStoredSubmission, DraftReadUnavailable, DraftRevisionNotFound,
+        ):
+            if not write_started:
+                raise ManagedSubmissionLookupUnavailable() from None
+            raise ManagedSubmissionWriteUnconfirmed() from None
         except Exception:
             raise ManagedSubmissionWriteUnconfirmed() from None
 
@@ -113,11 +140,22 @@ async def _find_submission(
     )
     if row is None:
         return ManagedSubmissionMissing.NOT_SUBMITTED
-    if row.revision_id != str(revision.revision_id):
+    if row.status != "inactive" or not fullmatch(r"[0-9a-f]{64}", row.source_sha256):
+        raise _MalformedStoredSubmission()
+    connector_id = _stored_uuid(row.connector_id)
+    revision_id = _stored_uuid(row.revision_id)
+    if revision_id != revision.revision_id:
         return _SubmissionLookupConflict.DIFFERENT_REVISION
-    if row.source_sha256 != revision.source_sha256 or row.status != "inactive":
-        raise ValueError("Invalid managed submission record")
-    return ManagedConnectorReceipt(UUID(row.connector_id), UUID(row.revision_id), "inactive")
+    if row.source_sha256 != revision.source_sha256:
+        raise _MalformedStoredSubmission()
+    return ManagedConnectorReceipt(connector_id, revision_id, "inactive")
+
+
+def _stored_uuid(value: str) -> UUID:
+    try:
+        return UUID(value)
+    except ValueError as error:
+        raise _MalformedStoredSubmission() from error
 
 
 def _new_row(submission: PortableConnectorSubmission, receipt: ManagedConnectorReceipt) -> ManagedConnectorRow:

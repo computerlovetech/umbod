@@ -15,7 +15,13 @@ from umbod.core.activity.models import (
 from umbod.core.activity.ports import ActivitySourceUnavailable, HarnessActivityReader, McpActivityReader
 from umbod.core.activity.service import ActivityReadService
 from umbod.core.callers import CallerContext
-from umbod.core.persistence import PersistenceReadiness
+from umbod.core.persistence import (
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    PersistenceReadiness,
+)
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.telemetry.analytics import OwnedLog, OwnersScope, TimeRange
 from umbod.core.usage import OwnedUsageQuery, UsageOwner, UsageReader, UsageSummary, resolve_usage_owner
 from umbod.core.usage.store import DatabaseUsageStore
@@ -52,8 +58,9 @@ class PersonalMcpActivityReader:
         try:
             await self._readiness.ensure_ready()
             return await self._reader.count_usage(query)
-        except Exception:
-            raise ActivitySourceUnavailable() from None
+        except (PersistenceStartupError, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            unavailable = ActivitySourceUnavailable()
+        raise unavailable from None
 
 
 def get_harness_activity_reader() -> HarnessActivityReader:

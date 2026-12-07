@@ -239,7 +239,30 @@ async def test_observation_setup_failure_does_not_prevent_execution() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('original', [RuntimeError('private-operation-failure'), asyncio.CancelledError()])
+async def test_observation_setup_failure_does_not_bypass_authorization() -> None:
+    observed = observation()
+    observed.clock.failing = True
+    denial = AuthorizationError('private-authorization-denial')
+
+    async def authorize(context: MiddlewareContext[mt.ReadResourceRequestParams]) -> ResourceResult:
+        raise denial
+
+    with pytest.raises(AuthorizationError) as raised:
+        await observed.middleware.on_read_resource(resource_context(), authorize)
+
+    assert raised.value is denial
+    assert raised.value.__context__ is None
+    assert observed.events == []
+    assert len(observed.failures.events) == 1
+    assert 'private-observation-failure' not in observed.failures.events[0].model_dump_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('original', [
+    AuthorizationError('private-authorization-denial'),
+    RuntimeError('private-operation-failure'),
+    asyncio.CancelledError(),
+])
 async def test_observation_completion_failure_preserves_operation_error(original: BaseException) -> None:
     observed = observation()
 
@@ -322,6 +345,37 @@ async def test_publication_failure_preserves_operation_outcome(operation_fails: 
         assert await middleware.on_read_resource(resource_context(), execute) is expected
     assert len(failures.events) == 1
     assert 'secret-publisher-failure' not in failures.events[0].model_dump_json()
+
+
+class UnavailableFailureHandler:
+    def handles(self, receiver_name: str, error: Exception) -> None:
+        raise RuntimeError('secret-diagnostic-failure')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', [
+    ResourceResult('secret-result'),
+    AuthorizationError('private-authorization-denial'),
+    asyncio.CancelledError(),
+])
+async def test_failed_diagnostic_delivery_does_not_replace_operation_outcome(
+    outcome: ResourceResult | BaseException,
+) -> None:
+    middleware = McpCapabilityCompletionMiddleware(
+        UnavailablePublisher(), McpAuditIdentityAdapter(), UnavailableFailureHandler(), ManualClock(), timestamp,
+    )
+
+    async def execute(context: MiddlewareContext[mt.ReadResourceRequestParams]) -> ResourceResult:
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    if isinstance(outcome, BaseException):
+        with pytest.raises(type(outcome)) as raised:
+            await middleware.on_read_resource(resource_context(), execute)
+        assert raised.value is outcome
+    else:
+        assert await middleware.on_read_resource(resource_context(), execute) is outcome
 
 
 @pytest.mark.asyncio

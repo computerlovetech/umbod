@@ -1,6 +1,8 @@
 import re
 from urllib.parse import quote
 
+from pydantic import ValidationError
+
 from umbod.core.filesystem import StorageFailure
 from umbod.core.filesystem.content.delivery import ExternalDownloadInstructions, ExternalDownloadRequest
 
@@ -13,6 +15,8 @@ from .lifecycle import client_scope
 async def prepare_download(
     config: S3ContentConfig, provider: ClientProvider, request: ExternalDownloadRequest,
 ) -> ExternalDownloadInstructions:
+    from botocore.exceptions import BotoCoreError, ClientError
+
     try:
         validate_key(request.content.key)
         key = f"{config.prefix}/{request.content.key}" if config.prefix else request.content.key
@@ -33,5 +37,5 @@ async def prepare_download(
                 }, ExpiresIn=300, HttpMethod="GET",
             )
         return ExternalDownloadInstructions(url=url)
-    except Exception:
+    except (BotoCoreError, ClientError, StorageFailure, UnicodeEncodeError, ValidationError):
         raise StorageFailure("Cannot prepare download transfer") from None

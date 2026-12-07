@@ -3,6 +3,7 @@ import asyncio
 import anyio
 from pydantic_core import PydanticSerializationError
 
+from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
 from umbod.core.usage.models import UsageBatch, UsageRecord
 from umbod.core.usage.otel import serialize_usage_otel
 from umbod.core.usage.ports import UsageWriter
@@ -36,7 +37,7 @@ class UsageWriteBehind:
         return self._worker is not None and not self._worker.done()
 
     def start(self) -> None:
-        if self.running or not self._settings.enabled:
+        if self._worker is not None or not self._settings.enabled:
             return
         self._accepting = True
         self._worker = asyncio.create_task(self._run(), name='mcp-usage-writer')
@@ -71,11 +72,14 @@ class UsageWriteBehind:
         budget = self._settings.shutdown_timeout_seconds
         deadline = asyncio.get_running_loop().time() + budget
         drain_deadline = deadline - min(1.0, budget / 2)
+        cancellations: list[asyncio.CancelledError] = []
         try:
             await self._wait_for_drain(worker, drain_deadline)
+        except asyncio.CancelledError as error:
+            cancellations.append(error)
         finally:
             try:
-                within_budget = await _settle_worker(worker, deadline)
+                within_budget = await _settle_worker(worker, deadline, cancellations)
             finally:
                 if worker.done() and self._worker is worker:
                     self._worker = None
@@ -129,8 +133,10 @@ class UsageWriteBehind:
                     self._observations.drop(UsageDropReason.WRITE, len(self._inflight))
                 self._finish_inflight()
         finally:
+            self._accepting = False
             self._observations.drop(UsageDropReason.SHUTDOWN, len(self._inflight))
             self._finish_inflight()
+            self._discard_queued_records()
 
     def _finish_inflight(self) -> None:
         for _ in self._inflight:
@@ -139,13 +145,17 @@ class UsageWriteBehind:
 
     async def _write(self, batch: UsageBatch) -> bool:
         for attempt in range(self._settings.max_retries + 1):
+            timeout = asyncio.timeout(self._settings.write_timeout_seconds)
             try:
-                async with asyncio.timeout(self._settings.write_timeout_seconds):
+                async with timeout:
                     await self._writer.append_usage(batch)
-                return True
-            except Exception:
+            except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, TimeoutError) as error:
+                if isinstance(error, TimeoutError) and not timeout.expired():
+                    raise
                 if attempt < self._settings.max_retries:
                     await self._sleep(0.25 * 4**attempt)
+            else:
+                return True
         return False
 
 
@@ -153,20 +163,26 @@ def _remaining(deadline: float) -> float:
     return max(0, deadline - asyncio.get_running_loop().time())
 
 
-async def _settle_worker(worker: asyncio.Task[None], deadline: float) -> bool:
+async def _settle_worker(
+    worker: asyncio.Task[None], deadline: float, cancellations: list[asyncio.CancelledError],
+) -> bool:
     if not worker.done():
         worker.cancel()
     within_budget = True
-    cancellation: asyncio.CancelledError | None = None
     with anyio.CancelScope(shield=True):
         while not worker.done():
             try:
                 finished, _ = await asyncio.wait((worker,), timeout=_remaining(deadline) if within_budget else None)
                 within_budget = within_budget and bool(finished) and _remaining(deadline) > 0
             except asyncio.CancelledError as error:
-                cancellation = error
+                if not cancellations:
+                    cancellations.append(error)
         if not worker.cancelled():
-            worker.result()
-    if cancellation is not None:
-        raise cancellation
+            failure = worker.exception()
+            if failure is not None:
+                if not cancellations or not isinstance(failure, Exception):
+                    raise failure
+                cancellations[0].add_note("Usage worker cleanup failed during cancellation")
+    if cancellations:
+        raise cancellations[0]
     return within_budget

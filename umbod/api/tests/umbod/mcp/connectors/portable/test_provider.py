@@ -96,8 +96,10 @@ from umbod.core.connectors.portable.managed.revision_application import Prepared
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
+from umbod.core.connectors.portable.ports import PortableExecutionError
 from umbod.core.connectors.portable.validation import json_snapshot
 from umbod.core.identity.portable import portable_permission_id
+from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
 from umbod.core.invocation.policy import (
     ConnectorInvocationDenied,
     ConnectorInvocationPolicyKey,
@@ -140,6 +142,11 @@ from umbod.mcp.runtime_adapters import (
     create_configured_openapi_runtime_adapters,
 )
 from umbod.mcp.settings import MCPAppSettings, MCPSettings, OIDCSettings
+from umbod.mcp.signals.events import (
+    McpToolInvocationEvent,
+    McpToolInvocationFailed,
+    McpToolInvocationFailureCategory,
+)
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 
 
@@ -870,6 +877,44 @@ async def test_portable_http_ask_cannot_be_replayed_after_authentication_replace
         )
         assert isinstance(accepted, mt.CallToolResult) and not accepted.is_error
         assert portable_http_upstream == [_HTTP_REQUEST]
+
+
+class _InvocationEvents:
+    def __init__(self) -> None:
+        self.events: list[McpToolInvocationEvent] = []
+
+    def record_invocation_completed(self, event: McpToolInvocationEvent) -> None:
+        self.events.append(event)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error_type", "live_http"),
+    [(PortableExecutionError, False), (RuntimeError, True), (ConnectorInvocationDenied, True)],
+)
+async def test_portable_dispatch_failure_is_generic_to_callers_and_sanitized_in_diagnostics(
+    monkeypatch: pytest.MonkeyPatch, error_type: type[Exception], live_http: bool,
+) -> None:
+    events = _InvocationEvents()
+    monkeypatch.setattr(
+        "umbod.mcp.telemetry.composition.create_default_mcp_tool_invocation_log_sink", lambda: events,
+    )
+    private_message = "private connector failure detail"
+
+    async def fail() -> None:
+        raise error_type(private_message)
+
+    async with _session(monkeypatch, "exact", live_http=live_http) as session:
+        session.guest.after_invoke = fail
+        with pytest.raises(ToolError, match="^Portable tool execution failed$"):
+            await session.client.call_tool(session.public_name("hallo_world"), {})
+
+    (event,) = events.events
+    assert isinstance(event, McpToolInvocationFailed)
+    assert event.failure_category == McpToolInvocationFailureCategory.CONNECTOR_ERROR
+    assert isinstance(event.evidence, InvocationExceptionEvidence)
+    assert event.evidence.exception_type == error_type.__name__
+    assert private_message not in event.evidence.stacktrace
 
 
 @pytest.mark.asyncio

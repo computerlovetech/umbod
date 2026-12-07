@@ -14,7 +14,9 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.callback import Callbac
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import (
     FinishCallback,
     PersonalOAuthCallbackService,
+    PersonalOAuthConflict,
     PersonalOAuthProviderFailure,
+    PersonalOAuthUnavailable,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence
 from starlette.responses import HTMLResponse
@@ -195,6 +197,6 @@ async def finish_callback(
         ))
     except PersonalOAuthProviderFailure as failure:
         return callback_failure_response(return_destination, failure.evidence)
-    except Exception:
+    except (PersonalOAuthConflict, PersonalOAuthUnavailable):
         return callback_response(400, return_destination)
     return callback_response(200, return_destination)

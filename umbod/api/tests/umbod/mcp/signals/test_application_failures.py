@@ -1,5 +1,6 @@
 import json
 import logging
+from asyncio import CancelledError
 from typing import Any, Literal
 from unittest.mock import Mock
 
@@ -14,7 +15,7 @@ from umbod.logging import OpenTelemetryJsonFormatter, create_application_failure
 from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import McpAuditRecorder, McpToolInvocationLogSink
 from umbod.mcp.metrics import McpMetricsRecorder
-from umbod.mcp.signals import McpInvocationPublisher, McpToolIdentity, McpToolInvocationCompleted, SignalToolExecutionPipelineFactory
+from umbod.mcp.signals import McpToolIdentity, McpToolInvocationCompleted, SignalToolExecutionPipelineFactory, ToolInventoryObserved
 
 
 def test_publishing_failure_handler_requires_no_logging(caplog: pytest.LogCaptureFixture) -> None:
@@ -130,12 +131,16 @@ def test_inventory_receiver_failure_publishes_and_continues_with_remaining_ident
     metrics = Mock(spec=McpMetricsRecorder)
     audit = Mock(spec=McpAuditRecorder)
     metrics.initialize_invocation.side_effect = [RuntimeError("private-token"), None]
-    publisher = McpInvocationPublisher(create_mcp_signals(log, metrics, audit, application_failures))
+    signals = create_mcp_signals(log, metrics, audit, application_failures)
 
-    publisher.tool_registered(McpToolIdentity("private-first", "private-connector", "private-operation"))
-    publisher.tool_registered(McpToolIdentity("private-second", None, None))
+    signals.tool_inventory_observed.send(ToolInventoryObserved((
+        McpToolIdentity("private-first", "private-connector", "private-operation"),
+        McpToolIdentity("private-second", None, None),
+    )))
 
-    assert metrics.initialize_invocation.call_count == 2
+    assert [call.args[0].tool_name for call in metrics.initialize_invocation.call_args_list] == [
+        "private-first", "private-second",
+    ]
     assert len(failures.events) == 1
     event = failures.events[0]
     assert dict(event.attributes)["receiver.name"] == "mcp.inventory.metrics"
@@ -144,3 +149,19 @@ def test_inventory_receiver_failure_publishes_and_continues_with_remaining_ident
     payload = json.loads(OpenTelemetryJsonFormatter("test").format(caplog.records[0]))
     assert payload["attributes"]["receiver.name"] == "mcp.inventory.metrics"
     assert "private" not in json.dumps(payload)
+
+
+@pytest.mark.parametrize("interrupt", [CancelledError, KeyboardInterrupt])
+def test_inventory_metrics_leaves_interrupts_unhandled(interrupt: type[BaseException]) -> None:
+    failures = CapturingApplicationFailures()
+    log = Mock(spec=McpToolInvocationLogSink)
+    metrics = Mock(spec=McpMetricsRecorder)
+    audit = Mock(spec=McpAuditRecorder)
+    metrics.initialize_invocation.side_effect = interrupt
+    signals = create_mcp_signals(log, metrics, audit, failures)
+    inventory = ToolInventoryObserved((McpToolIdentity("tool", None, None),))
+
+    with pytest.raises(interrupt):
+        signals.tool_inventory_observed.send(inventory)
+
+    assert failures.events == []

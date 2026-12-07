@@ -23,6 +23,7 @@ from umbod.core.persistence import (
     Field,
     IntegerCodec,
     KeyCodec,
+    PersistenceDecodingError,
     Query,
     ReadSession,
     RowCodec,
@@ -97,9 +98,9 @@ def connector_invocation_policy_record(
     row: ConnectorInvocationPolicyRow,
 ) -> ConnectorInvocationPolicyRecord:
     if row.connector_kind not in ("native", "openapi", "downstream_mcp", "portable"):
-        raise ValueError("Invalid stored connector kind")
+        raise PersistenceDecodingError(_IDENTITY.name, "connector_kind", ValueError("Invalid stored connector kind"))
     if row.mode not in ("direct", "ask"):
-        raise ValueError("Invalid stored invocation policy mode")
+        raise PersistenceDecodingError(_IDENTITY.name, "mode", ValueError("Invalid stored invocation policy mode"))
     return ConnectorInvocationPolicyRecord(
         key=ConnectorInvocationPolicyKey(
             connector_kind=row.connector_kind,

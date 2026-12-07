@@ -11,6 +11,7 @@ from umbod.core.persistence.ports import (
     DatabaseSession,
     ReadSession,
     PersistenceBusyError,
+    PersistenceOperationError,
     TransactionMode,
 )
 from umbod.core.persistence.runtime import (
@@ -99,6 +100,7 @@ __all__ = [
     "ReadResults",
     "ReadSession",
     "PersistenceBusyError",
+    "PersistenceOperationError",
     "RowCodec",
     "Table",
     "TableIdentity",

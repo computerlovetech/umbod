@@ -7,6 +7,7 @@ from contextvars import Context, copy_context
 from typing import Any, Literal
 
 from fastmcp.experimental.transforms.code_mode import MontySandboxProvider
+from fastmcp.tools import ToolResult
 from pydantic import ConfigDict, JsonValue, TypeAdapter
 
 from umbod.proxies import Model
@@ -102,6 +103,7 @@ OpenApiCodeModeExecutor = Callable[[OpenApiCodeModeInvocation], Awaitable[JsonVa
 _JSON_VALUE_ADAPTER = TypeAdapter(JsonValue)
 _PORTABLE_ARGUMENTS_ADAPTER = TypeAdapter(dict[str, JsonValue])
 _OPENAPI_FUNCTION_NAME = "execute_openapi"
+_CONNECTOR_EXECUTION_FAILED = "connector_execution_failed"
 _RESERVED_FUNCTION_NAMES = frozenset(("print", "_codemode_print", "_codemode_print_empty", _OPENAPI_FUNCTION_NAME))
 NestedToolInvoker = Callable[[str, dict[str, Any]], Awaitable[Any]]
 
@@ -137,6 +139,9 @@ class OpenApiSandboxBinding:
                     }
                 )
                 result = _JSON_VALUE_ADAPTER.validate_python(await executor(invocation))
+            except Exception as error:
+                safe_error = self._safe_error(error)
+            else:
                 nested_calls.append(
                     SuccessfulNestedConnectorCall(
                         tool_name=_OPENAPI_FUNCTION_NAME,
@@ -145,16 +150,14 @@ class OpenApiSandboxBinding:
                     )
                 )
                 return result
-            except Exception as error:
-                safe_error = self._safe_error(error)
-                nested_calls.append(
-                    FailedNestedConnectorCall(
-                        tool_name=_OPENAPI_FUNCTION_NAME,
-                        arguments=safe_arguments,
-                        error=safe_error,
-                    )
+            nested_calls.append(
+                FailedNestedConnectorCall(
+                    tool_name=_OPENAPI_FUNCTION_NAME,
+                    arguments=safe_arguments,
+                    error=safe_error,
                 )
-                raise RuntimeError(safe_error) from None
+            )
+            raise RuntimeError(safe_error) from None
 
         return call
 
@@ -184,27 +187,17 @@ class FastMcpMontyCodeModeAdapter:
         printed_lines: list[str] = []
 
         async def invoke(tool_name: str, arguments: dict[str, Any]) -> Any:
-            failure_code = "connector_execution_failed"
-            reported_error = failure_code
             try:
                 result = await registry.execute_tool(tool_name, arguments, authorization_scope)
-                if isinstance(result, ConnectorToolRecoveryResult):
-                    reported_error = result.recovery_guidance or failure_code
-                    raise RuntimeError(failure_code)
-                if isinstance(result, ConnectorToolFailureResult) or result.is_error:
-                    raise RuntimeError(failure_code)
-                value = result.structured_content
-                nested_calls.append(
-                    SuccessfulNestedConnectorCall(tool_name=tool_name, arguments={}, result=value)
-                )
-                return value
+                call = _connector_call_outcome(tool_name, result)
             except Exception:
-                nested_calls.append(
-                    FailedNestedConnectorCall(
-                        tool_name=tool_name, arguments={}, error=reported_error
-                    )
+                call = FailedNestedConnectorCall(
+                    tool_name=tool_name, arguments={}, error=_CONNECTOR_EXECUTION_FAILED
                 )
-                raise RuntimeError(failure_code) from None
+            nested_calls.append(call)
+            if isinstance(call, FailedNestedConnectorCall):
+                raise RuntimeError(_CONNECTOR_EXECUTION_FAILED) from None
+            return call.result
 
         external_functions = self._bind_tools(candidates, invoke, request_context)
         tool_names = set(external_functions)
@@ -230,11 +223,6 @@ class FastMcpMontyCodeModeAdapter:
                 final_value = await self._sandbox.run(
                     ast.unparse(transformed), external_functions=external_functions
                 )
-            return SuccessfulCodeExecution(
-                final_value=final_value,
-                printed_output="".join(f"{line}\n" for line in printed_lines),
-                nested_calls=nested_calls,
-            )
         except Exception as error:
             printed_output = "".join(f"{line}\n" for line in printed_lines)
             if _is_timeout_error(error):
@@ -248,6 +236,11 @@ class FastMcpMontyCodeModeAdapter:
                 error="Code execution failed.",
                 nested_calls=nested_calls,
             )
+        return SuccessfulCodeExecution(
+            final_value=final_value,
+            printed_output="".join(f"{line}\n" for line in printed_lines),
+            nested_calls=nested_calls,
+        )
 
     def _bind_tools(
         self,
@@ -290,6 +283,22 @@ class FastMcpMontyCodeModeAdapter:
             return await invoke(tool_name, arguments)
 
         return call
+
+
+def _connector_call_outcome(tool_name: str, result: ToolResult) -> NestedConnectorCall:
+    if isinstance(result, ConnectorToolRecoveryResult):
+        return FailedNestedConnectorCall(
+            tool_name=tool_name,
+            arguments={},
+            error=result.recovery_guidance or _CONNECTOR_EXECUTION_FAILED,
+        )
+    if isinstance(result, ConnectorToolFailureResult) or result.is_error:
+        return FailedNestedConnectorCall(
+            tool_name=tool_name, arguments={}, error=_CONNECTOR_EXECUTION_FAILED
+        )
+    return SuccessfulNestedConnectorCall(
+        tool_name=tool_name, arguments={}, result=result.structured_content
+    )
 
 
 def _is_timeout_error(error: Exception) -> bool:

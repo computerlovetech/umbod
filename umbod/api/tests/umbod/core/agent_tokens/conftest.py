@@ -32,13 +32,10 @@ class MutableClock:
 
 class MutableGroups:
     def __init__(self, lookup: GroupInstanceLookup) -> None:
-        self._lookup = lookup
-        self.available = True
+        self.lookup = lookup
 
     async def find_group_instance(self, group_id: str) -> GroupInstance | None:
-        if not self.available:
-            raise RuntimeError("Group catalogue unavailable")
-        return await self._lookup.find_group_instance(group_id)
+        return await self.lookup.find_group_instance(group_id)
 
 
 @pytest.fixture

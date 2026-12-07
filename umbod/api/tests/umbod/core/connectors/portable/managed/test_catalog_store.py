@@ -1,3 +1,4 @@
+from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from functools import partial
@@ -5,14 +6,36 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_TABLE, SHARED_DRAFT_TABLE, DraftKey, DraftRow, RevisionRow
+from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationRejected, ManagedToolInventoryUnavailable, UnsavedConfiguration
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
     ManagedConnectorNotFound,
 )
-from umbod.core.connectors.portable.managed.schema import ManagedConnectorRow
-from umbod.core.persistence import Database, DatabaseSession, TransactionMode
+from umbod.core.connectors.portable.managed.schema import (
+    MANAGED_ACTIVE_REVISION_TABLE,
+    MANAGED_CONFIGURATION_TABLE,
+    MANAGED_CONNECTOR_TABLE,
+    MANAGED_TOOL_CATALOG_TABLE,
+    ManagedActiveRevision,
+    ManagedConfigurationRow,
+    ManagedConnectorKey,
+    ManagedConnectorRow,
+    ManagedToolCatalogRow,
+    ManagedValues,
+)
+from umbod.core.persistence import (
+    Database,
+    DatabaseSession,
+    InsertCommand,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    TransactionMode,
+    UpsertCommand,
+)
 
 
 type CatalogOperation = Callable[[DatabaseManagedConnectorCatalogStore, UUID], Awaitable[object]]
@@ -38,16 +61,106 @@ async def test_catalog_operations_raise_not_found_after_a_successful_lookup_of_a
         await operation(DatabaseManagedConnectorCatalogStore(catalog_database), uuid4())
 
 
+async def _list_permission_targets(store: DatabaseManagedConnectorCatalogStore, _connector_id: UUID) -> object:
+    return await store.list_permission_targets()
+
+
+_CATALOG_READS = (*_READ_OPERATIONS, pytest.param(_list_permission_targets, id="permission-targets"))
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", _READ_OPERATIONS)
-@pytest.mark.usefixtures("failing_catalog_read")
+@pytest.mark.parametrize("operation", _CATALOG_READS)
+@pytest.mark.parametrize("error_type", [PersistenceBusyError, PersistenceOperationError])
 async def test_catalog_read_failure_is_not_reported_as_a_missing_connector(
-    catalog_database: Database, operation: CatalogOperation,
+    catalog_database: Database, operation: CatalogOperation, error_type: type[Exception],
+    inject_catalog_read_failure: Callable[[Exception], None],
 ) -> None:
+    inject_catalog_read_failure(error_type("Private persistence failure"))
+
     with pytest.raises(ManagedCatalogUnavailable) as failure:
         await operation(DatabaseManagedConnectorCatalogStore(catalog_database), uuid4())
 
     assert not str(failure.value)
+    assert failure.value.__suppress_context__
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", _CATALOG_READS)
+async def test_catalog_reads_do_not_hide_unexpected_errors(
+    catalog_database: Database, operation: CatalogOperation, inject_catalog_read_failure: Callable[[Exception], None],
+) -> None:
+    inject_catalog_read_failure(ValueError("Invalid query"))
+
+    with pytest.raises(ValueError, match="Invalid query"):
+        await operation(DatabaseManagedConnectorCatalogStore(catalog_database), uuid4())
+
+
+@pytest.mark.asyncio
+async def test_list_connectors_reports_saved_and_unsaved_configuration_in_display_order(
+    catalog_database: Database, managed_connector: ManagedConnectorRow,
+) -> None:
+    configured = managed_connector.model_copy(update={
+        "draft_id": str(uuid4()), "connector_id": str(uuid4()), "display_name": "alpha",
+    })
+    configuration = ManagedConfigurationRow(connector_id=configured.connector_id, configuration=ManagedValues({}))
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=configured))
+        await session.insert(MANAGED_CONFIGURATION_TABLE, InsertCommand(row=configuration))
+
+    listed = await DatabaseManagedConnectorCatalogStore(catalog_database).list_connectors()
+
+    assert tuple((row.connector_id, row.configured) for row in listed) == (
+        (UUID(configured.connector_id), True),
+        (UUID(managed_connector.connector_id), False),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("managed_connector")
+async def test_list_connectors_is_unavailable_on_persistence_failure(
+    catalog_database: Database, inject_catalog_read_failure: Callable[[Exception], None],
+) -> None:
+    inject_catalog_read_failure(PersistenceOperationError("Private persistence failure"))
+
+    with pytest.raises(ManagedCatalogUnavailable) as failure:
+        await DatabaseManagedConnectorCatalogStore(catalog_database).list_connectors()
+
+    assert not str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_list_connectors_is_unavailable_on_persisted_row_decoding_failure(
+    catalog_database: Database, inject_catalog_read_failure: Callable[[Exception], None],
+) -> None:
+    inject_catalog_read_failure(
+        PersistenceDecodingError("portable_managed_connectors", "description", ValueError("Invalid text")),
+    )
+
+    with pytest.raises(ManagedCatalogUnavailable):
+        await DatabaseManagedConnectorCatalogStore(catalog_database).list_connectors()
+
+
+@pytest.mark.asyncio
+async def test_list_connectors_does_not_hide_unexpected_errors(
+    catalog_database: Database, inject_catalog_read_failure: Callable[[Exception], None],
+) -> None:
+    inject_catalog_read_failure(ValueError("Invalid query"))
+
+    with pytest.raises(ValueError, match="Invalid query"):
+        await DatabaseManagedConnectorCatalogStore(catalog_database).list_connectors()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_field, invalid_value", [("connector_id", "not a UUID"), ("status", "active")])
+async def test_list_connectors_is_unavailable_when_a_row_is_invalid_even_with_a_valid_row(
+    catalog_database: Database, managed_connector: ManagedConnectorRow, invalid_field: str, invalid_value: str,
+) -> None:
+    invalid = managed_connector.model_copy(update={"draft_id": str(uuid4()), invalid_field: invalid_value})
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=invalid))
+
+    with pytest.raises(ManagedCatalogUnavailable):
+        await DatabaseManagedConnectorCatalogStore(catalog_database).list_connectors()
 
 
 @pytest.mark.asyncio
@@ -68,7 +181,7 @@ async def test_configuration_write_exit_failure_takes_precedence_over_a_missing_
     async def failing_write_session(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
         async with write_session(mode=mode) as session:
             yield session
-            raise RuntimeError("Private write failure")
+            raise PersistenceOperationError("Private write failure")
 
     monkeypatch.setattr(catalog_database, "session", failing_write_session)
 
@@ -76,3 +189,146 @@ async def test_configuration_write_exit_failure_takes_precedence_over_a_missing_
         await DatabaseManagedConnectorCatalogStore(catalog_database).replace_configuration(uuid4(), {})
 
     assert not str(failure.value)
+    assert failure.value.__suppress_context__
+
+
+_VALID_SCHEMA = '{"type":"object","properties":{},"additionalProperties":false}'
+
+
+async def _update_connector(database: Database, row: ManagedConnectorRow, **changes: str) -> ManagedConnectorRow:
+    updated = row.model_copy(update=changes)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.upsert(MANAGED_CONNECTOR_TABLE, UpsertCommand(key=ManagedConnectorKey(draft_id=row.draft_id), row=updated))
+    return updated
+
+
+@pytest.mark.asyncio
+async def test_configuration_read_reports_saved_values_that_do_not_match_the_schema_as_unavailable(
+    catalog_database: Database, managed_connector: ManagedConnectorRow,
+) -> None:
+    connector = await _update_connector(catalog_database, managed_connector, configuration_schema_json=_VALID_SCHEMA)
+    configuration = ManagedConfigurationRow(connector_id=connector.connector_id, configuration=ManagedValues({"private": "value"}))
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_CONFIGURATION_TABLE, InsertCommand(row=configuration))
+
+    with pytest.raises(ManagedCatalogUnavailable) as failure:
+        await DatabaseManagedConnectorCatalogStore(catalog_database).read_configuration(UUID(connector.connector_id))
+
+    assert not str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_configuration_replacement_rejects_unknown_fields_without_saving(
+    catalog_database: Database, managed_connector: ManagedConnectorRow,
+) -> None:
+    connector = await _update_connector(catalog_database, managed_connector, configuration_schema_json=_VALID_SCHEMA)
+    store = DatabaseManagedConnectorCatalogStore(catalog_database)
+    connector_id = UUID(connector.connector_id)
+
+    with pytest.raises(ManagedConfigurationRejected, match="^unknown_field$"):
+        await store.replace_configuration(connector_id, {"unknown": "value"})
+
+    assert (await store.read_configuration(connector_id)).configuration is UnsavedConfiguration.NOT_SAVED
+
+
+@pytest.mark.asyncio
+async def test_configuration_replacement_cannot_confirm_a_write_with_an_invalid_stored_schema(
+    catalog_database: Database, managed_connector: ManagedConnectorRow,
+) -> None:
+    with pytest.raises(ManagedConfigurationWriteUnconfirmed) as failure:
+        await DatabaseManagedConnectorCatalogStore(catalog_database).replace_configuration(UUID(managed_connector.connector_id), {})
+
+    assert not str(failure.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type, reported_type", [
+    (PersistenceOperationError, ManagedConfigurationWriteUnconfirmed),
+    (RuntimeError, RuntimeError),
+    (CancelledError, CancelledError),
+])
+async def test_configuration_replacement_rolls_back_if_the_transaction_does_not_finish(
+    catalog_database: Database, managed_connector: ManagedConnectorRow, monkeypatch: pytest.MonkeyPatch,
+    error_type: type[BaseException], reported_type: type[BaseException],
+) -> None:
+    connector = await _update_connector(catalog_database, managed_connector, configuration_schema_json=_VALID_SCHEMA)
+    store = DatabaseManagedConnectorCatalogStore(catalog_database)
+    connector_id = UUID(connector.connector_id)
+    write_session = catalog_database.session
+
+    @asynccontextmanager
+    async def interrupted_write_session(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with write_session(mode=mode) as session:
+            yield session
+            raise error_type("Interrupted write")
+
+    monkeypatch.setattr(catalog_database, "session", interrupted_write_session)
+
+    with pytest.raises(reported_type) as failure:
+        await store.replace_configuration(connector_id, {})
+
+    assert type(failure.value) is reported_type
+    assert (await store.read_configuration(connector_id)).configuration is UnsavedConfiguration.NOT_SAVED
+
+
+async def _share_draft(database: Database, connector: ManagedConnectorRow) -> None:
+    draft = DraftRow(draft_id=connector.draft_id, issuer="issuer", subject="subject", head_revision_id=connector.revision_id)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(DRAFT_TABLE, InsertCommand(row=draft))
+        await session.insert(SHARED_DRAFT_TABLE, InsertCommand(row=DraftKey(draft_id=connector.draft_id)))
+
+
+@pytest.mark.asyncio
+async def test_permission_targets_fail_closed_for_an_invalid_connector_identifier(
+    catalog_database: Database, managed_connector: ManagedConnectorRow,
+) -> None:
+    connector = await _update_connector(catalog_database, managed_connector, connector_id="invalid identifier")
+    await _share_draft(catalog_database, connector)
+    catalog = ManagedToolCatalogRow(connector_id=connector.connector_id, tool_keys={"tools": []})
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(row=catalog))
+
+    with pytest.raises(ManagedCatalogUnavailable):
+        await DatabaseManagedConnectorCatalogStore(catalog_database).list_permission_targets()
+
+
+@pytest.mark.asyncio
+async def test_malformed_tool_evidence_does_not_expose_a_permission_target_or_inventory(
+    catalog_database: Database, managed_connector: ManagedConnectorRow,
+) -> None:
+    await _share_draft(catalog_database, managed_connector)
+    catalog = ManagedToolCatalogRow(connector_id=managed_connector.connector_id, tool_keys={"tools": "invalid"})
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(row=catalog))
+    store = DatabaseManagedConnectorCatalogStore(catalog_database)
+
+    assert await store.list_permission_targets() == ()
+    assert await store.read_tool_inventory(UUID(managed_connector.connector_id)) is ManagedToolInventoryUnavailable.NOT_SAVED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active_is_valid", [True, False])
+async def test_active_revision_read_checks_the_selected_revision_identity(
+    catalog_database: Database, managed_connector: ManagedConnectorRow, active_is_valid: bool,
+) -> None:
+    await _share_draft(catalog_database, managed_connector)
+    active_revision_id = str(uuid4()) if active_is_valid else "invalid revision id"
+    revision = RevisionRow(
+        draft_id=managed_connector.draft_id, revision_id=active_revision_id, source="not required for the digest lookup",
+        source_sha256=managed_connector.source_sha256,
+    )
+    active = ManagedActiveRevision(
+        connector_id=managed_connector.connector_id, revision_id=active_revision_id,
+        source_sha256=revision.source_sha256, profile_id="profile",
+    )
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(REVISION_TABLE, InsertCommand(row=revision))
+        await session.insert(MANAGED_ACTIVE_REVISION_TABLE, InsertCommand(row=active))
+    store = DatabaseManagedConnectorCatalogStore(catalog_database)
+    connector_id = UUID(managed_connector.connector_id)
+
+    if active_is_valid:
+        assert await store.read_active_revision_id(connector_id) == UUID(active_revision_id)
+    else:
+        with pytest.raises(ManagedCatalogUnavailable):
+            await store.read_active_revision_id(connector_id)

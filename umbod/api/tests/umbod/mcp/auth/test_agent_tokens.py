@@ -166,6 +166,29 @@ async def test_invalid_reserved_bearer_never_reaches_oauth(oauth: GoogleProvider
     verifier.verify_for_public_mcp.assert_awaited_once_with(SecretStr(_INVALID_AGENT_BEARER))
 
 
+def test_public_http_rejects_agent_verification_failure_without_oauth_or_details(
+    oauth: GoogleProvider, verifier: AsyncMock,
+) -> None:
+    private_detail = "private group storage diagnostic"
+    verifier.verify_for_public_mcp.side_effect = RuntimeError(private_detail)
+    auth = create_public_agent_auth(oauth, verifier)
+
+    with TestClient(
+        _server(auth).http_app(stateless_http=True),
+        base_url="https://umbod.example.test",
+        raise_server_exceptions=False,
+    ) as client:
+        response = client.post(
+            "/mcp", headers={**_ACCEPT, "Authorization": f"Bearer {_AGENT_BEARER}"}, json=_CALL,
+        )
+
+    assert response.status_code == 500
+    assert private_detail not in response.text
+    assert _AGENT_BEARER not in response.text
+    oauth.verify_token.assert_not_awaited()
+    verifier.verify_for_public_mcp.assert_awaited_once_with(SecretStr(_AGENT_BEARER))
+
+
 @pytest.mark.parametrize("client_id", ["unqualified", '["other","client",null,null]', '["umbod-public-oauth"]'])
 def test_unknown_composite_source_does_not_fall_back_to_human_claims(
     oauth: GoogleProvider, verifier: AsyncMock, client_id: str,

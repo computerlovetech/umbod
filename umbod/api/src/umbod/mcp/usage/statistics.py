@@ -70,7 +70,4 @@ class UsageObservations:
                         ('operation', operation), ('reason', reason), ('outcome', 'failure')),
             correlation=NoFailureContext(),
         )
-        try:
-            self._failures.send(event)
-        except Exception:
-            return
+        self._failures.send(event)

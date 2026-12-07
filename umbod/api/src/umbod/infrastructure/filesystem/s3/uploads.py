@@ -42,6 +42,13 @@ class S3UploadTransfer:
         seconds = min(900, int((request.transfer.expires_at - datetime.now(timezone.utc)).total_seconds()))
         if seconds <= 0:
             raise StorageFailure("Upload transfer expired")
+
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            request.content_type.encode("utf-8")
+        except UnicodeEncodeError:
+            raise StorageFailure("Cannot prepare upload transfer") from None
         try:
             async with client_scope(self._provider) as client:
                 url = await client.generate_presigned_url(
@@ -51,14 +58,18 @@ class S3UploadTransfer:
                         "IfNoneMatch": "*",
                     }, ExpiresIn=seconds, HttpMethod="PUT",
                 )
-            signed = parse_qs(urlsplit(url).query).get("X-Amz-SignedHeaders", [""])[0].split(";")
-            if not {"host", "content-length", "content-type", "if-none-match"}.issubset(signed):
-                raise StorageFailure("Storage does not support conditional upload signing")
-            return ExternalTransferInstructions(
-                url=url, headers={"Content-Type": request.content_type, "If-None-Match": "*"},
-            )
-        except Exception:
+        except (BotoCoreError, ClientError):
             raise StorageFailure("Cannot prepare upload transfer") from None
+        try:
+            query = urlsplit(url).query
+        except ValueError:
+            raise StorageFailure("Cannot prepare upload transfer") from None
+        signed = parse_qs(query).get("X-Amz-SignedHeaders", [""])[0].split(";")
+        if not {"host", "content-length", "content-type", "if-none-match"}.issubset(signed):
+            raise StorageFailure("Cannot prepare upload transfer")
+        return ExternalTransferInstructions(
+            url=url, headers={"Content-Type": request.content_type, "If-None-Match": "*"},
+        )
 
     async def _get_transferred_object(self, client: S3Client, key: str) -> object:
         from botocore.exceptions import ClientError

@@ -25,6 +25,7 @@ from umbod.infrastructure.persistence.postgresql.compiler import (
     PostgreSQLCompiler,
     _validate_table,
 )
+from umbod.infrastructure.persistence.postgresql.errors import translate_operation_failure
 from umbod.infrastructure.persistence.postgresql.key_history import PostgreSQLKeyHistory
 from umbod.infrastructure.persistence.postgresql.value_mapping import (
     PostgreSQLValueMapper,
@@ -43,18 +44,20 @@ class PostgreSQLReadSession:
         self, table: Table[RowT, KeyT], query: Query[RowT, ResultT]
     ) -> ResultT | None:
         compiled = self._compiler.select(table, query, limit_one=True)
-        async with self._connection.cursor() as cursor:
-            await cursor.execute(compiled.statement, compiled.parameters)
-            row = await cursor.fetchone()
+        with translate_operation_failure():
+            async with self._connection.cursor() as cursor:
+                await cursor.execute(compiled.statement, compiled.parameters)
+                row = await cursor.fetchone()
         return self._decode_row(table, query, row) if row is not None else None
 
     async def find_many(
         self, table: Table[RowT, KeyT], query: Query[RowT, ResultT]
     ) -> Sequence[ResultT]:
         compiled = self._compiler.select(table, query, limit_one=False)
-        async with self._connection.cursor() as cursor:
-            await cursor.execute(compiled.statement, compiled.parameters)
-            rows = await cursor.fetchall()
+        with translate_operation_failure():
+            async with self._connection.cursor() as cursor:
+                await cursor.execute(compiled.statement, compiled.parameters)
+                rows = await cursor.fetchall()
         return tuple(self._decode_row(table, query, row) for row in rows)
 
     def _decode_row(
@@ -122,6 +125,7 @@ class PostgreSQLWriteSession(PostgreSQLReadSession):
         return await self._execute(self._compiler.delete(table, query))
 
     async def _execute(self, compiled: CompiledStatement) -> int:
-        async with self._connection.cursor() as cursor:
-            await cursor.execute(compiled.statement, compiled.parameters)
-            return cursor.rowcount
+        with translate_operation_failure():
+            async with self._connection.cursor() as cursor:
+                await cursor.execute(compiled.statement, compiled.parameters)
+                return cursor.rowcount

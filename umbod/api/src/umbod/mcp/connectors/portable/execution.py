@@ -41,6 +41,7 @@ from umbod.core.connectors.portable.managed.tool_names import portable_public_to
 from umbod.core.connectors.portable.ports import PortableExecutionError
 from umbod.core.connectors.portable.validation import checked_result, enforce_schema, snapshot_object
 from umbod.core.identity.portable import portable_permission_id
+from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, capture_invocation_exception
 from umbod.core.invocation.policy import (
     ConnectorInvocationDenied,
     ConnectorInvocationPolicyKey,
@@ -171,7 +172,11 @@ class PortableToolExecution:
         except _PortableArgumentsInvalid:
             raise ValidationError("Invalid portable tool arguments") from None
         except Exception:
-            raise ToolError("Portable tool execution failed") from None
+            failure = ToolError("Portable tool execution failed")
+        try:
+            raise failure from None
+        finally:
+            failure.__context__ = None
 
     async def _execute(
         self, operation: PortableOperation, arguments: dict[str, JsonValue]
@@ -250,8 +255,14 @@ class PortableToolExecution:
                 access = PortableHttpAccess(frozenset(final.http.configured))
                 return checked_result(await runtime.invoke_tool_with_transport(*parameters, access, transport))
             return checked_result(await runtime.invoke_tool(*parameters, OFFLINE_PORTABLE_HTTP_ACCESS))
-        except Exception:
-            raise _PortableRuntimeFailed() from None
+        except (
+            PortableExecutionError,
+            ModernConnectorApprovalRequired,
+            ConnectorInvocationDenied,
+            _PortableArgumentsInvalid,
+        ) as error:
+            capture_invocation_exception(error, InvocationFailureOrigin.CONNECTOR)
+        raise _PortableRuntimeFailed() from None
 
     async def _admit(
         self, token: AccessToken, operation: PortableOperation

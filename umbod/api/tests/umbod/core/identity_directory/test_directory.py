@@ -9,11 +9,11 @@ from pydantic import ValidationError
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.identity_directory import InMemoryIdentityDirectory
 from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.persistence import Database
 from umbod.core.identity_directory.models import DirectoryScope, IdentityObservation
 from umbod.core.identity_directory.ports import IdentityDirectoryStore
 from umbod.core.identity_directory.service import IdentityObservationService
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
+from umbod.core.persistence import Database, PersistenceBusyError, PersistenceOperationError
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -244,12 +244,16 @@ def test_observation_validates_boundary(changes: dict[str, object]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_failure_logging_contains_no_exception_payload(
+@pytest.mark.parametrize(
+    "error_type", [PersistenceBusyError, PersistenceOperationError, RuntimeError]
+)
+async def test_best_effort_isolates_store_failures_without_logging_exception_payload(
     caplog: pytest.LogCaptureFixture,
+    error_type: type[Exception],
 ) -> None:
     class FailingDirectory(InMemoryIdentityDirectory):
         async def observe(self, observation: IdentityObservation) -> None:
-            raise RuntimeError("secret-token email@example.test SQL")
+            raise error_type("secret-token email@example.test SQL")
 
     await IdentityObservationService(FailingDirectory()).observe_best_effort(
         observation()
@@ -259,3 +263,22 @@ async def test_failure_logging_contains_no_exception_payload(
     assert record.getMessage() == "identity_directory_observation_failed"
     assert record.exc_info is None
     assert "secret-token" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_best_effort_propagates_observation_task_cancellation() -> None:
+    observing = asyncio.Event()
+    blocked = asyncio.Event()
+
+    class BlockingDirectory(InMemoryIdentityDirectory):
+        async def observe(self, observation: IdentityObservation) -> None:
+            observing.set()
+            await blocked.wait()
+
+    service = IdentityObservationService(BlockingDirectory())
+    task = asyncio.create_task(service.observe_best_effort(observation()))
+    await observing.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert task.cancelled()

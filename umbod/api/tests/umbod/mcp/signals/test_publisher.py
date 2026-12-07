@@ -1,4 +1,6 @@
+from asyncio import CancelledError
 from dataclasses import FrozenInstanceError
+from functools import partial
 from typing import Literal
 from unittest.mock import Mock
 
@@ -11,6 +13,7 @@ from umbod.core.invocation.diagnostics import NoInvocationFailureDiagnostic
 from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, InvocationReturnedFailure
 from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolIdentity, McpToolInvocationCompleted, McpToolInvocationFailureCategory
 from umbod.mcp.signals.lifecycle import McpToolInvocationLifecycle, UnavailableToolInvocationLifecycle
+from umbod.mcp.signals.ports import McpInvocationPublishing
 from umbod.mcp.signals.publisher import IsolatedInvocationPublishing
 
 
@@ -71,6 +74,48 @@ def test_completion_failure_reports_once_and_does_not_publish_on_retry(
     assert len(failures.events) == 1
     assert dict(failures.events[0].attributes)["exception.type"] == "RuntimeError"
     assert "private-completion-token" not in failures.events[0].model_dump_json()
+
+
+@pytest.mark.parametrize("stage", ["start", "succeeded", "failed"])
+@pytest.mark.parametrize("interruption", [CancelledError, KeyboardInterrupt])
+def test_publisher_propagates_interruption_without_reporting_failure(
+    stage: Literal["start", "succeeded", "failed"], interruption: type[BaseException], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failures = CapturingApplicationFailures()
+    publisher = IsolatedInvocationPublishing(McpInvocationPublisher(McpSignals(PublishingSignalFailureHandler(failures))))
+    identity = McpToolIdentity("tool", None, None)
+    lifecycle = publisher.start(identity)
+    operations = {
+        "start": partial(publisher.start, identity),
+        "succeeded": partial(publisher.succeeded, lifecycle),
+        "failed": partial(
+            publisher.failed, lifecycle, McpToolInvocationFailureCategory.UNEXPECTED_ERROR,
+            NoInvocationFailureDiagnostic(), InvocationReturnedFailure(InvocationFailureOrigin.INTERNAL),
+        ),
+    }
+    error = interruption()
+    monkeypatch.setattr(McpToolInvocationLifecycle, stage, Mock(side_effect=error))
+
+    with pytest.raises(interruption) as raised:
+        operations[stage]()
+
+    assert raised.value is error
+    assert failures.events == []
+
+
+@pytest.mark.parametrize("interruption", [CancelledError, KeyboardInterrupt])
+def test_report_failure_propagates_reporter_interruption(interruption: type[BaseException]) -> None:
+    reporter = Mock(spec=McpInvocationPublishing)
+    interrupt = interruption()
+    reporter.report_failure.side_effect = interrupt
+    publisher = IsolatedInvocationPublishing(reporter)
+    error = RuntimeError("invocation observation failed")
+
+    with pytest.raises(interruption) as raised:
+        publisher.report_failure("invocation.start", error)
+
+    assert raised.value is interrupt
+    reporter.report_failure.assert_called_once_with("invocation.start", error)
 
 
 @pytest.mark.parametrize("first_completion", ["success", "failure"])

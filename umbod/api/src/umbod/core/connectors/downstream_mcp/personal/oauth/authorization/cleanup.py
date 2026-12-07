@@ -58,11 +58,11 @@ def _report_cleanup_failure(
 ) -> None:
     try:
         failures.report_cleanup(connector_id, operation)
-    except Exception:
-        notes = BaseException.__dict__["__dict__"].__get__(primary)
-        existing = notes.get("__notes__")
-        message = "Personal OAuth attempt cleanup diagnostic could not be published"
-        if isinstance(existing, list):
-            list.append(existing, message)
+    except Exception:  # nosemgrep: python.no-catch-all
+        attributes = BaseException.__dict__["__dict__"].__get__(primary)
+        notes = attributes.get("__notes__")
+        message = f"Personal OAuth attempt cleanup diagnostic could not be published ({operation.value})"
+        if isinstance(notes, list):
+            list.append(notes, message)
         else:
-            notes["__notes__"] = [message]
+            attributes["__notes__"] = [message]

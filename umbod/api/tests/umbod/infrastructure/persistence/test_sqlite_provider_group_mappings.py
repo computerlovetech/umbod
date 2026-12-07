@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import aiosqlite
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
@@ -10,6 +11,7 @@ from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import Database
 from umbod.core.system_settings import (
     SettingsSource,
+    SettingsStorageUnavailable,
     UpdateSystemSettings,
     create_system_settings_service,
 )
@@ -95,3 +97,29 @@ async def test_sqlite_persists_whole_list_replacement_after_reopen(
         mappings = create_provider_group_mappings_service(database)
         assert await mappings.get(_ADMINISTRATOR) == saved
         assert saved.mappings == (second, first)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored_settings",
+    ['["private stored value"', '[{"external_value":"private stored value","group_id":42}]'],
+    ids=["invalid-json", "invalid-mapping"],
+)
+async def test_invalid_stored_mappings_are_reported_without_payload_details(
+    tmp_path: Path, stored_settings: str,
+) -> None:
+    path = tmp_path / "settings.sqlite"
+    async with _open_database(path) as database:
+        async with aiosqlite.connect(path) as connection:
+            await connection.execute(
+                "INSERT INTO provider_group_mapping_settings (singleton, settings) VALUES (1, ?)",
+                (stored_settings,),
+            )
+            await connection.commit()
+
+        mappings = create_provider_group_mappings_service(database)
+        with pytest.raises(SettingsStorageUnavailable, match="^System settings storage is unavailable$") as raised:
+            await mappings.get(_ADMINISTRATOR)
+
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None

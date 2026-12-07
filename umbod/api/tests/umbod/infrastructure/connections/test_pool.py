@@ -174,6 +174,37 @@ async def test_body_error_survives_reset_failure(
     assert len(driver.closed) == 1
 
 
+async def test_cancelled_lease_survives_grouped_reset_failure(
+    driver: FakeConnectionDriver, provider: ConnectionProvider[object], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acquired = asyncio.Event()
+    reset = driver.reset
+
+    async def reset_with_failures(connection: object) -> None:
+        await reset(connection)
+        raise BaseExceptionGroup(
+            "reset failed", [RuntimeError("reset failed"), asyncio.CancelledError("reset cancelled")],
+        )
+
+    async def hold_lease() -> None:
+        async with provider.get_connection():
+            acquired.set()
+            await asyncio.Future[None]()
+
+    monkeypatch.setattr(driver, "reset", reset_with_failures)
+    async with running_task(hold_lease(), driver) as holding:
+        await asyncio.wait_for(acquired.wait(), 2)
+        holding.cancel("lease cancelled")
+        with pytest.raises(asyncio.CancelledError, match="lease cancelled") as raised:
+            await asyncio.wait_for(holding, 2)
+
+    assert driver.closed == driver.reset_connections
+    assert len(driver.closed) == 1
+    assert raised.value.__notes__ == [
+        "Connection pool cleanup raised while releasing a connection after its lease failed.",
+    ]
+
+
 async def test_close_failure_after_reset_preserves_error_and_restores_capacity(
     driver: FakeConnectionDriver, provider: ConnectionProvider[object],
 ) -> None:
@@ -247,7 +278,9 @@ async def test_initialization_cleanup_does_not_hide_fatal_close_failure(
 ) -> None:
     pool = ConnectionPool(driver, 3)
     driver.fail_connect_at = 3
-    fatal = BaseExceptionGroup("shutdown", [KeyboardInterrupt()])
+    fatal = BaseExceptionGroup(
+        "shutdown", [RuntimeError("close failed"), BaseExceptionGroup("interrupt", [KeyboardInterrupt()])],
+    )
     close = driver.close
 
     async def close_with_failure(connection: object) -> None:

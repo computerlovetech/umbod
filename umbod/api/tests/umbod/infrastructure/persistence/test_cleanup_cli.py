@@ -17,6 +17,7 @@ from umbod.core.agent_behaviour.retention import DiagnosticRetention
 from umbod.core.cleanup import CleanupJob
 from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.core.persistence import Database, PersistenceReadiness, PersistenceRuntime
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.usage.retention import UsageRetention
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 
@@ -39,7 +40,7 @@ class TrackingRuntime:
     async def ensure_ready(self) -> None:
         self.calls.append("ready")
         if self.fail_readiness:
-            raise RuntimeError("SECRET readiness credential")
+            raise PersistenceStartupError("SECRET readiness credential")
         await self.runtime.readiness.ensure_ready()
 
     async def shutdown(self) -> None:
@@ -176,8 +177,29 @@ def test_readiness_failure_evidence_survives_shutdown_failure(command: CommandHa
     result = CliRunner().invoke(app, ["cleanup"])
     assert result.exit_code == 1
     assert command.runtime.calls == ["ready", "shutdown"]
-    assert len(command.failures.events) == 2
-    assert "SECRET" not in result.output + repr(command.failures.events)
+    readiness_failure, shutdown_failure = command.failures.events
+    assert readiness_failure.kind is shutdown_failure.kind is ApplicationFailureKind.CLEANUP_INVOCATION
+    assert dict(readiness_failure.attributes)["exception.type"] == "PersistenceStartupError"
+    assert dict(shutdown_failure.attributes)["exception.type"] == "RuntimeError"
+    assert "SECRET" not in result.output + readiness_failure.model_dump_json() + shutdown_failure.model_dump_json()
+
+
+def test_unexpected_cleanup_composition_failure_is_sanitized_and_shuts_down_runtime(
+    command: CommandHarness, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def invalid_jobs(config: AppConfig, runtime: PersistenceRuntime) -> tuple[CleanupJob, ...]:
+        raise TypeError("SECRET cleanup composition details")
+
+    monkeypatch.setattr("umbod.cli.cleanup.create_cleanup_jobs", invalid_jobs)
+    result = CliRunner().invoke(app, ["cleanup"])
+
+    assert result.exit_code == 1
+    assert "Cleanup finished with failed jobs." in result.stderr
+    assert command.runtime.calls == ["ready", "shutdown"]
+    [failure] = command.failures.events
+    assert failure.kind is ApplicationFailureKind.CLEANUP_INVOCATION
+    assert dict(failure.attributes)["exception.type"] == "TypeError"
+    assert "SECRET" not in result.output + failure.model_dump_json()
 
 
 @pytest.mark.asyncio

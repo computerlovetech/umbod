@@ -13,11 +13,13 @@ from umbod.core.agent_tokens import (
     PublicMcpAgentIdentity,
 )
 from umbod.core.groups import (
+    GroupInstance,
     GroupManagementService,
     RegisterGroupMetadata,
     UpdateGroupMetadata,
 )
 from umbod.core.personal_access_tokens.factory import SecurePersonalAccessTokenGenerator
+from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError
 
 from .conftest import MutableClock, MutableGroups
 
@@ -168,11 +170,45 @@ async def test_editing_group_metadata_preserves_token_verification(
     assert await service.verify_for_public_mcp(issued.token) == original
 
 
-async def test_verification_denies_when_the_group_catalogue_cannot_be_read(
+class FailingGroupLookup:
+    def __init__(self, failure: Exception) -> None:
+        self._failure = failure
+
+    async def find_group_instance(self, group_id: str) -> GroupInstance:
+        raise self._failure
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        PersistenceBusyError("Internal lookup diagnostic"),
+        PersistenceDecodingError(
+            "groups", "instance_id", ValueError("Internal decoding diagnostic")
+        ),
+    ],
+    ids=["busy", "invalid_group_record"],
+)
+async def test_verification_denies_when_group_lookup_reports_a_persistence_failure(
+    service: AgentCredentialService,
+    groups: MutableGroups,
+    issued: IssuedAgentCredential,
+    failure: PersistenceBusyError | PersistenceDecodingError,
+) -> None:
+    groups.lookup = FailingGroupLookup(failure)
+    with pytest.raises(
+        InvalidAgentCredential, match="^Invalid agent credential$"
+    ) as denied:
+        await service.verify_for_public_mcp(issued.token)
+    assert denied.value.__suppress_context__
+
+
+async def test_unexpected_group_lookup_failure_reaches_the_authentication_boundary(
     service: AgentCredentialService,
     groups: MutableGroups,
     issued: IssuedAgentCredential,
 ) -> None:
-    groups.available = False
-    with pytest.raises(InvalidAgentCredential, match="^Invalid agent credential$"):
+    failure = RuntimeError("Unexpected group lookup failure")
+    groups.lookup = FailingGroupLookup(failure)
+    with pytest.raises(RuntimeError) as raised:
         await service.verify_for_public_mcp(issued.token)
+    assert raised.value is failure

@@ -339,3 +339,38 @@ async def test_failed_cleanup_diagnostic_preserves_primary_cancellation(harness:
     assert error.value.__notes__ == ["Could not publish the MCP filesystem stream cleanup failure."]
     assert stream.close_count == 1
     harness.application_failures.send.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grouped", [False, True])
+async def test_cleanup_process_interrupt_propagates_without_publication(harness: ReadHarness, grouped: bool) -> None:
+    stream = FakeStream([b"unread"])
+    interrupt = KeyboardInterrupt()
+    failure = BaseExceptionGroup("cleanup interrupted", [RuntimeError(), interrupt]) if grouped else interrupt
+    stream.close_failures.append(failure)
+
+    with pytest.raises(type(failure)) as error:
+        await harness.read(stream, READ_LIMIT + 1)
+
+    assert error.value is failure
+    assert stream.close_count == 1
+    harness.application_failures.send.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grouped", [False, True])
+async def test_diagnostic_process_interrupt_propagates(harness: ReadHarness, grouped: bool) -> None:
+    stream = FakeStream([b"unread"])
+    stream.close_failures.append(RuntimeError("SECRET"))
+    interrupt = KeyboardInterrupt()
+    failure = BaseExceptionGroup("publication interrupted", [RuntimeError(), interrupt]) if grouped else interrupt
+    harness.application_failures.send.side_effect = failure
+
+    with pytest.raises(type(failure)) as error:
+        await harness.read(stream, READ_LIMIT + 1)
+
+    assert error.value is failure
+    harness.application_failures.send.assert_called_once()
+    event: ApplicationFailure = harness.application_failures.send.call_args.args[0]
+    assert event.kind is ApplicationFailureKind.MCP_FILESYSTEM_STREAM_CLOSE
+    assert "SECRET" not in event.model_dump_json()

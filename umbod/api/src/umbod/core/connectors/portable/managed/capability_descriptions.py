@@ -2,7 +2,15 @@ from enum import Enum, auto
 from uuid import UUID
 
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
-from umbod.core.persistence import Database, Equals, Query, Unordered
+from umbod.core.persistence import (
+    Database,
+    Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    Query,
+    Unordered,
+)
 
 from .evidence import read_authored_description
 from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
@@ -42,5 +50,5 @@ class DatabaseManagedCapabilityDescriptionReader:
                     return _DescriptionReadFailure.CONNECTOR_NOT_FOUND
                 description = await read_authored_description(session, identifier)
                 return _DescriptionReadFailure.DESCRIPTION_UNAVAILABLE if description is None else description
-        except Exception:
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             raise ManagedCatalogUnavailable() from None

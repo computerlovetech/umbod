@@ -597,11 +597,11 @@ async def test_uncertain_draft_write_requires_inspection_and_hides_storage_error
         assert _PRIVATE_SOURCE not in repr(result)
 
 
-async def test_validator_startup_failure_reports_that_validation_did_not_start(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
-) -> None:
-    def validation_unavailable(*, max_processes: int, deadline_seconds: float) -> None:
+async def test_validator_startup_failure_reports_that_validation_did_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    @asynccontextmanager
+    async def validation_unavailable(*, max_processes: int, deadline_seconds: float) -> AsyncIterator[Never]:
         raise OSError(_PRIVATE_SOURCE)
+        yield
 
     monkeypatch.setattr("umbod.mcp.portable_drafts.open_portable_draft_validator", validation_unavailable)
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
@@ -611,8 +611,13 @@ async def test_validator_startup_failure_reports_that_validation_did_not_start(
         guidance = _failure(result)
         assert guidance["error"]["code"] == "draft_validation_unavailable"
         assert guidance["operation_state"] == "not_started"
-        assert "Portable connector draft validation could not initialize" in caplog.text
-        assert _PRIVATE_SOURCE not in caplog.text
+        assert _PRIVATE_SOURCE not in repr(result)
+        [event] = [
+            event for event in harness.failures.events
+            if event.kind is ApplicationFailureKind.PORTABLE_DRAFT_VALIDATION_STARTUP
+        ]
+        assert dict(event.attributes)["exception.type"] == "OSError"
+        assert _PRIVATE_SOURCE not in event.model_dump_json()
 
 
 async def test_validator_outage_is_a_tool_error_not_a_source_verdict(monkeypatch: pytest.MonkeyPatch) -> None:

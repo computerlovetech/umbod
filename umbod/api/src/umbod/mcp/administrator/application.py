@@ -48,7 +48,7 @@ async def build_administrator_mcp(
     authentication = MCPAuthProviderFactory().create_for_base_url(settings, settings.mcp_administrator.base_url)
     database = persistence_runtime.database
     authoring_available = settings.feature_toggles.mcp_administrator_enabled and authentication is not None
-    draft_validation = PortableDraftValidationRuntime(database)
+    draft_validation = PortableDraftValidationRuntime(database, telemetry.application_failures)
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[dict[str, object]]:
@@ -62,7 +62,7 @@ async def build_administrator_mcp(
         lifespan=lifespan,
         middleware=[
             McpResponseMetadataMiddleware(),
-            McpProtocolMetricsMiddleware(telemetry.metrics_recorder, clock=time.monotonic),
+            McpProtocolMetricsMiddleware(telemetry.metrics_recorder, time.monotonic, telemetry.application_failures),
             McpAuditMiddleware(
                 recorder=telemetry.audit_recorder,
                 identity_source=McpAuditIdentityAdapter(),

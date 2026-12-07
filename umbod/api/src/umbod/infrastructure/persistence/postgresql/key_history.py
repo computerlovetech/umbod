@@ -15,6 +15,7 @@ from umbod.infrastructure.persistence.postgresql.compiler import (
     PostgreSQLCompiler,
     identifier,
 )
+from umbod.infrastructure.persistence.postgresql.errors import translate_operation_failure
 
 _HISTORY_TABLE_NAME = "__umbod_integer_key_history"
 
@@ -81,20 +82,19 @@ class PostgreSQLKeyHistory:
             )
 
     async def next_key(self, table: Table[RowT, KeyT], field: Field[RowT, int]) -> int:
-        async with self._connection.cursor() as cursor:
-            await cursor.execute(
-                sql.SQL(
-                    "SELECT GREATEST(COALESCE(MAX({field}), 0), "
-                    "COALESCE((SELECT highest FROM {history} WHERE table_name = %s AND field_name = %s), 0)) AS highest "
-                    "FROM {table}"
-                ).format(
-                    field=identifier(field.name),
-                    history=self._history,
-                    table=self._compiler.table_identifier(table.name),
-                ),
-                (table.name, field.name),
-            )
-            result = await cursor.fetchone()
+        statement = sql.SQL(
+            "SELECT GREATEST(COALESCE(MAX({field}), 0), "
+            "COALESCE((SELECT highest FROM {history} WHERE table_name = %s AND field_name = %s), 0)) AS highest "
+            "FROM {table}"
+        ).format(
+            field=identifier(field.name),
+            history=self._history,
+            table=self._compiler.table_identifier(table.name),
+        )
+        with translate_operation_failure():
+            async with self._connection.cursor() as cursor:
+                await cursor.execute(statement, (table.name, field.name))
+                result = await cursor.fetchone()
         if result is None:
             raise RuntimeError("PostgreSQL did not return integer key history")
         return _portable_integer(_portable_integer(result["highest"]) + 1)
@@ -109,9 +109,8 @@ class PostgreSQLKeyHistory:
             )
 
     async def advance(self, table_name: str, field_name: str, key: int) -> None:
-        await self._connection.execute(
-            sql.SQL(
-                "UPDATE {} SET highest = %s WHERE table_name = %s AND field_name = %s AND highest < %s"
-            ).format(self._history),
-            (key, table_name, field_name, key),
-        )
+        statement = sql.SQL(
+            "UPDATE {} SET highest = %s WHERE table_name = %s AND field_name = %s AND highest < %s"
+        ).format(self._history)
+        with translate_operation_failure():
+            await self._connection.execute(statement, (key, table_name, field_name, key))

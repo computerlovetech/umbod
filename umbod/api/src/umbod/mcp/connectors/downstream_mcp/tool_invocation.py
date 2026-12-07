@@ -144,12 +144,9 @@ class AuthorizedDownstreamProxyTool(AuthorizedDownstreamTool, SharedDownstreamCa
 
     async def _invoke_downstream(self, arguments: dict[str, Any]) -> ToolResult:
         await self._ensure_access()
-        context = get_context()
+        context = _InitialDownstreamContext(get_context())
         try:
-            result = await self._backend_tool.run(
-                arguments,
-                context=_InitialDownstreamContext(context),
-            )
+            result = await self._backend_tool.run(arguments, context=context)
         except Exception as error:
             if current_invocation_failure() is None:
                 capture_invocation_exception(error, _shared_failure_origin(error))

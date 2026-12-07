@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from hashlib import sha256
 from typing import cast
 from uuid import UUID, uuid4
@@ -24,8 +24,22 @@ from umbod.core.connectors.portable.drafts import (
     PortableConnectorDrafts,
     require_draft_author,
 )
-from umbod.core.connectors.portable.drafts.schema import DRAFT_ID, DRAFT_TABLE
-from umbod.core.persistence import Database, DeleteQuery, Equals, ReadSession, TransactionMode
+from umbod.core.connectors.portable.drafts.schema import (
+    DRAFT_ID,
+    DRAFT_TABLE,
+    REVISION_ACTOR_TABLE,
+    REVISION_TABLE,
+    REVISION_VALIDATION_TABLE,
+    SHARED_DRAFT_TABLE,
+    DraftKey,
+    DraftRow,
+    RevisionActorRow,
+    RevisionRow,
+    ValidationRow,
+)
+from umbod.core.persistence import (
+    Database, DeleteQuery, Equals, InsertCommand, PersistenceOperationError, ReadSession, TransactionMode,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -139,11 +153,62 @@ async def test_draft_read_session_failure_takes_precedence_over_a_missing_revisi
     async def failing_read_session() -> AsyncIterator[ReadSession]:
         async with read_session() as session:
             yield session
-        raise RuntimeError("Private draft read failure")
+        raise PersistenceOperationError("Private draft read failure")
 
     monkeypatch.setattr(draft_database, "read_session", failing_read_session)
-    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$"):
+    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$") as failure:
         await drafts.read_revision(_CREATOR, draft.draft_id, missing_revision)
+    assert failure.value.__suppress_context__
+
+
+async def test_unrelated_value_error_from_draft_read_propagates(
+    drafts: PortableConnectorDrafts, draft_database: Database, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def failing_read_session() -> AbstractAsyncContextManager[ReadSession]:
+        raise ValueError("Invalid query configuration")
+
+    monkeypatch.setattr(draft_database, "read_session", failing_read_session)
+    with pytest.raises(ValueError, match="^Invalid query configuration$"):
+        await drafts.read_draft(_CREATOR, uuid4())
+
+
+async def test_invalid_persisted_validation_status_is_unavailable(
+    drafts: PortableConnectorDrafts, draft_database: Database,
+) -> None:
+    receipt = await drafts.create(_CREATOR, "source")
+    row = ValidationRow.model_construct(
+        draft_id=str(receipt.draft_id), revision_id=str(receipt.revision_id), status="private invalid status",
+        profile_id="profile", issuer=_CREATOR.author.issuer, subject=_CREATOR.author.subject,
+    )
+    async with draft_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(REVISION_VALIDATION_TABLE, InsertCommand(row=row))
+
+    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$") as failure:
+        await drafts.read_draft(_CREATOR, receipt.draft_id)
+    assert failure.value.__suppress_context__
+
+
+async def test_invalid_persisted_head_revision_id_is_unavailable(
+    drafts: PortableConnectorDrafts, draft_database: Database,
+) -> None:
+    draft_id = uuid4()
+    draft_key = str(draft_id)
+    head_id = "invalid private revision ID"
+    author = _CREATOR.author
+    source = "source"
+    draft = DraftRow(draft_id=draft_key, head_revision_id=head_id, issuer=author.issuer, subject=author.subject)
+    revision = RevisionRow(
+        draft_id=draft_key, revision_id=head_id, source=source, source_sha256=sha256(source.encode()).hexdigest(),
+    )
+    actor = RevisionActorRow(draft_id=draft_key, revision_id=head_id, issuer=author.issuer, subject=author.subject)
+    async with draft_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(SHARED_DRAFT_TABLE, InsertCommand(row=DraftKey(draft_id=draft_key)))
+        await session.insert(DRAFT_TABLE, InsertCommand(row=draft))
+        await session.insert(REVISION_TABLE, InsertCommand(row=revision))
+        await session.insert(REVISION_ACTOR_TABLE, InsertCommand(row=actor))
+
+    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$"):
+        await drafts.read_draft(_CREATOR, draft_id)
 
 
 async def test_validation_cannot_be_recorded_for_revision_of_another_draft(drafts: PortableConnectorDrafts) -> None:

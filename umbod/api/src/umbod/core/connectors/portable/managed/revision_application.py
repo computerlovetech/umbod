@@ -7,6 +7,7 @@ from uuid import UUID
 from ..contracts import PreparedPortableConnector
 from ..draft_validation.models import AbsentOutputSchema, DeclaredOutputSchema, PortableToolDescription, ValidatedManifestSnapshot
 from ..drafts import AdministratorDraftAuthor
+from ..ports import PortableExecutionError
 from ..validation import json_snapshot
 from .catalog import check_configuration
 from .catalog_models import SavedConfiguration
@@ -113,19 +114,26 @@ class PortableRevisionApplication:
         ))
         return AppliedPortableRevision(command.connector_id, command.expected_active_revision_id, command.candidate_revision_id)
 
-    async def _check_runtime(self, candidate: CheckedRevision, configuration: SavedConfiguration) -> None:
+    async def _prepare_runtime(self, source: str) -> PreparedPortableConnector:
         try:
-            prepared = await self._runtime.prepare(candidate.revision.source)
+            return await self._runtime.prepare(source)
         except Exception:
-            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+            failure = RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
+        raise failure from None
+
+    async def _check_runtime(self, candidate: CheckedRevision, configuration: SavedConfiguration) -> None:
+        prepared = await self._prepare_runtime(candidate.revision.source)
         if not _matches_candidate(prepared, candidate):
             raise RevisionApplyError(RevisionApplyErrorCode.INVALID)
         try:
             checked = await self._runtime.check_configuration(prepared, dict(configuration.values))
-        except Exception:
-            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
-        if not checked.valid:
-            raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
+        except PortableExecutionError:
+            failure = RevisionApplyErrorCode.UNAVAILABLE
+        else:
+            if checked.valid:
+                return
+            failure = RevisionApplyErrorCode.CONFIGURATION_REJECTED
+        raise RevisionApplyError(failure) from None
 
 
 async def check_revision_evidence(

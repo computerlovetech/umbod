@@ -12,8 +12,8 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.persistence import (
-    AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals, OneOf, Query, ReadSession,
-    TransactionMode, Unordered, UpsertCommand,
+    AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals, OneOf, PersistenceBusyError,
+    PersistenceDecodingError, PersistenceOperationError, Query, ReadSession, TransactionMode, Unordered, UpsertCommand,
 )
 
 from .http_authentication import (
@@ -44,9 +44,11 @@ class DatabasePortableHttpAuthenticationStore:
         try:
             async with self._database.read_session() as session:
                 result = await self._find_snapshot(session, connector_id)
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
-        return require_pinned_read(result)
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = ManagedCatalogUnavailable()
+        else:
+            return require_pinned_read(result)
+        raise failure from None
 
     async def read_in_session(self, session: ReadSession, connector_id: UUID) -> PortableHttpAuthenticationSnapshot:
         return require_pinned_read(await self._find_snapshot(session, connector_id))
@@ -115,14 +117,16 @@ class DatabasePortableHttpAuthenticationStore:
                 row = await session.find_one(
                     MANAGED_HTTP_AUTHENTICATION_TABLE, Query(_target_filter(target), AllFields(), Unordered()),
                 )
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = PortableHttpAuthorizationUnavailable()
+        else:
             if row is not None and row.version == str(version) and row.authentication_type == "bearer":
                 return self._unprotect_token(row)
-        except Exception:
-            raise PortableHttpAuthorizationUnavailable() from None
-        raise PortableHttpAuthorizationUnavailable()
+            raise PortableHttpAuthorizationUnavailable()
+        raise failure from None
 
     def _describe(self, row: ManagedHttpAuthenticationRow) -> VersionedPortableHttpAuthentication:
-        authentication = PortableHttpAuthenticationMetadata(origin=row.origin, authentication_type=row.authentication_type)
+        authentication, version = _decode_metadata(row)
         available = not row.encrypted_bearer_token
         if authentication.authentication_type == "bearer":
             try:
@@ -130,7 +134,7 @@ class DatabasePortableHttpAuthenticationStore:
                 available = True
             except PortableHttpAuthorizationUnavailable:
                 available = False
-        return VersionedPortableHttpAuthentication(authentication, UUID(row.version), available)
+        return VersionedPortableHttpAuthentication(authentication, version, available)
 
     def _protect_token(
         self, target: ManagedHttpTargetKey, version: str, authentication: PortableHttpAuthentication,
@@ -148,11 +152,12 @@ class DatabasePortableHttpAuthenticationStore:
         try:
             plaintext = self._cipher.decrypt(row.encrypted_bearer_token)
             scope = _secret_scope(row, row.origin, row.version)
-            if plaintext.startswith(scope):
-                return validate_bearer_token(SecretStr(plaintext.removeprefix(scope)))
+            if not plaintext.startswith(scope):
+                raise PortableHttpAuthorizationUnavailable()
+            return validate_bearer_token(SecretStr(plaintext.removeprefix(scope)))
         except (ConnectorConfigurationDecryptionError, ValueError):
-            raise PortableHttpAuthorizationUnavailable() from None
-        raise PortableHttpAuthorizationUnavailable()
+            failure = PortableHttpAuthorizationUnavailable()
+        raise failure from None
 
     @asynccontextmanager
     async def _locked_target(
@@ -179,6 +184,14 @@ class DatabasePortableHttpAuthenticationStore:
             raise ManagedCatalogUnavailable() from None
         except Exception:
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED) from None
+
+
+def _decode_metadata(row: ManagedHttpAuthenticationRow) -> tuple[PortableHttpAuthenticationMetadata, UUID]:
+    try:
+        return PortableHttpAuthenticationMetadata(origin=row.origin, authentication_type=row.authentication_type), UUID(row.version)
+    except ValueError:
+        failure = PersistenceDecodingError(MANAGED_HTTP_AUTHENTICATION_TABLE.name, "metadata", ValueError("Invalid stored authentication metadata"))
+    raise failure from None
 
 
 def _target_filter(target: ManagedHttpTargetKey) -> AllOf[ManagedHttpAuthenticationRow]:

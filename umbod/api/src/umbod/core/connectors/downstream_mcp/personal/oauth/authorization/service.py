@@ -1,8 +1,8 @@
-import asyncio
 import hashlib
 import json
 import secrets
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -53,6 +53,29 @@ from .models import (
 from .ports import PersonalOAuthAttemptStore, PersonalOAuthProvider
 from ..diagnostics import OAuthCleanupOperation, PersonalOAuthFailureObserver
 from ..failures import OAuthFailureEvidence, oauth_failure_evidence
+
+
+def _report_provider_failure(
+    failures: PersonalOAuthFailureObserver, connector_id: str,
+    failure: PersonalOAuthProviderFailure | PersonalOAuthProviderUnsupported,
+) -> None:
+    try:
+        failures.report(connector_id, failure.evidence)
+    except Exception:  # nosemgrep: python.no-catch-all
+        BaseException.add_note(failure, "Personal OAuth failure diagnostic could not be published")
+
+
+@asynccontextmanager
+async def _settle_attempt_on_failure(
+    cleanup: Callable[[], Awaitable[None]], connector_id: str,
+    operation: OAuthCleanupOperation, failures: PersonalOAuthFailureObserver,
+    *, timeout_seconds: float,
+) -> AsyncIterator[None]:
+    try:
+        yield
+    except BaseException as failure:
+        await settle_failed_attempt(cleanup, failure, connector_id, operation, failures, timeout_seconds=timeout_seconds)
+        raise
 
 
 class PersonalOAuthService:
@@ -131,29 +154,28 @@ class PersonalOAuthService:
             expires_at=now + timedelta(minutes=10),
         )
         await self._attempts.reserve(reservation)
-        try:
-            prepared = await self._provider.prepare(reservation.preparation)
-            attempt = await self._attempts.publish(PublishPersonalOAuthAttempt(
-                query=PersonalOAuthAttemptQuery(key=key, attempt_id=attempt_id, now=self._clock()),
-                prepared=prepared,
-            ))
-        except BaseException as error:
-            evidence = oauth_failure_evidence(error, "discovery")
-            if isinstance(error, Exception) and not isinstance(error, (PersonalOAuthUnavailable, PersonalOAuthConflict)):
-                self._failures.report(connector_id, evidence)
-            await settle_failed_attempt(
-                lambda: self._attempts.abort_preparation(PersonalOAuthAttemptQuery(
-                    key=key, attempt_id=attempt_id, now=self._clock(),
-                )),
-                error, connector_id, OAuthCleanupOperation.ABORT_PREPARATION, self._failures,
-                timeout_seconds=self._cleanup_timeout_seconds,
-            )
-            if isinstance(error, (PersonalOAuthProviderUnsupported, PersonalOAuthProviderFailure,
-                                  PersonalOAuthUnavailable, PersonalOAuthConflict, asyncio.CancelledError)):
+        async with _settle_attempt_on_failure(
+            lambda: self._attempts.abort_preparation(PersonalOAuthAttemptQuery(
+                key=key, attempt_id=attempt_id, now=self._clock(),
+            )),
+            connector_id, OAuthCleanupOperation.ABORT_PREPARATION, self._failures,
+            timeout_seconds=self._cleanup_timeout_seconds,
+        ):
+            try:
+                prepared = await self._provider.prepare(reservation.preparation)
+                attempt = await self._attempts.publish(PublishPersonalOAuthAttempt(
+                    query=PersonalOAuthAttemptQuery(key=key, attempt_id=attempt_id, now=self._clock()),
+                    prepared=prepared,
+                ))
+            except (PersonalOAuthUnavailable, PersonalOAuthConflict):
                 raise
-            if not isinstance(error, Exception):
+            except (PersonalOAuthProviderUnsupported, PersonalOAuthProviderFailure) as failure:
+                _report_provider_failure(self._failures, connector_id, failure)
                 raise
-            raise PersonalOAuthProviderFailure(evidence=evidence) from None
+            except Exception as failure:  # nosemgrep: python.no-catch-all
+                provider_failure = PersonalOAuthProviderFailure(evidence=oauth_failure_evidence(failure, "discovery"))
+                _report_provider_failure(self._failures, connector_id, provider_failure)
+                raise provider_failure from None
         return PersonalOAuthStartResult(attempt=attempt, authorization_url=prepared.authorization_url)
 
     async def get(self, connector_id: str, attempt_id: str) -> PersonalOAuthAttemptView:
@@ -183,30 +205,28 @@ class PersonalOAuthCallbackService:
             state=command.state, claim_id=uuid4().hex, now=self._clock(),
             route=command.route, issuer=command.issuer,
         ))
-        try:
-            if command.error or not set(parse_oauth_scopes(command.scope)).issubset(attempt.preparation.policy.requested_scopes):
-                raise PersonalOAuthProviderFailure(evidence=OAuthFailureEvidence(
-                    stage="token_exchange", reason="provider_rejected", downstream_response=NoDownstreamResponse(),
-                ))
-            authorization = await self._provider.exchange(ExchangePersonalOAuth(
-                attempt=attempt, code=command.code, issuer=command.issuer, route=command.route,
-            ))
-            await self._attempts.complete(CompletePersonalOAuthAttempt(
+        connector_id = attempt.query.key.connector_id
+        async with _settle_attempt_on_failure(
+            lambda: self._attempts.fail(FailPersonalOAuthAttempt(
                 query=attempt.query.model_copy(update={"now": self._clock()}),
-                claim_id=attempt.claim_id, authorization=authorization,
-            ))
-        except BaseException as failure:
-            evidence = oauth_failure_evidence(failure, "token_exchange")
-            if isinstance(failure, Exception):
-                self._failures.report(attempt.query.key.connector_id, evidence)
-            await settle_failed_attempt(
-                lambda: self._attempts.fail(FailPersonalOAuthAttempt(
+                claim_id=attempt.claim_id,
+            )),
+            connector_id, OAuthCleanupOperation.FAIL_ATTEMPT, self._failures,
+            timeout_seconds=CLEANUP_TIMEOUT_SECONDS,
+        ):
+            try:
+                if command.error or not set(parse_oauth_scopes(command.scope)).issubset(attempt.preparation.policy.requested_scopes):
+                    raise PersonalOAuthProviderFailure(evidence=OAuthFailureEvidence(
+                        stage="token_exchange", reason="provider_rejected", downstream_response=NoDownstreamResponse(),
+                    ))
+                authorization = await self._provider.exchange(ExchangePersonalOAuth(
+                    attempt=attempt, code=command.code, issuer=command.issuer, route=command.route,
+                ))
+                await self._attempts.complete(CompletePersonalOAuthAttempt(
                     query=attempt.query.model_copy(update={"now": self._clock()}),
-                    claim_id=attempt.claim_id,
-                )),
-                failure, attempt.query.key.connector_id, OAuthCleanupOperation.FAIL_ATTEMPT, self._failures,
-                timeout_seconds=CLEANUP_TIMEOUT_SECONDS,
-            )
-            if not isinstance(failure, Exception):
-                raise
-            raise PersonalOAuthProviderFailure(evidence=evidence) from None
+                    claim_id=attempt.claim_id, authorization=authorization,
+                ))
+            except Exception as failure:  # nosemgrep: python.no-catch-all
+                provider_failure = PersonalOAuthProviderFailure(evidence=oauth_failure_evidence(failure, "token_exchange"))
+                _report_provider_failure(self._failures, connector_id, provider_failure)
+                raise provider_failure from None

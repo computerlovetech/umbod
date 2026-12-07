@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from uuid import UUID, uuid4
 
 import pytest
@@ -9,7 +10,13 @@ from umbod.core.connectors.portable.managed.schema import (
     ManagedCapabilityDescriptionRow,
     ManagedConnectorRow,
 )
-from umbod.core.persistence import Database, InsertCommand, TransactionMode
+from umbod.core.persistence import (
+    Database,
+    InsertCommand,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    TransactionMode,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -19,12 +26,35 @@ async def test_description_read_of_a_missing_connector_raises_not_found(catalog_
         await DatabaseManagedCapabilityDescriptionReader(catalog_database).read(uuid4())
 
 
-@pytest.mark.usefixtures("failing_catalog_read")
-async def test_description_read_failure_is_not_reported_as_a_missing_connector(catalog_database: Database) -> None:
+async def test_description_read_failure_is_not_reported_as_a_missing_connector(
+    catalog_database: Database, inject_catalog_read_failure: Callable[[Exception], None],
+) -> None:
+    inject_catalog_read_failure(PersistenceOperationError("Private persistence failure"))
+
     with pytest.raises(ManagedCatalogUnavailable) as failure:
         await DatabaseManagedCapabilityDescriptionReader(catalog_database).read(uuid4())
 
     assert not str(failure.value)
+
+
+async def test_description_read_with_a_persisted_row_decoding_failure_is_unavailable(
+    catalog_database: Database, inject_catalog_read_failure: Callable[[Exception], None],
+) -> None:
+    inject_catalog_read_failure(
+        PersistenceDecodingError("portable_managed_connectors", "description", ValueError("Invalid text")),
+    )
+
+    with pytest.raises(ManagedCatalogUnavailable):
+        await DatabaseManagedCapabilityDescriptionReader(catalog_database).read(uuid4())
+
+
+async def test_description_read_does_not_hide_unexpected_errors(
+    catalog_database: Database, inject_catalog_read_failure: Callable[[Exception], None],
+) -> None:
+    inject_catalog_read_failure(ValueError("Invalid query"))
+
+    with pytest.raises(ValueError, match="Invalid query"):
+        await DatabaseManagedCapabilityDescriptionReader(catalog_database).read(uuid4())
 
 
 async def test_missing_authored_description_is_unavailable(

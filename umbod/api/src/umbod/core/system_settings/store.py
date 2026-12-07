@@ -1,11 +1,16 @@
 from typing import Final
 
+from pydantic import ValidationError
+
 from umbod.core.persistence import (
     AllFields,
     Database,
     DatabaseSession,
     DeleteQuery,
     Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
     Query,
     ReadSession,
     TransactionMode,
@@ -43,6 +48,14 @@ async def _save_settings(session: DatabaseSession, settings: SystemSettings) -> 
     )
 
 
+def _validate_settings_overrides(overrides: dict[str, object]) -> SystemSettings:
+    try:
+        return SystemSettings.model_validate(overrides)
+    except ValidationError:
+        failure = SettingsStorageUnavailable()
+    raise failure from None
+
+
 class DatabaseSystemSettingsStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -51,11 +64,13 @@ class DatabaseSystemSettingsStore:
         try:
             async with self._database.read_session() as session:
                 row = await _read_settings_row(session)
-                if row is None or not row.settings.model_fields_set:
-                    return SettingsNotConfigured.UNSET
-                return row.settings
-        except Exception:
-            raise SettingsStorageUnavailable() from None
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = SettingsStorageUnavailable()
+        else:
+            if row is None or not row.settings.model_fields_set:
+                return SettingsNotConfigured.UNSET
+            return row.settings
+        raise failure from None
 
     async def update(
         self, command: UpdateSystemSettings | UpdatePortableConnectorSettings
@@ -67,11 +82,13 @@ class DatabaseSystemSettingsStore:
                 row = await _read_settings_row(session)
                 overrides = {} if row is None else row.settings.model_dump(exclude_unset=True)
                 overrides.update(command.model_dump(exclude_unset=True))
-                updated = SystemSettings.model_validate(overrides)
+                updated = _validate_settings_overrides(overrides)
                 await _save_settings(session, updated)
-        except Exception:
-            raise SettingsStorageUnavailable() from None
-        return updated
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = SettingsStorageUnavailable()
+        else:
+            return updated
+        raise failure from None
 
     async def reset_mcp_file_deletion_approval(self) -> None:
         try:
@@ -86,11 +103,14 @@ class DatabaseSystemSettingsStore:
                     exclude={"require_mcp_file_deletion_approval"},
                 )
                 if remaining:
-                    await _save_settings(session, SystemSettings.model_validate(remaining))
+                    await _save_settings(session, _validate_settings_overrides(remaining))
                     return
                 await session.delete(
                     SYSTEM_SETTINGS_TABLE,
                     DeleteQuery(Equals(SYSTEM_SETTINGS_KEY, _SINGLETON)),
                 )
-        except Exception:
-            raise SettingsStorageUnavailable() from None
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            failure = SettingsStorageUnavailable()
+        else:
+            return
+        raise failure from None

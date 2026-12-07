@@ -5,6 +5,9 @@ from typing import cast
 from uuid import UUID
 
 import pytest
+from aiobotocore.parsers import AioRestXMLParser
+from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.session import get_session
 
 from umbod.core.filesystem import ByteStream, ContentDriver, StorageFailure
 from umbod.infrastructure import S3ContentConfig
@@ -58,6 +61,7 @@ class FakeBackend:
         self.aborts = 0
         self.block = ""
         self.failure = ""
+        self.failure_error: Exception = EndpointConnectionError(endpoint_url="https://secret.storage.example.test")
         self.malformed = ""
         self.length_adjustment = 0
         self.entered = asyncio.Event()
@@ -68,7 +72,7 @@ class FakeBackend:
             self.entered.set()
             await self.release.wait()
         if name == self.failure:
-            raise RuntimeError("secret endpoint bucket key SDK details")
+            raise self.failure_error
 
     @asynccontextmanager
     async def provider(self) -> AsyncIterator[S3Client]:
@@ -131,7 +135,10 @@ class FakeClient:
 
     async def get_object(self, **kwargs: object) -> object:
         await self._call("get", kwargs)
-        data = self.backend.objects[cast(str, kwargs["Key"])]
+        key = cast(str, kwargs["Key"])
+        if key not in self.backend.objects:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        data = self.backend.objects[key]
         body = FakeBody(self.backend, data)
         self.backend.bodies.append(body)
         if self.backend.malformed == "metadata":
@@ -325,6 +332,24 @@ async def test_cancelled_read_closes_response_body_and_client(
         await asyncio.wait_for(task, 2)
     assert backend.active == 0
     assert all(body.closed for body in backend.bodies)
+
+
+@pytest.mark.asyncio
+async def test_malformed_sdk_timestamp_becomes_storage_failure(
+    backend: FakeBackend, content: ContentDriver, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def parse_response(client: FakeClient, **kwargs: object) -> object:
+        shape = get_session().get_service_model("s3").operation_model("GetObject").output_shape
+        return await AioRestXMLParser().parse({
+            "status_code": 200,
+            "headers": {"last-modified": "private invalid timestamp"},
+            "body": b"",
+        }, shape)
+
+    monkeypatch.setattr(FakeClient, "get_object", parse_response)
+    with pytest.raises(StorageFailure, match="^Cannot read content object$"):
+        await collect(content.get("a" * 32))
+    assert backend.active == 0
 
 
 @pytest.mark.asyncio

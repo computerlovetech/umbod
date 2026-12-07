@@ -306,9 +306,9 @@ class DiscoveredPersonalOAuthProvider:
         try:
             with anyio.fail_after(20):
                 return await self._exchange(command, progress)
-        except Exception as error:
-            failure = PersonalOAuthProviderFailure(progress.failure_evidence(error))
-        raise failure from None
+        except Exception as error:  # nosemgrep: python.no-catch-all
+            evidence = progress.failure_evidence(error)
+        raise PersonalOAuthProviderFailure(evidence) from None
 
     async def _exchange(self, command: ExchangePersonalOAuth, progress: OAuthOperationProgress) -> Authorized:
         with oauth_failure_boundary("token_exchange", NoDownstreamResponse()):

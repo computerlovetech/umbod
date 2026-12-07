@@ -104,3 +104,15 @@ def report_application_failure(
     context: FailureContext,
 ) -> None:
     publisher.send(capture_application_failure(kind, error, context))
+
+
+def report_optional_application_failure(
+    publisher: SignalPublisher[ApplicationFailure],
+    kind: ApplicationFailureKind,
+    error: Exception,
+    context: FailureContext,
+) -> None:
+    try:
+        report_application_failure(publisher, kind, error, context)
+    except Exception:
+        return

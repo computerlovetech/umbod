@@ -8,6 +8,7 @@ from fastmcp.server.middleware.middleware import MiddlewareContext
 from fastmcp.tools import FunctionTool
 from fastmcp.tools.base import Tool
 
+from umbod.logging import create_application_failure_signal
 from umbod.mcp.metrics import (
     CompletedProtocolRequest,
     ProtocolMethod,
@@ -53,12 +54,16 @@ def named_tool() -> str:
 @pytest.mark.parametrize("outcome", tuple(ProtocolOutcome))
 @pytest.mark.parametrize("failing", [False, True])
 async def test_protocol_metrics_preserve_full_request_outcome(
-    method: ProtocolMethod, outcome: ProtocolOutcome, failing: bool, tool_count: int
+    method: ProtocolMethod,
+    outcome: ProtocolOutcome,
+    failing: bool,
+    tool_count: int,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     recorder = RecordingMetrics(failing)
     port: McpProtocolMetricsRecorder = recorder
     clock = ManualClock()
-    middleware = McpProtocolMetricsMiddleware(port, clock=clock)
+    middleware = McpProtocolMetricsMiddleware(port, clock, create_application_failure_signal())
     failure = RuntimeError("request failed")
     cancellation = asyncio.CancelledError()
     tools: Sequence[Tool] = tuple(
@@ -114,6 +119,53 @@ async def test_protocol_metrics_preserve_full_request_outcome(
         [SuccessfulToolsList(tool_count=tool_count)]
         if method == ProtocolMethod.LIST_TOOLS and outcome == ProtocolOutcome.SUCCESS else []
     )
+    expected_diagnostics: list[str] = []
+    if failing:
+        expected_diagnostics.append("MCP protocol metrics recording failed")
+        if recorder.lists:
+            expected_diagnostics.append("MCP tool list metrics recording failed")
+    assert caplog.messages == expected_diagnostics
+    assert "metrics unavailable" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", tuple(ProtocolOutcome))
+async def test_start_clock_failure_does_not_change_list_tools_outcome(
+    outcome: ProtocolOutcome, caplog: pytest.LogCaptureFixture,
+) -> None:
+    recorder = RecordingMetrics()
+    original_error = RuntimeError("request failed")
+    cancellation = asyncio.CancelledError()
+    tools: Sequence[Tool] = (FunctionTool.from_function(named_tool),)
+
+    def unavailable_clock() -> float:
+        raise OSError("private clock details")
+
+    async def list_tools(
+        context: MiddlewareContext[mt.ListToolsRequest],
+    ) -> Sequence[Tool]:
+        if outcome == ProtocolOutcome.ERROR:
+            raise original_error
+        if outcome == ProtocolOutcome.CANCELLED:
+            raise cancellation
+        return tools
+
+    middleware = McpProtocolMetricsMiddleware(recorder, unavailable_clock, create_application_failure_signal())
+    context = MiddlewareContext(message=mt.ListToolsRequest(), method=ProtocolMethod.LIST_TOOLS.value)
+    if outcome == ProtocolOutcome.SUCCESS:
+        assert await middleware.on_list_tools(context, list_tools) is tools
+        assert recorder.lists == [SuccessfulToolsList(tool_count=1)]
+    else:
+        expected = original_error if outcome == ProtocolOutcome.ERROR else cancellation
+        with pytest.raises(type(expected)) as raised:
+            await middleware.on_list_tools(context, list_tools)
+        assert raised.value is expected
+        assert raised.value.__context__ is None
+        assert recorder.lists == []
+
+    assert recorder.requests == []
+    assert caplog.messages == ["MCP protocol metrics clock failed"]
+    assert "private clock details" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -122,7 +174,7 @@ async def test_non_returning_list_tools_is_never_recorded_as_success() -> None:
         pass
 
     recorder = RecordingMetrics(failing=True)
-    middleware = McpProtocolMetricsMiddleware(recorder, clock=ManualClock())
+    middleware = McpProtocolMetricsMiddleware(recorder, ManualClock(), create_application_failure_signal())
     original_error = RequestAborted("private request details")
 
     async def list_tools(
@@ -145,7 +197,7 @@ async def test_non_returning_list_tools_is_never_recorded_as_success() -> None:
 async def test_real_mcp_client_records_initialize_and_listing_without_tool_identity_labels() -> None:
     recorder = RecordingMetrics()
     port: McpProtocolMetricsRecorder = recorder
-    server = FastMCP("protocol-observations", middleware=[McpProtocolMetricsMiddleware(port, clock=ManualClock())])
+    server = FastMCP("protocol-observations", middleware=[McpProtocolMetricsMiddleware(port, ManualClock(), create_application_failure_signal())])
     server.add_tool(FunctionTool.from_function(named_tool))
     async with Client(server, mode="legacy") as client:
         assert [tool.name for tool in await client.list_tools()] == ["named_tool"]

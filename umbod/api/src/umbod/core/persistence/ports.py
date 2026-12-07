@@ -28,6 +28,10 @@ class PersistenceBusyError(RuntimeError):
     pass
 
 
+class PersistenceOperationError(RuntimeError):
+    pass
+
+
 class ReadSession(Protocol):
     async def find_one(
         self, table: Table[RowT, KeyT], query: Query[RowT, ResultT]

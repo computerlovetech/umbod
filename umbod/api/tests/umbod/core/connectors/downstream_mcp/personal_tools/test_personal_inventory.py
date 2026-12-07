@@ -2,11 +2,17 @@ from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support impor
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import FrozenInstanceError
+from typing import Literal
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
 
+from tests.support.personal_discovery_events import events
+from tests.umbod.core.connectors.downstream_mcp.personal_discovery_audit import KeyT, ResultT, RowT
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import InventoryTransport, approved_tool, replace_policy
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
@@ -16,7 +22,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import P
 from umbod.core.connectors.downstream_mcp.personal.tools import MissingInventoryRevision, PersonalToolDiscoveryService, PersonalToolObservation, PresentInventoryRevision, SavePersonalToolObservation
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE, PersonalToolObservationRecord, PersonalToolObservationRecordKey
-from umbod.core.persistence import AllFields, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
+from umbod.core.persistence import AllFields, DatabaseSession, NoFilter, PersistenceDecodingError, PersistenceOperationError, Query, Table, TransactionMode, Unordered, UpsertCommand
 
 __all__ = ["runtime_case"]
 
@@ -171,9 +177,12 @@ async def test_unsupported_inventory_requires_fresh_explicit_discovery(runtime_c
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("invalidity", ("ciphertext", "malformed", "foreign_owner", "foreign_old_owner"))
+@pytest.mark.parametrize("invalidity", ("ciphertext", "malformed", "invalid_json", "nonobject", "foreign_owner", "foreign_old_owner"))
 async def test_invalid_encrypted_inventory_fails_closed(runtime_case: RuntimeCase, invalidity: str) -> None:
-    await discovery(runtime_case, (approved_tool("private"),)).discover(runtime_case.query)
+    tool = approved_tool("private")
+    await discovery(runtime_case, (tool,)).discover(runtime_case.query)
+    target = await runtime_case.store.resolve(runtime_case.query)
+    command = SavePersonalToolObservation(query=runtime_case.query, target=target, expected_inventory_revision=await runtime_case.bundle.personal_tool_access.read_inventory_revision(runtime_case.query), tools=(tool,), expires_at=target.expires_at)
     cipher = AuthenticatedTextCipher("runtime-secret")
     row = await observation_row(runtime_case)
     assert "private" not in row.document
@@ -186,12 +195,64 @@ async def test_invalid_encrypted_inventory_fails_closed(runtime_case: RuntimeCas
         document = cipher.encrypt(observation.model_copy(update=updates).model_dump_json())
     elif invalidity == "malformed":
         document = cipher.encrypt('{"version":2}')
+    elif invalidity == "invalid_json":
+        document = cipher.encrypt('{')
+    elif invalidity == "nonobject":
+        document = cipher.encrypt('[]')
     else:
         document = "tampered"
     await replace_document(runtime_case, document)
     assert await read_available(runtime_case.bundle, runtime_case.query) == ()
-    with pytest.raises(PersonalRuntimeUnavailable):
+    with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal inventory unavailable$"):
         await runtime_case.bundle.personal_tool_access.read_inventory_revision(runtime_case.query)
+    with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal inventory unavailable$"):
+        await runtime_case.bundle.personal_tool_access.save_observation(command)
+    assert (await observation_row(runtime_case)).document == document
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ("entry", "lookup", "decoding", "exit"))
+async def test_failed_inventory_transaction_leaves_observation_and_events_unchanged(
+    runtime_case: RuntimeCase,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Literal["entry", "lookup", "decoding", "exit"],
+) -> None:
+    await discovery(runtime_case, (approved_tool("initial"),)).discover(runtime_case.query)
+    previous_row = await observation_row(runtime_case)
+    previous_events = await events(runtime_case.database)
+    original_session = runtime_case.database.session
+    error = PersistenceOperationError("private storage failure")
+
+    @asynccontextmanager
+    async def failing_session(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        if failure == "entry":
+            raise error
+        async with original_session(mode=mode) as session:
+            async def find_one(table: Table[RowT, KeyT], query: Query[RowT, ResultT]) -> ResultT | None:
+                if table == PERSONAL_TOOL_OBSERVATION_TABLE:
+                    if failure == "lookup":
+                        raise error
+                    if failure == "decoding":
+                        raise PersistenceDecodingError(table.name, "document", ValueError("corrupt storage"))
+                return await session.find_one(table, query)
+
+            failing = Mock(spec=DatabaseSession, wraps=session)
+            failing.find_one.side_effect = find_one
+            yield failing
+            if failure == "exit":
+                raise error
+
+    target = await runtime_case.store.resolve(runtime_case.query)
+    access = runtime_case.bundle.personal_tool_access
+    command = SavePersonalToolObservation(query=runtime_case.query, target=target, expected_inventory_revision=await access.read_inventory_revision(runtime_case.query), tools=(approved_tool("replacement"),), expires_at=target.expires_at)
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime_case.database, "session", failing_session)
+        with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal inventory unavailable$") as failure_info:
+            await access.save_observation(command)
+    assert failure_info.value.__cause__ is None
+    assert failure_info.value.__context__ is None
+    assert await observation_row(runtime_case) == previous_row
+    assert await events(runtime_case.database) == previous_events
 
 
 @pytest.mark.asyncio

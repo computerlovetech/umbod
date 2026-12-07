@@ -33,12 +33,22 @@ from umbod.core.connectors.portable.managed.revision_inspection import PortableR
 from umbod.core.connectors.portable.managed.revision_review import (
     CandidateAvailability, PortableRevisionReview, PortableRevisionStatus, RevisionReviewSnapshot,
 )
+from umbod.core.connectors.portable.managed.schema import (
+    MANAGED_ACTIVE_REVISION_TABLE, MANAGED_READINESS_TABLE, ManagedActiveRevision, ManagedActiveRevisionKey,
+    ManagedReadinessKey, ManagedReadinessRow,
+)
 from umbod.core.connectors.portable.validation import json_snapshot
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
-from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
+from umbod.core.invocation.policy_store import (
+    CONNECTOR_INVOCATION_POLICY_TABLE, ConnectorInvocationPolicyRow, ConnectorInvocationPolicyRowKey,
+    DatabaseConnectorInvocationPolicyStore,
+)
 from umbod.core.messaging import DatabaseEventStream
-from umbod.core.persistence import DatabaseSession, DeleteQuery, Equals, ReadSession, TransactionMode, UpsertCommand
+from umbod.core.persistence import (
+    DatabaseSession, DeleteQuery, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
+    ReadSession, TransactionMode, UpsertCommand,
+)
 from umbod.core.publishing.factories import create_connector_publishing_store
 
 pytestmark = pytest.mark.asyncio
@@ -116,19 +126,25 @@ async def test_status_distinguishes_a_malformed_head_from_no_candidate(scenario:
     assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
 
 
+@pytest.mark.parametrize("error", [
+    PersistenceBusyError("private storage diagnostics"),
+    PersistenceDecodingError("internal_table", "internal_field", ValueError("private storage diagnostics")),
+    PersistenceOperationError("private storage diagnostics"),
+])
 async def test_status_distinguishes_storage_failure_from_no_candidate(
-    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch, error: Exception,
 ) -> None:
     _, _, command = await prepare_apply_scenario(scenario)
 
     def unavailable() -> AsyncIterator[ReadSession]:
-        raise OSError("private storage diagnostics")
+        raise error
 
     monkeypatch.setattr(scenario.database, "read_session", unavailable)
     with pytest.raises(RevisionApplyError) as failure:
         await DatabaseRevisionReviewStore(scenario.database).read_status(command.connector_id, authoring_enabled=True)
 
     assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
+    assert failure.value.__context__ is None
 
 
 type RevisionRead = Literal["status", "review", "apply"]
@@ -174,7 +190,7 @@ async def test_expected_read_outcome_requires_a_successful_session_exit(
             yield session
             clean_body = True
             if exit_fails:
-                raise OSError("private storage diagnostics")
+                raise PersistenceOperationError("private storage diagnostics")
 
     monkeypatch.setattr(scenario.database, "read_session", observe_exit)
     with pytest.raises(RevisionApplyError) as failure:
@@ -199,6 +215,74 @@ async def test_read_session_cancellation_propagates(
     monkeypatch.setattr(scenario.database, "read_session", cancel_on_exit)
     with pytest.raises(CancelledError):
         await _read_revision(scenario, operation, uuid4())
+
+
+@pytest.mark.parametrize("operation", ["status", "review", "apply"])
+async def test_unexpected_read_failure_propagates(
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch, operation: RevisionRead,
+) -> None:
+    unexpected = ValueError("unexpected read failure")
+
+    def fail() -> AsyncIterator[ReadSession]:
+        raise unexpected
+
+    monkeypatch.setattr(scenario.database, "read_session", fail)
+    with pytest.raises(ValueError) as failure:
+        await _read_revision(scenario, operation, uuid4())
+
+    assert failure.value is unexpected
+
+
+@pytest.mark.parametrize("operation", ["status", "review", "apply"])
+async def test_revision_reads_report_corrupt_active_pin_as_unavailable(
+    scenario: RevisionApplyScenario, operation: RevisionRead,
+) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+    key = ManagedActiveRevisionKey(connector_id=str(command.connector_id))
+    row = ManagedActiveRevision(
+        connector_id=key.connector_id, revision_id="broken", source_sha256=original.source_sha256, profile_id="profile",
+    )
+    async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.upsert(MANAGED_ACTIVE_REVISION_TABLE, UpsertCommand(key=key, row=row))
+
+    with pytest.raises(RevisionApplyError) as failure:
+        await _read_revision(scenario, operation, command.connector_id)
+
+    assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
+
+
+@pytest.mark.parametrize("operation", ["review", "apply"])
+async def test_snapshot_reads_report_corrupt_readiness_generation_as_unavailable(
+    scenario: RevisionApplyScenario, operation: RevisionRead,
+) -> None:
+    _, _, command = await prepare_apply_scenario(scenario)
+    key = ManagedReadinessKey(connector_id=str(command.connector_id))
+    row = ManagedReadinessRow(connector_id=key.connector_id, generation="broken", ready=True)
+    async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.upsert(MANAGED_READINESS_TABLE, UpsertCommand(key=key, row=row))
+
+    with pytest.raises(RevisionApplyError) as failure:
+        await _read_revision(scenario, operation, command.connector_id)
+
+    assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
+
+
+async def test_review_and_apply_do_not_treat_a_corrupt_policy_as_direct(scenario: RevisionApplyScenario) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+    key = ConnectorInvocationPolicyRowKey(
+        connector_kind="portable", connector_id=portable_permission_id(command.connector_id), operation_name="greet",
+    )
+    row = ConnectorInvocationPolicyRow(**key.model_dump(), mode="broken", revision=1)
+    async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.upsert(CONNECTOR_INVOCATION_POLICY_TABLE, UpsertCommand(key=key, row=row))
+
+    with pytest.raises(RevisionApplyError) as review_failure:
+        await DatabaseRevisionReviewStore(scenario.database).read_review_snapshot(command.connector_id)
+    with pytest.raises(RevisionApplyError) as apply_failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert review_failure.value.code == apply_failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
 
 
 async def test_only_apply_snapshot_verifies_the_pinned_source_bytes(scenario: RevisionApplyScenario) -> None:

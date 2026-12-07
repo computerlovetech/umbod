@@ -14,6 +14,7 @@ from umbod.core.persistence.ports import (
 )
 from umbod.core.persistence.query import Table
 from umbod.infrastructure.persistence.postgresql.compiler import PostgreSQLCompiler
+from umbod.infrastructure.persistence.postgresql.errors import translate_session_failure
 from umbod.infrastructure.persistence.postgresql.key_history import (
     PostgreSQLKeyHistory,
     table_exists,
@@ -63,16 +64,21 @@ class PostgreSQLDatabase:
 
     @asynccontextmanager
     async def read_session(self) -> AsyncIterator[ReadSession]:
-        async with self._pool.connection() as connection, connection.transaction():
-            await connection.execute(
-                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
-            )
+        async with translate_session_failure(self._read_connection()) as connection:
             yield PostgreSQLReadSession(connection, self._compiler)
 
     @asynccontextmanager
     async def session(self, *, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
-        async with self._write_connection(mode) as connection:
+        async with translate_session_failure(self._write_connection(mode)) as connection:
             yield PostgreSQLWriteSession(connection, self._compiler)
+
+    @asynccontextmanager
+    async def _read_connection(self) -> AsyncIterator[AsyncConnection[DictRow]]:
+        async with self._pool.connection() as connection, connection.transaction():
+            await connection.execute(
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+            )
+            yield connection
 
     @asynccontextmanager
     async def _write_connection(
@@ -96,10 +102,8 @@ class PostgreSQLDatabase:
             return await stack.enter_async_context(
                 self._pool.connection(timeout=_TRY_CHECKOUT_TIMEOUT)
             )
-        except PoolTimeout as error:
-            raise PersistenceBusyError(
-                "Persistence connection is unavailable"
-            ) from error
+        except PoolTimeout:
+            raise PersistenceBusyError("Persistence connection is unavailable") from None
 
     async def _acquire_write_lock(
         self, connection: AsyncConnection[DictRow], mode: TransactionMode
