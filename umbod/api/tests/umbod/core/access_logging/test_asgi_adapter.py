@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Callable
 from unittest.mock import Mock
@@ -120,6 +121,40 @@ async def test_logs_body_bytes_only_when_complete_before_response_start(
     attributes = json.loads(serialized)["attributes"]
     assert {key: value for key, value in attributes.items() if key.startswith("http.request.body.")} == expected_size_attributes
     assert "private" not in serialized
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_chunk", [
+    {"body": "private-body", "more_body": True},
+    {"body": b"private-body", "more_body": "invalid"},
+])
+async def test_malformed_body_chunk_is_forwarded_without_recording_a_partial_size(
+    access_records: MemoryAccessLogSink, invalid_chunk: Message,
+) -> None:
+    malformed_message: Message = {"type": "http.request", **invalid_chunk}
+    final_message: Message = {"type": "http.request", "body": b"private-final-chunk"}
+    messages = iter((malformed_message, final_message))
+
+    async def receive_chunk() -> Message:
+        return next(messages)
+
+    async def application(scope: Scope, receive: Receive, send: Send) -> None:
+        assert await receive() is malformed_message
+        assert await receive() is final_message
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def accept_response(message: Message) -> None:
+        pass
+
+    observation_failed = Mock()
+    observed = AccessLogMiddleware(
+        application, AccessLogTransformation(access_records), RegisteredRouteTemplates([]), _clock(), observation_failed,
+    )
+    await observed({"type": "http", "method": "POST"}, receive_chunk, accept_response)
+
+    (record,) = access_records.records
+    assert record.request_body_size is NoRequestBodySize.NOT_OBSERVED
+    observation_failed.assert_called_once_with()
 
 
 @pytest.mark.asyncio
@@ -256,6 +291,37 @@ async def test_failed_access_clock_cannot_replace_the_original_request_error(
     assert failure.value is original_error
     assert access_records.records == []
     assert observation_failed.call_count == (2 if response_started else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send_error", [OSError, asyncio.CancelledError])
+async def test_failed_response_start_is_observed_as_not_sent(
+    access_records: MemoryAccessLogSink, send_error: type[BaseException],
+) -> None:
+    original_error = send_error()
+
+    async def application(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def unused_receive() -> Message:
+        pytest.fail("The observer must not read the request body")
+
+    async def failed_send(message: Message) -> None:
+        raise original_error
+
+    timestamps = iter((1_000_000, 8_000_000, 10_000_000))
+    observed = AccessLogMiddleware(
+        application, AccessLogTransformation(access_records), RegisteredRouteTemplates([]),
+        timestamps.__next__, _ignore_observation_failure,
+    )
+
+    with pytest.raises(send_error) as failure:
+        await observed({"type": "http", "method": "GET"}, unused_receive, failed_send)
+
+    assert failure.value is original_error
+    (record,) = access_records.records
+    assert record.status_code is NoResponseStatus.NOT_SENT
+    assert record.duration_ms == 9.0
 
 
 @pytest.mark.asyncio

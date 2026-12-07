@@ -210,9 +210,12 @@ async def test_authorization_destination_is_public_dns_validated_without_connect
 
 
 @pytest.mark.asyncio
-async def test_dns_failure_is_fixed_secret_free_provider_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("error_type", "reason"), [(socket.gaierror, "network_failure"), (TimeoutError, "timeout")])
+async def test_dns_failure_is_fixed_secret_free_provider_failure(
+    monkeypatch: pytest.MonkeyPatch, error_type: type[OSError], reason: str,
+) -> None:
     async def resolve(host: str, port: int, *, type: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
-        raise OSError("sensitive-provider-hostname")
+        raise error_type("sensitive-provider-hostname")
 
     monkeypatch.setattr(anyio, "getaddrinfo", resolve)
     async with public_http_connection_pool(max_connections=10) as pool:
@@ -220,6 +223,7 @@ async def test_dns_failure_is_fixed_secret_free_provider_failure(monkeypatch: py
         with pytest.raises(PersonalOAuthProviderFailure) as caught:
             await transport.validate_destination(OAuthDestination(url="https://issuer.example/authorize"))
     assert str(caught.value) == "Personal OAuth provider request failed"
+    assert caught.value.evidence.reason == reason
 
 
 @pytest.mark.asyncio

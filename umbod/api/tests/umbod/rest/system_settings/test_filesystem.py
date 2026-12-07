@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.system_settings import read_raw_settings, save_raw_settings
 from umbod.config import load_app_config_without_env_file
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app, create_app_with_dependency_factories
@@ -165,9 +166,12 @@ def test_corrupt_persisted_settings_return_503_without_repair(
     assert stored == [corrupt_document]
 
 
-class UnavailableReadiness:
+class FailingReadiness:
+    def __init__(self, failure: Exception) -> None:
+        self._failure = failure
+
     async def ensure_ready(self) -> None:
-        raise OSError("Private storage information")
+        raise self._failure
 
 
 class UnexpectedReadiness:
@@ -176,12 +180,16 @@ class UnexpectedReadiness:
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH"])
+@pytest.mark.parametrize(
+    "failure", [OSError("Private storage information"), PersistenceStartupError("Private startup detail")]
+)
 def test_request_time_readiness_failure_is_sanitized(
     jwt_settings: APISettings,
     admin_headers: dict[str, str],
     method: str,
+    failure: Exception,
 ) -> None:
-    runtime = AppPersistenceRuntime(create_inmemory_runtime().database, UnavailableReadiness())
+    runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness(failure))
     factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
         response = client.request(
@@ -191,6 +199,17 @@ def test_request_time_readiness_failure_is_sanitized(
     assert response.status_code == 503
     assert response.json() == {"detail": {"code": "system_settings_unavailable"}}
     assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_unexpected_readiness_error_is_not_treated_as_storage_unavailability(
+    jwt_settings: APISettings, admin_headers: dict[str, str],
+) -> None:
+    failure = RuntimeError("readiness programming defect")
+    runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness(failure))
+    factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime, [])
+    with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
+        with pytest.raises(RuntimeError, match="readiness programming defect"):
+            client.get(_SETTINGS_PATH, headers=admin_headers)
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH"])

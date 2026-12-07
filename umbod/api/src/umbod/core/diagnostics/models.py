@@ -35,6 +35,9 @@ class ApplicationFailureKind(Enum):
     MCP_FILESYSTEM_STREAM_CLOSE = (
         "MCP filesystem stream cleanup failed", "mcp_filesystem", "close_read_stream", "stream_close_failed",
     )
+    PORTABLE_DRAFT_SETTINGS = (
+        "Portable connector draft settings unavailable", "portable_connector", "read_draft_settings", "settings_unavailable",
+    )
     PORTABLE_READINESS_RECHECK = (
         "Portable connector readiness recheck unavailable", "portable_connector", "recheck_readiness", "runtime_unavailable",
     )

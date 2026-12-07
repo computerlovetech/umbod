@@ -11,7 +11,7 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from .check_result import checked_configuration_result
 from .contracts import PortableExecutionLimits, PortableHttpAccess, PreparedPortableConnector
-from .ports import HttpDispatch, PortableExecutionError, PortableSandbox, PortableSession
+from .ports import HttpDispatch, PortableExecutionError, PortableExecutionTimeout, PortableSandbox, PortableSession
 from .validation import (
     check_manifest_handlers,
     checked_result,
@@ -162,17 +162,21 @@ class PortableConnectorRuntime:
     async def _deadline(self) -> AsyncIterator[Callable[[], None]]:
         clock = get_running_loop().time
         expires_at = clock() + self._limits.deadline_seconds
+        deadline = timeout_at(expires_at)
+        message = "Portable connector execution timed out"
 
         def check_deadline() -> None:
             if clock() >= expires_at:
-                raise TimeoutError
+                raise PortableExecutionTimeout(message)
 
         try:
-            async with timeout_at(expires_at):
+            async with deadline:
                 yield check_deadline
                 check_deadline()
         except TimeoutError:
-            raise PortableExecutionError("Portable connector execution timed out") from None
+            if deadline.expired():
+                raise PortableExecutionTimeout(message) from None
+            raise PortableExecutionError(message) from None
 
 
 def _source_digest(source: str) -> bytes:

@@ -38,11 +38,12 @@ def _completed(task: asyncio.Task[None]) -> bool:
         task.add_done_callback(_observe_timed_out_cleanup)
         task.cancel()
         return False
-    try:
-        task.result()
-    except (asyncio.CancelledError, Exception):
+    if task.cancelled():
         return False
-    return True
+    failure = task.exception()
+    if failure is not None and not isinstance(failure, Exception):
+        raise failure
+    return failure is None
 
 
 def _observe_timed_out_cleanup(task: asyncio.Task[None]) -> None:

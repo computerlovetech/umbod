@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import pytest
 import pytest_asyncio
@@ -13,14 +14,14 @@ from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.management import PublishDownstreamConnectorAggregate
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence
-from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import PersonalOAuthProviderFailure
+from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import PersonalOAuthProviderFailure, PersonalOAuthProviderUnsupported
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import DynamicPublicOAuthClient, PersonalOAuthConfigurationQuery, PersonalOAuthSettings, ReplacePersonalOAuthConfiguration
-from umbod.core.connectors.downstream_mcp.personal.oauth.setup.models import PersonalOAuthSetupScopeMismatch, PersonalOAuthSetupValidation, ValidatePersonalOAuthSetup
+from umbod.core.connectors.downstream_mcp.personal.oauth.setup.models import DiscoverPersonalOAuthSetup, PersonalOAuthSetupDiscovery, PersonalOAuthSetupScopeMismatch, PersonalOAuthSetupValidation, ValidatePersonalOAuthSetup
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.service import PersonalOAuthSetupService
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import CompletePersonalOAuthSetup, PersonalOAuthSetupConflict, PersonalOAuthSetupQuery, PersonalOAuthSetupRequired, SetupFailed, SetupInProgress, SetupRequired, SetupValidated, StartPersonalOAuthSetup
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, SaveConnectorDefinition, create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import PersonalOAuthSetupStoreService
-from umbod.core.invocation.diagnostics import DownstreamHttpResponse
+from umbod.core.invocation.diagnostics import DownstreamHttpResponse, NoDownstreamResponse
 
 
 @dataclass
@@ -89,6 +90,28 @@ async def test_discovery_is_not_a_successful_validation_receipt(case: SetupCase)
     assert status.state.status == "discovered"
     with pytest.raises(PersonalOAuthSetupRequired):
         await case.stores.unit_of_work.publish(publication())
+
+
+class WrongOperationSetupProvider(SuccessfulSetupProvider):
+    async def discover(self, request: DiscoverPersonalOAuthSetup) -> PersonalOAuthSetupDiscovery:
+        validation = ValidatePersonalOAuthSetup(endpoint_url=request.endpoint_url, redirect_uri=request.redirect_uri, policy=request.policy)
+        return cast(PersonalOAuthSetupDiscovery, await super().validate(validation))
+
+    async def validate(self, request: ValidatePersonalOAuthSetup) -> PersonalOAuthSetupValidation:
+        return cast(PersonalOAuthSetupValidation, await super().discover(request))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["discovery", "validation"])
+async def test_setup_rejects_provider_results_for_the_wrong_operation(case: SetupCase, operation: str) -> None:
+    status = await case.service(WrongOperationSetupProvider()).run(await case.command(operation))
+    assert isinstance(status.state, SetupFailed)
+    assert case.failures.failures == [("personal", OAuthFailureEvidence(
+        stage="discovery", reason="unexpected_failure", downstream_response=NoDownstreamResponse(),
+    ))]
+    with pytest.raises(PersonalOAuthSetupRequired):
+        await case.stores.unit_of_work.publish(publication())
+    assert not await case.stores.publishing.is_published("personal")
 
 
 @pytest.mark.asyncio
@@ -165,19 +188,63 @@ async def test_expired_lease_recovers_but_late_success_cannot_win(case: SetupCas
 
 
 class FailingSetupProvider(SuccessfulSetupProvider):
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+        self.validations = 0
+
     async def validate(self, command: ValidatePersonalOAuthSetup) -> PersonalOAuthSetupValidation:
-        raise PersonalOAuthProviderFailure(OAuthFailureEvidence(stage="registration", reason="provider_rejected", downstream_response=DownstreamHttpResponse(status_code=400)))
+        self.validations += 1
+        raise self.error
 
 
 @pytest.mark.asyncio
-async def test_failure_is_durable_sanitized_and_observed_once_without_retry(case: SetupCase) -> None:
-    result = await case.service(FailingSetupProvider()).run(await case.command())
+@pytest.mark.parametrize(("error", "reason", "evidence"), [
+    (
+        PersonalOAuthProviderFailure(OAuthFailureEvidence(stage="registration", reason="provider_rejected", downstream_response=DownstreamHttpResponse(status_code=400))),
+        "provider_rejected", OAuthFailureEvidence(stage="registration", reason="provider_rejected", downstream_response=DownstreamHttpResponse(status_code=400)),
+    ),
+    (
+        PersonalOAuthProviderUnsupported("private-provider-detail"),
+        "unsupported", OAuthFailureEvidence(stage="discovery", reason="invalid_response", downstream_response=NoDownstreamResponse()),
+    ),
+    (
+        TimeoutError("private-provider-detail"),
+        "timeout", OAuthFailureEvidence(stage="discovery", reason="timeout", downstream_response=NoDownstreamResponse()),
+    ),
+    (
+        RuntimeError("private-provider-detail"),
+        "unexpected_failure", OAuthFailureEvidence(stage="discovery", reason="unexpected_failure", downstream_response=NoDownstreamResponse()),
+    ),
+])
+async def test_failure_is_durable_sanitized_and_observed_once_without_retry(
+    case: SetupCase, error: Exception, reason: str, evidence: OAuthFailureEvidence,
+) -> None:
+    provider = FailingSetupProvider(error)
+    result = await case.service(provider).run(await case.command())
     assert isinstance(result.state, SetupFailed)
-    assert result.state.stage == "registration"
-    assert result.state.reason == "provider_rejected"
+    assert result.state.stage == evidence.stage
+    assert result.state.reason == reason
     assert result == await case.store.get(case.query)
-    assert len(case.failures.failures) == 1
-    assert case.failures.failures[0][1].downstream_response == DownstreamHttpResponse(status_code=400)
+    assert case.failures.failures == [("personal", evidence)]
+    assert provider.validations == 1
+
+
+class UnexpectedCallbackProvider(SuccessfulSetupProvider):
+    async def discover(self, command: DiscoverPersonalOAuthSetup) -> PersonalOAuthSetupDiscovery:
+        result = await super().discover(command)
+        return result.model_copy(update={"redirect_uri": "https://unrelated.example/callback"})
+
+
+@pytest.mark.asyncio
+async def test_setup_callback_mismatch_records_failure_not_validation(case: SetupCase) -> None:
+    result = await case.service(UnexpectedCallbackProvider()).run(await case.command())
+    assert isinstance(result.state, SetupFailed)
+    assert result.state.reason == "unexpected_failure"
+    assert case.failures.failures == [("personal", OAuthFailureEvidence(
+        stage="discovery", reason="unexpected_failure", downstream_response=NoDownstreamResponse(),
+    ))]
+    with pytest.raises(PersonalOAuthSetupRequired):
+        await case.stores.unit_of_work.publish(publication())
 
 
 class MismatchedSetupProvider(SuccessfulSetupProvider):
@@ -205,6 +272,20 @@ class PausingSetupProvider(SuccessfulSetupProvider):
         self.started.set()
         await self.release.wait()
         return await super().validate(command)
+
+
+@pytest.mark.asyncio
+async def test_setup_cancellation_does_not_report_provider_failure_or_complete(case: SetupCase) -> None:
+    provider = PausingSetupProvider()
+    task = asyncio.create_task(case.service(provider).run(await case.command()))
+    try:
+        await asyncio.wait_for(provider.started.wait(), timeout=2)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert isinstance((await case.store.get(case.query)).state, SetupInProgress)
+    assert case.failures.failures == []
 
 
 @pytest.mark.asyncio

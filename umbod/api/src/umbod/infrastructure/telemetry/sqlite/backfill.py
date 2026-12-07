@@ -21,7 +21,7 @@ from .values import to_microseconds
 async def _archive_operation() -> AsyncIterator[None]:
     try:
         yield
-    except (sqlite3.Error, OSError, ValueError, TypeError, OverflowError, RuntimeError):
+    except (sqlite3.Error, OSError, ValueError, OverflowError):
         raise TelemetryAnalyticsUnavailable("Telemetry archive backfill is unavailable") from None
 
 

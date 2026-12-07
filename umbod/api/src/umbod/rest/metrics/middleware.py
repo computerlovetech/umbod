@@ -43,9 +43,12 @@ class AdminRestMetricsMiddleware:
 
         async def capture_status(message: Message) -> None:
             nonlocal status_code
-            if message["type"] == "http.response.start":
-                status_code = cast(int, message["status"])
+            if message["type"] != "http.response.start":
+                await send(message)
+                return
+            response_status = cast(int, message["status"])
             await send(message)
+            status_code = response_status
 
         try:
             await self.app(scope, receive, capture_status)

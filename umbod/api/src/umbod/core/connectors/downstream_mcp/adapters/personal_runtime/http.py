@@ -84,13 +84,14 @@ _CORE_ERRORS = (
     (httpcore2.NetworkError, httpx2.NetworkError),
     (httpcore2.ProtocolError, httpx2.ProtocolError),
 )
+_MAPPED_CORE_ERRORS = tuple(core_error for core_error, _ in _CORE_ERRORS)
 
 
 @contextmanager
 def safe_core_errors() -> Iterator[None]:
     try:
         yield
-    except Exception as error:
+    except _MAPPED_CORE_ERRORS as error:
         for core_error, http_error in _CORE_ERRORS:
             if isinstance(error, core_error):
                 if current_invocation_failure() is None:

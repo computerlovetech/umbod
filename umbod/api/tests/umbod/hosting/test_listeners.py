@@ -384,8 +384,8 @@ async def test_cancellation_releases_ports_and_exits_lifespans(
         await asyncio.wait_for(entered.wait(), 2)
         if not during_startup:
             await _response(addresses, 0, "/missing")
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
+        task.cancel("listener caller cancelled")
+        with pytest.raises(asyncio.CancelledError, match="listener caller cancelled"):
             await asyncio.wait_for(task, 3)
     finally:
         if not task.done():
@@ -594,11 +594,14 @@ async def test_lifespan_cancellation_cleanup_does_not_extend_deadline(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("close_failure", [None, OSError, RuntimeError])
 async def test_shutdown_failure_closes_idle_connections_and_stops_sibling(
-    addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
+    addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, close_failure: type[Exception] | None
 ) -> None:
     monkeypatch.setattr(hosting, "CLEANUP_TIMEOUT", 0.1)
     shutdown_server = hosting._ListenerServer.shutdown
+    shutdown_error = RuntimeError("shutdown failed")
+    close_error = close_failure("failed to close listening socket") if close_failure else None
     exited: list[str] = []
 
     @asynccontextmanager
@@ -611,9 +614,19 @@ async def test_shutdown_failure_closes_idle_connections_and_stops_sibling(
     async def failing_shutdown(
         server: hosting._ListenerServer, sockets: list[socket.socket]
     ) -> None:
-        if server.config.app.app.title == "first":
-            raise RuntimeError("shutdown failed")
-        await shutdown_server(server, sockets)
+        if server.config.app.app.title != "first":
+            await shutdown_server(server, sockets)
+            return
+        if close_error is not None:
+            transport = server.servers[0]
+            close_transport = transport.close
+
+            def failing_close() -> None:
+                close_transport()
+                raise close_error
+
+            monkeypatch.setattr(transport, "close", failing_close)
+        raise shutdown_error
 
     monkeypatch.setattr(hosting._ListenerServer, "shutdown", failing_shutdown)
     shutdown = asyncio.Event()
@@ -634,8 +647,13 @@ async def test_shutdown_failure_closes_idle_connections_and_stops_sibling(
             await writer.drain()
             await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 1)
             shutdown.set()
-            with pytest.raises(RuntimeError, match="shutdown failed"):
+            with pytest.raises((RuntimeError, ExceptionGroup)) as failure:
                 await asyncio.wait_for(task, 2)
+            if close_error is not None:
+                assert isinstance(failure.value, ExceptionGroup)
+                assert failure.value.exceptions == (shutdown_error, close_error)
+            else:
+                assert failure.value is shutdown_error
             assert await asyncio.wait_for(reader.read(), 1)
         finally:
             writer.close()
@@ -645,6 +663,50 @@ async def test_shutdown_failure_closes_idle_connections_and_stops_sibling(
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
     assert exited == ["second", "first"]
+    _assert_released(addresses)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wait_failure", [None, RuntimeError("transport wait failed")])
+async def test_transport_wait_failure_still_waits_for_remaining_transports(
+    addresses: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch, wait_failure: RuntimeError | None,
+) -> None:
+    monkeypatch.setattr(hosting, "CLEANUP_TIMEOUT", 0.05)
+    shutdown_server = hosting._ListenerServer.shutdown
+    completed: list[str] = []
+
+    async def shutdown_with_transport_waiters(
+        server: hosting._ListenerServer, sockets: list[socket.socket]
+    ) -> None:
+        await shutdown_server(server, sockets)
+        transport = server.servers[0]
+        wait_closed = transport.wait_closed
+        title = server.config.app.app.title
+
+        async def record_wait_closed() -> None:
+            try:
+                if title == "first":
+                    if wait_failure is not None:
+                        raise wait_failure
+                    await asyncio.Event().wait()
+                await wait_closed()
+            finally:
+                completed.append(title)
+
+        monkeypatch.setattr(transport, "wait_closed", record_wait_closed)
+
+    monkeypatch.setattr(hosting._ListenerServer, "shutdown", shutdown_with_transport_waiters)
+    listeners = tuple(_listener(title, FastAPI(title=title)) for title in ("first", "second"))
+    shutdown = asyncio.Event()
+    listener_startup = replace(hosting.DEFAULT_LISTENER_STARTUP, on_ready=shutdown.set)
+    async with asyncio.timeout(2):
+        with pytest.raises(TimeoutError if wait_failure is None else RuntimeError) as failure:
+            await hosting.serve_configured_listeners(
+                listeners, shutdown, listener_startup=listener_startup
+            )
+    if wait_failure is not None:
+        assert failure.value is wait_failure
+    assert completed == ["first", "second"]
     _assert_released(addresses)
 
 

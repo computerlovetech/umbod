@@ -1,4 +1,5 @@
 from dataclasses import FrozenInstanceError
+from typing import Literal
 from unittest.mock import Mock
 
 import pytest
@@ -10,6 +11,7 @@ from umbod.core.invocation.diagnostics import NoInvocationFailureDiagnostic
 from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, InvocationReturnedFailure
 from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolIdentity, McpToolInvocationCompleted, McpToolInvocationFailureCategory
 from umbod.mcp.signals.lifecycle import McpToolInvocationLifecycle, UnavailableToolInvocationLifecycle
+from umbod.mcp.signals.publisher import IsolatedInvocationPublishing
 
 
 def test_unavailable_lifecycle_is_immutable() -> None:
@@ -35,7 +37,7 @@ def test_unavailable_completion_publishes_no_invocation() -> None:
 
 def test_start_failure_returns_unavailable_and_reports_sanitized_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     failures = CapturingApplicationFailures()
-    publisher = McpInvocationPublisher(McpSignals(PublishingSignalFailureHandler(failures)))
+    publisher = IsolatedInvocationPublishing(McpInvocationPublisher(McpSignals(PublishingSignalFailureHandler(failures))))
     monkeypatch.setattr(McpToolInvocationLifecycle, "start", Mock(side_effect=RuntimeError("private-start-token")))
 
     lifecycle = publisher.start(McpToolIdentity("tool", None, None))
@@ -44,6 +46,31 @@ def test_start_failure_returns_unavailable_and_reports_sanitized_failure(monkeyp
     assert len(failures.events) == 1
     assert dict(failures.events[0].attributes)["exception.type"] == "RuntimeError"
     assert "private-start-token" not in failures.events[0].model_dump_json()
+
+
+@pytest.mark.parametrize("completion", ["succeeded", "failed"])
+def test_completion_failure_reports_once_and_does_not_publish_on_retry(
+    completion: Literal["succeeded", "failed"], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failures = CapturingApplicationFailures()
+    signals = McpSignals(PublishingSignalFailureHandler(failures))
+    completions: list[McpToolInvocationCompleted] = []
+    signals.invocation_completed.connect("capture", completions.append)
+    publisher = IsolatedInvocationPublishing(McpInvocationPublisher(signals))
+    lifecycle = publisher.start(McpToolIdentity("tool", None, None))
+    monkeypatch.setattr(McpToolInvocationLifecycle, completion, Mock(side_effect=RuntimeError("private-completion-token")))
+
+    if completion == "succeeded":
+        publisher.succeeded(lifecycle)
+    else:
+        publisher.failed(lifecycle, McpToolInvocationFailureCategory.UNEXPECTED_ERROR, NoInvocationFailureDiagnostic(), InvocationReturnedFailure(InvocationFailureOrigin.INTERNAL))
+    publisher.succeeded(lifecycle)
+    publisher.failed(lifecycle, McpToolInvocationFailureCategory.UNEXPECTED_ERROR, NoInvocationFailureDiagnostic(), InvocationReturnedFailure(InvocationFailureOrigin.INTERNAL))
+
+    assert completions == []
+    assert len(failures.events) == 1
+    assert dict(failures.events[0].attributes)["exception.type"] == "RuntimeError"
+    assert "private-completion-token" not in failures.events[0].model_dump_json()
 
 
 @pytest.mark.parametrize("first_completion", ["success", "failure"])

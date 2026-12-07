@@ -78,25 +78,20 @@ async def capture_observation(
         else ()
     )
     profile_claims = claims
-    if config.user_profile.mode == "id_token":
-        try:
-            resolver = get_profile_signing_key_resolver(config, request)
-            provider = get_user_profile_provider(config, resolver)
-            if isinstance(provider, OidcIdTokenUserProfileProvider):
-                profile_claims = await run_in_threadpool(
-                    provider.resolve_claims,
-                    UserProfileInput(
-                        access_claims=claims,
-                        token=request.headers.get(
-                            config.user_profile.jwt_header_name, ""
-                        ),
-                        header_present=config.user_profile.jwt_header_name
-                        in request.headers,
-                    ),
-                )
-        except Exception:
-            profile_claims = claims
     profile_config = config.user_profile
+    profile_header = profile_config.jwt_header_name
+    if profile_config.mode == "id_token" and profile_header in request.headers:
+        resolver = get_profile_signing_key_resolver(config, request)
+        provider = get_user_profile_provider(config, resolver)
+        if isinstance(provider, OidcIdTokenUserProfileProvider):
+            profile_claims = await run_in_threadpool(
+                provider.resolve_claims,
+                UserProfileInput(
+                    access_claims=claims,
+                    token=request.headers[profile_header],
+                    header_present=True,
+                ),
+            )
     profile = ClaimProfileMapper(
         profile_config.name_claim,
         profile_config.email_claim,

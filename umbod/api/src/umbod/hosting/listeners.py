@@ -167,11 +167,9 @@ async def _wait_cleanup(operation: Awaitable[object]) -> None:
         raise
 
 
-async def _attempt_cleanup(
-    operation: Awaitable[object], errors: list[Exception]
-) -> None:
+def _attempt_shutdown(operation: Callable[[], None], errors: list[Exception]) -> None:
     try:
-        await _wait_cleanup(operation)
+        operation()
     except Exception as error:
         errors.append(error)
 
@@ -276,16 +274,10 @@ class _ListenerHost:
                 for transport in getattr(server, "servers", [])
             ]
             for transport in transports:
-                try:
-                    transport.close()
-                except Exception as error:
-                    errors.append(error)
+                _attempt_shutdown(transport.close, errors)
             for server in self.servers:
                 for connection in list(server.server_state.connections):
-                    try:
-                        connection.shutdown()
-                    except Exception as error:
-                        errors.append(error)
+                    _attempt_shutdown(connection.shutdown, errors)
             request_tasks = [
                 task for server in self.servers for task in server.server_state.tasks
             ]
@@ -293,7 +285,7 @@ class _ListenerHost:
                 task.cancel()
             await _finish_tasks(request_tasks, errors)
             for transport in transports:
-                await _attempt_cleanup(transport.wait_closed(), errors)
+                await _finish_tasks([asyncio.create_task(transport.wait_closed())], errors)
         finally:
             try:
                 for bound in self.sockets:

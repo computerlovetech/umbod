@@ -126,7 +126,7 @@ async def test_readiness_checks_explicit_empty_configuration_with_no_http_grants
     scenario = ReadinessScenario()
     service = scenario.service()
 
-    assert await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "ready"
     assert scenario.checks == [{}]
     assert scenario.ready == scenario.saved
     prepared = await service.prepare_pinned(scenario.connector_id)
@@ -142,14 +142,14 @@ async def test_v2_readiness_requires_exact_pinned_targets_and_checks_without_htt
     scenario.http_targets = (ManagedHttpTargetDeclaration(target_id="tracker", description="Read tracker"),)
     service = scenario.service()
 
-    assert not await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "not_ready"
     scenario.manifest["manifest_version"] = 2
     scenario.manifest["http_targets"] = {"tracker": "Different purpose"}
-    assert not await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "not_ready"
     assert scenario.checks == []
 
     scenario.manifest["http_targets"] = {"tracker": "Read tracker"}
-    assert await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "ready"
     assert scenario.checks == [{}]
 
 
@@ -158,7 +158,7 @@ async def test_missing_saved_configuration_does_not_prepare_guest_source() -> No
     scenario = ReadinessScenario()
     scenario.saved = PortableReadinessMissing.NOT_READY
 
-    assert not await scenario.service().establish(scenario.connector_id)
+    assert await scenario.service().recheck(scenario.connector_id) == "not_ready"
     assert scenario.prepared_sources == []
     assert scenario.checks == []
 
@@ -168,11 +168,11 @@ async def test_unavailable_catalog_and_source_cannot_prepare_guest_source() -> N
     scenario = ReadinessScenario()
     service = scenario.service()
     scenario.source_available = False
-    assert not await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "not_ready"
 
     scenario.source_available = True
     scenario.inventory = ManagedToolInventoryUnavailable.NOT_SAVED
-    assert not await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "not_ready"
     assert await service.prepare_pinned(scenario.connector_id) is PortableReadinessMissing.NOT_READY
     assert scenario.prepared_sources == []
     assert scenario.checks == []
@@ -187,7 +187,7 @@ async def test_unaddressable_catalog_cannot_prepare_guest_source(operation_name:
     ))
     service = scenario.service()
 
-    assert not await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "not_ready"
     assert await service.prepare_pinned(scenario.connector_id) is PortableReadinessMissing.NOT_READY
     assert scenario.prepared_sources == []
     assert scenario.checks == []
@@ -209,7 +209,7 @@ async def test_prepared_manifest_must_match_supported_pinned_tool_catalog(mismat
         case "schema":
             tool["input_schema"] = {"type": "array"}
 
-    assert not await scenario.service().establish(scenario.connector_id)
+    assert await scenario.service().recheck(scenario.connector_id) == "not_ready"
     assert scenario.checks == []
 
 
@@ -224,7 +224,7 @@ async def test_rejected_or_unavailable_check_never_records_readiness(
     scenario = ReadinessScenario()
     scenario.checked_result = failure
 
-    assert not await scenario.service().establish(scenario.connector_id)
+    assert await scenario.service().recheck(scenario.connector_id) == ("not_ready" if is_rejection else "unavailable")
     assert scenario.ready is PortableReadinessMissing.NOT_READY
     assert isinstance(scenario.saved, SavedConfigurationGeneration)
     assert scenario.rejected_generations == ([scenario.saved.generation] if is_rejection else [])
@@ -234,10 +234,10 @@ async def test_rejected_or_unavailable_check_never_records_readiness(
 async def test_failed_recheck_withdraws_previous_readiness() -> None:
     scenario = ReadinessScenario()
     service = scenario.service()
-    assert await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "ready"
     scenario.checked_result = ConnectorConfigurationCheckResult(valid=False)
 
-    assert not await service.establish(scenario.connector_id)
+    assert await service.recheck(scenario.connector_id) == "not_ready"
     assert scenario.ready is PortableReadinessMissing.NOT_READY
 
 
@@ -254,7 +254,7 @@ async def test_managed_check_rejects_unbounded_regex_schema(direction: str) -> N
     else:
         scenario.manifest["tools"][0]["output_schema"] = regex_schema
 
-    assert not await scenario.service().establish(scenario.connector_id)
+    assert await scenario.service().recheck(scenario.connector_id) == "not_ready"
     assert scenario.checks == []
 
 
@@ -263,7 +263,7 @@ async def test_check_result_cannot_mark_a_replacement_generation_ready() -> None
     scenario = ReadinessScenario()
     scenario.on_check = scenario.replace_configuration
 
-    assert not await scenario.service().establish(scenario.connector_id)
+    assert await scenario.service().recheck(scenario.connector_id) == "not_ready"
     assert scenario.ready is PortableReadinessMissing.NOT_READY
 
 

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import Optional
 
@@ -5,6 +6,8 @@ import pytest
 from fastapi import APIRouter, FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from starlette.routing import Route
+from starlette.types import Message, Receive, Scope, Send
 
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.diagnostics import ApplicationFailure
@@ -221,6 +224,32 @@ def test_records_5xx_and_preserves_route_exception() -> None:
     with pytest.raises(RuntimeError, match="route failed"):
         TestClient(create_test_app(recorder, application_failures=create_application_failure_signal())).get("/exception")
 
+    assert recorder.metric_samples()[0].labels["status_class"] == "5xx"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send_error", [OSError, asyncio.CancelledError])
+async def test_rejected_response_start_does_not_record_success(send_error: type[BaseException]) -> None:
+    original_error = send_error()
+
+    async def application(scope: Scope, receive: Receive, send: Send) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+
+    async def unused_receive() -> Message:
+        pytest.fail("The metrics middleware must not read the request body")
+
+    async def failed_send(message: Message) -> None:
+        raise original_error
+
+    recorder = InMemoryRestMetricsRecorder()
+    middleware = AdminRestMetricsMiddleware(
+        application, recorder, [Route("/items/{item_id}", Response)], "", CapturingApplicationFailures(),
+    )
+
+    with pytest.raises(send_error) as failure:
+        await middleware({"type": "http", "method": "GET", "path": "/items/private-id"}, unused_receive, failed_send)
+
+    assert failure.value is original_error
     assert recorder.metric_samples()[0].labels["status_class"] == "5xx"
 
 

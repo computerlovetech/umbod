@@ -117,6 +117,31 @@ async def test_protocol_metrics_preserve_full_request_outcome(
 
 
 @pytest.mark.asyncio
+async def test_non_returning_list_tools_is_never_recorded_as_success() -> None:
+    class RequestAborted(BaseException):
+        pass
+
+    recorder = RecordingMetrics(failing=True)
+    middleware = McpProtocolMetricsMiddleware(recorder, clock=ManualClock())
+    original_error = RequestAborted("private request details")
+
+    async def list_tools(
+        context: MiddlewareContext[mt.ListToolsRequest],
+    ) -> Sequence[Tool]:
+        raise original_error
+
+    with pytest.raises(RequestAborted) as failure:
+        await middleware.on_list_tools(
+            MiddlewareContext(message=mt.ListToolsRequest(), method=ProtocolMethod.LIST_TOOLS.value),
+            list_tools,
+        )
+
+    assert failure.value is original_error
+    assert [request.outcome for request in recorder.requests] == [ProtocolOutcome.ERROR]
+    assert recorder.lists == []
+
+
+@pytest.mark.asyncio
 async def test_real_mcp_client_records_initialize_and_listing_without_tool_identity_labels() -> None:
     recorder = RecordingMetrics()
     port: McpProtocolMetricsRecorder = recorder

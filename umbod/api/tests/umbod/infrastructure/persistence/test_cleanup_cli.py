@@ -202,6 +202,52 @@ async def test_readiness_cancellation_shuts_down_runtime() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_during_readiness", [False, True])
+async def test_repeated_cancellation_preserves_first_cancellation_and_shutdown_evidence(
+    cancel_during_readiness: bool,
+) -> None:
+    readiness_started = asyncio.Event()
+    shutdown_started = asyncio.Event()
+    finish_shutdown = asyncio.Event()
+
+    class BlockingShutdownRuntime(TrackingRuntime):
+        async def ensure_ready(self) -> None:
+            await super().ensure_ready()
+            readiness_started.set()
+            if cancel_during_readiness:
+                await asyncio.Event().wait()
+
+        async def shutdown(self) -> None:
+            shutdown_started.set()
+            await finish_shutdown.wait()
+            await super().shutdown()
+
+    runtime = BlockingShutdownRuntime()
+    runtime.fail_shutdown = True
+    failures = CapturingApplicationFailures()
+    task = asyncio.create_task(run_cleanup(AppConfig(), runtime, failures))
+    if cancel_during_readiness:
+        await readiness_started.wait()
+        assert task.cancel("readiness cancelled")
+    await shutdown_started.wait()
+    try:
+        assert task.cancel("shutdown cancelled")
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert task.cancel("shutdown cancelled again")
+    finally:
+        finish_shutdown.set()
+        message = "readiness cancelled" if cancel_during_readiness else "shutdown cancelled"
+        with pytest.raises(asyncio.CancelledError, match=f"^{message}$"):
+            await task
+
+    assert runtime.calls == ["ready", "shutdown"]
+    [failure] = failures.events
+    assert failure.kind is ApplicationFailureKind.CLEANUP_INVOCATION
+    assert "SECRET" not in failure.model_dump_json()
+
+
+@pytest.mark.asyncio
 async def test_cancellation_propagates_and_runtime_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     runtime = TrackingRuntime()
     started = asyncio.Event()

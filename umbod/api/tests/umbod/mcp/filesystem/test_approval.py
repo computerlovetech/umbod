@@ -326,7 +326,7 @@ def test_codec_rejects_changed_bindings_and_invalid_state(mutation: str) -> None
     if mutation == "extra":
         payload["extra"] = "unexpected"
     state = "invalid-json" if mutation == "malformed" else json.dumps(payload)
-    with pytest.raises(FileDeletionApprovalDenied):
+    with pytest.raises(FileDeletionApprovalDenied, match="^File deletion approval state invalid$"):
         codec.verify(state, caller, command, client)
 
 

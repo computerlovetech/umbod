@@ -282,7 +282,7 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
         DatabasePinnedPortableSourceReader(database),
         guest,
         DatabaseManagedPortableReadinessStore(database),
-    ).establish(connector_id)
+    ).recheck(connector_id) == "ready"
     guest.prepared_sources.clear()
     identity = portable_permission_id(connector_id)
     publishing = await create_connector_publishing_store(database)

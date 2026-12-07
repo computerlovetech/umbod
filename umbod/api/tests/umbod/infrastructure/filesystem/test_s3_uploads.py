@@ -166,11 +166,30 @@ async def test_admission_rejects_storage_cap_and_expired_deadline_without_sdk(ex
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("code", ["NoSuchKey", "404", "AccessDenied", "403", "SlowDown"])
+@pytest.mark.parametrize("code", ["NoSuchKey", "404", "NotFound", "NoSuchBucket", "AccessDenied", "403", "SlowDown"])
 async def test_only_missing_object_errors_map_to_pending_conflict(code: str) -> None:
     backend = TransferBackend()
     backend.failure = "sdk:" + code
-    expected = UploadConflict if code in ("NoSuchKey", "404") else StorageFailure
+    expected = UploadConflict if code in ("NoSuchKey", "404", "NotFound") else StorageFailure
     with pytest.raises(expected) as error:
         await S3UploadTransfer(configuration(), backend.provider).verify_transfer(transfer_request())
     assert "secret" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_missing_like_client_exit_error_is_a_storage_failure_not_upload_conflict() -> None:
+    backend = TransferBackend()
+    backend.objects["a" * 32] = b"abc"
+
+    @asynccontextmanager
+    async def provider() -> AsyncIterator[S3Client]:
+        async with backend.provider() as client:
+            yield client
+        raise ClientError({"Error": {"Code": "NotFound", "Message": "secret storage URL"}}, "CloseClient")
+
+    with pytest.raises(StorageFailure, match="^Cannot verify upload content$") as error:
+        await S3UploadTransfer(configuration(), provider).verify_transfer(transfer_request())
+
+    assert error.value.__cause__ is None
+    assert error.value.__suppress_context__
+    assert backend.bodies[0].closed

@@ -35,10 +35,65 @@
     "expected": {"python.no-contextlib-suppress":{"7":1,"9":1,"11":1,"13":1,"15":1}}
   },
   {
+    "name": "catch-all-handlers",
+    "source": "try: operation()\nexcept OSError: recover()\nexcept Exception as error: recover()\nelse: complete()\nfinally: close()\n\ntry: operation()\nexcept builtins.BaseException: recover()\n\ntry: operation()\nexcept (\n    OSError,\n    Exception,\n) as error: recover()\n\ntry: operation()\nexcept (BaseException): recover()\n\ntry: operation()\nexcept* Exception as error: recover()\n",
+    "expected": {"python.no-catch-all": {"8": 1, "11": 1, "17": 1, "20": 1}}
+  },
+  {
+    "name": "catch-all-cleanup-preserves-the-original-exception",
+    "source": "try: operation()\nexcept BaseException:\n    await_cleanup()\n    if needs_reset:\n        reset()\n    raise\n\ntry: operation()\nexcept (OSError, Exception):\n    report(\n        'return and raise are words in a message',\n    )\n    raise  # Keep traceback\n\ntry: operation()\nexcept: raise\n",
+    "expected": {"python.review-reraise-only-handler": {"16": 1}}
+  },
+  {
+    "name": "catch-all-reraise-exemption-requires-unconditional-bare-raise",
+    "source": "def process() -> None:\n    try: operation()\n    except BaseException:\n        if failed:\n            return\n        raise\n\ntry: operation()\nexcept Exception:\n    if failed:\n        raise\n    recover()\n\ntry: operation()\nexcept Exception as error:\n    close()\n    raise error\n\ntry: operation()\nexcept Exception:\n    report('''\n    raise\n    ''')\n\ntry: operation()\nexcept Exception:\n    close()\n    raise ReplacementError() from None\n",
+    "expected": {"python.no-catch-all": {"3": 1, "9": 1, "15": 1, "20": 1, "26": 1}}
+  },
+  {
+    "name": "catch-all-semicolon-and-f-string-cleanup",
+    "source": "try: operation()\nexcept Exception: cleanup(); raise\n\ntry: operation()\nexcept Exception:\n    cleanup(f\"{status:#x}\"); raise\n\ntry: operation()\nexcept Exception:\n    if critical: cleanup(); raise\n\ntry: operation()\nexcept OSError: repair(f\"{status:#x}\")\nexcept Exception: report()\n",
+    "expected": {"python.no-catch-all": {"9": 1}}
+  },
+  {
+    "name": "final-catch-all-pass-is-still-flagged",
+    "source": "try: operation()\nexcept OSError: recover()\nexcept Exception: pass\n\ntry: operation()\nexcept OSError: recover()\nexcept Exception:\n    # Ignored\n    pass\n    pass\n\ntry: operation()\nexcept OSError: recover()\nexcept Exception:\n    pass\n    report()\n",
+    "expected": {"python.no-catch-all": {"3": 1, "7": 1}, "python.no-except-pass": {"3": 1, "9": 1, "10": 1}}
+  },
+  {
+    "name": "final-exception-fallback-after-specific-handlers",
+    "source": "try: operation()\nexcept LookupError: recover()\nexcept (\n    OSError,  # Expected storage errors\n    ValueError,\n) as error:\n    recover(\nerror,\n    )\nexcept builtins.Exception as fallback:\n    report(fallback)\nfinally: close()\n\ntry: operation()\nexcept ValueError: recover()\nexcept ((Exception)): report()",
+    "expected": {}
+  },
+  {
+    "name": "exception-fallback-requires-a-prior-specific-sibling-and-must-be-last",
+    "source": "try: operation()\nexcept ValueError: recover()\ntry: operation()\nexcept Exception: report()\n\ntry: operation()\nexcept Exception: report()\nexcept ValueError: recover()\n\ntry: operation()\nexcept OSError: recover()\nexcept Exception: report()\nexcept ValueError: recover()\n\ntry: operation()\nexcept (OSError, BaseException): recover()\nexcept Exception: report()\n\ntry: operation()\nexcept OSError: recover()\nexcept Exception:\n    try: operation()\n    except Exception: report()\n\ntry:\n    fake = '''\nexcept ValueError: recover()\n    '''\nexcept Exception: report()\n\ntry: operation()\nexcept OSError: recover()\nexcept (Exception, ValueError): report()\n",
+    "expected": {"python.no-catch-all": {"4": 1, "7": 1, "12": 1, "16": 1, "17": 1, "23": 1, "29": 1, "33": 1}}
+  },
+  {
+    "name": "exception-fallback-ignores-handler-text-inside-an-f-string",
+    "source": "try:\n    fake = f\"\"\"{f\"\"\"\nexcept ValueError: recover()\n\"\"\"}\"\"\"\nexcept Exception: report()\n\ntry: operation()\nexcept ValueError:\n    report(f\"value: {payload[\"#\"]}\")\nexcept Exception: report()\n\ntry: operation()\nexcept ((OSError), Exception): report()\n",
+    "expected": {"python.no-catch-all": {"5": 1, "13": 1}}
+  },
+  {
+    "name": "specific-handler-does-not-exempt-base-or-starred-fallbacks",
+    "source": "try: operation()\nexcept OSError: recover()\nexcept BaseException: report()\n\ntry: operation()\nexcept* OSError: recover()\nexcept* Exception: report()\n",
+    "expected": {"python.no-catch-all": {"3": 1, "7": 1}}
+  },
+  {
+    "name": "continued-and-nested-catch-all-handlers",
+    "source": "try: operation()\nexcept \\\n    Exception as error: recover()\n\ntry: operation()\nexcept \\\n    : recover()\n\ntry: operation()\nexcept ((BaseException)): recover()\n\ntry: operation()\nexcept (  # nosemgrep: python.no-catch-all\n    OSError, Exception,\n): recover()\n",
+    "expected": {"python.no-catch-all": {"2": 1, "6": 1, "10": 1}}
+  },
+  {
+    "name": "specific-and-documented-handlers",
+    "source": "try: operation()\nexcept (OSError, ValueError): recover()\nexcept custom.Exception: recover()\nexcept ExceptionGroup: recover()\nfinally: close()\n\ntry: operation()\nexcept Exception:  # nosemgrep: python.no-catch-all\n    recover()\n\ntext = '''\ntry: operation()\nexcept Exception: recover()\nexcept: recover()\n'''\n",
+    "expected": {}
+  },
+  {
     "name": "except-pass-only-handlers",
     "path": "packages/umbod-sdk/src/probe.py",
     "source": "try:\n    operation()\nexcept (\n    OSError,\n    ValueError,\n) as error:\n    # Optional operation\n    pass\nexcept LookupError:\n    recover()\nexcept:\n    pass\nelse:\n    complete()\nfinally:\n    close()\n\ntry: operation()\nexcept* OSError: pass\n\ntry: operation()\nexcept ValueError: pass; pass\n\ndef nested() -> None:\n    try: operation()\n    except OSError:\n        pass\n        pass\n",
-    "expected": {"python.no-except-pass": {"8": 1, "12": 1, "19": 1, "22": 2, "27": 1, "28": 1}}
+    "expected": {"python.no-catch-all": {"11": 1}, "python.no-except-pass": {"8": 1, "12": 1, "19": 1, "22": 2, "27": 1, "28": 1}}
   },
   {
     "name": "except-pass-on-continued-lines",

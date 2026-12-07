@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 
 import aiosqlite
 
@@ -13,6 +14,7 @@ from umbod.core.persistence import (
     PersistenceReadiness,
     PersistenceRuntime,
 )
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure.connections import ConnectionProvider
 from umbod.infrastructure.persistence.inmemory.database import InMemoryDatabase
 from umbod.infrastructure.persistence.schema_preparation import prepare_application_schema
@@ -79,8 +81,11 @@ class SQLitePersistenceRuntime:
         return self
 
     async def ensure_ready(self) -> None:
-        await self._connections.initialize()
-        await self._schema_readiness.ensure_ready()
+        try:
+            await self._connections.initialize()
+            await self._schema_readiness.ensure_ready()
+        except (OSError, sqlite3.Error):
+            raise PersistenceStartupError("SQLite database could not be made ready") from None
 
     async def shutdown(self) -> None:
         await self._connections.close()

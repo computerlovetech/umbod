@@ -239,6 +239,24 @@ async def test_observation_setup_failure_does_not_prevent_execution() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('original', [RuntimeError('private-operation-failure'), asyncio.CancelledError()])
+async def test_observation_completion_failure_preserves_operation_error(original: BaseException) -> None:
+    observed = observation()
+
+    async def fail(context: MiddlewareContext[mt.ReadResourceRequestParams]) -> ResourceResult:
+        observed.clock.failing = True
+        raise original
+
+    with pytest.raises(type(original)) as raised:
+        await observed.middleware.on_read_resource(resource_context(), fail)
+
+    assert raised.value is original
+    assert observed.events == []
+    assert len(observed.failures.events) == 1
+    assert 'private-observation-failure' not in observed.failures.events[0].model_dump_json()
+
+
+@pytest.mark.asyncio
 async def test_concurrent_operations_retain_isolated_correlation() -> None:
     observed = observation()
 

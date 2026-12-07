@@ -60,6 +60,19 @@ async def test_normalized_write_persists_header_source_and_one_operation(store: 
     assert operation.summary.tags == ('items',)
 
 
+async def test_delete_connector_removes_imported_catalog_and_operations(store: OpenApiConnectorStore, database: Database) -> None:
+    catalog = _catalog('catalog-1', 'listItems')
+    await store.replace_current_catalog(ReplaceCurrentOpenApiCatalog(connector=_connector(), catalog=catalog))
+
+    await store.delete_connector('connector')
+
+    assert await store.list_connectors() == ()
+    assert await store.read_current_catalog_header('connector') is None
+    assert await store.read_operation('connector', 'listItems') is None
+    async with database.read_session() as session:
+        assert await session.find_many(CATALOG_SOURCE_TABLE, Query(NoFilter(), AllFields(), Unordered())) == ()
+
+
 async def test_header_read_propagates_persistence_decoding_failure(store: OpenApiConnectorStore, database: Database) -> None:
     await store.replace_current_catalog(ReplaceCurrentOpenApiCatalog(connector=_connector(), catalog=_catalog('catalog-1', 'listItems')))
     failure = PersistenceDecodingError('openapi_current_catalog_headers', 'operation_ids', ValueError('invalid JSON'))

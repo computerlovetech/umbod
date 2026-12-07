@@ -1,4 +1,5 @@
 import asyncio
+from typing import Literal
 from uuid import UUID
 
 import pytest
@@ -7,6 +8,7 @@ from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.usage.models import BuiltinUsageToolTarget, UsageRecord, UsageTool
 from umbod.mcp.usage.statistics import UsageDropReason, UsageObservations
 from umbod.core.usage.otel import serialize_usage_otel
+from umbod.mcp.usage import writer as writer_module
 from umbod.mcp.usage.writer import UsageWriteBehind
 
 from .conftest import FailureCollector, MemoryUsageWriter, UsageHarness
@@ -25,6 +27,46 @@ async def test_canonical_tool_metadata_counts_towards_byte_admission(harness: Us
     await harness.runtime.stop()
     assert harness.runtime.statistics.accepted == 0
     assert dict(harness.runtime.statistics.dropped)[UsageDropReason.OVERSIZED] == 1
+    assert harness.writer.batches == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('representation', ['otel', 'tool'])
+async def test_unencodable_usage_projection_is_discarded_with_safe_evidence(
+    harness: UsageHarness, record: UsageRecord, representation: Literal['otel', 'tool'],
+) -> None:
+    unencodable = record.model_copy(update={
+        'service_name': 'SECRET\ud800',
+    } if representation == 'otel' else {
+        'tool': record.tool.model_copy(update={'kind': 'SECRET\ud800'}),
+    })
+    harness.runtime.start()
+    try:
+        harness.runtime.enqueue(unencodable)
+    finally:
+        await harness.runtime.stop()
+
+    assert dict(harness.runtime.statistics.dropped)[UsageDropReason.PROJECTION] == 1
+    assert harness.writer.batches == []
+    assert 'SECRET' not in repr(harness.failures.events)
+
+
+@pytest.mark.asyncio
+async def test_serializer_defect_is_not_reported_as_a_projection_drop(
+    harness: UsageHarness, record: UsageRecord, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken_serializer(observed: UsageRecord) -> str:
+        raise RuntimeError('serializer defect')
+
+    monkeypatch.setattr(writer_module, 'serialize_usage_otel', broken_serializer)
+    harness.runtime.start()
+    try:
+        with pytest.raises(RuntimeError, match='serializer defect'):
+            harness.runtime.enqueue(record)
+    finally:
+        await harness.runtime.stop()
+
+    assert dict(harness.runtime.statistics.dropped)[UsageDropReason.PROJECTION] == 0
     assert harness.writer.batches == []
 
 

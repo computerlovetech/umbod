@@ -35,7 +35,7 @@ class SafeOAuthHttpTransport:
             parts = validated_url(command.url)
             with anyio.fail_after(10):
                 await resolve_checked_addresses(parts.hostname, parts.port or 443, self._address_policy.validate)
-        except Exception as error:
+        except (OSError, ValueError) as error:
             raise OAuthTransportFailure(adapter_failure_evidence(error, "discovery")) from None
 
     async def request(self, command: OAuthHttpRequest) -> OAuthHttpResponse:

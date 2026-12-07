@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from umbod.cli import telemetry
 from umbod.cli.main import app
 from umbod.config import AppConfig
+from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.core.telemetry.analytics.backfill import (
     BackfillSelectionLimitExceeded,
     BackfillWindow,
@@ -17,6 +18,7 @@ from umbod.core.telemetry.analytics.backfill import (
     ReplayBatch,
     ReplaySummary,
 )
+from umbod.core.telemetry.analytics.replay import ReplayArchiveUnavailable, ReplayNormalizationFailed
 
 _WINDOW = ("--from", "2026-02-01T13:00:00+01:00", "--to", "2026-02-01T13:01:00+01:00")
 _RECEIVED_AT = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
@@ -31,7 +33,7 @@ class InMemoryBackfillStore:
         self.applies: list[int] = []
         self.runs: list[tuple[AppConfig, bool]] = []
         self.closed: bool = False
-        self.failing_batch_id: int | None = None
+        self.batch_failures: dict[int, Exception] = {}
 
     @asynccontextmanager
     async def open(self, config: AppConfig, *, apply: bool) -> AsyncIterator[LogArchiveBackfillStore]:
@@ -56,8 +58,8 @@ class InMemoryBackfillStore:
         return self._summarize(batch)
 
     def _summarize(self, batch: ReplayBatch) -> ReplaySummary:
-        if batch.batch_id == self.failing_batch_id:
-            raise RuntimeError(_PRIVATE_DETAIL)
+        if batch.batch_id in self.batch_failures:
+            raise self.batch_failures[batch.batch_id]
         return ReplaySummary(batch_id=batch.batch_id, received_at=_RECEIVED_AT, record_count=5)
 
 
@@ -134,16 +136,33 @@ def test_backfill_limit_overflow_fails_before_any_apply_and_closes_runtime(
     assert backfill_store.closed
 
 
+@pytest.mark.parametrize("failure", [ReplayArchiveUnavailable, ReplayNormalizationFailed, TelemetryAnalyticsUnavailable])
 def test_backfill_stops_after_first_failure_reports_progress_and_closes_runtime(
-    backfill_store: InMemoryBackfillStore,
+    backfill_store: InMemoryBackfillStore, failure: type[Exception],
 ) -> None:
-    backfill_store.failing_batch_id = 43
+    backfill_store.batch_failures[43] = failure(_PRIVATE_DETAIL)
 
     result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, "--apply"])
 
     assert result.exit_code == 1
     assert "Apply stopped at batch_id=43: 1 of 3 batch(es) completed." in result.stderr
     assert "Check the server configuration" not in result.stderr
+    assert _PRIVATE_DETAIL not in result.output
+    assert backfill_store.applies == [42, 43]
+    assert backfill_store.closed
+
+
+def test_backfill_sanitizes_unexpected_batch_failures_at_the_command_boundary(
+    backfill_store: InMemoryBackfillStore,
+) -> None:
+    backfill_store.batch_failures[43] = RuntimeError(_PRIVATE_DETAIL)
+
+    result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, "--apply"])
+
+    assert result.exit_code == 1
+    assert "Apply stopped at batch_id=43: 1 of 3 batch(es) completed." in result.stderr
+    assert "Check the server configuration" not in result.stderr
+    assert "Apply complete" not in result.stdout
     assert _PRIVATE_DETAIL not in result.output
     assert backfill_store.applies == [42, 43]
     assert backfill_store.closed

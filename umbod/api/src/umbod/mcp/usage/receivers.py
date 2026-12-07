@@ -2,6 +2,8 @@ import math
 from re import fullmatch
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from umbod.core.usage.models import BuiltinUsageToolTarget, UnavailableUsageTool, UnavailableUsageToolTarget, UsageKind, UsageOutcome, UsageOwner, UsageRecord, UsageTool
 from umbod.mcp.signals.capabilities import McpCapabilityCompleted, McpCapabilityMethod
 from umbod.mcp.signals.events import McpInvocationActor, McpInvocationCorrelation, McpToolInvocationCompleted
@@ -30,21 +32,27 @@ class UsageCompletionProjection:
         owner = actor.usage_owner
         if not isinstance(owner, UsageOwner):
             return
+        duration = max(0.0, duration_ms)
+        duration_ns = duration * 1_000_000
+        if not math.isfinite(duration_ms) or not math.isfinite(duration_ns) or outcome not in UsageOutcome:
+            self._admission.projection_failed()
+            return
+        trace = _correlation_id(correlation.trace_id, 32) if isinstance(correlation, McpInvocationCorrelation) else ''
+        span = _correlation_id(correlation.span_id or '', 16) if isinstance(correlation, McpInvocationCorrelation) and trace else ''
+        occurred_at = started_at + int(duration_ns)
+        event_id = uuid4()
+        observed_at = self._clock()
         try:
-            if not math.isfinite(duration_ms):
-                raise ValueError('Invalid usage duration')
-            duration = max(0.0, duration_ms)
-            trace = _correlation_id(correlation.trace_id, 32) if isinstance(correlation, McpInvocationCorrelation) else ''
-            span = _correlation_id(correlation.span_id or '', 16) if isinstance(correlation, McpInvocationCorrelation) and trace else ''
             record = UsageRecord(
-                event_id=uuid4(), owner_id=owner.owner_id, tool=tool,
-                occurred_at_unix_nano=started_at + int(duration * 1_000_000),
-                observed_at_unix_nano=self._clock(), kind=kind, outcome=UsageOutcome(outcome),
+                event_id=event_id, owner_id=owner.owner_id, tool=tool,
+                occurred_at_unix_nano=occurred_at, observed_at_unix_nano=observed_at,
+                kind=kind, outcome=UsageOutcome(outcome),
                 duration_ms=duration, service_name=self._service_name, trace_id=trace, span_id=span,
             )
-            self._admission.enqueue(record)
-        except Exception:
+        except ValidationError:
             self._admission.projection_failed()
+            return
+        self._admission.enqueue(record)
 
 
 class InvocationUsageReceiver:

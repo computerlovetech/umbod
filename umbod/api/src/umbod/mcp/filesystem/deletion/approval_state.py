@@ -1,7 +1,7 @@
 from collections.abc import Callable
 from typing import Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, ValidationError
 
 from umbod.proxies import Model
 from umbod.core.callers import CallerContext, CallerSnapshot
@@ -56,13 +56,13 @@ class FileDeletionApprovalStateCodec:
     ) -> FileDeletionApprovalState:
         try:
             state = FileDeletionApprovalState.model_validate_json(token)
-            if (
-                state.caller != caller.caller
-                or state.command != command
-                or state.client_id != client_id
-                or self._clock() >= state.expires_at
-            ):
-                raise FileDeletionApprovalDenied("File deletion approval state invalid")
-            return state
-        except Exception:
+        except ValidationError:
             raise FileDeletionApprovalDenied("File deletion approval state invalid") from None
+        if (
+            state.caller != caller.caller
+            or state.command != command
+            or state.client_id != client_id
+            or self._clock() >= state.expires_at
+        ):
+            raise FileDeletionApprovalDenied("File deletion approval state invalid")
+        return state

@@ -98,10 +98,10 @@ class McpCapabilityCompletionMiddleware(Middleware):
         try:
             result = await call_next(context)
         except CancelledError as error:
-            self._finish_failure(observation, error)
+            self._finish(observation, error)
             raise
         except Exception as error:
-            self._finish_failure(observation, error)
+            self._finish(observation, error)
             raise
         self._finish(observation, McpCapabilitySucceeded())
         return result
@@ -120,28 +120,14 @@ class McpCapabilityCompletionMiddleware(Middleware):
             started_monotonic=self._clock(),
         )
 
-    def _finish_failure(self, observation: _Observation, error: BaseException) -> None:
-        try:
-            if isinstance(error, CancelledError):
-                result: McpCapabilityResult = McpCapabilityCancelled(_bounded_evidence(error))
-            else:
-                category = _failure_category(error)
-                evidence = (
-                    _bounded_evidence(error)
-                    if category == McpCapabilityFailureCategory.UNEXPECTED_ERROR
-                    else InvocationRejectedFailure(InvocationFailureOrigin.CLIENT_INPUT)
-                )
-                result = McpCapabilityFailed(category, evidence)
-            self._finish(observation, result)
-        except Exception as observation_error:
-            self._report_failure(observation_error)
-
-    def _finish(self, observation: _Observation, result: McpCapabilityResult) -> None:
+    def _finish(
+        self, observation: _Observation, outcome: McpCapabilitySucceeded | CancelledError | Exception,
+    ) -> None:
         try:
             self._publisher.send(McpCapabilityCompleted(
                 method=observation.method,
                 target=observation.target,
-                result=result,
+                result=_completion_result(outcome),
                 duration_ms=max(0.0, (self._clock() - observation.started_monotonic) * 1000),
                 correlation=observation.correlation,
                 actor=observation.actor,
@@ -163,6 +149,20 @@ def _target(message: object) -> McpCapabilityTarget:
     if isinstance(message, mt.GetPromptRequestParams):
         return prompt_target(message.name)
     return McpCapabilityDiscoveryTarget()
+
+
+def _completion_result(outcome: McpCapabilitySucceeded | CancelledError | Exception) -> McpCapabilityResult:
+    if isinstance(outcome, McpCapabilitySucceeded):
+        return outcome
+    if isinstance(outcome, CancelledError):
+        return McpCapabilityCancelled(_bounded_evidence(outcome))
+    category = _failure_category(outcome)
+    evidence = (
+        _bounded_evidence(outcome)
+        if category == McpCapabilityFailureCategory.UNEXPECTED_ERROR
+        else InvocationRejectedFailure(InvocationFailureOrigin.CLIENT_INPUT)
+    )
+    return McpCapabilityFailed(category, evidence)
 
 
 def _failure_category(error: BaseException) -> McpCapabilityFailureCategory:

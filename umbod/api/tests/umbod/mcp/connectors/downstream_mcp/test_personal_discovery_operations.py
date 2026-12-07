@@ -73,14 +73,6 @@ class PausedReader(CountingReader):
         return await self.reader.read(query)
 
 
-class FailingOnceReader(CountingReader):
-    async def read(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
-        self.queries.append(query)
-        if len(self.queries) == 1:
-            raise RuntimeError("Owner state unavailable")
-        return await self.reader.read(query)
-
-
 class PausedReadSession:
     def __init__(self, session: ReadSession, started: asyncio.Event, resume: asyncio.Event) -> None:
         self.session = session
@@ -255,17 +247,36 @@ async def test_writer_can_disable_owner_while_discovery_snapshot_is_paused(runti
 
 
 @pytest.mark.asyncio
-async def test_failed_owner_read_cleans_up_and_next_operation_retries(runtime_case: RuntimeCase) -> None:
+async def test_gateway_search_reports_sanitized_snapshot_outage_and_retries(
+    runtime_case: RuntimeCase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     execution = await execution_case(runtime_case)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
-    async with provider.discovery_operation() as operation:
-        owner = operation.owner
-    reader = FailingOnceReader(owner.reader)
-    owner.reader = reader
-    with pytest.raises(RuntimeError, match="Owner state unavailable"):
-        await provider.list_tools()
-    assert len(await provider.list_tools()) == 1
-    assert len(reader.queries) == 2
+    public = FastMCP("personal-outage", middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])
+    signals = invocation_signals(InMemoryMcpMetricsRecorder())
+    await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], connector_tool_runtime_state_store=enabled_native_tool_states(), connector_tool_exposure_mode="gateway")
+    cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
+
+    read_session = runtime_case.database.read_session
+
+    @asynccontextmanager
+    async def failing_read_session() -> AsyncIterator[ReadSession]:
+        async with read_session() as session:
+            yield session
+        raise RuntimeError("private database failure sentinel")
+
+    async with Client(public) as client:
+        arguments = {"query": "read", "limit": 50}
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime_case.database, "read_session", failing_read_session)
+            failure = await client.call_tool_mcp("search_tools", arguments)
+            assert failure.is_error
+            assert "Personal tools are temporarily unavailable" in failure.content[0].text
+            assert "private database failure sentinel" not in str(failure.model_dump())
+        recovered = await client.call_tool_mcp("search_tools", arguments)
+        assert not recovered.is_error
+        assert len(recovered.structured_content["matches"]) == 1
 
 
 @pytest.mark.asyncio

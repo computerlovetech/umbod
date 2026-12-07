@@ -267,6 +267,15 @@ class OpenApiConnectorStoreService:
             )
             if deleted == 0:
                 raise KeyError(connector_id)
+            await session.delete(
+                self._headers, DeleteQuery(Equals(CURRENT_CATALOG_HEADER_CONNECTOR_ID, connector_id)),
+            )
+            await session.delete(
+                self._sources, DeleteQuery(Equals(CATALOG_SOURCE_CONNECTOR_ID, connector_id)),
+            )
+            await session.delete(
+                self._operations, DeleteQuery(Equals(CATALOG_OPERATION_CONNECTOR_ID, connector_id)),
+            )
             await delete_connector_invocation_policies(session, "openapi", connector_id)
             await append_event_in_session(session, connector_discovery_changed_event("openapi", connector_id))
 

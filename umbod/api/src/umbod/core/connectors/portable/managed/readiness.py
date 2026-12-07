@@ -2,7 +2,7 @@ from uuid import UUID
 
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from ..contracts import PortableHttpAccess, PreparedPortableConnector
-from ..ports import PortableExecutionError
+from ..ports import PortableExecutionError, PortableExecutionTimeout
 from ..validation import json_snapshot
 from .catalog_models import SavedConfiguration
 from .evidence import runtime_inventory_tools
@@ -33,9 +33,6 @@ class ManagedPortableReadiness:
         self._source_reader = source_reader
         self._runtime = runtime
         self._store = store
-
-    async def establish(self, connector_id: UUID) -> bool:
-        return await self.recheck(connector_id) == "ready"
 
     async def recheck(self, connector_id: UUID) -> ConfigurationReadinessRecheck:
         try:
@@ -69,6 +66,8 @@ class ManagedPortableReadiness:
     async def prepare_pinned(self, connector_id: UUID) -> PreparedPortableConnector | PortableReadinessMissing:
         try:
             return await self._prepare_pinned(connector_id)
+        except PortableExecutionTimeout:
+            raise
         except (PinnedPortableSourceUnavailable, PortableExecutionError):
             return PortableReadinessMissing.NOT_READY
 

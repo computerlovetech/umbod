@@ -68,6 +68,11 @@ from umbod.core.connectors.downstream_mcp.stores.personal_oauth_schema import (
     PERSONAL_OAUTH_ATTEMPT_TABLE,
     PersonalOAuthAttemptKey,
 )
+from umbod.core.connectors.downstream_mcp.stores.schema import (
+    PERSONAL_CONNECTION_TABLE,
+    PersonalConnectionRecord,
+    PersonalConnectionRecordKey,
+)
 from umbod.core.permissions.stores.schema import (
     CONNECTOR_PERMISSION_TABLE,
 )
@@ -912,6 +917,33 @@ async def test_policy_failure_rolls_back_attempt_and_connection_invalidation(cas
     assert (await case.store.get(case.query)).status == "pending"
     assert (await case.bundle.personal_connections.get(case.query.key)).revision == case.command.expected_revision
     assert (await case.bundle.personal_oauth_configurations.get(PersonalOAuthConfigurationQuery(connector_id="personal"))).policy.revision == "legacy"
+
+
+@pytest.mark.asyncio
+async def test_connection_binding_mismatch_rolls_back_policy_replacement(case: AttemptCase) -> None:
+    await pending(case)
+    current = await case.bundle.personal_connections.get(case.query.key)
+    assert isinstance(current, PersonalConnection)
+    key = PersonalConnectionRecordKey(
+        namespace=current.key.principal.namespace,
+        subject=current.key.principal.subject,
+        connector_id=current.key.connector_id,
+    )
+    unrelated = current.model_copy(update={"key": current.key.model_copy(update={"connector_id": "other"})})
+    row = PersonalConnectionRecord(
+        **key.model_dump(), document=AuthenticatedTextCipher("test-secret").encrypt(unrelated.model_dump_json()),
+    )
+    async with case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.upsert(PERSONAL_CONNECTION_TABLE, UpsertCommand(key=key, row=row))
+
+    configurations = case.bundle.personal_oauth_configurations
+    with pytest.raises(PersonalOAuthConfigurationUnavailable, match="^Personal OAuth configuration unavailable$"):
+        await configurations.replace(ReplacePersonalOAuthConfiguration(
+            connector_id=key.connector_id, expected_revision="legacy", settings=confidential_settings(),
+        ))
+
+    assert (await case.store.get(case.query)).status == "pending"
+    assert (await configurations.get(PersonalOAuthConfigurationQuery(connector_id=key.connector_id))).policy.revision == "legacy"
 
 
 @pytest.mark.asyncio

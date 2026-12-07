@@ -9,8 +9,9 @@ from .personal_oauth_setup_schema import PERSONAL_OAUTH_SETUP_TABLE, PERSONAL_OA
 from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE, PERSONAL_DISCOVERY_CONNECTOR_ID
 from uuid import uuid4
 
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalConnection, Unauthorized
@@ -52,10 +53,10 @@ async def load_personal_oauth_configuration(
     if definition is None:
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable")
     try:
-        personal = uses_personal_oauth(CONNECTOR_DEFINITION_ADAPTER.validate_python(definition.document))
-    except Exception:
+        validated_definition = CONNECTOR_DEFINITION_ADAPTER.validate_python(definition.document)
+    except ValidationError:
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
-    if not personal:
+    if not uses_personal_oauth(validated_definition):
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable")
     row = await session.find_one(
         PERSONAL_OAUTH_CONFIGURATION_TABLE,
@@ -65,11 +66,11 @@ async def load_personal_oauth_configuration(
         return PersonalOAuthConfiguration(connector_id=connector_id, policy=legacy_personal_oauth_policy())
     try:
         configuration = PersonalOAuthConfiguration.model_validate_json(cipher.decrypt(row.document))
-        if configuration.connector_id != connector_id or configuration.policy.revision != row.revision or row.connector_id != connector_id:
-            raise ValueError("Invalid binding")
-        return configuration
-    except Exception:
+    except (ConnectorConfigurationDecryptionError, ValidationError):
         raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
+    if configuration.connector_id != connector_id or configuration.policy.revision != row.revision or row.connector_id != connector_id:
+        raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
+    return configuration
 
 
 async def install_personal_oauth_configuration(
@@ -103,9 +104,9 @@ async def _invalidate_connections(session: DatabaseSession, cipher: TextCipher, 
     for row in rows:
         try:
             current = PersonalConnection.model_validate_json(cipher.decrypt(row.document))
-            if (current.key.principal.namespace, current.key.principal.subject, current.key.connector_id) != (row.namespace, row.subject, connector_id):
-                raise ValueError("Invalid binding")
-        except Exception:
+        except (ConnectorConfigurationDecryptionError, ValidationError):
+            raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
+        if (current.key.principal.namespace, current.key.principal.subject, current.key.connector_id) != (row.namespace, row.subject, connector_id):
             raise PersonalOAuthConfigurationUnavailable("Personal OAuth configuration unavailable") from None
         if isinstance(current.authorization, Unauthorized) and not rotate_unauthorized:
             continue

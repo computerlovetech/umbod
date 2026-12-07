@@ -87,6 +87,22 @@ async def test_source_validation_errors_preserve_identity_after_storage_cleanup(
 
 
 @pytest.mark.asyncio
+async def test_source_error_preserves_its_explicit_cause() -> None:
+    backend = FakeBackend()
+    content: ContentDriver = S3Content(configuration(), backend.provider)
+    cause = ValueError("underlying input failure")
+
+    async def rejected_stream() -> AsyncIterator[bytes]:
+        yield b"data"
+        raise UploadTooLarge() from cause
+
+    with pytest.raises(UploadTooLarge) as caught:
+        await content.put(rejected_stream())
+
+    assert caught.value.__cause__ is cause
+
+
+@pytest.mark.asyncio
 async def test_cancelled_input_after_multipart_started_aborts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -107,13 +123,16 @@ async def test_cancelled_input_after_multipart_started_aborts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("abort_fails", [False, True])
 async def test_repeated_cancellation_during_abort_finishes_cleanup(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, abort_fails: bool,
 ) -> None:
     monkeypatch.setattr("umbod.infrastructure.filesystem.s3_content.PART_SIZE", 8)
     backend = FakeBackend()
     backend.block = "abort"
-    backend.failure = "upload"
+    backend.malformed = "upload"
+    if abort_fails:
+        backend.failure = "abort"
     content: ContentDriver = S3Content(configuration(), backend.provider)
     task = asyncio.create_task(content.put(chunks(b"x" * 19)))
     await asyncio.wait_for(backend.entered.wait(), 2)
@@ -124,8 +143,29 @@ async def test_repeated_cancellation_during_abort_finishes_cleanup(
     with pytest.raises(StorageFailure) as raised:
         await asyncio.wait_for(task, 2)
     assert str(raised.value) == "Cannot store content object"
-    assert raised.value.__notes__ == ["Cancellation occurred while aborting the S3 multipart upload."]
-    assert not backend.uploads
+    expected_notes = ["S3 multipart abort failed."] if abort_fails else []
+    expected_notes.append("Cancellation occurred while aborting the S3 multipart upload.")
+    assert raised.value.__notes__ == expected_notes
+    assert bool(backend.uploads) == abort_fails
+    assert backend.active == 0
+
+
+@pytest.mark.asyncio
+async def test_first_cancellation_takes_precedence_over_late_sdk_failure() -> None:
+    backend = FakeBackend()
+    backend.block = backend.failure = "put"
+    content: ContentDriver = S3Content(configuration(), backend.provider)
+    task = asyncio.create_task(content.put(chunks(b"data")))
+    await asyncio.wait_for(backend.entered.wait(), 2)
+    task.cancel("first cancellation")
+    await asyncio.sleep(0)
+    task.cancel("second cancellation")
+    backend.release.set()
+
+    with pytest.raises(asyncio.CancelledError, match="^first cancellation$") as raised:
+        await asyncio.wait_for(task, 2)
+
+    assert raised.value.__suppress_context__
     assert backend.active == 0
 
 

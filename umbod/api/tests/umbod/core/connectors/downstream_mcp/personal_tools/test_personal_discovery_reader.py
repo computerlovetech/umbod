@@ -1,9 +1,12 @@
-from datetime import timedelta
+import json
+from asyncio import CancelledError
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import timedelta
+from typing import Literal
 
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_audit import DiscoveryReadAudit, RowT, KeyT, ResultT
-from umbod.core.persistence import ReadSession, Table
+from umbod.core.persistence import PersistenceDecodingError, ReadSession, Table, TableIdentity
 from umbod.core.connectors.downstream_mcp.personal.connections import SetPersonalConnectionEnabled
 
 import pytest
@@ -15,12 +18,11 @@ from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizat
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool, replace_policy, save_matches
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.personal.connections.models import CanonicalPrincipal, PersonalConnectionKey
-from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolDiscoveryQuery
-from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
+from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRuntimeUnavailable, PersonalToolDiscoveryQuery
+from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_IDENTITY, PERSONAL_DISCOVERY_TABLE
 from umbod.core.connectors.downstream_mcp.stores.personal_tool_discovery import PersonalToolDiscoveryStore
-from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE
-from umbod.core.connectors.downstream_mcp.stores.schema import PersonalConnectionRecordKey
-from umbod.core.persistence import AllFields, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
+from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_IDENTITY, PERSONAL_TOOL_OBSERVATION_TABLE
+from umbod.core.persistence import AllFields, DeleteQuery, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
 
 __all__ = ["runtime_case"]
 
@@ -75,30 +77,110 @@ async def test_discovery_checks_security_binding_not_display_metadata(runtime_ca
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("invalidity", ["missing", "corrupt", "foreign_owner"])
-async def test_missing_or_corrupt_availability_fails_closed(runtime_case: RuntimeCase, invalidity: str) -> None:
-    from umbod.core.persistence import DeleteQuery
-
+@pytest.mark.parametrize("table", [PERSONAL_DISCOVERY_TABLE, PERSONAL_TOOL_OBSERVATION_TABLE], ids=["availability", "observation"])
+@pytest.mark.parametrize("invalidity", ["missing", "corrupt_ciphertext", "invalid_document", "foreign_owner"])
+async def test_missing_corrupt_or_foreign_discovery_row_is_omitted(
+    runtime_case: RuntimeCase,
+    table: Table[RowT, KeyT],
+    invalidity: str,
+) -> None:
     await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
     async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        rows = await session.find_many(PERSONAL_DISCOVERY_TABLE, Query(filter=NoFilter(), projection=AllFields(), ordering=Unordered()))
-        row = rows[0]
         if invalidity == "missing":
-            await session.delete(PERSONAL_DISCOVERY_TABLE, DeleteQuery(NoFilter()))
+            await session.delete(table, DeleteQuery(NoFilter()))
         else:
+            rows = await session.find_many(table, Query(filter=NoFilter(), projection=AllFields(), ordering=Unordered()))
+            row = rows[0]
             cipher = AuthenticatedTextCipher("runtime-secret")
-            document = row.document
             if invalidity == "foreign_owner":
-                import json
-
-                value = json.loads(cipher.decrypt(document))
+                value = json.loads(cipher.decrypt(row.model_dump()["document"]))
                 value["key"] = PersonalConnectionKey(principal=CanonicalPrincipal(namespace="trusted", subject="foreign"), connector_id="personal").model_dump()
                 document = cipher.encrypt(json.dumps(value))
+            elif invalidity == "invalid_document":
+                document = cipher.encrypt("{}")
             else:
                 document = "corrupt"
-            key = PersonalConnectionRecordKey(namespace=row.namespace, subject=row.subject, connector_id=row.connector_id)
-            await session.upsert(PERSONAL_DISCOVERY_TABLE, UpsertCommand(key=key, row=row.model_copy(update={"document": document})))
-    assert await read_available(runtime_case.bundle, runtime_case.query) == ()
+            key = table.key_codec.model_type.model_validate(row.model_dump(exclude={"document"}))
+            await session.upsert(table, UpsertCommand(key=key, row=row.model_copy(update={"document": document})))
+    healthy_key = await second_connector(runtime_case)
+    query = await discovery_query(runtime_case)
+    reader = runtime_case.bundle.personal_tool_discovery
+    for read in (reader.read, reader.read_available):
+        assert [record.definition.connector_id for record in await read(query)] == [healthy_key.connector_id]
+
+
+class FailingSnapshotReadAudit(DiscoveryReadAudit):
+    def __init__(self, delegate: ReadSession, failed_table: TableIdentity | Literal["entry", "exit"], error: BaseException) -> None:
+        super().__init__(delegate)
+        self._failed_table = failed_table
+        self._error = error
+
+    async def find_one(self, table: Table[RowT, KeyT], query: Query[RowT, ResultT]) -> ResultT | None:
+        if self.reads >= 2 and table.identity == self._failed_table:
+            raise self._error
+        return await super().find_one(table, query)
+
+
+class FailingSnapshotDatabase(AuditedDatabase):
+    def __init__(self, case: RuntimeCase, failure: TableIdentity | Literal["entry", "exit"], error: BaseException) -> None:
+        super().__init__(case.database, discovery_only=True)
+        self._failure = failure
+        self._error = error
+
+    @asynccontextmanager
+    async def read_session(self) -> AsyncIterator[ReadSession]:
+        if self._failure == "entry":
+            raise self._error
+        async with self._delegate.read_session() as session:
+            yield FailingSnapshotReadAudit(session, self._failure, self._error)
+        if self._failure == "exit":
+            raise self._error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("executable_only", [False, True])
+@pytest.mark.parametrize("failure", ["entry", PERSONAL_DISCOVERY_IDENTITY, PERSONAL_TOOL_OBSERVATION_IDENTITY, "exit"], ids=["entry", "availability", "observation", "exit"])
+async def test_failed_snapshot_aborts_discovery_without_exposing_database_error(
+    runtime_case: RuntimeCase,
+    executable_only: bool,
+    failure: TableIdentity | Literal["entry", "exit"],
+) -> None:
+    await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
+    await second_connector(runtime_case)
+    database = FailingSnapshotDatabase(runtime_case, failure, RuntimeError("private database failure sentinel"))
+    reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
+    read = reader.read_available if executable_only else reader.read
+    query = await discovery_query(runtime_case)
+    with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tools are temporarily unavailable$") as failure_info:
+        await read(query)
+    assert type(failure_info.value) is PersonalRuntimeUnavailable
+    assert failure_info.value.__cause__ is None
+    assert failure_info.value.__context__ is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table", [PERSONAL_DISCOVERY_TABLE, PERSONAL_TOOL_OBSERVATION_TABLE], ids=["availability", "observation"])
+async def test_undecodable_row_does_not_hide_healthy_connector(
+    runtime_case: RuntimeCase, table: Table[RowT, KeyT],
+) -> None:
+    await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
+    await second_connector(runtime_case)
+    failure = PersistenceDecodingError(table.name, "document", ValueError("corrupt row"))
+    database = FailingSnapshotDatabase(runtime_case, table.identity, failure)
+    reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
+    query = await discovery_query(runtime_case)
+    for read in (reader.read, reader.read_available):
+        assert [record.definition.connector_id for record in await read(query)] == [query.definitions[0].connector_id]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_snapshot_read_propagates_cancellation(runtime_case: RuntimeCase) -> None:
+    cancellation = CancelledError()
+    reader = PersonalToolDiscoveryStore(FailingSnapshotDatabase(runtime_case, "entry", cancellation), AuthenticatedTextCipher("runtime-secret"))
+    query = await discovery_query(runtime_case)
+    with pytest.raises(CancelledError) as failure_info:
+        await reader.read(query)
+    assert failure_info.value is cancellation
 
 
 class InterleavedReadAudit(DiscoveryReadAudit):

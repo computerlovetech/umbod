@@ -86,6 +86,7 @@ async def build_administrator_mcp(
                 settings.admin_authentication.required_membership,
             ),
             allow_local_development=local_development_identity_enabled(settings),
+            application_failures=telemetry.application_failures,
         )
     return mcp
 

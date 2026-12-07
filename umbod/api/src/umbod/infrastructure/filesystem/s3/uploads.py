@@ -12,7 +12,7 @@ from umbod.core.filesystem.uploads.models import (
 )
 
 from ..config import S3ContentConfig
-from .edge import ClientProvider, ResponseBody
+from .edge import ClientProvider, ResponseBody, S3Client
 from .lifecycle import client_scope, finish, settle
 
 
@@ -60,16 +60,22 @@ class S3UploadTransfer:
         except Exception:
             raise StorageFailure("Cannot prepare upload transfer") from None
 
-    async def verify_transfer(self, request: ExternalTransferRequest) -> UploadedContent:
+    async def _get_transferred_object(self, client: S3Client, key: str) -> object:
         from botocore.exceptions import ClientError
 
+        try:
+            return await client.get_object(Bucket=self._config.bucket, Key=key)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+                raise UploadConflict() from None
+            raise
+
+    async def verify_transfer(self, request: ExternalTransferRequest) -> UploadedContent:
         responses: list[object] = []
         try:
             async with client_scope(self._provider) as client:
                 try:
-                    response = await settle(client.get_object(
-                        Bucket=self._config.bucket, Key=self._key(request),
-                    ), responses.append)
+                    response = await settle(self._get_transferred_object(client, self._key(request)), responses.append)
                     if not isinstance(response, dict) or not isinstance(response.get("Body"), ResponseBody):
                         raise StorageFailure("Invalid upload response")
                     metadata = TransferMetadata.model_validate(response)
@@ -100,11 +106,7 @@ class S3UploadTransfer:
                     for response in responses:
                         if isinstance(response, dict) and isinstance(response.get("Body"), ResponseBody):
                             response["Body"].close()
-        except (UploadLengthMismatch, UploadMediaTypeMismatch):
+        except (UploadConflict, UploadLengthMismatch, UploadMediaTypeMismatch):
             raise
-        except ClientError as error:
-            if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
-                raise UploadConflict() from None
-            raise StorageFailure("Cannot verify upload content") from None
         except Exception:
             raise StorageFailure("Cannot verify upload content") from None

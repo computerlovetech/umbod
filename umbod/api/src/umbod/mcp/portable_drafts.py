@@ -26,8 +26,11 @@ from umbod.core.connectors.portable.managed import (
     ManagedSubmissionLookupUnavailable, ManagedSubmissionWriteUnconfirmed, PortableConnectorSubmit,
     UnsupportedManagedConfiguration, UnsupportedManagedManifest,
 )
+from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind, NoFailureContext, report_application_failure
 from umbod.core.persistence import Database
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
+from umbod.core.signals import SignalPublisher
+from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.infrastructure import open_portable_draft_validator
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
@@ -68,18 +71,19 @@ def _verified_draft_caller(caller: CallerContext, provider: object) -> CallerCon
 
 
 class PortableDraftSettings(Protocol):
-    async def allows_portable_connector_drafts(self) -> bool: ...
+    async def read_portable_connectors_enabled(self) -> bool: ...
 
 
 class PortableDraftAccess:
     def __init__(
         self, server: FastMCP, settings: Callable[[], PortableDraftSettings], administrator_authorized: Callable[[], bool],
-        *, allow_local_development: bool,
+        *, allow_local_development: bool, application_failures: SignalPublisher[ApplicationFailure],
     ) -> None:
         self._server = server
         self._settings = settings
         self._administrator_authorized = administrator_authorized
         self._allow_local_development = allow_local_development
+        self._application_failures = application_failures
 
     def authorize(self, _context: AuthContext) -> bool:
         return self._has_author()
@@ -110,9 +114,13 @@ class PortableDraftAccess:
         return AdministratorDraftAuthor(require_draft_author(caller, allow_local_development=self._allow_local_development))
 
     async def _enabled(self) -> bool:
+        settings = self._settings()
         try:
-            return await self._settings().allows_portable_connector_drafts()
-        except Exception:
+            return await settings.read_portable_connectors_enabled()
+        except SettingsStorageUnavailable as error:
+            report_application_failure(
+                self._application_failures, ApplicationFailureKind.PORTABLE_DRAFT_SETTINGS, error, NoFailureContext(),
+            )
             return False
 
     async def discoverable(self) -> bool:
@@ -226,9 +234,13 @@ class PortableDraftTool[Command: PydanticModel](Tool):
 def register_portable_drafts(
     server: FastMCP, registrar: McpObservedToolRegistrar, database: Database,
     settings: Callable[[], PortableDraftSettings], validation: PortableDraftValidationRuntime,
-    administrator_authorized: Callable[[], bool], *, allow_local_development: bool,
+    administrator_authorized: Callable[[], bool], *,
+    allow_local_development: bool, application_failures: SignalPublisher[ApplicationFailure],
 ) -> None:
-    access = PortableDraftAccess(server, settings, administrator_authorized, allow_local_development=allow_local_development)
+    access = PortableDraftAccess(
+        server, settings, administrator_authorized,
+        allow_local_development=allow_local_development, application_failures=application_failures,
+    )
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
     submission = PortableConnectorSubmit(drafts, validation.current, DatabaseManagedConnectorStore(database))
 

@@ -46,8 +46,10 @@ from umbod.core.connectors.portable.managed.revision_review import PortableRevis
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
 from umbod.core.persistence import Database, ReadSession
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
+from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -61,22 +63,23 @@ from umbod.rest.system_settings.dependencies import (
 from .runtime import AdminPortableRuntime
 
 
-async def get_portable_connector_catalog(
-    _administrator: Annotated[
-        AdministratorRole, Depends(require_settings_administrator)
-    ],
-    factories: Annotated[
-        ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
-    ],
-) -> PortableConnectorCatalog:
+async def get_portable_catalog_database(
+    _administrator: Annotated[AdministratorRole, Depends(require_settings_administrator)],
+    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+) -> Database:
     runtime = factories.persistence_runtime
     try:
         await runtime.readiness.ensure_ready()
-    except Exception:
+    except (OSError, PersistenceStartupError):
         raise ManagedCatalogUnavailable() from None
-    return PortableConnectorCatalog(
-        DatabaseManagedConnectorCatalogStore(runtime.database)
-    )
+    return runtime.database
+
+
+PortableCatalogDatabase = Annotated[Database, Depends(get_portable_catalog_database)]
+
+
+def get_portable_connector_catalog(database: PortableCatalogDatabase) -> PortableConnectorCatalog:
+    return PortableConnectorCatalog(DatabaseManagedConnectorCatalogStore(database))
 
 
 PortableCatalogAccess = Annotated[
@@ -84,31 +87,18 @@ PortableCatalogAccess = Annotated[
 ]
 
 
-async def get_portable_http_target_reader(
-    _administrator: Annotated[AdministratorRole, Depends(require_settings_administrator)],
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> PinnedPortableHttpTargetReader:
-    runtime = factories.persistence_runtime
-    try:
-        await runtime.readiness.ensure_ready()
-    except Exception:
-        raise ManagedCatalogUnavailable() from None
-    return DatabasePinnedPortableSourceReader(runtime.database)
+def get_portable_http_target_reader(database: PortableCatalogDatabase) -> PinnedPortableHttpTargetReader:
+    return DatabasePinnedPortableSourceReader(database)
 
 
 PortableHttpTargetAccess = Annotated[PinnedPortableHttpTargetReader, Depends(get_portable_http_target_reader)]
 
 
-async def get_portable_http_authentication(
-    _administrator: Annotated[AdministratorRole, Depends(require_settings_administrator)],
+def get_portable_http_authentication(
+    database: PortableCatalogDatabase,
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
 ) -> DatabasePortableHttpAuthenticationStore:
-    runtime = factories.persistence_runtime
-    try:
-        await runtime.readiness.ensure_ready()
-    except Exception:
-        raise ManagedCatalogUnavailable() from None
-    return DatabasePortableHttpAuthenticationStore(runtime.database, factories.settings.connector_security.configuration_secret)
+    return DatabasePortableHttpAuthenticationStore(database, factories.settings.connector_security.configuration_secret)
 
 
 PortableHttpAuthenticationAccess = Annotated[
@@ -116,16 +106,8 @@ PortableHttpAuthenticationAccess = Annotated[
 ]
 
 
-async def get_portable_connector_deletion(
-    _administrator: Annotated[AdministratorRole, Depends(require_settings_administrator)],
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> ManagedConnectorDeletion:
-    runtime = factories.persistence_runtime
-    try:
-        await runtime.readiness.ensure_ready()
-    except Exception:
-        raise ManagedCatalogUnavailable() from None
-    return DatabaseManagedConnectorDeletion(runtime.database)
+def get_portable_connector_deletion(database: PortableCatalogDatabase) -> ManagedConnectorDeletion:
+    return DatabaseManagedConnectorDeletion(database)
 
 
 PortableDeletionAccess = Annotated[ManagedConnectorDeletion, Depends(get_portable_connector_deletion)]
@@ -155,9 +137,6 @@ class ConfiguredPortableReadiness:
 
     async def has_authored_description(self, connector_id: UUID) -> bool:
         return await self._store.has_authored_description(connector_id)
-
-    async def establish(self, connector_id: UUID) -> bool:
-        return await self._readiness.establish(connector_id)
 
     async def recheck(self, connector_id: UUID) -> ConfigurationReadinessRecheck:
         return await self._readiness.recheck(connector_id)
@@ -260,20 +239,13 @@ class PortableRevisionAuthoring:
         await self._ensure_ready()
         try:
             return await self._settings.service.get_portable_connectors_enabled(self._settings.actor)
-        except Exception:
-            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
-
-    async def allows_application(self) -> bool:
-        await self._ensure_ready()
-        try:
-            return await self._settings.service.allows_portable_connector_drafts()
-        except Exception:
+        except (SettingsPermissionDenied, SettingsStorageUnavailable):
             raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
 
     async def _ensure_ready(self) -> None:
         try:
             await self._settings.ensure_ready()
-        except Exception:
+        except SettingsStorageUnavailable:
             raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
 
 
@@ -342,7 +314,7 @@ async def get_portable_revision_application(
     authoring: PortableRevisionAuthoringAccess,
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
 ) -> PortableRevisionApplication:
-    if not await authoring.allows_application():
+    if not await authoring.enabled():
         raise RevisionApplyError(RevisionApplyErrorCode.DRAFTS_DISABLED)
     runtime = _portable_revision_runtime(request)
     database = factories.persistence_runtime.database

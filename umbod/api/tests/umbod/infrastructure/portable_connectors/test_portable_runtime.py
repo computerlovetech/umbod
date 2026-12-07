@@ -1,6 +1,7 @@
 from asyncio import CancelledError, Event, create_task, wait_for
 from collections import deque
 from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from umbod.core.connectors.portable import (
     PortableExecutionLimits,
     PortableHttpAccess,
 )
+from umbod.core.connectors.portable.ports import HttpDispatch, PortableExecutionTimeout, PortableSession
 from umbod.infrastructure.portable_connectors import MontyPortableSandbox, portable_sdk_mount
 
 
@@ -301,9 +303,21 @@ async def test_execution_deadline_cancels_pending_transport(sandbox: MontyPortab
     runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(1, 8))
     prepared = await runtime.prepare(_source("issue_tracker.py"))
 
-    with pytest.raises(PortableExecutionError, match="execution timed out"):
+    with pytest.raises(PortableExecutionTimeout, match="^Portable connector execution timed out$"):
         await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ)
     assert transport.cancelled["42"].is_set()
+
+
+async def test_sandbox_timeout_before_execution_deadline_remains_an_execution_error(transport: RecordingTransport) -> None:
+    class UnavailableSandbox:
+        def open(self, source: str, dispatch: HttpDispatch) -> AbstractAsyncContextManager[PortableSession]:
+            raise TimeoutError("private sandbox timeout")
+
+    runtime = PortableConnectorRuntime(UnavailableSandbox(), transport, _LIMITS)
+
+    with pytest.raises(PortableExecutionError, match="^Portable connector execution timed out$") as failure:
+        await runtime.prepare("unused source")
+    assert type(failure.value) is PortableExecutionError
 
 
 async def test_v1_tool_runs_without_http(runtime: PortableConnectorRuntime, transport: RecordingTransport) -> None:

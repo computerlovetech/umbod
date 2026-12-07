@@ -1,6 +1,7 @@
 import asyncio
 
 import anyio
+from pydantic_core import PydanticSerializationError
 
 from umbod.core.usage.models import UsageBatch, UsageRecord
 from umbod.core.usage.otel import serialize_usage_otel
@@ -46,7 +47,7 @@ class UsageWriteBehind:
             return
         try:
             size = len(serialize_usage_otel(record).encode('utf-8')) + len(record.tool.model_dump_json().encode('utf-8'))
-        except Exception:
+        except (PydanticSerializationError, UnicodeEncodeError):
             self.projection_failed()
             return
         if size > self._settings.max_record_bytes:

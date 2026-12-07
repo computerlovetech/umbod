@@ -2,7 +2,8 @@ import math
 
 import pytest
 
-from umbod.mcp.usage.ports import NoUsageCorrelation
+from umbod.core.diagnostics import ApplicationFailureKind, PublishingSignalFailureHandler
+from umbod.core.signals import Signal
 from umbod.core.usage.models import BuiltinUsageToolTarget, ConnectorUsageToolTarget, UnavailableUsageTool, UsageKind, UsageOwner, UsageRecord, UsageTool
 from umbod.core.usage.otel import serialize_usage_otel
 from umbod.mcp.signals.capabilities import (
@@ -12,7 +13,10 @@ from umbod.mcp.signals.events import (
     McpInteractionType, McpInvocationActor, McpInvocationCorrelation,
     McpToolIdentity, McpToolInvocationStarted, McpToolInvocationSucceeded,
 )
+from umbod.mcp.usage.ports import NoUsageCorrelation
 from umbod.mcp.usage.receivers import CapabilityUsageReceiver, InvocationUsageReceiver, UsageCompletionProjection
+
+from .conftest import FailureCollector
 
 
 class AdmissionCollector:
@@ -98,14 +102,46 @@ def test_correlation_is_bounded_valid_or_empty(
     assert admission.records[0].span_id == expected_span
 
 
-@pytest.mark.parametrize('duration', [math.nan, math.inf, -math.inf])
-def test_nonfinite_duration_is_dropped_as_projection_failure(
+@pytest.mark.parametrize('duration', [math.nan, math.inf, -math.inf, 1e308])
+def test_duration_without_finite_nanoseconds_is_dropped_as_projection_failure(
     admission: AdmissionCollector, actor: McpInvocationActor, duration: float,
 ) -> None:
     projection = UsageCompletionProjection(admission, 'test', lambda: 999)
     projection.completed(actor, 100, duration, NoUsageCorrelation(), UsageKind.TOOL, 'success', UnavailableUsageTool(kind='unavailable'))
     assert admission.records == []
     assert admission.failures == 1
+
+
+def test_invalid_record_is_dropped_as_projection_failure(admission: AdmissionCollector, actor: McpInvocationActor) -> None:
+    projection = UsageCompletionProjection(admission, 'test', lambda: -1)
+    projection.completed(actor, 100, 1, NoUsageCorrelation(), UsageKind.TOOL, 'success', UnavailableUsageTool(kind='unavailable'))
+    assert admission.records == []
+    assert admission.failures == 1
+
+
+def test_unexpected_admission_failure_is_isolated_and_not_counted_as_a_projection_drop(
+    actor: McpInvocationActor, usage_failures: FailureCollector,
+) -> None:
+    class BrokenAdmission(AdmissionCollector):
+        def enqueue(self, record: UsageRecord) -> None:
+            raise RuntimeError('SECRET admission defect')
+
+    admission = BrokenAdmission()
+    receiver = InvocationUsageReceiver(UsageCompletionProjection(admission, 'test', lambda: 999))
+    event = McpToolInvocationSucceeded(McpToolInvocationStarted(
+        McpInteractionType.TOOL_INVOCATION, McpToolIdentity('built_in', None, None), actor, 100,
+    ), 2.5)
+    signal = Signal[McpToolInvocationSucceeded](PublishingSignalFailureHandler(usage_failures))
+    delivered: list[McpToolInvocationSucceeded] = []
+    signal.connect('mcp.invocation.usage', receiver)
+    signal.connect('after-usage', delivered.append)
+
+    signal.send(event)
+
+    assert delivered == [event]
+    assert admission.failures == 0
+    assert [failure.kind for failure in usage_failures.events] == [ApplicationFailureKind.SIGNAL_RECEIVER]
+    assert 'SECRET' not in repr(usage_failures.events)
 
 
 def test_negative_duration_is_normalized_to_zero(admission: AdmissionCollector, actor: McpInvocationActor) -> None:

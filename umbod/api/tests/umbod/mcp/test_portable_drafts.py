@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from json import loads
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Never
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -23,6 +23,7 @@ from mcp.types import TextContent, TextResourceContents
 from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.application_failures import CapturingApplicationFailures
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.config import load_app_config_without_env_file
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
@@ -37,11 +38,13 @@ from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
+from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import AllFields, Database, InsertCommand, NoFilter, PersistenceRuntime, Query, TransactionMode, Unordered
 from umbod.core.publishing.factories import create_connector_publishing_store
-from umbod.core.system_settings import SystemSettingsService, create_system_settings_service_with_defaults
+from umbod.core.system_settings import SettingsStorageUnavailable, SystemSettingsService, create_system_settings_service_with_defaults
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
+from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.mcp.administrator.application import build_administrator_app
 from umbod.mcp.agent_behaviour.reservations import connector_tool_name_available
 from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
@@ -82,6 +85,7 @@ class _Harness:
     settings: SystemSettingsService
     logs: InMemoryMcpToolInvocationLogSink
     database: Database
+    failures: CapturingApplicationFailures
 
     async def managed_records(self) -> list[ManagedConnectorRow]:
         async with self.database.read_session() as session:
@@ -140,7 +144,8 @@ async def _harness(
             "client_id": _CLIENT_ID, "scopes": [], "sub": _AUTHOR, "groups": ["umbod-admins"],
         },
     })
-    telemetry = replace(create_configured_mcp_telemetry(settings), invocation_log_sink=logs)
+    failures = CapturingApplicationFailures()
+    telemetry = replace(create_configured_mcp_telemetry(settings), invocation_log_sink=logs, application_failures=failures)
     publishing = await create_connector_publishing_store(persistence.database)
     runtime = ConnectorRuntime(
         connector_registrations=[], connector_tool_mappings=[],
@@ -161,7 +166,7 @@ async def _harness(
             app = await _public_app(settings, runtime, persistence, public_provider, telemetry, with_proxy=surface == "proxy")
         service = create_system_settings_service_with_defaults(persistence.database, defaults=ConfiguredSystemSettingsDefaults(settings))
         async with app.router.lifespan_context(app):
-            yield _Harness(app, service, logs, persistence.database)
+            yield _Harness(app, service, logs, persistence.database, failures)
     finally:
         await persistence.shutdown()
 
@@ -291,6 +296,7 @@ async def test_disabled_setting_hides_and_denies_all_authoring_tools(
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
         for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items():
             assert (await client.call_tool(name, arguments, raise_on_error=False)).is_error, name
+        assert not any(event.kind is ApplicationFailureKind.PORTABLE_DRAFT_SETTINGS for event in harness.failures.events)
         assert await harness.authoring_state() == ([], [], [])
 
 
@@ -762,11 +768,17 @@ async def test_unreadable_settings_hide_and_deny_cached_authoring_tools(monkeypa
         stored = _payload(await client.call_tool(_CREATE, {"source": source}))
         state = await harness.authoring_state()
 
-        async def unavailable(_service: SystemSettingsService) -> bool:
-            raise RuntimeError(_PRIVATE_SOURCE)
+        async def unavailable(_store: DatabaseSystemSettingsStore) -> Never:
+            raise SettingsStorageUnavailable() from RuntimeError(_PRIVATE_SOURCE)
 
-        monkeypatch.setattr(SystemSettingsService, "allows_portable_connector_drafts", unavailable)
+        monkeypatch.setattr(DatabaseSystemSettingsStore, "read", unavailable)
         assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
+        [event] = [event for event in harness.failures.events if event.kind is ApplicationFailureKind.PORTABLE_DRAFT_SETTINGS]
+        attributes = dict(event.attributes)
+        assert attributes["reason"] == "settings_unavailable"
+        assert attributes["exception.type"] == "SettingsStorageUnavailable"
+        assert "RuntimeError: [message omitted]" in str(attributes["exception.stacktrace"])
+        assert _PRIVATE_SOURCE not in event.model_dump_json()
         for name, arguments in _authoring_calls(source, stored["draft_id"], stored["revision_id"]).items():
             result = await client.call_tool(name, arguments, raise_on_error=False)
             assert _failure(result)["error"]["code"] == "portable_drafts_disabled", name

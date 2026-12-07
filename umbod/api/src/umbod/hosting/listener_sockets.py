@@ -43,8 +43,8 @@ def _open_listener(
     resolved: SocketAddress, *, reuse_address: bool, ipv6_only: bool,
 ) -> socket.socket:
     family, kind, protocol, _, address = resolved
-    bound = socket.socket(family, kind, protocol)
-    try:
+    with ExitStack() as cleanup:
+        bound = cleanup.enter_context(socket.socket(family, kind, protocol))
         if sys.platform == "win32":
             bound.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         elif reuse_address or sys.platform == "linux":
@@ -54,10 +54,8 @@ def _open_listener(
         bound.bind(address)
         bound.listen(2048)
         bound.setblocking(False)
-    except BaseException:
-        bound.close()
-        raise
-    return bound
+        cleanup.pop_all()
+        return bound
 
 
 def bind_listener(name: str, host: str, port: int, *, reuse_address: bool) -> socket.socket:

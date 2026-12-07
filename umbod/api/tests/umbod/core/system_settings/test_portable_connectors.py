@@ -33,24 +33,23 @@ async def test_draft_policy_reads_current_flag_without_administrator_role(
     controller = create_system_settings_service(database)
     policy = create_system_settings_service(database)
 
-    assert await policy.allows_portable_connector_drafts() is False
+    assert await policy.read_portable_connectors_enabled() is False
 
     for enabled in (True, False):
         await controller.set_portable_connectors_enabled(
             _ADMINISTRATOR,
             UpdatePortableConnectorSettings(portable_connectors_enabled=enabled),
         )
-        assert await policy.allows_portable_connector_drafts() is enabled
+        assert await policy.read_portable_connectors_enabled() is enabled
 
 
 @pytest.mark.asyncio
-async def test_draft_policy_fails_closed_when_settings_cannot_be_read(
-    database: Database,
-) -> None:
+async def test_unreadable_draft_setting_is_not_reported_as_disabled(database: Database) -> None:
     await save_raw_settings(database, {"portable_connectors_enabled": "true"})
     service = create_system_settings_service(database)
 
-    assert await service.allows_portable_connector_drafts() is False
+    with pytest.raises(SettingsStorageUnavailable):
+        await service.read_portable_connectors_enabled()
     with pytest.raises(SettingsStorageUnavailable):
         await service.get_portable_connectors_enabled(_ADMINISTRATOR)
 

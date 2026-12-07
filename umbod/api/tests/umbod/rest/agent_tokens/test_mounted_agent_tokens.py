@@ -1,6 +1,6 @@
 import json
 from collections.abc import Iterator
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -8,8 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
+from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import AppConfig
-from umbod.rest.main import create_app
+from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.infrastructure import AppPersistenceRuntime
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app, create_app_with_dependency_factories
 
 BASE = "/api/admin/tokens/agents"
 GROUP = "agent-readers"
@@ -65,6 +69,35 @@ def admin_headers() -> dict[str, str]:
 def client(settings: AppConfig) -> Iterator[TestClient]:
     with TestClient(create_app(settings, [])) as transport:
         yield transport
+
+
+class FailingReadiness:
+    def __init__(self, failure: Exception) -> None:
+        self._failure = failure
+
+    async def ensure_ready(self) -> None:
+        raise self._failure
+
+
+@pytest.mark.parametrize(
+    "failure,status,detail",
+    [
+        (PersistenceStartupError("private startup detail"), 503, "Agent token storage unavailable"),
+        (OSError("private OS detail"), 503, "Agent token storage unavailable"),
+        (RuntimeError("private programming detail"), 500, "Agent token request failed"),
+    ],
+)
+def test_readiness_errors_return_sanitized_uncached_responses(
+    settings: AppConfig, admin_headers: dict[str, str], failure: Exception, status: int, detail: str,
+) -> None:
+    runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness(failure))
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
+        response = client.get(BASE, headers=admin_headers)
+
+    assert response.status_code == status
+    assert response.json() == {"detail": detail}
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_administrator_issues_and_rotates_secrets_but_lists_only_metadata(

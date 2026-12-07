@@ -6,9 +6,10 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.diagnostics import Pers
 from umbod.core.connectors.downstream_mcp.personal.oauth.callback import issuer_callback_uri
 from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence, oauth_failure_evidence
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization import PersonalOAuthProviderUnsupported
-from .models import DiscoverPersonalOAuthSetup, ValidatePersonalOAuthSetup, ValidatedPersonalOAuthSetup
+from umbod.core.invocation.diagnostics import NoDownstreamResponse
+from .models import DiscoverPersonalOAuthSetup, PersonalOAuthSetupDiscovery, PersonalOAuthSetupValidation, PersonalOAuthSetupScopeMismatch, ValidatePersonalOAuthSetup
 from .ports import PersonalOAuthSetupProvider, PersonalOAuthSetupStore
-from .state import CompletePersonalOAuthSetup, PersonalOAuthSetupQuery, PersonalOAuthSetupStatus, SetupDiscovered, SetupFailed, SetupScopeMismatch, SetupValidated, StartPersonalOAuthSetup
+from .state import CompletePersonalOAuthSetup, PersonalOAuthSetupQuery, PersonalOAuthSetupStatus, SetupCompletion, SetupDiscovered, SetupFailed, SetupScopeMismatch, SetupValidated, StartPersonalOAuthSetup
 
 
 class PersonalOAuthSetupService:
@@ -23,21 +24,64 @@ class PersonalOAuthSetupService:
 
     async def run(self, command: StartPersonalOAuthSetup) -> PersonalOAuthSetupStatus:
         started = await self._store.start(command)
+        request_type = DiscoverPersonalOAuthSetup if command.operation == "discovery" else ValidatePersonalOAuthSetup
+        request = request_type(endpoint_url=started.endpoint_url, redirect_uri=command.redirect_uri, policy=started.policy)
+        result = await self._run_provider(command.connector_id, request)
+        state = self._check_result(command, result)
+        return await self._store.complete(CompletePersonalOAuthSetup(started=started, state=state))
+
+    async def _run_provider(
+        self, connector_id: str, request: DiscoverPersonalOAuthSetup,
+    ) -> PersonalOAuthSetupDiscovery | PersonalOAuthSetupValidation | SetupFailed:
         try:
             async with asyncio.timeout(65):
-                if command.operation == "discovery":
-                    discovery = await self._provider.discover(DiscoverPersonalOAuthSetup(endpoint_url=started.endpoint_url, redirect_uri=command.redirect_uri, policy=started.policy))
-                    state = SetupDiscovered(discovery=discovery, checked_at=self._clock())
-                else:
-                    result = await self._provider.validate(ValidatePersonalOAuthSetup(endpoint_url=started.endpoint_url, redirect_uri=command.redirect_uri, policy=started.policy))
-                    state = SetupValidated(result=result, checked_at=self._clock()) if isinstance(result, ValidatedPersonalOAuthSetup) else SetupScopeMismatch(result=result, checked_at=self._clock())
-                    if isinstance(state, SetupScopeMismatch):
-                        self._failures.report(command.connector_id, OAuthFailureEvidence(stage="registration", reason="scope_mismatch", downstream_response=state.result.downstream_response))
-                discovery = state.discovery if isinstance(state, SetupDiscovered) else state.result.discovery
-                if discovery.redirect_uri not in {command.redirect_uri, issuer_callback_uri(command.redirect_uri, discovery.issuer_url)}:
-                    raise ValueError("Invalid setup callback binding")
+                if isinstance(request, ValidatePersonalOAuthSetup):
+                    return await self._provider.validate(request)
+                return await self._provider.discover(request)
+        except PersonalOAuthProviderUnsupported as error:
+            self._failures.report(connector_id, error.evidence)
+            return SetupFailed(
+                stage=error.evidence.stage,
+                reason="unsupported" if error.evidence.reason == "invalid_response" else error.evidence.reason,
+                checked_at=self._clock(),
+            )
         except Exception as error:
-            evidence = oauth_failure_evidence(error, "discovery")
-            self._failures.report(command.connector_id, evidence)
-            state = SetupFailed(stage=evidence.stage, reason="unsupported" if isinstance(error, PersonalOAuthProviderUnsupported) and evidence.reason == "invalid_response" else evidence.reason, checked_at=self._clock())
-        return await self._store.complete(CompletePersonalOAuthSetup(started=started, state=state))
+            return self._record_failure(connector_id, oauth_failure_evidence(error, "discovery"))
+
+    def _record_failure(self, connector_id: str, evidence: OAuthFailureEvidence) -> SetupFailed:
+        self._failures.report(connector_id, evidence)
+        return SetupFailed(stage=evidence.stage, reason=evidence.reason, checked_at=self._clock())
+
+    def _check_result(
+        self, command: StartPersonalOAuthSetup, result: PersonalOAuthSetupDiscovery | PersonalOAuthSetupValidation | SetupFailed,
+    ) -> SetupCompletion:
+        if isinstance(result, SetupFailed):
+            return result
+        expected_type = PersonalOAuthSetupDiscovery if command.operation == "discovery" else PersonalOAuthSetupValidation
+        if not isinstance(result, expected_type):
+            return self._record_failure(command.connector_id, OAuthFailureEvidence(
+                stage="discovery", reason="unexpected_failure", downstream_response=NoDownstreamResponse(),
+            ))
+        if isinstance(result, PersonalOAuthSetupScopeMismatch):
+            self._failures.report(command.connector_id, OAuthFailureEvidence(
+                stage="registration", reason="scope_mismatch", downstream_response=result.downstream_response,
+            ))
+        discovery = result if isinstance(result, PersonalOAuthSetupDiscovery) else result.discovery
+        if not _has_expected_callback(discovery, command.redirect_uri):
+            return self._record_failure(command.connector_id, OAuthFailureEvidence(
+                stage="discovery", reason="unexpected_failure", downstream_response=NoDownstreamResponse(),
+            ))
+        checked_at = self._clock()
+        if isinstance(result, PersonalOAuthSetupDiscovery):
+            return SetupDiscovered(discovery=result, checked_at=checked_at)
+        if isinstance(result, PersonalOAuthSetupScopeMismatch):
+            return SetupScopeMismatch(result=result, checked_at=checked_at)
+        return SetupValidated(result=result, checked_at=checked_at)
+
+
+def _has_expected_callback(discovery: PersonalOAuthSetupDiscovery, redirect_uri: str) -> bool:
+    try:
+        issuer_redirect_uri = issuer_callback_uri(redirect_uri, discovery.issuer_url)
+    except ValueError:
+        return False
+    return discovery.redirect_uri in {redirect_uri, issuer_redirect_uri}

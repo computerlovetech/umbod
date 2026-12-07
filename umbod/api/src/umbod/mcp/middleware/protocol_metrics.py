@@ -57,14 +57,12 @@ class McpProtocolMetricsMiddleware(Middleware):
             logger.warning("MCP protocol metrics clock failed")
             yield
             return
-        outcome = ProtocolOutcome.SUCCESS
+        outcome = ProtocolOutcome.ERROR
         try:
             yield
+            outcome = ProtocolOutcome.SUCCESS
         except asyncio.CancelledError:
             outcome = ProtocolOutcome.CANCELLED
-            raise
-        except Exception:
-            outcome = ProtocolOutcome.ERROR
             raise
         finally:
             try:

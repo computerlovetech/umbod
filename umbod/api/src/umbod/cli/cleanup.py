@@ -1,9 +1,12 @@
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import Enum, auto
 
 import typer
 
+from umbod.async_lifecycle import complete_cleanup
 from umbod.config import AppConfig, load_app_config
 from umbod.core.agent_behaviour.retention import create_diagnostic_retention
 from umbod.core.cleanup import CleanupJob, CleanupRunner
@@ -29,26 +32,50 @@ def create_cleanup_jobs(config: AppConfig, runtime: PersistenceRuntime) -> tuple
     )
 
 
+class _CleanupFailureBoundary:
+    def __init__(self, failures: SignalPublisher[ApplicationFailure]) -> None:
+        self._failures = failures
+        self.failed = False
+
+    @contextmanager
+    def record_failure(self) -> Iterator[None]:
+        try:
+            yield
+        except Exception as error:
+            self.failed = True
+            report_application_failure(
+                self._failures, ApplicationFailureKind.CLEANUP_INVOCATION, error, NoFailureContext(),
+            )
+
+
+async def _shutdown_runtime(runtime: PersistenceRuntime, boundary: _CleanupFailureBoundary) -> None:
+    with boundary.record_failure():
+        await runtime.shutdown()
+
+
 async def run_cleanup(
     config: AppConfig, runtime: PersistenceRuntime,
     application_failures: SignalPublisher[ApplicationFailure],
 ) -> bool:
+    boundary = _CleanupFailureBoundary(application_failures)
     succeeded = False
+    cancelled = False
     try:
-        try:
+        with boundary.record_failure():
             await runtime.readiness.ensure_ready()
             succeeded = await CleanupRunner(
                 create_cleanup_jobs(config, runtime), config.cleanup.job_timeout_seconds, application_failures,
             ).run()
-        except Exception as error:
-            report_application_failure(application_failures, ApplicationFailureKind.CLEANUP_INVOCATION, error, NoFailureContext())
+    except asyncio.CancelledError:
+        cancelled = True
+        raise
     finally:
         try:
-            await runtime.shutdown()
-        except Exception as error:
-            report_application_failure(application_failures, ApplicationFailureKind.CLEANUP_INVOCATION, error, NoFailureContext())
-            succeeded = False
-    return succeeded
+            await complete_cleanup(_shutdown_runtime(runtime, boundary))
+        except asyncio.CancelledError:
+            if not cancelled:
+                raise
+    return succeeded and not boundary.failed
 
 
 class _CleanupOutcome(Enum):
@@ -59,7 +86,7 @@ class _CleanupOutcome(Enum):
 
 
 def _cleanup_configured_store(failures: SignalPublisher[ApplicationFailure]) -> _CleanupOutcome:
-    try:
+    with _CleanupFailureBoundary(failures).record_failure():
         config = load_app_config(".env")
         configure_logging(config.runtime.app_name, config.runtime.log_level)
         store = config.connector_store
@@ -67,10 +94,8 @@ def _cleanup_configured_store(failures: SignalPublisher[ApplicationFailure]) -> 
             return _CleanupOutcome.NON_DURABLE_STORE
         runtime = ConfiguredPersistenceRuntimeProvider(store).create()
         succeeded = asyncio.run(run_cleanup(config, runtime, failures))
-    except Exception as error:
-        report_application_failure(failures, ApplicationFailureKind.CLEANUP_INVOCATION, error, NoFailureContext())
-        return _CleanupOutcome.INVOCATION_FAILED
-    return _CleanupOutcome.COMPLETE if succeeded else _CleanupOutcome.JOBS_FAILED
+        return _CleanupOutcome.COMPLETE if succeeded else _CleanupOutcome.JOBS_FAILED
+    return _CleanupOutcome.INVOCATION_FAILED
 
 
 def cleanup() -> None:

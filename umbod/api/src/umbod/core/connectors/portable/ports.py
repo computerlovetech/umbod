@@ -12,6 +12,10 @@ class PortableExecutionError(RuntimeError):
     pass
 
 
+class PortableExecutionTimeout(PortableExecutionError):
+    pass
+
+
 class PortableSession(Protocol):
     async def manifest(self) -> object: ...
 

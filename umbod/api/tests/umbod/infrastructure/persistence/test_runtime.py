@@ -13,6 +13,7 @@ import aiosqlite
 import pytest
 import pytest_asyncio
 from umbod.core.persistence import PersistenceRuntime
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.config import AppConfig
 from messaging.models import MessagingEvent
 from umbod.core.messaging import (
@@ -62,6 +63,19 @@ async def test_inmemory_runtime_readiness_prepares_application_schema() -> None:
     event = await stream.append(MessagingEvent(event_type='connector.publication.changed', subject='connector:test'))
     assert event.sequence == 1
     assert await stream.list_after(0, 10) == [event]
+
+@pytest.mark.asyncio
+async def test_sqlite_runtime_reports_inaccessible_database_as_startup_failure(tmp_path: Path) -> None:
+    database_path = tmp_path / 'database.sqlite3'
+    database_path.mkdir()
+    config = AppConfig(connector_store={'type': 'sqlite', 'sqlite_path': str(database_path)}).connector_store
+    runtime = ConfiguredPersistenceRuntimeProvider(config).create()
+    try:
+        with pytest.raises(PersistenceStartupError, match='^SQLite database could not be made ready$'):
+            await runtime.readiness.ensure_ready()
+    finally:
+        await runtime.shutdown()
+
 
 @pytest.mark.asyncio
 async def test_sqlite_runtime_readiness_owns_configuration_and_permissions(sqlite_runtime: PersistenceRuntime) -> None:

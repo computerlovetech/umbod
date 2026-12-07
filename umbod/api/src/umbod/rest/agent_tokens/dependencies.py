@@ -6,6 +6,7 @@ from umbod.config import AppConfig
 from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.agent_tokens import AgentCredentialService, create_agent_credential_service
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.authentication.deps import get_verified_access_claims
 from umbod.rest.dependencies import get_connector_api_dependency_factories
@@ -34,7 +35,7 @@ async def get_agent_token_service(
     runtime = factories.persistence_runtime
     try:
         await runtime.readiness.ensure_ready()
-    except Exception:
+    except (OSError, PersistenceStartupError):
         raise HTTPException(status_code=503) from None
     return create_agent_credential_service(
         runtime.database,

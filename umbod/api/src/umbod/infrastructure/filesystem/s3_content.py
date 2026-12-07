@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
-from enum import Enum, auto
 from uuid import uuid4
 
 from umbod.core.filesystem import ByteStream, ContentRef, StorageFailure, StorageKey
@@ -18,7 +17,7 @@ from .s3.edge import (
     S3Client,
     UploadCreated,
 )
-from .s3.lifecycle import client_scope, finish, settle
+from .s3.lifecycle import client_scope, finish, settle, wait_until_settled
 from .s3.uploads import S3UploadTransfer
 
 PART_SIZE = 8 * 1024 * 1024
@@ -26,11 +25,6 @@ MAX_PARTS = 10000
 READ_SIZE = 64 * 1024
 _MULTIPART_ABORT_FAILED = "S3 multipart abort failed."
 _MULTIPART_ABORT_CANCELLED = "Cancellation occurred while aborting the S3 multipart upload."
-
-
-class _MultipartAbortOutcome(Enum):
-    ABORTED = auto()
-    FAILED = auto()
 
 
 def _attach_multipart_abort_notes(failure: BaseException, notes: list[str]) -> None:
@@ -41,23 +35,24 @@ def _attach_multipart_abort_notes(failure: BaseException, notes: list[str]) -> N
         attributes["__notes__"] = [*previous, *notes]
 
 
-class ContentSourceFailure(Exception):
-    def __init__(self, error: Exception) -> None:
-        super().__init__()
-        self.error: Exception = error
+class _WriteFailureEvidence:
+    def __init__(self) -> None:
+        self.source_errors: list[Exception] = []
+        self.abort_notes: list[str] = []
 
 
-async def source_chunks(data: ByteStream) -> ByteStream:
+async def source_chunks(data: ByteStream, evidence: _WriteFailureEvidence) -> ByteStream:
     try:
         async for chunk in data:
             yield chunk
     except Exception as error:
-        raise ContentSourceFailure(error) from None
+        evidence.source_errors.append(error)
+        raise
 
 
-async def stream_parts(data: ByteStream) -> AsyncIterator[bytes]:
+async def stream_parts(data: ByteStream, evidence: _WriteFailureEvidence) -> AsyncIterator[bytes]:
     buffer = bytearray()
-    async for chunk in source_chunks(data):
+    async for chunk in source_chunks(data, evidence):
         if not isinstance(chunk, bytes):
             raise StorageFailure("Content stream must yield bytes")
         view = memoryview(chunk)
@@ -108,21 +103,18 @@ class MultipartWrite:
         if not self._upload_ids:
             return
 
-        def record_outcome(outcome: _MultipartAbortOutcome) -> None:
-            if outcome is _MultipartAbortOutcome.FAILED:
+        task = asyncio.create_task(self._client.abort_multipart_upload(
+            **self._location, UploadId=self._upload_ids[0],
+        ))
+        cancellations = await wait_until_settled(task)
+        if not task.cancelled():
+            error = task.exception()
+            if isinstance(error, Exception):
                 notes.append(_MULTIPART_ABORT_FAILED)
-
-        try:
-            await settle(self._abort(self._upload_ids[0]), record_outcome)
-        except asyncio.CancelledError:
+            elif error is not None and not cancellations:
+                raise error
+        if cancellations or task.cancelled():
             notes.append(_MULTIPART_ABORT_CANCELLED)
-
-    async def _abort(self, upload_id: str) -> _MultipartAbortOutcome:
-        try:
-            await self._client.abort_multipart_upload(**self._location, UploadId=upload_id)
-        except Exception:
-            return _MultipartAbortOutcome.FAILED
-        return _MultipartAbortOutcome.ABORTED
 
 
 class S3Content(S3UploadTransfer):
@@ -142,23 +134,23 @@ class S3Content(S3UploadTransfer):
 
     async def put_at(self, key: StorageKey, data: ByteStream) -> ContentRef:
         validate_key(key)
-        abort_notes: list[str] = []
+        evidence = _WriteFailureEvidence()
         try:
             async with client_scope(self._provider) as client:
-                return await self._put(client, key, data, abort_notes)
+                return await self._put(client, key, data, evidence)
         except asyncio.CancelledError as error:
-            _attach_multipart_abort_notes(error, abort_notes)
+            _attach_multipart_abort_notes(error, evidence.abort_notes)
             raise
-        except ContentSourceFailure as error:
-            _attach_multipart_abort_notes(error.error, abort_notes)
-            raise error.error from None
-        except Exception:
+        except Exception as error:
+            if any(error is source_error for source_error in evidence.source_errors):
+                _attach_multipart_abort_notes(error, evidence.abort_notes)
+                raise
             failure = StorageFailure("Cannot store content object")
-            _attach_multipart_abort_notes(failure, abort_notes)
+            _attach_multipart_abort_notes(failure, evidence.abort_notes)
             raise failure from None
 
-    async def _put(self, client: S3Client, key: str, data: ByteStream, abort_notes: list[str]) -> ContentRef:
-        parts = stream_parts(data)
+    async def _put(self, client: S3Client, key: str, data: ByteStream, evidence: _WriteFailureEvidence) -> ContentRef:
+        parts = stream_parts(data, evidence)
         try:
             first = await anext(parts, b"")
             second = await anext(parts, b"")
@@ -182,7 +174,7 @@ class S3Content(S3UploadTransfer):
                 await upload.complete()
                 return ContentRef(key=key, size=size)
             except BaseException:
-                await upload.abort_after_failure(abort_notes)
+                await upload.abort_after_failure(evidence.abort_notes)
                 raise
         finally:
             await parts.aclose()

@@ -6,6 +6,7 @@ from fastapi import Depends, HTTPException, Request
 from umbod.config import AppConfig
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.persistence import PersistenceReadiness
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.system_settings import (
     SettingsStorageUnavailable,
     SystemSettingsService,
@@ -49,7 +50,7 @@ class AuthorizedSettings[Service]:
     async def ensure_ready(self) -> None:
         try:
             await self.readiness.ensure_ready()
-        except Exception:
+        except (OSError, PersistenceStartupError):
             raise SettingsStorageUnavailable() from None
 
 

@@ -45,9 +45,9 @@ from umbod.core.connectors.portable.managed.models import PortableConnectorSubmi
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle, PinnedPortableHttpTargets, PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
-from umbod.core.connectors.portable.managed.readiness_ports import SavedPortableReadiness
+from umbod.core.connectors.portable.managed.readiness_ports import ConfigurationReadinessRecheck, SavedPortableReadiness
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
-from umbod.core.connectors.portable.ports import PortableExecutionError
+from umbod.core.connectors.portable.ports import PortableExecutionError, PortableExecutionTimeout
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
@@ -55,6 +55,7 @@ from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicy
 from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, SaveGroupPermissionsRequest
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database, DatabaseSession, PersistenceRuntime, TransactionMode
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.rest.connectors.portable.dependencies import ReadyPortablePublication
 from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
@@ -218,6 +219,41 @@ def _authentication_body(admin: PortableAdmin, **overrides: str) -> dict[str, st
     }
 
 
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", ""), ("GET", "/{connector_id}/runtime"), ("GET", "/{connector_id}/http-authentication"), ("DELETE", "/{connector_id}")],
+)
+def test_portable_catalog_readiness_failure_returns_sanitized_uncacheable_unavailability(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch, method: str, path: str,
+) -> None:
+    async def unavailable() -> None:
+        raise PersistenceStartupError("private persistence startup diagnostics")
+
+    monkeypatch.setattr(portable_admin.runtime.readiness, "ensure_ready", unavailable)
+    response = portable_admin.client.request(
+        method, _BASE + path.format(connector_id=portable_admin.connector_id), headers=_headers("umbod-admins"),
+    )
+
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "portable_connector_catalog_unavailable"}}
+
+
+def test_catalog_does_not_translate_unexpected_readiness_failure_to_unavailability(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failure = RuntimeError("unexpected readiness defect")
+
+    async def fail() -> None:
+        raise failure
+
+    monkeypatch.setattr(portable_admin.runtime.readiness, "ensure_ready", fail)
+    with pytest.raises(RuntimeError) as raised:
+        portable_admin.client.get(_BASE, headers=_headers("umbod-admins"))
+
+    assert raised.value is failure
+
+
 def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_http_admin: PortableAdmin) -> None:
     admin = portable_http_admin
     url = f"{admin.connector_url}/http-authentication"
@@ -334,16 +370,18 @@ def test_publication_guard_rejects_authentication_revoked_between_preparation_an
     authentication_url = f"{admin.connector_url}/http-authentication/issues"
     assert admin.client.put(authentication_url, json=_authentication_body(admin), headers=headers).status_code == 204
     assert admin.client.put(admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
-    establish = ManagedPortableReadiness.establish
+    recheck = ManagedPortableReadiness.recheck
     store = DatabasePortableHttpAuthenticationStore(admin.runtime.database, _HTTP_SECRET)
 
-    async def establish_then_revoke(readiness: ManagedPortableReadiness, connector_id: UUID) -> bool:
-        established = await establish(readiness, connector_id)
-        if established:
+    async def recheck_then_revoke(
+        readiness: ManagedPortableReadiness, connector_id: UUID,
+    ) -> ConfigurationReadinessRecheck:
+        result = await recheck(readiness, connector_id)
+        if result == "ready":
             await store.delete(PortableHttpAuthenticationKey(connector_id, admin.private_revision.revision_id, "issues"))
-        return established
+        return result
 
-    monkeypatch.setattr(ManagedPortableReadiness, "establish", establish_then_revoke)
+    monkeypatch.setattr(ManagedPortableReadiness, "recheck", recheck_then_revoke)
 
     response = admin.client.put(f"{admin.connector_url}/publication", headers=headers)
 
@@ -931,6 +969,26 @@ def test_proposed_check_distinguishes_an_incompatible_pinned_manifest_from_an_ou
         assert admin.client.get(admin.url, headers=headers).json()["configuration"] is None
 
 
+def test_first_publication_returns_sanitized_503_when_runtime_preparation_fails(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
+
+    async def unavailable(_runtime: AdminPortableRuntime, _source: str) -> PreparedPortableConnector:
+        raise PortableExecutionError("private sandbox preparation failure")
+
+    monkeypatch.setattr(AdminPortableRuntime, "prepare", unavailable)
+
+    response = client.put(f"{portable_admin.connector_url}/publication", headers=headers)
+
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "portable_runtime_unavailable"}}
+    assert client.get(f"{portable_admin.connector_url}/runtime", headers=headers).json()["published"] is False
+
+
 def test_publish_retry_does_not_invalidate_ready_configuration(
     portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1113,6 +1171,41 @@ def test_invalid_activation_batch_does_not_apply_valid_items(
     assert current == {"connector_id": str(portable_admin.connector_id), "tools": [_tool_configuration("probe", "disabled", "direct", 0)]}
 
 
+def test_activation_preparation_timeout_returns_sanitized_503_without_mutation(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    activation = f"{portable_admin.tools_url}/activation"
+    before = client.get(activation, headers=headers)
+    assert before.status_code == 200
+
+    async def timed_out(_runtime: AdminPortableRuntime, _source: str) -> PreparedPortableConnector:
+        raise PortableExecutionTimeout("private sandbox timeout detail")
+
+    monkeypatch.setattr(AdminPortableRuntime, "prepare", timed_out)
+    response = client.put(activation, headers=headers, json=_activation("probe", "enabled"))
+
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "portable_runtime_unavailable"}}
+    assert client.get(activation, headers=headers).json() == before.json()
+
+
+def test_activation_incompatible_pinned_manifest_returns_preparation_conflict(settings: APISettings) -> None:
+    with _portable_admin(settings, unsupported_output_schema=True) as admin:
+        headers = _headers("umbod-admins")
+        activation = f"{admin.tools_url}/activation"
+        before = admin.client.get(activation, headers=headers)
+        assert before.status_code == 200
+
+        response = admin.client.put(activation, headers=headers, json=_activation("probe", "enabled"))
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": {"code": "portable_runtime_not_eligible", "reason": "preparation_failed"}}
+        assert admin.client.get(activation, headers=headers).json() == before.json()
+
+
 def test_nonfinite_activation_input_returns_sanitized_validation_error(portable_admin: PortableAdmin) -> None:
     response = portable_admin.client.put(
         f"{portable_admin.tools_url}/activation",
@@ -1268,16 +1361,18 @@ def test_publication_guard_rejects_generation_invalidated_before_write(
     client = portable_admin.client
     headers = _headers("umbod-admins")
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
-    establish = ManagedPortableReadiness.establish
+    recheck = ManagedPortableReadiness.recheck
     catalog = DatabaseManagedConnectorCatalogStore(portable_admin.runtime.database)
 
-    async def establish_then_replace(readiness: ManagedPortableReadiness, connector_id: UUID) -> bool:
-        established = await establish(readiness, connector_id)
-        if established:
+    async def recheck_then_replace(
+        readiness: ManagedPortableReadiness, connector_id: UUID,
+    ) -> ConfigurationReadinessRecheck:
+        result = await recheck(readiness, connector_id)
+        if result == "ready":
             await catalog.replace_configuration(connector_id, {**_VALID, "mode": "review"})
-        return established
+        return result
 
-    monkeypatch.setattr(ManagedPortableReadiness, "establish", establish_then_replace)
+    monkeypatch.setattr(ManagedPortableReadiness, "recheck", recheck_then_replace)
 
     rejected = client.put(
         f"{portable_admin.connector_url}/publication", headers=headers,

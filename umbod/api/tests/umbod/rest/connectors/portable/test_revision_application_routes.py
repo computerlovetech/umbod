@@ -1,4 +1,5 @@
 import json
+from asyncio import CancelledError
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,16 +19,19 @@ from tests.umbod.rest.connectors.portable.test_portable_connector_routes import 
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
-from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision
-from umbod.core.system_settings import SettingsStorageUnavailable
+from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.core.system_settings import SettingsStorageUnavailable, create_system_settings_service
 from umbod.core.system_settings.models import SystemSettings
 from umbod.core.system_settings.ports import SettingsNotConfigured
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.connectors.portable.dependencies import PortableRevisionAuthoring
 from umbod.rest.connectors.portable.runtime import AdminPortableRuntime, BoundedDraftValidator
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
+from umbod.rest.system_settings.dependencies import AuthorizedSettings
 
 _SETTINGS = "/api/admin/system-settings/portable-connectors"
 _REVISION_ROUTES = [
@@ -303,8 +307,8 @@ def test_status_uses_metadata_even_when_validator_cannot_open(
     assert unpublished.json() == {**expected, "published": False, "authoring_enabled": True}
 
 
-@pytest.mark.parametrize("action", ["status", "inspect"])
-def test_revision_reads_do_not_report_storage_failure_as_authoring_disabled(
+@pytest.mark.parametrize("action", ["status", "inspect", "apply"])
+def test_revision_operations_do_not_report_storage_failure_as_authoring_disabled(
     admin_client: tuple[TestClient, ApplyPortableRevision], monkeypatch: pytest.MonkeyPatch, action: str,
 ) -> None:
     client, command = admin_client
@@ -312,14 +316,55 @@ def test_revision_reads_do_not_report_storage_failure_as_authoring_disabled(
     headers = _headers("umbod-admins")
 
     async def unavailable(self: DatabaseSystemSettingsStore) -> SystemSettings | SettingsNotConfigured:
-        raise SettingsStorageUnavailable("private storage diagnostics")
+        raise SettingsStorageUnavailable() from RuntimeError("private storage diagnostics")
 
     monkeypatch.setattr(DatabaseSystemSettingsStore, "read", unavailable)
     method = "GET" if action == "status" else "POST"
     response = client.request(method, f"{_revision_endpoint(command)}/{action}", json=_body(command), headers=headers)
 
     assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {"detail": {"code": "portable_revision_apply_unavailable"}}
+    assert client.get(_revision_endpoint(command), headers=headers).json() == {
+        "active_revision_id": str(command.expected_active_revision_id),
+    }
+
+
+class FailingReadiness:
+    def __init__(self, failure: BaseException) -> None:
+        self._failure = failure
+
+    async def ensure_ready(self) -> None:
+        raise self._failure
+
+
+def _authoring_with_failed_readiness(failure: BaseException) -> PortableRevisionAuthoring:
+    return PortableRevisionAuthoring(AuthorizedSettings(
+        actor="administrator",
+        service=create_system_settings_service(create_inmemory_runtime().database),
+        readiness=FailingReadiness(failure),
+    ))
+
+
+@pytest.mark.asyncio
+async def test_revision_authoring_reports_settings_readiness_failure_as_unavailable() -> None:
+    authoring = _authoring_with_failed_readiness(PersistenceStartupError("private readiness diagnostics"))
+
+    with pytest.raises(RevisionApplyError) as failure:
+        await authoring.enabled()
+
+    assert failure.value.code is RevisionApplyErrorCode.UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_revision_authoring_preserves_settings_readiness_cancellation() -> None:
+    cancellation = CancelledError()
+    authoring = _authoring_with_failed_readiness(cancellation)
+
+    with pytest.raises(CancelledError) as failure:
+        await authoring.enabled()
+
+    assert failure.value is cancellation
 
 
 def test_inspect_returns_only_reviewed_pair_and_allowlisted_changes(

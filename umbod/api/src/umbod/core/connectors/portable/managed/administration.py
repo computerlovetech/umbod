@@ -41,8 +41,6 @@ class PortableRuntimeReadiness(Protocol):
 
     async def configuration_state(self, connector_id: UUID) -> SavedPortableReadiness: ...
 
-    async def establish(self, connector_id: UUID) -> bool: ...
-
     async def recheck(self, connector_id: UUID) -> ConfigurationReadinessRecheck: ...
 
     async def verify_tool_inventory(self, connector_id: UUID) -> bool: ...
@@ -211,7 +209,10 @@ class ManagedPortableAdministration:
         if await _confirmed(self._publication.is_published(connector_id)):
             if await _confirmed(self._publication.publish_if_ready(connector_id)):
                 return
-        if not await _confirmed(self._readiness.establish(connector_id)):
+        readiness = await _confirmed(self._readiness.recheck(connector_id))
+        if readiness == "unavailable":
+            raise PortableRuntimeUnavailable()
+        if readiness == "not_ready":
             diagnostic = await self._configuration_state(connector_id)
             if diagnostic == "temporarily_unavailable":
                 raise PortableRuntimeUnavailable()

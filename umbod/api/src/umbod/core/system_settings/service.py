@@ -83,21 +83,15 @@ class SystemSettingsService:
         await self._writer.reset_mcp_file_deletion_approval()
         return fallback
 
-    async def _read_portable_connectors_enabled(self) -> bool:
+    async def read_portable_connectors_enabled(self) -> bool:
         overrides = await self._overrides.read()
         if overrides is SettingsNotConfigured.UNSET:
             return False
         return overrides.portable_connectors_enabled
 
-    async def allows_portable_connector_drafts(self) -> bool:
-        try:
-            return await self._read_portable_connectors_enabled()
-        except SettingsStorageUnavailable:
-            return False
-
     async def get_portable_connectors_enabled(self, actor_role: str) -> bool:
         require_administrator(actor_role)
-        return await self._read_portable_connectors_enabled()
+        return await self.read_portable_connectors_enabled()
 
     async def set_portable_connectors_enabled(
         self, actor_role: str, command: UpdatePortableConnectorSettings

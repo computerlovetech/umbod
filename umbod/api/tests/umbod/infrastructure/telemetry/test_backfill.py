@@ -17,6 +17,7 @@ from umbod.core.telemetry.analytics.backfill import (
 from umbod.core.telemetry.analytics.replay import ReplayArchiveUnavailable, ReplayBatch, ReplaySummary
 from umbod.infrastructure import create_configured_analytics_runtime, create_log_archive_backfill
 from umbod.infrastructure.telemetry import backfill_composition
+from umbod.infrastructure.telemetry.sqlite import replay as sqlite_replay
 from umbod.infrastructure.telemetry.sqlite.schema import APPLICATION_ID
 from umbod.infrastructure.telemetry.sqlite.values import to_microseconds
 
@@ -160,6 +161,24 @@ async def test_backfill_rechecks_retention_before_replay(
         with pytest.raises(ReplayArchiveUnavailable):
             await access[operation](_EXPIRED_BATCH)
 
+    assert _snapshot(database_path) == before
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, TypeError])
+async def test_unexpected_replay_errors_propagate_and_projection_rolls_back(
+    archive: AppConfig, database_path: Path, monkeypatch: pytest.MonkeyPatch, error_type: type[Exception],
+) -> None:
+    failure = error_type("unexpected replay failure")
+
+    async def fail_write(*args: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(sqlite_replay, "insert_log_rows", fail_write)
+    before = _snapshot(database_path)
+    async with create_log_archive_backfill(archive, apply=True) as store:
+        with pytest.raises(error_type) as caught:
+            await store.apply(_BATCH)
+    assert caught.value is failure
     assert _snapshot(database_path) == before
 
 

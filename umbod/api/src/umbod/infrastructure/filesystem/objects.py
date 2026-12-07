@@ -1,5 +1,6 @@
 import os
 import stat
+from contextlib import ExitStack
 from pathlib import Path
 
 from umbod.core.filesystem import StorageFailure
@@ -22,14 +23,13 @@ def prepare_directory(directory: Path) -> Path:
 
 
 def open_regular(path: Path, flags: int) -> int:
-    descriptor = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
+    with ExitStack() as cleanup:
+        descriptor = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        cleanup.callback(os.close, descriptor)
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise StorageFailure("Storage object is not a regular file")
+        cleanup.pop_all()
         return descriptor
-    except BaseException:
-        os.close(descriptor)
-        raise
 
 
 def sync_directory(directory: Path) -> None:

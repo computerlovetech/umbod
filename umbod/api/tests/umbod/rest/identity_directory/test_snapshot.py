@@ -21,6 +21,7 @@ from umbod.rest.authentication.deps import (
 )
 from umbod.rest.identity_directory.deps import get_observation_service
 from umbod.rest.users.id_token import OidcIdTokenUserProfileProvider
+from umbod.rest.users.profiles import UserProfileInput
 
 
 def personal_app(client: TestClient) -> FastAPI:
@@ -90,30 +91,28 @@ def test_snapshot_does_not_retain_mutable_claims_or_request(
     }
 
 
-def test_optional_profile_resolution_failure_still_captures_groups(
-    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch
+def _access_claims() -> JwtClaims:
+    return JwtClaims(
+        claims={
+            "iss": "https://identity.example.com/",
+            "sub": "subject",
+            "permissions": ["access"],
+            "name": "Access",
+        }
+    )
+
+
+def test_rejected_profile_token_still_captures_access_claims(
+    client: TestClient, auth_headers: dict[str, str],
 ) -> None:
-    def claims() -> JwtClaims:
-        return JwtClaims(
-            claims={
-                "iss": "https://identity.example.com/",
-                "sub": "subject",
-                "permissions": ["access"],
-                "name": "Access",
-            }
-        )
-
-    def unavailable(
-        self: OidcIdTokenUserProfileProvider, profile_input: object
-    ) -> JwtClaims:
-        raise RuntimeError("private-profile-payload")
-
-    monkeypatch.setattr(OidcIdTokenUserProfileProvider, "resolve_claims", unavailable)
     app = personal_app(client)
-    app.dependency_overrides[get_verified_access_claims] = claims
+    app.dependency_overrides[get_verified_access_claims] = _access_claims
     app.dependency_overrides[get_caller_context] = verified_caller
     assert (
-        client.post("/api/me/identity-observations", headers=auth_headers).status_code
+        client.post(
+            "/api/me/identity-observations",
+            headers={**auth_headers, "X-Auth-Request-ID-Token": "invalid-profile-token"},
+        ).status_code
         == 204
     )
     groups = client.get(
@@ -126,6 +125,25 @@ def test_optional_profile_resolution_failure_still_captures_groups(
         ][0]["name"]
         == "Access"
     )
+
+
+def test_unexpected_profile_error_is_not_treated_as_token_rejection(
+    client: TestClient, auth_headers: dict[str, str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(
+        self: OidcIdTokenUserProfileProvider, profile_input: UserProfileInput,
+    ) -> JwtClaims:
+        raise RuntimeError("profile provider defect")
+
+    monkeypatch.setattr(OidcIdTokenUserProfileProvider, "resolve_claims", fail)
+    app = personal_app(client)
+    app.dependency_overrides[get_verified_access_claims] = _access_claims
+    app.dependency_overrides[get_caller_context] = verified_caller
+    with pytest.raises(RuntimeError, match="profile provider defect"):
+        client.post(
+            "/api/me/identity-observations",
+            headers={**auth_headers, "X-Auth-Request-ID-Token": "provided"},
+        )
 
 
 @pytest.mark.parametrize(

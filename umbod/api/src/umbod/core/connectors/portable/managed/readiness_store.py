@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 
 from umbod.core.identity.portable import portable_permission_id
@@ -16,8 +18,8 @@ from umbod.core.persistence import (
 )
 
 from .evidence import read_authored_description, read_tool_inventory, runtime_inventory_tools
-from .pinned_source import PinnedPortableSourceUnavailable, read_effective_pin_metadata, read_managed_connector
-from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
+from .pinned_source import EffectivePortablePin, find_effective_pin_metadata, find_managed_connector
+from .ports import ManagedCatalogUnavailable
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration, SavedPortableReadiness
 from .schema import (
     CONFIGURATION_CONNECTOR_ID,
@@ -29,6 +31,7 @@ from .schema import (
     READINESS_CONNECTOR_ID,
     ManagedConfigurationRejectionRow,
     ManagedConfigurationRow,
+    ManagedConnectorRow,
     ManagedReadinessKey,
     ManagedReadinessRow,
 )
@@ -38,12 +41,17 @@ class DatabaseManagedPortableReadinessStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def is_ready(self, connector_id: UUID) -> bool:
+    @asynccontextmanager
+    async def _read_session(self) -> AsyncIterator[ReadSession]:
         try:
             async with self._database.read_session() as session:
-                return await self.is_ready_in_session(session, connector_id)
+                yield session
         except Exception:
             raise ManagedCatalogUnavailable() from None
+
+    async def is_ready(self, connector_id: UUID) -> bool:
+        async with self._read_session() as session:
+            return await self.is_ready_in_session(session, connector_id)
 
     async def is_ready_in_session(self, session: ReadSession, connector_id: UUID) -> bool:
         state = await _read_state(session, connector_id)
@@ -54,29 +62,23 @@ class DatabaseManagedPortableReadinessStore:
         )
 
     async def has_authored_description(self, connector_id: UUID) -> bool:
-        try:
-            async with self._database.read_session() as session:
-                return await read_authored_description(session, str(connector_id)) is not None
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
+        async with self._read_session() as session:
+            return await read_authored_description(session, str(connector_id)) is not None
 
     async def read_status(self, connector_id: UUID) -> SavedPortableReadiness:
-        try:
-            async with self._database.read_session() as session:
-                if not await _configuration_exists(session, connector_id):
-                    return "not_configured"
-                state = await _read_state(session, connector_id)
-                if state is None:
-                    return "unchecked"
-                if state.ready:
-                    return "ready"
-                rejected = await session.find_one(
-                    MANAGED_CONFIGURATION_REJECTION_TABLE,
-                    Query(Equals(CONFIGURATION_REJECTION_CONNECTOR_ID, str(connector_id)), AllFields(), Unordered()),
-                )
-                return "rejected" if rejected is not None and rejected.generation == state.generation else "unchecked"
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
+        async with self._read_session() as session:
+            if not await _configuration_exists(session, connector_id):
+                return "not_configured"
+            state = await _read_state(session, connector_id)
+            if state is None:
+                return "unchecked"
+            if state.ready:
+                return "ready"
+            rejected = await session.find_one(
+                MANAGED_CONFIGURATION_REJECTION_TABLE,
+                Query(Equals(CONFIGURATION_REJECTION_CONNECTOR_ID, str(connector_id)), AllFields(), Unordered()),
+            )
+            return "rejected" if rejected is not None and rejected.generation == state.generation else "unchecked"
 
     async def begin_configuration_check(
         self, connector_id: UUID,
@@ -97,17 +99,14 @@ class DatabaseManagedPortableReadinessStore:
     async def read_ready_configuration(
         self, connector_id: UUID,
     ) -> SavedConfigurationGeneration | PortableReadinessMissing:
-        try:
-            async with self._database.read_session() as session:
-                state = await _read_state(session, connector_id)
-                if state is None or not state.ready:
-                    return PortableReadinessMissing.NOT_READY
-                configuration = await _read_configuration(session, connector_id)
-                if configuration is None:
-                    return PortableReadinessMissing.NOT_READY
-                return _snapshot(state, configuration)
-        except Exception:
-            raise ManagedCatalogUnavailable() from None
+        async with self._read_session() as session:
+            state = await _read_state(session, connector_id)
+            if state is None or not state.ready:
+                return PortableReadinessMissing.NOT_READY
+            configuration = await _read_configuration(session, connector_id)
+            if configuration is None:
+                return PortableReadinessMissing.NOT_READY
+            return _snapshot(state, configuration)
 
     async def record_ready(self, connector_id: UUID, checked_generation: UUID) -> bool:
         try:
@@ -139,10 +138,11 @@ class DatabaseManagedPortableReadinessStore:
 
 
 async def _has_runtime_evidence(session: ReadSession, connector_id: UUID) -> bool:
-    try:
-        connector = await read_managed_connector(session, connector_id)
-        await read_effective_pin_metadata(session, connector)
-    except (ManagedConnectorNotFound, PinnedPortableSourceUnavailable):
+    connector = await find_managed_connector(session, connector_id)
+    if not isinstance(connector, ManagedConnectorRow):
+        return False
+    pin = await find_effective_pin_metadata(session, connector)
+    if not isinstance(pin, EffectivePortablePin):
         return False
     inventory = await read_tool_inventory(session, connector.connector_id)
     return (

@@ -1,5 +1,7 @@
 import asyncio
+from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum, auto
 from inspect import Parameter, Signature
 from typing import Annotated, Any, Optional
 
@@ -7,11 +9,13 @@ import typer
 
 from umbod.config import load_server_app_config
 from umbod.config.telemetry import load_telemetry_app_config
+from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.core.telemetry.analytics.backfill import (
     BackfillSelectionLimitExceeded,
     BackfillWindow,
     ReplayBatch,
 )
+from umbod.core.telemetry.analytics.replay import ReplayArchiveUnavailable, ReplayNormalizationFailed
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.telemetry_service import run_telemetry_server
 from umbod.infrastructure import create_log_archive_backfill
@@ -88,8 +92,14 @@ class ServeCommand:
 app.command("serve")(ServeCommand())
 
 
-class _BackfillBatchFailed(Exception):
-    pass
+class _BackfillOutcome(Enum):
+    COMPLETE = auto()
+    BATCH_FAILED = auto()
+
+
+@dataclass
+class _BackfillProgress:
+    interrupted_batch: str
 
 
 class BackfillCommand:
@@ -139,16 +149,20 @@ class BackfillCommand:
 
     def __call__(self, apply: bool, **options: object) -> None:
         selection = _parse_backfill_selection({name: value for name, value in options.items() if isinstance(value, str)})
+        progress = _BackfillProgress(interrupted_batch="")
         try:
-            asyncio.run(_run_backfill(selection, apply=apply))
+            outcome = asyncio.run(_run_backfill(selection, progress, apply=apply))
         except BackfillSelectionLimitExceeded:
             typer.echo("Selection exceeds the batch limit. Narrow the date range or increase --limit.", err=True)
             raise typer.Exit(code=1) from None
-        except _BackfillBatchFailed:
-            raise typer.Exit(code=1) from None
         except Exception:
-            typer.echo("Backfill stopped. Check the server configuration and archive availability.", err=True)
+            typer.echo(
+                progress.interrupted_batch or "Backfill stopped. Check the server configuration and archive availability.",
+                err=True,
+            )
             raise typer.Exit(code=1) from None
+        if outcome is _BackfillOutcome.BATCH_FAILED:
+            raise typer.Exit(code=1)
 
 
 app.command("backfill")(BackfillCommand())
@@ -175,7 +189,9 @@ def _parse_backfill_selection(options: dict[str, str]) -> ReplayBatch | Backfill
     raise typer.BadParameter("Choose --batch-id alone or both --from and --to. --limit is only for date ranges.")
 
 
-async def _run_backfill(selection: ReplayBatch | BackfillWindow, *, apply: bool) -> None:
+async def _run_backfill(
+    selection: ReplayBatch | BackfillWindow, progress: _BackfillProgress, *, apply: bool,
+) -> _BackfillOutcome:
     config = load_server_app_config(".env")
     async with create_log_archive_backfill(config, apply=apply) as store:
         batches = (selection,) if isinstance(selection, ReplayBatch) else await store.select(selection)
@@ -185,16 +201,19 @@ async def _run_backfill(selection: ReplayBatch | BackfillWindow, *, apply: bool)
         typer.echo(f"{mode}: selected {total} batch(es).")
         for index, batch in enumerate(batches, start=1):
             typer.echo(f"{mode} {index}/{total}: batch_id={batch.batch_id}", err=True)
+            progress.interrupted_batch = (
+                f"{mode} stopped at batch_id={batch.batch_id}: {index - 1} of {total} batch(es) completed."
+            )
             try:
                 summary = await operation(batch)
-            except Exception:
-                typer.echo(
-                    f"{mode} stopped at batch_id={batch.batch_id}: {index - 1} of {total} batch(es) completed.",
-                    err=True,
-                )
-                raise _BackfillBatchFailed() from None
+            except (ReplayArchiveUnavailable, ReplayNormalizationFailed, TelemetryAnalyticsUnavailable):
+                typer.echo(progress.interrupted_batch, err=True)
+                progress.interrupted_batch = ""
+                return _BackfillOutcome.BATCH_FAILED
+            progress.interrupted_batch = ""
             typer.echo(
                 f"batch_id={summary.batch_id} received_at={summary.received_at.isoformat()} "
                 f"record_count={summary.record_count}"
             )
     typer.echo(f"{mode} complete: {total} batch(es).")
+    return _BackfillOutcome.COMPLETE

@@ -8,26 +8,26 @@ from .edge import ClientProvider, S3Client
 T = TypeVar("T")
 
 
-async def settle(operation: Awaitable[T], accept: Callable[[T], None]) -> T:
-    task = asyncio.ensure_future(operation)
+async def wait_until_settled(task: asyncio.Future[T]) -> list[asyncio.CancelledError]:
     cancellations: list[asyncio.CancelledError] = []
     while not task.done():
         try:
-            await asyncio.shield(task)
+            await asyncio.wait((task,))
         except asyncio.CancelledError as error:
             cancellations.append(error)
-        except Exception:
-            break
+    return cancellations
+
+
+async def settle(operation: Awaitable[T], accept: Callable[[T], None]) -> T:
+    task = asyncio.ensure_future(operation)
+    cancellations = await wait_until_settled(task)
     try:
         result = task.result()
         accept(result)
-    except BaseException:
+        return result
+    finally:
         if cancellations:
             raise cancellations[0] from None
-        raise
-    if cancellations:
-        raise cancellations[0]
-    return result
 
 
 def discard(value: object) -> None:
