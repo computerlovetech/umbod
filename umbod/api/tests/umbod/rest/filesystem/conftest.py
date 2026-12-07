@@ -56,17 +56,21 @@ class FilesystemHttp:
 def create_shared_namespace(http: FilesystemHttp, access: Literal["read", "read_write"]) -> SharedNamespaceView:
     database = http.factories.persistence_runtime.database
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
-    return http.client.portal.call(management.create, CreateSharedNamespace(
+    created = http.client.portal.call(management.create, CreateSharedNamespace(
         name="Team files", groups=[NamespaceGroupAccess(group_id="team", access=access)],
     ))
+    assert isinstance(created, SharedNamespaceView)
+    return created
 
 
 def replace_shared_access(http: FilesystemHttp, namespace: SharedNamespaceView, access: Literal["read", "read_write"] | None) -> SharedNamespaceView:
     management = create_filesystem_namespace_management(database=http.factories.persistence_runtime.database, issuer="issuer")
-    return http.client.portal.call(management.save, namespace.id, SaveSharedNamespace(
+    saved = http.client.portal.call(management.save, namespace.id, SaveSharedNamespace(
         expected_revision=namespace.revision, name=namespace.name,
         groups=[] if access is None else [NamespaceGroupAccess(group_id="team", access=access)],
     ))
+    assert isinstance(saved, SharedNamespaceView)
+    return saved
 
 
 @pytest.fixture

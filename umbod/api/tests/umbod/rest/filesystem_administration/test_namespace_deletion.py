@@ -38,9 +38,11 @@ def namespace_http(namespace_settings: AppConfig, request: pytest.FixtureRequest
 def shared_for_user(http: FilesystemHttp, name: str, issuer: str = LOCAL_DEVELOPMENT_ISSUER) -> SharedNamespaceView:
     database = http.factories.persistence_runtime.database
     management = create_filesystem_namespace_management(database=database, issuer=issuer)
-    return http.client.portal.call(management.create, CreateSharedNamespace(
+    created = http.client.portal.call(management.create, CreateSharedNamespace(
         name=name, groups=[NamespaceGroupAccess(group_id="team", access="read_write")],
     ))
+    assert isinstance(created, SharedNamespaceView)
+    return created
 
 
 def test_admin_delete_removes_only_target_from_admin_and_rest_discovery(namespace_http: FilesystemHttp) -> None:
@@ -59,7 +61,10 @@ def test_admin_delete_removes_only_target_from_admin_and_rest_discovery(namespac
     assert response.headers["cache-control"] == "no-store"
     repeated = client.request("DELETE", path, json=CURRENT)
     assert repeated.status_code == 404
-    assert repeated.json()["detail"]["code"] == "filesystem_namespace_not_found"
+    assert repeated.json() == {"detail": {
+        "code": "filesystem_namespace_not_found", "message": "Filesystem policy request failed.",
+    }}
+    assert repeated.headers["cache-control"] == "no-store"
     assert client.get(f"{BASE}/nodes/{target.root_node_id}").status_code == 403
     assert {entry["id"] for entry in client.get(f"{BASE}/namespaces").json()["namespaces"]} == before - {str(target.id)}
     assert {entry["id"] for entry in client.get(PATH).json()["namespaces"]} == {str(other.id)}
@@ -149,15 +154,31 @@ def test_stored_children_block_admin_deletion_even_without_content_access(
     assert client.get(root_path).status_code == 200
 
 
-def test_pending_upload_returns_distinct_blocker(namespace_http: FilesystemHttp) -> None:
+@pytest.mark.parametrize("has_child,code", [
+    (False, "filesystem_namespace_active_uploads"),
+    (True, "filesystem_namespace_not_empty"),
+])
+def test_pending_upload_blocks_only_if_no_stored_child_already_blocks(
+    namespace_http: FilesystemHttp, has_child: bool, code: str,
+) -> None:
     client = namespace_http.client
     target = shared_for_user(namespace_http, "Team files")
     uploads_path = f"{BASE}/nodes/{target.root_node_id}/uploads"
     created = client.post(uploads_path, json={"name": "pending", "size_bytes": 0, "metadata": {"content_type": {}, "attributes": {}}})
     assert created.status_code == 201
 
-    deleted = client.request("DELETE", f"{PATH}/{target.id}", json=CURRENT)
+    if has_child:
+        child = upload_file(client, uploads_path, "stored", b"")
+        assert child.status_code == 201
+
+    path = f"{PATH}/{target.id}"
+    stale = client.request("DELETE", path, json={**CURRENT, "expected_root_revision": 99})
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "filesystem_policy_stale"
+
+    deleted = client.request("DELETE", path, json=CURRENT)
 
     assert deleted.status_code == 409
-    assert deleted.json()["detail"]["code"] == "filesystem_namespace_active_uploads"
+    assert deleted.json() == {"detail": {"code": code, "message": "Filesystem policy request failed."}}
+    assert deleted.headers["cache-control"] == "no-store"
     assert client.get(created.headers["location"]).status_code == 200

@@ -5,14 +5,13 @@ from uuid import UUID, uuid4
 import pytest
 
 from umbod.core.filesystem import AccessGrant, NodeKind, NodeMetadata, Ownership, Permission, Principal, PrincipalType, SYSTEM_ROOT_OWNER
-from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
+from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable, StorageFailure
 from umbod.core.filesystem.authorization import AuthorizationService, PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.authorization.discovery import EffectivePermissionEvaluator
 from umbod.core.filesystem.errors import InvalidMove, RootMutation
 from umbod.core.filesystem.homes import HomeBinding
 from umbod.core.filesystem.namespace import ROOT_ID
-from umbod.core.filesystem.namespaces.errors import NamespaceValidationError
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, NamespacePolicy, SaveSharedNamespace, SharedNamespaceView
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, NamespacePolicy, SaveSharedNamespace, SharedNamespaceView, UnknownNamespaceGroup
 from umbod.core.filesystem.stores.discovery import DatabaseFilesystemAuthorizationReader
 from umbod.core.filesystem.stores.homes import DatabaseHomeTransactions
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry, persist_policy
@@ -22,12 +21,15 @@ from umbod.core.groups.models import GroupInUse, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import Database, PersistenceRuntime, TransactionMode
 from umbod.infrastructure import InMemoryContentConfig, create_access_control_driver, create_content_driver, create_filesystem_access, create_filesystem_browsing, create_filesystem_creation, create_filesystem_explorer, create_filesystem_namespace_management, create_filesystem_namespaces, create_filesystem_transactions, create_filesystem_uploads, create_namespace_driver
+from tests.umbod.core.filesystem.test_database_persistence import FailingCommitDatabase
 from tests.umbod.core.filesystem.test_verified_identity import snapshot
 
 
 async def shared(database: Database, name: str = "Shared") -> SharedNamespaceView:
     await create_group_management(database).register_group(RegisterGroup(group_id="team"))
-    return await create_filesystem_namespace_management(database=database, issuer="issuer").create(CreateSharedNamespace(name=name, groups=[NamespaceGroupAccess(group_id="team", access="read_write")]))
+    view = await create_filesystem_namespace_management(database=database, issuer="issuer").create(CreateSharedNamespace(name=name, groups=[NamespaceGroupAccess(group_id="team", access="read_write")]))
+    assert isinstance(view, SharedNamespaceView)
+    return view
 
 
 def metadata() -> NodeMetadata:
@@ -165,7 +167,7 @@ async def test_root_protection_and_all_cross_boundary_moves(filesystem_runtime: 
 
 
 @pytest.mark.asyncio
-async def test_management_conflicts_group_validation_and_management_is_not_content_access(filesystem_runtime: PersistenceRuntime) -> None:
+async def test_management_conflicts_and_management_is_not_content_access(filesystem_runtime: PersistenceRuntime) -> None:
     database = filesystem_runtime.database
     view = await shared(database)
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
@@ -173,14 +175,48 @@ async def test_management_conflicts_group_validation_and_management_is_not_conte
         create_filesystem_namespace_management(database=database, issuer="")
     with pytest.raises(PolicyConflict):
         await management.create(CreateSharedNamespace(name=view.name, groups=[]))
-    with pytest.raises(NamespaceValidationError):
-        await management.create(CreateSharedNamespace(name="Unknown group", groups=[NamespaceGroupAccess(group_id="missing", access="read")]))
     assert await create_group_management(database).delete_group("team") == GroupInUse()
     command = SaveSharedNamespace(expected_revision=1, name="Changed", groups=[])
     results = await asyncio.gather(management.save(view.id, command), management.save(view.id, command), return_exceptions=True)
     assert sum(isinstance(result, PolicyRevisionConflict) for result in results) == 1
     assert (await management.list())[0].revision == 2
     assert len(await create_filesystem_namespaces(database=database, resolver=VerifiedIdentityResolver()).list(snapshot("admin", "issuer", ()))) == 1
+
+
+@pytest.mark.asyncio
+async def test_create_returns_unknown_group_without_creating_namespace_or_container(filesystem_runtime: PersistenceRuntime) -> None:
+    database = filesystem_runtime.database
+    view = await shared(database)
+    namespace = create_namespace_driver(database=database)
+    anchors = await namespace.list_children(ROOT_ID)
+    management = create_filesystem_namespace_management(database=database, issuer="issuer")
+    command = CreateSharedNamespace(name="Unknown group", groups=[
+        NamespaceGroupAccess(group_id="team", access="read"),
+        NamespaceGroupAccess(group_id="missing", access="read"),
+    ])
+
+    assert await management.create(command) == UnknownNamespaceGroup()
+    assert await management.list() == [view]
+    assert await namespace.list_children(ROOT_ID) == anchors
+
+
+@pytest.mark.asyncio
+async def test_namespace_writes_do_not_report_success_when_commit_fails(filesystem_runtime: PersistenceRuntime) -> None:
+    database = filesystem_runtime.database
+    view = await shared(database)
+    namespace = create_namespace_driver(database=database)
+    anchors = await namespace.list_children(ROOT_ID)
+    root = await namespace.get_node(view.root_node_id)
+    management = create_filesystem_namespace_management(database=FailingCommitDatabase(database, False), issuer="issuer")
+
+    with pytest.raises(StorageFailure):
+        await management.create(CreateSharedNamespace(name="New", groups=[]))
+    with pytest.raises(StorageFailure):
+        await management.save(view.id, SaveSharedNamespace(name="Changed", groups=[], expected_revision=view.revision))
+
+    assert await management.list() == [view]
+    assert await namespace.list_children(ROOT_ID) == anchors
+    assert await namespace.get_node(view.root_node_id) == root
 
 
 @pytest.mark.asyncio
@@ -417,12 +453,11 @@ async def test_failed_legacy_saves_do_not_relocate_or_change_policy(filesystem_r
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
     namespace = create_namespace_driver(database=database)
     root = await namespace.get_node(policy.root_node_id)
-    for command, error in (
-        (SaveSharedNamespace(name="New", expected_revision=2, groups=[]), PolicyRevisionConflict),
-        (SaveSharedNamespace(name="New", expected_revision=1, groups=[NamespaceGroupAccess(group_id="missing", access="read")]), NamespaceValidationError),
-    ):
-        with pytest.raises(error):
-            await management.save(policy.id, command)
+    missing_groups = [NamespaceGroupAccess(group_id="missing", access="read")]
+    with pytest.raises(PolicyRevisionConflict):
+        await management.save(policy.id, SaveSharedNamespace(name="New", expected_revision=2, groups=missing_groups))
+    command = SaveSharedNamespace(name="New", expected_revision=1, groups=missing_groups)
+    assert await management.save(policy.id, command) == UnknownNamespaceGroup()
     assert await namespace.list_children(ROOT_ID) == [root]
     assert (await management.list())[0].revision == 1
 

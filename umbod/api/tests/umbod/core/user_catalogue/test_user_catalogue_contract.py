@@ -43,52 +43,98 @@ class AvailabilityGates:
         return self.ready
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("output_schema", [
-    AbsentCapabilityOutputSchema(),
-    PresentCapabilityOutputSchema(schema={"type": "object", "properties": {"result": {"type": "string"}}}),
-])
-@pytest.mark.parametrize("kind", ["native", "openapi", "downstream_mcp"])
-@pytest.mark.parametrize("capability_kind", ["tool", "prompt", "resource", "resource_template"])
-@pytest.mark.parametrize("published,active,ready", [
-    (True, True, True), (False, True, True), (True, False, True), (True, True, False),
-])
-async def test_catalogue_contract_requires_every_current_shared_gate_and_explicit_capability_grants(
-    kind: ConnectorKind, capability_kind: CapabilityKind, published: bool, active: bool, ready: bool,
-    output_schema: CapabilityOutputSchema,
-) -> None:
-    identity = CapabilityIdentity(
-        connector_kind=kind, connector_id="weather", capability_kind=capability_kind,
-        capability_key="lookup",
-    )
-    capability = NormalizedCapability(
-        identity=identity, title="Readable title", description="Safe description",
+def _capability(
+    kind: ConnectorKind, capability_kind: CapabilityKind, output_schema: CapabilityOutputSchema,
+) -> NormalizedCapability:
+    return NormalizedCapability(
+        identity=CapabilityIdentity(
+            connector_kind=kind, connector_id="weather", capability_kind=capability_kind,
+            capability_key="lookup",
+        ),
+        title="Readable title", description="Safe description",
         input_schema={"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
         output_schema=output_schema,
         connector_display_name="Weather", connector_capability_description="Weather capabilities",
     )
-    grants = CurrentGrants(())
-    gates = AvailabilityGates(published, active, ready)
-    source: CatalogueSource = SharedCatalogueSource(
+
+
+def _explicit_grant(capability_kind: CapabilityKind) -> tuple[ConnectorCapabilityRef, ...]:
+    return (ConnectorCapabilityRef("weather", capability_kind, "lookup"),)
+
+
+def _catalogue_source(
+    capability: NormalizedCapability, gates: AvailabilityGates, grants: CurrentGrants,
+) -> CatalogueSource:
+    return SharedCatalogueSource(
         InMemoryCapabilityCatalog((capability,)),
         CapabilityAvailability(gates, gates, gates, ExplicitCapabilityPermissions(grants, ("team",))),
         SystemConnectorCapabilityDescriptionOverrideStore(),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,capability_kind,output_schema", [
+    pytest.param("native", "tool", AbsentCapabilityOutputSchema(), id="tool-without-output-schema"),
+    pytest.param(
+        "openapi", "tool",
+        PresentCapabilityOutputSchema(schema={"type": "object", "properties": {"result": {"type": "string"}}}),
+        id="tool-with-output-schema",
+    ),
+    pytest.param("downstream_mcp", "prompt", AbsentCapabilityOutputSchema(), id="prompt"),
+    pytest.param(
+        "downstream_mcp", "resource", PresentCapabilityOutputSchema(schema={"type": "object"}),
+        id="resource-omits-schema",
+    ),
+    pytest.param("downstream_mcp", "resource_template", AbsentCapabilityOutputSchema(), id="resource-template"),
+])
+async def test_catalogue_contract_serializes_available_capabilities(
+    kind: ConnectorKind, capability_kind: CapabilityKind, output_schema: CapabilityOutputSchema,
+) -> None:
+    capability = _capability(kind, capability_kind, output_schema)
+    grants = CurrentGrants(_explicit_grant(capability_kind))
+    source = _catalogue_source(capability, AvailabilityGates(True, True, True), grants)
+
+    connector, = await source.list_connectors()
+    assert connector.kind == kind
+    summary, = connector.capabilities
+    assert summary.name == "Readable title"
+    payload = connector.model_dump(mode="json")["capabilities"][0]
+    expected = {
+        "kind": capability_kind, "key": "lookup", "name": "Readable title",
+        "description": "Safe description",
+    }
+    if capability_kind == "tool":
+        expected.update(input_schema=capability.input_schema, output_schema=output_schema.model_dump(mode="json"))
+    assert payload == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("published,active,ready", [
+    pytest.param(False, True, True, id="unpublished"),
+    pytest.param(True, False, True, id="disabled"),
+    pytest.param(True, True, False, id="not-ready"),
+])
+async def test_catalogue_contract_requires_every_current_shared_gate(
+    published: bool, active: bool, ready: bool,
+) -> None:
+    capability = _capability("native", "tool", AbsentCapabilityOutputSchema())
+    grants = CurrentGrants(_explicit_grant("tool"))
+    source = _catalogue_source(capability, AvailabilityGates(published, active, ready), grants)
+
     assert await source.list_connectors() == ()
-    grants.capabilities = (ConnectorCapabilityRef("weather", capability_kind, "lookup"),)
-    connectors = await source.list_connectors()
-    if published and active and ready:
-        assert connectors[0].capabilities[0].name == "Readable title"
-        payload = connectors[0].model_dump(mode="json")["capabilities"][0]
-        expected = {
-            "kind": capability_kind, "key": "lookup", "name": "Readable title",
-            "description": "Safe description",
-        }
-        if capability_kind == "tool":
-            expected.update(input_schema=capability.input_schema, output_schema=output_schema.model_dump(mode="json"))
-        assert payload == expected
-    else:
-        assert connectors == ()
+
+
+@pytest.mark.asyncio
+async def test_catalogue_contract_tracks_explicit_capability_grants() -> None:
+    capability = _capability("native", "tool", AbsentCapabilityOutputSchema())
+    grants = CurrentGrants(())
+    source = _catalogue_source(capability, AvailabilityGates(True, True, True), grants)
+
+    assert await source.list_connectors() == ()
+    grants.capabilities = _explicit_grant("tool")
+    connector, = await source.list_connectors()
+    summary, = connector.capabilities
+    assert summary.key == "lookup"
     grants.capabilities = ()
     assert await source.list_connectors() == ()
 

@@ -7,10 +7,12 @@ from .models import DirectoryScope, GroupPage, IdentityObservation, UserPage
 
 from .user_models import (
     ObservedUserIdentity,
+    ObservedUserNotFound,
     ObservedUserProfile,
     SubjectUsersLookup,
     ScopedUserSearch,
     UserLookup,
+    UserSearchDenied,
     UserSearchPage,
 )
 
@@ -28,7 +30,9 @@ class ObservedUserDirectory(Protocol):
 
 
 class ObservedUserResolver(Protocol):
-    async def resolve(self, caller: CallerContext, user_id: str) -> SubjectIdentity: ...
+    async def resolve(
+        self, caller: CallerContext, user_id: str,
+    ) -> SubjectIdentity | ObservedUserNotFound | UserSearchDenied: ...
 
 
 class IdentityDirectoryStore(Protocol):

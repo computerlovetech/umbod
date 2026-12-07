@@ -7,8 +7,7 @@ description: Personal and shared namespace contracts and caller or administrator
 # Files
 
 - [__init__.py](./__init__.py) — Public namespace contracts and services.
-- [errors.py](./errors.py) — Namespace validation and deletion failures.
-- [models.py](./models.py) — Namespace authority, canonical root descriptions, and shared namespace management commands.
+- [models.py](./models.py) — Namespace authority, shared namespace management commands, and write and deletion outcomes.
 - [ports.py](./ports.py) — Registry persistence and namespace management boundaries.
 - [service.py](./service.py) — Caller discovery and issuer-bound management using coherent policy and root metadata projections.
 

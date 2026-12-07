@@ -8,23 +8,28 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from pydantic import ValidationError
+
+from tests.support.filesystem.group_sharing import sharing_node
+from tests.support.identity_directory import InMemoryIdentityDirectory
 
 from umbod.core.filesystem import (
     AccessControlDriver, AccessGrant, NamespaceDriver, Node, Permission, Principal,
     PrincipalType, RevisionConflict,
 )
-from umbod.core.filesystem.authorization import PermissionDenied
+from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.sharing import (
-    FilesystemSharing, InvalidSharingPolicy, ReplaceNodePolicy, ShareNodePolicy, UserSharingTarget,
+    FilesystemSharing, InvalidSharingPolicy, ReplaceNodePolicy, ShareNodePolicy, SharingService, UserSharingTarget,
 )
 from umbod.core.identity_directory.models import IdentityObservation
 from umbod.core.identity_directory.ports import IdentityDirectoryStore, ObservedUserDirectory
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
-from umbod.core.identity_directory.user_models import SubjectUsersLookup
+from umbod.core.identity_directory.user_models import ObservedUserIdentity, SubjectUsersLookup, UserLookup
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.umbod.core.filesystem.test_authorized_content import caller
 from tests.umbod.core.filesystem.test_verified_identity import snapshot
 from .conftest import sharing_context
+from .test_ports import transactions
 
 
 class UserDirectory(IdentityDirectoryStore, ObservedUserDirectory, Protocol):
@@ -129,6 +134,23 @@ async def test_unknown_foreign_and_inexact_ids_are_sanitized_and_do_not_mutate(u
             await context.service.share(caller(), context.node.id, user_command(identifier, Permission.READ))
         assert identifier not in str(failure.value)
     assert await context.policies.list_grants(context.node.id) == []
+
+
+class InvalidDirectoryRecord(InMemoryIdentityDirectory):
+    async def find_user_identity(self, lookup: UserLookup) -> ObservedUserIdentity:
+        return ObservedUserIdentity.model_validate({"user_id": lookup.user_id, "issuer": lookup.issuer})
+
+
+@pytest.mark.asyncio
+async def test_user_sharing_propagates_directory_validation_failures() -> None:
+    ports = transactions()
+    ports.users = InvalidDirectoryRecord()
+    service = SharingService(VerifiedIdentityResolver(), ports, "issuer")
+    node_id = sharing_node().id
+
+    with pytest.raises(ValidationError):
+        await service.share(caller(), node_id, user_command("observed", Permission.READ))
+    assert await ports.policies.list_grants(node_id) == []
 
 
 @pytest.mark.asyncio

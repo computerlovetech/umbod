@@ -7,17 +7,15 @@ from umbod.core.callers import (
 
 from .ports import ObservedUserDirectory
 from .user_models import (
-    ObservedUserProfile, SubjectUsersLookup, UserLookup, UserSearchPage,
-    UserSearchQuery, ScopedUserSearch,
+    ObservedUserNotFound,
+    ObservedUserProfile,
+    ScopedUserSearch,
+    SubjectUsersLookup,
+    UserLookup,
+    UserSearchDenied,
+    UserSearchPage,
+    UserSearchQuery,
 )
-
-
-class UserSearchDenied(Exception):
-    pass
-
-
-class ObservedUserNotFound(Exception):
-    pass
 
 
 class ObservedUserService:
@@ -25,22 +23,22 @@ class ObservedUserService:
         self._directory = directory
         self._issuer = issuer
 
-    def _authorize(self, caller: CallerContext) -> None:
+    def _is_authorized(self, caller: CallerContext) -> bool:
         subject = caller.subject
-        if (
-            caller.authentication != AuthenticationProvenance.UPSTREAM_VERIFIED
-            or not isinstance(subject, SubjectIdentity)
-            or not isinstance(subject.issuer, DeclaredIssuer)
-            or not self._issuer.strip()
-            or subject.issuer.value != self._issuer
-            or not subject.subject.strip()
-        ):
-            raise UserSearchDenied()
+        return (
+            caller.authentication == AuthenticationProvenance.UPSTREAM_VERIFIED
+            and isinstance(subject, SubjectIdentity)
+            and isinstance(subject.issuer, DeclaredIssuer)
+            and bool(self._issuer.strip())
+            and subject.issuer.value == self._issuer
+            and bool(subject.subject.strip())
+        )
 
     async def search(
         self, caller: CallerContext, query: UserSearchQuery
-    ) -> UserSearchPage:
-        self._authorize(caller)
+    ) -> UserSearchPage | UserSearchDenied:
+        if not self._is_authorized(caller):
+            return UserSearchDenied()
         return await self._directory.search_user_names(
             ScopedUserSearch(
                 issuer=self._issuer,
@@ -52,14 +50,18 @@ class ObservedUserService:
 
     async def profiles(
         self, caller: CallerContext, subjects: frozenset[str],
-    ) -> tuple[ObservedUserProfile, ...]:
-        self._authorize(caller)
+    ) -> tuple[ObservedUserProfile, ...] | UserSearchDenied:
+        if not self._is_authorized(caller):
+            return UserSearchDenied()
         return await self._directory.find_subject_users(
             SubjectUsersLookup(issuer=self._issuer, subjects=subjects),
         )
 
-    async def resolve(self, caller: CallerContext, user_id: str) -> SubjectIdentity:
-        self._authorize(caller)
+    async def resolve(
+        self, caller: CallerContext, user_id: str,
+    ) -> SubjectIdentity | ObservedUserNotFound | UserSearchDenied:
+        if not self._is_authorized(caller):
+            return UserSearchDenied()
         lookup = UserLookup(issuer=self._issuer, user_id=user_id)
         identity = await self._directory.find_user_identity(lookup)
         if (
@@ -67,7 +69,7 @@ class ObservedUserService:
             or identity.issuer != self._issuer
             or identity.user_id != user_id
         ):
-            raise ObservedUserNotFound()
+            return ObservedUserNotFound()
         return SubjectIdentity(
             issuer=DeclaredIssuer(value=identity.issuer),
             subject=identity.subject,

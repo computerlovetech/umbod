@@ -55,6 +55,14 @@ class SubjectUsersLookup(DirectoryModel):
     subjects: frozenset[Nonblank]
 
 
+class UserSearchDenied:
+    __slots__ = ()
+
+
+class ObservedUserNotFound:
+    __slots__ = ()
+
+
 class ObservedUserProfile(ObservedUserIdentity):
     name: str
 

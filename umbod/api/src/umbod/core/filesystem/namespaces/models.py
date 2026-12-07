@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+from enum import Enum
 from typing import Literal, Self
 from uuid import UUID
 
@@ -75,12 +77,27 @@ class DeleteSharedNamespace(NamespaceModel):
     expected_root_revision: int = Field(strict=True, ge=1)
 
 
+class NamespaceDeletionResult(Enum):
+    DELETED = "deleted"
+    NOT_FOUND = "not_found"
+    NOT_EMPTY = "not_empty"
+    ACTIVE_UPLOADS = "active_uploads"
+
+
 class SharedNamespaceView(SharedNamespaceDefinition):
     description: str = Field(description="Current namespace root description; empty when absent.")
     root_revision: int = Field(ge=1, description="Current root node revision; send as expected_root_revision when updating the description.")
     id: UUID
     root_node_id: NodeId
     revision: int = Field(ge=1)
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownNamespaceGroup:
+    pass
+
+
+type NamespaceWriteResult = SharedNamespaceView | UnknownNamespaceGroup
 
 
 class NamespaceGrant(NamespaceModel):

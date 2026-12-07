@@ -18,11 +18,10 @@ from umbod.core.filesystem.authorization import (
 )
 from umbod.core.filesystem.models import Principal, PrincipalType
 from umbod.core.identity_directory.models import IdentityObservation
-from umbod.core.identity_directory.user_models import UserSearchQuery
-from umbod.core.identity_directory.users import (
-    ObservedUserNotFound,
-    ObservedUserService,
+from umbod.core.identity_directory.user_models import (
+    ObservedUserNotFound, UserSearchDenied, UserSearchPage, UserSearchQuery,
 )
+from umbod.core.identity_directory.users import ObservedUserService
 
 
 @pytest.mark.asyncio
@@ -48,9 +47,9 @@ async def test_selected_observed_user_resolves_to_existing_authorization_princip
         authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
         subject=SubjectIdentity(issuer=DeclaredIssuer(value=issuer), subject="sharer"),
     )
-    selected = (
-        await users.search(caller, UserSearchQuery(query="Lovelace", limit=50, excluded_subjects=frozenset()))
-    ).users[0]
+    page = await users.search(caller, UserSearchQuery(query="Lovelace", limit=50, excluded_subjects=frozenset()))
+    assert isinstance(page, UserSearchPage)
+    selected = page.users[0]
     principal = await ObservedUserPrincipalResolver(users).resolve(
         caller, selected.user_id
     )
@@ -65,6 +64,7 @@ async def test_selected_observed_user_resolves_to_existing_authorization_princip
     )
     identity = await VerifiedIdentityResolver().resolve(recipient)
     assert isinstance(identity, ResolvedIdentity)
+    assert isinstance(principal, Principal)
     assert (
         principal
         == identity.user
@@ -81,5 +81,17 @@ async def test_unknown_selected_user_does_not_produce_a_principal() -> None:
         authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
         subject=SubjectIdentity(issuer=DeclaredIssuer(value=issuer), subject="sharer"),
     )
-    with pytest.raises(ObservedUserNotFound):
-        await ObservedUserPrincipalResolver(users).resolve(caller, "unknown")
+    result = await ObservedUserPrincipalResolver(users).resolve(caller, "unknown")
+    assert isinstance(result, ObservedUserNotFound)
+
+
+@pytest.mark.asyncio
+async def test_principal_resolution_preserves_user_directory_denial() -> None:
+    issuer = "https://issuer.test"
+    users = ObservedUserService(InMemoryIdentityDirectory(), issuer)
+    caller = CallerContext(
+        authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://foreign.test"), subject="sharer"),
+    )
+    result = await ObservedUserPrincipalResolver(users).resolve(caller, "unknown")
+    assert isinstance(result, UserSearchDenied)

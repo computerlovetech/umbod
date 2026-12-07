@@ -1,9 +1,9 @@
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import cast
+from typing import Self, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import ConfigDict, model_validator
-from typing import Self
 
 from umbod.proxies import Model
 from umbod.core.groups.stores.schema import GROUP_ID, GROUP_TABLE
@@ -12,11 +12,10 @@ from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQ
 from ..errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
 from ..authorization import PermissionDenied
 from ..errors import MissingNode, NameCollision
-from ..namespaces.errors import NamespaceActiveUploads, NamespaceNotEmpty, NamespaceNotFound, NamespaceValidationError
 from ..homes.models import HomeBinding
 from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, NoOwnership, Ownership, Permission, Principal, PrincipalType, RootParent, SYSTEM_ROOT_OWNER, UnspecifiedContentType
 from ..namespace import ROOT_ID, updated_details
-from ..namespaces.models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDetails, NamespaceGrant, NamespacePolicy, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView
+from ..namespaces.models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDeletionResult, NamespaceDetails, NamespaceGrant, NamespaceGroupAccess, NamespacePolicy, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView, UnknownNamespaceGroup
 from .access_control import SessionAccessControl
 from .discovery_events import append_discovery_changed
 from .homes import HOME_TABLE, SessionHomes
@@ -111,7 +110,14 @@ async def adopt_existing_homes(database: Database) -> None:
                 await adopt_personal(session, home.payload)
 
 
-def require_shared_policy(policies: list[NamespacePolicy], namespace_id: UUID, issuer: str, expected_revision: int) -> NamespacePolicy:
+@dataclass(frozen=True, slots=True)
+class _SharedNamespaceMissing:
+    pass
+
+
+def _find_shared_policy(
+    policies: list[NamespacePolicy], namespace_id: UUID, issuer: str, expected_revision: int,
+) -> NamespacePolicy | _SharedNamespaceMissing:
     for policy in policies:
         if policy.id == namespace_id and policy.kind == "shared":
             if policy.issuer != issuer:
@@ -119,7 +125,7 @@ def require_shared_policy(policies: list[NamespacePolicy], namespace_id: UUID, i
             if policy.revision != expected_revision:
                 raise PolicyRevisionConflict()
             return policy
-    raise NamespaceNotFound()
+    return _SharedNamespaceMissing()
 
 
 async def verified_shared_root(namespace: SessionNamespace, policy: NamespacePolicy, policies: list[NamespacePolicy]) -> Node:
@@ -137,6 +143,18 @@ async def verified_shared_root(namespace: SessionNamespace, policy: NamespacePol
     except (MissingNode, PersistenceDecodingError):
         raise PolicyUnavailable() from None
     return root
+
+
+def _updated_namespace_metadata(
+    node: Node, command: SaveSharedNamespace | SaveSharedNamespaceDescription,
+) -> NodeMetadata:
+    if not isinstance(command, SaveSharedNamespaceDescription):
+        return node.metadata
+    attributes = dict(node.metadata.attributes)
+    attributes.pop("description", None)
+    if command.description:
+        attributes["description"] = command.description
+    return NodeMetadata(content_type=node.metadata.content_type, attributes=attributes)
 
 
 class DatabaseNamespaceRegistry:
@@ -173,11 +191,12 @@ class DatabaseNamespaceRegistry:
                 raise PermissionDenied()
             return await adopt_personal(session, binding)
 
-    async def _validate_groups(self, session: DatabaseSession, command: CreateSharedNamespace | SaveSharedNamespace | SaveSharedNamespaceDescription) -> None:
-        for group in command.groups:
+    async def _groups_exist(self, session: DatabaseSession, groups: list[NamespaceGroupAccess]) -> bool:
+        for group in groups:
             record = await session.find_one(GROUP_TABLE, Query(filter=Equals(GROUP_ID, group.group_id), projection=AllFields(), ordering=Unordered()))
             if record is None:
-                raise NamespaceValidationError("Unknown permission group")
+                return False
+        return True
 
     def _policy(self, view: SharedNamespaceView, issuer: str) -> NamespacePolicy:
         return NamespacePolicy(
@@ -193,12 +212,13 @@ class DatabaseNamespaceRegistry:
         await SessionAccessControl(session).set_owner(Ownership(node_id=container.id, owner=SYSTEM_ROOT_OWNER))
         return container.id
 
-    async def create(self, command: CreateSharedNamespace, issuer: str) -> SharedNamespaceView:
+    async def create(self, command: CreateSharedNamespace, issuer: str) -> NamespaceWriteResult:
         async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
             policies = await namespace_policies(session)
             if any(policy.kind == "shared" and policy.name == command.name for policy in policies):
                 raise PolicyConflict()
-            await self._validate_groups(session, command)
+            if not await self._groups_exist(session, command.groups):
+                return UnknownNamespaceGroup()
             namespace = SessionNamespace(session)
             await namespace.initialize_root()
             container_id = await self._create_container(session)
@@ -206,18 +226,18 @@ class DatabaseNamespaceRegistry:
             await SessionAccessControl(session).set_owner(Ownership(node_id=node.id, owner=SYSTEM_ROOT_OWNER))
             view = SharedNamespaceView(**command.model_dump(), id=uuid4(), root_node_id=node.id, revision=1, root_revision=node.revision)
             await persist_policy(session, self._policy(view, issuer))
-            return view
+        return view
 
-    async def save(self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription, issuer: str) -> SharedNamespaceView:
+    async def save(self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription, issuer: str) -> NamespaceWriteResult:
         async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
             policies = await namespace_policies(session)
-            try:
-                policy = require_shared_policy(policies, namespace_id, issuer, command.expected_revision)
-            except NamespaceNotFound:
-                raise PolicyConflict() from None
+            policy = _find_shared_policy(policies, namespace_id, issuer, command.expected_revision)
+            if isinstance(policy, _SharedNamespaceMissing):
+                raise PolicyConflict()
             if any(other.kind == "shared" and other.id != namespace_id and other.name == command.name for other in policies):
                 raise PolicyConflict()
-            await self._validate_groups(session, command)
+            if not await self._groups_exist(session, command.groups):
+                return UnknownNamespaceGroup()
             node = await SessionNamespace(session).get_node(policy.root_node_id)
             if isinstance(command, SaveSharedNamespaceDescription) and node.revision != command.expected_root_revision:
                 raise PolicyRevisionConflict()
@@ -234,23 +254,22 @@ class DatabaseNamespaceRegistry:
                 siblings = await SessionNamespace(session).list_children(parent_id)
                 if any(sibling.id != node.id and sibling.name == command.name for sibling in siblings):
                     raise PolicyConflict()
-            attributes = dict(node.metadata.attributes)
-            if isinstance(command, SaveSharedNamespaceDescription):
-                attributes.pop("description", None)
-                if command.description:
-                    attributes["description"] = command.description
-            metadata = NodeMetadata(content_type=node.metadata.content_type, attributes=attributes)
+            metadata = _updated_namespace_metadata(node, command)
             if node.name != command.name or metadata != node.metadata:
                 node = updated_details(node, NodeUpdate(name=command.name, parent_id=parent_id, metadata=metadata), node.revision)
                 await session.upsert(NODE_TABLE, UpsertCommand(key=NodeKey(node_id=str(node.id)), row=node_record(node)))
             view = SharedNamespaceView(name=command.name, groups=command.groups, description=node.metadata.attributes.get("description", ""), root_revision=node.revision, id=namespace_id, root_node_id=policy.root_node_id, revision=policy.revision + 1)
             await persist_policy(session, self._policy(view, issuer))
-            return view
+        return view
 
-    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace, issuer: str) -> None:
+    async def delete(
+        self, namespace_id: UUID, command: DeleteSharedNamespace, issuer: str,
+    ) -> NamespaceDeletionResult:
         async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
             policies = await namespace_policies(session)
-            policy = require_shared_policy(policies, namespace_id, issuer, command.expected_revision)
+            policy = _find_shared_policy(policies, namespace_id, issuer, command.expected_revision)
+            if isinstance(policy, _SharedNamespaceMissing):
+                return NamespaceDeletionResult.NOT_FOUND
             root = await verified_shared_root(SessionNamespace(session), policy, policies)
             if root.revision != command.expected_root_revision:
                 raise PolicyRevisionConflict()
@@ -258,9 +277,10 @@ class DatabaseNamespaceRegistry:
                 NODE_TABLE, Query(Equals(NODE_PARENT, str(root.id)), NODE_KEY_PROJECTION, Unordered()),
             )
             if child is not None:
-                raise NamespaceNotEmpty()
+                return NamespaceDeletionResult.NOT_EMPTY
             if await SessionUploads(session).has_active_destination(root.id, datetime.now(timezone.utc)):
-                raise NamespaceActiveUploads()
+                return NamespaceDeletionResult.ACTIVE_UPLOADS
             await session.delete(NAMESPACE_TABLE, DeleteQuery(Equals(NAMESPACE_ID, str(policy.id))))
             await session.delete(NODE_TABLE, DeleteQuery(Equals(NODE_ID, str(root.id))))
             await SessionAccessControl(session).clear_node(root.id)
+        return NamespaceDeletionResult.DELETED

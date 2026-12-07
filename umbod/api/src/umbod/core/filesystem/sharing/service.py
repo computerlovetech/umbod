@@ -1,10 +1,8 @@
-from pydantic import ValidationError
-
 from umbod.core.callers import CallerSnapshot
-from umbod.core.identity_directory.user_models import ObservedUserProfile, UserSearchQuery, normalized_name
-from umbod.core.identity_directory.users import (
-    ObservedUserNotFound, ObservedUserService, UserSearchDenied,
+from umbod.core.identity_directory.user_models import (
+    ObservedUserNotFound, ObservedUserProfile, UserSearchDenied, UserSearchQuery, normalized_name,
 )
+from umbod.core.identity_directory.users import ObservedUserService
 
 from ..authorization import (
     FilesystemIdentityResolver, ObservedUserPrincipalResolver, PermissionDenied, ResolvedIdentity,
@@ -113,14 +111,14 @@ class SharingService:
         )
         if not subjects and not require_authority:
             return ()
-        try:
-            return await ObservedUserService(session.users, self._issuer).profiles(
-                snapshot.caller, subjects,
-            )
-        except UserSearchDenied:
+        profiles = await ObservedUserService(session.users, self._issuer).profiles(
+            snapshot.caller, subjects,
+        )
+        if isinstance(profiles, UserSearchDenied):
             if require_authority:
-                raise PermissionDenied() from None
+                raise PermissionDenied()
             return ()
+        return profiles
 
     async def _projection(
         self, session: SharingSession, snapshot: CallerSnapshot,
@@ -162,14 +160,13 @@ class SharingService:
                     and grant.principal.issuer == self._issuer and grant.principal.id.strip()
                     and not manageable_direct_grant(grant)
                 )
-                try:
-                    users = await ObservedUserService(session.users, self._issuer).search(
-                        snapshot.caller, UserSearchQuery(
-                            query=query.query, limit=50, excluded_subjects=excluded_subjects,
-                        ),
-                    )
-                except UserSearchDenied:
-                    raise PermissionDenied() from None
+                users = await ObservedUserService(session.users, self._issuer).search(
+                    snapshot.caller, UserSearchQuery(
+                        query=query.query, limit=50, excluded_subjects=excluded_subjects,
+                    ),
+                )
+                if isinstance(users, UserSearchDenied):
+                    raise PermissionDenied()
                 recipients.extend(
                     UserSharingRecipient(type="user", user_id=user.user_id, label=user.name)
                     for user in users.users
@@ -249,12 +246,12 @@ class SharingService:
         self, session: SharingSession, snapshot: CallerSnapshot, user_id: str,
     ) -> Principal:
         users = ObservedUserService(session.users, self._issuer)
-        try:
-            return await ObservedUserPrincipalResolver(users).resolve(snapshot.caller, user_id)
-        except UserSearchDenied:
-            raise PermissionDenied() from None
-        except (ObservedUserNotFound, ValidationError):
-            raise InvalidSharingPolicy() from None
+        principal = await ObservedUserPrincipalResolver(users).resolve(snapshot.caller, user_id)
+        if isinstance(principal, UserSearchDenied):
+            raise PermissionDenied()
+        if isinstance(principal, ObservedUserNotFound):
+            raise InvalidSharingPolicy()
+        return principal
 
     async def replace(
         self, snapshot: CallerSnapshot, node_id: NodeId, command: ReplaceNodePolicy,

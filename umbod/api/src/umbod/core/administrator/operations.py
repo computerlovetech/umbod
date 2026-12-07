@@ -3,6 +3,7 @@ from uuid import UUID
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     NamespaceManagement,
+    NamespaceWriteResult,
     SaveSharedNamespace,
     SaveSharedNamespaceDescription,
     SharedNamespaceView,
@@ -196,7 +197,7 @@ class AdministratorChanges:
 
     async def create_namespace(
         self, principal: AdministratorPrincipal, command: CreateSharedNamespace
-    ) -> SharedNamespaceView:
+    ) -> NamespaceWriteResult:
         self._access.require(principal)
         return await self._namespaces.create(command)
 
@@ -205,6 +206,6 @@ class AdministratorChanges:
         principal: AdministratorPrincipal,
         namespace_id: UUID,
         command: SaveSharedNamespace | SaveSharedNamespaceDescription,
-    ) -> SharedNamespaceView:
+    ) -> NamespaceWriteResult:
         self._access.require(principal)
         return await self._namespaces.save(namespace_id, command)

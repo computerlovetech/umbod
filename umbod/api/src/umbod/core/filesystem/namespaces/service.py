@@ -5,7 +5,7 @@ from umbod.core.callers import CallerSnapshot
 from ..errors import PolicyUnavailable
 from ..authorization import FilesystemIdentityResolver, PermissionDenied, UnresolvedIdentity
 from ..models import Permission
-from .models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDetails, NamespaceGroupAccess, NamespaceSummary, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView
+from .models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDeletionResult, NamespaceDetails, NamespaceGroupAccess, NamespaceSummary, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView
 from .ports import NamespaceRegistry
 
 
@@ -47,11 +47,11 @@ class NamespaceManagementService:
             raise PolicyUnavailable()
         return [shared_view(entry) for entry in sorted(details, key=lambda entry: (entry.policy.name, str(entry.policy.id)))]
 
-    async def create(self, command: CreateSharedNamespace) -> SharedNamespaceView:
+    async def create(self, command: CreateSharedNamespace) -> NamespaceWriteResult:
         return await self._registry.create(command, self._issuer)
 
-    async def save(self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription) -> SharedNamespaceView:
+    async def save(self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription) -> NamespaceWriteResult:
         return await self._registry.save(namespace_id, command, self._issuer)
 
-    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> None:
-        await self._registry.delete(namespace_id, command, self._issuer)
+    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> NamespaceDeletionResult:
+        return await self._registry.delete(namespace_id, command, self._issuer)

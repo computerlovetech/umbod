@@ -87,8 +87,28 @@ def test_namespace_exists_independently_of_groups_and_supports_multiple_group_as
 def test_invalid_namespace_commands_are_rejected_without_state_mutation(namespace_client: TestClient, body: dict[str, object]) -> None:
     response = namespace_client.post(PATH, json=body)
     assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "filesystem_policy_invalid", "message": "Filesystem policy request failed."}}
     assert response.headers["cache-control"] == "no-store"
     assert namespace_client.get(PATH).json() == {"namespaces": []}
+
+
+def test_save_with_unknown_group_preserves_namespace_and_returns_policy_invalid(namespace_client: TestClient) -> None:
+    created = namespace_client.post(PATH, json={"name": "Shared", "description": "Original", "groups": []})
+    assert created.status_code == 201
+    view = created.json()
+
+    response = namespace_client.put(f"{PATH}/{view['id']}", json={
+        "name": "Changed",
+        "groups": [{"group_id": "unregistered", "access": "read"}],
+        "description": "Changed description",
+        "expected_revision": view["revision"],
+        "expected_root_revision": view["root_revision"],
+    })
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "filesystem_policy_invalid", "message": "Filesystem policy request failed."}}
+    assert response.headers["cache-control"] == "no-store"
+    assert namespace_client.get(PATH).json() == {"namespaces": [view]}
 
 
 @pytest.mark.parametrize("revision", [0, -1, True, "1", 1.5, None])
@@ -140,6 +160,25 @@ def test_stale_description_root_revision_returns_conflict(namespace_client: Test
     response = namespace_client.put(PATH + "/" + view["id"], json={"name": "Changed", "groups": [], "expected_revision": 1, "description": "Stale", "expected_root_revision": view["root_revision"] + 1})
     assert response.status_code == 409
     assert namespace_client.get(PATH).json() == {"namespaces": [view]}
+
+
+@pytest.mark.parametrize("target_kind", ["unknown", "personal"])
+@pytest.mark.parametrize("description_fields", [{}, {"description": "Changed", "expected_root_revision": 1}])
+def test_save_requires_an_existing_shared_namespace(
+    namespace_client: TestClient, target_kind: str, description_fields: dict[str, object],
+) -> None:
+    client = namespace_client
+    personal = client.get("/api/me/filesystem/namespaces").json()["namespaces"][0]
+    target_id = personal["id"] if target_kind == "personal" else str(uuid4())
+
+    response = client.put(f"{PATH}/{target_id}", json={
+        "name": "Shared", "groups": [], "expected_revision": 1, **description_fields,
+    })
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "filesystem_policy_conflict"
+    assert client.get(PATH).json() == {"namespaces": []}
+    assert client.get("/api/me/filesystem/namespaces").json()["namespaces"] == [personal]
 
 
 def test_duplicate_shared_name_is_conflict(namespace_client: TestClient) -> None:

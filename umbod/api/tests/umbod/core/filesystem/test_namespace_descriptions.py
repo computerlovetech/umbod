@@ -6,8 +6,7 @@ from umbod.core.filesystem import NodeMetadata
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, StorageFailure
 from umbod.core.filesystem.namespace import ROOT_ID
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SaveSharedNamespace, SaveSharedNamespaceDescription
-from umbod.core.filesystem.namespaces.errors import NamespaceValidationError
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SaveSharedNamespace, SaveSharedNamespaceDescription, UnknownNamespaceGroup
 from umbod.core.filesystem.updates import MetadataChanges, NodeChanges, NodeUpdateService
 from umbod.core.persistence import DatabaseSession
 from umbod.core.filesystem.namespaces import NamespacePolicy
@@ -105,8 +104,11 @@ async def test_failed_combined_save_preserves_name_grants_description_and_revisi
     await namespace.create_node(root.parent_id, "Occupied", root.kind, root.metadata)
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
     command = SaveSharedNamespaceDescription(name="Occupied" if failure == "name" else "Changed", description="Changed description", groups=[NamespaceGroupAccess(group_id="missing", access="read")] if failure == "groups" else [], expected_revision=2 if failure == "policy_revision" else 1, expected_root_revision=root.revision + (failure == "root_revision"))
-    error = NamespaceValidationError if failure == "groups" else PolicyConflict if failure == "name" else PolicyRevisionConflict
-    with pytest.raises(error):
-        await management.save(view.id, command)
+    if failure == "groups":
+        assert await management.save(view.id, command) == UnknownNamespaceGroup()
+    else:
+        error = PolicyConflict if failure == "name" else PolicyRevisionConflict
+        with pytest.raises(error):
+            await management.save(view.id, command)
     assert await management.list() == [view]
     assert await namespace.get_node(root.id) == root
