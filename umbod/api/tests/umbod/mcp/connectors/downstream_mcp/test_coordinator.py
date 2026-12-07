@@ -605,6 +605,32 @@ async def test_two_workers_ignore_late_success_from_an_older_probe() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("result", (_success("other", "forecast"), _failure("other")))
+async def test_manual_refresh_rejects_mismatched_results_without_changing_the_catalog(result: DiscoveryResult) -> None:
+    from umbod.core.connectors.downstream_mcp.catalog.lifecycle import DownstreamConnectorCatalogLifecycle
+    from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorQueries
+
+    fixture = await CoordinatorFixture.create()
+    await fixture.add("weather")
+    queries = DownstreamConnectorQueries(fixture.definitions, fixture.credentials, fixture.catalogs, fixture.health, fixture.publishing)
+    lifecycle = DownstreamConnectorCatalogLifecycle(fixture.discovery, fixture.unit_of_work, queries, fixture)
+    await lifecycle.refresh("weather")
+    query = ConnectorIdQuery(connector_id="weather")
+    before = await fixture.catalogs.get(query)
+    assert isinstance(before, ToolCatalogFound)
+    health_before = await fixture.health.get(query)
+    events_before = await fixture.events.list_after(0, 100)
+    fixture.discovery.results["weather"].append(result)
+
+    with pytest.raises(ValueError, match=r"^Discovery result does not match the admitted connector$"):
+        await lifecycle.refresh("weather")
+
+    assert await fixture.catalogs.get(query) == before
+    assert await fixture.health.get(query) == health_before
+    assert await fixture.events.list_after(0, 100) == events_before
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("entrypoint", ("manual", "background"))
 @pytest.mark.parametrize("result_kind", ("success", "failure"))
 @pytest.mark.parametrize("concurrent_change", ("reauthorization", "newer_success"))

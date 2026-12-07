@@ -1,7 +1,10 @@
 from datetime import UTC, datetime
 
 from umbod.core.capabilities.tools.names import PublicToolIdentitySource
-from umbod.core.connectors.downstream_mcp.catalog.discovery_commit import build_discovery_commit
+from umbod.core.connectors.downstream_mcp.catalog.discovery_commit import (
+    DiscoveryResultConnectorMismatch,
+    build_discovery_commit,
+)
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorUnhealthy,
     DiscoveryResult,
@@ -40,9 +43,10 @@ class DownstreamConnectorCatalogLifecycle:
         result = await self._discovery.discover(
             DiscoverDownstreamTools(definition=definition, credential=admission.credential)
         )
-        await self._unit_of_work.apply_discovery(
-            build_discovery_commit(admission, result, await self._identity_source.identities(), DeleteCatalog())
-        )
+        command = build_discovery_commit(admission, result, await self._identity_source.identities(), DeleteCatalog())
+        if isinstance(command, DiscoveryResultConnectorMismatch):
+            raise ValueError("Discovery result does not match the admitted connector")
+        await self._unit_of_work.apply_discovery(command)
         return result
 
     async def invalidate(self, connector_id: str) -> None:

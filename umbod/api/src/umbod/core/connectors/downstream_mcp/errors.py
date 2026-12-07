@@ -26,9 +26,5 @@ class ObsoleteDownstreamCatalogError(DownstreamConnectorUnavailableError):
     pass
 
 
-class DiscoveryResultConnectorMismatchError(ValueError):
-    pass
-
-
 class DownstreamCredentialMissingError(ValueError):
     pass

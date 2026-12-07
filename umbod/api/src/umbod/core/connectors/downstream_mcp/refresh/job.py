@@ -1,11 +1,13 @@
 from umbod.core.capabilities.tools.names import PublicToolIdentitySource, PublicToolNameConflictError
-from umbod.core.connectors.downstream_mcp.catalog.discovery_commit import build_discovery_commit
+from umbod.core.connectors.downstream_mcp.catalog.discovery_commit import (
+    DiscoveryResultConnectorMismatch,
+    build_discovery_commit,
+)
 from umbod.core.connectors.downstream_mcp.discovery_evidence import DiscoveryEvidenceUnavailable
 from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorNotFoundError,
     DownstreamConnectorUnavailableError,
     DiscoveryDefinitionMissingError,
-    DiscoveryResultConnectorMismatchError,
     ObsoleteDownstreamCatalogError,
     PersonalDiscoveryUnavailableError,
 )
@@ -61,13 +63,13 @@ class ConnectorRefreshJob:
             command = build_discovery_commit(
                 admission, result, await self._identity_source.identities(), KeepCatalog(),
             )
+            if isinstance(command, DiscoveryResultConnectorMismatch):
+                return RefreshRejected(RefreshFailureDiagnostic("connector_mismatch", DiscoveryEvidenceUnavailable()))
             await self._committer.apply_discovery(command)
         except ObsoleteDownstreamCatalogError:
             if isinstance(result, DiscoveryFailed):
                 return RefreshObsoleteFailure(_failure_diagnostic(result))
             return RefreshObsolete()
-        except DiscoveryResultConnectorMismatchError:
-            return RefreshRejected(RefreshFailureDiagnostic("connector_mismatch", DiscoveryEvidenceUnavailable()))
         except PublicToolNameConflictError:
             return RefreshRejected(RefreshFailureDiagnostic("catalog_name_conflict", DiscoveryEvidenceUnavailable()))
         if isinstance(result, DiscoverySucceeded):

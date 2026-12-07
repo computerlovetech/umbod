@@ -5,6 +5,7 @@ from pydantic import SecretStr
 
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError
+from umbod.core.connectors.downstream_mcp.discovery_evidence import DiscoveryEvidenceUnavailable
 from umbod.core.connectors.downstream_mcp.errors import ObsoleteDownstreamCatalogError
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog, KeepCatalog
 from umbod.core.connectors.downstream_mcp.models import (
@@ -172,6 +173,7 @@ async def test_probe_for_another_connector_is_rejected_without_committing(result
 
     assert isinstance(outcome, RefreshRejected)
     assert outcome.diagnostic.reason == "connector_mismatch"
+    assert isinstance(outcome.diagnostic.evidence, DiscoveryEvidenceUnavailable)
     assert not ports.commits
 
 
