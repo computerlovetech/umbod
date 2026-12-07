@@ -1,6 +1,6 @@
 import asyncio
 from collections import Counter
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from enum import Enum, auto
 from math import inf, isfinite
@@ -13,6 +13,13 @@ from umbod.core.signals import Signal
 
 from ..models import AccessObservation
 from ..ports import AccessLogObserver
+
+
+type AccessLogOffload = Callable[[Callable[[], bool], anyio.CapacityLimiter], Awaitable[bool]]
+
+
+async def offload_access_log_write(action: Callable[[], bool], limiter: anyio.CapacityLimiter) -> bool:
+    return await anyio.to_thread.run_sync(action, abandon_on_cancel=True, limiter=limiter)
 
 
 class AccessLogLoss(Enum):
@@ -50,12 +57,15 @@ class _WriteAttempt:
 
 
 class QueuedAccessLog:
-    def __init__(self, observer: AccessLogObserver, *, capacity: int, drain_timeout: float) -> None:
+    def __init__(
+        self, observer: AccessLogObserver, *, offload: AccessLogOffload, capacity: int, drain_timeout: float,
+    ) -> None:
         if capacity < 1:
             raise ValueError("Access log queue capacity must be positive")
         if not isfinite(drain_timeout) or drain_timeout < 0:
             raise ValueError("Access log drain timeout must be finite and nonnegative")
         self._observer = observer
+        self._offload = offload
         self._capacity = capacity
         self._drain_timeout = drain_timeout
         self._drain_deadline = inf
@@ -113,9 +123,7 @@ class QueuedAccessLog:
                 return
             attempt = _WriteAttempt(self._observer, observation, self._can_start_write)
             try:
-                if not self._can_start_write() or not await anyio.to_thread.run_sync(
-                    attempt.write, abandon_on_cancel=True, limiter=limiter,
-                ):
+                if not self._can_start_write() or not await self._offload(attempt.write, limiter):
                     self._losses[AccessLogLoss.SHUTDOWN_DISCARDED] += 1
                     return
             except asyncio.CancelledError:

@@ -12,7 +12,7 @@ from fastapi import FastAPI, Response
 
 from umbod.core.access_logging import AccessLogTransformation, AccessObservation
 from umbod.core.access_logging.adapters import with_access_logging
-from umbod.core.access_logging.adapters.queued import AccessLogLoss, QueuedAccessLog
+from umbod.core.access_logging.adapters.queued import AccessLogLoss, QueuedAccessLog, offload_access_log_write
 from umbod.core.access_logging.adapters.stdout import StdoutAccessLogSink
 from umbod.core.access_logging.models import AccessMethod, NoRequestBodySize, NoResponseStatus
 from umbod.logging import OpenTelemetryJsonFormatter, _StdoutLogHandler
@@ -49,7 +49,7 @@ def access_client(delivery: QueuedAccessLog) -> httpx.AsyncClient:
 @pytest.mark.asyncio
 async def test_requests_finish_with_blocked_sink_and_full_queue() -> None:
     observer = PausingObserver()
-    delivery = QueuedAccessLog(observer, capacity=2, drain_timeout=1)
+    delivery = QueuedAccessLog(observer, offload=offload_access_log_write, capacity=2, drain_timeout=1)
 
     async with delivery.running(), access_client(delivery) as client:
         try:
@@ -87,7 +87,9 @@ async def test_failed_stdout_write_does_not_stop_later_delivery(monkeypatch: pyt
     monkeypatch.setattr(logger, "handlers", [handler])
     monkeypatch.setattr(logger, "propagate", False)
     monkeypatch.setattr(logger, "level", logging.INFO)
-    delivery = QueuedAccessLog(AccessLogTransformation(StdoutAccessLogSink()), capacity=2, drain_timeout=1)
+    delivery = QueuedAccessLog(
+        AccessLogTransformation(StdoutAccessLogSink()), offload=offload_access_log_write, capacity=2, drain_timeout=1,
+    )
 
     async with delivery.running(), access_client(delivery) as client:
         assert (await client.get("/responses/201")).status_code == 201
@@ -101,7 +103,7 @@ async def test_failed_stdout_write_does_not_stop_later_delivery(monkeypatch: pyt
 @pytest.mark.asyncio
 async def test_shutdown_counts_discarded_records_and_unconfirmed_write_separately() -> None:
     observer = PausingObserver()
-    delivery = QueuedAccessLog(observer, capacity=2, drain_timeout=0.01)
+    delivery = QueuedAccessLog(observer, offload=offload_access_log_write, capacity=2, drain_timeout=0.01)
 
     try:
         async with asyncio.timeout(1), delivery.running(), access_client(delivery) as client:
@@ -121,20 +123,17 @@ async def test_shutdown_counts_discarded_records_and_unconfirmed_write_separatel
 
 
 @pytest.mark.asyncio
-async def test_shutdown_discards_offload_that_has_not_entered_sink(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_shutdown_discards_offload_that_has_not_entered_sink() -> None:
     submitted = asyncio.Event()
     attempts: list[Callable[[], bool]] = []
     observer = PausingObserver()
-    delivery = QueuedAccessLog(observer, capacity=2, drain_timeout=0.01)
 
-    async def hold_offload(
-        action: Callable[[], bool], *, abandon_on_cancel: bool, limiter: anyio.CapacityLimiter,
-    ) -> bool:
+    async def hold_offload(action: Callable[[], bool], _limiter: anyio.CapacityLimiter) -> bool:
         attempts.append(action)
         submitted.set()
         return await asyncio.Future[bool]()
 
-    monkeypatch.setattr(anyio.to_thread, "run_sync", hold_offload)
+    delivery = QueuedAccessLog(observer, offload=hold_offload, capacity=2, drain_timeout=0.01)
     async with asyncio.timeout(1), delivery.running(), access_client(delivery) as client:
         assert (await client.get("/responses/202")).status_code == 202
         await submitted.wait()
@@ -148,7 +147,7 @@ async def test_shutdown_discards_offload_that_has_not_entered_sink(monkeypatch: 
 @pytest.mark.asyncio
 async def test_zero_drain_budget_never_starts_queued_write() -> None:
     observer = PausingObserver()
-    delivery = QueuedAccessLog(observer, capacity=2, drain_timeout=0)
+    delivery = QueuedAccessLog(observer, offload=offload_access_log_write, capacity=2, drain_timeout=0)
 
     async with delivery.running():
         delivery.observe(AccessObservation(
