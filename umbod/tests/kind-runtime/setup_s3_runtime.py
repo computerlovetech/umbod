@@ -1,5 +1,7 @@
 import asyncio
 import base64
+from contextlib import closing
+from dataclasses import dataclass
 import http.client
 import json
 import os
@@ -110,27 +112,42 @@ async def inspect_storage(operation: str) -> None:
         sys.stdout.write(json.dumps(objects))
 
 
-def transfer() -> None:
-    connection = http.client.HTTPConnection("umbod-runtime-s3", 5000, timeout=60)
-    try:
-        payload = json.load(sys.stdin)
-        parsed = urlsplit(payload["url"])
+@dataclass(frozen=True, slots=True)
+class _TransferRequest:
+    url: str
+    method: str
+    headers: dict[str, str]
+    content_base64: str
+
+
+def _read_transfer_request() -> _TransferRequest:
+    match json.load(sys.stdin):
+        case {"url": str(url), "method": str(method), "headers": dict(headers), "content_base64": str(content)}:
+            if all(isinstance(name, str) and isinstance(value, str) for name, value in headers.items()):
+                return _TransferRequest(url, method, headers, content)
+    raise ValueError("Invalid transfer request")
+
+
+def _transfer_evidence() -> dict[str, Any]:
+    with closing(http.client.HTTPConnection("umbod-runtime-s3", 5000, timeout=60)) as connection:
+        request = _read_transfer_request()
+        parsed = urlsplit(request.url)
         if parsed.scheme != "http" or parsed.netloc != "umbod-runtime-s3:5000" or parsed.fragment:
             raise ValueError
-        headers = payload["headers"]
+        headers = request.headers
         lowered = {name.lower(): value for name, value in headers.items()}
         if {"authorization", "cookie"} & lowered.keys():
             raise ValueError
-        content = base64.b64decode(payload["content_base64"], validate=True)
+        content = base64.b64decode(request.content_base64, validate=True)
         target = parsed.path + ("?" + parsed.query if parsed.query else "")
-        connection.putrequest(payload["method"], target, skip_accept_encoding=True, skip_host="host" in lowered)
+        connection.putrequest(request.method, target, skip_accept_encoding=True, skip_host="host" in lowered)
         for name, value in headers.items():
             connection.putheader(name, value)
         if "content-length" not in lowered:
             connection.putheader("Content-Length", str(len(content)))
         connection.endheaders(content)
         response = connection.getresponse()
-        body = response.read() if payload["method"] == "GET" and response.status == 200 else response.read(4096)
+        body = response.read() if request.method == "GET" and response.status == 200 else response.read(4096)
         code = ""
         if body and response.status >= 400:
             try:
@@ -142,20 +159,26 @@ def transfer() -> None:
             except ET.ParseError:
                 code = "redacted"
         response_headers = ("ETag", "Content-Length")
-        if payload["method"] == "GET":
+        if request.method == "GET":
             response_headers += ("Content-Type", "Content-Disposition", "Cache-Control")
         evidence = {
             "status": response.status, "code": code,
             "headers": {name: value for name in response_headers if (value := response.getheader(name)) is not None},
             "request": {"original_url": True, "authorization": False, "cookie": False, "headers_preserved": True},
         }
-        if payload["method"] == "GET" and response.status == 200:
+        if request.method == "GET" and response.status == 200:
             evidence["content_base64"] = base64.b64encode(body).decode("ascii")
+        return evidence
+
+
+def transfer() -> None:
+    try:
+        output = json.dumps(_transfer_evidence())
+    except (OSError, http.client.HTTPException, ValueError):
+        output = json.dumps({"error": "S3 transfer failed"})
     except Exception:
-        evidence = {"error": "S3 transfer failed"}
-    finally:
-        connection.close()
-    sys.stdout.write(json.dumps(evidence))
+        raise SystemExit("S3 transfer process failed") from None
+    sys.stdout.write(output)
 
 
 def main() -> None:

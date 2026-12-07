@@ -1,4 +1,6 @@
+import asyncio
 import base64
+import http.client
 import io
 import json
 from unittest.mock import Mock
@@ -92,3 +94,79 @@ def test_raw_transfer_rejects_credentials_without_leaking_input(
     output = capsys.readouterr()
     assert json.loads(output.out) == {"error": "S3 transfer failed"}
     assert output.err == ""
+
+
+@pytest.mark.parametrize("invalid_fields", [
+    {},
+    {"url": None},
+    {"method": 1},
+    {"headers": []},
+    {"headers": {"Content-Type": ["private-value"]}},
+    {"content_base64": 1},
+])
+def test_raw_transfer_reports_malformed_payload_as_sanitized_json(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], invalid_fields: dict[str, object],
+) -> None:
+    valid_payload = {
+        "url": "http://umbod-runtime-s3:5000/bucket?X-Amz-Signature=private-signature",
+        "method": "GET", "headers": {}, "content_base64": "",
+    }
+    payload = (valid_payload | invalid_fields) if invalid_fields else {}
+    connection = Mock()
+    monkeypatch.setattr(setup_s3_runtime.http.client, "HTTPConnection", Mock(return_value=connection))
+    monkeypatch.setattr(setup_s3_runtime.sys, "stdin", io.StringIO(json.dumps(payload)))
+
+    setup_s3_runtime.transfer()
+
+    connection.putrequest.assert_not_called()
+    connection.close.assert_called_once_with()
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"error": "S3 transfer failed"}
+    assert output.err == ""
+
+
+@pytest.fixture
+def failing_transfer_connection(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    connection = Mock(spec=["putrequest", "putheader", "endheaders", "getresponse", "close"])
+    monkeypatch.setattr(setup_s3_runtime.http.client, "HTTPConnection", Mock(return_value=connection))
+    monkeypatch.setattr(setup_s3_runtime.sys, "stdin", io.StringIO(json.dumps({
+        "url": "http://umbod-runtime-s3:5000/bucket?X-Amz-Signature=private-signature",
+        "method": "GET", "headers": {}, "content_base64": "",
+    })))
+    return connection
+
+
+@pytest.mark.parametrize("error_type", [OSError, http.client.BadStatusLine])
+def test_raw_transfer_reports_expected_failure_without_sensitive_details(
+    failing_transfer_connection: Mock, capsys: pytest.CaptureFixture[str], error_type: type[Exception],
+) -> None:
+    failing_transfer_connection.getresponse.side_effect = error_type("private-signature private-credential")
+    setup_s3_runtime.transfer()
+    failing_transfer_connection.close.assert_called_once_with()
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"error": "S3 transfer failed"}
+    assert output.err == ""
+
+
+def test_raw_transfer_exits_without_exposing_unexpected_failure_details(
+    failing_transfer_connection: Mock, capsys: pytest.CaptureFixture[str],
+) -> None:
+    failing_transfer_connection.getresponse.side_effect = RuntimeError("private-signature private-credential")
+    with pytest.raises(SystemExit) as failure:
+        setup_s3_runtime.transfer()
+    assert failure.value.code == "S3 transfer process failed"
+    assert failure.value.__suppress_context__
+    assert capsys.readouterr() == ("", "")
+    failing_transfer_connection.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("interrupt_type", [asyncio.CancelledError, KeyboardInterrupt])
+def test_raw_transfer_propagates_interrupts_and_closes_connection(
+    failing_transfer_connection: Mock, interrupt_type: type[BaseException],
+) -> None:
+    interrupt = interrupt_type()
+    failing_transfer_connection.getresponse.side_effect = interrupt
+    with pytest.raises(interrupt_type) as failure:
+        setup_s3_runtime.transfer()
+    assert failure.value is interrupt
+    failing_transfer_connection.close.assert_called_once_with()
