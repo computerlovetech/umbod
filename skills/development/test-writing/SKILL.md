@@ -19,35 +19,35 @@ Tests prove observable behavior at the smallest suitable boundary with applicabl
 ## Rules
 
 - R1: Before writing or changing tests, identify behavior and boundary, then read the matching references; read multiple when applicable.
-- R2: Add deployed integration coverage for real service wiring or cross-process risks, not duplicates of every unit scenario; DOM tests do not prove real-browser layout or deployed behavior.
+- R2: Add a broader test only if it catches a failure the narrower test would miss.
 - R3: Follow repository AGENTS.md verification requirements independently; a required suite does not imply every change needs a new integration test.
 
 ## Workflow
 
-1. Identify acceptance conditions, changed behavior, existing coverage, and risks requiring deployed verification.
+1. Find existing tests for each changed behavior. Name its owning boundary and the distinct failure each broader test would catch.
 2. Read references/pytest.md for Python, references/vitest.md for TypeScript or JavaScript, and both references/kind-integration.md and references/pytest.md for Kind services.
-3. Add or refactor behavior-focused tests using the relevant practices; for real-browser checks also load ../../../skills/other/agent-browser-ui-check/SKILL.md.
+3. Apply the relevant practices. For browser checks, load ../../../skills/other/agent-browser-ui-check/SKILL.md.
 4. Run applicable repository checks; investigate failures and rerun after corrections, reporting any unresolved blocker.
 
 ## Decisions
 
 | Condition | Action |
 |---|---|
-| Behavior or boundary is unclear | Clarify the acceptance condition before writing tests. |
-| Multiple test boundaries apply | Read each matching reference and avoid redundant scenarios. |
-| Real-browser evidence is needed | Use the agent-browser-ui-check skill; do not substitute DOM tests. |
-| Verification fails | Investigate and repair, or report the blocker without claiming success. |
+| A business rule, state transition, or adapter contract | Focused unit or adapter test; keep the input matrix here. |
+| HTTP or MCP parsing, response shape, or error mapping | In-process HTTP or MCP test; assert the wire contract. |
+| Deployed routing, verified identity, or cross-worker state | Kind test; assert what needs running services. |
+| Rendering or interaction; layout or browser behavior | DOM test for rendering and controls; real browser for layout, navigation, or browser-specific behavior. |
 
 ## Output
 
 Return:
-- Changed tests and the behavior they prove.
+- Changed tests and what they prove. For deletions, name the surviving test IDs and guarantees.
 - Verification commands and observed results.
 - Remaining coverage gaps or blocked checks.
 
 ## Completion criteria
 
-- Tests cover acceptance behavior at appropriate boundaries and applicable verification passes.
+- Each new case proves distinct behavior or a boundary risk; applicable verification passes.
 - Deployed or browser risks are verified where needed; unresolved failures and limitations are explicit.
 
 ## References

@@ -12,7 +12,8 @@ Read [pytest practices](pytest.md) as well: the live tests are Python tests, but
 
 - Add or extend a test when the behavior depends on deployment configuration, real authentication, service routing, shared persistence, process independence, startup or shutdown, or another boundary that in-process tests cannot establish.
 - State the deployed failure the test should detect. A new route alone does not require duplicating every validation case in the live suite.
-- Keep domain permutations, input validation and isolated error mapping in focused unit or in-process tests. Retain deployed security and wiring cases even when related unit coverage exists.
+- Keep domain permutations, input validation and isolated error mapping in focused unit or in-process tests. Before adding a live case, identify the deployed failure it catches that the focused tests cannot. Retain deployed security and wiring coverage.
+- When several endpoint checks share one deployed setup, run the common assertions once. Split cases when independent setup, isolation, or a different deployed failure requires it.
 - Distinguish the decision to add coverage from the requirement to run the existing suite. Follow `AGENTS.md` for required verification.
 
 ## Reuse the existing runtime harness

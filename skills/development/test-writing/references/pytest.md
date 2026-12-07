@@ -17,7 +17,7 @@ The test tree must mirror the source package tree. Within the API, paths below `
 - Keep module-specific integration and architecture tests within their owning module. Use explicit cross-module or deployment contract locations only when no single source module owns the behavior.
 - Keep shared test-only adapters and acceptance drivers in `tests/support/`. Scope fixtures to their consumers and keep root fixtures limited to genuinely suite-wide needs.
 - When moving tests, preserve assertions, parametrization and integration boundaries. Update imports, fixture discovery, filesystem-relative lookups, documentation, workflows and architecture-scan paths.
-- Preserve test cases during restructuring; path changes must not silently remove or duplicate coverage.
+- When splitting or moving tests, relocate each case to its owner instead of copying it. Compare collection before and after to catch unintended deletions or duplicates.
 
 Split unrelated behaviors into separate modules rather than growing a catch-all test file.
 
@@ -161,30 +161,11 @@ def test_patch_instance_empty_payload_returns_400(httpx_api: HttpxAgentBackendAp
 
 ---
 
-## 8. Use parametrized tests for multiple inputs
+## 8. Parametrize behaviorally distinct cases
 
-Use **`@pytest.mark.parametrize`** when the same behavior must hold for several values; keep the test body identical, vary only inputs and expected fragments.
+Use **`@pytest.mark.parametrize`** for inputs that exercise different branches, boundaries, or interactions. Keep the test body identical; vary inputs and expected results, not unrelated settings. Use separate tests when setup or assertions differ materially.
 
-```python
-import pytest
-
-
-@pytest.mark.parametrize(
-    "raw,expected_fragment",
-    [
-        ("", "empty"),
-        ("   ", "whitespace"),
-        ("a" * 10_000, "length"),
-    ],
-)
-def test_validate_slug_rejects_invalid_values(raw: str, expected_fragment: str) -> None:
-    with pytest.raises(ValueError, match=expected_fragment):
-        validate_slug(raw)
-```
-
-**Do:** parametrize **data**; use separate tests when **setup** or **assertions** differ materially.
-
-Keep parameter matrices tied to actual behavior. Avoid unnecessary Cartesian products and parent fixtures that multiply unrelated tests. Preserve meaningful boundaries, security cases, required backend contracts and supported configuration variants; do not sample away coverage merely to improve timings.
+Default to one explicit table with IDs that describe what each row covers. Stack parametrization or multiply by a parametrized fixture only when the interaction between axes is part of the behavior under test. Before expanding a matrix, inspect the fixture axes and use `pytest --collect-only` on the affected tests to check the actual case count. Preserve meaningful security cases and supported backend contracts; do not remove coverage merely to improve timings.
 
 **Use backend parametrization only at the database-adapter contract boundary to establish substitutability.** The following round-trip scenario belongs to that contract suite, not to each service or higher-level adapter that uses persistence. Once the in-memory and SQLite database adapters pass the shared contract, run backend-independent consumer tests with in-memory persistence only. Keep separate SQLite tests only when their assertions require actual SQLite behavior, such as durable restart, SQL corruption, migrations, locking or encryption at rest.
 
@@ -203,6 +184,8 @@ def test_store_roundtrips_entity(store_factory: Callable[[], EntityStore]) -> No
 ---
 
 ## 9. Keep test responsibilities at the correct boundary
+
+Search for existing coverage before adding a case. Own business rules and their permutations at the smallest boundary that can detect the failure. At HTTP, MCP, or deployed boundaries, assert what that boundary adds: wire parsing, status or error mapping, authentication, wiring, or cross-process behavior. If two tests would catch the same failure for the same reason, keep the more focused one. If related tests each add a guarantee, preserve that guarantee instead of deleting based on similar assertions.
 
 Do not embed standalone linting or static-analysis rule validation in application pytest tests through subprocess wrappers.
 
@@ -233,6 +216,7 @@ Application CLI behavior, process isolation, architecture contracts and genuine 
 - [ ] Narrow route fixtures reuse real composition helpers, with explicit full-application security and wiring coverage.
 - [ ] Happy path plus at least one edge or error path where risk warrants it.
 - [ ] Repetitive domain inputs use `parametrize` instead of copy-paste; backend parametrization is confined to database-adapter parity contracts, not repeated across consumer business scenarios.
-- [ ] Parameter matrices cover meaningful differences without multiplying unrelated scenarios.
+- [ ] The owning test covers each behavior; broader tests name a different failure they would catch.
+- [ ] Collected matrix rows cover distinct cases; every multiplied axis represents an interaction under test.
 - [ ] Standalone static-analysis tools are not executed as part of the application pytest suite.
 - [ ] Mutation feedback was considered for important failure paths, weak assertions or coverage-preserving rewrites; any use stayed bounded and on demand.
