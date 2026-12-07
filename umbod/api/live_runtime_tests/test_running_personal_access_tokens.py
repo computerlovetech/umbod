@@ -159,21 +159,20 @@ def personal_token(
 
 
 @verified_user_stage
-@pytest.mark.parametrize("signal", ["logs", "metrics", "traces"])
 def test_running_personal_token_allows_only_telemetry_ingestion(
     runtime_endpoints: RuntimeEndpoints,
     personal_token: tuple[PersonalAccessTokenMetadata, SecretStr],
-    signal: str,
 ) -> None:
     metadata, token = personal_token
     assert metadata.audience == TELEMETRY_TOKEN_AUDIENCE
     assert metadata.scopes == (TELEMETRY_INGEST_SCOPE,)
     headers = {"Authorization": "Bearer " + token.get_secret_value()}
     with httpx.Client(headers=headers, timeout=30) as client:
-        collected = client.post(
-            runtime_endpoints.otlp_base_url + "/v1/" + signal, json={}
-        )
-        assert collected.status_code == 200
+        for signal in ("logs", "metrics", "traces"):
+            collected = client.post(
+                runtime_endpoints.otlp_base_url + "/v1/" + signal, json={}
+            )
+            assert collected.status_code == 200, f"OTLP {signal} ingestion failed"
         for path in (
             "/api/me/profile",
             TOKEN_API_PATH,

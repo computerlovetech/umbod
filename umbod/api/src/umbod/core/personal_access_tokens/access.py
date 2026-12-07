@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated, Self
@@ -40,7 +41,8 @@ class ResolvedPersonalAccessTokenAccess(TokenModel):
     scopes: Scopes
 
 
-class UnsupportedPersonalAccessTokenAccess(ValueError):
+@dataclass(frozen=True, slots=True)
+class UnsupportedPersonalAccessTokenAccess:
     pass
 
 
@@ -61,20 +63,16 @@ _ACCESS_RULES: Mapping[
 
 def resolve_personal_access_token_access(
     access: PersonalAccessTokenAccess,
-) -> ResolvedPersonalAccessTokenAccess:
-    try:
-        rules = tuple(
-            _ACCESS_RULES[(grant.resource, grant.permission)] for grant in access.grants
-        )
-    except KeyError:
-        raise UnsupportedPersonalAccessTokenAccess(
-            "Unsupported personal access token access"
-        ) from None
+) -> ResolvedPersonalAccessTokenAccess | UnsupportedPersonalAccessTokenAccess:
+    rules: list[ResolvedPersonalAccessTokenAccess] = []
+    for grant in access.grants:
+        rule = _ACCESS_RULES.get((grant.resource, grant.permission))
+        if rule is None:
+            return UnsupportedPersonalAccessTokenAccess()
+        rules.append(rule)
     audiences = frozenset(rule.audience for rule in rules)
     if len(audiences) != 1:
-        raise UnsupportedPersonalAccessTokenAccess(
-            "Unsupported personal access token access"
-        )
+        return UnsupportedPersonalAccessTokenAccess()
     return ResolvedPersonalAccessTokenAccess(
         audience=next(iter(audiences)),
         scopes=tuple(dict.fromkeys(scope for rule in rules for scope in rule.scopes)),

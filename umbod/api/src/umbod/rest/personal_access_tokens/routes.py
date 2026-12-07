@@ -43,12 +43,11 @@ async def create_personal_access_token(
             for resource, permission in body.permissions.items()
         )
     )
-    try:
-        resolved = resolve_personal_access_token_access(access)
-    except UnsupportedPersonalAccessTokenAccess:
+    resolved = resolve_personal_access_token_access(access)
+    if isinstance(resolved, UnsupportedPersonalAccessTokenAccess):
         raise HTTPException(
             status_code=422, detail="Unsupported personal access token access"
-        ) from None
+        )
     async with token_operation():
         issued = await service.issue(
             caller,
