@@ -1,12 +1,6 @@
-from collections.abc import Awaitable, Callable
-from typing import TypeVar
-
-import anyio
 from pydantic import TypeAdapter
 
 from umbod.core.invocation.diagnostics import NoDownstreamResponse
-from ...personal.oauth.failures import OAuthFailureEvidence
-from ...personal.oauth.authorization import PersonalOAuthProviderFailure, PersonalOAuthProviderUnsupported
 from ...personal.oauth.configuration import OAuthScopes
 from ...personal.oauth.setup import (
     DiscoverPersonalOAuthSetup,
@@ -15,7 +9,7 @@ from ...personal.oauth.setup import (
     ValidatePersonalOAuthSetup,
     ValidatedPersonalOAuthSetup,
 )
-from .failure import OAuthOperationProgress, oauth_failure_boundary
+from .failure import OAuthOperationProgress, bounded_oauth_operation, oauth_failure_boundary
 from .provider import DiscoveredPersonalOAuthProvider, unsupported_configuration
 from .callback import CallbackURLPolicy
 from .transport import OAuthHttpTransport
@@ -23,23 +17,7 @@ from .transport import OAuthDestination
 from .validation import DiscoveredOAuthServer, validated_url
 
 
-SetupResult = TypeVar("SetupResult")
 _SCOPE_ADAPTER = TypeAdapter(OAuthScopes)
-
-
-async def bounded_setup_operation(operation: Callable[[OAuthOperationProgress], Awaitable[SetupResult]]) -> SetupResult:
-    progress = OAuthOperationProgress(stage="discovery")
-    try:
-        with anyio.fail_after(60):
-            return await operation(progress)
-    except (PersonalOAuthProviderFailure, PersonalOAuthProviderUnsupported):
-        raise
-    except ValueError:
-        raise PersonalOAuthProviderUnsupported(OAuthFailureEvidence(
-            stage=progress.stage, reason="invalid_response", downstream_response=NoDownstreamResponse(),
-        )) from None
-    except Exception as error:
-        raise PersonalOAuthProviderFailure(progress.failure_evidence(error)) from None
 
 
 def discovery_projection(discovered: DiscoveredOAuthServer, command: DiscoverPersonalOAuthSetup) -> PersonalOAuthSetupDiscovery:
@@ -64,7 +42,7 @@ class DiscoveredPersonalOAuthSetupProvider(DiscoveredPersonalOAuthProvider):
             discovered = await self._discover_setup(command, progress, True)
             return discovery_projection(discovered, command)
 
-        return await bounded_setup_operation(operation)
+        return await bounded_oauth_operation(operation)
 
     async def validate(self, command: ValidatePersonalOAuthSetup) -> PersonalOAuthSetupValidation:
         async def operation(progress: OAuthOperationProgress) -> PersonalOAuthSetupValidation:
@@ -72,7 +50,7 @@ class DiscoveredPersonalOAuthSetupProvider(DiscoveredPersonalOAuthProvider):
             discovery = discovery_projection(discovered, command)
             return ValidatedPersonalOAuthSetup(discovery=discovery, returned_scopes=(), scope_source="not_checked")
 
-        return await bounded_setup_operation(operation)
+        return await bounded_oauth_operation(operation)
 
     async def _discover_setup(
         self, command: DiscoverPersonalOAuthSetup, progress: OAuthOperationProgress, select_advertised_issuer: bool,

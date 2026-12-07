@@ -61,8 +61,6 @@ class DatabaseAgentBehaviourStore:
         try:
             async with self._database.read_session() as session:
                 yield session
-        except AgentBehaviourError:
-            raise
         except Exception:
             raise StorageUnavailable() from None
 

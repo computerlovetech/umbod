@@ -96,8 +96,6 @@ class BuiltinToolResponseAdapter:
             return self._adapt_result(
                 result, arguments, current_request_id() or uuid4().hex, operation_state(),
             )
-        except (AuthorizationError, MCPError):
-            raise
         except Exception:
             raise ToolResponseContractError() from None
 

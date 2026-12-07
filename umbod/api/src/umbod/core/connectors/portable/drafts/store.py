@@ -1,5 +1,6 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from uuid import UUID
 
 from umbod.core.persistence import AllFields, Database, DatabaseSession, InsertCommand, Query, ReadSession, TransactionMode, Unordered, UpsertCommand
@@ -16,7 +17,9 @@ from .models import (
     EndOfDraftPage,
     StartOfDraftList,
 )
-from .queries import draft_metadata, revision_filter, shared_draft, shared_drafts
+from .queries import (
+    DraftReadFailure, find_draft_metadata, find_shared_draft, find_shared_drafts, require_draft_read, revision_filter, shared_draft,
+)
 from .schema import (
     DRAFT_TABLE,
     REVISION_ACTOR_TABLE,
@@ -70,43 +73,17 @@ class DatabaseDraftStore:
 
     async def read(self, author: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID) -> DraftRevision:
         _administrator_identity(author)
-        async with self._read() as session:
-            await shared_draft(session, draft_id)
-            row = await session.find_one(
-                REVISION_TABLE, Query(revision_filter(str(draft_id), str(revision_id)), AllFields(), Unordered())
-            )
-            if row is None:
-                raise DraftRevisionNotFound("Draft or revision not found")
-            return DraftRevision(DraftReceipt(draft_id, revision_id, row.source_sha256), row.source)
+        return await self._read(partial(_find_revision, draft_id=draft_id, revision_id=revision_id))
 
     async def list_drafts(
         self, author: AdministratorDraftAuthor, limit: int, after_draft_id: UUID | StartOfDraftList
     ) -> DraftPage:
         _administrator_identity(author)
-        async with self._read() as session:
-            visible = await shared_drafts(session, limit + 1, after_draft_id)
-            drafts = []
-            for draft in visible[:limit]:
-                digest = await session.find_one(
-                    REVISION_TABLE,
-                    Query(revision_filter(draft.draft_id, draft.head_revision_id), REVISION_DIGEST, Unordered()),
-                )
-                if digest is None:
-                    raise DraftReadUnavailable("Could not read the draft revision")
-                drafts.append(await draft_metadata(session, draft, digest.source_sha256))
-            next_cursor = drafts[-1].draft_id if len(visible) > limit else EndOfDraftPage()
-            return DraftPage(tuple(drafts), next_cursor)
+        return await self._read(partial(_find_draft_page, limit=limit, after_draft_id=after_draft_id))
 
     async def read_draft(self, author: AdministratorDraftAuthor, draft_id: UUID) -> DraftHead:
         _administrator_identity(author)
-        async with self._read() as session:
-            draft = await shared_draft(session, draft_id)
-            head = await session.find_one(
-                REVISION_TABLE, Query(revision_filter(draft.draft_id, draft.head_revision_id), AllFields(), Unordered())
-            )
-            if head is None:
-                raise DraftReadUnavailable("Could not read the draft revision")
-            return DraftHead(await draft_metadata(session, draft, head.source_sha256), head.source)
+        return await self._read(partial(_find_draft_head, draft_id=draft_id))
 
     async def record_validation(
         self, author: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID, validation: DraftValidationSummary
@@ -130,15 +107,13 @@ class DatabaseDraftStore:
             )
             await session.upsert(REVISION_VALIDATION_TABLE, UpsertCommand(key=key, row=row))
 
-    @asynccontextmanager
-    async def _read(self) -> AsyncIterator[ReadSession]:
+    async def _read[T](self, find: Callable[[ReadSession], Awaitable[T | DraftReadFailure]]) -> T:
         try:
             async with self._database.read_session() as session:
-                yield session
-        except (DraftRevisionNotFound, DraftReadUnavailable):
-            raise
+                result = await find(session)
         except Exception:
             raise DraftReadUnavailable("Could not read the draft revision") from None
+        return require_draft_read(result)
 
     @asynccontextmanager
     async def _write(self) -> AsyncIterator[DatabaseSession]:
@@ -149,6 +124,57 @@ class DatabaseDraftStore:
             raise
         except Exception:
             raise DraftWriteUnconfirmed("Could not confirm the draft write") from None
+
+
+async def _find_revision(
+    session: ReadSession, *, draft_id: UUID, revision_id: UUID,
+) -> DraftRevision | DraftReadFailure:
+    draft = await find_shared_draft(session, draft_id)
+    if isinstance(draft, DraftReadFailure):
+        return draft
+    row = await session.find_one(
+        REVISION_TABLE, Query(revision_filter(str(draft_id), str(revision_id)), AllFields(), Unordered()),
+    )
+    if row is None:
+        return DraftReadFailure.NOT_FOUND
+    return DraftRevision(DraftReceipt(draft_id, revision_id, row.source_sha256), row.source)
+
+
+async def _find_draft_page(
+    session: ReadSession, *, limit: int, after_draft_id: UUID | StartOfDraftList,
+) -> DraftPage | DraftReadFailure:
+    visible = await find_shared_drafts(session, limit + 1, after_draft_id)
+    if isinstance(visible, DraftReadFailure):
+        return visible
+    drafts = []
+    for draft in visible[:limit]:
+        digest = await session.find_one(
+            REVISION_TABLE,
+            Query(revision_filter(draft.draft_id, draft.head_revision_id), REVISION_DIGEST, Unordered()),
+        )
+        if digest is None:
+            return DraftReadFailure.UNAVAILABLE
+        metadata = await find_draft_metadata(session, draft, digest.source_sha256)
+        if isinstance(metadata, DraftReadFailure):
+            return metadata
+        drafts.append(metadata)
+    next_cursor = drafts[-1].draft_id if len(visible) > limit else EndOfDraftPage()
+    return DraftPage(tuple(drafts), next_cursor)
+
+
+async def _find_draft_head(session: ReadSession, *, draft_id: UUID) -> DraftHead | DraftReadFailure:
+    draft = await find_shared_draft(session, draft_id)
+    if isinstance(draft, DraftReadFailure):
+        return draft
+    head = await session.find_one(
+        REVISION_TABLE, Query(revision_filter(draft.draft_id, draft.head_revision_id), AllFields(), Unordered()),
+    )
+    if head is None:
+        return DraftReadFailure.UNAVAILABLE
+    metadata = await find_draft_metadata(session, draft, head.source_sha256)
+    if isinstance(metadata, DraftReadFailure):
+        return metadata
+    return DraftHead(metadata, head.source)
 
 
 def _administrator_identity(author: AdministratorDraftAuthor) -> DraftAuthor:

@@ -83,12 +83,6 @@ class AuthorizedDownstreamTool(Tool):
         self._execution_pipeline = execution_pipeline
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
-        try:
-            return await self._execute(arguments)
-        except ModernConnectorApprovalRequired as approval:
-            return approval.result
-
-    async def _execute(self, arguments: dict[str, Any]) -> ToolResult:
         request = self._execution_request(arguments)
         diagnostic_token = invocation_failure.set(None)
         try:
@@ -96,8 +90,8 @@ class AuthorizedDownstreamTool(Tool):
                 request,
                 partial(self._prepare_execution, arguments),
             )
-        except ModernConnectorApprovalRequired:
-            raise
+        except ModernConnectorApprovalRequired as approval:
+            return approval.result
         except ConnectorInvocationDenied as error:
             raise ToolAuthorizationDenied("Connector invocation denied") from error
         finally:

@@ -5,15 +5,21 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.connectors.portable.drafts import DatabaseDraftStore, PortableConnectorDrafts
+from umbod.core.persistence import Database
 
 
 @pytest_asyncio.fixture
-async def draft_store() -> AsyncIterator[DatabaseDraftStore]:
+async def draft_database() -> AsyncIterator[Database]:
     runtime = await prepared_inmemory_runtime()
     try:
-        yield DatabaseDraftStore(runtime.database)
+        yield runtime.database
     finally:
         await runtime.shutdown()
+
+
+@pytest.fixture
+def draft_store(draft_database: Database) -> DatabaseDraftStore:
+    return DatabaseDraftStore(draft_database)
 
 
 @pytest.fixture

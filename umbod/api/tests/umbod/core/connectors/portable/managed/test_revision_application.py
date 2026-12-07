@@ -312,6 +312,35 @@ async def test_apply_checks_current_commit_preconditions_after_offline_validatio
     assert not await stream.list_after(checkpoint, 20)
 
 
+async def test_switch_rejects_an_invalid_metadata_pin_inside_the_write_session(
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+    open_session = scenario.database.session
+    rejected_in_session: list[RevisionApplyErrorCode] = []
+
+    @asynccontextmanager
+    async def observe_rejection(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with open_session(mode=mode) as session:
+            try:
+                yield session
+            except RevisionApplyError as failure:
+                rejected_in_session.append(failure.code)
+                raise
+
+    async def remove_shared_marker() -> None:
+        async with open_session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.delete(SHARED_DRAFT_TABLE, DeleteQuery(Equals(SHARED_DRAFT_ID, str(original.draft_id))))
+        monkeypatch.setattr(scenario.database, "session", observe_rejection)
+
+    scenario.runtime.after_check = remove_shared_marker
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+
+    assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
+    assert rejected_in_session == [RevisionApplyErrorCode.UNAVAILABLE]
+
+
 async def test_two_applications_from_the_same_pin_emit_one_event(scenario: RevisionApplyScenario) -> None:
     _, _, command = await prepare_apply_scenario(scenario)
     stream = DatabaseEventStream(scenario.database)

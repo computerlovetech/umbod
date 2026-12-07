@@ -1,3 +1,4 @@
+from enum import Enum
 from uuid import UUID
 
 from umbod.core.identity.portable import portable_permission_id
@@ -11,8 +12,15 @@ from umbod.core.publishing.stores.schema import (
 from ..drafts.queries import shared_draft
 from .catalog_models import ManagedToolInventoryAvailable
 from .evidence import authored_description_row, read_authored_description, read_tool_inventory
-from .pinned_source import PinnedPortableSourceUnavailable, read_effective_pin_metadata, read_managed_connector, read_pinned_revision
-from .ports import ManagedConnectorNotFound
+from .pinned_source import (
+    EffectivePortablePin,
+    PinnedPortableSource,
+    PinnedPortableSourceUnavailable,
+    find_effective_pin_metadata,
+    find_managed_connector,
+    find_pinned_revision,
+    read_pinned_revision,
+)
 from .readiness_ports import SavedConfigurationGeneration
 from .readiness_store import emit_discovery_change, install_ready_generation
 from .revision_application import PreparedRevisionSwitch, RevisionApplyError, RevisionApplyErrorCode, RevisionApplySnapshot
@@ -37,6 +45,18 @@ from .schema import (
 )
 
 
+class _RevisionReadFailure(Enum):
+    CONNECTOR_MISSING = RevisionApplyErrorCode.CONNECTOR_NOT_FOUND
+    INELIGIBLE_EVIDENCE = RevisionApplyErrorCode.NOT_ELIGIBLE
+    INVALID_PIN = RevisionApplyErrorCode.UNAVAILABLE
+
+
+def _require_revision_read[T](result: T | _RevisionReadFailure) -> T:
+    if isinstance(result, _RevisionReadFailure):
+        raise RevisionApplyError(result.value)
+    return result
+
+
 class DatabaseRevisionApplicationStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -44,18 +64,17 @@ class DatabaseRevisionApplicationStore:
     async def read_snapshot(self, connector_id: UUID) -> RevisionApplySnapshot:
         try:
             async with self._database.read_session() as session:
-                _, snapshot = await _read_snapshot(session, connector_id)
-                return snapshot
-        except RevisionApplyError:
-            raise
+                result = await _find_application_snapshot(session, connector_id)
         except Exception:
             raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+        return _require_revision_read(result)
 
     async def switch(self, revision: PreparedRevisionSwitch) -> None:
         connector_id = revision.previous.connector_id
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                managed, current = await _read_snapshot(session, connector_id)
+                managed, current = _require_revision_read(await _find_snapshot_metadata(session, connector_id))
+                await read_pinned_revision(session, current.active_pin.revision)
                 if current.active_pin != revision.previous.active_pin:
                     raise RevisionApplyError(RevisionApplyErrorCode.STALE)
                 if current != revision.previous:
@@ -77,46 +96,43 @@ class DatabaseRevisionReviewStore:
     async def read_status(self, connector_id: UUID, *, authoring_enabled: bool) -> PortableRevisionStatus:
         try:
             async with self._database.read_session() as session:
-                managed = await _read_managed(session, connector_id)
-                pin = await read_effective_pin_metadata(session, managed)
-                publication = await _read_publication(session, connector_id)
-                published = publication is not None and publication.published
-                active = pin.revision.revision_id
-                candidate = CandidateAvailability.NO_CANDIDATE
-                if published and authoring_enabled:
-                    candidate = await _read_distinct_shared_head(session, pin.revision.draft_id, active)
-                return PortableRevisionStatus(active, candidate, published, authoring_enabled)
-        except RevisionApplyError:
-            raise
+                result = await _find_status(session, connector_id, authoring_enabled=authoring_enabled)
         except Exception:
             raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+        return _require_revision_read(result)
 
     async def read_review_snapshot(self, connector_id: UUID) -> RevisionReviewSnapshot:
         try:
             async with self._database.read_session() as session:
-                managed, snapshot = await _read_snapshot_metadata(session, connector_id)
-                policies = tuple([
-                    await _read_tool_policy(session, connector_id, name)
-                    for name in sorted(tool.operation_name for tool in snapshot.tools)
-                ])
-                return RevisionReviewSnapshot(snapshot, managed.configuration_schema_json, policies)
-        except RevisionApplyError:
-            raise
+                result = await _find_review_snapshot(session, connector_id)
         except Exception:
             raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+        return _require_revision_read(result)
+
+
+async def _find_status(
+    session: ReadSession, connector_id: UUID, *, authoring_enabled: bool,
+) -> PortableRevisionStatus | _RevisionReadFailure:
+    managed = await find_managed_connector(session, connector_id)
+    if not isinstance(managed, ManagedConnectorRow):
+        return _RevisionReadFailure.CONNECTOR_MISSING
+    pin = await find_effective_pin_metadata(session, managed)
+    if not isinstance(pin, EffectivePortablePin):
+        return _RevisionReadFailure.INVALID_PIN
+    publication = await _read_publication(session, connector_id)
+    published = publication is not None and publication.published
+    active = pin.revision.revision_id
+    candidate = (
+        await _read_distinct_shared_head(session, pin.revision.draft_id, active)
+        if published and authoring_enabled else CandidateAvailability.NO_CANDIDATE
+    )
+    return PortableRevisionStatus(active, candidate, published, authoring_enabled)
 
 
 async def _read_distinct_shared_head(session: ReadSession, draft_id: UUID, active: UUID) -> UUID | CandidateAvailability:
     draft = await shared_draft(session, draft_id)
     head = UUID(draft.head_revision_id)
     return head if head != active else CandidateAvailability.NO_CANDIDATE
-
-
-async def _read_managed(session: ReadSession, connector_id: UUID) -> ManagedConnectorRow:
-    try:
-        return await read_managed_connector(session, connector_id)
-    except ManagedConnectorNotFound:
-        raise RevisionApplyError(RevisionApplyErrorCode.CONNECTOR_NOT_FOUND) from None
 
 
 async def _read_publication(session: ReadSession, connector_id: UUID) -> PublicationStateResult | None:
@@ -126,16 +142,37 @@ async def _read_publication(session: ReadSession, connector_id: UUID) -> Publica
     )
 
 
-async def _read_snapshot(session: ReadSession, connector_id: UUID) -> tuple[ManagedConnectorRow, RevisionApplySnapshot]:
-    managed, snapshot = await _read_snapshot_metadata(session, connector_id)
-    await read_pinned_revision(session, snapshot.active_pin.revision)
-    return managed, snapshot
-
-
-async def _read_snapshot_metadata(
+async def _find_application_snapshot(
     session: ReadSession, connector_id: UUID,
-) -> tuple[ManagedConnectorRow, RevisionApplySnapshot]:
-    managed = await _read_managed(session, connector_id)
+) -> RevisionApplySnapshot | _RevisionReadFailure:
+    result = await _find_snapshot_metadata(session, connector_id)
+    if isinstance(result, _RevisionReadFailure):
+        return result
+    _, snapshot = result
+    source = await find_pinned_revision(session, snapshot.active_pin.revision)
+    return snapshot if isinstance(source, PinnedPortableSource) else _RevisionReadFailure.INVALID_PIN
+
+
+async def _find_review_snapshot(
+    session: ReadSession, connector_id: UUID,
+) -> RevisionReviewSnapshot | _RevisionReadFailure:
+    result = await _find_snapshot_metadata(session, connector_id)
+    if isinstance(result, _RevisionReadFailure):
+        return result
+    managed, snapshot = result
+    policies = tuple([
+        await _read_tool_policy(session, connector_id, name)
+        for name in sorted(tool.operation_name for tool in snapshot.tools)
+    ])
+    return RevisionReviewSnapshot(snapshot, managed.configuration_schema_json, policies)
+
+
+async def _find_snapshot_metadata(
+    session: ReadSession, connector_id: UUID,
+) -> tuple[ManagedConnectorRow, RevisionApplySnapshot] | _RevisionReadFailure:
+    managed = await find_managed_connector(session, connector_id)
+    if not isinstance(managed, ManagedConnectorRow):
+        return _RevisionReadFailure.CONNECTOR_MISSING
     published = await _read_publication(session, connector_id)
     readiness = await session.find_one(
         MANAGED_READINESS_TABLE, Query(Equals(READINESS_CONNECTOR_ID, managed.connector_id), AllFields(), Unordered()),
@@ -144,16 +181,15 @@ async def _read_snapshot_metadata(
         MANAGED_CONFIGURATION_TABLE, Query(Equals(CONFIGURATION_CONNECTOR_ID, managed.connector_id), AllFields(), Unordered()),
     )
     if published is None or not published.published or readiness is None or not readiness.ready or configuration is None:
-        raise RevisionApplyError(RevisionApplyErrorCode.NOT_ELIGIBLE)
+        return _RevisionReadFailure.INELIGIBLE_EVIDENCE
     inventory = await read_tool_inventory(session, managed.connector_id)
     if not isinstance(inventory, ManagedToolInventoryAvailable) or not inventory.tools:
-        raise RevisionApplyError(RevisionApplyErrorCode.NOT_ELIGIBLE)
+        return _RevisionReadFailure.INELIGIBLE_EVIDENCE
     if await read_authored_description(session, managed.connector_id) is None:
-        raise RevisionApplyError(RevisionApplyErrorCode.NOT_ELIGIBLE)
-    try:
-        pin = await read_effective_pin_metadata(session, managed)
-    except PinnedPortableSourceUnavailable:
-        raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+        return _RevisionReadFailure.INELIGIBLE_EVIDENCE
+    pin = await find_effective_pin_metadata(session, managed)
+    if not isinstance(pin, EffectivePortablePin):
+        return _RevisionReadFailure.INVALID_PIN
     return managed, RevisionApplySnapshot(
         connector_id, pin, managed.declared_connector_id, inventory.tools, published.revision,
         SavedConfigurationGeneration(UUID(readiness.generation), dict(configuration.configuration.root)),

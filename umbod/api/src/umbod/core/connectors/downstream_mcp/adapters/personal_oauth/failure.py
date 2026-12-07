@@ -1,8 +1,9 @@
-import httpcore
-
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
-from collections.abc import Iterator
 from typing import Protocol, runtime_checkable
+
+import anyio
+import httpcore
 
 from .transport import OAuthHttpRequest, OAuthHttpResponse, OAuthHttpTransport
 
@@ -23,6 +24,23 @@ class OAuthOperationProgress:
 
     def failure_evidence(self, error: Exception) -> OAuthFailureEvidence:
         return self.evidence if isinstance(error, TimeoutError) else oauth_failure_evidence(error, self.stage)
+
+
+async def bounded_oauth_operation[Result](
+    operation: Callable[[OAuthOperationProgress], Awaitable[Result]],
+) -> Result:
+    progress = OAuthOperationProgress(stage="discovery")
+    try:
+        with anyio.fail_after(60):
+            return await operation(progress)
+    except (PersonalOAuthProviderFailure, PersonalOAuthProviderUnsupported):
+        raise
+    except ValueError:
+        raise PersonalOAuthProviderUnsupported(OAuthFailureEvidence(
+            stage=progress.stage, reason="invalid_response", downstream_response=NoDownstreamResponse(),
+        )) from None
+    except Exception as error:
+        raise PersonalOAuthProviderFailure(progress.failure_evidence(error)) from None
 
 
 @runtime_checkable

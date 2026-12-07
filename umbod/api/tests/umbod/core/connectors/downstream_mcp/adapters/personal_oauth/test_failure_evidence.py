@@ -116,6 +116,30 @@ async def test_aggregate_preparation_deadline_keeps_registration_stage(provider_
     assert len(transport.requests) == 3
 
 
+class CallerCancellingTransport(InMemoryOAuthHttpTransport):
+    def __init__(self, caller_scope: anyio.CancelScope) -> None:
+        super().__init__([])
+        self._caller_scope = caller_scope
+
+    async def request(self, command: OAuthHttpRequest) -> OAuthHttpResponse:
+        self.requests.append(command)
+        self._caller_scope.cancel()
+        await anyio.lowlevel.checkpoint()
+        raise AssertionError("Caller cancellation was not delivered")
+
+
+@pytest.mark.asyncio
+async def test_preparation_preserves_unrelated_caller_cancellation(provider_case: ProviderCase) -> None:
+    with anyio.CancelScope() as caller_scope:
+        transport = CallerCancellingTransport(caller_scope)
+        provider = DiscoveredPersonalOAuthProvider(
+            CallbackURLPolicy.STRICT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock,
+        )
+        await provider.prepare(provider_case.preparation)
+    assert caller_scope.cancelled_caught
+    assert len(transport.requests) == 1
+
+
 def test_failure_evidence_is_immutable_and_bounded() -> None:
     evidence = OAuthFailureEvidence(stage="refresh", reason="timeout", downstream_response=NoDownstreamResponse())
     with pytest.raises(ValidationError):

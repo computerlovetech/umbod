@@ -366,7 +366,7 @@ async def replace_portable_tool_activations(
             activation_event_policy=AlwaysPublishActivationEvents(), unknown_tool_error=default_unknown_tool_error,
         )
     except HTTPException:
-        raise  # nosemgrep: python.review-reraise-only-handler
+        raise
     except Exception:
         raise PortableRuntimeUnavailable() from None
     return result.model_copy(update={"connector_id": str(managed_id)}) if isinstance(result, ToolActivationBatchResponse) else result

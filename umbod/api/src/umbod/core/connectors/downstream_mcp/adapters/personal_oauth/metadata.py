@@ -7,8 +7,7 @@ from ...personal.oauth.metadata import (
     UnavailableAutomaticOAuthClient,
 )
 from .discovery import authorization_server_metadata, protected_resource_metadata, unsupported_metadata
-from .failure import OAuthOperationProgress, oauth_failure_boundary
-from .setup import bounded_setup_operation
+from .failure import OAuthOperationProgress, bounded_oauth_operation, oauth_failure_boundary
 from .transport import OAuthDestination, OAuthHttpTransport
 from .validation import validated_url
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse
@@ -63,4 +62,4 @@ class DiscoveredPersonalOAuthMetadataProvider:
                     token_endpoint_auth_methods=tuple(server.token_endpoint_auth_methods_supported),
                 )
 
-        return await bounded_setup_operation(operation)
+        return await bounded_oauth_operation(operation)

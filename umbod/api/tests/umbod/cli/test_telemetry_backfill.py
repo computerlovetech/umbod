@@ -143,6 +143,7 @@ def test_backfill_stops_after_first_failure_reports_progress_and_closes_runtime(
 
     assert result.exit_code == 1
     assert "Apply stopped at batch_id=43: 1 of 3 batch(es) completed." in result.stderr
+    assert "Check the server configuration" not in result.stderr
     assert _PRIVATE_DETAIL not in result.output
     assert backfill_store.applies == [42, 43]
     assert backfill_store.closed

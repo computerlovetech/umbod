@@ -88,6 +88,10 @@ class ServeCommand:
 app.command("serve")(ServeCommand())
 
 
+class _BackfillBatchFailed(Exception):
+    pass
+
+
 class BackfillCommand:
     __name__ = "backfill"
     __signature__ = Signature(
@@ -140,8 +144,8 @@ class BackfillCommand:
         except BackfillSelectionLimitExceeded:
             typer.echo("Selection exceeds the batch limit. Narrow the date range or increase --limit.", err=True)
             raise typer.Exit(code=1) from None
-        except typer.Exit:
-            raise
+        except _BackfillBatchFailed:
+            raise typer.Exit(code=1) from None
         except Exception:
             typer.echo("Backfill stopped. Check the server configuration and archive availability.", err=True)
             raise typer.Exit(code=1) from None
@@ -188,7 +192,7 @@ async def _run_backfill(selection: ReplayBatch | BackfillWindow, *, apply: bool)
                     f"{mode} stopped at batch_id={batch.batch_id}: {index - 1} of {total} batch(es) completed.",
                     err=True,
                 )
-                raise typer.Exit(code=1) from None
+                raise _BackfillBatchFailed() from None
             typer.echo(
                 f"batch_id={summary.batch_id} received_at={summary.received_at.isoformat()} "
                 f"record_count={summary.record_count}"

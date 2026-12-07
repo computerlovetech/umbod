@@ -42,7 +42,7 @@ class ValidateCommand:
             sdk_version = version(SDK_DISTRIBUTION)
             plugins = _load_and_validate_plugins(sdk_version)
         except typer.Exit:
-            raise
+            _fail("Connector plugin validation failed: plugin code exited before validation completed.")
         except Exception as error:
             _fail(f"Connector plugin validation failed: {error}")
         typer.echo(f"Connector plugins valid: {len(plugins)} loaded.")

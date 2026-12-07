@@ -195,8 +195,9 @@ _DISCOVERY_EXCEPTION_TEXT = f"private connector https://localhost/mcp?token={_DI
 
 
 @pytest.mark.asyncio
-async def test_periodic_listing_retries_pool_timeouts_on_ticks_and_reports_first_failure_per_streak(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("grouped", [False, True], ids=["pool-timeout", "busy-group"])
+async def test_periodic_listing_retries_busy_errors_on_ticks_and_reports_first_failure_per_streak(
+    monkeypatch: pytest.MonkeyPatch, grouped: bool,
 ) -> None:
     interval = 0.02
     fixture = await CoordinatorFixture.create(refresh_interval_seconds=interval)
@@ -212,7 +213,10 @@ async def test_periodic_listing_retries_pool_timeouts_on_ticks_and_reports_first
         attempted_at.append(asyncio.get_running_loop().time())
         match len(attempted_at):
             case 1 | 2 | 4:
-                raise PoolTimeout(_DISCOVERY_EXCEPTION_TEXT)
+                timeout = PoolTimeout(_DISCOVERY_EXCEPTION_TEXT)
+                if grouped:
+                    raise ExceptionGroup(_DISCOVERY_EXCEPTION_TEXT, [timeout, PersistenceBusyError(_DISCOVERY_EXCEPTION_TEXT)])
+                raise timeout
             case 5:
                 fixture.coordinator.stop()
         return await list_definitions()

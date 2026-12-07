@@ -4,12 +4,14 @@ from typing import Any
 
 import pytest
 import typer
+from typer.testing import CliRunner
 
 from umbod_sdk.connectors import Connector
 from umbod_sdk.connectors.api.definition import ConnectorDefinition
 from umbod_sdk.connectors.proxies import Model
 
 from umbod.cli import connectors
+from umbod.cli.main import app
 
 
 class ConnectorConfiguration(Model):
@@ -95,6 +97,23 @@ def test_validate_accepts_compatible_structurally_valid_plugins_without_registra
     assert "Connector plugins valid: 1 loaded." in output
     assert f"Validation environment: Python {sys.version.split()[0]}; SDK umbod-sdk 0.1.0; interpreter {sys.executable}" in output
     assert "Structural validation only in this environment; other runtimes, credentials, and live services were not verified." in output
+
+
+@pytest.mark.parametrize("plugin_exit_code", [0, 7])
+def test_validate_reports_failure_when_plugin_exits_before_validation(
+    monkeypatch: pytest.MonkeyPatch, plugin_exit_code: int,
+) -> None:
+    def exit_during_load(entry_point: FakeEntryPoint) -> FakePlugin:
+        raise typer.Exit(code=plugin_exit_code)
+
+    _configure_metadata(monkeypatch, ["umbod-sdk>=0.1,<0.2"], [FakePlugin("exits")])
+    monkeypatch.setattr(FakeEntryPoint, "load", exit_during_load)
+
+    result = CliRunner().invoke(app, ["connectors", "validate"])
+
+    assert result.exit_code == 1
+    assert "Connector plugin validation failed: plugin code exited before validation completed." in result.stderr
+    assert "Connector plugins valid" not in result.output
 
 
 def test_validate_rejects_incompatible_sdk_requirement(

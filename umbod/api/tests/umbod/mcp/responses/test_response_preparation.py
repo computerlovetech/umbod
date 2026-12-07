@@ -1,8 +1,10 @@
 from typing import Any
 
 import pytest
-from fastmcp import FastMCP
+from fastmcp import Client, FastMCP
+from fastmcp.exceptions import AuthorizationError
 from fastmcp.tools import ToolResult
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, TextContent
 
 from umbod.core.responses import ToolFailureMetadata
@@ -13,19 +15,26 @@ from umbod.mcp.tools import McpObservedToolRegistrar
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("boundary", ["serialized_payload_content", "render_response_guidance", "wire_conversion"])
+@pytest.mark.parametrize(("boundary", "failure"), [
+    ("serialized_payload_content", ValueError("SECRET renderer payload")),
+    ("render_response_guidance", ValueError("SECRET renderer payload")),
+    ("wire_conversion", ValueError("SECRET wire payload")),
+    ("wire_conversion", AuthorizationError("SECRET authorization failure")),
+    ("wire_conversion", MCPError(-32602, "SECRET protocol failure")),
+    ("wire_conversion", MCPError(-32021, "SECRET capability failure")),
+])
 async def test_response_preparation_failure_publishes_one_failure_without_repeating_mutation(
     publisher: McpInvocationPublisher, completion_events: list[McpToolInvocationCompleted],
-    monkeypatch: pytest.MonkeyPatch, boundary: str,
+    monkeypatch: pytest.MonkeyPatch, boundary: str, failure: Exception,
 ) -> None:
     mutations: list[str] = []
 
     class FailingWireResult(ToolResult):
         def to_mcp_result(self) -> CallToolResult:
-            raise ValueError("SECRET wire payload")
+            raise failure
 
     def fail_projection(*arguments: object, **options: object) -> list[TextContent]:
-        raise ValueError("SECRET renderer payload")
+        raise failure
 
     def render_before_observation(metadata: ToolFailureMetadata) -> list[TextContent]:
         assert completion_events == []
@@ -38,13 +47,15 @@ async def test_response_preparation_failure_publishes_one_failure_without_repeat
         result_type = FailingWireResult if boundary == "wire_conversion" else ToolResult
         return result_type(structured_content={"value": 4})
 
-    tool = McpObservedToolRegistrar(FastMCP(), publisher).register(
+    server = FastMCP()
+    McpObservedToolRegistrar(server, publisher).register(
         mutate, name="create_filesystem_file", description="Create.", auth=None, builtin_response=True,
     )
     if boundary != "wire_conversion":
         monkeypatch.setattr(f"umbod.mcp.responses.adapter.{boundary}", fail_projection)
 
-    result = await tool.run({})
+    async with Client(server) as client:
+        result = await client.call_tool("create_filesystem_file", {}, raise_on_error=False)
     guidance = result.meta[RESPONSE_METADATA_KEY]["guidance"]
     visible = "\n".join(block.text for block in result.content if isinstance(block, TextContent))
 
@@ -61,6 +72,23 @@ async def test_response_preparation_failure_publishes_one_failure_without_repeat
     assert isinstance(completion_events[0], McpToolInvocationFailed)
     assert completion_events[0].diagnostic.stage == "output"
     assert completion_events[0].diagnostic.reason == "invalid_output"
+
+
+@pytest.mark.asyncio
+async def test_tool_body_capability_error_remains_a_protocol_error(publisher: McpInvocationPublisher) -> None:
+    async def require_capability() -> ToolResult:
+        raise MCPError(-32021, "Required capability unavailable")
+
+    server = FastMCP()
+    McpObservedToolRegistrar(server, publisher).register(
+        require_capability, name="builtin", description="Run.", auth=None, builtin_response=True,
+    )
+
+    async with Client(server) as client:
+        with pytest.raises(MCPError) as raised:
+            await client.call_tool("builtin", {}, raise_on_error=False)
+
+    assert raised.value.error.code == -32021
 
 
 @pytest.mark.asyncio

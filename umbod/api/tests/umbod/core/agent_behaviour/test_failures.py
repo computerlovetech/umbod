@@ -1,11 +1,14 @@
+from asyncio import CancelledError
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from enum import Enum, auto
+from unittest.mock import create_autospec
 from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel
 
-from umbod.core.agent_behaviour import AgentBehaviourService, PublishConfiguration, ReportQuery, StorageUnavailable, SubmitDiagnosticReport
+from umbod.core.agent_behaviour import AgentBehaviourService, PublishConfiguration, ReportNotFound, ReportQuery, StorageUnavailable, SubmitDiagnosticReport
 from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.callers import CallerContext
 from umbod.core.persistence import Database, DatabaseSession, ReadSession, Table, TransactionMode
@@ -27,6 +30,61 @@ class LostAcknowledgementDatabase:
         async with self._database.session(mode=mode) as session:
             yield session
         raise RuntimeError("private persistence details")
+
+
+class ReadPhase(Enum):
+    ENTER = auto()
+    QUERY = auto()
+    EXIT = auto()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", list(ReadPhase))
+@pytest.mark.parametrize("failure", [RuntimeError("private persistence details"), CancelledError()])
+async def test_failed_configuration_read_never_seeds_defaults(phase: ReadPhase, failure: BaseException) -> None:
+    database = create_autospec(Database, instance=True)
+    read_session = create_autospec(ReadSession, instance=True)
+    if phase is ReadPhase.QUERY:
+        read_session.find_one.side_effect = failure
+    else:
+        read_session.find_one.return_value = None
+
+    @asynccontextmanager
+    async def open_read_session() -> AsyncIterator[ReadSession]:
+        if phase is ReadPhase.ENTER:
+            raise failure
+        yield read_session
+        if phase is ReadPhase.EXIT:
+            raise failure
+
+    database.read_session.side_effect = open_read_session
+    store = DatabaseAgentBehaviourStore(database)
+
+    if isinstance(failure, CancelledError):
+        with pytest.raises(CancelledError) as captured:
+            await store.get_configuration()
+        assert captured.value is failure
+    else:
+        with pytest.raises(StorageUnavailable, match="^storage_unavailable$"):
+            await store.get_configuration()
+    database.session.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("query_fails", "expected"), [(True, StorageUnavailable), (False, ReportNotFound)])
+async def test_only_a_successful_empty_report_read_means_not_found(
+    clock: Clock, query_fails: bool, expected: type[Exception],
+) -> None:
+    database = create_autospec(Database, instance=True)
+    read_session = create_autospec(ReadSession, instance=True)
+    read_session.find_one.return_value = None
+    if query_fails:
+        read_session.find_one.side_effect = ReportNotFound()
+    database.read_session.return_value.__aenter__.return_value = read_session
+    store = DatabaseAgentBehaviourStore(database)
+
+    with pytest.raises(expected):
+        await store.get_report(uuid4(), clock())
 
 
 @pytest.mark.asyncio

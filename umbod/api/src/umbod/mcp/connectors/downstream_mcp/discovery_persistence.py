@@ -26,9 +26,7 @@ class PeriodicDiscoveryOperations:
 def _map_persistence_busy() -> Iterator[None]:
     try:
         yield
-    except PersistenceBusyError:
-        raise
-    except Exception as error:
+    except (sqlite3.OperationalError, PoolTimeout, ExceptionGroup) as error:
         if not _is_persistence_busy(error):
             raise
         raise PersistenceBusyError("Persistence is busy") from error

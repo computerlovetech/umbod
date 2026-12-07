@@ -34,14 +34,46 @@ rules:
     languages: [python]
     severity: WARNING
     message: >-
-      This handler only re-raises the caught exception. Let it propagate if removing the handler
-      preserves exception dispatch. If the handler must remain, use bare raise rather than raise
-      with the caught name. A verified FastAPI or Starlette HTTPException passthrough that
-      preserves a public response may use an inline suppression for this rule.
+      This handler only re-raises the caught exception. If it raises the caught name, use bare
+      raise to preserve the original traceback. If this is the only handler and the try has no
+      else clause, consider removing the handler and letting the exception propagate.
     patterns:
       - pattern-either:
-          - pattern: raise
           - pattern: raise $ERROR
+          - patterns:
+              - pattern-either:
+                  - pattern: |
+                      try:
+                          ...
+                      except ...:
+                          $BODY
+                  - pattern: |
+                      try:
+                          ...
+                      except ...:
+                          $BODY
+                      finally:
+                          ...
+              - pattern-not: |
+                  try:
+                      ...
+                  except ...:
+                      ...
+                  except ...:
+                      ...
+              - pattern-not: |
+                  try:
+                      ...
+                  except ...:
+                      ...
+                  except ...:
+                      ...
+                  finally:
+                      ...
+              - metavariable-regex:
+                  metavariable: $BODY
+                  regex: '^raise$'
+              - focus-metavariable: $BODY
       - pattern-regex: |-
           (?mx)
           ^(?&indent_reset)(?<indent>[\t ]*)except\b(?!(?&joined_space)\*)

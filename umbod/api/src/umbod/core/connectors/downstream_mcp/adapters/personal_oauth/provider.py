@@ -7,6 +7,7 @@ import json
 import re
 from datetime import UTC, datetime, timedelta
 from collections.abc import Callable
+from functools import partial
 
 from ...personal.oauth.applications import (
     AbsentApplicationReference,
@@ -41,7 +42,7 @@ from ...personal.oauth.callback import (
 from ...personal.connections import Authorized
 from ...personal.oauth.failures import OAuthFailureEvidence, OAuthFailureReason, OAuthFailureStage
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse, NoDownstreamResponse
-from .failure import OAuthOperationProgress, oauth_failure_boundary, rejected_response, request_with_progress
+from .failure import OAuthOperationProgress, bounded_oauth_operation, oauth_failure_boundary, rejected_response, request_with_progress
 from ...personal.oauth.authorization import (
     ExchangePersonalOAuth,
     PersonalOAuthProviderFailure,
@@ -128,18 +129,7 @@ class DiscoveredPersonalOAuthProvider:
             yield parse_json(response.body)
 
     async def prepare(self, command: PreparePersonalOAuth) -> PreparedPersonalOAuth:
-        progress = OAuthOperationProgress(stage="discovery")
-        try:
-            with anyio.fail_after(60):
-                return await self._prepare(command, progress)
-        except (PersonalOAuthProviderFailure, PersonalOAuthProviderUnsupported):
-            raise
-        except ValueError:
-            raise PersonalOAuthProviderUnsupported(OAuthFailureEvidence(
-                stage=progress.stage, reason="invalid_response", downstream_response=NoDownstreamResponse(),
-            )) from None
-        except Exception as error:
-            raise PersonalOAuthProviderFailure(progress.failure_evidence(error)) from None
+        return await bounded_oauth_operation(partial(self._prepare, command))
 
     async def _prepare(self, command: PreparePersonalOAuth, progress: OAuthOperationProgress) -> PreparedPersonalOAuth:
         challenge = verifier_digest(command.code_verifier)

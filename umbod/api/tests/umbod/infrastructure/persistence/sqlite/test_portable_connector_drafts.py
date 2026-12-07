@@ -28,6 +28,7 @@ from umbod.core.connectors.portable.drafts import (
     require_draft_author,
 )
 from umbod.core.connectors.portable.drafts import store as draft_store_module
+from umbod.core.connectors.portable.drafts.queries import DraftReadFailure
 from umbod.core.connectors.portable.drafts.schema import DraftRow
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable
 from umbod.core.persistence import ReadSession
@@ -242,11 +243,11 @@ async def test_sqlite_head_read_remains_coherent_when_an_editor_saves_mid_read(
     database_path = tmp_path / "drafts.sqlite3"
     async with _drafts(database_path) as reader, _drafts(database_path) as writer:
         first = await reader.create(_CREATOR, "first")
-        original_metadata = draft_store_module.draft_metadata
+        original_metadata = draft_store_module.find_draft_metadata
 
         async def edit_before_projecting_metadata(
             session: ReadSession, draft: DraftRow, source_sha256: str,
-        ) -> DraftMetadata:
+        ) -> DraftMetadata | DraftReadFailure:
             await writer.save_revision(_EDITOR, first.draft_id, first.revision_id, "replacement")
             await writer.record_validation(
                 _EDITOR, first.draft_id, first.revision_id, DraftValidationSummary("valid", "new-profile"),
@@ -254,7 +255,7 @@ async def test_sqlite_head_read_remains_coherent_when_an_editor_saves_mid_read(
             return await original_metadata(session, draft, source_sha256)
 
         with monkeypatch.context() as patch:
-            patch.setattr(draft_store_module, "draft_metadata", edit_before_projecting_metadata)
+            patch.setattr(draft_store_module, "find_draft_metadata", edit_before_projecting_metadata)
             head = await reader.read_draft(_CREATOR, first.draft_id)
 
         assert head.source == "first"

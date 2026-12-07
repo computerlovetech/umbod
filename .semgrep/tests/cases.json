@@ -56,9 +56,24 @@
     "expected": {}
   },
   {
-    "name": "reraise-only-handlers",
-    "source": "try: operation()\nexcept OSError:\n    raise\nexcept (ValueError, KeyError) as error: raise error\nexcept:\n    raise  # Keep the original error\nfinally:\n    close()\n\ntry: operation()\nexcept (\n    OSError,\n    ValueError,\n) as caught:\n    # Reviewing dispatch\n    raise caught;\nelse:\n    complete()\n",
-    "expected": {"python.review-reraise-only-handler": {"3": 1, "4": 1, "6": 1, "16": 1}}
+    "name": "named-reraise-with-siblings-or-else",
+    "source": "try: operation()\nexcept OSError:\n    raise\nexcept (ValueError, KeyError) as error: raise ((error))\nexcept:\n    raise  # Keep the original error\nfinally:\n    close()\n\ntry: operation()\nexcept (\n    OSError,\n    ValueError,\n) as caught:\n    # Reviewing dispatch\n    raise caught;\nelse:\n    complete()\n",
+    "expected": {"python.review-reraise-only-handler": {"4": 1, "16": 1}}
+  },
+  {
+    "name": "lone-bare-reraise-handlers",
+    "source": "try: operation()\nexcept OSError: raise\n\ntry: operation()\nexcept (\n    OSError,\n    ValueError,\n) as caught:\n    # Preserve the traceback\n    raise;\n\ntry: operation()\nexcept:\n    raise\n",
+    "expected": {"python.review-reraise-only-handler": {"2": 1, "10": 1, "14": 1}}
+  },
+  {
+    "name": "bare-reraise-with-else-or-finally",
+    "source": "try: operation()\nexcept OSError: raise\nelse: complete()\n\ntry: operation()\nexcept OSError as caught: raise\nfinally: close()\n\ntry: operation()\nexcept OSError: raise\nelse: complete()\nfinally: close()\n\ntry: operation()\nexcept OSError: raise\nexcept ValueError: recover()\nfinally: close()\n",
+    "expected": {"python.review-reraise-only-handler": {"6": 1}}
+  },
+  {
+    "name": "nested-bare-reraise-handler-scope",
+    "source": "try:\n    try: operation()\n    except ValueError: raise\n    except Exception: recover()\nexcept OSError: raise\n\ntry:\n    try: operation()\n    except OSError: raise\nexcept ValueError: recover()\nexcept OSError: raise\n\ntry:\n    try: operation()\n    except ValueError: raise\n    else: complete()\nexcept* OSError: raise\n",
+    "expected": {"python.review-reraise-only-handler": {"5": 1, "9": 1}}
   },
   {
     "name": "reraise-with-real-handling",
@@ -67,13 +82,18 @@
   },
   {
     "name": "reraise-parentheses-and-continued-except-star",
-    "source": "try: operation()\nexcept OSError as exc: raise ((exc))\n\ntry: operation()\nexcept \\\n    * OSError:\n    raise\n",
+    "source": "try: operation()\nexcept OSError as exc: raise ((exc))\n\ntry: operation()\nexcept \\\n    * OSError:\n    raise\n\ntry: operation()\nexcept* OSError as exc: raise ((exc))\n",
     "expected": {"python.review-reraise-only-handler": {"2": 1}}
   },
   {
+    "name": "http-response-passthrough-before-broad-handler",
+    "source": "from fastapi import HTTPException\n\ntry: operation()\nexcept HTTPException:\n    raise\nexcept OSError:\n    raise\nexcept Exception:\n    recover()\n",
+    "expected": {}
+  },
+  {
     "name": "reraise-http-response-suppression-is-local",
-    "source": "from fastapi import HTTPException\n\ntry: operation()\nexcept HTTPException:\n    raise  # nosemgrep: python.review-reraise-only-handler\nexcept OSError:\n    raise\nexcept Exception:\n    recover()\n\ntry: operation()\nexcept HTTPException as error:\n    raise error\n\ntry: operation()\nexcept (HTTPException, OSError):\n    raise\n\nclass HTTPException(Exception):\n    pass\n\ntry: operation()\nexcept HTTPException:\n    raise\n",
-    "expected": {"python.review-reraise-only-handler": {"7": 1, "13": 1, "17": 1, "24": 1}}
+    "source": "from fastapi import HTTPException\n\ntry: operation()\nexcept HTTPException:\n    raise  # nosemgrep: python.review-reraise-only-handler\n\ntry: operation()\nexcept HTTPException as error:\n    raise error\n\ntry: operation()\nexcept (HTTPException, OSError):\n    raise\n\nclass HTTPException(Exception):\n    pass\n\ntry: operation()\nexcept HTTPException:\n    raise\n",
+    "expected": {"python.review-reraise-only-handler": {"9": 1, "13": 1, "20": 1}}
   },
   {
     "name": "existing-native-fastmcp-adapter",

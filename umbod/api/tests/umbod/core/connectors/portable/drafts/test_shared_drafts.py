@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from typing import cast
 from uuid import UUID, uuid4
@@ -12,6 +14,7 @@ from umbod.core.connectors.portable.drafts import (
     DraftAuthorRequired,
     DraftMetadata,
     DraftPage,
+    DraftReadUnavailable,
     DraftReceipt,
     DraftRevision,
     DraftRevisionNotFound,
@@ -21,6 +24,8 @@ from umbod.core.connectors.portable.drafts import (
     PortableConnectorDrafts,
     require_draft_author,
 )
+from umbod.core.connectors.portable.drafts.schema import DRAFT_ID, DRAFT_TABLE
+from umbod.core.persistence import Database, DeleteQuery, Equals, ReadSession, TransactionMode
 
 pytestmark = pytest.mark.asyncio
 
@@ -103,6 +108,42 @@ async def test_validation_recorded_for_older_revision_does_not_change_head_summa
     await drafts.record_validation(_EDITOR, second.draft_id, second.revision_id, summary)
     assert (await drafts.read_draft(_CREATOR, first.draft_id)).metadata.validation == summary
     assert (await drafts.list_drafts(_CREATOR, 1, None)).drafts[0].validation == summary
+
+
+async def test_shared_marker_without_a_draft_is_unavailable_not_missing(
+    drafts: PortableConnectorDrafts, draft_database: Database,
+) -> None:
+    draft = await drafts.create(_CREATOR, "source")
+    async with draft_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.delete(DRAFT_TABLE, DeleteQuery(Equals(DRAFT_ID, str(draft.draft_id))))
+
+    with pytest.raises(DraftReadUnavailable):
+        await drafts.read_revision(_CREATOR, draft.draft_id, draft.revision_id)
+    with pytest.raises(DraftReadUnavailable):
+        await drafts.read_draft(_CREATOR, draft.draft_id)
+    with pytest.raises(DraftReadUnavailable):
+        await drafts.list_drafts(_CREATOR, 1, None)
+
+
+async def test_draft_read_session_failure_takes_precedence_over_a_missing_revision(
+    drafts: PortableConnectorDrafts, draft_database: Database, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    draft = await drafts.create(_CREATOR, "source")
+    missing_revision = uuid4()
+    with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+        await drafts.read_revision(_CREATOR, draft.draft_id, missing_revision)
+
+    read_session = draft_database.read_session
+
+    @asynccontextmanager
+    async def failing_read_session() -> AsyncIterator[ReadSession]:
+        async with read_session() as session:
+            yield session
+        raise RuntimeError("Private draft read failure")
+
+    monkeypatch.setattr(draft_database, "read_session", failing_read_session)
+    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$"):
+        await drafts.read_revision(_CREATOR, draft.draft_id, missing_revision)
 
 
 async def test_validation_cannot_be_recorded_for_revision_of_another_draft(drafts: PortableConnectorDrafts) -> None:
