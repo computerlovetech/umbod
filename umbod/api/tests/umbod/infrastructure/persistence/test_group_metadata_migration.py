@@ -11,6 +11,7 @@ from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
@@ -172,7 +173,7 @@ async def test_failed_instance_backfill_rolls_back_and_can_be_retried(
         with monkeypatch.context() as patch:
             patch.setattr(legacy_schema, "uuid4", lambda: repeated_id)
             with pytest.raises(
-                aiosqlite.IntegrityError, match="mcp_permission_groups.instance_id"
+                PersistenceStartupError, match="^SQLite database could not be made ready$"
             ):
                 await runtime.readiness.ensure_ready()
 
