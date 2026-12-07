@@ -54,7 +54,7 @@ from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, Connector
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, SaveGroupPermissionsRequest
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.persistence import Database, DatabaseSession, PersistenceRuntime, TransactionMode
+from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, PersistenceRuntime, TransactionMode
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
@@ -608,7 +608,7 @@ def test_unconfirmed_write_returns_safe_reload_guidance_and_no_success(
     async def failed_commit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
         async with original_session(mode=mode) as session:
             yield session
-            raise RuntimeError("private storage failure")
+            raise PersistenceOperationError("private storage failure")
 
     with monkeypatch.context() as patch:
         patch.setattr(database, "session", failed_commit)
