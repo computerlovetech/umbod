@@ -3,6 +3,7 @@ from uuid import UUID
 
 from .models import (
     AdministratorDraftAuthor,
+    DraftAppendResult,
     DraftHead,
     DraftPage,
     DraftRevision,
@@ -16,7 +17,7 @@ class DraftStore(Protocol):
 
     async def append(
         self, author: AdministratorDraftAuthor, expected_revision_id: UUID, revision: DraftRevision
-    ) -> None: ...
+    ) -> DraftAppendResult: ...
 
     async def read(self, author: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID) -> DraftRevision: ...
 

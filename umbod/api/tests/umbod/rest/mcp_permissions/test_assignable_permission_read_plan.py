@@ -28,7 +28,7 @@ from umbod.core.connectors.portable.draft_validation.models import PortableToolD
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
-from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, MANAGED_TOOL_CATALOG_TABLE
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -254,6 +254,7 @@ def test_portable_tools_are_assignable_without_reading_publication_or_activation
         ),
         submitted_by=author,
     ))
+    assert isinstance(receipt, ManagedConnectorReceipt)
     permission_id = portable_permission_id(receipt.connector_id)
 
     targets = read_assignable_targets(client, counts)

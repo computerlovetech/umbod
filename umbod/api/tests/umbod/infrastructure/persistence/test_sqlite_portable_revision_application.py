@@ -7,6 +7,7 @@ from messaging.models import MessagingEvent, StreamEvent
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.portable_revision_application import EDITOR, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
+from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.drafts.queries import DraftReadFailure
 from umbod.core.connectors.portable.drafts.schema import DraftRow
 from umbod.core.connectors.portable.managed import readiness_store, revision_application_store
@@ -78,7 +79,8 @@ async def test_status_uses_same_sqlite_snapshot_for_active_pin_and_shared_head(
         async def advance_before_head_read(session: ReadSession, draft_id: UUID) -> DraftRow | DraftReadFailure:
             monkeypatch.setattr(revision_application_store, "find_shared_draft", find_shared_draft)
             await scenario.application.apply(EDITOR, command)
-            await scenario.drafts.save_revision(EDITOR, draft_id, command.candidate_revision_id, "later head")
+            revised = await scenario.drafts.save_revision(EDITOR, draft_id, command.candidate_revision_id, "later head")
+            assert isinstance(revised, DraftReceipt)
             return await find_shared_draft(session, draft_id)
 
         monkeypatch.setattr(revision_application_store, "find_shared_draft", advance_before_head_read)

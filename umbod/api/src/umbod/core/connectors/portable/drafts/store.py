@@ -20,11 +20,13 @@ from umbod.core.persistence import (
 )
 from umbod.proxies import PydanticModel
 
-from .errors import DraftAuthorRequired, DraftHeadChanged, DraftReadUnavailable, DraftRevisionNotFound, DraftWriteUnconfirmed
+from .errors import DraftAuthorRequired, DraftReadUnavailable, DraftRevisionNotFound, DraftWriteUnconfirmed
 from .models import (
     AdministratorDraftAuthor,
+    DraftAppendResult,
     DraftAuthor,
     DraftHead,
+    DraftHeadChanged,
     DraftPage,
     DraftReceipt,
     DraftRevision,
@@ -92,12 +94,14 @@ class DatabaseDraftStore:
             await write.insert(SHARED_DRAFT_TABLE, InsertCommand(row=marker))
             await _insert_revision(write, actor, revision)
 
-    async def append(self, author: AdministratorDraftAuthor, expected_revision_id: UUID, revision: DraftRevision) -> None:
+    async def append(
+        self, author: AdministratorDraftAuthor, expected_revision_id: UUID, revision: DraftRevision,
+    ) -> DraftAppendResult:
         actor = _administrator_identity(author)
         async with self._write() as write:
             current = await shared_draft(write.read_session, revision.receipt.draft_id)
             if current.head_revision_id != str(expected_revision_id):
-                raise DraftHeadChanged("The draft head has changed")
+                return DraftHeadChanged()
             await _insert_revision(write, actor, revision)
             await write.upsert(
                 DRAFT_TABLE,
@@ -106,6 +110,7 @@ class DatabaseDraftStore:
                     row=current.model_copy(update={"head_revision_id": str(revision.receipt.revision_id)}),
                 ),
             )
+        return revision.receipt
 
     async def read(self, author: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID) -> DraftRevision:
         _administrator_identity(author)

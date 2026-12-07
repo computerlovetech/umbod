@@ -4,6 +4,7 @@ from pydantic import ConfigDict, Field
 
 from umbod.proxies import Model
 from umbod.core.invocation.policy import (
+    ConnectorInvocationPolicyRevisionConflict,
     ConnectorKind,
     InvocationPolicyMode,
 )
@@ -76,7 +77,7 @@ class ConnectorToolConfigurationMutationResult(Model):
 class ConnectorToolConfigurationMutationPort(Protocol):
     async def apply(
         self, mutation: ConnectorToolConfigurationMutation
-    ) -> ConnectorToolConfigurationMutationResult: ...
+    ) -> ConnectorToolConfigurationMutationResult | ConnectorInvocationPolicyRevisionConflict: ...
 
 
 __all__ = [

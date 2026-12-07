@@ -1,4 +1,3 @@
-from enum import Enum, auto
 from re import fullmatch
 from uuid import UUID, uuid4
 
@@ -18,13 +17,15 @@ from umbod.core.persistence import (
 )
 
 from ..drafts import DraftReadUnavailable, DraftReceipt, DraftRevisionNotFound
+from ..drafts.queries import shared_draft
 from .evidence import authored_description_row
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
-from ..drafts.queries import shared_draft
 from .ports import (
     ManagedSubmissionConflict,
+    ManagedSubmissionLookupResult,
     ManagedSubmissionLookupUnavailable,
     ManagedSubmissionMissing,
+    ManagedSubmissionWriteResult,
     ManagedSubmissionWriteUnconfirmed,
 )
 from .schema import (
@@ -42,10 +43,6 @@ from .schema import (
 )
 
 
-class _SubmissionLookupConflict(Enum):
-    DIFFERENT_REVISION = auto()
-
-
 class _MalformedStoredSubmission(ValueError):
     pass
 
@@ -54,32 +51,28 @@ class DatabaseManagedConnectorStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def find_submission(self, revision: DraftReceipt) -> ManagedConnectorReceipt | ManagedSubmissionMissing:
+    async def find_submission(self, revision: DraftReceipt) -> ManagedSubmissionLookupResult:
         try:
             async with self._database.read_session() as session:
                 result = await _find_submission(session, revision)
         except (PersistenceOperationError, PersistenceBusyError, PersistenceDecodingError, _MalformedStoredSubmission):
             raise ManagedSubmissionLookupUnavailable() from None
-        if result is _SubmissionLookupConflict.DIFFERENT_REVISION:
-            raise ManagedSubmissionConflict()
         return result
 
-    async def submit(self, submission: PortableConnectorSubmission) -> ManagedConnectorReceipt:
+    async def submit(self, submission: PortableConnectorSubmission) -> ManagedSubmissionWriteResult:
         write_started = False
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 existing = await _find_submission(session, submission.revision)
-                if isinstance(existing, ManagedConnectorReceipt):
+                if not isinstance(existing, ManagedSubmissionMissing):
                     return existing
-                if existing is _SubmissionLookupConflict.DIFFERENT_REVISION:
-                    raise ManagedSubmissionConflict()
                 await shared_draft(session, submission.revision.draft_id)
                 write_started = True
                 receipt = await _insert_submission(session, submission)
                 await _insert_submission_evidence(session, str(receipt.connector_id), submission)
                 await _insert_http_targets(session, receipt, submission)
                 return receipt
-        except (ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed):
+        except ManagedSubmissionWriteUnconfirmed:
             raise
         except (
             PersistenceOperationError, PersistenceBusyError, PersistenceDecodingError,
@@ -89,6 +82,8 @@ class DatabaseManagedConnectorStore:
                 raise ManagedSubmissionLookupUnavailable() from None
             raise ManagedSubmissionWriteUnconfirmed() from None
         except Exception:
+            if not write_started:
+                raise
             raise ManagedSubmissionWriteUnconfirmed() from None
 
 
@@ -134,7 +129,7 @@ async def _insert_http_targets(
 
 async def _find_submission(
     session: ReadSession, revision: DraftReceipt,
-) -> ManagedConnectorReceipt | ManagedSubmissionMissing | _SubmissionLookupConflict:
+) -> ManagedSubmissionLookupResult:
     row = await session.find_one(
         MANAGED_CONNECTOR_TABLE, Query(Equals(DRAFT_ID, str(revision.draft_id)), AllFields(), Unordered()),
     )
@@ -145,7 +140,7 @@ async def _find_submission(
     connector_id = _stored_uuid(row.connector_id)
     revision_id = _stored_uuid(row.revision_id)
     if revision_id != revision.revision_id:
-        return _SubmissionLookupConflict.DIFFERENT_REVISION
+        return ManagedSubmissionConflict.DIFFERENT_REVISION
     if row.source_sha256 != revision.source_sha256:
         raise _MalformedStoredSubmission()
     return ManagedConnectorReceipt(connector_id, revision_id, "inactive")

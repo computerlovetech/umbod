@@ -21,7 +21,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import (
-    InactiveConnectorSnapshot, ManagedHttpTargetDeclaration, PortableConnectorSubmission,
+    InactiveConnectorSnapshot, ManagedConnectorReceipt, ManagedHttpTargetDeclaration, PortableConnectorSubmission,
 )
 from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
@@ -74,6 +74,7 @@ async def _prepare(database: Database) -> ManagedHttpFixture:
         ),
         author,
     ))
+    assert isinstance(managed, ManagedConnectorReceipt)
     return ManagedHttpFixture(database, managed.connector_id, admin, receipt)
 
 
@@ -112,6 +113,7 @@ async def test_authentication_settings_do_not_follow_revision_switch_and_waiting
     next_revision = await PortableConnectorDrafts(DatabaseDraftStore(fixture.database)).save_revision(
         fixture.author, fixture.receipt.draft_id, fixture.receipt.revision_id, "new source",
     )
+    assert isinstance(next_revision, DraftReceipt)
     started = Event()
 
     async def write_previous_revision() -> None:

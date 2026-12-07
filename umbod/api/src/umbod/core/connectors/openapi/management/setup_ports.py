@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from pydantic import ConfigDict, SecretStr
@@ -40,18 +41,21 @@ class OpenApiSetupManagementPort(Protocol):
     async def get_connector(self, connector_id: str) -> OpenApiConnector: ...
 
 
+@dataclass(frozen=True)
+class OpenApiSetupInvalidRequest:
+    reason: Literal["blank_display_name", "invalid_bearer_token", "import_preparation_rejected"]
+
+
+OpenApiSetupResult = (
+    OpenApiConnector
+    | OpenApiCandidateRejected
+    | OpenApiSetupInvalidRequest
+    | OpenApiPermissionGrantConflict
+)
+
+
 class OpenApiConnectorSetupPort(Protocol):
-    async def setup(
-        self, request: SetupOpenApiConnector
-    ) -> OpenApiConnector | OpenApiCandidateRejected: ...
-
-
-class OpenApiSetupInvalidRequest(ValueError):
-    pass
-
-
-class OpenApiSetupFailed(Exception):
-    pass
+    async def setup(self, request: SetupOpenApiConnector) -> OpenApiSetupResult: ...
 
 
 class OpenApiSetupCleanupFailed(Exception):

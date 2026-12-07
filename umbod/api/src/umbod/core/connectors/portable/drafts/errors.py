@@ -6,10 +6,6 @@ class DraftRevisionNotFound(LookupError):
     pass
 
 
-class DraftHeadChanged(RuntimeError):
-    pass
-
-
 class InvalidDraftSource(ValueError):
     pass
 

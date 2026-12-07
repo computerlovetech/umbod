@@ -58,14 +58,15 @@ async def test_sqlite_restart_preserves_exact_draft_source_and_earlier_revisions
     async with _drafts(database_path) as drafts:
         first = await drafts.create(_CREATOR, original)
         second = await drafts.save_revision(_CREATOR, first.draft_id, first.revision_id, "new source")
+        assert isinstance(second, DraftReceipt)
 
     async with _drafts(database_path) as drafts:
         first_revision = await drafts.read_revision(_CREATOR, first.draft_id, first.revision_id)
         second_revision = await drafts.read_revision(_CREATOR, second.draft_id, second.revision_id)
         assert (first_revision.receipt, first_revision.source) == (first, original)
         assert (second_revision.receipt, second_revision.source) == (second, "new source")
-        with pytest.raises(DraftHeadChanged):
-            await drafts.save_revision(_CREATOR, first.draft_id, first.revision_id, "stale write")
+        stale = await drafts.save_revision(_CREATOR, first.draft_id, first.revision_id, "stale write")
+        assert isinstance(stale, DraftHeadChanged)
 
 
 async def test_independent_sqlite_connections_cannot_both_append_to_same_head(tmp_path: Path) -> None:
@@ -75,7 +76,6 @@ async def test_independent_sqlite_connections_cannot_both_append_to_same_head(tm
         results = await gather(
             left.save_revision(_CREATOR, first.draft_id, first.revision_id, "left"),
             right.save_revision(_EDITOR, first.draft_id, first.revision_id, "right"),
-            return_exceptions=True,
         )
         winners = [result for result in results if isinstance(result, DraftReceipt)]
 
@@ -110,6 +110,7 @@ async def test_sqlite_failed_head_update_rolls_back_new_revision(tmp_path: Path)
             assert actors == revision_ids
             connection.execute("DROP TRIGGER reject_draft_head_update")
         confirmed = await drafts.save_revision(_CREATOR, first.draft_id, first.revision_id, "replacement")
+        assert isinstance(confirmed, DraftReceipt)
         assert (await drafts.read_revision(_CREATOR, first.draft_id, confirmed.revision_id)).source == "replacement"
 
 
@@ -118,7 +119,7 @@ async def test_sqlite_failed_first_revision_attribution_rolls_back_shared_draft(
     async with _drafts(database_path) as drafts:
         with closing(sqlite3.connect(database_path)) as connection, connection:
             connection.execute("DROP TABLE portable_connector_revision_actors")
-        with pytest.raises(DraftWriteUnconfirmed, match="^Could not confirm the draft write$"):
+        with pytest.raises(DraftWriteUnconfirmed, match=r"^Could not confirm the draft write$"):
             await drafts.create(_CREATOR, "source")
         assert await drafts.list_drafts(_CREATOR, 1, None) == DraftPage((), EndOfDraftPage())
         with closing(sqlite3.connect(database_path)) as connection:
@@ -161,13 +162,13 @@ async def test_sqlite_upgrade_hides_unmarked_drafts_from_all_authoring_and_prese
     async with _drafts(database_path) as drafts:
         for administrator in (_CREATOR, _EDITOR):
             assert await drafts.list_drafts(administrator, 1, None) == DraftPage((), EndOfDraftPage())
-            with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+            with pytest.raises(DraftRevisionNotFound, match=r"^Draft or revision not found$"):
                 await drafts.read_draft(administrator, draft_id)
-            with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+            with pytest.raises(DraftRevisionNotFound, match=r"^Draft or revision not found$"):
                 await drafts.read_revision(administrator, draft_id, revision_id)
-            with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+            with pytest.raises(DraftRevisionNotFound, match=r"^Draft or revision not found$"):
                 await drafts.save_revision(administrator, draft_id, revision_id, "replacement")
-            with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+            with pytest.raises(DraftRevisionNotFound, match=r"^Draft or revision not found$"):
                 await drafts.record_validation(administrator, draft_id, revision_id, summary)
         shared = await drafts.create(_EDITOR, "shared source")
         page = await drafts.list_drafts(_CREATOR, 1, None)
@@ -259,7 +260,8 @@ async def test_sqlite_head_read_remains_coherent_when_an_editor_saves_mid_read(
         async def edit_before_projecting_metadata(
             session: ReadSession, draft: DraftRow, source_sha256: str,
         ) -> DraftMetadata | DraftReadFailure:
-            await writer.save_revision(_EDITOR, first.draft_id, first.revision_id, "replacement")
+            saved = await writer.save_revision(_EDITOR, first.draft_id, first.revision_id, "replacement")
+            assert isinstance(saved, DraftReceipt)
             await writer.record_validation(
                 _EDITOR, first.draft_id, first.revision_id, DraftValidationSummary("valid", "new-profile"),
             )

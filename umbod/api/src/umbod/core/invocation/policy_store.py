@@ -4,6 +4,7 @@ from pydantic import ConfigDict, Field as PydanticField
 
 from umbod.proxies import Model
 from umbod.core.invocation.policy import (
+    ConnectorInvocationPolicyBatchResult,
     ConnectorInvocationPolicyKey,
     ConnectorInvocationPolicyConflict,
     ConnectorInvocationPolicyRecord,
@@ -11,7 +12,6 @@ from umbod.core.invocation.policy import (
     ConnectorInvocationPolicyStore,
     ConnectorInvocationPolicyUpdate,
     ConnectorKind,
-    InvocationPolicyMode,
 )
 from umbod.core.persistence import (
     AllFields,
@@ -136,7 +136,7 @@ def _policy_conflicts(
         ConnectorInvocationPolicyConflict(
             key=update.key,
             expected_revision=update.expected_revision,
-            current_mode="direct" if row is None else cast(InvocationPolicyMode, row.mode),
+            current_mode="direct" if row is None else connector_invocation_policy_record(row).mode,
             current_revision=0 if row is None else row.revision,
         )
         for update, row in zip(updates, current_rows, strict=True)
@@ -191,7 +191,7 @@ async def _persist_policy_update(
 async def compare_and_set_invocation_policies(
     session: DatabaseSession,
     updates: tuple[ConnectorInvocationPolicyUpdate, ...],
-) -> tuple[ConnectorInvocationPolicyRecord, ...]:
+) -> ConnectorInvocationPolicyBatchResult:
     current_rows = [
         await session.find_one(
             CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(update.key)
@@ -200,7 +200,7 @@ async def compare_and_set_invocation_policies(
     ]
     conflicts = _policy_conflicts(updates, current_rows)
     if conflicts:
-        raise ConnectorInvocationPolicyRevisionConflict(conflicts)
+        return ConnectorInvocationPolicyRevisionConflict(conflicts)
     records: list[ConnectorInvocationPolicyRecord] = []
     for update, current in zip(updates, current_rows, strict=True):
         if current is None:
@@ -249,7 +249,7 @@ class DatabaseConnectorInvocationPolicyStore(ConnectorInvocationPolicyStore):
 
     async def compare_and_set_batch(
         self, updates: tuple[ConnectorInvocationPolicyUpdate, ...]
-    ) -> tuple[ConnectorInvocationPolicyRecord, ...]:
+    ) -> ConnectorInvocationPolicyBatchResult:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             return await compare_and_set_invocation_policies(session, updates)
 

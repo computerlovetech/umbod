@@ -10,7 +10,7 @@ from umbod.core.connectors.openapi.importing import DefaultOpenApiImportPreparer
 from umbod.core.connectors.openapi.management.configuration import OpenApiBearerConfiguration, OpenApiConfigurationStatus
 from umbod.core.connectors.openapi.management.models import CreateOpenApiConnector, ImportOpenApiCatalog, OpenApiConnector, OpenApiConnectorCatalog
 from umbod.core.connectors.openapi.management.setup import OpenApiConnectorSetupService
-from umbod.core.connectors.openapi.management.setup_ports import OpenApiSetupCleanupFailed, OpenApiSetupFailed, SetupOpenApiConnector
+from umbod.core.connectors.openapi.management.setup_ports import OpenApiSetupCleanupFailed, SetupOpenApiConnector
 from umbod.core.icons import FaviconDiscoveryRequest, FaviconNotFound
 
 
@@ -202,32 +202,34 @@ async def test_scoped_cancellation_during_failed_setup_rollback_preserves_origin
 
 
 @pytest.mark.asyncio
-async def test_import_failure_is_not_reported_as_invalid_request_after_mutation(
+async def test_unexpected_import_failure_propagates_unchanged_after_compensation(
     setup_request: SetupOpenApiConnector,
 ) -> None:
     ports = InMemorySetupPorts()
     failure = ValueError("details of an unconfirmed catalog import")
     ports.failures["import"] = failure
 
-    with pytest.raises(OpenApiSetupFailed, match="^OpenAPI setup failed$") as captured:
+    with pytest.raises(ValueError) as captured:
         await setup_service(ports).setup(setup_request)
 
-    assert captured.value.__cause__ is failure
-    assert ports.catalogs == ports.connectors == {}
+    assert captured.value is failure
+    assert ports.credentials == ports.catalogs == ports.connectors == {}
 
 
 @pytest.mark.asyncio
-async def test_import_conflict_clears_credentials_and_deletes_connector(
+async def test_import_conflict_is_returned_after_credentials_and_connector_are_removed(
     setup_request: SetupOpenApiConnector,
 ) -> None:
     ports = InMemorySetupPorts()
     ports.import_conflicts = True
 
-    with pytest.raises(OpenApiSetupFailed) as captured:
-        await setup_service(ports).setup(setup_request)
+    outcome = await setup_service(ports).setup(setup_request)
 
-    assert str(captured.value) == "OpenAPI setup failed"
-    assert captured.value.__notes__ == ["Active permission grants prevent removing OpenAPI operations"]
+    assert outcome == OpenApiPermissionGrantConflict(
+        connector_id="new-connector",
+        removed_operation_ids=("listItems",),
+        affected_group_ids=("readers",),
+    )
     assert ports.started["clear"].is_set()
     assert not ports.started["configure"].is_set()
     assert ports.credentials == ports.catalogs == ports.connectors == {}
@@ -245,8 +247,11 @@ async def test_import_conflict_with_failed_compensation_reports_cleanup_failure(
         await setup_service(ports).setup(setup_request)
 
     assert captured.value.connector_id == "new-connector"
-    assert isinstance(captured.value.__cause__, OpenApiSetupFailed)
-    assert captured.value.__notes__ == ["Could not delete connector (RuntimeError)"]
+    assert captured.value.__cause__ is None
+    assert captured.value.__notes__ == [
+        "Could not delete connector (RuntimeError)",
+        "Active permission grants prevent removing OpenAPI operations",
+    ]
     assert ports.started["clear"].is_set()
 
 
@@ -267,7 +272,8 @@ async def test_cancellation_during_conflict_compensation_takes_precedence_after_
             await task
 
     assert task.cancelled()
-    assert isinstance(captured.value.__cause__, OpenApiSetupFailed)
+    assert captured.value.__cause__ is None
+    assert captured.value.__notes__ == ["Active permission grants prevent removing OpenAPI operations"]
     assert ports.credentials == ports.catalogs == ports.connectors == {}
 
 

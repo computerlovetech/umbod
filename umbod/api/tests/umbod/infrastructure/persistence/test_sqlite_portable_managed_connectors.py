@@ -15,7 +15,8 @@ from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCa
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed import (
-    DatabaseManagedConnectorStore, ManagedHttpTargetDeclaration, ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed,
+    DatabaseManagedConnectorStore, ManagedConnectorReceipt, ManagedHttpTargetDeclaration,
+    ManagedSubmissionConflict, ManagedSubmissionWriteUnconfirmed,
     PinnedPortableHttpTargetReader, PinnedPortableHttpTargets,
 )
 from umbod.core.connectors.portable.managed.catalog_models import (
@@ -92,12 +93,13 @@ async def test_managed_submission_is_atomic_and_survives_runtime_reopen(tmp_path
         store: ManagedConnectorStore = DatabaseManagedConnectorStore(first_runtime.database)
         concurrent_store: ManagedConnectorStore = DatabaseManagedConnectorStore(second_runtime.database)
         first, repeated = await gather(store.submit(submission), concurrent_store.submit(submission))
+        assert isinstance(first, ManagedConnectorReceipt)
         assert first == repeated
         assert first.status == "inactive"
         assert await store.find_submission(submission.revision) == first
-        with pytest.raises(ManagedSubmissionConflict):
-            await concurrent_store.submit(competing_revision)
+        assert await concurrent_store.submit(competing_revision) is ManagedSubmissionConflict.DIFFERENT_REVISION
         distinct = await concurrent_store.submit(independent_draft)
+        assert isinstance(distinct, ManagedConnectorReceipt)
         assert distinct.connector_id != first.connector_id
     finally:
         await second_runtime.shutdown()
@@ -123,8 +125,7 @@ async def test_managed_submission_is_atomic_and_survives_runtime_reopen(tmp_path
         assert await catalog.read_tool_inventory(first.connector_id) == ManagedToolInventoryAvailable(submission.snapshot.tools)
         assert (await catalog.read_permission_target(first.connector_id)).tool_keys == ("probe",)
         assert await DatabaseManagedCapabilityDescriptionReader(reopened.database).read(first.connector_id) == submission.snapshot.capability_description
-        with pytest.raises(ManagedSubmissionConflict):
-            await store.find_submission(competing_revision.revision)
+        assert await store.find_submission(competing_revision.revision) is ManagedSubmissionConflict.DIFFERENT_REVISION
     finally:
         await reopened.shutdown()
 
@@ -138,6 +139,7 @@ async def test_http_authentication_metadata_and_encrypted_token_survive_sqlite_r
         author = DraftAuthor("https://issuer.example", "admin")
         submission = await _new_submission(database, author, "probe", targets=(_ISSUE_TRACKER,))
         managed = await DatabaseManagedConnectorStore(database).submit(submission)
+        assert isinstance(managed, ManagedConnectorReceipt)
         store = DatabasePortableHttpAuthenticationStore(database, "shared-configuration-secret")
         key = PortableHttpAuthenticationKey(managed.connector_id, submission.revision.revision_id, _ISSUE_TRACKER.target_id)
         token = "test-token-must-not-be-in-sqlite"
@@ -172,9 +174,11 @@ async def test_http_target_reader_only_returns_declarations_of_effective_pin(tmp
         author = DraftAuthor("https://issuer.example", "admin")
         submission = await _new_submission(database, author, "probe", targets=(_ISSUE_TRACKER,))
         managed = await DatabaseManagedConnectorStore(database).submit(submission)
+        assert isinstance(managed, ManagedConnectorReceipt)
         original = submission.revision
         drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
         next_pin = await drafts.save_revision(AdministratorDraftAuthor(author), original.draft_id, original.revision_id, "offline probe")
+        assert isinstance(next_pin, DraftReceipt)
         reader = DatabasePinnedPortableSourceReader(database)
         assert await reader.read_pinned_http_targets(managed.connector_id) == PinnedPortableHttpTargets(
             EffectivePortablePin(original, submission.profile_id), (_ISSUE_TRACKER,),
@@ -203,8 +207,10 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
         original = submission.revision
         drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
         revised = await drafts.save_revision(draft_author, original.draft_id, original.revision_id, "revised probe")
+        assert isinstance(revised, DraftReceipt)
         store = DatabaseManagedConnectorStore(database)
         managed = await store.submit(submission)
+        assert isinstance(managed, ManagedConnectorReceipt)
 
         deleted = await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
 
@@ -224,6 +230,7 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
             "connector_kind": "portable", "connector_id": portable_permission_id(managed.connector_id),
         }
         replacement = await store.submit(replace(submission, revision=revised))
+        assert isinstance(replacement, ManagedConnectorReceipt)
         assert replacement.connector_id != managed.connector_id
         assert replacement.revision_id == revised.revision_id
     finally:
@@ -241,6 +248,7 @@ async def test_managed_deletion_rolls_back_if_the_final_row_was_not_deleted(tmp_
             database, DraftAuthor("https://issuer.example", "admin"), "probe", targets=(_ISSUE_TRACKER,),
         )
         managed = await store.submit(submission)
+        assert isinstance(managed, ManagedConnectorReceipt)
         actor = await _read_submission_actor(database, submission.revision)
         with closing(sqlite3.connect(path)) as connection, connection:
             connection.execute(
@@ -267,6 +275,7 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
         database = runtime.database
         submission = await _new_submission(database, DraftAuthor("https://issuer.example", "admin"), "probe")
         managed = await DatabaseManagedConnectorStore(database).submit(submission)
+        assert isinstance(managed, ManagedConnectorReceipt)
         connector_id = portable_permission_id(managed.connector_id)
         grants = await create_group_permission_store(database)
         overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()

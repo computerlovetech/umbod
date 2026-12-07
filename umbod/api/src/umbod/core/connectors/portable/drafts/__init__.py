@@ -1,6 +1,5 @@
 from .errors import (
     DraftAuthorRequired,
-    DraftHeadChanged,
     DraftReadUnavailable,
     DraftRevisionNotFound,
     DraftWriteUnconfirmed,
@@ -8,8 +7,10 @@ from .errors import (
 )
 from .models import (
     AdministratorDraftAuthor,
+    DraftAppendResult,
     DraftAuthor,
     DraftHead,
+    DraftHeadChanged,
     DraftMetadata,
     DraftPage,
     DraftReceipt,
@@ -25,6 +26,7 @@ __all__ = [
     "MAX_DRAFT_SOURCE_BYTES",
     "AdministratorDraftAuthor",
     "DatabaseDraftStore",
+    "DraftAppendResult",
     "DraftAuthor",
     "DraftAuthorRequired",
     "DraftHead",

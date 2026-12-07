@@ -19,9 +19,10 @@ from umbod.core.filesystem.errors import (
     PolicyRevisionConflict,
     PolicyUnavailable,
 )
-from umbod.core.filesystem.namespaces.errors import (
-    NamespaceNotFound,
-    NamespaceValidationError,
+from umbod.core.filesystem.namespaces import (
+    NamespaceWriteResult,
+    SharedNamespaceView,
+    UnknownNamespaceGroup,
 )
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.mcp.responses.progress import (
@@ -66,6 +67,16 @@ def _rejected(code: str, message: str, retry: RetryAdvice) -> BuiltinToolRejecte
     )
 
 
+def _namespace_written(result: NamespaceWriteResult) -> SharedNamespaceView:
+    if isinstance(result, UnknownNamespaceGroup):
+        raise _rejected(
+            "namespace_invalid",
+            "Check the namespace name and registered group assignments.",
+            RetryAdvice.AFTER_CORRECTION,
+        )
+    return result
+
+
 class AdministratorOperationFacade:
     def __init__(
         self,
@@ -98,18 +109,6 @@ class AdministratorOperationFacade:
             raise _rejected(
                 "namespace_revision_conflict",
                 "The namespace changed. List namespaces again and reconcile the latest revisions before updating.",
-                RetryAdvice.AFTER_CORRECTION,
-            ) from None
-        except NamespaceNotFound:
-            raise _rejected(
-                "namespace_not_found",
-                "The shared namespace was not found. List namespaces again.",
-                RetryAdvice.AFTER_CORRECTION,
-            ) from None
-        except NamespaceValidationError:
-            raise _rejected(
-                "namespace_invalid",
-                "Check the namespace name and registered group assignments.",
                 RetryAdvice.AFTER_CORRECTION,
             ) from None
         except PolicyConflict:
@@ -216,16 +215,18 @@ class AdministratorOperationFacade:
                         ),
                     )
                 case inputs.CreateNamespace():
-                    namespace = await self._changes.create_namespace(
-                        principal, request.namespace
+                    namespace = _namespace_written(
+                        await self._changes.create_namespace(principal, request.namespace)
                     )
                     operation_completed()
                     return results.NamespaceCreated(
                         operation=request.operation, result=namespace
                     )
                 case inputs.UpdateNamespace():
-                    namespace = await self._changes.update_namespace(
-                        principal, request.namespace_id, request.namespace
+                    namespace = _namespace_written(
+                        await self._changes.update_namespace(
+                            principal, request.namespace_id, request.namespace
+                        )
                     )
                     operation_completed()
                     return results.NamespaceUpdated(

@@ -13,9 +13,13 @@ from umbod.build_identity import UMBOD_RELEASE
 from umbod.config.identity_policy import local_development_identity_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.connectors.native.runtime import ConnectorRuntime
-from umbod.core.persistence import PersistenceRuntime
+from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
+from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
+from umbod.core.connectors.portable.drafts import DatabaseDraftStore, PortableConnectorDrafts
+from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.http_metadata import HttpMetadataStarlette
+from umbod.infrastructure import open_portable_draft_validator
 from umbod.mcp.administrator.authorization import current_administrator_is_authorized
 from umbod.mcp.administrator.composition import register_configured_administrator_tools
 from umbod.mcp.auth import MCPAuthProviderFactory
@@ -33,6 +37,18 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 from umbod.mcp.tools import McpObservedToolRegistrar
 
 
+_VALIDATION_CONCURRENCY = 1
+_VALIDATION_DEADLINE_SECONDS = 8.0
+
+
+def _build_portable_draft_validation(database: Database, validator: DraftSourceValidator) -> PortableDraftValidation:
+    return PortableDraftValidation(
+        PortableConnectorDrafts(DatabaseDraftStore(database)),
+        validator,
+        max_concurrent_validations=_VALIDATION_CONCURRENCY,
+    )
+
+
 async def build_administrator_mcp(
     settings: MCPAppSettings,
     runtime: ConnectorRuntime,
@@ -48,7 +64,15 @@ async def build_administrator_mcp(
     authentication = MCPAuthProviderFactory().create_for_base_url(settings, settings.mcp_administrator.base_url)
     database = persistence_runtime.database
     authoring_available = settings.feature_toggles.mcp_administrator_enabled and authentication is not None
-    draft_validation = PortableDraftValidationRuntime(database, telemetry.application_failures)
+    draft_validation = PortableDraftValidationRuntime(
+        open_validator=partial(
+            open_portable_draft_validator,
+            max_processes=_VALIDATION_CONCURRENCY,
+            deadline_seconds=_VALIDATION_DEADLINE_SECONDS,
+        ),
+        build_validation=partial(_build_portable_draft_validation, database),
+        application_failures=telemetry.application_failures,
+    )
 
     @asynccontextmanager
     async def lifespan(_server: FastMCP) -> AsyncIterator[dict[str, object]]:

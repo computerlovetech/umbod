@@ -6,6 +6,7 @@ from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenanc
 from .errors import DraftAuthorRequired, InvalidDraftSource
 from .models import (
     AdministratorDraftAuthor,
+    DraftAppendResult,
     DraftAuthor,
     DraftHead,
     DraftPage,
@@ -32,10 +33,9 @@ class PortableConnectorDrafts:
 
     async def save_revision(
         self, caller: AdministratorDraftAuthor, draft_id: UUID, expected_revision_id: UUID, source: str
-    ) -> DraftReceipt:
+    ) -> DraftAppendResult:
         revision = _new_revision(draft_id, source)
-        await self._store.append(caller, expected_revision_id, revision)
-        return revision.receipt
+        return await self._store.append(caller, expected_revision_id, revision)
 
     async def read_revision(
         self, caller: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID

@@ -10,6 +10,7 @@ from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAF
 from umbod.core.connectors.portable.managed import (
     DatabaseManagedConnectorStore,
     DatabaseManagedPortableReadinessStore,
+    ManagedConnectorReceipt,
     PortableReadinessMissing,
     SavedConfigurationGeneration,
 )
@@ -62,6 +63,7 @@ async def _create_connector(database: Database) -> UUID:
         ),
         submitted_by=author,
     ))
+    assert isinstance(receipt, ManagedConnectorReceipt)
     return receipt.connector_id
 
 

@@ -37,7 +37,8 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_TABLE, DraftRow, RevisionRow
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedSubmissionWriteUnconfirmed
-from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.models import PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.ports import ManagedSubmissionWriteResult
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
 from umbod.core.diagnostics import ApplicationFailureKind
@@ -426,8 +427,17 @@ async def test_exact_revision_validation_is_offline_and_does_not_expose_source_o
         assert original["source_sha256"] == sha256(private.encode()).hexdigest()
         command = {"source": source, "draft_id": original["draft_id"], "expected_revision_id": original["revision_id"]}
         corrected = _payload(await client.call_tool(_SAVE, command))
+        state = await harness.authoring_state()
         stale = await client.call_tool(_SAVE, command, raise_on_error=False)
-        assert _failure(stale)["error"]["code"] == "draft_head_changed"
+        guidance = _failure(stale)
+        assert guidance["error"]["code"] == "draft_head_changed"
+        assert guidance["error"]["message"] == (
+            "The expected revision is no longer current. Read the latest head with portable_connector_read_draft "
+            "and reconcile your changes before saving; do not blindly retry."
+        )
+        assert guidance["operation_state"] == "not_started"
+        assert guidance["recovery"]["retry"] == "after_correction"
+        assert await harness.authoring_state() == state
 
         original_result = await client.call_tool(_VALIDATE, {"draft_id": original["draft_id"], "revision_id": original["revision_id"]})
         invalid = _payload(original_result)
@@ -657,7 +667,7 @@ async def test_validator_startup_failure_reports_that_validation_did_not_start(m
         raise OSError(_PRIVATE_SOURCE)
         yield
 
-    monkeypatch.setattr("umbod.mcp.portable_drafts.open_portable_draft_validator", validation_unavailable)
+    monkeypatch.setattr("umbod.mcp.administrator.application.open_portable_draft_validator", validation_unavailable)
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         receipt = _payload(await client.call_tool(_CREATE, {"source": "1"}))
@@ -721,7 +731,13 @@ async def test_administrator_submits_exact_revision_without_publishing(monkeypat
         assert loads(row.configuration_schema_json)["properties"]["workspace"]["title"] == "Workspace"
         assert not {"source", "subject", "issuer", "manifest"}.intersection(row.model_dump())
         conflict = await admin.call_tool(_SUBMIT, {**revision, "revision_id": head["revision_id"]}, raise_on_error=False)
-        assert _failure(conflict)["error"]["code"] == "portable_submission_conflict"
+        guidance = _failure(conflict)
+        assert guidance["error"]["code"] == "portable_submission_conflict"
+        assert guidance["error"]["message"] == (
+            "This draft already has a different submitted revision. Only the original submitted revision can be resubmitted."
+        )
+        assert guidance["operation_state"] == "not_started"
+        assert guidance["recovery"]["retry"] == "after_correction"
         publishing = await create_connector_publishing_store(harness.database)
         assert not await publishing.is_published(portable_permission_id(UUID(submitted["connector_id"])))
 
@@ -845,7 +861,10 @@ async def test_unreadable_settings_hide_and_deny_cached_authoring_tools(monkeypa
         assert await harness.authoring_state() == state
 
 
-async def test_overlapping_submissions_of_same_revision_share_one_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("is_valid", [True, False], ids=["receipt", "invalid-revision"])
+async def test_overlapping_submissions_of_same_revision_share_one_outcome(
+    monkeypatch: pytest.MonkeyPatch, is_valid: bool,
+) -> None:
     validating = Event()
     release_validation = Event()
     second_read = Event()
@@ -875,7 +894,8 @@ async def test_overlapping_submissions_of_same_revision_share_one_receipt(monkey
     monkeypatch.setattr(DatabaseDraftStore, "read", track_read)
     async with _harness(monkeypatch) as harness, harness.connect("admin") as first, harness.connect("other_subject") as second:
         await harness.set_enabled(True)
-        stored = _payload(await first.call_tool(_CREATE, {"source": _SUBMISSION_FIXTURE.read_text(encoding="utf-8")}))
+        source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8") if is_valid else "def broken(:\n"
+        stored = _payload(await first.call_tool(_CREATE, {"source": source}))
         revision = {key: stored[key] for key in ("draft_id", "revision_id")}
         async with TaskGroup() as calls:
             first_call = calls.create_task(first.call_tool(_SUBMIT, revision, raise_on_error=False))
@@ -887,13 +907,27 @@ async def test_overlapping_submissions_of_same_revision_share_one_receipt(monkey
                 assert not completed
             finally:
                 release_validation.set()
-        assert _payload(first_call.result()) == _payload(second_call.result())
         assert validation_count == 1
-        assert len(await harness.managed_records()) == 1
+        if is_valid:
+            assert _payload(first_call.result()) == _payload(second_call.result())
+            assert len(await harness.managed_records()) == 1
+        else:
+            for call in (first_call, second_call):
+                guidance = _failure(call.result())
+                assert guidance["error"]["code"] == "portable_submission_invalid_revision"
+                assert guidance["error"]["message"] == (
+                    "The saved revision did not pass offline validation. "
+                    "Validate it for correction guidance before saving and submitting a new revision."
+                )
+                assert guidance["operation_state"] == "not_started"
+                assert guidance["recovery"]["retry"] == "after_correction"
+            assert await harness.managed_records() == []
 
 
 async def test_submit_uncertain_write_reports_safe_inspection_guidance(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def unconfirmed(_store: DatabaseManagedConnectorStore, _submission: PortableConnectorSubmission) -> ManagedConnectorReceipt:
+    async def unconfirmed(
+        _store: DatabaseManagedConnectorStore, _submission: PortableConnectorSubmission,
+    ) -> ManagedSubmissionWriteResult:
         raise ManagedSubmissionWriteUnconfirmed(_PRIVATE_SOURCE)
 
     monkeypatch.setattr(DatabaseManagedConnectorStore, "submit", unconfirmed)

@@ -118,6 +118,44 @@ async def test_dedicated_application_exposes_only_administrator_tools(telemetry:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["create_namespace", "update_namespace"])
+async def test_unknown_namespace_group_preserves_mcp_guidance_and_state(
+    operation: str, telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    settings = settings.model_copy(update={
+        "oidc": settings.oidc.model_copy(update={"issuer_url": "https://issuer.example.test"}),
+    })
+    request: dict[str, Any] = {
+        "operation": operation,
+        "namespace": {"name": "Changed", "groups": [{"group_id": "unregistered", "access": "read"}]},
+    }
+    expected_namespaces = []
+    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        if operation == "update_namespace":
+            created = await client.call_tool("admin_apply", {"request": {
+                "operation": "create_namespace", "namespace": {"name": "Shared", "groups": []},
+            }})
+            original = created.structured_content["result"]["result"]
+            expected_namespaces.append(original)
+            request["namespace_id"] = original["id"]
+            request["namespace"]["expected_revision"] = original["revision"]
+        result = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
+        listed = await client.call_tool("admin_discover", {"request": {"operation": "list_namespaces"}})
+
+    assert result.is_error
+    guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+    assert guidance["error"] == {
+        "code": "namespace_invalid",
+        "message": "Check the namespace name and registered group assignments.",
+        "issues": [],
+    }
+    assert guidance["operation_state"] == "unknown"
+    assert guidance["recovery"]["retry"] == "inspect_before_retry"
+    assert listed.structured_content["result"]["result"] == expected_namespaces
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('administrator,enabled', [(False, True), (True, False)])
 async def test_unavailable_administrator_tools_cannot_be_called(
     administrator: bool, enabled: bool, telemetry: McpTelemetryDependencies,

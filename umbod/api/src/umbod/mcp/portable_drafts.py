@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from importlib.resources import files
 from typing import Any, Protocol
 from uuid import UUID
@@ -16,6 +16,7 @@ from pydantic import PrivateAttr
 from umbod.proxies import PydanticModel
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, PortableDraftValidation
+from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthorRequired, DraftHeadChanged, DraftReadUnavailable,
     DraftRevisionNotFound, DraftWriteUnconfirmed, InvalidDraftSource, PortableConnectorDrafts, require_draft_author,
@@ -33,7 +34,6 @@ from umbod.core.persistence import Database
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import SettingsStorageUnavailable
-from umbod.infrastructure import open_portable_draft_validator
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
@@ -51,8 +51,6 @@ from .portable_draft_names import (
 
 PORTABLE_AUTHORING_GUIDE_URI = "umbod://admin/portable-connectors/authoring"
 
-_VALIDATION_CONCURRENCY = 1
-_VALIDATION_DEADLINE_SECONDS = 8.0
 _AUTHOR_GUIDANCE = "Sign in to the dedicated administrator MCP endpoint with a verified administrator identity."
 
 
@@ -150,8 +148,15 @@ class PortableDraftVisibility(Middleware):
 
 
 class PortableDraftValidationRuntime:
-    def __init__(self, database: Database, application_failures: SignalPublisher[ApplicationFailure]) -> None:
-        self._database = database
+    def __init__(
+        self,
+        *,
+        open_validator: Callable[[], AbstractAsyncContextManager[DraftSourceValidator]],
+        build_validation: Callable[[DraftSourceValidator], PortableDraftValidation],
+        application_failures: SignalPublisher[ApplicationFailure],
+    ) -> None:
+        self._open_validator = open_validator
+        self._build_validation = build_validation
         self._application_failures = application_failures
         self._validation: PortableDraftValidation | None = None
 
@@ -162,14 +167,8 @@ class PortableDraftValidationRuntime:
             return
         async with AsyncExitStack() as stack:
             try:
-                validator = await stack.enter_async_context(open_portable_draft_validator(
-                    max_processes=_VALIDATION_CONCURRENCY, deadline_seconds=_VALIDATION_DEADLINE_SECONDS,
-                ))
-                self._validation = PortableDraftValidation(
-                    PortableConnectorDrafts(DatabaseDraftStore(self._database)),
-                    validator,
-                    max_concurrent_validations=_VALIDATION_CONCURRENCY,
-                )
+                validator = await stack.enter_async_context(self._open_validator())
+                self._validation = self._build_validation(validator)
             except Exception as error:
                 report_optional_application_failure(
                     self._application_failures, ApplicationFailureKind.PORTABLE_DRAFT_VALIDATION_STARTUP,
@@ -227,9 +226,6 @@ class PortableDraftTool[Command: PydanticModel](Tool):
         except DraftRevisionNotFound:
             operation_rejected_before_work()
             raise _rejected("draft_revision_not_found", "Draft or revision not found. Use identifiers from a draft visible to you or a successful save.", RetryAdvice.AFTER_CORRECTION) from None
-        except DraftHeadChanged:
-            operation_rejected_before_work()
-            raise _rejected("draft_head_changed", "The expected revision is no longer current. Read the latest head with portable_connector_read_draft and reconcile your changes before saving; do not blindly retry.", RetryAdvice.AFTER_CORRECTION) from None
         except DraftWriteUnconfirmed:
             raise _rejected("draft_write_unconfirmed", "The write may have committed. Do not retry blindly. If you cannot verify the outcome, stop and contact an administrator with the request ID.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
         except DraftReadUnavailable:
@@ -288,11 +284,14 @@ def register_portable_drafts(
 
     async def save(caller: AdministratorDraftAuthor, command: SaveRevisionInput) -> ToolResult:
         operation_started()
-        receipt = await drafts.save_revision(
+        result = await drafts.save_revision(
             caller, command.draft_id, command.expected_revision_id, command.source,
         )
+        if isinstance(result, DraftHeadChanged):
+            operation_rejected_before_work()
+            raise _rejected("draft_head_changed", "The expected revision is no longer current. Read the latest head with portable_connector_read_draft and reconcile your changes before saving; do not blindly retry.", RetryAdvice.AFTER_CORRECTION) from None
         operation_completed()
-        return receipt_result(receipt)
+        return receipt_result(result)
 
     async def validate(caller: AdministratorDraftAuthor, command: ValidateRevisionInput) -> ToolResult:
         validator = validation.current()
@@ -304,26 +303,26 @@ def register_portable_drafts(
     async def submit(caller: AdministratorDraftAuthor, command: SubmitRevisionInput) -> ToolResult:
         operation_started()
         try:
-            receipt = await submission.submit(caller, command.draft_id, command.revision_id)
+            result = await submission.submit(caller, command.draft_id, command.revision_id)
         except (DraftReadUnavailable, DraftValidationUnavailable, ManagedSubmissionLookupUnavailable):
             operation_rejected_before_work()
             raise _rejected("portable_submission_unavailable", "Submission could not confirm the revision or its offline validation. Check service availability or validate the revision before retrying.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
-        except ManagedSubmissionInvalidRevision:
-            operation_rejected_before_work()
-            raise _rejected("portable_submission_invalid_revision", "The saved revision did not pass offline validation. Validate it for correction guidance before saving and submitting a new revision.", RetryAdvice.AFTER_CORRECTION) from None
         except UnsupportedManagedManifest:
             operation_rejected_before_work()
             raise _rejected("portable_submission_unsupported_manifest", "Submit a portable manifest with bounded display metadata. Version 1 has no HTTP targets; version 2 requires declared HTTP targets.", RetryAdvice.AFTER_CORRECTION) from None
         except UnsupportedManagedConfiguration:
             operation_rejected_before_work()
             raise _rejected("portable_submission_unsupported_configuration", "Use a flat, closed configuration object with bounded noncredential string fields. Only titles, length bounds, and string enums are supported on fields.", RetryAdvice.AFTER_CORRECTION) from None
-        except ManagedSubmissionConflict:
-            operation_rejected_before_work()
-            raise _rejected("portable_submission_conflict", "This draft already has a different submitted revision. Only the original submitted revision can be resubmitted.", RetryAdvice.AFTER_CORRECTION) from None
         except ManagedSubmissionWriteUnconfirmed:
             raise _rejected("portable_submission_write_unconfirmed", "The submission may have committed. Do not retry blindly. If you cannot verify the outcome, contact an administrator with the request ID.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
+        if isinstance(result, ManagedSubmissionInvalidRevision):
+            operation_rejected_before_work()
+            raise _rejected("portable_submission_invalid_revision", "The saved revision did not pass offline validation. Validate it for correction guidance before saving and submitting a new revision.", RetryAdvice.AFTER_CORRECTION) from None
+        if isinstance(result, ManagedSubmissionConflict):
+            operation_rejected_before_work()
+            raise _rejected("portable_submission_conflict", "This draft already has a different submitted revision. Only the original submitted revision can be resubmitted.", RetryAdvice.AFTER_CORRECTION) from None
         operation_completed()
-        return submit_result(receipt)
+        return submit_result(result)
 
     tools = (
         PortableDraftTool(LIST_DRAFTS, "List shared portable connector drafts without source. Includes each head's authorship and last explicitly recorded validation status, if any. If next_after_draft_id is non-null, pass it as after_draft_id to see more.", ListDraftsInput, DRAFT_PAGE_OUTPUT.json_schema(), access, list_drafts),

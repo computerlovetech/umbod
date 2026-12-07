@@ -19,8 +19,12 @@ class ManagedSubmissionMissing(Enum):
     NOT_SUBMITTED = auto()
 
 
-class ManagedSubmissionConflict(Exception):
-    pass
+class ManagedSubmissionConflict(Enum):
+    DIFFERENT_REVISION = auto()
+
+
+type ManagedSubmissionWriteResult = ManagedConnectorReceipt | ManagedSubmissionConflict
+type ManagedSubmissionLookupResult = ManagedSubmissionWriteResult | ManagedSubmissionMissing
 
 
 class ManagedSubmissionLookupUnavailable(Exception):
@@ -79,6 +83,6 @@ class ManagedPermissionTargetReader(Protocol):
 
 
 class ManagedConnectorStore(Protocol):
-    async def find_submission(self, revision: DraftReceipt) -> ManagedConnectorReceipt | ManagedSubmissionMissing: ...
+    async def find_submission(self, revision: DraftReceipt) -> ManagedSubmissionLookupResult: ...
 
-    async def submit(self, submission: PortableConnectorSubmission) -> ManagedConnectorReceipt: ...
+    async def submit(self, submission: PortableConnectorSubmission) -> ManagedSubmissionWriteResult: ...

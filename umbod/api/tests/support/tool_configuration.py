@@ -25,24 +25,20 @@ class InMemoryConnectorToolConfigurationMutationAdapter:
         self,
         mutation: ConnectorToolConfigurationMutation,
         change: ConnectorToolInvocationPolicyChange,
-    ) -> ConnectorToolInvocationPolicyMutationResult:
+    ) -> ConnectorToolInvocationPolicyMutationResult | ConnectorInvocationPolicyConflict:
         key = (mutation.connector_kind, mutation.connector_id, change.operation_name)
         current = self._policies.get(key)
         current_revision = current.revision if current is not None else 0
         if change.expected_revision != current_revision:
-            raise ConnectorInvocationPolicyRevisionConflict(
-                (
-                    ConnectorInvocationPolicyConflict(
-                        key=ConnectorInvocationPolicyKey(
-                            connector_kind=mutation.connector_kind,
-                            connector_id=mutation.connector_id,
-                            operation_name=change.operation_name,
-                        ),
-                        expected_revision=change.expected_revision,
-                        current_mode=current.mode if current is not None else "direct",
-                        current_revision=current_revision,
-                    ),
-                )
+            return ConnectorInvocationPolicyConflict(
+                key=ConnectorInvocationPolicyKey(
+                    connector_kind=mutation.connector_kind,
+                    connector_id=mutation.connector_id,
+                    operation_name=change.operation_name,
+                ),
+                expected_revision=change.expected_revision,
+                current_mode=current.mode if current is not None else "direct",
+                current_revision=current_revision,
             )
         changed = (
             current is None
@@ -59,16 +55,17 @@ class InMemoryConnectorToolConfigurationMutationAdapter:
 
     async def apply(
         self, mutation: ConnectorToolConfigurationMutation
-    ) -> ConnectorToolConfigurationMutationResult:
+    ) -> ConnectorToolConfigurationMutationResult | ConnectorInvocationPolicyRevisionConflict:
         policy_items: list[ConnectorToolInvocationPolicyMutationResult] = []
         conflicts: list[ConnectorInvocationPolicyConflict] = []
         for change in mutation.policy_changes:
-            try:
-                policy_items.append(self._policy_result(mutation, change))
-            except ConnectorInvocationPolicyRevisionConflict as error:
-                conflicts.extend(error.conflicts)
+            result = self._policy_result(mutation, change)
+            if isinstance(result, ConnectorInvocationPolicyConflict):
+                conflicts.append(result)
+            else:
+                policy_items.append(result)
         if conflicts:
-            raise ConnectorInvocationPolicyRevisionConflict(tuple(conflicts))
+            return ConnectorInvocationPolicyRevisionConflict(tuple(conflicts))
         policy_results = tuple(policy_items)
         for change, result in zip(mutation.policy_changes, policy_results, strict=True):
             if result.changed:

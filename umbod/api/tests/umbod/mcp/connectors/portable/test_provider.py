@@ -80,6 +80,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot,
+    ManagedConnectorReceipt,
     ManagedHttpTargetDeclaration,
     PortableConnectorSubmission,
 )
@@ -278,6 +279,7 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
             submitted_by=author,
         )
     )
+    assert isinstance(submitted, ManagedConnectorReceipt)
     connector_id = submitted.connector_id
     if guest.targets:
         await DatabasePortableHttpAuthenticationStore(database, _HTTP_SECRET).put(
@@ -531,11 +533,13 @@ async def _set_policy(
     expected_revision: int,
 ) -> int:
     store = DatabaseConnectorInvocationPolicyStore(session.database)
-    (policy,) = await store.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
+    result = await store.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
         ConnectorInvocationPolicyKey("portable", session.permission_id, operation),
         mode,
         expected_revision,
     ),))
+    assert isinstance(result, tuple)
+    (policy,) = result
     return policy.revision
 
 
@@ -906,7 +910,7 @@ async def test_portable_dispatch_failure_is_generic_to_callers_and_sanitized_in_
 
     async with _session(monkeypatch, "exact", live_http=live_http) as session:
         session.guest.after_invoke = fail
-        with pytest.raises(ToolError, match="^Portable tool execution failed$"):
+        with pytest.raises(ToolError, match=r"^Portable tool execution failed$"):
             await session.client.call_tool(session.public_name("hallo_world"), {})
 
     (event,) = events.events
@@ -940,6 +944,7 @@ async def _switch_ready_pin(session: _Session) -> None:
         AdministratorDraftAuthor(DraftAuthor("issuer", "second-admin")), active.revision.draft_id,
         active.revision.revision_id, "new pinned source",
     )
+    assert isinstance(candidate, DraftReceipt)
     await store.switch(PreparedRevisionSwitch(
         current, EffectivePortablePin(candidate, active.profile_id),
         InactiveConnectorSnapshot(

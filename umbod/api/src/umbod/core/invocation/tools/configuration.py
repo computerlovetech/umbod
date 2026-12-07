@@ -9,6 +9,7 @@ from umbod.core.activation.events import connector_capability_activation_changed
 from umbod.core.invocation.policy import (
     ConnectorInvocationPolicyKey,
     ConnectorInvocationPolicyRecord,
+    ConnectorInvocationPolicyRevisionConflict,
     ConnectorKind,
     InvocationPolicyMode,
 )
@@ -132,11 +133,13 @@ class SetConnectorToolConfiguration:
 
     async def execute(
         self, command: SetConnectorToolConfigurationCommand
-    ) -> ConnectorToolConfigurationMutationResult:
+    ) -> ConnectorToolConfigurationMutationResult | ConnectorInvocationPolicyRevisionConflict:
         publish_activation_events = await self._activation_event_publication.should_publish(
             command.connector_kind, command.connector_id
         )
         result = await self._mutation_port.apply(self._mutation(command, publish_activation_events))
+        if isinstance(result, ConnectorInvocationPolicyRevisionConflict):
+            return result
         if result.events_persisted or isinstance(self._event_stream, NoConnectorToolConfigurationEventStream):
             return result
         await self._publish_activation_events(command, result)

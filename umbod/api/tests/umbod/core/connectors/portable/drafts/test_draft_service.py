@@ -108,9 +108,9 @@ async def test_explicit_development_policy_does_not_accept_other_identities(
 
 async def test_unknown_draft_cannot_be_read_or_revised(drafts: PortableConnectorDrafts) -> None:
     created = await drafts.create(_AUTHOR, "original")
-    with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+    with pytest.raises(DraftRevisionNotFound, match=r"^Draft or revision not found$"):
         await drafts.read_revision(_AUTHOR, uuid4(), created.revision_id)
-    with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+    with pytest.raises(DraftRevisionNotFound, match=r"^Draft or revision not found$"):
         await drafts.save_revision(_AUTHOR, uuid4(), created.revision_id, "replacement")
 
 
@@ -126,12 +126,14 @@ async def test_save_appends_a_new_revision_and_preserves_the_previous_revision(d
     first = await drafts.create(_AUTHOR, "first")
     second = await drafts.save_revision(_AUTHOR, first.draft_id, first.revision_id, "second")
 
+    assert isinstance(second, DraftReceipt)
     assert second.draft_id == first.draft_id
     assert second.revision_id != first.revision_id
     assert (await drafts.read_revision(_AUTHOR, first.draft_id, first.revision_id)).source == "first"
     assert (await drafts.read_revision(_AUTHOR, second.draft_id, second.revision_id)).source == "second"
-    with pytest.raises(DraftHeadChanged):
-        await drafts.save_revision(_AUTHOR, first.draft_id, first.revision_id, "stale")
+    stale = await drafts.save_revision(_AUTHOR, first.draft_id, first.revision_id, "stale")
+    assert isinstance(stale, DraftHeadChanged)
+    assert (await drafts.read_draft(_AUTHOR, first.draft_id)).metadata.head_revision_id == second.revision_id
 
 
 async def test_two_writers_using_same_head_cannot_both_append(drafts: PortableConnectorDrafts) -> None:
@@ -139,7 +141,6 @@ async def test_two_writers_using_same_head_cannot_both_append(drafts: PortableCo
     results = await gather(
         drafts.save_revision(_AUTHOR, receipt.draft_id, receipt.revision_id, "first"),
         drafts.save_revision(_AUTHOR, receipt.draft_id, receipt.revision_id, "second"),
-        return_exceptions=True,
     )
     winners = [result for result in results if isinstance(result, DraftReceipt)]
 

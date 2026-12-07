@@ -78,7 +78,8 @@ class PortableConnectorRuntimeState:
     diagnostic: PortableRuntimeDiagnostic
 
 
-class PortableToolNotFound(Exception):
+@dataclass(frozen=True, slots=True)
+class PortableToolsNotFound:
     pass
 
 
@@ -165,11 +166,11 @@ class ManagedPortableAdministration:
         *,
         enables_tools: bool,
         changes_policy: bool,
-    ) -> tuple[str, ...]:
+    ) -> tuple[str, ...] | PortableToolsNotFound:
         inventory = await self._catalog.read_tool_inventory(connector_id)
         known_names = _operation_names(inventory)
         if names - set(known_names):
-            raise PortableToolNotFound()
+            return PortableToolsNotFound()
         if enables_tools or changes_policy:
             await self._require_runtime_support(connector_id, inventory)
         if enables_tools:

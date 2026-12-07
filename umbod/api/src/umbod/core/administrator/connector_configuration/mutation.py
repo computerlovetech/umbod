@@ -133,6 +133,16 @@ class CatalogAdministratorConfigurationMutation:
                     return description_conflict
                 updates = self._policy_updates(request)
                 records = await compare_and_set_invocation_policies(session, updates)
+                if isinstance(records, ConnectorInvocationPolicyRevisionConflict):
+                    conflicts = tuple(
+                        ConfigurationConflict(
+                            target=f"tool/{conflict.key.operation_name}/invocation_policy",
+                            expected_revision=conflict.expected_revision,
+                            current_revision=conflict.current_revision,
+                        )
+                        for conflict in records.conflicts
+                    )
+                    return self._revision_rejection("Invocation policy", conflicts)
                 for update, record in zip(updates, records, strict=True):
                     if record.revision != update.expected_revision:
                         await append_event_in_session(
@@ -144,16 +154,6 @@ class CatalogAdministratorConfigurationMutation:
                 )
                 for update in self._permission_updates(request):
                     await self._apply_permissions(session, update)
-        except ConnectorInvocationPolicyRevisionConflict as error:
-            conflicts = tuple(
-                ConfigurationConflict(
-                    target=f"tool/{conflict.key.operation_name}/invocation_policy",
-                    expected_revision=conflict.expected_revision,
-                    current_revision=conflict.current_revision,
-                )
-                for conflict in error.conflicts
-            )
-            return self._revision_rejection("Invocation policy", conflicts)
         except OverrideRevisionConflictError:
             return ConfigurationRejected(
                 error=ConfigurationError(

@@ -17,7 +17,7 @@ from umbod.core.connectors.portable.drafts import (
     DraftReceipt,
     DraftRevision,
 )
-from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
+from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedConnectorReceipt
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, ManagedHttpTargetDeclaration, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
@@ -76,6 +76,7 @@ async def _submit_pin(database: Database, source: str) -> tuple[UUID, DraftRecei
         http_targets=(_TARGET,),
     ), author)
     submitted = await DatabaseManagedConnectorStore(database).submit(submission)
+    assert isinstance(submitted, ManagedConnectorReceipt)
     return submitted.connector_id, receipt
 
 

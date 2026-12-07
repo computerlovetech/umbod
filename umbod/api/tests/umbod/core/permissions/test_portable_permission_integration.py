@@ -67,6 +67,7 @@ async def portable_permissions() -> AsyncIterator[PortablePermissions]:
             ),
             submitted_by=author,
         ))
+        assert isinstance(receipt, ManagedConnectorReceipt)
         catalog = PortablePermissionCatalog(DatabaseManagedConnectorCatalogStore(database))
         management = GroupPermissionManagementService(await create_group_permission_store(database), catalog, NoopPermissionChangeNotifier())
         await management.register_permission_group("greetings")

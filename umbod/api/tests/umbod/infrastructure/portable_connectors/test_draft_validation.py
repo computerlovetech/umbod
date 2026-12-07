@@ -21,7 +21,7 @@ from umbod.core.connectors.portable.draft_validation import (
 )
 from umbod.core.connectors.portable.draft_validation.models import AbsentOutputSchema, DeclaredOutputSchema, ValidatedSource
 from umbod.core.connectors.portable.drafts import (
-    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftRevisionNotFound, PortableConnectorDrafts,
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevisionNotFound, PortableConnectorDrafts,
 )
 from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, portable_sdk_mount
 from umbod.infrastructure.portable_connectors import draft_validator
@@ -183,7 +183,8 @@ async def test_validation_uses_saved_revision_and_never_invokes_handlers(
 ) -> None:
     source = connector_source.replace("    result = await", '    import json\n    raise ValueError("not executed")\n    result = await')
     old = await author_drafts.create(_AUTHOR, source)
-    await author_drafts.save_revision(_AUTHOR, old.draft_id, old.revision_id, "import requests")
+    revised = await author_drafts.save_revision(_AUTHOR, old.draft_id, old.revision_id, "import requests")
+    assert isinstance(revised, DraftReceipt)
 
     report = await validation.validate_revision(_AUTHOR, old.draft_id, old.revision_id)
 

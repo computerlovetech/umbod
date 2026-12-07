@@ -22,7 +22,7 @@ from tests.support.portable_revision_application import (
     prepare_apply_scenario,
 )
 from umbod.core.connectors.portable.draft_validation import ValidationOutcome
-from umbod.core.connectors.portable.drafts import NoDraftValidation
+from umbod.core.connectors.portable.drafts import DraftReceipt, NoDraftValidation
 from umbod.core.connectors.portable.drafts.schema import (
     DRAFT_TABLE, REVISION_TABLE, SHARED_DRAFT_ID, SHARED_DRAFT_TABLE, DraftKey, DraftRow, RevisionKey, RevisionRow,
 )
@@ -307,7 +307,8 @@ async def test_inspect_validates_only_exact_non_head_pair_without_writes_or_prep
     scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, original, command = await prepare_apply_scenario(scenario)
-    await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "unreviewed later head")
+    revised = await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "unreviewed later head")
+    assert isinstance(revised, DraftReceipt)
     stream = DatabaseEventStream(scenario.database)
     checkpoint = (await stream.list_after(0, 20))[-1].sequence
     before = await scenario.store.read_snapshot(command.connector_id)
@@ -476,7 +477,8 @@ async def test_inspect_rechecks_mutable_snapshot_but_not_head_after_validation(
                     await publishing.unpublish_connector(scoped_id)
                     await publishing.publish_connector(scoped_id)
                 case "head":
-                    await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "new head")
+                    revised = await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "new head")
+                    assert isinstance(revised, DraftReceipt)
         return await validate(source)
 
     monkeypatch.setattr(scenario.runtime, "validate", concurrent_commit)

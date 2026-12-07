@@ -4,7 +4,7 @@ from umbod.core.invocation import ConnectorInvocationPolicyRevisionConflict
 
 
 def invocation_policy_conflict_response(
-    error: ConnectorInvocationPolicyRevisionConflict,
+    result: ConnectorInvocationPolicyRevisionConflict,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=409,
@@ -17,7 +17,7 @@ def invocation_policy_conflict_response(
                     "current_mode": conflict.current_mode,
                     "current_revision": conflict.current_revision,
                 }
-                for conflict in error.conflicts
+                for conflict in result.conflicts
             ],
         },
     )

@@ -9,7 +9,7 @@ from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevision,
 )
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
-from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader,
     PinnedPortableSource,
@@ -49,7 +49,9 @@ async def test_managed_source_uses_the_submitted_revision_after_draft_head_chang
         managed = DatabaseManagedConnectorStore(runtime.database)
         await drafts.create(_AUTHOR, pinned)
         submitted = await managed.submit(_submission(pinned.receipt))
-        await drafts.append(_AUTHOR, pinned.receipt.revision_id, head)
+        assert isinstance(submitted, ManagedConnectorReceipt)
+        saved = await drafts.append(_AUTHOR, pinned.receipt.revision_id, head)
+        assert saved == head.receipt
 
         reader = DatabasePinnedPortableSourceReader(runtime.database)
         assert await reader.read_pinned_source(submitted.connector_id) == PinnedPortableSource(
@@ -70,6 +72,7 @@ async def test_missing_or_changed_managed_source_fails_closed(tmp_path: Path, re
         stored = DraftRevision(pinned.receipt, "different source with the pinned digest stored against it")
         await DatabaseDraftStore(runtime.database).create(_AUTHOR, stored)
         submitted = await DatabaseManagedConnectorStore(runtime.database).submit(_submission(pinned.receipt))
+        assert isinstance(submitted, ManagedConnectorReceipt)
         if not revision_exists:
             async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 await session.delete(REVISION_TABLE, DeleteQuery(revision_filter(str(pinned.receipt.draft_id), str(pinned.receipt.revision_id))))

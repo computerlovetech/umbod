@@ -35,7 +35,7 @@ from umbod.core.connectors.openapi.management import (
     OpenApiConnectorManagementService,
 )
 from umbod.core.connectors.openapi.management.setup_ports import (
-    OpenApiConnectorSetupPort, OpenApiSetupCleanupFailed, OpenApiSetupFailed,
+    OpenApiConnectorSetupPort, OpenApiSetupCleanupFailed,
     OpenApiSetupInvalidRequest, SetupOpenApiConnector,
 )
 from umbod.core.connectors.openapi.stores import CurrentOpenApiCatalogHeaderReader
@@ -250,16 +250,17 @@ async def setup_connector(
     catalog_reader: CatalogReader,
     override_store: OverrideStore,
 ) -> OpenApiConnectorResponse:
+    setup_request = SetupOpenApiConnector(**request.model_dump())
     try:
-        connector = await setup.setup(SetupOpenApiConnector(**request.model_dump()))
-    except OpenApiSetupInvalidRequest as error:
-        raise HTTPException(status_code=422, detail={"code": "openapi_setup_invalid_request"}) from error
+        connector = await setup.setup(setup_request)
     except OpenApiSetupCleanupFailed as error:
-        raise HTTPException(status_code=500, detail={"code": "openapi_setup_cleanup_failed", "connector_id": error.connector_id}) from error
-    except OpenApiSetupFailed as error:
-        raise HTTPException(status_code=500, detail={"code": "openapi_setup_failed"}) from error
-    if isinstance(connector, OpenApiCandidateRejected):
+        raise HTTPException(status_code=500, detail={"code": "openapi_setup_cleanup_failed", "connector_id": error.connector_id}) from None
+    except Exception:
+        raise HTTPException(status_code=500, detail={"code": "openapi_setup_failed"}) from None
+    if isinstance(connector, (OpenApiCandidateRejected, OpenApiSetupInvalidRequest)):
         raise HTTPException(status_code=422, detail={"code": "openapi_setup_invalid_request"})
+    if isinstance(connector, OpenApiPermissionGrantConflict):
+        raise HTTPException(status_code=500, detail={"code": "openapi_setup_failed"})
     return await _connector_response(
         connector, publishing_store, catalog_reader,
         await catalog_reader.current_catalog_connector_ids((connector.connector_id,)),

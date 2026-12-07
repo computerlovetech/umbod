@@ -38,6 +38,7 @@ from umbod.core.connectors.portable.drafts import (
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_TABLE, DraftRow, RevisionRow
 from umbod.core.connectors.portable.managed import (
     DatabaseManagedConnectorStore,
+    ManagedConnectorReceipt,
     PortableConnectorSubmit,
     PortableRevisionInspection,
     RevisionInspectionFailure,
@@ -167,6 +168,7 @@ def _valid(manifest: ValidatedManifestSnapshot) -> ValidatedSource:
 async def _revisions(drafts: PortableConnectorDrafts, candidate_source: str) -> tuple[DraftReceipt, DraftReceipt]:
     baseline = await drafts.create(_AUTHOR, _BASELINE)
     candidate = await drafts.save_revision(_AUTHOR, baseline.draft_id, baseline.revision_id, candidate_source)
+    assert isinstance(candidate, DraftReceipt)
     return baseline, candidate
 
 
@@ -192,6 +194,7 @@ async def test_inspection_validates_two_exact_non_head_revisions_without_recordi
 ) -> None:
     baseline, candidate = await _revisions(drafts, _CANDIDATE)
     head = await drafts.save_revision(_AUTHOR, baseline.draft_id, candidate.revision_id, "not eligible for validation")
+    assert isinstance(head, DraftReceipt)
     await drafts.record_validation(_AUTHOR, head.draft_id, head.revision_id, DraftValidationSummary("invalid", "old-profile"))
     before = await drafts.read_draft(_AUTHOR, head.draft_id)
 
@@ -505,6 +508,7 @@ async def test_submission_projection_has_the_existing_input_only_inventory_shape
     catalog = DatabaseManagedConnectorCatalogStore(database)
 
     submitted = await submitter.submit(_AUTHOR, revision.draft_id, revision.revision_id)
+    assert isinstance(submitted, ManagedConnectorReceipt)
     inventory = await catalog.read_tool_inventory(submitted.connector_id)
 
     assert isinstance(inventory, ManagedToolInventoryAvailable)

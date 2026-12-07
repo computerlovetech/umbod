@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
+import aiosqlite
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
@@ -18,8 +19,7 @@ from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdenti
 from umbod.core.filesystem.deletion import DeletionService
 from umbod.core.filesystem.errors import MissingNode, OwnershipNotFound
 from umbod.core.filesystem.namespace import ROOT_ID
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, DeleteSharedNamespace, NamespaceGroupAccess, SharedNamespaceView
-from umbod.core.filesystem.namespaces.errors import NamespaceActiveUploads, NamespaceNotEmpty
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDeletionResult, NamespaceGroupAccess, SharedNamespaceView
 from umbod.core.filesystem.stores.uploads import DatabaseUploadTransactions
 from umbod.core.filesystem.uploads.models import ClaimedTransfer, DelegatedTransfer, ExternalTransfer, UploadedContent, UploadSession
 from umbod.core.filesystem.uploads.service import SystemUploadClock
@@ -38,13 +38,15 @@ IN_MEMORY_CONTENT = InMemoryContentConfig(type="inmemory")
 
 async def create_shared(database: Database, name: str = "Shared") -> SharedNamespaceView:
     await create_group_management(database).register_group(RegisterGroup(group_id="team"))
-    return await create_filesystem_namespace_management(database=database, issuer="issuer").create(CreateSharedNamespace(
+    created = await create_filesystem_namespace_management(database=database, issuer="issuer").create(CreateSharedNamespace(
         name=name, groups=[NamespaceGroupAccess(group_id="team", access="read_write")],
     ))
+    assert isinstance(created, SharedNamespaceView)
+    return created
 
 
-async def delete_shared(database: Database, view: SharedNamespaceView) -> None:
-    await create_filesystem_namespace_management(database=database, issuer="issuer").delete(
+async def delete_shared(database: Database, view: SharedNamespaceView) -> NamespaceDeletionResult:
+    return await create_filesystem_namespace_management(database=database, issuer="issuer").delete(
         view.id, DeleteSharedNamespace(expected_revision=view.revision, expected_root_revision=view.root_revision),
     )
 
@@ -93,7 +95,7 @@ async def test_delete_preserves_upload_history_content_wrapper_and_other_namespa
         await record_upload(database, expired)
         other_upload = await uploads.begin(CALLER, other.root_node_id, "keep", metadata(), 0)
 
-        await delete_shared(database, target)
+        assert await delete_shared(database, target) is NamespaceDeletionResult.DELETED
 
         management = create_filesystem_namespace_management(database=database, issuer="issuer")
         assert await management.list() == [other]
@@ -111,13 +113,17 @@ async def test_delete_preserves_upload_history_content_wrapper_and_other_namespa
                 await uploads.complete(CALLER, upload_id)
         assert await uploads.get(CALLER, other_upload.id) == other_upload
         assert b"".join([chunk async for chunk in content.get(staged.progress.content.key)]) == b"abc"
-        await management.create(CreateSharedNamespace(name="Still assigned", groups=other.groups))
+        created = await management.create(CreateSharedNamespace(name="Still assigned", groups=other.groups))
+        assert isinstance(created, SharedNamespaceView)
     finally:
         await runtime.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_sqlite_delete_rolls_back_policy_node_and_acl_if_cleanup_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure_stage", ["cleanup", "commit"])
+async def test_sqlite_delete_rolls_back_policy_node_and_acl_if_persistence_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_stage: Literal["cleanup", "commit"],
+) -> None:
     path = tmp_path / "filesystem.sqlite"
     runtime = await prepared_sqlite_runtime(path)
     database = runtime.database
@@ -130,14 +136,20 @@ async def test_sqlite_delete_rolls_back_policy_node_and_acl_if_cleanup_fails(tmp
         grant = AccessGrant(node_id=root.id, principal=identity.user, permissions={Permission.DISCOVER}, recursive=False)
         await access.add_grant(grant)
         owner = await access.get_owner(root.id)
-        with sqlite3.connect(path) as connection:
-            connection.execute(
-                "CREATE TRIGGER fail_namespace_cleanup BEFORE DELETE ON filesystem_ownership "
-                "BEGIN SELECT RAISE(ABORT, 'test cleanup failure'); END"
-            )
+        async def fail_commit(_connection: aiosqlite.Connection) -> None:
+            raise sqlite3.OperationalError("test commit failure")
 
-        with pytest.raises(StorageFailure):
-            await delete_shared(database, target)
+        with monkeypatch.context() as patch:
+            if failure_stage == "commit":
+                patch.setattr(aiosqlite.Connection, "commit", fail_commit)
+            else:
+                with sqlite3.connect(path) as connection:
+                    connection.execute(
+                        "CREATE TRIGGER fail_namespace_cleanup BEFORE DELETE ON filesystem_ownership "
+                        "BEGIN SELECT RAISE(ABORT, 'test cleanup failure'); END"
+                    )
+            with pytest.raises(StorageFailure):
+                await delete_shared(database, target)
 
         assert await create_filesystem_namespace_management(database=database, issuer="issuer").list() == [target]
         assert await nodes.get_node(root.id) == root
@@ -175,8 +187,7 @@ async def test_live_upload_sessions_block_namespace_deletion(tmp_path: Path, sta
             )})
         await record_upload(database, upload)
 
-        with pytest.raises(NamespaceActiveUploads):
-            await delete_shared(database, target)
+        assert await delete_shared(database, target) is NamespaceDeletionResult.ACTIVE_UPLOADS
 
         assert await stored_upload(database, upload.id) == upload
         assert await create_filesystem_namespace_management(database=database, issuer="issuer").list() == [target]
@@ -242,8 +253,8 @@ async def test_namespace_delete_serializes_with_writers(
             else:
                 await uploads.complete(CALLER, staged.id)
 
-        async def delete() -> None:
-            await delete_shared(delete_db, target)
+        async def delete() -> NamespaceDeletionResult:
+            return await delete_shared(delete_db, target)
 
         earlier, later = (delete, write) if delete_first else (write, delete)
         if operation == "publish" and not delete_first:
@@ -251,22 +262,22 @@ async def test_namespace_delete_serializes_with_writers(
         monkeypatch.setattr(first.database, "session", hold_first)
         monkeypatch.setattr(second.database, "session", signal_second)
 
-        async def contend(action: Callable[[], Awaitable[None]]) -> None:
+        async def contend(action: Callable[[], Awaitable[NamespaceDeletionResult | None]]) -> NamespaceDeletionResult | None:
             await acquired.wait()
-            await action()
+            return await action()
 
         outcomes = await asyncio.wait_for(asyncio.gather(earlier(), contend(later), return_exceptions=True), timeout=10)
         nodes = create_namespace_driver(database=delete_db)
         if delete_first and operation != "publish":
-            assert outcomes[0] is None
+            assert outcomes[0] is NamespaceDeletionResult.DELETED
             assert isinstance(outcomes[1], PermissionDenied)
             with pytest.raises(MissingNode):
                 await nodes.get_node(target.root_node_id)
         else:
-            blocker = NamespaceActiveUploads if operation == "begin" or delete_first else NamespaceNotEmpty
+            blocker = NamespaceDeletionResult.ACTIVE_UPLOADS if operation == "begin" or delete_first else NamespaceDeletionResult.NOT_EMPTY
             deletion_outcome, writer_outcome = outcomes if delete_first else outcomes[::-1]
             assert writer_outcome is None
-            assert isinstance(deletion_outcome, blocker)
+            assert deletion_outcome is blocker
             assert (await nodes.get_node(target.root_node_id)).kind == NodeKind.DIRECTORY
     finally:
         await second.shutdown()

@@ -6,7 +6,7 @@ from .readiness import ManagedPortableReadiness
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration
 from .readiness_store import DatabaseManagedPortableReadinessStore
 from .revision_inspection import PortableRevisionInspection, RevisionInspectionFailure, RevisionInspectionReport
-from .service import ManagedSubmissionInvalidRevision, PortableConnectorSubmit
+from .service import ManagedSubmissionInvalidRevision, ManagedSubmissionResult, PortableConnectorSubmit
 from .store import DatabaseManagedConnectorStore
 
 __all__ = [
@@ -18,6 +18,7 @@ __all__ = [
     "ManagedSubmissionConflict",
     "ManagedSubmissionInvalidRevision",
     "ManagedSubmissionLookupUnavailable",
+    "ManagedSubmissionResult",
     "ManagedSubmissionWriteUnconfirmed",
     "PinnedPortableHttpTargetReader",
     "PinnedPortableHttpTargets",

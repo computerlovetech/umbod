@@ -69,6 +69,14 @@ class DraftReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class DraftHeadChanged:
+    pass
+
+
+type DraftAppendResult = DraftReceipt | DraftHeadChanged
+
+
+@dataclass(frozen=True, slots=True)
 class DraftRevision:
     receipt: DraftReceipt
     source: str = field(repr=False)

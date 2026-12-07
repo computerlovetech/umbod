@@ -13,7 +13,7 @@ from umbod.core.connectors.openapi.management import AllowActivationPermissionCh
 from umbod.core.connectors.openapi.management.configuration import OpenApiBearerConfiguration, OpenApiConfigurationStatus
 from umbod.core.connectors.openapi.management.models import CreateOpenApiConnector, OpenApiConnector
 from umbod.core.connectors.openapi.management.setup import OpenApiConnectorSetupService
-from umbod.core.connectors.openapi.management.setup_ports import OpenApiConnectorSetupPort, OpenApiSetupFailed, OpenApiSetupInvalidRequest, OpenApiSetupManagementPort, SetupOpenApiConnector
+from umbod.core.connectors.openapi.management.setup_ports import OpenApiConnectorSetupPort, OpenApiSetupInvalidRequest, OpenApiSetupManagementPort, SetupOpenApiConnector
 from umbod.core.connectors.openapi.stores import CATALOG_OPERATION_TABLE, CATALOG_SOURCE_TABLE, CONNECTOR_TABLE, CURRENT_CATALOG_HEADER_TABLE, OpenApiConnectorStoreService
 from umbod.core.icons import Favicon, FaviconDiscovery, FaviconDiscoveryRequest, FaviconDiscoveryResult, FaviconDiscoveryTimedOut, FaviconFound, FaviconNotFound
 
@@ -97,13 +97,19 @@ async def test_setup_discovers_only_selected_server_and_saves_icon(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("updates", [{"display_name": " "}, {"approved_hosts": ("other.example.test",)}, {"authentication_type": "bearer", "bearer_token": SecretStr(" ")}])
-async def test_invalid_setup_does_not_discover(
-    management: OpenApiSetupManagementPort, request_model: SetupOpenApiConnector, updates: dict[str, object],
+@pytest.mark.parametrize(("updates", "reason"), [
+    ({"display_name": " "}, "blank_display_name"),
+    ({"approved_hosts": ("other.example.test",)}, "import_preparation_rejected"),
+    ({"authentication_type": "bearer", "bearer_token": SecretStr(" ")}, "invalid_bearer_token"),
+])
+async def test_invalid_setup_returns_rejection_without_discovery(
+    management: OpenApiSetupManagementPort, request_model: SetupOpenApiConnector,
+    updates: dict[str, object], reason: str,
 ) -> None:
     discovery = RecordingDiscovery(FaviconNotFound())
-    with pytest.raises(OpenApiSetupInvalidRequest):
-        await setup_port(management, discovery).setup(request_model.model_copy(update=updates))
+    outcome = await setup_port(management, discovery).setup(request_model.model_copy(update=updates))
+    assert isinstance(outcome, OpenApiSetupInvalidRequest)
+    assert outcome.reason == reason
     assert discovery.requests == []
 
 
@@ -126,10 +132,8 @@ async def test_candidate_rejection_returns_issues_without_discovery(
 async def test_discovery_value_error_is_an_operational_failure(
     management: OpenApiSetupManagementPort, request_model: SetupOpenApiConnector,
 ) -> None:
-    with pytest.raises(OpenApiSetupFailed) as failure:
+    with pytest.raises(ValueError, match=r"^Unexpected discovery failure$"):
         await setup_port(management, BrokenDiscovery()).setup(request_model)
-    assert isinstance(failure.value.__cause__, ValueError)
-    assert str(failure.value.__cause__) == "Unexpected discovery failure"
 
 
 @pytest.mark.asyncio

@@ -15,6 +15,7 @@ from umbod.core.connectors.portable.draft_validation.models import ValidationSta
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor,
     DatabaseDraftStore,
+    DraftReceipt,
     DraftAuthor,
     DraftValidationSummary,
     NoDraftValidation,
@@ -71,6 +72,7 @@ async def test_admin_explicit_validation_records_exact_report(
 async def test_validation_of_historical_revision_does_not_record_on_head(drafts: PortableConnectorDrafts) -> None:
     revision = await drafts.create(_ADMIN_AUTHOR, "first")
     head = await drafts.save_revision(_ADMIN_AUTHOR, revision.draft_id, revision.revision_id, "second")
+    assert isinstance(head, DraftReceipt)
     validation = PortableDraftValidation(drafts, _SourceValidator("profile", _outcome("valid")), 1)
 
     report = await validation.validate_revision(_REVIEWER, revision.draft_id, revision.revision_id)

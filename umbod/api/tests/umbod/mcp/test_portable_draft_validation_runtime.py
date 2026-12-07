@@ -2,17 +2,16 @@ from asyncio import CancelledError, Event, TaskGroup, wait, wait_for
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Never
+from uuid import UUID
 
 import pytest
-import pytest_asyncio
 
-from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.application_failures import CapturingApplicationFailures
-from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable
+from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, PortableDraftValidation
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
-from umbod.core.connectors.portable.drafts import PortableConnectorDrafts
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftRevision
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
-from umbod.mcp import portable_drafts
+from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
 
 
 class _UnusedValidator:
@@ -22,49 +21,49 @@ class _UnusedValidator:
         raise AssertionError("Validation should not run during a lifespan test")
 
 
-@pytest_asyncio.fixture
-async def validation_runtime() -> AsyncIterator[tuple[portable_drafts.PortableDraftValidationRuntime, CapturingApplicationFailures]]:
-    persistence = create_inmemory_runtime()
-    failures = CapturingApplicationFailures()
-    try:
-        yield portable_drafts.PortableDraftValidationRuntime(persistence.database, failures), failures
-    finally:
-        await persistence.shutdown()
+class _AssemblyOnlyValidation(PortableDraftValidation):
+    def __init__(self, validator: DraftSourceValidator) -> None:
+        self._profile_id = validator.profile_id
+
+    @property
+    def profile_id(self) -> str:
+        return self._profile_id
+
+    async def validate_revision(self, caller: AdministratorDraftAuthor, draft_id: UUID, revision_id: UUID) -> Never:
+        raise AssertionError("Validation should not run during a lifespan test")
+
+    async def validate_saved_revision(self, revision: DraftRevision) -> Never:
+        raise AssertionError("Validation should not run during a lifespan test")
+
+
+class _FailingApplicationFailures(CapturingApplicationFailures):
+    def send(self, event: ApplicationFailure) -> None:
+        super().send(event)
+        raise RuntimeError("private publisher details")
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("publisher_fails", [False, True])
 async def test_validation_assembly_failure_closes_open_validator_before_serving(
     publisher_fails: bool,
-    validation_runtime: tuple[portable_drafts.PortableDraftValidationRuntime, CapturingApplicationFailures],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runtime, failures = validation_runtime
+    failures = _FailingApplicationFailures() if publisher_fails else CapturingApplicationFailures()
     closes = 0
 
     @asynccontextmanager
-    async def open_validator(*, max_processes: int, deadline_seconds: float) -> AsyncIterator[DraftSourceValidator]:
+    async def open_validator() -> AsyncIterator[DraftSourceValidator]:
         nonlocal closes
         try:
             yield _UnusedValidator()
         finally:
             closes += 1
 
-    def fail_assembly(
-        drafts: PortableConnectorDrafts, validator: DraftSourceValidator, max_concurrent_validations: int,
-    ) -> Never:
+    def fail_assembly(validator: DraftSourceValidator) -> Never:
         raise LookupError("private startup details")
 
-    monkeypatch.setattr(portable_drafts, "open_portable_draft_validator", open_validator)
-    monkeypatch.setattr(portable_drafts, "PortableDraftValidation", fail_assembly)
-    if publisher_fails:
-        record = failures.send
-
-        def fail_publication(event: ApplicationFailure) -> None:
-            record(event)
-            raise RuntimeError("private publisher details")
-
-        monkeypatch.setattr(failures, "send", fail_publication)
+    runtime = PortableDraftValidationRuntime(
+        open_validator=open_validator, build_validation=fail_assembly, application_failures=failures,
+    )
 
     async with runtime.lifespan(authenticated_transport=True):
         assert closes == 1
@@ -79,16 +78,14 @@ async def test_validation_assembly_failure_closes_open_validator_before_serving(
 @pytest.mark.parametrize("during_setup", [True, False], ids=["during_startup", "while_serving"])
 async def test_validation_lifespan_cancellation_releases_resources_without_startup_failure(
     during_setup: bool,
-    validation_runtime: tuple[portable_drafts.PortableDraftValidationRuntime, CapturingApplicationFailures],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    runtime, failures = validation_runtime
+    failures = CapturingApplicationFailures()
     ready = Event()
     release = Event()
     closed = Event()
 
     @asynccontextmanager
-    async def open_validator(*, max_processes: int, deadline_seconds: float) -> AsyncIterator[DraftSourceValidator]:
+    async def open_validator() -> AsyncIterator[DraftSourceValidator]:
         try:
             if during_setup:
                 ready.set()
@@ -97,14 +94,16 @@ async def test_validation_lifespan_cancellation_releases_resources_without_start
         finally:
             closed.set()
 
+    runtime = PortableDraftValidationRuntime(
+        open_validator=open_validator, build_validation=_AssemblyOnlyValidation, application_failures=failures,
+    )
+
     async def serve() -> None:
         async with runtime.lifespan(authenticated_transport=True):
             assert not during_setup
             assert runtime.current().profile_id == _UnusedValidator.profile_id
             ready.set()
             await release.wait()
-
-    monkeypatch.setattr(portable_drafts, "open_portable_draft_validator", open_validator)
 
     async with TaskGroup() as tasks:
         task = tasks.create_task(serve())

@@ -35,7 +35,9 @@ from umbod.core.connectors.portable.managed.catalog_store import DatabaseManaged
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     DeleteSharedNamespace,
+    NamespaceDeletionResult,
     NamespaceManagement,
+    NamespaceWriteResult,
     SaveSharedNamespace,
     SaveSharedNamespaceDescription,
     SharedNamespaceView,
@@ -67,16 +69,16 @@ class _DeferredNamespaceManagement:
     async def list(self) -> list[SharedNamespaceView]:
         return await self._create_management().list()
 
-    async def create(self, command: CreateSharedNamespace) -> SharedNamespaceView:
+    async def create(self, command: CreateSharedNamespace) -> NamespaceWriteResult:
         return await self._create_management().create(command)
 
     async def save(
         self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription
-    ) -> SharedNamespaceView:
+    ) -> NamespaceWriteResult:
         return await self._create_management().save(namespace_id, command)
 
-    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> None:
-        await self._create_management().delete(namespace_id, command)
+    async def delete(self, namespace_id: UUID, command: DeleteSharedNamespace) -> NamespaceDeletionResult:
+        return await self._create_management().delete(namespace_id, command)
 
 
 async def _native_configuration_store(

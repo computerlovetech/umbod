@@ -147,6 +147,7 @@ async def prepare_apply_scenario(
 ) -> tuple[ManagedConnectorReceipt, DraftReceipt, ApplyPortableRevision]:
     original = await scenario.drafts.create(AUTHOR, BASELINE_SOURCE)
     receipt = await scenario.submission.submit(AUTHOR, original.draft_id, original.revision_id)
+    assert isinstance(receipt, ManagedConnectorReceipt)
     connector_id = receipt.connector_id
     await scenario.catalog.replace_configuration(connector_id, SAVED_VALUES)
     await mark_configuration_ready(scenario.readiness, connector_id)
@@ -155,6 +156,7 @@ async def prepare_apply_scenario(
     activation = await create_capability_activation_store(scenario.database)
     await activation.set_status(CapabilityRef("portable", portable_permission_id(connector_id), "tool", "greet"), ActivationStatus.ENABLED)
     candidate = await scenario.drafts.save_revision(EDITOR, original.draft_id, original.revision_id, CANDIDATE_SOURCE)
+    assert isinstance(candidate, DraftReceipt)
     return receipt, original, ApplyPortableRevision(connector_id, candidate.revision_id, original.revision_id)
 
 

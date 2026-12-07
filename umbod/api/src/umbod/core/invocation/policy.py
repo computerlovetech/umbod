@@ -65,10 +65,14 @@ class ConnectorInvocationPolicyConflict:
     current_revision: int
 
 
-class ConnectorInvocationPolicyRevisionConflict(Exception):
-    def __init__(self, conflicts: tuple[ConnectorInvocationPolicyConflict, ...]) -> None:
-        super().__init__("Connector invocation policy revision conflict")
-        self.conflicts = conflicts
+@dataclass(frozen=True)
+class ConnectorInvocationPolicyRevisionConflict:
+    conflicts: tuple[ConnectorInvocationPolicyConflict, ...]
+
+
+ConnectorInvocationPolicyBatchResult = (
+    tuple[ConnectorInvocationPolicyRecord, ...] | ConnectorInvocationPolicyRevisionConflict
+)
 
 
 @dataclass(frozen=True)
@@ -99,7 +103,7 @@ class ConnectorInvocationPolicyStore(Protocol):
 
     async def compare_and_set_batch(
         self, updates: tuple[ConnectorInvocationPolicyUpdate, ...]
-    ) -> tuple[ConnectorInvocationPolicyRecord, ...]: ...
+    ) -> ConnectorInvocationPolicyBatchResult: ...
 
 
 class InMemoryConnectorInvocationPolicyStore:
@@ -125,7 +129,7 @@ class InMemoryConnectorInvocationPolicyStore:
 
     async def compare_and_set_batch(
         self, updates: tuple[ConnectorInvocationPolicyUpdate, ...]
-    ) -> tuple[ConnectorInvocationPolicyRecord, ...]:
+    ) -> ConnectorInvocationPolicyBatchResult:
         conflicts = tuple(
             ConnectorInvocationPolicyConflict(
                 key=update.key,
@@ -142,7 +146,7 @@ class InMemoryConnectorInvocationPolicyStore:
             != (self._records.get(update.key).revision if update.key in self._records else 0)
         )
         if conflicts:
-            raise ConnectorInvocationPolicyRevisionConflict(conflicts)
+            return ConnectorInvocationPolicyRevisionConflict(conflicts)
         results: list[ConnectorInvocationPolicyRecord] = []
         for update in updates:
             current = self._records.get(update.key)

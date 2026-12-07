@@ -90,28 +90,27 @@ async def put_tool_activations(
     for item in items:
         if item.tool_id not in known_operation_names:
             raise unknown_tool_error(item.tool_id)
-    try:
-        mutation_result = await SetConnectorToolConfiguration(
-            mutation_port,
-            event_stream,
-            activation_event_policy,
-        ).execute(
-            SetConnectorToolConfigurationCommand.model_validate(
-                {
-                    "connector_kind": connector_kind,
-                    "connector_id": connector_id,
-                    "items": [
-                        {
-                            "operation_name": item.tool_id,
-                            **item.model_dump(exclude_none=True, exclude={"tool_id"}),
-                        }
-                        for item in items
-                    ],
-                }
-            )
+    mutation_result = await SetConnectorToolConfiguration(
+        mutation_port,
+        event_stream,
+        activation_event_policy,
+    ).execute(
+        SetConnectorToolConfigurationCommand.model_validate(
+            {
+                "connector_kind": connector_kind,
+                "connector_id": connector_id,
+                "items": [
+                    {
+                        "operation_name": item.tool_id,
+                        **item.model_dump(exclude_none=True, exclude={"tool_id"}),
+                    }
+                    for item in items
+                ],
+            }
         )
-    except ConnectorInvocationPolicyRevisionConflict as error:
-        return invocation_policy_conflict_response(error)
+    )
+    if isinstance(mutation_result, ConnectorInvocationPolicyRevisionConflict):
+        return invocation_policy_conflict_response(mutation_result)
     return ToolActivationBatchResponse(
         connector_id=connector_id,
         tools=[

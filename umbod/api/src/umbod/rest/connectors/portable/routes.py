@@ -1,5 +1,6 @@
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
@@ -14,7 +15,7 @@ from umbod.core.connectors.portable.managed.administration import (
     PortableConnectorRuntimeState,
     PortableRuntimeConflict,
     PortableRuntimeUnavailable,
-    PortableToolNotFound,
+    PortableToolsNotFound,
 )
 from umbod.core.connectors.portable.managed.catalog_models import (
     ConfigurationFieldRejection,
@@ -155,8 +156,6 @@ class PortableCatalogRoute(APIRoute):
                 raise HTTPException(
                     404, detail={"code": "portable_connector_not_found"}
                 ) from None
-            except PortableToolNotFound:
-                raise HTTPException(404, detail={"code": "portable_tool_not_found"}) from None
             except PortableRuntimeConflict as error:
                 raise HTTPException(409, detail={"code": "portable_runtime_not_eligible", "reason": error.reason}) from None
             except PortableRuntimeUnavailable:
@@ -248,7 +247,9 @@ async def apply_portable_revision(
 async def _revision_pair(connector_id: str, request: Request) -> ApplyPortableRevision:
     managed_id = _managed_id(connector_id)
     try:
-        body = ApplyRevisionInput.model_validate(await _json_object(request, 1024))
+        body = ApplyRevisionInput.model_validate(await _json_object(
+            request, 1024, too_large_code="invalid_portable_request",
+        ))
     except ValueError, RecursionError:
         raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
     return ApplyPortableRevision(managed_id, body.candidate_revision_id, body.expected_active_revision_id)
@@ -277,7 +278,10 @@ async def put_portable_http_authentication(
     managed_id = _managed_id(connector_id)
     try:
         body = PORTABLE_HTTP_AUTHENTICATION_INPUT.validate_python(
-            await _json_object(request, 6 * MAX_PORTABLE_BEARER_TOKEN_LENGTH + 1024),
+            await _json_object(
+                request, 6 * MAX_PORTABLE_BEARER_TOKEN_LENGTH + 1024,
+                too_large_code="invalid_portable_request",
+            ),
         )
     except (ValueError, RecursionError):
         raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
@@ -356,6 +360,8 @@ async def replace_portable_tool_activations(
         enables_tools=any(item.activation_status == "enabled" for item in body.tools),
         changes_policy=any(item.invocation_mode is not None for item in body.tools),
     )
+    if isinstance(known_names, PortableToolsNotFound):
+        raise HTTPException(404, detail={"code": "portable_tool_not_found"})
     try:
         result = await put_tool_activations(
             connector_kind="portable", connector_id=portable_permission_id(managed_id), items=body.tools,
@@ -422,25 +428,33 @@ def _managed_id(connector_id: str) -> UUID:
         raise ManagedConnectorNotFound() from None
 
 
-class _PortableRequestTooLarge(ValueError):
+@dataclass(frozen=True, slots=True)
+class _PortableRequestTooLarge:
     pass
 
 
 async def _configuration_input(request: Request) -> ConfigurationInput:
     try:
-        return ConfigurationInput.model_validate(await _json_object(request, _MAX_REQUEST_BYTES))
-    except _PortableRequestTooLarge:
-        raise HTTPException(422, detail={"code": "configuration_too_large"}) from None
+        return ConfigurationInput.model_validate(await _json_object(
+            request, _MAX_REQUEST_BYTES, too_large_code="configuration_too_large",
+        ))
     except ValueError, RecursionError:
         raise HTTPException(422, detail={"code": "invalid_configuration"}) from None
 
 
-async def _json_object(request: Request, maximum_bytes: int) -> object:
+async def _read_bounded_body(request: Request, maximum_bytes: int) -> bytes | _PortableRequestTooLarge:
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > maximum_bytes:
-            raise _PortableRequestTooLarge()
+            return _PortableRequestTooLarge()
         body.extend(chunk)
+    return bytes(body)
+
+
+async def _json_object(request: Request, maximum_bytes: int, *, too_large_code: str) -> object:
+    body = await _read_bounded_body(request, maximum_bytes)
+    if isinstance(body, _PortableRequestTooLarge):
+        raise HTTPException(422, detail={"code": too_large_code})
     return json.loads(
         body.decode("utf-8"),
         object_pairs_hook=_unique_fields,

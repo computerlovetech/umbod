@@ -12,6 +12,7 @@ from umbod.core.activation.stores.service import (
 )
 from umbod.core.invocation import (
     ConnectorInvocationPolicyKey,
+    ConnectorInvocationPolicyRevisionConflict,
     ConnectorInvocationPolicyUpdate,
 )
 from umbod.core.invocation import (
@@ -76,13 +77,15 @@ class DatabaseConnectorToolConfigurationMutationAdapter:
 
     async def apply(
         self, mutation: ConnectorToolConfigurationMutation
-    ) -> ConnectorToolConfigurationMutationResult:
+    ) -> ConnectorToolConfigurationMutationResult | ConnectorInvocationPolicyRevisionConflict:
         activation_states = _activation_states(mutation)
         policy_updates = _policy_updates(mutation)
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             if mutation.connector_kind == "portable":
                 await require_managed_permission_target(session, mutation.connector_id)
             records = await compare_and_set_invocation_policies(session, policy_updates)
+            if isinstance(records, ConnectorInvocationPolicyRevisionConflict):
+                return records
             changed_activations = await _changed_activations(
                 session, mutation, activation_states
             )

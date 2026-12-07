@@ -30,9 +30,10 @@ class RecordingMutationPort:
 
     async def apply(
         self, mutation: ConnectorToolConfigurationMutation
-    ) -> ConnectorToolConfigurationMutationResult:
+    ) -> ConnectorToolConfigurationMutationResult | ConnectorInvocationPolicyRevisionConflict:
         result = await self._adapter.apply(mutation)
-        self._mutation_applied.append(True)
+        if isinstance(result, ConnectorToolConfigurationMutationResult):
+            self._mutation_applied.append(True)
         return result
 
 
@@ -112,6 +113,7 @@ async def test_service_emits_activation_and_policy_events_for_standard_connector
 
     result = await service.execute(_command(connector_kind, 0))
 
+    assert isinstance(result, ConnectorToolConfigurationMutationResult)
     assert result.snapshots[0].operation_name == "tool"
     assert [event.event_type for event in stream.events] == [
         "connector.capability_activation.changed",
@@ -142,6 +144,7 @@ async def test_service_applies_changes_without_event_stream() -> None:
 
     result = await service.execute(_command("native", 0))
 
+    assert isinstance(result, ConnectorToolConfigurationMutationResult)
     assert result.snapshots[0].activation_status.value == "enabled"
     assert result.snapshots[0].invocation_mode == "ask"
 
@@ -164,8 +167,10 @@ async def test_service_propagates_conflict_without_events_or_activation_change()
     )
     stream.events.clear()
 
-    with pytest.raises(ConnectorInvocationPolicyRevisionConflict):
-        await service.execute(_command("openapi", 0))
+    conflict = await service.execute(_command("openapi", 0))
+
+    assert isinstance(conflict, ConnectorInvocationPolicyRevisionConflict)
+    assert conflict.conflicts[0].current_revision == 1
 
     assert stream.events == []
     result = await service.execute(
@@ -179,6 +184,7 @@ async def test_service_propagates_conflict_without_events_or_activation_change()
             ),
         )
     )
+    assert isinstance(result, ConnectorToolConfigurationMutationResult)
     assert result.snapshots[0].activation_status.value == "disabled"
 
 
@@ -203,6 +209,7 @@ async def test_service_preserves_first_occurrence_request_order() -> None:
 
     result = await service.execute(command)
 
+    assert isinstance(result, ConnectorToolConfigurationMutationResult)
     assert tuple(snapshot.operation_name for snapshot in result.snapshots) == ("second", "first")
 
 

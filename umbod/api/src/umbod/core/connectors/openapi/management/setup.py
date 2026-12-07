@@ -15,12 +15,15 @@ from umbod.core.connectors.openapi.management.configuration import OpenApiBearer
 from umbod.core.connectors.openapi.management.models import CreateOpenApiConnector, ImportOpenApiCatalog, OpenApiConnector
 from umbod.core.connectors.openapi.management.setup_ports import (
     OpenApiSetupCleanupFailed,
-    OpenApiSetupFailed,
     OpenApiSetupInvalidRequest,
+    OpenApiSetupResult,
     OpenApiSetupManagementPort,
     SetupOpenApiConnector,
 )
 from umbod.core.icons import FaviconDiscovery, FaviconDiscoveryRequest, FaviconFound
+
+
+_PERMISSION_CONFLICT_NOTE = "Active permission grants prevent removing OpenAPI operations"
 
 
 class OpenApiConnectorSetupService:
@@ -35,24 +38,23 @@ class OpenApiConnectorSetupService:
         self._configuration = configuration
         self._discovery = discovery
 
-    async def setup(
-        self, request: SetupOpenApiConnector
-    ) -> OpenApiConnector | OpenApiCandidateRejected:
-        try:
-            preparation = await self._prepare(request)
-            if isinstance(preparation, OpenApiCandidateRejected):
-                return preparation
-            import_request, creation_request = preparation
-            return await self._persist(request, import_request, creation_request)
-        except (OpenApiSetupInvalidRequest, OpenApiSetupFailed, OpenApiSetupCleanupFailed):
-            raise
-        except Exception as error:
-            raise OpenApiSetupFailed("OpenAPI setup failed") from error
+    async def setup(self, request: SetupOpenApiConnector) -> OpenApiSetupResult:
+        preparation = await self._prepare(request)
+        if isinstance(preparation, (OpenApiCandidateRejected, OpenApiSetupInvalidRequest)):
+            return preparation
+        import_request, creation_request = preparation
+        return await self._persist(request, import_request, creation_request)
 
     async def _prepare(
         self, request: SetupOpenApiConnector,
-    ) -> tuple[ImportOpenApiCatalog, CreateOpenApiConnector] | OpenApiCandidateRejected:
-        self._validate_request(request)
+    ) -> tuple[ImportOpenApiCatalog, CreateOpenApiConnector] | OpenApiCandidateRejected | OpenApiSetupInvalidRequest:
+        if not request.display_name.strip():
+            return OpenApiSetupInvalidRequest("blank_display_name")
+        if request.authentication_type == "bearer":
+            try:
+                OpenApiBearerConfiguration(bearer_token=request.bearer_token)
+            except ValidationError:
+                return OpenApiSetupInvalidRequest("invalid_bearer_token")
         candidate = self._importer.import_candidate(request.document)
         if isinstance(candidate, OpenApiCandidateRejected):
             return candidate
@@ -62,8 +64,8 @@ class OpenApiConnectorSetupService:
         )
         try:
             prepared = self._preparer.prepare(import_request)
-        except OpenApiImportPreparationRejected as error:
-            raise OpenApiSetupInvalidRequest("Invalid OpenAPI setup request") from error
+        except OpenApiImportPreparationRejected:
+            return OpenApiSetupInvalidRequest("import_preparation_rejected")
         discovery_result = await self._discovery.discover(FaviconDiscoveryRequest(
             endpoint_url=prepared.selected_server_url, advertised_icons=(),
         ))
@@ -74,19 +76,10 @@ class OpenApiConnectorSetupService:
         )
         return import_request, creation_request
 
-    def _validate_request(self, request: SetupOpenApiConnector) -> None:
-        if not request.display_name.strip():
-            raise OpenApiSetupInvalidRequest("Invalid OpenAPI setup request")
-        if request.authentication_type == "bearer":
-            try:
-                OpenApiBearerConfiguration(bearer_token=request.bearer_token)
-            except ValidationError as error:
-                raise OpenApiSetupInvalidRequest("Invalid OpenAPI setup request") from error
-
     async def _persist(
         self, request: SetupOpenApiConnector, import_request: ImportOpenApiCatalog,
         creation_request: CreateOpenApiConnector,
-    ) -> OpenApiConnector:
+    ) -> OpenApiConnector | OpenApiPermissionGrantConflict:
         creation = asyncio.create_task(self._management.create_connector(creation_request))
 
         async def wait_for_creation() -> None:
@@ -99,17 +92,8 @@ class OpenApiConnectorSetupService:
             outcome = await self._management.import_catalog(
                 import_request.model_copy(update={"connector_id": connector_id})
             )
-            if isinstance(outcome, OpenApiPermissionGrantConflict):
-                failure = OpenApiSetupFailed("OpenAPI setup failed")
-                failure.add_note("Active permission grants prevent removing OpenAPI operations")
-                raise failure
-            if request.authentication_type == "none":
-                await self._configuration.clear(connector_id)
-            else:
-                await self._configuration.configure(connector_id, request.bearer_token)
-            connector = await self._management.get_connector(connector_id)
-            await checkpoint_if_cancelled()
-            return connector
+            if not isinstance(outcome, OpenApiPermissionGrantConflict):
+                return await self._finish_setup(request, connector_id)
         except BaseException as error:
             if not creation.cancelled():
                 creation_failure = creation.exception()
@@ -119,7 +103,23 @@ class OpenApiConnectorSetupService:
                     error.add_note(f"OpenAPI connector creation failed ({type(creation_failure).__name__})")
             raise
 
-    async def _compensate(self, connector_id: str, primary_error: BaseException) -> None:
+        await self._compensate(connector_id, outcome)
+        return outcome
+
+    async def _finish_setup(
+        self, request: SetupOpenApiConnector, connector_id: str,
+    ) -> OpenApiConnector:
+        if request.authentication_type == "none":
+            await self._configuration.clear(connector_id)
+        else:
+            await self._configuration.configure(connector_id, request.bearer_token)
+        connector = await self._management.get_connector(connector_id)
+        await checkpoint_if_cancelled()
+        return connector
+
+    async def _compensate(
+        self, connector_id: str, primary: BaseException | OpenApiPermissionGrantConflict,
+    ) -> None:
         failures: list[str] = []
 
         async def clean_up() -> None:
@@ -130,17 +130,25 @@ class OpenApiConnectorSetupService:
             await complete_cleanup(clean_up())
             await checkpoint_if_cancelled()
         except asyncio.CancelledError as cancellation:
-            if isinstance(primary_error, Exception):
+            if isinstance(primary, OpenApiPermissionGrantConflict):
+                cancellation.add_note(_PERMISSION_CONFLICT_NOTE)
                 _note_cleanup_failures(cancellation, connector_id, failures)
-                raise cancellation from primary_error
+                raise
+            if isinstance(primary, Exception):
+                _note_cleanup_failures(cancellation, connector_id, failures)
+                raise cancellation from primary
         if not failures:
             return
-        if isinstance(primary_error, Exception):
-            cleanup_failure = OpenApiSetupCleanupFailed(connector_id)
-            for failure in failures:
-                cleanup_failure.add_note(failure)
-            raise cleanup_failure from primary_error
-        _note_cleanup_failures(primary_error, connector_id, failures)
+        if isinstance(primary, BaseException) and not isinstance(primary, Exception):
+            _note_cleanup_failures(primary, connector_id, failures)
+            return
+        cleanup_failure = OpenApiSetupCleanupFailed(connector_id)
+        for failure in failures:
+            cleanup_failure.add_note(failure)
+        if isinstance(primary, OpenApiPermissionGrantConflict):
+            cleanup_failure.add_note(_PERMISSION_CONFLICT_NOTE)
+            raise cleanup_failure from None
+        raise cleanup_failure from primary
 
 
 async def _attempt_cleanup(

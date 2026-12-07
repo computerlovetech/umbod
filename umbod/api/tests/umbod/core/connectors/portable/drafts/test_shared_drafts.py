@@ -56,6 +56,7 @@ async def test_shared_edit_preserves_creator_and_exact_source_by_revision(drafts
     replacement = "\tréplacement\r\n\x00"
     first = await drafts.create(_CREATOR, original)
     second = await drafts.save_revision(_EDITOR, first.draft_id, first.revision_id, replacement)
+    assert isinstance(second, DraftReceipt)
 
     head = await drafts.read_draft(_CREATOR, first.draft_id)
     assert head.source == replacement
@@ -115,6 +116,7 @@ async def test_draft_list_rejects_unbounded_page_sizes(drafts: PortableConnector
 async def test_validation_recorded_for_older_revision_does_not_change_head_summary(drafts: PortableConnectorDrafts) -> None:
     first = await drafts.create(_CREATOR, "first")
     second = await drafts.save_revision(_CREATOR, first.draft_id, first.revision_id, "second")
+    assert isinstance(second, DraftReceipt)
     await drafts.record_validation(_EDITOR, first.draft_id, first.revision_id, DraftValidationSummary("valid", "older-profile"))
 
     assert (await drafts.read_draft(_CREATOR, first.draft_id)).metadata.validation == NoDraftValidation()
@@ -144,7 +146,7 @@ async def test_draft_read_session_failure_takes_precedence_over_a_missing_revisi
 ) -> None:
     draft = await drafts.create(_CREATOR, "source")
     missing_revision = uuid4()
-    with pytest.raises(DraftRevisionNotFound, match="^Draft or revision not found$"):
+    with pytest.raises(DraftRevisionNotFound, match=r"^Draft or revision not found$"):
         await drafts.read_revision(_CREATOR, draft.draft_id, missing_revision)
 
     read_session = draft_database.read_session
@@ -156,7 +158,7 @@ async def test_draft_read_session_failure_takes_precedence_over_a_missing_revisi
         raise PersistenceOperationError("Private draft read failure")
 
     monkeypatch.setattr(draft_database, "read_session", failing_read_session)
-    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$") as failure:
+    with pytest.raises(DraftReadUnavailable, match=r"^Could not read the draft revision$") as failure:
         await drafts.read_revision(_CREATOR, draft.draft_id, missing_revision)
     assert failure.value.__suppress_context__
 
@@ -168,7 +170,7 @@ async def test_unrelated_value_error_from_draft_read_propagates(
         raise ValueError("Invalid query configuration")
 
     monkeypatch.setattr(draft_database, "read_session", failing_read_session)
-    with pytest.raises(ValueError, match="^Invalid query configuration$"):
+    with pytest.raises(ValueError, match=r"^Invalid query configuration$"):
         await drafts.read_draft(_CREATOR, uuid4())
 
 
@@ -183,7 +185,7 @@ async def test_invalid_persisted_validation_status_is_unavailable(
     async with draft_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.insert(REVISION_VALIDATION_TABLE, InsertCommand(row=row))
 
-    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$") as failure:
+    with pytest.raises(DraftReadUnavailable, match=r"^Could not read the draft revision$") as failure:
         await drafts.read_draft(_CREATOR, receipt.draft_id)
     assert failure.value.__suppress_context__
 
@@ -207,7 +209,7 @@ async def test_invalid_persisted_head_revision_id_is_unavailable(
         await session.insert(REVISION_TABLE, InsertCommand(row=revision))
         await session.insert(REVISION_ACTOR_TABLE, InsertCommand(row=actor))
 
-    with pytest.raises(DraftReadUnavailable, match="^Could not read the draft revision$"):
+    with pytest.raises(DraftReadUnavailable, match=r"^Could not read the draft revision$"):
         await drafts.read_draft(_CREATOR, draft_id)
 
 

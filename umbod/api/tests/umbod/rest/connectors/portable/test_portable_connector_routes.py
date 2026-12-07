@@ -42,7 +42,7 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
 )
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationKey
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
-from umbod.core.connectors.portable.managed.models import PortableConnectorSubmission
+from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle, PinnedPortableHttpTargets, PinnedPortableSourceUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.readiness import ManagedPortableReadiness
@@ -203,6 +203,7 @@ def _portable_admin(
         receipt = client.portal.call(
             DatabaseManagedConnectorStore(runtime.database).submit, submission
         )
+        assert isinstance(receipt, ManagedConnectorReceipt)
         yield PortableAdmin(client, runtime, receipt.connector_id, revision)
 
 
@@ -1261,13 +1262,12 @@ def test_unaddressable_tool_keeps_declaration_but_blocks_publication(settings: A
         assert rejected.status_code == 409
 
 
-@pytest.mark.parametrize(("second_change", "status"), [
-    ({"tool_id": "Probe", "activation_status": "enabled"}, 404),
-    ({"tool_id": "probe", "activation_status": "disabled"}, 422),
-    ({"tool_id": "other", "activation_status": "enabled", "invocation_mode": "ask"}, 422),
+@pytest.mark.parametrize("second_change", [
+    {"tool_id": "probe", "activation_status": "disabled"},
+    {"tool_id": "other", "activation_status": "enabled", "invocation_mode": "ask"},
 ])
 def test_invalid_activation_batch_does_not_apply_valid_items(
-    portable_admin: PortableAdmin, second_change: dict[str, str], status: int,
+    portable_admin: PortableAdmin, second_change: dict[str, str],
 ) -> None:
     headers = _headers("umbod-admins")
     activation = f"{portable_admin.tools_url}/activation"
@@ -1276,11 +1276,28 @@ def test_invalid_activation_batch_does_not_apply_valid_items(
         second_change,
     ]})
 
-    assert response.status_code == status
-    if status == 404:
-        assert response.json() == {"detail": {"code": "portable_tool_not_found"}}
-    else:
-        assert response.json() == {"detail": {"code": "invalid_portable_request"}}
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_portable_request"}}
+    current = portable_admin.client.get(activation, headers=headers).json()
+    assert current == {"connector_id": str(portable_admin.connector_id), "tools": [_tool_configuration("probe", "disabled", "direct", 0)]}
+
+
+@pytest.mark.parametrize("unsupported_deployment", [False, True])
+def test_unknown_tool_rejects_batch_before_runtime_eligibility_without_mutation(
+    settings: APISettings, portable_admin: PortableAdmin, unsupported_deployment: bool,
+) -> None:
+    if unsupported_deployment:
+        settings.mcp.auth_mode = "none"
+    headers = _headers("umbod-admins")
+    activation = f"{portable_admin.tools_url}/activation"
+
+    response = portable_admin.client.put(activation, headers=headers, json={"tools": [
+        {"tool_id": "probe", "activation_status": "enabled", "invocation_mode": "ask", "expected_policy_revision": 0},
+        {"tool_id": "Probe", "activation_status": "enabled"},
+    ]})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": {"code": "portable_tool_not_found"}}
     current = portable_admin.client.get(activation, headers=headers).json()
     assert current == {"connector_id": str(portable_admin.connector_id), "tools": [_tool_configuration("probe", "disabled", "direct", 0)]}
 

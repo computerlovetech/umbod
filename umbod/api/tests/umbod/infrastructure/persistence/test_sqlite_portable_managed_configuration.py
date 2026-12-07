@@ -130,6 +130,7 @@ async def test_empty_configuration_is_configured_when_schema_has_no_required_fie
         catalog = PortableConnectorCatalog(
             DatabaseManagedConnectorCatalogStore(runtime.database)
         )
+        assert isinstance(receipt, ManagedConnectorReceipt)
         await catalog.replace_configuration(receipt.connector_id, {})
 
         configured = await catalog.read_configuration(receipt.connector_id)

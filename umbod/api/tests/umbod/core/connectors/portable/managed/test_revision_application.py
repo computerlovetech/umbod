@@ -25,6 +25,7 @@ from tests.support.portable_revision_application import (
 from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
+from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.catalog_models import ConfigurationFieldRejection, ManagedConnectorConfiguration, SavedConfiguration
@@ -59,7 +60,8 @@ async def scenario() -> AsyncIterator[RevisionApplyScenario]:
 async def test_exact_non_head_switch_retains_identity_and_original_receipt(scenario: RevisionApplyScenario) -> None:
     receipt, original, command = await prepare_apply_scenario(scenario)
     assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
-    await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "later head")
+    revised = await scenario.drafts.save_revision(EDITOR, original.draft_id, command.candidate_revision_id, "later head")
+    assert isinstance(revised, DraftReceipt)
     stream = DatabaseEventStream(scenario.database)
     checkpoint = (await stream.list_after(0, 20))[-1].sequence
     before = await scenario.readiness.read_ready_configuration(command.connector_id)
@@ -212,12 +214,8 @@ async def test_rejected_application_has_no_discovery_event(
                 "required": {"configuration_schema_json": json_snapshot(schema)},
             }
             scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update=updates[condition])
-        case "offline":
-            scenario.runtime.check_result = ConnectorConfigurationCheckResult(
-                valid=False, message="Enter another workspace identifier", field_messages={"workspace": "Use the assigned identifier"},
-            )
-        case "check_unavailable":
-            scenario.runtime.after_check = _malformed_configuration_check
+        case "offline" | "check_unavailable":
+            _set_configuration_check_failure(scenario.runtime, condition)
 
     stream = DatabaseEventStream(scenario.database)
     checkpoint = (await stream.list_after(0, 20))[-1].sequence
@@ -233,6 +231,15 @@ async def test_rejected_application_has_no_discovery_event(
             await reader.read_pinned_source(command.connector_id)
     else:
         assert (await reader.read_pinned_source(command.connector_id)).source == BASELINE_SOURCE
+
+
+def _set_configuration_check_failure(runtime: RevisionTestRuntime, condition: Literal["offline", "check_unavailable"]) -> None:
+    if condition == "offline":
+        runtime.check_result = ConnectorConfigurationCheckResult(
+            valid=False, message="Enter another workspace identifier", field_messages={"workspace": "Use the assigned identifier"},
+        )
+    else:
+        runtime.after_check = _malformed_configuration_check
 
 
 async def _malformed_configuration_check() -> None:
