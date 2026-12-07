@@ -1,6 +1,8 @@
 import ssl
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from datetime import datetime
+from typing import Protocol, TypedDict, Unpack
 
 import anyio
 import httpcore2
@@ -38,8 +40,25 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.wire_models 
 
 from umbod.core.network import McpAddressPolicy
 
-from .client import create_personal_mcp_client, is_mcp_client_error
+from .client import is_mcp_client_error
 from .ports import DownstreamMcpClient
+
+
+PersonalMcpClientFactory = Callable[[str, Callable[..., httpx2.AsyncClient], float], DownstreamMcpClient]
+
+
+class PersonalPoolOptions(TypedDict):
+    ssl_context: ssl.SSLContext
+    max_connections: int
+    max_keepalive_connections: int
+    retries: int
+    http1: bool
+    http2: bool
+    network_backend: httpcore2.AsyncNetworkBackend
+
+
+class PersonalPoolFactory(Protocol):
+    def __call__(self, **options: Unpack[PersonalPoolOptions]) -> httpcore2.AsyncConnectionPool: ...
 
 
 def _transport_failure_origin(error: BaseException) -> InvocationFailureOrigin:
@@ -48,6 +67,22 @@ def _transport_failure_origin(error: BaseException) -> InvocationFailureOrigin:
     if is_mcp_client_error(error) or isinstance(error, (MCPError, ValidationError, httpx2.HTTPError, TimeoutError, PersonalRuntimeUnavailable, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError)):
         return InvocationFailureOrigin.MCP
     return InvocationFailureOrigin.INTERNAL
+
+
+def _capture_session_failure(error: Exception, wire: OperationState) -> InvocationFailureDiagnostic:
+    origin = _transport_failure_origin(error)
+    if current_invocation_failure() is None:
+        capture_invocation_exception(error, origin)
+    if wire.failed:
+        return wire.diagnostic
+    if isinstance(error, PersonalRuntimeUnavailable):
+        return error.diagnostic
+    return InvocationFailureDiagnostic(
+        execution_mode="personal",
+        stage="transport" if origin == InvocationFailureOrigin.MCP else "runtime",
+        reason="timeout" if isinstance(error, (TimeoutError, httpx2.TimeoutException)) else "protocol_rejected" if origin == InvocationFailureOrigin.MCP else "runtime_failure",
+        downstream_response=wire.response_evidence,
+    )
 
 
 class FastMCPPersonalMcpTransport:
@@ -59,6 +94,9 @@ class FastMCPPersonalMcpTransport:
         backend_factory: Callable[[], httpcore2.AsyncNetworkBackend],
         ssl_context: ssl.SSLContext,
         address_policy: McpAddressPolicy,
+        *,
+        client_factory: PersonalMcpClientFactory,
+        pool_factory: PersonalPoolFactory,
     ) -> None:
         if not ssl_context.check_hostname or ssl_context.verify_mode != ssl.CERT_REQUIRED:
             raise ValueError("Personal MCP requires verified TLS")
@@ -68,6 +106,8 @@ class FastMCPPersonalMcpTransport:
         self._clock = clock
         self._resolver = resolver
         self._backend_factory = backend_factory
+        self._client_factory = client_factory
+        self._pool_factory = pool_factory
 
     async def list_tools(self, target: PersonalRuntimeTarget) -> PersonalToolInventory:
         result = await self._operate(target, target)
@@ -85,13 +125,22 @@ class FastMCPPersonalMcpTransport:
             raise PersonalRuntimeUnavailable("Personal MCP unavailable", diagnostic=InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="target_expired"))
         scope = anyio.CancelScope(deadline=anyio.current_time() + budget)
         wire = OperationState(target, self._limits, self._clock, scope, operation)
+        async with AsyncExitStack() as pending_acquisition:
+            return await self._operation_result(wire, budget, pending_acquisition)
+
+    async def _operation_result(
+        self, wire: OperationState, budget: float, pending_acquisition: AsyncExitStack
+    ) -> dict[str, object]:
+        target = wire.target
         try:
-            with scope:
+            with wire.scope:
                 bridge = self._bridge(wire)
+                pending_acquisition.push_async_callback(self._close_connections, (bridge.aclose,), wire, True)
                 client = self._client(bridge, target, budget)
+                pending_acquisition.pop_all()
                 result = await self._session(client, bridge, wire)
                 wire.check()
-            if wire.failed or scope.cancel_called:
+            if wire.failed or wire.scope.cancel_called:
                 wire.check()
                 raise PersonalRuntimeUnavailable("Personal MCP unavailable", diagnostic=wire.diagnostic)
             return result
@@ -116,7 +165,7 @@ class FastMCPPersonalMcpTransport:
         raise PersonalRuntimeUnavailable("Personal MCP unavailable", diagnostic=diagnostic) from None
 
     def _bridge(self, wire: OperationState) -> PersonalHttpTransport:
-        pool = httpcore2.AsyncConnectionPool(
+        pool = self._pool_factory(
             ssl_context=self._ssl_context, max_connections=2, max_keepalive_connections=0,
             retries=0, http1=True, http2=False,
             network_backend=PinnedPublicNetworkBackend(self._resolver, self._backend_factory(), wire.check, wire.target.access_token, lambda: ResponseHeaderObserver(wire), self._address_policy),
@@ -130,7 +179,7 @@ class FastMCPPersonalMcpTransport:
                 timeout=httpx2.Timeout(budget),
                 headers={"Authorization": f"Bearer {target.access_token.get_secret_value()}"},
             )
-        return create_personal_mcp_client(target.endpoint_url, client_factory, budget)
+        return self._client_factory(target.endpoint_url, client_factory, budget)
 
     async def _session(self, client: DownstreamMcpClient, bridge: PersonalHttpTransport, wire: OperationState) -> dict[str, object]:
         primary_failed = False
@@ -157,36 +206,10 @@ class FastMCPPersonalMcpTransport:
         except BaseException as error:
             primary_failed = True
             if isinstance(error, Exception):
-                origin = _transport_failure_origin(error)
-                if current_invocation_failure() is None:
-                    capture_invocation_exception(error, origin)
-                if wire.failed:
-                    diagnostic = wire.diagnostic
-                elif isinstance(error, PersonalRuntimeUnavailable):
-                    diagnostic = error.diagnostic
-                else:
-                    diagnostic = InvocationFailureDiagnostic(
-                        execution_mode="personal",
-                        stage="transport" if origin == InvocationFailureOrigin.MCP else "runtime",
-                        reason="timeout" if isinstance(error, (TimeoutError, httpx2.TimeoutException)) else "protocol_rejected" if origin == InvocationFailureOrigin.MCP else "runtime_failure",
-                        downstream_response=wire.response_evidence,
-                    )
-                primary_diagnostics.append(diagnostic)
+                primary_diagnostics.append(_capture_session_failure(error, wire))
             raise
         finally:
-            wire.cleaning_up = True
-            cleanup_errors: list[Exception] = []
-            for close in (client.close, bridge.aclose):
-                try:
-                    with anyio.move_on_after(0.25, shield=True) as cleanup_scope:
-                        await close()
-                    if cleanup_scope.cancel_called:
-                        raise TimeoutError("Personal MCP cleanup unavailable")
-                except Exception as error:
-                    if not primary_failed and not wire.failed and not cleanup_errors:
-                        cleanup_errors.append(error)
-                        if current_invocation_failure() is None:
-                            capture_invocation_exception(error, InvocationFailureOrigin.INTERNAL)
+            cleanup_errors = await self._close_connections((client.close, bridge.aclose), wire, primary_failed)
             if primary_diagnostics:
                 wire.diagnostic = primary_diagnostics[0]
                 wire.response_evidence = wire.diagnostic.downstream_response
@@ -200,6 +223,24 @@ class FastMCPPersonalMcpTransport:
                 wire.response_evidence = wire.diagnostic.downstream_response
                 wire.failed = True
                 raise cleanup_errors[0]
+
+    async def _close_connections(
+        self, closers: tuple[Callable[[], Awaitable[None]], ...], wire: OperationState, primary_failed: bool
+    ) -> list[Exception]:
+        wire.cleaning_up = True
+        cleanup_errors: list[Exception] = []
+        for close in closers:
+            try:
+                with anyio.move_on_after(0.25, shield=True) as cleanup_scope:
+                    await close()
+                if cleanup_scope.cancel_called:
+                    raise TimeoutError("Personal MCP cleanup unavailable")
+            except Exception as error:
+                if not primary_failed and not wire.failed and not cleanup_errors:
+                    cleanup_errors.append(error)
+                    if current_invocation_failure() is None:
+                        capture_invocation_exception(error, InvocationFailureOrigin.INTERNAL)
+        return cleanup_errors
 
     async def _call(self, client: DownstreamMcpClient, operation: PersonalToolCall) -> dict[str, object]:
         raw = await client.call_tool_request(

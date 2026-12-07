@@ -1,6 +1,6 @@
 import json
 import ssl
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta, timezone
 
 import anyio
@@ -8,7 +8,8 @@ import httpcore2
 import pytest
 
 from umbod.core.network import McpAddressPolicy
-from umbod.infrastructure.mcp_client.personal_transport import FastMCPPersonalMcpTransport
+from umbod.infrastructure.mcp_client.client import create_personal_mcp_client
+from umbod.infrastructure.mcp_client.personal_transport import FastMCPPersonalMcpTransport, PersonalMcpClientFactory, PersonalPoolFactory
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import PersonalMcpTransport
 from pydantic import SecretStr
 
@@ -108,6 +109,10 @@ class ScriptedStream(httpcore2.AsyncNetworkStream):
         else:
             result = self.network.call_result
         payload = json.dumps({"jsonrpc": "2.0", "id": message.get("id", 0), "result": result}).encode()
+        self.reply = self._build_response(method, rpc_method, payload)
+        self.ready.set()
+
+    def _build_response(self, method: str, rpc_method: str, payload: bytes) -> bytes:
         status = self.network.status
         response_headers = {"content-type": "application/json", **self.network.response_headers}
         if self.network.session:
@@ -136,10 +141,10 @@ class ScriptedStream(httpcore2.AsyncNetworkStream):
             payload = f"{len(payload):x}\r\n".encode() + payload + b"\r\n0\r\n\r\n"
         elif not self.streaming:
             response_headers.setdefault("content-length", str(len(payload)))
-        self.reply = f"HTTP/1.1 {status} Fixture\r\n".encode() + b"".join(f"{key}: {value}\r\n".encode() for key, value in response_headers.items()) + b"\r\n" + payload
+        response = f"HTTP/1.1 {status} Fixture\r\n".encode() + b"".join(f"{key}: {value}\r\n".encode() for key, value in response_headers.items()) + b"\r\n" + payload
         if self.network.interim_response:
-            self.reply = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n" + self.reply
-        self.ready.set()
+            return b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n" + response
+        return response
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         await self.ready.wait()
@@ -155,8 +160,20 @@ class ScriptedStream(httpcore2.AsyncNetworkStream):
         return None
 
 
-def make_transport(limits: PersonalRuntimeLimits, network: ScriptedNetwork, resolver: ScriptedResolver) -> PersonalMcpTransport:
-    return FastMCPPersonalMcpTransport(limits, lambda: datetime.now(timezone.utc), resolver, lambda: network, ssl.create_default_context(), address_policy=McpAddressPolicy(require_public_ip=True))
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def make_transport(
+    limits: PersonalRuntimeLimits, network: ScriptedNetwork, resolver: ScriptedResolver, *,
+    clock: Callable[[], datetime] = _utc_now,
+    client_factory: PersonalMcpClientFactory = create_personal_mcp_client,
+    pool_factory: PersonalPoolFactory = httpcore2.AsyncConnectionPool,
+) -> PersonalMcpTransport:
+    return FastMCPPersonalMcpTransport(
+        limits, clock, resolver, lambda: network, ssl.create_default_context(),
+        address_policy=McpAddressPolicy(require_public_ip=True), client_factory=client_factory, pool_factory=pool_factory,
+    )
 
 
 @pytest.fixture

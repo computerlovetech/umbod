@@ -14,5 +14,5 @@ description: Low-level outbound MCP sessions shared by connector adapters.
 - [shared_connection.py](./shared_connection.py) — Shared authentication strategies and credential persistence selection.
 - [shared_probe.py](./shared_probe.py) — Capability collection, redirect handling, and authorization export.
 - [shared_composition.py](./shared_composition.py) — Shared client, probe, and discovery wiring.
-- [personal_transport.py](./personal_transport.py) — Personal sessions, live contract checks, and cleanup.
-- [personal_composition.py](./personal_composition.py) — Production personal transport wiring.
+- [personal_transport.py](./personal_transport.py) — Operation-scoped personal sessions with injectable SDK and HTTP pool factories, live contract checks, and ordered cleanup.
+- [personal_composition.py](./personal_composition.py) — Wires the real SDK client, HTTP pool, and verified network dependencies for personal sessions.

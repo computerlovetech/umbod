@@ -27,7 +27,7 @@ async def test_http_failures_never_redirect_refresh_or_reflect_secrets(target: P
 async def test_literal_access_token_echo_is_rejected(target: PersonalRuntimeTarget, limits: PersonalRuntimeLimits, network: ScriptedNetwork) -> None:
     network.call_result = {"content": [{"type": "text", "text": target.access_token.get_secret_value()}]}
     transport = make_transport(limits, network, ScriptedResolver())
-    with pytest.raises(PersonalRuntimeUnavailable, match="^Personal MCP unavailable$"):
+    with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal MCP unavailable$"):
         await transport.call_tool(PersonalToolCall(target=target, tool_name="lookup", expected_fingerprint=LOOKUP_FINGERPRINT, arguments={}))
 
 

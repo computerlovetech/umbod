@@ -1,4 +1,3 @@
-import ssl
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -7,13 +6,12 @@ import anyio
 import httpcore2
 import pytest
 
-from tests.umbod.infrastructure.mcp_client.personal_runtime.conftest import FastMCPPersonalMcpTransport, ScriptedNetwork, ScriptedResolver, ScriptedStream
+from tests.umbod.infrastructure.mcp_client.personal_runtime.conftest import ScriptedNetwork, ScriptedResolver, ScriptedStream, make_transport
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_tools_s3_contracts import approved_tool
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.mcp.connectors.downstream_mcp.test_failure_logging import SENSITIVE, assert_failure, completion_records, configured_signals
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import provider_for
-from umbod.core.network import McpAddressPolicy
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.http import PersonalHttpTransport
 from umbod.core.connectors.downstream_mcp.models import DiscoveredTool
 from mcp import types
@@ -24,6 +22,78 @@ from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalTool
 from umbod.mcp.signals import McpSignals
 
 __all__ = ["runtime_case", "configured_signals"]
+
+
+def _script_network_behavior(network: ScriptedNetwork, scenario: str) -> PersonalRuntimeLimits:
+    limits = PersonalRuntimeLimits(operation_timeout_seconds=1, maximum_response_bytes=2048, maximum_total_bytes=8192, maximum_request_bytes=2048, maximum_tool_pages=3)
+    if scenario.isdecimal():
+        network.status = int(scenario)
+        network.response_headers["www-authenticate"] = SENSITIVE
+    elif scenario == "interim":
+        network.interim_response = True
+        network.status = 503
+        network.read_size = 3
+    elif scenario == "encoding":
+        network.response_headers["content-encoding"] = "gzip"
+    elif scenario == "length":
+        network.response_headers["content-length"] = "invalid-" + SENSITIVE
+    elif scenario == "charset":
+        network.response_headers["content-type"] = "application/json; charset=utf-7"
+    elif scenario in {"header_size", "stream_size", "aggregate_header", "aggregate_stream"}:
+        network.call_result = {"content": [{"type": "text", "text": SENSITIVE * 100}]}
+        network.chunked_call = scenario.endswith("stream") or scenario == "stream_size"
+        if scenario.startswith("aggregate"):
+            limits = limits.model_copy(update={"maximum_response_bytes": 16384, "maximum_total_bytes": 2048})
+    elif scenario == "protocol":
+        network.raw_body = ("{\"jsonrpc\":\"" + SENSITIVE).encode()
+    elif scenario == "timeout":
+        network.delay = 2
+        limits = limits.model_copy(update={"operation_timeout_seconds": 0.05})
+    return limits
+
+
+def _patch_transport_failures(
+    network: ScriptedNetwork, monkeypatch: pytest.MonkeyPatch, scenario: str,
+) -> list[bool]:
+    cleanup_cancellations: list[bool] = []
+    if scenario in {"network", "unexpected"}:
+        async def fail_connect(*arguments: object, **options: object) -> httpcore2.AsyncNetworkStream:
+            if scenario == "network":
+                raise httpcore2.ConnectError(SENSITIVE)
+            raise RuntimeError(SENSITIVE)
+        monkeypatch.setattr(network, "connect_tcp", fail_connect)
+    elif scenario == "unexpected_tool_call":
+        original_write = ScriptedStream.write
+
+        async def fail_tool_call(stream: ScriptedStream, buffer: bytes, timeout: float | None = None) -> None:
+            previous_request_count = len(network.requests)
+            await original_write(stream, buffer, timeout)
+            if len(network.requests) > previous_request_count and network.requests[-1][2].get("method") == "tools/call":
+                raise RuntimeError(SENSITIVE)
+
+        monkeypatch.setattr(ScriptedStream, "write", fail_tool_call)
+    elif scenario == "cleanup":
+        network.status = 503
+        async def fail_close(self: object) -> None:
+            raise RuntimeError(SENSITIVE)
+        monkeypatch.setattr("umbod.core.connectors.downstream_mcp.adapters.personal_runtime.http.PersonalHttpTransport.aclose", fail_close)
+    if scenario in {"inventory_snapshot", "inventory_cleanup_timeout", "cleanup_timeout"}:
+        network.session = True
+        network.cleanup_status = 204
+    if scenario in {"inventory_snapshot", "inventory_cleanup_timeout"}:
+        def fail_inventory_mapping(tool: types.Tool) -> DiscoveredTool:
+            raise RuntimeError(SENSITIVE)
+        monkeypatch.setattr("umbod.infrastructure.mcp_client.personal_transport.map_sdk_tool", fail_inventory_mapping)
+    if scenario in {"inventory_cleanup_timeout", "cleanup_timeout"}:
+        original_close = PersonalHttpTransport.aclose
+        async def stall_cleanup(bridge: PersonalHttpTransport) -> None:
+            await original_close(bridge)
+            try:
+                await anyio.sleep_forever()
+            finally:
+                cleanup_cancellations.append(True)
+        monkeypatch.setattr(PersonalHttpTransport, "aclose", stall_cleanup)
+    return cleanup_cancellations
 
 
 @pytest.mark.asyncio
@@ -69,71 +139,13 @@ async def test_scripted_network_failures_reach_public_tool_and_serialized_stdout
     execution = await execution_case(runtime_case)
     network = ScriptedNetwork()
     network.tools = [{"name": "read", "inputSchema": approved_tool("read").input_schema}]
-    cleanup_cancellations: list[bool] = []
-    limits = PersonalRuntimeLimits(operation_timeout_seconds=1, maximum_response_bytes=2048, maximum_total_bytes=8192, maximum_request_bytes=2048, maximum_tool_pages=3)
+    limits = _script_network_behavior(network, scenario)
+    cleanup_cancellations = _patch_transport_failures(network, monkeypatch, scenario)
+
     def clock() -> datetime:
         return runtime_case.query.now + (timedelta(days=1) if scenario == "expired" else timedelta())
-    if scenario.isdecimal():
-        network.status = int(scenario)
-        network.response_headers["www-authenticate"] = SENSITIVE
-    elif scenario == "interim":
-        network.interim_response = True
-        network.status = 503
-        network.read_size = 3
-    elif scenario == "encoding":
-        network.response_headers["content-encoding"] = "gzip"
-    elif scenario == "length":
-        network.response_headers["content-length"] = "invalid-" + SENSITIVE
-    elif scenario == "charset":
-        network.response_headers["content-type"] = "application/json; charset=utf-7"
-    elif scenario in {"header_size", "stream_size", "aggregate_header", "aggregate_stream"}:
-        network.call_result = {"content": [{"type": "text", "text": SENSITIVE * 100}]}
-        network.chunked_call = scenario.endswith("stream") or scenario == "stream_size"
-        if scenario.startswith("aggregate"):
-            limits = limits.model_copy(update={"maximum_response_bytes": 16384, "maximum_total_bytes": 2048})
-    elif scenario == "protocol":
-        network.raw_body = ("{\"jsonrpc\":\"" + SENSITIVE).encode()
-    elif scenario == "timeout":
-        network.delay = 2
-        limits = limits.model_copy(update={"operation_timeout_seconds": 0.05})
-    elif scenario in {"network", "unexpected"}:
-        async def fail_connect(*arguments: object, **options: object) -> httpcore2.AsyncNetworkStream:
-            if scenario == "network":
-                raise httpcore2.ConnectError(SENSITIVE)
-            raise RuntimeError(SENSITIVE)
-        monkeypatch.setattr(network, "connect_tcp", fail_connect)
-    elif scenario == "unexpected_tool_call":
-        original_write = ScriptedStream.write
 
-        async def fail_tool_call(stream: ScriptedStream, buffer: bytes, timeout: float | None = None) -> None:
-            previous_request_count = len(network.requests)
-            await original_write(stream, buffer, timeout)
-            if len(network.requests) > previous_request_count and network.requests[-1][2].get("method") == "tools/call":
-                raise RuntimeError(SENSITIVE)
-
-        monkeypatch.setattr(ScriptedStream, "write", fail_tool_call)
-    elif scenario == "cleanup":
-        network.status = 503
-        async def fail_close(self: object) -> None:
-            raise RuntimeError(SENSITIVE)
-        monkeypatch.setattr("umbod.core.connectors.downstream_mcp.adapters.personal_runtime.http.PersonalHttpTransport.aclose", fail_close)
-    if scenario in {"inventory_snapshot", "inventory_cleanup_timeout", "cleanup_timeout"}:
-        network.session = True
-        network.cleanup_status = 204
-    if scenario in {"inventory_snapshot", "inventory_cleanup_timeout"}:
-        def fail_inventory_mapping(tool: types.Tool) -> DiscoveredTool:
-            raise RuntimeError(SENSITIVE)
-        monkeypatch.setattr("umbod.infrastructure.mcp_client.personal_transport.map_sdk_tool", fail_inventory_mapping)
-    if scenario in {"inventory_cleanup_timeout", "cleanup_timeout"}:
-        original_close = PersonalHttpTransport.aclose
-        async def stall_cleanup(bridge: PersonalHttpTransport) -> None:
-            await original_close(bridge)
-            try:
-                await anyio.sleep_forever()
-            finally:
-                cleanup_cancellations.append(True)
-        monkeypatch.setattr(PersonalHttpTransport, "aclose", stall_cleanup)
-    transport = FastMCPPersonalMcpTransport(limits, clock, ScriptedResolver(), lambda: network, ssl.create_default_context(), address_policy=McpAddressPolicy(require_public_ip=True))
+    transport = make_transport(limits, network, ScriptedResolver(), clock=clock)
     runtime = McpPersonalToolRuntime(execution.contexts, runtime_case.bundle.personal_tool_access, transport, lambda: runtime_case.query.now, "https://umbod.example")
     execution = replace(execution, runtime=runtime)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), configured_signals.invocation_completed.send)
