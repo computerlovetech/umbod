@@ -35,6 +35,30 @@
     "expected": {"python.no-contextlib-suppress":{"7":1,"9":1,"11":1,"13":1,"15":1}}
   },
   {
+    "name": "custom-exception-declarations-in-api-source",
+    "path": "api/src/umbod/core/persistence/ports.py",
+    "source": "import builtins\nimport external\n\nclass StorageFailure(Exception): pass\nclass Busy(builtins.RuntimeError): pass\nclass Invalid(Mixin, ValueError): pass\nclass Unavailable(OSError, Mixin): pass\nclass SpecificFailure(StorageFailure): pass\nclass ClientFailure(external.Exception): pass\nclass Unconfirmed(Result): pass\nraise StorageFailure()\n",
+    "expected": {"python.review-custom-exception": {"4": 1, "5": 1, "6": 1, "7": 1}}
+  },
+  {
+    "name": "custom-exception-declaration-in-sdk-source",
+    "path": "packages/umbod-sdk/src/umbod_sdk/cli.py",
+    "source": "class ConnectorFailure(RuntimeError): pass\n",
+    "expected": {"python.review-custom-exception": {"1": 1}}
+  },
+  {
+    "name": "custom-exception-declaration-in-connector-source",
+    "path": "connectors/slack_channel/connector.py",
+    "source": "class ConnectorFailure(RuntimeError): pass\n",
+    "expected": {"python.review-custom-exception": {"1": 1}}
+  },
+  {
+    "name": "custom-exception-declaration-in-connector-test-is-ignored",
+    "path": "connectors/slack_channel/test_connector.py",
+    "source": "class SimulatedFailure(RuntimeError): pass\n",
+    "expected": {}
+  },
+  {
     "name": "catch-all-handlers",
     "source": "try: operation()\nexcept OSError: recover()\nexcept Exception as error: recover()\nelse: complete()\nfinally: close()\n\ntry: operation()\nexcept builtins.BaseException: recover()\n\ntry: operation()\nexcept (\n    OSError,\n    Exception,\n) as error: recover()\n\ntry: operation()\nexcept (BaseException): recover()\n\ntry: operation()\nexcept* Exception as error: recover()\n",
     "expected": {"python.no-catch-all": {"8": 1, "11": 1, "17": 1, "20": 1}}

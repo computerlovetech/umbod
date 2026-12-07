@@ -3,9 +3,9 @@ rules:
     languages: [python]
     severity: WARNING
     message: >-
-      Do not ignore exceptions. Remove the handler to let the failure propagate, or re-raise the
-      original exception after cleanup. At a boundary, translate a specific exception into a
-      chained exception or an explicit typed error result. Do not suppress the failure or report success.
+      This handler discards the failure. Remove it to let the exception propagate, or re-raise the
+      original after cleanup. If the failure is expected and callers can act on it, catch the
+      specific exception and translate it into a safe, explicit failure outcome.
     patterns:
       - pattern: pass
       - pattern-regex: |-
@@ -101,18 +101,47 @@ rules:
     languages: [python]
     severity: WARNING
     message: >-
-      Do not use contextlib.suppress. Let the failure propagate, re-raise the original exception
-      after cleanup, or translate a specific exception at a boundary into a chained exception or
-      an explicit typed error result. Do not ignore the failure or report success.
+      This suppresses the exception and continues as if the operation completed. Let the failure
+      propagate, or use a narrow handler that makes the intended recovery or failure outcome
+      explicit. Do not report the failed operation as successful.
     pattern: contextlib.suppress
+
+  - id: python.review-custom-exception
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Before introducing a custom exception, decide what it represents. A custom exception is
+      appropriate when an adapter translates a known external failure into a stable,
+      driver-independent error defined by the port. If this is an expected outcome of the
+      operation that callers should branch on, model it as a typed result and return it instead
+      of raising. Let unexpected exceptions propagate rather than turning them into normal results.
+    paths:
+      include:
+        - '**/api/src/umbod/**/*.py'
+        - '**/umbod-sdk/src/umbod_sdk/**/*.py'
+        - '**/connectors/**/*.py'
+      exclude:
+        - '**/tests/**'
+        - '**/test_*.py'
+        - '**/*_test.py'
+    patterns:
+      - pattern: |
+          class $EXCEPTION(..., $BASE, ...):
+              ...
+      - metavariable-regex:
+          metavariable: $BASE
+          regex: '^(?:builtins\.)?(?:Exception|BaseException|RuntimeError|ValueError|TypeError|OSError|TimeoutError|LookupError|KeyError|PermissionError)$'
+      - focus-metavariable: $EXCEPTION
 
   - id: python.no-catch-all
     languages: [python]
     severity: WARNING
     message: >-
-      Catch specific exceptions for expected failures. For cleanup, re-raise with bare raise.
-      A final except Exception after a more specific handler must not silently discard the error.
-      At a deliberate boundary, record sanitized failure evidence and justify any rule-specific suppression.
+      Catch only failures this operation knows how to handle. Let unexpected exceptions and
+      cancellation propagate. If you catch broadly for cleanup, re-raise the original. Keep a broad
+      fallback only at an intentional boundary: record sanitized failure evidence and return an
+      outcome that reflects what failed. Do not turn an unexpected failure into “not found,” an
+      empty result, or success.
     patterns:
       - pattern-regex: |-
           (?mx)
