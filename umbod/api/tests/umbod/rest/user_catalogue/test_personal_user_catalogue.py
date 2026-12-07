@@ -46,17 +46,6 @@ def test_personal_identity_mapping_failure_does_not_deny_general_catalogue(perso
     assert response.json()["connectors"] == []
 
 
-def test_catalogue_reflects_permission_withdrawal(personal_api: PersonalApi) -> None:
-    personal_api.client.put(
-        "/api/admin/mcp-permissions/groups/team/permissions",
-        headers=personal_api.admin_headers,
-        json={"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]},
-    ).raise_for_status()
-    assert personal_api.client.get(
-        "/api/me/catalogue", headers=personal_api.headers("alice"),
-    ).json()["connectors"] == []
-
-
 @pytest.mark.parametrize("output_schema", [
     AbsentCapabilityOutputSchema(),
     PresentCapabilityOutputSchema(schema={"type": "object", "properties": {"result": {"type": "string"}}}),

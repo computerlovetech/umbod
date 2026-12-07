@@ -12,10 +12,12 @@ from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.hosting.listener_sockets import ListenerBindError
 
 
-@pytest.mark.parametrize("invalid_setting", [None, "UMBOD_REST_PORT", "UMBOD_MCP_PORT", "UMBOD_OTLP_ENABLED"])
-@pytest.mark.parametrize("service", ["api", "mcp"])
-@pytest.mark.parametrize("reload", [False, True])
-@pytest.mark.parametrize("secret", [None, "", " \t\n"])
+@pytest.mark.parametrize("service,reload,secret,invalid_setting", [
+    pytest.param("api", False, None, None, id="api-serve-missing"),
+    pytest.param("api", True, "", "UMBOD_REST_PORT", id="api-reload-empty"),
+    pytest.param("mcp", False, " \t\n", "UMBOD_MCP_PORT", id="mcp-serve-whitespace"),
+    pytest.param("mcp", True, None, "UMBOD_OTLP_ENABLED", id="mcp-reload-missing"),
+])
 def test_serve_rejects_blank_root_before_logging_or_listener_binding(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

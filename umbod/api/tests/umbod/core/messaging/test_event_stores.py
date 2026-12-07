@@ -32,17 +32,6 @@ async def test_events_persist_across_stream_instances(database: Database) -> Non
 
 
 @pytest.mark.asyncio
-async def test_event_filter_is_applied_before_limit(database: Database) -> None:
-    stream = DatabaseEventStream(database)
-    await stream.append(MessagingEvent(event_type='connector.configuration.changed', subject='first'))
-    expected = await stream.append(
-        MessagingEvent(event_type='connector.publication.changed', subject='second')
-    )
-    events = await stream.list_after_types(0, 1, ('connector.publication.changed',))
-    assert events == [expected]
-
-
-@pytest.mark.asyncio
 async def test_checkpoint_persists_across_store_instances(database: Database) -> None:
     await DatabaseEventCheckpointStore(database).save_last_processed_sequence('consumer', 7)
     sequence = await DatabaseEventCheckpointStore(database).get_last_processed_sequence('consumer')

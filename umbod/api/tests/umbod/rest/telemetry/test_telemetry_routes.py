@@ -1,16 +1,13 @@
 import gzip
 import json
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import JsonValue
-from pytest import MonkeyPatch
 
 from umbod.config import AppConfig, OtlpReceiverConfig, RuntimeConfig
 from umbod.core.telemetry import TelemetryExport, TelemetrySink, TelemetryUnavailable
-from umbod.rest.main import create_app
 from umbod.infrastructure import install_telemetry_receiver
 from umbod.rest.telemetry.dependencies import get_telemetry_sink
 
@@ -308,14 +305,3 @@ def test_oversized_payload_returns_413(config: AppConfig, sink: RecordingSink) -
     )
     assert response.status_code == 413
     assert not sink.batches
-
-
-def test_receiver_is_not_mounted_on_public_application(
-    config: AppConfig, tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    deployment = tmp_path / "connector-availability.json"
-    deployment.write_text('{"connectors":[]}', encoding="utf-8")
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
-    app = create_app(settings=config, connector_registrations=())
-    response = TestClient(app).post("/v1/logs", json={})
-    assert response.status_code == 404

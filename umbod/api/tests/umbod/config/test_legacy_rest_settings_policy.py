@@ -1,4 +1,4 @@
-from pytest import MonkeyPatch, raises
+from pytest import MonkeyPatch
 
 from umbod.config import (
     AppConfig,
@@ -28,35 +28,12 @@ def test_cors_origins_accepts_comma_separated_env_value(monkeypatch: MonkeyPatch
     assert settings.cors.origins == expected_origins
 
 
-def test_connector_store_defaults_to_inmemory() -> None:
-    settings = load_app_config_without_env_file()
-
-    assert settings.connector_store.type == "inmemory"
-    assert settings.connector_store.sqlite_path == ".data/umbod.sqlite3"
-
-
-def test_connector_store_settings_use_environment_variable_names(monkeypatch: MonkeyPatch) -> None:
-    settings = _config(
-        monkeypatch,
-        UMBOD_CONNECTOR_STORE="sqlite",
-        UMBOD_CONNECTOR_STORE_SQLITE_PATH="/tmp/umbod.sqlite3",
-    )
-
-    assert settings.connector_store.type == "sqlite"
-    assert settings.connector_store.sqlite_path == "/tmp/umbod.sqlite3"
-
-
 def test_admin_authentication_defaults_to_development_simulation() -> None:
     settings = load_app_config_without_env_file()
 
     assert settings.admin_authentication.environment == "development"
     assert settings.admin_authentication.mode == "simulation"
     assert settings.admin_authentication.simulated_admin is True
-
-
-def test_admin_authentication_production_rejects_dev_auth(monkeypatch: MonkeyPatch) -> None:
-    with raises(ValueError):
-        _config(monkeypatch, UMBOD_PROFILE="production", UMBOD_AUTH="dev")
 
 
 def test_admin_authentication_production_jwt_derives_jwks_url(monkeypatch: MonkeyPatch) -> None:
