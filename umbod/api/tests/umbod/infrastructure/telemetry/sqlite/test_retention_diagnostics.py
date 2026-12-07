@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
@@ -9,30 +8,41 @@ import aiosqlite
 import pytest
 
 from umbod.config.app import AppConfig
+from umbod.config.defaults import TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS
 from umbod.core.signals import Signal
-from umbod.core.telemetry.analytics import TelemetryAnalyticsRuntime
+from umbod.core.telemetry.analytics import TelemetryAnalyticsRuntime, TelemetryAnalyticsUnavailable
 from umbod.infrastructure.telemetry.composition import (
-    create_configured_analytics_runtime,
-    create_sqlite_analytics_runtime,
+    create_configured_analytics_runtime_with_schedule,
+    create_sqlite_analytics_runtime_with_schedule,
 )
-from umbod.infrastructure.telemetry.sqlite import database
 from umbod.infrastructure.telemetry.sqlite.database import SqliteAnalyticsRuntime
+from umbod.infrastructure.telemetry.sqlite.retention import utc_now
 from umbod.infrastructure.telemetry.sqlite.retention_events import (
     ArchiveRetentionEvent,
     ArchiveRetentionOutcome,
 )
+from umbod.infrastructure.telemetry.sqlite.retention_worker import ArchiveRetentionSchedule, ArchiveRetentionWorker
+from umbod.infrastructure.telemetry.sqlite.schema import ensure_schema
 from umbod.logging import OpenTelemetryJsonFormatter
 
 
-class SweepSchedule:
+class ManualSweepSchedule:
     def __init__(self) -> None:
+        self._now = 100.0
         self.delays: asyncio.Queue[float] = asyncio.Queue()
         self.resume = asyncio.Event()
+
+    def now(self) -> float:
+        return self._now
+
+    def advance(self, elapsed: float) -> None:
+        self._now += elapsed
 
     async def sleep(self, delay: float) -> None:
         self.delays.put_nowait(delay)
         await self.resume.wait()
         self.resume.clear()
+        self.advance(delay)
 
 
 class FailedReceivers:
@@ -43,49 +53,64 @@ class FailedReceivers:
         self.names.append(receiver_name)
 
 
-def _configured_runtime(path: Path) -> TelemetryAnalyticsRuntime:
-    return create_configured_analytics_runtime(AppConfig.model_validate({
+def _configured_runtime(path: Path, schedule: ArchiveRetentionSchedule) -> TelemetryAnalyticsRuntime:
+    config = AppConfig.model_validate({
         "telemetry_analytics": {"enabled": True, "sqlite_path": str(path)},
-    }))
+    })
+    return create_configured_analytics_runtime_with_schedule(config, schedule)
 
 
-def _explicit_runtime(path: Path) -> TelemetryAnalyticsRuntime:
-    return create_sqlite_analytics_runtime(path, ())
+def _explicit_runtime(path: Path, schedule: ArchiveRetentionSchedule) -> TelemetryAnalyticsRuntime:
+    return create_sqlite_analytics_runtime_with_schedule(path, (), schedule)
+
+
+async def _seed_archive_with_expiry_blocked(path: Path) -> None:
+    async with aiosqlite.connect(path) as connection:
+        await connection.execute("BEGIN IMMEDIATE")
+        await ensure_schema(connection)
+        await connection.execute(
+            "INSERT INTO analytics_raw_batches "
+            "(raw_payload, encoding, received_at_us, owner_id) VALUES (?, ?, ?, ?)",
+            (b"{}", "json", 0, "archive-owner"),
+        )
+        diagnostic = f"{path}: private-archive-payload".replace("'", "''")
+        await connection.execute(
+            "CREATE TRIGGER reject_expiry BEFORE DELETE ON analytics_raw_batches "
+            f"BEGIN SELECT RAISE(ABORT, '{diagnostic}'); END"
+        )
+        await connection.commit()
+
+
+async def _unblock_expiry(path: Path) -> None:
+    async with aiosqlite.connect(path) as connection:
+        await connection.execute("DROP TRIGGER reject_expiry")
+        await connection.commit()
 
 
 @pytest.mark.asyncio
-async def test_failure_streaks_preserve_readiness_and_switch_between_retry_and_normal_schedule(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    outcomes = iter((False, False, True, True, False, True))
-    schedule = SweepSchedule()
+async def test_worker_reports_failure_streaks_and_schedules_from_each_sweep_start() -> None:
+    attempts = iter(((False, 7), (False, 65), (True, 41), (True, 0), (False, 3), (True, 11)))
+    schedule = ManualSweepSchedule()
     events: list[ArchiveRetentionEvent] = []
-    failures = FailedReceivers()
-    signal = Signal[ArchiveRetentionEvent](failures)
-
-    async def sweep(connection: aiosqlite.Connection, cutoff_us: int) -> None:
-        if not next(outcomes):
-            raise sqlite3.OperationalError("private path and archive payload")
-
-    def fail_receiver(event: ArchiveRetentionEvent) -> None:
-        raise RuntimeError("receiver unavailable")
-
-    monkeypatch.setattr(database, "expire_raw_archives", sweep)
-    monkeypatch.setattr(database, "sleep", schedule.sleep)
-    signal.connect("failing-observer", fail_receiver)
+    signal = Signal[ArchiveRetentionEvent](FailedReceivers())
     signal.connect("recording-observer", events.append)
-    runtime = SqliteAnalyticsRuntime(tmp_path / "analytics.sqlite3", (), retention_events=signal)
+
+    async def sweep() -> None:
+        succeeded, elapsed = next(attempts)
+        schedule.advance(elapsed)
+        if not succeeded:
+            raise TelemetryAnalyticsUnavailable("Sweep unavailable")
+
+    worker = ArchiveRetentionWorker(sweep, signal, schedule, interval_seconds=3600, retry_seconds=60)
+    task = asyncio.create_task(worker.run(await worker.sweep_once()))
     try:
         async with asyncio.timeout(5):
-            await runtime.ensure_ready()
-            async with runtime.ready_connection():
-                assert events == [ArchiveRetentionEvent(ArchiveRetentionOutcome.FAILURE, 1)]
-            for index, expected in enumerate((60, 60, 3600, 3600, 60, 3600)):
-                if index:
-                    schedule.resume.set()
-                assert await schedule.delays.get() == pytest.approx(expected, abs=5)
+            for delay in (53, 0, 3559, 3600, 57, 3589):
+                assert await schedule.delays.get() == delay
+                schedule.resume.set()
     finally:
-        await runtime.shutdown()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     assert events == [
         ArchiveRetentionEvent(ArchiveRetentionOutcome.FAILURE, 1),
@@ -93,34 +118,69 @@ async def test_failure_streaks_preserve_readiness_and_switch_between_retry_and_n
         ArchiveRetentionEvent(ArchiveRetentionOutcome.FAILURE, 1),
         ArchiveRetentionEvent(ArchiveRetentionOutcome.RECOVERY, 1),
     ]
-    assert failures.names == ["failing-observer"] * 4
+
+
+@pytest.mark.asyncio
+async def test_failed_initial_sqlite_sweep_and_observer_leave_runtime_ready(tmp_path: Path) -> None:
+    path = tmp_path / "analytics.sqlite3"
+    await _seed_archive_with_expiry_blocked(path)
+    schedule = ManualSweepSchedule()
+    events: list[ArchiveRetentionEvent] = []
+    failures = FailedReceivers()
+    signal = Signal[ArchiveRetentionEvent](failures)
+
+    def fail_receiver(event: ArchiveRetentionEvent) -> None:
+        raise RuntimeError("receiver unavailable")
+
+    signal.connect("failing-observer", fail_receiver)
+    signal.connect("recording-observer", events.append)
+    runtime = SqliteAnalyticsRuntime.with_retention_schedule(
+        path,
+        (),
+        TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS,
+        utc_now,
+        retention_events=signal,
+        retention_schedule=schedule,
+    )
+    try:
+        async with asyncio.timeout(5):
+            await runtime.ensure_ready()
+            assert events == [ArchiveRetentionEvent(ArchiveRetentionOutcome.FAILURE, 1)]
+            async with runtime.ready_connection() as connection:
+                async with connection.execute("SELECT id FROM analytics_raw_batches") as cursor:
+                    assert await cursor.fetchone() is not None
+            assert await schedule.delays.get() == 60
+            await _unblock_expiry(path)
+            schedule.resume.set()
+            assert await schedule.delays.get() == 3600
+    finally:
+        await runtime.shutdown()
+
+    assert events == [
+        ArchiveRetentionEvent(ArchiveRetentionOutcome.FAILURE, 1),
+        ArchiveRetentionEvent(ArchiveRetentionOutcome.RECOVERY, 1),
+    ]
+    assert failures.names == ["failing-observer", "failing-observer"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("create_runtime", [_configured_runtime, _explicit_runtime])
 async def test_sqlite_runtime_logs_only_safe_archive_retention_fields(
-    create_runtime: Callable[[Path], TelemetryAnalyticsRuntime],
+    create_runtime: Callable[[Path, ArchiveRetentionSchedule], TelemetryAnalyticsRuntime],
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     path = tmp_path / "private-database-name.sqlite3"
-    schedule = SweepSchedule()
-    outcomes = iter((False, True))
-
-    async def sweep(connection: aiosqlite.Connection, cutoff_us: int) -> None:
-        if not next(outcomes):
-            raise sqlite3.OperationalError(f"{path}: private-archive-payload")
-
-    monkeypatch.setattr(database, "expire_raw_archives", sweep)
-    monkeypatch.setattr(database, "sleep", schedule.sleep)
+    await _seed_archive_with_expiry_blocked(path)
+    schedule = ManualSweepSchedule()
     logger_name = "umbod.telemetry.analytics.retention"
     caplog.set_level(logging.INFO, logger=logger_name)
-    runtime = create_runtime(path)
+    runtime = create_runtime(path, schedule)
     try:
         async with asyncio.timeout(5):
             await runtime.ensure_ready()
             await schedule.delays.get()
+            await _unblock_expiry(path)
             schedule.resume.set()
             await schedule.delays.get()
     finally:
@@ -131,7 +191,7 @@ async def test_sqlite_runtime_logs_only_safe_archive_retention_fields(
     for value in serialized:
         assert str(path) not in value
         assert "private-archive-payload" not in value
-        assert "OperationalError" not in value
+        assert "IntegrityError" not in value
     failure, recovery = map(json.loads, serialized)
     shared_attributes = {
         "event.name": "telemetry.analytics.archive_retention",
