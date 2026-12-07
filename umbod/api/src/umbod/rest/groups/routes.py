@@ -82,12 +82,12 @@ async def update_group(
     request: UpdateGroupMetadata,
     management: Annotated[GroupManagementService, Depends(get_group_management)],
 ) -> Group:
-    try:
-        return await management.update_group_metadata(group_id, request)
-    except GroupNotFound as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
-    except GroupRevisionConflict as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+    result = await management.update_group_metadata(group_id, request)
+    if isinstance(result, GroupNotFound):
+        raise HTTPException(status_code=404, detail="Group not found")
+    if isinstance(result, GroupRevisionConflict):
+        raise HTTPException(status_code=409, detail="Group metadata revision is stale")
+    return result
 
 
 @router.delete("", status_code=204)
@@ -107,8 +107,7 @@ async def delete_group(
 
 
 async def _delete_group(group_id: str, management: GroupManagementService) -> Response:
-    try:
-        await management.delete_group(group_id)
-    except GroupInUse as error:
-        raise HTTPException(status_code=409, detail=str(error)) from error
+    result = await management.delete_group(group_id)
+    if isinstance(result, GroupInUse):
+        raise HTTPException(status_code=409, detail=result.message)
     return Response(status_code=204)

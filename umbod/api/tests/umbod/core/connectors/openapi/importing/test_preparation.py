@@ -6,6 +6,7 @@ from umbod.core.connectors.openapi.importing import (
     OpenApiServerSelectionRequired,
 )
 from umbod.core.connectors.openapi.management import ImportOpenApiCatalog
+from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 
 
 def _request(server_urls: tuple[str, ...]) -> ImportOpenApiCatalog:
@@ -22,10 +23,12 @@ def _request(server_urls: tuple[str, ...]) -> ImportOpenApiCatalog:
             }
         },
     }
+    candidate = InMemoryOpenApiCandidateImporter().import_candidate(source_document)
+    assert isinstance(candidate, ImportedOpenApiCandidate), candidate
     return ImportOpenApiCatalog(
         connector_id="inventory",
         source_document=source_document,
-        candidate=InMemoryOpenApiCandidateImporter().import_candidate(source_document),
+        candidate=candidate,
         approved_hosts=("api.example.test",),
     )
 

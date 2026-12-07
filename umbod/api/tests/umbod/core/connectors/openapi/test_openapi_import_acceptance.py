@@ -3,14 +3,16 @@ from typing import Any
 
 import pytest
 
-from umbod.core.connectors.openapi.errors import OpenApiCandidateValidationError
+from umbod.core.connectors.openapi.errors import OpenApiCandidateRejected, OpenApiValidationIssue
 from umbod.core.connectors.openapi.importing import (
     InMemoryOpenApiCandidateImporter,
     OpenApiCandidateImporter,
 )
 from umbod.core.connectors.openapi.models import (
     ArraySchema,
+    ImportedOpenApiCandidate,
     ObjectSchema,
+    OpenApiMetadata,
     PrimitiveSchema,
 )
 
@@ -19,6 +21,12 @@ Candidate = dict[str, Any]
 
 def _importer() -> OpenApiCandidateImporter:
     return InMemoryOpenApiCandidateImporter()
+
+
+def _import_valid_candidate(candidate: object) -> ImportedOpenApiCandidate:
+    imported = _importer().import_candidate(candidate)
+    assert isinstance(imported, ImportedOpenApiCandidate), imported
+    return imported
 
 
 def _candidate(paths: dict[str, Any]) -> Candidate:
@@ -34,13 +42,13 @@ def _operation(operation_id: str) -> dict[str, Any]:
 
 
 def _issues(candidate: object) -> set[tuple[str, tuple[str | int, ...]]]:
-    with pytest.raises(OpenApiCandidateValidationError) as captured:
-        _importer().import_candidate(candidate)
-    return {(issue.code, issue.location) for issue in captured.value.issues}
+    rejected = _importer().import_candidate(candidate)
+    assert isinstance(rejected, OpenApiCandidateRejected)
+    return {(issue.code, issue.location) for issue in rejected.issues}
 
 
 def test_imports_minimal_document_metadata_and_normalizes_absent_values() -> None:
-    imported = _importer().import_candidate(_candidate({"/pets": {"get": _operation("listPets")}}))
+    imported = _import_valid_candidate(_candidate({"/pets": {"get": _operation("listPets")}}))
 
     assert imported.metadata.title == "Pets"
     assert imported.metadata.version == "1.2.3"
@@ -65,7 +73,7 @@ def test_normalizes_operation_contract() -> None:
         }
     )
 
-    endpoint = _importer().import_candidate(candidate).endpoints[0]
+    endpoint = _import_valid_candidate(candidate).endpoints[0]
 
     assert (endpoint.operation_id, endpoint.method, endpoint.path) == (
         "replacePet",
@@ -79,7 +87,7 @@ def test_normalizes_operation_contract() -> None:
     "method", ["get", "put", "post", "delete", "options", "head", "patch", "trace"]
 )
 def test_supports_every_openapi_http_method(method: str) -> None:
-    imported = _importer().import_candidate(_candidate({"/resource": {method: _operation(method)}}))
+    imported = _import_valid_candidate(_candidate({"/resource": {method: _operation(method)}}))
 
     assert imported.endpoints[0].method == method
 
@@ -92,7 +100,7 @@ def test_orders_endpoints_by_path_then_fixed_method_order() -> None:
         }
     )
 
-    imported = _importer().import_candidate(candidate)
+    imported = _import_valid_candidate(candidate)
 
     assert [(endpoint.path, endpoint.method) for endpoint in imported.endpoints] == [
         ("/a", "post"),
@@ -125,8 +133,7 @@ def test_normalizes_path_and_query_parameters_and_explicit_schema_variants() -> 
     }
 
     parameters = (
-        _importer()
-        .import_candidate(_candidate({"/pets/{petId}": {"get": operation}}))
+        _import_valid_candidate(_candidate({"/pets/{petId}": {"get": operation}}))
         .endpoints[0]
         .parameters
     )
@@ -159,7 +166,7 @@ def test_imports_header_parameters_and_root_https_server_candidates() -> None:
     )
     candidate["servers"] = [{"url": "https://api.example.test/v1"}]
 
-    imported = _importer().import_candidate(candidate)
+    imported = _import_valid_candidate(candidate)
 
     assert imported.server_candidates == ("https://api.example.test/v1",)
     assert imported.endpoints[0].parameters[0].location == "header"
@@ -220,7 +227,7 @@ def test_omits_parameter_serialization_outside_deterministic_defaults(
     parameter["schema"] = {"type": "string"}
     operation = _operation("search") | {"parameters": [parameter]}
 
-    imported = _importer().import_candidate(_candidate({"/search": {"get": operation}}))
+    imported = _import_valid_candidate(_candidate({"/search": {"get": operation}}))
 
     assert field
     assert imported.endpoints[0].parameters == ()
@@ -255,7 +262,7 @@ def test_accepts_explicit_standard_parameter_serialization_defaults() -> None:
         ]
     }
 
-    imported = _importer().import_candidate(_candidate({"/pets/{id}": {"get": operation}}))
+    imported = _import_valid_candidate(_candidate({"/pets/{id}": {"get": operation}}))
 
     assert [parameter.location for parameter in imported.endpoints[0].parameters] == [
         "path",
@@ -293,7 +300,7 @@ def test_merges_path_parameters_with_operation_override() -> None:
         }
     )
 
-    parameters = _importer().import_candidate(candidate).endpoints[0].parameters
+    parameters = _import_valid_candidate(candidate).endpoints[0].parameters
 
     assert [(parameter.name, parameter.description) for parameter in parameters] == [
         ("petId", "path"),
@@ -325,7 +332,7 @@ def test_normalizes_json_request_and_response_bodies() -> None:
         },
     }
 
-    endpoint = _importer().import_candidate(_candidate({"/pets": {"post": operation}})).endpoints[0]
+    endpoint = _import_valid_candidate(_candidate({"/pets": {"post": operation}})).endpoints[0]
 
     assert [
         (body.media_type, body.required, body.description) for body in endpoint.request_bodies
@@ -409,7 +416,7 @@ def test_rejects_missing_and_duplicate_operation_ids() -> None:
 
 
 def test_accepts_empty_paths() -> None:
-    imported = _importer().import_candidate(_candidate({}))
+    imported = _import_valid_candidate(_candidate({}))
 
     assert imported.endpoints == ()
 
@@ -502,14 +509,25 @@ def test_reports_operation_id_findings_deterministically_alongside_other_errors(
         }
     )
 
-    with pytest.raises(OpenApiCandidateValidationError) as captured:
-        _importer().import_candidate(candidate)
+    rejected = _importer().import_candidate(candidate)
 
-    assert [(issue.code, issue.location) for issue in captured.value.issues] == [
+    assert isinstance(rejected, OpenApiCandidateRejected)
+    assert [(issue.code, issue.location) for issue in rejected.issues] == [
         ("invalid_responses", ("paths", "/a", "get", "responses")),
         ("missing_operation_id", ("paths", "/a", "post", "operationId")),
         ("duplicate_operation_id", ("paths", "/b", "post", "operationId")),
     ]
+
+
+def test_missing_metadata_without_validation_issues_is_an_invariant_failure() -> None:
+    class BrokenMetadataImporter(InMemoryOpenApiCandidateImporter):
+        def _parse_metadata(
+            self, raw_info: object, issues: list[OpenApiValidationIssue]
+        ) -> OpenApiMetadata | None:
+            return None
+
+    with pytest.raises(RuntimeError, match="no metadata or validation issues"):
+        BrokenMetadataImporter().import_candidate(_candidate({}))
 
 
 def test_accepts_local_schema_references_and_composition() -> None:
@@ -525,7 +543,7 @@ def test_accepts_local_schema_references_and_composition() -> None:
     candidate = _candidate({"/search": {"get": operation}})
     candidate["components"] = {"schemas": {"Pet": {"type": "string"}}}
 
-    imported = _importer().import_candidate(candidate)
+    imported = _import_valid_candidate(candidate)
 
     assert imported.endpoints[0].request_bodies[0].capability_schema.type == "composition"
 

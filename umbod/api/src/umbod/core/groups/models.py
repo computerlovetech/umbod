@@ -1,4 +1,5 @@
-from typing import Annotated
+from dataclasses import dataclass
+from typing import Annotated, ClassVar
 
 from pydantic import (
     ConfigDict,
@@ -68,13 +69,16 @@ class UpdateGroupMetadata(Model):
     expected_revision: GroupRevision
 
 
-class GroupInUse(Exception):
+@dataclass(frozen=True, slots=True)
+class GroupInUse:
+    message: ClassVar[str] = "Remove group permissions and ownership before deleting this group."
+
+
+@dataclass(frozen=True, slots=True)
+class GroupNotFound:
     pass
 
 
-class GroupNotFound(Exception):
-    pass
-
-
-class GroupRevisionConflict(Exception):
+@dataclass(frozen=True, slots=True)
+class GroupRevisionConflict:
     pass

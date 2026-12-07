@@ -9,11 +9,13 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from starlette.routing import Mount
 
+from umbod.core.connectors.openapi.errors import OpenApiPermissionGrantConflict
 from umbod.core.connectors.openapi.importing import DefaultOpenApiImportPreparer, InMemoryOpenApiCandidateImporter
 from umbod.core.connectors.openapi.management import OpenApiBearerConfiguration, OpenApiConfigurationPort, OpenApiConfigurationStatus, OpenApiConnectorManagementService
 from umbod.core.connectors.openapi.management.models import CreateOpenApiConnector, ImportOpenApiCatalog, OpenApiConnector, OpenApiConnectorCatalog
 from umbod.core.connectors.openapi.management.setup import OpenApiConnectorSetupService
 from umbod.core.connectors.openapi.management.setup_ports import OpenApiConnectorSetupPort
+from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 from umbod.rest.connectors.openapi.dependencies import get_openapi_configuration_port, get_openapi_connector_management_service, get_openapi_connector_setup_port
 from umbod.core.icons import (
     Favicon, FaviconDiscovery, FaviconDiscoveryRequest, FaviconDiscoveryResult,
@@ -99,10 +101,81 @@ def test_invalid_setup_leaves_no_connector_and_does_not_reflect_secrets(
     payload.update(updates)
     response = client.post("/api/admin/connectors/openapi/setup", json=payload)
     assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "openapi_setup_invalid_request"}}
     assert discovery.requests == []
     assert "secret-token-not-for-errors" not in response.text
     assert "do-not-reflect" not in response.text
     assert client.get("/api/admin/connectors/openapi").json() == {"connectors": []}
+
+
+@pytest.mark.parametrize("failure_point", ["prepare", "create_connector"])
+def test_setup_does_not_report_unexpected_validation_like_errors_as_invalid_input(
+    client: TestClient, payload: dict[str, object], monkeypatch: pytest.MonkeyPatch,
+    failure_point: str,
+) -> None:
+    def fail_prepare(self: DefaultOpenApiImportPreparer, request: ImportOpenApiCatalog) -> None:
+        raise ValueError("private preparation details")
+
+    async def fail_create(self: OpenApiConnectorManagementService, request: CreateOpenApiConnector) -> None:
+        raise ValueError("private persistence details")
+
+    if failure_point == "prepare":
+        monkeypatch.setattr(DefaultOpenApiImportPreparer, "prepare", fail_prepare)
+    else:
+        monkeypatch.setattr(OpenApiConnectorManagementService, "create_connector", fail_create)
+
+    response = client.post("/api/admin/connectors/openapi/setup", json=payload)
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": {"code": "openapi_setup_failed"}}
+    assert client.get("/api/admin/connectors/openapi").json() == {"connectors": []}
+
+
+def test_import_does_not_disclose_unexpected_validation_like_errors(
+    app: FastAPI, client: TestClient, payload: dict[str, object], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    existing = client.post("/api/admin/connectors/openapi/setup", json=payload)
+    assert existing.status_code == 201
+    connector_id = existing.json()["connector_id"]
+
+    async def fail_import(self: OpenApiConnectorManagementService, request: ImportOpenApiCatalog) -> None:
+        raise ValueError("private persistence details")
+
+    monkeypatch.setattr(OpenApiConnectorManagementService, "import_catalog", fail_import)
+    response = TestClient(app, raise_server_exceptions=False).post(
+        f"/api/admin/connectors/openapi/{connector_id}/imports",
+        json={"document": payload["document"], "approved_hosts": payload["approved_hosts"]},
+    )
+
+    assert response.status_code == 500
+    assert "private persistence details" not in response.text
+
+
+@pytest.mark.parametrize("error_type", [ValueError, KeyError])
+def test_unexpected_importer_failures_are_not_client_errors(
+    client: TestClient, payload: dict[str, object], monkeypatch: pytest.MonkeyPatch,
+    error_type: type[Exception],
+) -> None:
+    setup_path = "/api/admin/connectors/openapi/setup"
+    existing = client.post(setup_path, json=payload)
+    assert existing.status_code == 201
+    connector_id = existing.json()["connector_id"]
+
+    def fail_import(
+        importer: InMemoryOpenApiCandidateImporter, candidate: object
+    ) -> ImportedOpenApiCandidate:
+        raise error_type("Unexpected importer failure")
+
+    monkeypatch.setattr(InMemoryOpenApiCandidateImporter, "import_candidate", fail_import)
+    setup = client.post(setup_path, json=payload)
+    assert setup.status_code == 500
+    assert setup.json() == {"detail": {"code": "openapi_setup_failed"}}
+
+    with pytest.raises(error_type, match="Unexpected importer failure"):
+        client.post(
+            f"/api/admin/connectors/openapi/{connector_id}/imports",
+            json={"document": payload["document"], "approved_hosts": payload["approved_hosts"]},
+        )
 
 
 @pytest.mark.parametrize("result, expected_icon_url", [
@@ -181,7 +254,9 @@ class DeleteFailingManagement:
     async def create_connector(self, request: CreateOpenApiConnector) -> OpenApiConnector:
         return await self.service.create_connector(request)
 
-    async def import_catalog(self, request: ImportOpenApiCatalog) -> OpenApiConnectorCatalog:
+    async def import_catalog(
+        self, request: ImportOpenApiCatalog
+    ) -> OpenApiConnectorCatalog | OpenApiPermissionGrantConflict:
         return await self.service.import_catalog(request)
 
     async def get_connector(self, connector_id: str) -> OpenApiConnector:

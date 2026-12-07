@@ -2,11 +2,16 @@ from umbod.core.connectors.downstream_mcp.personal.connections import InMemoryPe
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.core.connectors.downstream_mcp.management import InMemoryDownstreamConnectorUnitOfWork
+from umbod.core.connectors.downstream_mcp.management import (
+    DownstreamConnectorDeleteBlocked,
+    DownstreamConnectorUnitOfWork,
+    InMemoryDownstreamConnectorUnitOfWork,
+)
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, CONNECTOR_HEALTH_TABLE, ConnectorDefinitionStoreService, ConnectorHealthStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
 from tests.persistence_runtime import create_inmemory_runtime
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 import pytest
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, PublicToolNameValidator
 from umbod.core.activation import (
@@ -14,13 +19,16 @@ from umbod.core.activation import (
     CapabilityActivationState,
     CapabilityRef,
 )
-from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, StaticBearerCreateConnectorDefinition, NoAuthCredentialState, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
+from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition, DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, StaticBearerCreateConnectorDefinition, NoAuthCredentialState, StaticBearerConnectorDefinition, StaticBearerCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorUnavailableError
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorCreator, DownstreamConnectorDeleter, DownstreamConnectorPreparation, DownstreamConnectorQueries, DownstreamConnectorUpdater
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, ProbeCapabilities, ProbeResult
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, ReplaceToolCatalog, SaveConnectorDefinition
+
+from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
+from umbod.core.permissions.ports import GroupPermissionReader
 
 class PublicToolIdentitySourceFake:
 
@@ -143,7 +151,7 @@ class DownstreamConnectorFixture:
     async def publish(self, connector_id: str) -> None:
         await self.publisher.publish(connector_id)
 
-    async def delete(self, connector_id: str) -> Any:
+    async def delete(self, connector_id: str) -> ConnectorDefinition | DownstreamConnectorDeleteBlocked:
         return await self.deleter.delete(connector_id)
 
     async def get(self, connector_id: str) -> Any:
@@ -331,6 +339,32 @@ async def test_update_partial_failure_restores_definition_and_credential() -> No
     assert [event.event_type for event in events.events] == ['connector.discovery.changed']
 
 @pytest.mark.asyncio
+async def test_delete_reports_connector_and_tool_grants_before_mutating() -> None:
+    connector_service, _, _, _, _, _, _ = standard_service()
+    await create_configured(connector_service)
+    permissions = AsyncMock(spec=GroupPermissionReader)
+    permissions.list_all_group_permissions.return_value = (
+        GroupPermissionSet(group_id='z-connector', connector_ids=('alpha',), capabilities=()),
+        GroupPermissionSet(
+            group_id='a-tool', connector_ids=(),
+            capabilities=(ConnectorCapabilityRef('alpha', 'tool', 'search'),),
+        ),
+        GroupPermissionSet(
+            group_id='unaffected', connector_ids=('other',),
+            capabilities=(ConnectorCapabilityRef('alpha', 'prompt', 'search'),),
+        ),
+    )
+    unit_of_work = AsyncMock(spec=DownstreamConnectorUnitOfWork)
+    deleter = DownstreamConnectorDeleter(permissions, unit_of_work, connector_service.queries)
+
+    result = await deleter.delete('alpha')
+
+    assert result == DownstreamConnectorDeleteBlocked('alpha', ('a-tool', 'z-connector'))
+    unit_of_work.delete.assert_not_awaited()
+    assert await connector_service.get('alpha') == definition('https://example.test/mcp')
+
+
+@pytest.mark.asyncio
 async def test_delete_partial_failure_restores_all_already_mutated_state() -> None:
     base_catalog = ToolCatalogStoreService(create_inmemory_runtime().database, TOOL_CATALOG_TABLE)
     catalogs = FailOnceProxy(base_catalog, 'delete')
@@ -349,7 +383,7 @@ async def test_complete_delete_allows_clean_recreation() -> None:
     (connector_service, _, _, _, _, publishing, events) = standard_service()
     await create_configured(connector_service)
     await publishing.publish_connector('alpha')
-    await connector_service.delete('alpha')
+    assert await connector_service.delete('alpha') == definition('https://example.test/mcp')
     await connector_service.create(StaticBearerCreateConnectorDefinition(display_name='Alpha', capability_description='Manage downstream tools', endpoint_url='https://example.test/mcp', public_path='/mcp/proxies/alpha', bearer_token='recreated'))
     assert await publishing.is_published('alpha') is False
     assert await publishing.was_previously_published('alpha') is False

@@ -1,7 +1,15 @@
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
-from .models import Group, GroupInstance, RegisterGroupMetadata, UpdateGroupMetadata
+from .models import (
+    Group,
+    GroupInstance,
+    GroupInUse,
+    GroupNotFound,
+    GroupRevisionConflict,
+    RegisterGroupMetadata,
+    UpdateGroupMetadata,
+)
 
 
 class GroupInstanceLookup(Protocol):
@@ -12,16 +20,16 @@ class GroupUsage(Protocol):
     async def is_in_use(self, group_id: str) -> bool: ...
 
 
-class GroupCatalogueSession(GroupUsage, Protocol):
+class GroupCatalogueSession(Protocol):
     async def register(self, group_id: str) -> None: ...
 
     async def register_metadata(self, request: RegisterGroupMetadata) -> None: ...
 
     async def update_metadata(
         self, group_id: str, request: UpdateGroupMetadata
-    ) -> Group: ...
+    ) -> Group | GroupNotFound | GroupRevisionConflict: ...
 
-    async def delete(self, group_id: str) -> None: ...
+    async def delete(self, group_id: str) -> GroupInUse | None: ...
 
 
 class GroupCatalogue(Protocol):

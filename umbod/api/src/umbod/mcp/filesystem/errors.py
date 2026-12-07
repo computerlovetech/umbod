@@ -10,7 +10,7 @@ from umbod.mcp.tools.errors import (
     BuiltinToolApprovalDenied, BuiltinToolAuthorizationDenied, BuiltinToolError, BuiltinToolRejected,
 )
 
-from .deletion.approval_state import FileDeletionApprovalDenied, FileDeletionApprovalUnavailable
+from .deletion.approval_state import FileDeletionApprovalUnavailable
 
 from umbod.core.filesystem.authorization.errors import PermissionDenied
 from umbod.core.filesystem.sharing import InvalidSharingPolicy, SharingPolicyUnavailable
@@ -116,6 +116,10 @@ _ERROR_RETRIES = {
 }
 
 
+def filesystem_delete_approval_denied() -> BuiltinToolApprovalDenied:
+    return BuiltinToolApprovalDenied(_DELETION_APPROVAL_DENIED, details=_DELETION_APPROVAL_DETAILS)
+
+
 @contextmanager
 def filesystem_operation() -> Iterator[None]:
     with filesystem_preflight():
@@ -127,15 +131,11 @@ def filesystem_operation() -> Iterator[None]:
 def filesystem_preflight() -> Iterator[None]:
     try:
         yield
-    except (MCPError, AuthorizationError):
+    except (MCPError, AuthorizationError, BuiltinToolApprovalDenied):
         raise
     except FileDeletionApprovalUnavailable:
         raise BuiltinToolApprovalDenied(
             _DELETION_APPROVAL_UNAVAILABLE, details=_DELETION_APPROVAL_UNAVAILABLE_DETAILS,
-        ) from None
-    except FileDeletionApprovalDenied:
-        raise BuiltinToolApprovalDenied(
-            _DELETION_APPROVAL_DENIED, details=_DELETION_APPROVAL_DETAILS,
         ) from None
     except (PermissionDenied, MissingNode):
         raise BuiltinToolAuthorizationDenied(

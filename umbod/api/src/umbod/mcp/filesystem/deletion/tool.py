@@ -7,11 +7,10 @@ from pydantic import PrivateAttr
 
 from umbod.core.filesystem.errors import RevisionConflict
 
-from .approval_state import FileDeletionApprovalDenied
 from ..argument_errors import argument_json
 from umbod.mcp.responses.progress import operation_completed, operation_started
 
-from ..errors import filesystem_preflight
+from ..errors import filesystem_delete_approval_denied, filesystem_preflight
 from .models import DeleteFileCommand, FileDeletionResult
 from .ports import FileDeletionApproval, FilesystemDeletionApproval
 from ..ports import FilesystemCallerCapture, FilesystemServiceFactory
@@ -60,10 +59,10 @@ class FilesystemDeleteFileTool(Tool):
             if isinstance(approval, InputRequiredToolResult):
                 return approval
             if approval is not FileDeletionApproval.APPROVED:
-                raise FileDeletionApprovalDenied()
+                raise filesystem_delete_approval_denied()
             current_caller = self._callers.capture()
             if current_caller.caller != caller.caller:
-                raise FileDeletionApprovalDenied()
+                raise filesystem_delete_approval_denied()
             operation_started()
             await deletion.delete_file(
                 current_caller, command.node_id, expected_revision=command.expected_revision,

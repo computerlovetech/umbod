@@ -93,17 +93,16 @@ async def test_additive_share_commits_before_independent_group_deletion(
     sharing = asyncio.create_task(gated.share(caller(), context.node.id, command("team", Permission.READ)))
     await asyncio.wait_for(checked.wait(), 5)
 
-    async def delete() -> None:
+    async def delete() -> GroupInUse | None:
         started.set()
-        await create_group_management(second).delete_group("team")
+        return await create_group_management(second).delete_group("team")
 
     deletion = asyncio.create_task(delete())
     await started.wait()
     assert not deletion.done()
     release.set()
     assert (await sharing).changed
-    with pytest.raises(GroupInUse):
-        await deletion
+    assert await deletion == GroupInUse()
     assert group_policies(await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)) == (GroupPolicy(group_id="team", permissions=frozenset({Permission.READ})),)
 
 
@@ -119,8 +118,7 @@ async def test_independent_group_deletion_before_additive_share_prevents_resurre
 
     async def delete() -> None:
         async with catalogue.write() as session:
-            assert not await session.is_in_use("team")
-            await session.delete("team")
+            assert await session.delete("team") is None
             checked.set()
             await release.wait()
 

@@ -5,9 +5,14 @@ from pathlib import Path
 from typing import Literal
 
 import aiosqlite
+from pydantic import ValidationError
 
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
-from umbod.core.telemetry.analytics.backfill import BackfillSelectionLimitExceeded, BackfillWindow
+from umbod.core.telemetry.analytics.backfill import (
+    BackfillSelectionLimitExceeded,
+    BackfillSelectionResult,
+    BackfillWindow,
+)
 from umbod.core.telemetry.analytics.replay import LogArchiveReplay, ReplayBatch, ReplaySummary
 from umbod.async_lifecycle import complete_cleanup
 from umbod.infrastructure.connections.sqlite import open_connection
@@ -49,18 +54,22 @@ class SqliteLogArchiveBackfill:
         self._cutoff_us = cutoff_us
         self._replay = replay
 
-    async def select(self, window: BackfillWindow) -> tuple[ReplayBatch, ...]:
+    async def select(self, window: BackfillWindow) -> BackfillSelectionResult:
+        parameters = (to_microseconds(window.start), to_microseconds(window.end), self._cutoff_us(), window.limit + 1)
         async with _archive_operation():
             async with self._reader.execute(
                 "SELECT id FROM analytics_raw_batches "
                 "WHERE received_at_us >= ? AND received_at_us < ? AND received_at_us > ? "
                 "ORDER BY received_at_us, id LIMIT ?",
-                (to_microseconds(window.start), to_microseconds(window.end), self._cutoff_us(), window.limit + 1),
+                parameters,
             ) as cursor:
                 rows = await cursor.fetchall()
-            if len(rows) > window.limit:
-                raise BackfillSelectionLimitExceeded("Archive selection exceeds the batch limit")
+        if len(rows) > window.limit:
+            return BackfillSelectionLimitExceeded()
+        try:
             return tuple(ReplayBatch(batch_id=row[0]) for row in rows)
+        except ValidationError:
+            raise TelemetryAnalyticsUnavailable("Telemetry archive backfill is unavailable") from None
 
     async def preview(self, batch: ReplayBatch) -> ReplaySummary:
         async with _archive_operation():

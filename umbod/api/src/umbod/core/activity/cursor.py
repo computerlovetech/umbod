@@ -1,14 +1,12 @@
 from base64 import b64decode, b64encode
 from hashlib import sha256
 
+from pydantic import ValidationError
+
 from umbod.core.telemetry.analytics.write_models import OwnedLog
 from umbod.core.usage.models import UsageWindowDays
 
-from .models import ActivityPeriod, SessionCursor, SessionPosition
-
-
-class InvalidSessionCursor(Exception):
-    pass
+from .models import ActivityPeriod, InvalidSessionCursor, SessionCursor, SessionPosition
 
 
 def _binding(owner: OwnedLog) -> str:
@@ -24,11 +22,17 @@ def encode_session_cursor(
     return b64encode(cursor.model_dump_json().encode(), altchars=b'-_').decode('ascii')
 
 
-def decode_session_cursor(token: str, owner: OwnedLog, days: UsageWindowDays, search: str) -> SessionCursor:
+def decode_session_cursor(
+    token: str, owner: OwnedLog, days: UsageWindowDays, search: str,
+) -> SessionCursor | InvalidSessionCursor:
     try:
-        cursor = SessionCursor.model_validate_json(b64decode(token, altchars=b'-_', validate=True))
-    except (ValueError, OverflowError):
-        raise InvalidSessionCursor('Invalid session cursor') from None
+        payload = b64decode(token, altchars=b'-_', validate=True)
+    except ValueError:
+        return InvalidSessionCursor()
+    try:
+        cursor = SessionCursor.model_validate_json(payload)
+    except (ValidationError, OverflowError):
+        return InvalidSessionCursor()
     if (cursor.owner_binding, cursor.days, cursor.search) != (_binding(owner), days, search):
-        raise InvalidSessionCursor('Session cursor does not match the current search')
+        return InvalidSessionCursor()
     return cursor

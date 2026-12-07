@@ -3,6 +3,10 @@ from typing import Literal, Protocol
 from pydantic import ConfigDict, SecretStr
 
 from umbod.core.capabilities.descriptions import CapabilityDescription
+from umbod.core.connectors.openapi.errors import (
+    OpenApiCandidateRejected,
+    OpenApiPermissionGrantConflict,
+)
 from umbod.core.connectors.openapi.management.models import (
     CreateOpenApiConnector,
     ImportOpenApiCatalog,
@@ -27,7 +31,9 @@ class SetupOpenApiConnector(Model):
 class OpenApiSetupManagementPort(Protocol):
     async def create_connector(self, request: CreateOpenApiConnector) -> OpenApiConnector: ...
 
-    async def import_catalog(self, request: ImportOpenApiCatalog) -> OpenApiConnectorCatalog: ...
+    async def import_catalog(
+        self, request: ImportOpenApiCatalog
+    ) -> OpenApiConnectorCatalog | OpenApiPermissionGrantConflict: ...
 
     async def delete_connector(self, connector_id: str) -> None: ...
 
@@ -35,7 +41,9 @@ class OpenApiSetupManagementPort(Protocol):
 
 
 class OpenApiConnectorSetupPort(Protocol):
-    async def setup(self, request: SetupOpenApiConnector) -> OpenApiConnector: ...
+    async def setup(
+        self, request: SetupOpenApiConnector
+    ) -> OpenApiConnector | OpenApiCandidateRejected: ...
 
 
 class OpenApiSetupInvalidRequest(ValueError):

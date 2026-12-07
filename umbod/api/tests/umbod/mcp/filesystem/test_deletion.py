@@ -10,6 +10,7 @@ from fastmcp import Client
 from jsonschema import validate
 
 from umbod.core.callers import AuthenticationProvenance
+from umbod.core.responses import OperationState, RetryAdvice
 from umbod.core.filesystem import (
     AccessGrant, ContentRef, MissingNode, Ownership, OwnershipNotFound, Permission, Principal, PrincipalType,
 )
@@ -20,6 +21,8 @@ from umbod.mcp.connectors.downstream_mcp.provider import reset_request_connector
 from umbod.mcp.filesystem.deletion import FilesystemDeleteFileTool
 from umbod.mcp.filesystem.deletion import FileDeletionApproval, FilesystemDeletionApproval
 from umbod.mcp.filesystem import FilesystemCallerCapture, FilesystemServiceFactory
+from umbod.mcp.responses.progress import operation_progress_context
+from umbod.mcp.tools.errors import BuiltinToolApprovalDenied
 
 from .conftest import FilesystemMcp, caller_snapshot
 from .test_browsing import create_node
@@ -315,6 +318,22 @@ async def test_each_delete_recaptures_after_approval_and_creates_a_fresh_operati
         service.delete_file.assert_awaited_once_with(
             dependencies.callers.capture.return_value, dependencies.node.id, expected_revision=revision,
         )
+
+
+@pytest.mark.asyncio
+async def test_approval_denial_stops_before_mutation(
+    deletion_dependencies: DeletionDependencies,
+) -> None:
+    dependencies = deletion_dependencies
+    dependencies.approval.confirm.return_value = FileDeletionApproval.DENIED
+    with operation_progress_context() as progress:
+        with pytest.raises(BuiltinToolApprovalDenied) as caught:
+            await dependencies.tool().run({"node_id": str(dependencies.node.id), "expected_revision": 1})
+        assert progress.state is OperationState.NOT_STARTED
+    dependencies.service.delete_file.assert_not_called()
+    dependencies.callers.capture.assert_called_once()
+    assert caught.value.details.code == "filesystem_delete_approval_denied"
+    assert caught.value.retry is RetryAdvice.NEVER
 
 
 @pytest.mark.asyncio

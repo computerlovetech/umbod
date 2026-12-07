@@ -13,6 +13,7 @@ from umbod.config import AppConfig
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable
 from umbod.core.telemetry.analytics.backfill import (
     BackfillSelectionLimitExceeded,
+    BackfillSelectionResult,
     BackfillWindow,
     LogArchiveBackfillStore,
     ReplayBatch,
@@ -33,6 +34,7 @@ class InMemoryBackfillStore:
         self.applies: list[int] = []
         self.runs: list[tuple[AppConfig, bool]] = []
         self.closed: bool = False
+        self.selection_failure: Exception | None = None
         self.batch_failures: dict[int, Exception] = {}
 
     @asynccontextmanager
@@ -43,10 +45,12 @@ class InMemoryBackfillStore:
         finally:
             self.closed = True
 
-    async def select(self, window: BackfillWindow) -> tuple[ReplayBatch, ...]:
+    async def select(self, window: BackfillWindow) -> BackfillSelectionResult:
         self.selections.append(window)
+        if self.selection_failure is not None:
+            raise self.selection_failure
         if len(self.batch_ids) > window.limit:
-            raise BackfillSelectionLimitExceeded(_PRIVATE_DETAIL)
+            return BackfillSelectionLimitExceeded()
         return tuple(ReplayBatch(batch_id=batch_id) for batch_id in self.batch_ids)
 
     async def preview(self, batch: ReplayBatch) -> ReplaySummary:
@@ -124,14 +128,32 @@ def test_backfill_empty_window_completes_without_processing_batches(
     assert backfill_store.previews == []
 
 
-def test_backfill_limit_overflow_fails_before_any_apply_and_closes_runtime(
-    backfill_store: InMemoryBackfillStore,
+@pytest.mark.parametrize("mode_options", [(), ("--apply",)])
+def test_backfill_limit_overflow_fails_before_any_replay_and_closes_runtime(
+    backfill_store: InMemoryBackfillStore, mode_options: tuple[str, ...],
 ) -> None:
+    result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, "--limit", "2", *mode_options])
+
+    assert result.exit_code == 1
+    assert result.stderr.strip() == "Selection exceeds the batch limit. Narrow the date range or increase --limit."
+    assert result.stdout == ""
+    assert backfill_store.previews == []
+    assert backfill_store.applies == []
+    assert backfill_store.closed
+
+
+@pytest.mark.parametrize("failure", [TelemetryAnalyticsUnavailable, RuntimeError])
+def test_backfill_selection_failure_is_not_reported_as_limit_overflow_or_empty_success(
+    backfill_store: InMemoryBackfillStore, failure: type[Exception],
+) -> None:
+    backfill_store.selection_failure = failure(_PRIVATE_DETAIL)
+
     result = CliRunner().invoke(app, ["telemetry", "backfill", *_WINDOW, "--limit", "2", "--apply"])
 
     assert result.exit_code == 1
-    assert "Selection exceeds the batch limit" in result.stderr
-    assert _PRIVATE_DETAIL not in result.output
+    assert result.stderr.strip() == "Backfill stopped. Check the server configuration and archive availability."
+    assert result.stdout == ""
+    assert backfill_store.previews == []
     assert backfill_store.applies == []
     assert backfill_store.closed
 

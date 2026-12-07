@@ -1,4 +1,12 @@
-from .models import Group, GroupInUse, RegisterGroup, RegisterGroupMetadata, UpdateGroupMetadata
+from .models import (
+    Group,
+    GroupInUse,
+    GroupNotFound,
+    GroupRevisionConflict,
+    RegisterGroup,
+    RegisterGroupMetadata,
+    UpdateGroupMetadata,
+)
 from .ports import GroupCatalogue
 
 
@@ -17,14 +25,14 @@ class GroupManagementService:
         async with self._catalogue.write() as session:
             await session.register_metadata(request)
 
-    async def update_group_metadata(self, group_id: str, request: UpdateGroupMetadata) -> Group:
+    async def update_group_metadata(
+        self, group_id: str, request: UpdateGroupMetadata
+    ) -> Group | GroupNotFound | GroupRevisionConflict:
         async with self._catalogue.write() as session:
-            return await session.update_metadata(group_id, request)
+            result = await session.update_metadata(group_id, request)
+        return result
 
-    async def delete_group(self, group_id: str) -> None:
+    async def delete_group(self, group_id: str) -> GroupInUse | None:
         async with self._catalogue.write() as session:
-            if await session.is_in_use(group_id):
-                raise GroupInUse(
-                    "Remove group permissions and ownership before deleting this group."
-                )
-            await session.delete(group_id)
+            result = await session.delete(group_id)
+        return result

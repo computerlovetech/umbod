@@ -394,16 +394,28 @@ def test_invalid_candidate_returns_structured_issues() -> None:
         create_app(settings=_settings(), connector_registrations=[])
     )
     connector = _create(client)
+    connector_path = f"/api/admin/connectors/openapi/{connector['connector_id']}"
+    original = _import_current_catalog(client, connector["connector_id"])
 
     response = client.post(
-        f"/api/admin/connectors/openapi/{connector['connector_id']}/imports",
-        json={"document": {"openapi": "2.0"}, "approved_hosts": ["api.example.com"]},
+        f"{connector_path}/imports",
+        json={
+            "document": {"openapi": "2.0", "info": [], "paths": {}},
+            "approved_hosts": ["api.example.com"],
+        },
     )
 
     assert response.status_code == 422
-    issues = response.json()["detail"]["issues"]
-    assert issues
-    assert set(issues[0]) == {"code", "location", "message"}
+    assert response.json() == {"detail": {"issues": [
+        {
+            "code": "unsupported_openapi_version",
+            "location": ["openapi"],
+            "message": "Only OpenAPI 3.0.x and 3.1.x are supported",
+        },
+        {"code": "invalid_info", "location": ["info"], "message": "Info must be an object"},
+    ]}}
+    tools = client.get(f"{connector_path}/tools").json()["tools"]
+    assert [tool["operation_id"] for tool in tools] == original["operation_ids"]
 
 
 def test_unknown_connector_returns_404() -> None:

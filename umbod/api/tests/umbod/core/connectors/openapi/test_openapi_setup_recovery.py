@@ -5,6 +5,7 @@ import pytest
 from anyio import CancelScope
 from pydantic import SecretStr
 
+from umbod.core.connectors.openapi.errors import OpenApiPermissionGrantConflict
 from umbod.core.connectors.openapi.importing import DefaultOpenApiImportPreparer, InMemoryOpenApiCandidateImporter
 from umbod.core.connectors.openapi.management.configuration import OpenApiBearerConfiguration, OpenApiConfigurationStatus
 from umbod.core.connectors.openapi.management.models import CreateOpenApiConnector, ImportOpenApiCatalog, OpenApiConnector, OpenApiConnectorCatalog
@@ -23,6 +24,7 @@ class InMemorySetupPorts:
         self.connectors: dict[str, OpenApiConnector] = {}
         self.catalogs: dict[str, OpenApiConnectorCatalog] = {}
         self.credentials: dict[str, OpenApiBearerConfiguration] = {}
+        self.import_conflicts = False
         self.pause_at: set[str] = set()
         self.failures: dict[str, BaseException] = {}
         self.started = {step: asyncio.Event() for step in ("create", "import", "configure", "clear", "delete")}
@@ -36,7 +38,16 @@ class InMemorySetupPorts:
         await self._checkpoint("create")
         return connector
 
-    async def import_catalog(self, request: ImportOpenApiCatalog) -> OpenApiConnectorCatalog:
+    async def import_catalog(
+        self, request: ImportOpenApiCatalog
+    ) -> OpenApiConnectorCatalog | OpenApiPermissionGrantConflict:
+        if self.import_conflicts:
+            await self._checkpoint("import")
+            return OpenApiPermissionGrantConflict(
+                connector_id=request.connector_id,
+                removed_operation_ids=("listItems",),
+                affected_group_ids=("readers",),
+            )
         catalog = OpenApiConnectorCatalog(
             connector_id=request.connector_id, catalog_id="new-catalog", source_document=request.source_document,
             candidate=request.candidate, approved_hosts=request.approved_hosts, selected_server_url="https://api.example.test",
@@ -203,6 +214,61 @@ async def test_import_failure_is_not_reported_as_invalid_request_after_mutation(
 
     assert captured.value.__cause__ is failure
     assert ports.catalogs == ports.connectors == {}
+
+
+@pytest.mark.asyncio
+async def test_import_conflict_clears_credentials_and_deletes_connector(
+    setup_request: SetupOpenApiConnector,
+) -> None:
+    ports = InMemorySetupPorts()
+    ports.import_conflicts = True
+
+    with pytest.raises(OpenApiSetupFailed) as captured:
+        await setup_service(ports).setup(setup_request)
+
+    assert str(captured.value) == "OpenAPI setup failed"
+    assert captured.value.__notes__ == ["Active permission grants prevent removing OpenAPI operations"]
+    assert ports.started["clear"].is_set()
+    assert not ports.started["configure"].is_set()
+    assert ports.credentials == ports.catalogs == ports.connectors == {}
+
+
+@pytest.mark.asyncio
+async def test_import_conflict_with_failed_compensation_reports_cleanup_failure(
+    setup_request: SetupOpenApiConnector,
+) -> None:
+    ports = InMemorySetupPorts()
+    ports.import_conflicts = True
+    ports.failures["delete"] = RuntimeError("private-document")
+
+    with pytest.raises(OpenApiSetupCleanupFailed) as captured:
+        await setup_service(ports).setup(setup_request)
+
+    assert captured.value.connector_id == "new-connector"
+    assert isinstance(captured.value.__cause__, OpenApiSetupFailed)
+    assert captured.value.__notes__ == ["Could not delete connector (RuntimeError)"]
+    assert ports.started["clear"].is_set()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_conflict_compensation_takes_precedence_after_cleanup(
+    setup_request: SetupOpenApiConnector,
+) -> None:
+    ports = InMemorySetupPorts()
+    ports.import_conflicts = True
+    ports.pause_at.add("clear")
+    task = asyncio.create_task(setup_service(ports).setup(setup_request))
+
+    async with asyncio.timeout(2):
+        await ports.started["clear"].wait()
+        task.cancel("caller cancellation")
+        ports.resume["clear"].set()
+        with pytest.raises(asyncio.CancelledError, match="caller cancellation") as captured:
+            await task
+
+    assert task.cancelled()
+    assert isinstance(captured.value.__cause__, OpenApiSetupFailed)
+    assert ports.credentials == ports.catalogs == ports.connectors == {}
 
 
 @pytest.mark.asyncio

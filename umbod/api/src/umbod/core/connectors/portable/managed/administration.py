@@ -10,8 +10,9 @@ from umbod.core.invocation import ConnectorInvocationPolicyStore, InvocationPoli
 from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationSnapshot
 from umbod.core.invocation.tools.configuration_read import read_tool_configuration_snapshots
 
-from .catalog import PortableConnectorCatalog, validate_configuration
+from .catalog import PortableConnectorCatalog, check_configuration
 from .catalog_models import (
+    ConfigurationRejection,
     ManagedToolInventory,
     ManagedToolInventoryAvailable,
     SavedConfiguration,
@@ -179,9 +180,11 @@ class ManagedPortableAdministration:
 
     async def check_configuration(
         self, connector_id: UUID, values: Mapping[str, object],
-    ) -> ConnectorConfigurationCheckResult:
+    ) -> ConnectorConfigurationCheckResult | ConfigurationRejection:
         managed = await self._catalog.read_configuration(connector_id)
-        configuration = validate_configuration(managed.fields, values)
+        configuration = check_configuration(managed.fields, values)
+        if not isinstance(configuration, SavedConfiguration):
+            return configuration
         inventory = await self._catalog.read_tool_inventory(connector_id)
         await self._require_runtime_support(connector_id, inventory)
         try:

@@ -173,7 +173,12 @@ async def test_denied_approval_preserves_node_and_namespace_authority(
                 guidance = result.meta["computerlove.tech/umbod"]["guidance"]
                 assert guidance["outcome"] == "failure"
                 assert guidance["operation_state"] == "not_started"
-                assert guidance["error"]["code"] == "filesystem_delete_approval_denied"
+                assert guidance["error"] == {
+                    "code": "filesystem_delete_approval_denied",
+                    "message": "File deletion requires explicit human approval",
+                    "issues": [],
+                }
+                assert result.content[0].text == "filesystem_delete_approval_denied: File deletion requires explicit human approval"
                 assert guidance["recovery"]["retry"] == "never"
                 assert "Do not retry this operation." in result.content[1].text
                 assert "After decline or cancellation, stop." in result.content[1].text
@@ -304,7 +309,10 @@ async def test_disabled_policy_does_not_authorize_invalid_continuation(
 
     assert isinstance(result, CallToolResult)
     assert result.is_error
-    assert result.meta["computerlove.tech/umbod"]["guidance"]["operation_state"] == "not_started"
+    guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+    assert guidance["operation_state"] == "not_started"
+    assert guidance["error"]["code"] == "filesystem_delete_approval_denied"
+    assert guidance["recovery"]["retry"] == "never"
     assert await namespace.get_node(UUID(node_id)) == before
     assert await policies.get_owner(UUID(node_id)) == owner
     assert await policies.list_grants(UUID(node_id)) == []

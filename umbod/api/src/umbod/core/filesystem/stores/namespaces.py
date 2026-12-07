@@ -11,10 +11,10 @@ from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQ
 
 from ..errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
 from ..authorization import PermissionDenied
-from ..errors import MissingNode, OwnershipNotFound, NameCollision
+from ..errors import MissingNode, NameCollision
 from ..namespaces.errors import NamespaceActiveUploads, NamespaceNotEmpty, NamespaceNotFound, NamespaceValidationError
 from ..homes.models import HomeBinding
-from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, Ownership, Permission, Principal, PrincipalType, RootParent, SYSTEM_ROOT_OWNER, UnspecifiedContentType
+from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, NoOwnership, Ownership, Permission, Principal, PrincipalType, RootParent, SYSTEM_ROOT_OWNER, UnspecifiedContentType
 from ..namespace import ROOT_ID, updated_details
 from ..namespaces.models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDetails, NamespaceGrant, NamespacePolicy, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView
 from .access_control import SessionAccessControl
@@ -86,10 +86,10 @@ async def adopt_personal(session: DatabaseSession, binding: HomeBinding) -> Name
     namespace = SessionNamespace(session)
     try:
         node = await namespace.get_node(binding.node_id)
-        ownership = await SessionAccessControl(session).get_owner(binding.node_id)
-    except (MissingNode, OwnershipNotFound):
+    except MissingNode:
         raise PermissionDenied() from None
-    if node.id == ROOT_ID or node.kind != NodeKind.DIRECTORY or ownership.owner != binding.user:
+    ownership = await SessionAccessControl(session).find_owner(binding.node_id)
+    if isinstance(ownership, NoOwnership) or node.id == ROOT_ID or node.kind != NodeKind.DIRECTORY or ownership.owner != binding.user:
         raise PermissionDenied()
     policy = personal_policy(binding)
     await persist_policy(session, policy)
@@ -104,10 +104,10 @@ async def adopt_existing_homes(database: Database) -> None:
         for home in homes:
             try:
                 node = await namespace.get_node(home.payload.node_id)
-                owner = await access.get_owner(home.payload.node_id)
-            except (MissingNode, OwnershipNotFound):
+            except MissingNode:
                 continue
-            if node.id != ROOT_ID and node.kind == NodeKind.DIRECTORY and owner.owner == home.payload.user:
+            owner = await access.find_owner(home.payload.node_id)
+            if isinstance(owner, Ownership) and node.id != ROOT_ID and node.kind == NodeKind.DIRECTORY and owner.owner == home.payload.user:
                 await adopt_personal(session, home.payload)
 
 

@@ -50,10 +50,10 @@ from umbod.core.connectors.downstream_mcp.catalog import (
 from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorConflictError,
     DownstreamConnectorNotFoundError,
-    DownstreamPermissionGrantConflict,
 )
 from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorCreator,
+    DownstreamConnectorDeleteBlocked,
     DownstreamConnectorDeleter,
     DownstreamConnectorInventoryItem,
     DownstreamConnectorInventoryReader,
@@ -109,6 +109,7 @@ from umbod.rest.connectors.downstream_mcp.dependencies import (
     get_downstream_tool_activation_port,
 )
 from umbod.rest.connectors.downstream_mcp.errors import (
+    present_delete_blocked,
     present_discovery_failure,
     present_downstream_mcp_error,
     present_tool_not_found,
@@ -362,8 +363,10 @@ async def create_connector(
                         expected_revision=0,
                     )
                 )
-        except Exception:
-            await deleter.delete(definition.connector_id)
+        except Exception as error:
+            cleanup = await deleter.delete(definition.connector_id)
+            if isinstance(cleanup, DownstreamConnectorDeleteBlocked):
+                raise present_delete_blocked(cleanup) from error
             raise
         return await _response(queries, definition, public_mcp_base_url, override_store)
     except (
@@ -769,7 +772,9 @@ async def delete_connector(
     connector_id: str, deleter: Deleter, override_store: OverrideStore
 ) -> Response:
     try:
-        await deleter.delete(connector_id)
+        result = await deleter.delete(connector_id)
+        if isinstance(result, DownstreamConnectorDeleteBlocked):
+            raise present_delete_blocked(result)
         await override_store.delete(
             ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector_id)
         )
@@ -778,8 +783,6 @@ async def delete_connector(
         await override_store.delete(
             ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector_id)
         )
-        raise present_downstream_mcp_error(error) from error
-    except DownstreamPermissionGrantConflict as error:
         raise present_downstream_mcp_error(error) from error
 
 

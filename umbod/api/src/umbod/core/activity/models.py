@@ -129,6 +129,10 @@ class CursorToken(ActivityModel):
     value: Annotated[str, Field(min_length=1, max_length=16384)]
 
 
+class InvalidSessionCursor:
+    __slots__ = ()
+
+
 class SessionCursor(ActivityModel):
     version: Literal[1]
     owner_binding: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]

@@ -7,13 +7,10 @@ from umbod.proxies import Model
 from umbod.core.callers import CallerContext, CallerSnapshot
 
 from .models import DeleteFileCommand
+from .ports import FileDeletionApproval
 
 
-class FileDeletionApprovalDenied(Exception):
-    pass
-
-
-class FileDeletionApprovalUnavailable(FileDeletionApprovalDenied):
+class FileDeletionApprovalUnavailable(Exception):
     pass
 
 
@@ -53,16 +50,16 @@ class FileDeletionApprovalStateCodec:
         caller: CallerSnapshot,
         command: DeleteFileCommand,
         client_id: str,
-    ) -> FileDeletionApprovalState:
+    ) -> FileDeletionApprovalState | Literal[FileDeletionApproval.DENIED]:
         try:
             state = FileDeletionApprovalState.model_validate_json(token)
         except ValidationError:
-            raise FileDeletionApprovalDenied("File deletion approval state invalid") from None
+            return FileDeletionApproval.DENIED
         if (
             state.caller != caller.caller
             or state.command != command
             or state.client_id != client_id
             or self._clock() >= state.expires_at
         ):
-            raise FileDeletionApprovalDenied("File deletion approval state invalid")
+            return FileDeletionApproval.DENIED
         return state

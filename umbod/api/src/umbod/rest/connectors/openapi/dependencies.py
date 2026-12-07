@@ -17,7 +17,11 @@ from umbod.core.activation import (
 )
 from umbod.core.connectors.openapi.catalog import OpenApiConnectorToolCatalog, StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.openapi.management import OpenApiBearerConfiguration, OpenApiConfigurationAdapter, OpenApiConfigurationPort, compose_openapi_connector_management, OpenApiConnectorManagementService, PersistedGroupPermissionActivationChangeGuard
-from umbod.core.connectors.openapi.importing import DefaultOpenApiImportPreparer, InMemoryOpenApiCandidateImporter
+from umbod.core.connectors.openapi.importing import (
+    DefaultOpenApiImportPreparer,
+    InMemoryOpenApiCandidateImporter,
+    OpenApiCandidateImporter,
+)
 from umbod.core.connectors.openapi.management.setup import OpenApiConnectorSetupService
 from umbod.core.connectors.openapi.management.setup_ports import OpenApiConnectorSetupPort
 from umbod.core.icons import FaviconDiscovery
@@ -49,7 +53,7 @@ async def get_openapi_connector_store(factories: Annotated[ConnectorApiDependenc
 def get_openapi_connector_management_service(store: Annotated[OpenApiConnectorStore, Depends(get_openapi_connector_store)], permissions: Annotated[GroupPermissionReader, Depends(get_group_permission_store)]) -> OpenApiConnectorManagementService:
     return compose_openapi_connector_management(store=store, ids=UuidOpenApiIdGenerator(), clock=UtcOpenApiClock(), permission_change_guard=PersistedGroupPermissionActivationChangeGuard(permissions))
 
-def get_openapi_candidate_importer() -> InMemoryOpenApiCandidateImporter:
+def get_openapi_candidate_importer() -> OpenApiCandidateImporter:
     return InMemoryOpenApiCandidateImporter()
 
 async def get_openapi_configuration_port(factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]) -> OpenApiConfigurationPort:
@@ -70,7 +74,7 @@ def get_openapi_json_import_max_bytes(factories: Annotated[ConnectorApiDependenc
 
 def get_openapi_connector_setup_port(
     management: Annotated[OpenApiConnectorManagementService, Depends(get_openapi_connector_management_service)],
-    importer: Annotated[InMemoryOpenApiCandidateImporter, Depends(get_openapi_candidate_importer)],
+    importer: Annotated[OpenApiCandidateImporter, Depends(get_openapi_candidate_importer)],
     configuration: Annotated[OpenApiConfigurationPort, Depends(get_openapi_configuration_port)],
     discovery: Annotated[FaviconDiscovery, Depends(get_favicon_discovery)],
 ) -> OpenApiConnectorSetupPort:

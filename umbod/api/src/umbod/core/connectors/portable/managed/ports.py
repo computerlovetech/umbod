@@ -3,7 +3,13 @@ from enum import Enum, auto
 from typing import Protocol
 from uuid import UUID
 
-from .catalog_models import ManagedConnectorConfiguration, ManagedConnectorSummary, ManagedPermissionTarget, ManagedToolInventory
+from .catalog_models import (
+    ConfigurationReplacementResult,
+    ManagedConnectorConfiguration,
+    ManagedConnectorSummary,
+    ManagedPermissionTarget,
+    ManagedToolInventory,
+)
 
 from ..drafts import DraftReceipt
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
@@ -37,8 +43,9 @@ class ManagedConfigurationWriteUnconfirmed(Exception):
     pass
 
 
-class ManagedConnectorHasGrants(Exception):
-    pass
+class ManagedConnectorDeletionResult(Enum):
+    DELETED = auto()
+    HAS_GRANTS = auto()
 
 
 class ManagedConnectorDeletionUnconfirmed(Exception):
@@ -46,7 +53,7 @@ class ManagedConnectorDeletionUnconfirmed(Exception):
 
 
 class ManagedConnectorDeletion(Protocol):
-    async def delete(self, connector_id: UUID) -> None: ...
+    async def delete(self, connector_id: UUID) -> ManagedConnectorDeletionResult: ...
 
 
 class ManagedConnectorCatalogStore(Protocol):
@@ -60,7 +67,7 @@ class ManagedConnectorCatalogStore(Protocol):
 
     async def replace_configuration(
         self, connector_id: UUID, values: Mapping[str, object],
-    ) -> ManagedConnectorConfiguration: ...
+    ) -> ConfigurationReplacementResult: ...
 
     async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory: ...
 

@@ -6,7 +6,7 @@ from pydantic import ConfigDict, ValidationError
 from umbod.proxies import Model
 
 from umbod.core.connectors.openapi.errors import (
-    OpenApiCandidateValidationError,
+    OpenApiCandidateRejected,
     OpenApiValidationIssue,
 )
 from umbod.core.connectors.openapi.importing.json_pointer import (
@@ -51,13 +51,14 @@ class OpenApiCandidateDto(Model):
 
 
 class InMemoryOpenApiCandidateImporter:
-    def import_candidate(self, candidate: object) -> ImportedOpenApiCandidate:
+    def import_candidate(
+        self, candidate: object
+    ) -> ImportedOpenApiCandidate | OpenApiCandidateRejected:
         self._resolver = SameDocumentJsonPointerResolver(candidate, maximum_depth=64)
         try:
             dto = OpenApiCandidateDto.model_validate(candidate)
         except ValidationError as error:
-            issues = self._candidate_dto_issues(candidate, error)
-            raise OpenApiCandidateValidationError(issues) from error
+            return OpenApiCandidateRejected(self._candidate_dto_issues(candidate, error))
 
         issues: list[OpenApiValidationIssue] = []
         self._validate_version(dto.openapi, issues)
@@ -66,11 +67,9 @@ class InMemoryOpenApiCandidateImporter:
         endpoints = self._parse_paths(dto.paths, issues)
         self._validate_unique_operation_ids(dto.paths, issues)
         if issues:
-            raise OpenApiCandidateValidationError(tuple(issues))
+            return OpenApiCandidateRejected(tuple(issues))
         if metadata is None:
-            raise OpenApiCandidateValidationError(
-                (self._issue("invalid_info", ("info",), "Info must be an object"),)
-            )
+            raise RuntimeError("OpenAPI metadata parser returned no metadata or validation issues")
         return ImportedOpenApiCandidate(
             metadata=metadata, server_candidates=tuple(servers), endpoints=tuple(endpoints)
         )

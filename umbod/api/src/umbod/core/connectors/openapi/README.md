@@ -10,7 +10,7 @@ description: "OpenAPI connector configuration, import, catalogue and execution c
 - [__init__.py](./__init__.py) — Public module exports.
 - [administrator_catalog.py](./administrator_catalog.py) — Administrator catalogue projection.
 - [catalog/](./catalog/) — Stored capability normalization and operation tool schemas.
-- [errors.py](./errors.py) — Connector failures.
+- [errors.py](./errors.py) — Candidate validation issues and permission grant conflicts.
 - [execution/](./execution/README.md) — Authoritative operation execution.
 - [importing/](./importing/) — Source document validation.
 - [management/](./management/) — Configuration and catalogue replacement.

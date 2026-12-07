@@ -15,7 +15,7 @@ from umbod.core.filesystem.namespaces.errors import NamespaceValidationError
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, NamespacePolicy, SaveSharedNamespace, SharedNamespaceView
 from umbod.core.filesystem.stores.discovery import DatabaseFilesystemAuthorizationReader
 from umbod.core.filesystem.stores.homes import DatabaseHomeTransactions
-from umbod.core.filesystem.stores.namespaces import persist_policy
+from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry, persist_policy
 from umbod.core.filesystem.updates import NodeChanges, NodeUpdateService
 from umbod.core.filesystem.uploads import SystemUploadClock
 from umbod.core.groups.models import GroupInUse, RegisterGroup
@@ -71,6 +71,21 @@ async def test_existing_home_adoption_preserves_structure_and_dormant_item_shari
     assert (await browsing.get_node(snapshot("bob", "issuer", ()), child.id)).id == child.id
     with pytest.raises(PermissionDenied):
         await browsing.get_node(snapshot("bob", "issuer", ()), node.id)
+
+
+@pytest.mark.asyncio
+async def test_existing_unowned_home_is_not_adopted(filesystem_runtime: PersistenceRuntime) -> None:
+    database = filesystem_runtime.database
+    user = Principal(type=PrincipalType.USER, issuer="issuer", id="alice")
+    async with DatabaseHomeTransactions(database).transaction() as session:
+        node = await session.namespace.create_node(ROOT_ID, "Unowned", NodeKind.DIRECTORY, metadata())
+        await session.homes.save(HomeBinding(user=user, node_id=node.id))
+    service = create_filesystem_namespaces(database=database, resolver=VerifiedIdentityResolver())
+
+    with pytest.raises(PermissionDenied):
+        await service.list(snapshot("alice", "issuer", ()))
+
+    assert await DatabaseNamespaceRegistry(database).list() == []
 
 
 @pytest.mark.asyncio
@@ -160,8 +175,7 @@ async def test_management_conflicts_group_validation_and_management_is_not_conte
         await management.create(CreateSharedNamespace(name=view.name, groups=[]))
     with pytest.raises(NamespaceValidationError):
         await management.create(CreateSharedNamespace(name="Unknown group", groups=[NamespaceGroupAccess(group_id="missing", access="read")]))
-    with pytest.raises(GroupInUse):
-        await create_group_management(database).delete_group("team")
+    assert await create_group_management(database).delete_group("team") == GroupInUse()
     command = SaveSharedNamespace(expected_revision=1, name="Changed", groups=[])
     results = await asyncio.gather(management.save(view.id, command), management.save(view.id, command), return_exceptions=True)
     assert sum(isinstance(result, PolicyRevisionConflict) for result in results) == 1

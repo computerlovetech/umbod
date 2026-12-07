@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 from collections.abc import AsyncIterator
@@ -118,7 +119,7 @@ async def test_selection_only_reads_metadata_for_archived_batches(archive: AppCo
     async with create_log_archive_backfill(archive, apply=False) as store:
         batches = await store.select(BackfillWindow(start=_START, end=_NOW, limit=3))
 
-    assert _BATCH in batches
+    assert batches == (_BATCH, ReplayBatch(batch_id=4), ReplayBatch(batch_id=5))
 
 
 async def test_selection_excludes_retention_boundary(archive: AppConfig) -> None:
@@ -133,10 +134,46 @@ async def test_apply_selection_overflow_leaves_existing_archive_and_projections_
 ) -> None:
     before = _snapshot(database_path)
     async with create_log_archive_backfill(archive, apply=True) as store:
-        with pytest.raises(BackfillSelectionLimitExceeded):
+        result = await store.select(BackfillWindow(start=_START, end=_NOW, limit=2))
+
+    assert isinstance(result, BackfillSelectionLimitExceeded)
+    assert _snapshot(database_path) == before
+
+
+async def test_selection_query_failure_reports_archive_unavailability(archive: AppConfig, database_path: Path) -> None:
+    async with create_log_archive_backfill(archive, apply=False) as store:
+        with closing(sqlite3.connect(database_path)) as connection, connection:
+            connection.execute("DROP TABLE analytics_raw_batches")
+        with pytest.raises(TelemetryAnalyticsUnavailable, match="backfill is unavailable"):
             await store.select(BackfillWindow(start=_START, end=_NOW, limit=2))
 
-    assert _snapshot(database_path) == before
+
+async def test_selection_with_an_invalid_stored_batch_id_reports_archive_unavailability(
+    archive: AppConfig, database_path: Path,
+) -> None:
+    with closing(sqlite3.connect(database_path)) as connection, connection:
+        connection.execute("UPDATE analytics_raw_batches SET id = 0 WHERE id = 2")
+
+    async with create_log_archive_backfill(archive, apply=False) as store:
+        with pytest.raises(TelemetryAnalyticsUnavailable, match="backfill is unavailable"):
+            await store.select(BackfillWindow(start=_START, end=_NOW, limit=3))
+
+
+@pytest.mark.parametrize("error_type", [ValueError, asyncio.CancelledError])
+async def test_selection_does_not_translate_unexpected_failures_or_cancellation(
+    archive: AppConfig, monkeypatch: pytest.MonkeyPatch, error_type: type[BaseException],
+) -> None:
+    failure = error_type("cutoff failed")
+
+    def fail_cutoff(now: datetime, retention_days: int) -> int:
+        raise failure
+
+    monkeypatch.setattr(backfill_composition, "archive_cutoff_us", fail_cutoff)
+    async with create_log_archive_backfill(archive, apply=False) as store:
+        with pytest.raises(error_type) as caught:
+            await store.select(BackfillWindow(start=_START, end=_NOW, limit=2))
+
+    assert caught.value is failure
 
 
 async def test_read_only_backfill_returns_safe_summary_and_cannot_apply(

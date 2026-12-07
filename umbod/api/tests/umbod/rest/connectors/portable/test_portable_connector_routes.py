@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from inspect import getsource
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Never
 from uuid import UUID, uuid4
 
 import pytest
@@ -31,6 +31,7 @@ from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, DraftRevision,
 )
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, deletion_store
+from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedToolInventory,
     ManagedToolInventoryUnavailable,
@@ -52,6 +53,7 @@ from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
+from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, SaveGroupPermissionsRequest
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, PersistenceRuntime, TransactionMode
@@ -520,6 +522,13 @@ def test_off_or_unreadable_creation_gate_does_not_prevent_admin_configuration(
     }
 
 
+def _forbid_configuration_recheck(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def unexpected_recheck(_administration: ManagedPortableAdministration, _id: UUID) -> Never:
+        pytest.fail("Readiness recheck ran without a confirmed save")
+
+    monkeypatch.setattr(ManagedPortableAdministration, "recheck_published_configuration", unexpected_recheck)
+
+
 @pytest.mark.parametrize(
     ("body", "error"),
     [
@@ -567,8 +576,9 @@ def test_off_or_unreadable_creation_gate_does_not_prevent_admin_configuration(
         (" " * 220_000, {"code": "configuration_too_large"}),
     ],
 )
-def test_invalid_save_uses_safe_guidance_and_preserves_configuration(
+def test_invalid_configuration_uses_safe_guidance_and_preserves_configuration(
     portable_admin: PortableAdmin,
+    monkeypatch: pytest.MonkeyPatch,
     body: str,
     error: dict[str, str],
 ) -> None:
@@ -578,17 +588,19 @@ def test_invalid_save_uses_safe_guidance_and_preserves_configuration(
         portable_admin.url, json={"configuration": _VALID}, headers=headers
     )
     assert saved.status_code == 200
+    _forbid_configuration_recheck(monkeypatch)
 
-    denied = client.put(
-        portable_admin.url,
-        content=body,
-        headers={**headers, "Content-Type": "application/json"},
-    )
-
-    assert denied.status_code == 422
-    assert denied.json() == {"detail": error}
-    assert denied.headers["Cache-Control"] == "no-store"
-    assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+    for method, url in (("PUT", portable_admin.url), ("POST", f"{portable_admin.url}/validations")):
+        denied = client.request(
+            method,
+            url,
+            content=body,
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        assert denied.status_code == 422
+        assert denied.json() == {"detail": error}
+        assert denied.headers["Cache-Control"] == "no-store"
+        assert client.get(portable_admin.url, headers=headers).json() == saved.json()
 
 
 def test_unconfirmed_write_returns_safe_reload_guidance_and_no_success(
@@ -601,6 +613,7 @@ def test_unconfirmed_write_returns_safe_reload_guidance_and_no_success(
         portable_admin.url, json={"configuration": _VALID}, headers=headers
     )
     assert saved.status_code == 200
+    _forbid_configuration_recheck(monkeypatch)
     database = portable_admin.runtime.database
     original_session = database.session
 
@@ -877,8 +890,8 @@ def test_delete_returns_503_and_retains_connector_when_event_write_fails(
     saved = client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers)
     assert saved.status_code == 200
 
-    async def fail_event(_session: DatabaseSession, _connector_id: UUID) -> None:
-        raise OSError("private storage details")
+    async def fail_event(_session: DatabaseSession, _connector_id: UUID) -> Never:
+        raise PersistenceOperationError("private storage details")
 
     monkeypatch.setattr(deletion_store, "emit_discovery_change", fail_event)
     refused = client.delete(portable_admin.connector_url, headers=headers)
@@ -886,6 +899,71 @@ def test_delete_returns_503_and_retains_connector_when_event_write_fails(
     assert refused.status_code == 503
     assert refused.json() == {"detail": {"code": "portable_connector_deletion_unconfirmed"}}
     assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+
+
+def test_delete_does_not_confirm_an_unknown_result(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def delete_without_result(
+        _deletion: deletion_store.DatabaseManagedConnectorDeletion, _connector_id: UUID,
+    ) -> None:
+        return None
+
+    monkeypatch.setattr(deletion_store.DatabaseManagedConnectorDeletion, "delete", delete_without_result)
+    with pytest.raises(RuntimeError, match="Portable connector deletion returned an invalid result"):
+        portable_admin.client.delete(portable_admin.connector_url, headers=_headers("umbod-admins"))
+
+
+def test_delete_returns_catalog_unavailable_when_connector_read_fails(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_connector_read(_session: DatabaseSession, _connector_id: UUID) -> Never:
+        raise PersistenceOperationError("private storage details")
+
+    monkeypatch.setattr(deletion_store, "read_managed_connector", fail_connector_read)
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+
+    refused = client.delete(portable_admin.connector_url, headers=headers)
+
+    assert refused.status_code == 503
+    assert refused.json() == {"detail": {"code": "portable_connector_catalog_unavailable"}}
+    assert client.get(portable_admin.url, headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("failure", [PersistenceOperationError, OSError])
+def test_delete_rolls_back_state_and_outbox_when_transaction_exit_fails(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch, failure: type[Exception],
+) -> None:
+    client = portable_admin.client
+    headers = _headers("umbod-admins")
+    saved = client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers)
+    assert saved.status_code == 200
+    assert client.portal is not None
+    database = portable_admin.runtime.database
+    events = DatabaseEventStream(database)
+    before = client.portal.call(events.list_after, 0, 100)
+    original_session = database.session
+
+    @asynccontextmanager
+    async def failed_commit(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        assert mode is TransactionMode.SERIALIZED_WRITE
+        async with original_session(mode=mode) as session:
+            yield session
+            raise failure("private storage details")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "session", failed_commit)
+        if failure is PersistenceOperationError:
+            refused = client.delete(portable_admin.connector_url, headers=headers)
+            assert refused.status_code == 503
+            assert refused.json() == {"detail": {"code": "portable_connector_deletion_unconfirmed"}}
+        else:
+            with pytest.raises(OSError, match="private storage details"):
+                client.delete(portable_admin.connector_url, headers=headers)
+
+    assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+    assert client.portal.call(events.list_after, 0, 100) == before
 
 
 @pytest.mark.parametrize("grant_kind", ["connector", "tool"])
@@ -899,14 +977,20 @@ def test_delete_rejects_existing_grants_without_removing_them(portable_admin: Po
         capabilities=(ConnectorCapabilityRef(permission_id, "tool", "probe"),) if grant_kind == "tool" else (),
     )
     assert client.portal is not None
-    permissions = client.portal.call(_save_portable_grant, portable_admin.runtime.database, grant)
+    database = portable_admin.runtime.database
+    permissions = client.portal.call(_save_portable_grant, database, grant)
+    saved = client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers)
+    assert saved.status_code == 200
+    events = DatabaseEventStream(database)
+    before = client.portal.call(events.list_after, 0, 100)
 
     refused = client.delete(portable_admin.connector_url, headers=headers)
 
     assert refused.status_code == 409
     assert refused.json() == {"detail": {"code": "portable_connector_has_grants"}}
-    assert client.get(portable_admin.url, headers=headers).status_code == 200
-    assert client.portal.call(_read_portable_grant, portable_admin.runtime.database, grant.group_id) == permissions
+    assert client.get(portable_admin.url, headers=headers).json() == saved.json()
+    assert client.portal.call(_read_portable_grant, database, grant.group_id) == permissions
+    assert client.portal.call(events.list_after, 0, 100) == before
 
 
 async def _save_portable_grant(database: Database, grant: SaveGroupPermissionsRequest) -> GroupPermissionSet:

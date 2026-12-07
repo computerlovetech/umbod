@@ -14,7 +14,12 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 from umbod.core.groups.models import (
-    Group, RegisterGroupMetadata, UpdateGroupMetadata, GroupNotFound, GroupRevisionConflict,
+    Group,
+    GroupInUse,
+    GroupNotFound,
+    GroupRevisionConflict,
+    RegisterGroupMetadata,
+    UpdateGroupMetadata,
 )
 from umbod.core.groups.ports import GroupCatalogueSession, GroupUsage
 from .schema import GROUP_TABLE, GROUP_ID, PermissionGroupRecord, PermissionGroupKey
@@ -56,14 +61,16 @@ class DatabaseGroupCatalogueSession:
     async def register_metadata(self, request: RegisterGroupMetadata) -> None:
         await register_group_metadata_in_session(self._session, request)
 
-    async def update_metadata(self, group_id: str, request: UpdateGroupMetadata) -> Group:
+    async def update_metadata(
+        self, group_id: str, request: UpdateGroupMetadata
+    ) -> Group | GroupNotFound | GroupRevisionConflict:
         current = await self._session.find_one(
             GROUP_TABLE, Query(Equals(GROUP_ID, group_id), AllFields(), Unordered())
         )
         if current is None:
-            raise GroupNotFound("Group not found")
+            return GroupNotFound()
         if current.revision != request.expected_revision:
-            raise GroupRevisionConflict("Group metadata revision is stale")
+            return GroupRevisionConflict()
         updated = PermissionGroupRecord(
             group_id=group_id, label=request.label, description=request.description,
             revision=current.revision + 1, instance_id=current.instance_id,
@@ -74,8 +81,8 @@ class DatabaseGroupCatalogueSession:
         )
         return updated.to_group()
 
-    async def delete(self, group_id: str) -> None:
+    async def delete(self, group_id: str) -> GroupInUse | None:
+        if await self._usage.is_in_use(group_id):
+            return GroupInUse()
         await self._session.delete(GROUP_TABLE, DeleteQuery(Equals(GROUP_ID, group_id)))
-
-    async def is_in_use(self, group_id: str) -> bool:
-        return await self._usage.is_in_use(group_id)
+        return None

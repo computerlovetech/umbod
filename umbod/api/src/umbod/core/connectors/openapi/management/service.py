@@ -1,4 +1,5 @@
 from umbod.core.capabilities.tools.names import mangle_public_tool_name, normalize_tool_name_prefix
+from umbod.core.connectors.openapi.errors import OpenApiPermissionGrantConflict
 from umbod.core.connectors.openapi.management.current_catalog_import import (
     ActivationPermissionChangeGuard,
     AllowActivationPermissionChangeGuard,
@@ -59,7 +60,9 @@ class OpenApiConnectorManagementService:
         await self._reader.get_connector(connector_id)
         await self._writer.delete_connector(connector_id)
 
-    async def import_catalog(self, request: ImportOpenApiCatalog) -> OpenApiConnectorCatalog:
+    async def import_catalog(
+        self, request: ImportOpenApiCatalog
+    ) -> OpenApiConnectorCatalog | OpenApiPermissionGrantConflict:
         return await self._current_catalog_importer.import_current_catalog(request)
 
     async def list_connectors(self) -> tuple[OpenApiConnector, ...]:

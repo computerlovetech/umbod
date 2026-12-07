@@ -13,7 +13,7 @@ from umbod.core.filesystem.uploads.errors import (
 )
 from umbod.core.filesystem.sharing import InvalidSharingPolicy, SharingPolicyUnavailable
 from umbod.core.responses import OperationState, RetryAdvice
-from umbod.mcp.filesystem.deletion import FileDeletionApprovalDenied
+from umbod.mcp.filesystem.deletion.approval_state import FileDeletionApprovalUnavailable
 from umbod.mcp.filesystem.errors import (
     InvalidReadEncoding, ReadTooLarge, filesystem_operation, filesystem_preflight, filesystem_resource_operation,
 )
@@ -85,7 +85,7 @@ def test_domain_failure_details_are_static_and_progress_is_conservative(
 @pytest.mark.parametrize(("error_type", "retry"), [
     (PermissionDenied, RetryAdvice.AFTER_PERMISSION_CHANGE),
     (MissingNode, RetryAdvice.AFTER_PERMISSION_CHANGE),
-    (FileDeletionApprovalDenied, RetryAdvice.NEVER),
+    (FileDeletionApprovalUnavailable, RetryAdvice.NEVER),
 ])
 def test_authorization_failures_distinguish_permission_from_human_approval(
     error_type: type[Exception], retry: RetryAdvice,

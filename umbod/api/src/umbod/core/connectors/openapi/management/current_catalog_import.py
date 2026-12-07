@@ -1,5 +1,6 @@
 from typing import Protocol
 
+from umbod.core.connectors.openapi.errors import OpenApiPermissionGrantConflict
 from umbod.core.connectors.openapi.importing.preparation import (
     OpenApiImportPreparer,
     OpenApiServerSelectionRequired,
@@ -33,16 +34,16 @@ class OpenApiClock(Protocol):
 
 
 class ActivationPermissionChangeGuard(Protocol):
-    async def validate_change(
+    async def find_conflict(
         self,
         connector_id: str,
         previous_operation_ids: frozenset[str],
         next_operation_ids: frozenset[str],
-    ) -> None: ...
+    ) -> OpenApiPermissionGrantConflict | None: ...
 
 
 class AllowActivationPermissionChangeGuard:
-    async def validate_change(
+    async def find_conflict(
         self,
         connector_id: str,
         previous_operation_ids: frozenset[str],
@@ -68,10 +69,16 @@ class OpenApiCurrentCatalogImportService:
 
     async def import_current_catalog(
         self, request: ImportOpenApiCatalog
-    ) -> OpenApiConnectorCatalog:
+    ) -> OpenApiConnectorCatalog | OpenApiPermissionGrantConflict:
         connector = await self._store.get_connector(request.connector_id)
         prepared = self._import_preparer.prepare(request)
-        await self._validate_operation_change(connector.connector_id, prepared.operation_ids)
+        conflict = await self._permission_change_guard.find_conflict(
+            connector.connector_id,
+            await self._previous_operation_ids(connector.connector_id),
+            frozenset(prepared.operation_ids),
+        )
+        if conflict is not None:
+            return conflict
         timestamp = self._clock.now()
         catalog_id = self._ids.new_id()
         current_connector = connector.model_copy(update={"updated_at": timestamp})
@@ -89,18 +96,9 @@ class OpenApiCurrentCatalogImportService:
             ReplaceCurrentOpenApiCatalog(connector=current_connector, catalog=catalog)
         )
 
-    async def _validate_operation_change(
-        self, connector_id: str, next_operation_ids: tuple[str, ...]
-    ) -> None:
+    async def _previous_operation_ids(self, connector_id: str) -> frozenset[str]:
         previous = await self._store.read_current_catalog(connector_id)
-        previous_operation_ids = (
-            frozenset() if previous is None else frozenset(previous.operation_ids)
-        )
-        await self._permission_change_guard.validate_change(
-            connector_id,
-            previous_operation_ids,
-            frozenset(next_operation_ids),
-        )
+        return frozenset() if previous is None else frozenset(previous.operation_ids)
 
 
 __all__ = [

@@ -54,17 +54,16 @@ async def test_sharing_first_blocks_group_deletion_until_reference_is_committed(
     sharing = asyncio.create_task(service.replace(caller(), context.node.id, ReplaceNodePolicy(recipient_type="group", expected_revision=before.revision, grants=group_commands((group("team"),)))))
     await asyncio.wait_for(checked.wait(), 5)
 
-    async def delete() -> None:
+    async def delete() -> GroupInUse | None:
         started.set()
-        await context.groups.delete_group("team")
+        return await context.groups.delete_group("team")
 
     deletion = asyncio.create_task(delete())
     await started.wait()
     assert not deletion.done()
     release.set()
     await sharing
-    with pytest.raises(GroupInUse):
-        await deletion
+    assert await deletion == GroupInUse()
     assert group_policies(await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)) == (group("team"),)
 
 
@@ -77,8 +76,7 @@ async def test_group_deletion_first_rejects_sharing_without_resurrection(context
 
     async def delete() -> None:
         async with catalogue.write() as session:
-            assert not await session.is_in_use("team")
-            await session.delete("team")
+            assert await session.delete("team") is None
             checked.set()
             await release.wait()
 

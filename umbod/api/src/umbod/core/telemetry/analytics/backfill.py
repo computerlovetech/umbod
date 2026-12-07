@@ -10,12 +10,15 @@ class BackfillWindow(TimeRange):
     limit: Annotated[StrictInt, Field(ge=1, lt=2**63 - 1)]
 
 
-class BackfillSelectionLimitExceeded(Exception):
-    pass
+class BackfillSelectionLimitExceeded:
+    __slots__ = ()
+
+
+type BackfillSelectionResult = tuple[ReplayBatch, ...] | BackfillSelectionLimitExceeded
 
 
 class LogArchiveBackfillStore(Protocol):
-    async def select(self, window: BackfillWindow) -> tuple[ReplayBatch, ...]: ...
+    async def select(self, window: BackfillWindow) -> BackfillSelectionResult: ...
 
     async def preview(self, batch: ReplayBatch) -> ReplaySummary: ...
 

@@ -21,10 +21,11 @@ from umbod.core.activation import (
     ActivationPort,
 )
 from umbod.core.connectors.openapi.errors import (
-    OpenApiCandidateValidationError,
+    OpenApiCandidateRejected,
+    OpenApiImportPreparationRejected,
     OpenApiPermissionGrantConflict,
 )
-from umbod.core.connectors.openapi.importing import InMemoryOpenApiCandidateImporter
+from umbod.core.connectors.openapi.importing import OpenApiCandidateImporter
 from umbod.core.connectors.openapi.management import (
     CreateOpenApiConnector,
     ImportOpenApiCatalog,
@@ -95,7 +96,7 @@ router = APIRouter(prefix="/connectors/openapi", tags=["openapi-connectors"])
 Service = Annotated[
     OpenApiConnectorManagementService, Depends(get_openapi_connector_management_service)
 ]
-Importer = Annotated[InMemoryOpenApiCandidateImporter, Depends(get_openapi_candidate_importer)]
+Importer = Annotated[OpenApiCandidateImporter, Depends(get_openapi_candidate_importer)]
 JsonImportMaxBytes = Annotated[int, Depends(get_openapi_json_import_max_bytes)]
 ToolCatalog = Annotated[OpenApiConnectorToolCatalog, Depends(get_openapi_tool_catalog)]
 ActivationPort = Annotated[ActivationPort, Depends(get_openapi_tool_activation_port)]
@@ -125,14 +126,14 @@ OverrideStore = Annotated[
 ]
 
 
-def _permission_conflict_http(error: OpenApiPermissionGrantConflict) -> HTTPException:
+def _permission_conflict_http(conflict: OpenApiPermissionGrantConflict) -> HTTPException:
     return HTTPException(
         status_code=409,
         detail={
             "code": "openapi_operation_grants_conflict",
-            "connector_id": error.connector_id,
-            "removed_operation_ids": error.removed_operation_ids,
-            "affected_group_ids": error.affected_group_ids,
+            "connector_id": conflict.connector_id,
+            "removed_operation_ids": conflict.removed_operation_ids,
+            "affected_group_ids": conflict.affected_group_ids,
         },
     )
 
@@ -257,6 +258,8 @@ async def setup_connector(
         raise HTTPException(status_code=500, detail={"code": "openapi_setup_cleanup_failed", "connector_id": error.connector_id}) from error
     except OpenApiSetupFailed as error:
         raise HTTPException(status_code=500, detail={"code": "openapi_setup_failed"}) from error
+    if isinstance(connector, OpenApiCandidateRejected):
+        raise HTTPException(status_code=422, detail={"code": "openapi_setup_invalid_request"})
     return await _connector_response(
         connector, publishing_store, catalog_reader,
         await catalog_reader.current_catalog_connector_ids((connector.connector_id,)),
@@ -398,8 +401,16 @@ async def import_catalog(
         )
     try:
         await service.get_connector(connector_id)
-        candidate = importer.import_candidate(document)
-        catalog = await service.import_catalog(
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail="OpenAPI connector not found") from error
+    candidate = importer.import_candidate(document)
+    if isinstance(candidate, OpenApiCandidateRejected):
+        raise HTTPException(
+            status_code=422,
+            detail={"issues": [issue.model_dump(mode="json") for issue in candidate.issues]},
+        )
+    try:
+        outcome = await service.import_catalog(
             ImportOpenApiCatalog(
                 connector_id=connector_id,
                 source_document=document,
@@ -407,18 +418,13 @@ async def import_catalog(
                 approved_hosts=approved_hosts,
             )
         )
-        return _catalog_import_response(catalog)
     except KeyError as error:
         raise HTTPException(status_code=404, detail="OpenAPI connector not found") from error
-    except OpenApiPermissionGrantConflict as error:
-        raise _permission_conflict_http(error) from error
-    except OpenApiCandidateValidationError as error:
-        raise HTTPException(
-            status_code=422,
-            detail={"issues": [issue.model_dump(mode="json") for issue in error.issues]},
-        ) from error
-    except ValueError as error:
+    except OpenApiImportPreparationRejected as error:
         raise HTTPException(status_code=422, detail={"message": str(error)}) from error
+    if isinstance(outcome, OpenApiPermissionGrantConflict):
+        raise _permission_conflict_http(outcome)
+    return _catalog_import_response(outcome)
 
 
 def _operation_tool_response(tool: OpenApiOperationTool) -> OpenApiOperationToolResponse:

@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_TABLE, SHARED_DRAFT_TABLE, DraftKey, DraftRow, RevisionRow
-from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationRejected, ManagedToolInventoryUnavailable, UnsavedConfiguration
+from umbod.core.connectors.portable.managed.catalog_models import ManagedToolInventoryUnavailable, UnknownConfigurationFields, UnsavedConfiguration
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
@@ -225,8 +225,9 @@ async def test_configuration_replacement_rejects_unknown_fields_without_saving(
     store = DatabaseManagedConnectorCatalogStore(catalog_database)
     connector_id = UUID(connector.connector_id)
 
-    with pytest.raises(ManagedConfigurationRejected, match="^unknown_field$"):
-        await store.replace_configuration(connector_id, {"unknown": "value"})
+    result = await store.replace_configuration(connector_id, {"unknown": "value"})
+
+    assert result == UnknownConfigurationFields()
 
     assert (await store.read_configuration(connector_id)).configuration is UnsavedConfiguration.NOT_SAVED
 

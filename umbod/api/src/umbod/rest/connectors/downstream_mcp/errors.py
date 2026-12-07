@@ -12,9 +12,9 @@ from umbod.core.connectors.downstream_mcp.errors import (
     DownstreamConnectorNotFoundError,
     DownstreamConnectorUnavailableError,
     DownstreamCredentialMissingError,
-    DownstreamPermissionGrantConflict,
     DownstreamPublicPathConflictError,
 )
+from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorDeleteBlocked
 from umbod.core.connectors.downstream_mcp.probe import (
     DownstreamConnectorValidationError,
 )
@@ -127,19 +127,6 @@ def present_downstream_mcp_error(error: Exception) -> HTTPException:
                 context={"public_name": error.public_name},
             ),
         )
-    if isinstance(error, DownstreamPermissionGrantConflict):
-        return _exception(
-            409,
-            DownstreamMcpErrorDetail(
-                code="downstream_connector_grants_conflict",
-                message="Remove connector permission grants before deletion.",
-                phase="permission",
-                context={
-                    "connector_id": error.connector_id,
-                    "affected_group_ids": error.affected_group_ids,
-                },
-            ),
-        )
     if isinstance(error, DownstreamCredentialMissingError):
         return _exception(
             422,
@@ -176,6 +163,21 @@ def present_downstream_mcp_error(error: Exception) -> HTTPException:
             code="connector_unavailable",
             message="The connector operation is unavailable.",
             phase="connector",
+        ),
+    )
+
+
+def present_delete_blocked(result: DownstreamConnectorDeleteBlocked) -> HTTPException:
+    return _exception(
+        409,
+        DownstreamMcpErrorDetail(
+            code="downstream_connector_grants_conflict",
+            message="Remove connector permission grants before deletion.",
+            phase="permission",
+            context={
+                "connector_id": result.connector_id,
+                "affected_group_ids": result.affected_group_ids,
+            },
         ),
     )
 

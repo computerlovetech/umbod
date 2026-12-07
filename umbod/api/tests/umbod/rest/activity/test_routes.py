@@ -76,7 +76,17 @@ def test_session_list_search_pages_remain_scoped_to_verified_owner(unseeded_api:
 
     foreign_cursor = unseeded_api.client.get(SESSIONS, params=continuation, headers=unseeded_api.headers("bob"))
     assert foreign_cursor.status_code == 422
+    assert foreign_cursor.json() == {"detail": "Invalid session cursor"}
     assert foreign_cursor.headers["cache-control"] == "no-store"
+
+
+def test_malformed_cursor_returns_the_fixed_422_response(disabled_harness_api: ActivityApi) -> None:
+    api = disabled_harness_api
+    response = api.client.get(SESSIONS, params={"cursor": "not-a-cursor"}, headers=api.headers("alice"))
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid session cursor"}
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_session_detail_accepts_path_session_id_without_disclosing_foreign_session(unseeded_api: ActivityApi) -> None:
@@ -104,7 +114,6 @@ def test_session_detail_accepts_path_session_id_without_disclosing_foreign_sessi
     (SESSIONS, {"q": "x" * 129}),
     (SESSIONS, {"cursor": ""}),
     (SESSIONS, {"cursor": "x" * 16385}),
-    (SESSIONS, {"cursor": "not-a-cursor"}),
     (SESSIONS, {"limit": "0"}),
     (SESSIONS, {"limit": "101"}),
     (DETAIL, {"owner": "bob"}),

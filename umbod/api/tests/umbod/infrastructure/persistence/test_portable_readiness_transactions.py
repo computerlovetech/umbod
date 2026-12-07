@@ -15,7 +15,7 @@ from umbod.core.connectors.portable.managed import (
 )
 from umbod.core.connectors.portable.managed import readiness_store
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationRejected
+from umbod.core.connectors.portable.managed.catalog_models import UnknownConfigurationFields
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConfigurationWriteUnconfirmed
@@ -89,8 +89,8 @@ async def test_replacing_configuration_rotates_readiness_even_when_values_are_un
     assert await store.is_ready(connector_id)
     assert await store.read_ready_configuration(connector_id) == initial
 
-    with pytest.raises(ManagedConfigurationRejected):
-        await catalog.replace_configuration(connector_id, {"undeclared": "invalid"})
+    rejected = await catalog.replace_configuration(connector_id, {"undeclared": "invalid"})
+    assert rejected == UnknownConfigurationFields()
     assert await store.read_ready_configuration(connector_id) == initial
     await catalog.replace_configuration(connector_id, initial.values)
 

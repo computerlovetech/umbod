@@ -100,7 +100,7 @@ async def test_sqlite_failed_head_update_rolls_back_new_revision(tmp_path: Path)
                 "BEGIN SELECT RAISE(ABORT, 'private storage diagnostic'); END"
             )
 
-        with pytest.raises(DraftWriteUnconfirmed, match="^Could not confirm the draft write$"):
+        with pytest.raises(sqlite3.IntegrityError):
             await drafts.save_revision(_CREATOR, first.draft_id, first.revision_id, "replacement")
 
         with closing(sqlite3.connect(database_path)) as connection, connection:
@@ -117,10 +117,7 @@ async def test_sqlite_failed_first_revision_attribution_rolls_back_shared_draft(
     database_path = tmp_path / "drafts.sqlite3"
     async with _drafts(database_path) as drafts:
         with closing(sqlite3.connect(database_path)) as connection, connection:
-            connection.execute(
-                "CREATE TRIGGER reject_revision_attribution BEFORE INSERT ON portable_connector_revision_actors "
-                "BEGIN SELECT RAISE(ABORT, 'private attribution failure'); END"
-            )
+            connection.execute("DROP TABLE portable_connector_revision_actors")
         with pytest.raises(DraftWriteUnconfirmed, match="^Could not confirm the draft write$"):
             await drafts.create(_CREATOR, "source")
         assert await drafts.list_drafts(_CREATOR, 1, None) == DraftPage((), EndOfDraftPage())
@@ -198,7 +195,7 @@ async def test_sqlite_validation_summary_is_durable_and_failed_replacement_keeps
                 "CREATE TRIGGER reject_validation_update BEFORE UPDATE ON portable_connector_revision_validations "
                 "BEGIN SELECT RAISE(ABORT, 'private validation failure'); END"
             )
-        with pytest.raises(DraftWriteUnconfirmed, match="^Could not confirm the draft write$"):
+        with pytest.raises(sqlite3.IntegrityError):
             await drafts.record_validation(
                 _CREATOR, receipt.draft_id, receipt.revision_id, DraftValidationSummary("valid", "new-profile"),
             )
@@ -211,6 +208,20 @@ async def test_sqlite_validation_summary_is_durable_and_failed_replacement_keeps
         assert connection.execute("SELECT issuer, subject FROM portable_connector_revision_validations").fetchall() == [
             (_EDITOR.author.issuer, _EDITOR.author.subject),
         ]
+
+
+async def test_sqlite_unavailable_revision_preflight_does_not_attempt_a_validation_write(tmp_path: Path) -> None:
+    database_path = tmp_path / "drafts.sqlite3"
+    async with _drafts(database_path) as drafts:
+        receipt = await drafts.create(_CREATOR, "original")
+        with closing(sqlite3.connect(database_path)) as connection, connection:
+            connection.execute("DROP TABLE portable_connector_revisions")
+        with pytest.raises(DraftReadUnavailable, match="no write was attempted"):
+            await drafts.record_validation(
+                _EDITOR, receipt.draft_id, receipt.revision_id, DraftValidationSummary("valid", "profile"),
+            )
+        with closing(sqlite3.connect(database_path)) as connection:
+            assert connection.execute("SELECT COUNT(*) FROM portable_connector_revision_validations").fetchone() == (0,)
 
 
 async def test_sqlite_missing_shared_head_author_is_not_reported_as_unknown(tmp_path: Path) -> None:

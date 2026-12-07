@@ -28,7 +28,10 @@ from umbod.core.connectors.portable.managed.http_authentication import BearerPor
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, EffectivePortablePin
-from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound, ManagedConnectorStore, ManagedSubmissionMissing
+from umbod.core.connectors.portable.managed.ports import (
+    ManagedConnectorDeletionResult, ManagedConnectorDeletionUnconfirmed, ManagedConnectorNotFound,
+    ManagedConnectorStore, ManagedSubmissionMissing,
+)
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_HTTP_TARGET_TABLE, MANAGED_SUBMISSION_ACTOR_TABLE,
     SUBMISSION_ACTOR_DRAFT_ID, ManagedActiveRevision, ManagedSubmissionActorRow,
@@ -203,8 +206,9 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
         store = DatabaseManagedConnectorStore(database)
         managed = await store.submit(submission)
 
-        await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
+        deleted = await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
 
+        assert deleted is ManagedConnectorDeletionResult.DELETED
         assert await store.find_submission(original) is ManagedSubmissionMissing.NOT_SUBMITTED
         assert await _read_submission_actor(database, original) is None
         async with database.read_session() as session:
@@ -222,6 +226,36 @@ async def test_managed_deletion_preserves_draft_revisions_and_releases_the_submi
         replacement = await store.submit(replace(submission, revision=revised))
         assert replacement.connector_id != managed.connector_id
         assert replacement.revision_id == revised.revision_id
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_managed_deletion_rolls_back_if_the_final_row_was_not_deleted(tmp_path: Path) -> None:
+    path = tmp_path / "portable.sqlite"
+    runtime = await prepared_sqlite_runtime(path)
+    try:
+        database = runtime.database
+        store = DatabaseManagedConnectorStore(database)
+        submission = await _new_submission(
+            database, DraftAuthor("https://issuer.example", "admin"), "probe", targets=(_ISSUE_TRACKER,),
+        )
+        managed = await store.submit(submission)
+        actor = await _read_submission_actor(database, submission.revision)
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute(
+                "CREATE TRIGGER ignore_managed_delete BEFORE DELETE ON portable_managed_connectors "
+                "BEGIN SELECT RAISE(IGNORE); END"
+            )
+
+        with pytest.raises(ManagedConnectorDeletionUnconfirmed):
+            await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
+
+        assert await store.find_submission(submission.revision) == managed
+        assert await _read_submission_actor(database, submission.revision) == actor
+        targets = await DatabasePinnedPortableSourceReader(database).read_pinned_http_targets(managed.connector_id)
+        assert targets.targets == (_ISSUE_TRACKER,)
+        assert not await DatabaseEventStream(database).list_after(0, 10)
     finally:
         await runtime.shutdown()
 

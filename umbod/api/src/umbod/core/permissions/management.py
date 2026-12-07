@@ -50,10 +50,9 @@ class GroupPermissionManagementService:
                 group_id=group_id,
                 message="Remove connector and capability permissions before deleting this group.",
             )
-        try:
-            await self._store.delete_group(group_id)
-        except GroupInUse as error:
-            return PermissionChangeResult(status="rejected", group_id=group_id, message=str(error))
+        result = await self._store.delete_group(group_id)
+        if isinstance(result, GroupInUse):
+            return PermissionChangeResult(status="rejected", group_id=group_id, message=result.message)
         return self._applied(group_id)
 
     async def save_group_permissions(

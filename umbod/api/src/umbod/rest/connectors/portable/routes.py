@@ -17,8 +17,9 @@ from umbod.core.connectors.portable.managed.administration import (
     PortableToolNotFound,
 )
 from umbod.core.connectors.portable.managed.catalog_models import (
-    ManagedConfigurationFieldRejected,
-    ManagedConfigurationRejected,
+    ConfigurationFieldRejection,
+    ConfigurationRejection,
+    ManagedConnectorConfiguration,
 )
 from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_FIELDS,
@@ -32,8 +33,8 @@ from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableS
 from umbod.core.connectors.portable.managed.ports import (
     ManagedCatalogUnavailable,
     ManagedConfigurationWriteUnconfirmed,
+    ManagedConnectorDeletionResult,
     ManagedConnectorDeletionUnconfirmed,
-    ManagedConnectorHasGrants,
     ManagedConnectorNotFound,
 )
 
@@ -172,12 +173,6 @@ class PortableCatalogRoute(APIRoute):
                         "message": "Reload the configuration before retrying.",
                     },
                 ) from None
-            except ManagedConfigurationFieldRejected as error:
-                raise HTTPException(
-                    422, detail={"code": error.code, "field": error.field_name}
-                ) from None
-            except ManagedConfigurationRejected as error:
-                raise HTTPException(422, detail={"code": error.code}) from None
 
         return handle
 
@@ -199,12 +194,14 @@ async def list_portable_connectors(catalog: PortableCatalogAccess) -> ConnectorL
 @router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_portable_connector(connector_id: str, deletion: PortableDeletionAccess) -> Response:
     try:
-        await deletion.delete(_managed_id(connector_id))
-    except ManagedConnectorHasGrants:
-        raise HTTPException(409, detail={"code": "portable_connector_has_grants"}) from None
+        result = await deletion.delete(_managed_id(connector_id))
     except ManagedConnectorDeletionUnconfirmed:
         raise HTTPException(503, detail={"code": "portable_connector_deletion_unconfirmed"}) from None
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    if result is ManagedConnectorDeletionResult.DELETED:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    if result is ManagedConnectorDeletionResult.HAS_GRANTS:
+        raise HTTPException(409, detail={"code": "portable_connector_has_grants"})
+    raise RuntimeError("Portable connector deletion returned an invalid result")
 
 
 @router.get("/{connector_id}/tools")
@@ -388,7 +385,10 @@ async def check_portable_configuration(
 ) -> ConnectorConfigurationCheckResult:
     managed_id = _managed_id(connector_id)
     body = await _configuration_input(request)
-    return await administration.check_configuration(managed_id, body.configuration)
+    checked = await administration.check_configuration(managed_id, body.configuration)
+    if not isinstance(checked, ConnectorConfigurationCheckResult):
+        raise _configuration_rejection(checked)
+    return checked
 
 
 @router.put("/{connector_id}/configuration", openapi_extra=_CONFIGURATION_BODY)
@@ -402,9 +402,17 @@ async def replace_portable_configuration(
     managed_id = _managed_id(connector_id)
     body = await _configuration_input(request)
     updated = await catalog.replace_configuration(managed_id, body.configuration)
+    if not isinstance(updated, ManagedConnectorConfiguration):
+        raise _configuration_rejection(updated)
     if await administration.recheck_published_configuration(managed_id) == "unavailable":
         diagnostics.report_unavailable()
     return configuration_response(updated)
+
+
+def _configuration_rejection(rejection: ConfigurationRejection) -> HTTPException:
+    if isinstance(rejection, ConfigurationFieldRejection):
+        return HTTPException(422, detail={"code": rejection.code, "field": rejection.field_name})
+    return HTTPException(422, detail={"code": "unknown_field"})
 
 
 def _managed_id(connector_id: str) -> UUID:
@@ -422,9 +430,9 @@ async def _configuration_input(request: Request) -> ConfigurationInput:
     try:
         return ConfigurationInput.model_validate(await _json_object(request, _MAX_REQUEST_BYTES))
     except _PortableRequestTooLarge:
-        raise ManagedConfigurationRejected("configuration_too_large") from None
+        raise HTTPException(422, detail={"code": "configuration_too_large"}) from None
     except ValueError, RecursionError:
-        raise ManagedConfigurationRejected("invalid_configuration") from None
+        raise HTTPException(422, detail={"code": "invalid_configuration"}) from None
 
 
 async def _json_object(request: Request, maximum_bytes: int) -> object:

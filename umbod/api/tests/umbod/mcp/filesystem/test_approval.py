@@ -26,10 +26,7 @@ from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.models import NodeKind, NodeMetadata, RootParent
 from umbod.core.system_settings import SystemSettingsService
 from umbod.mcp.filesystem.deletion import McpFilesystemDeletionApproval
-from umbod.mcp.filesystem.deletion import (
-    FileDeletionApprovalDenied,
-    FileDeletionApprovalStateCodec,
-)
+from umbod.mcp.filesystem.deletion import FileDeletionApprovalStateCodec
 from umbod.mcp.filesystem.deletion import DeleteFileCommand, FileDeletionConfirmation
 from umbod.mcp.filesystem.deletion import FileDeletionApproval
 
@@ -144,8 +141,7 @@ async def test_legacy_rejects_nonapproval(
 ) -> None:
     context = ApprovalContext(False)
     context.response = response
-    with pytest.raises(FileDeletionApprovalDenied):
-        await _confirm(approval, context)
+    assert await _confirm(approval, context) is FileDeletionApproval.DENIED
 
 
 @pytest.mark.asyncio
@@ -192,8 +188,17 @@ async def test_modern_initial_uses_wire_models_and_bound_state(
 async def test_modern_acceptance_is_single_use(approval: McpFilesystemDeletionApproval) -> None:
     context = await _resumed(approval)
     assert await _confirm(approval, context) is FileDeletionApproval.APPROVED
-    with pytest.raises(FileDeletionApprovalDenied):
-        await _confirm(approval, context)
+    assert await _confirm(approval, context) is FileDeletionApproval.DENIED
+
+
+@pytest.mark.asyncio
+async def test_modern_denies_mismatched_caller_without_consuming_approval(
+    approval: McpFilesystemDeletionApproval,
+) -> None:
+    context = await _resumed(approval)
+    async with context:
+        assert await approval.confirm(_caller(user="another-user"), _command(), _node()) is FileDeletionApproval.DENIED
+    assert await _confirm(approval, context) is FileDeletionApproval.APPROVED
 
 
 @pytest.mark.asyncio
@@ -202,17 +207,15 @@ async def test_modern_concurrent_replay_has_one_winner(
 ) -> None:
     initial = await _resumed(approval)
 
-    async def resume() -> bool:
+    async def resume() -> FileDeletionApproval | InputRequiredToolResult:
         context = ApprovalContext(True)
         context.continuation_state = initial.continuation_state
         context.continuation_responses = initial.continuation_responses
-        try:
-            await _confirm(approval, context)
-            return True
-        except FileDeletionApprovalDenied:
-            return False
+        return await _confirm(approval, context)
 
-    assert sorted(await asyncio.gather(resume(), resume())) == [False, True]
+    outcomes = await asyncio.gather(resume(), resume())
+    assert outcomes.count(FileDeletionApproval.APPROVED) == 1
+    assert outcomes.count(FileDeletionApproval.DENIED) == 1
 
 
 @pytest.mark.asyncio
@@ -233,9 +236,11 @@ async def test_modern_rejects_invalid_responses(
     approval: McpFilesystemDeletionApproval, responses: dict[str, Any]
 ) -> None:
     context = await _resumed(approval)
+    original_responses = context.continuation_responses
     context.continuation_responses = responses
-    with pytest.raises(FileDeletionApprovalDenied):
-        await _confirm(approval, context)
+    assert await _confirm(approval, context) is FileDeletionApproval.DENIED
+    context.continuation_responses = original_responses
+    assert await _confirm(approval, context) is FileDeletionApproval.APPROVED
 
 
 @pytest.mark.asyncio
@@ -248,8 +253,7 @@ async def test_modern_requires_paired_continuation(
         context.continuation_state = None
     else:
         context.continuation_responses = None
-    with pytest.raises(FileDeletionApprovalDenied):
-        await _confirm(approval, context)
+    assert await _confirm(approval, context) is FileDeletionApproval.DENIED
 
 
 @pytest.mark.asyncio
@@ -284,8 +288,7 @@ async def test_codemode_is_denied_even_when_direct_calls_skip_approval(modern: b
     )
     context = ApprovalContext(modern)
     context.request_data._srctx.params = {"name": "execute_code"}
-    with pytest.raises(FileDeletionApprovalDenied):
-        await _confirm(approval, context)
+    assert await _confirm(approval, context) is FileDeletionApproval.DENIED
     assert context.elicitations == []
     policy.requires_mcp_file_deletion_approval.assert_not_awaited()
 
@@ -326,12 +329,12 @@ def test_codec_rejects_changed_bindings_and_invalid_state(mutation: str) -> None
     if mutation == "extra":
         payload["extra"] = "unexpected"
     state = "invalid-json" if mutation == "malformed" else json.dumps(payload)
-    with pytest.raises(FileDeletionApprovalDenied, match="^File deletion approval state invalid$"):
-        codec.verify(state, caller, command, client)
+    assert codec.verify(state, caller, command, client) is FileDeletionApproval.DENIED
 
 
 def test_codec_roundtrip_preserves_bindings() -> None:
     codec = FileDeletionApprovalStateCodec(lambda: 1000.9, lambda: "nonce-1")
     state = codec.verify(codec.mint(_caller(), _command(), "client-1"), _caller(), _command(), "client-1")
+    assert state is not FileDeletionApproval.DENIED
     assert state.expires_at == 1300
     assert state.client_id == "client-1"

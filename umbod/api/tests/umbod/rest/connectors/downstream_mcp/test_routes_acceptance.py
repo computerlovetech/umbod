@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock
 from uuid import UUID
 import pytest
 from fastapi import FastAPI
@@ -8,10 +9,20 @@ from fastapi.testclient import TestClient
 from tests.support.activation import InMemoryActivationStore
 from umbod.core.activation.catalog import KeySetActivationCatalog
 from umbod.core.activation.service import CapabilityActivationService, InMemoryActivationNotifier
+from umbod.core.capabilities.descriptions import (
+    ConnectorCapabilityDescriptionKey,
+    ConnectorCapabilityDescriptionOverrideStore,
+    OverriddenCapabilityDescription,
+    SetCapabilityDescriptionOverride,
+)
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, DownstreamConnectorValidationFailed, DownstreamConnectorValidationResult, DownstreamConnectorValidationSucceeded, ProbeCapabilities, ProbeFailed, ScriptedDownstreamMcpProbe
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe, get_downstream_tool_activation_port
+from umbod.core.permissions.domain import GroupPermissionSet
+from umbod.core.permissions.ports import GroupPermissionStore
+from umbod.rest.connectors.downstream_mcp.routes import get_capability_description_override_store
 from umbod.rest.main import create_app
+from umbod.rest.mcp_permissions.dependencies import get_group_permission_store
 from umbod.rest.settings import APISettings
 
 @pytest.fixture(autouse=True)
@@ -94,6 +105,102 @@ async def test_list_and_detail_discriminate_system_and_overridden_capability_des
     assert set(detail) == {'authorization_mode', 'connector_id', 'display_name', 'tool_name_prefix', 'icon_url', 'capability_description', 'base_capability_description', 'effective_capability_description', 'capability_description_override', 'endpoint_url', 'public_path', 'public_url', 'auth_mode', 'header_type', 'custom_header_name', 'credential_configured', 'publication_status', 'health'}
     assert set(connector_list['connectors'][0]) == {'authorization_mode', 'connector_id', 'display_name', 'icon_url', 'auth_mode', 'publication_status', 'health'}
     assert 'capability_description_override' not in connector_list['connectors'][0]
+
+def test_delete_with_permission_grants_preserves_connector_and_override() -> None:
+    client = _client()
+    created = client.post('/api/admin/connectors/mcp', json=_payload())
+    assert created.status_code == 201
+    connector_id = created.json()['connector_id']
+    connector_path = f'/api/admin/connectors/mcp/{connector_id}'
+    override_path = f'/api/admin/connector-capability-descriptions/downstream_mcp/{connector_id}'
+    assert client.put(override_path, json={
+        'action': 'set', 'description': 'Keep this override', 'expected_revision': 0,
+    }).status_code == 200
+    permissions = AsyncMock(spec=GroupPermissionStore)
+    permissions.list_all_group_permissions.return_value = (
+        GroupPermissionSet('operators', (connector_id,), ()),
+    )
+    admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
+    admin_app.dependency_overrides[get_group_permission_store] = lambda: permissions
+
+    deleted = client.delete(connector_path)
+
+    assert deleted.status_code == 409
+    assert deleted.json()['detail'] == {
+        'code': 'downstream_connector_grants_conflict',
+        'message': 'Remove connector permission grants before deletion.',
+        'phase': 'permission',
+        'retryable': False,
+        'context': {'connector_id': connector_id, 'affected_group_ids': ['operators']},
+    }
+    assert client.get(connector_path).json()['capability_description_override'] == {
+        'state': 'overridden', 'description': 'Keep this override', 'revision': 1,
+    }
+
+
+@pytest.mark.parametrize('connector_exists', [True, False])
+def test_delete_cleans_override_on_success_or_not_found(connector_exists: bool) -> None:
+    client = _client()
+    connector_id = 'missing'
+    if connector_exists:
+        created = client.post('/api/admin/connectors/mcp', json=_payload())
+        assert created.status_code == 201
+        connector_id = created.json()['connector_id']
+    overrides = AsyncMock(spec=ConnectorCapabilityDescriptionOverrideStore)
+    admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
+    admin_app.dependency_overrides[get_capability_description_override_store] = lambda: overrides
+
+    deleted = client.delete(f'/api/admin/connectors/mcp/{connector_id}')
+
+    assert deleted.status_code == (204 if connector_exists else 404)
+    overrides.delete.assert_awaited_once_with(
+        ConnectorCapabilityDescriptionKey(kind='downstream_mcp', connector_id=connector_id)
+    )
+
+
+@pytest.mark.parametrize('granted', [True, False])
+def test_create_reports_when_override_failure_leaves_connector_behind(granted: bool) -> None:
+    client = _client()
+    permissions = AsyncMock(spec=GroupPermissionStore)
+    permissions.list_all_group_permissions.return_value = ()
+    overrides = AsyncMock(spec=ConnectorCapabilityDescriptionOverrideStore)
+
+    async def fail_override(command: SetCapabilityDescriptionOverride) -> OverriddenCapabilityDescription:
+        if granted:
+            permissions.list_all_group_permissions.return_value = (
+                GroupPermissionSet('operators', (command.key.connector_id,), ()),
+            )
+        raise ValueError('private write failure')
+
+    overrides.set.side_effect = fail_override
+    admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
+    admin_app.dependency_overrides[get_group_permission_store] = lambda: permissions
+    admin_app.dependency_overrides[get_capability_description_override_store] = lambda: overrides
+    payload = _payload()
+    payload['capability_description_override'] = {'state': 'overridden', 'description': 'Custom description'}
+
+    response = client.post('/api/admin/connectors/mcp', json=payload)
+
+    assert response.status_code == (409 if granted else 422)
+    assert 'private write failure' not in response.text
+    overrides.set.assert_awaited_once()
+    overrides.delete.assert_not_awaited()
+    connector_id = overrides.set.await_args.args[0].key.connector_id
+    connectors = client.get('/api/admin/connectors/mcp').json()['connectors']
+    assert [connector['connector_id'] for connector in connectors] == ([connector_id] if granted else [])
+    detail = response.json()['detail']
+    if granted:
+        assert detail == {
+            'code': 'downstream_connector_grants_conflict',
+            'message': 'Remove connector permission grants before deletion.',
+            'phase': 'permission',
+            'retryable': False,
+            'context': {'connector_id': connector_id, 'affected_group_ids': ['operators']},
+        }
+    else:
+        assert detail['code'] == 'connector_unavailable'
+        assert detail['context'] == {}
+
 
 @pytest.mark.asyncio
 async def test_create_endpoint_not_found_returns_typed_422_and_persists_nothing() -> None:

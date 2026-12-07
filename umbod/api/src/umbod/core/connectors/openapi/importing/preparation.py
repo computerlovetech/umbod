@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ConfigDict
 
+from umbod.core.connectors.openapi.errors import OpenApiImportPreparationRejected
 from umbod.core.connectors.openapi.management.models import ImportOpenApiCatalog
 from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 from umbod.proxies import Model
@@ -24,7 +25,7 @@ class OpenApiImportPreparer(Protocol):
     def prepare(self, request: ImportOpenApiCatalog) -> PreparedOpenApiImport: ...
 
 
-class OpenApiServerSelectionRequired(ValueError):
+class OpenApiServerSelectionRequired(OpenApiImportPreparationRejected):
     code = "openapi_server_selection_required"
 
 
@@ -73,7 +74,7 @@ class DefaultOpenApiImportPreparer:
         eligible_servers: tuple[str, ...],
     ) -> str:
         if selected_server_url not in eligible_servers:
-            raise ValueError("Selected server must use an approved exact host")
+            raise OpenApiImportPreparationRejected("Selected server must use an approved exact host")
         return selected_server_url
 
     def _validated_operation_ids(
@@ -83,13 +84,13 @@ class DefaultOpenApiImportPreparer:
             endpoint.operation_id.strip() for endpoint in candidate.endpoints
         )
         if any(not operation_id for operation_id in operation_ids):
-            raise ValueError("Operation IDs must not be empty")
+            raise OpenApiImportPreparationRejected("Operation IDs must not be empty")
         if len(set(operation_ids)) != len(operation_ids):
-            raise ValueError("Operation IDs must be unique")
+            raise OpenApiImportPreparationRejected("Operation IDs must be unique")
         if operation_ids != tuple(
             endpoint.operation_id for endpoint in candidate.endpoints
         ):
-            raise ValueError("Operation IDs must be stable normalized identifiers")
+            raise OpenApiImportPreparationRejected("Operation IDs must be stable normalized identifiers")
         return tuple(sorted(operation_ids))
 
     def _server_has_approved_host(
@@ -114,5 +115,5 @@ class DefaultOpenApiImportPreparer:
         if not normalized or any(
             hostname_pattern.fullmatch(host) is None for host in normalized
         ):
-            raise ValueError("Approved hosts must contain exact hostnames")
+            raise OpenApiImportPreparationRejected("Approved hosts must contain exact hostnames")
         return normalized

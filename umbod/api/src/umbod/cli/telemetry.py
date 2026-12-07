@@ -152,15 +152,15 @@ class BackfillCommand:
         progress = _BackfillProgress(interrupted_batch="")
         try:
             outcome = asyncio.run(_run_backfill(selection, progress, apply=apply))
-        except BackfillSelectionLimitExceeded:
-            typer.echo("Selection exceeds the batch limit. Narrow the date range or increase --limit.", err=True)
-            raise typer.Exit(code=1) from None
         except Exception:
             typer.echo(
                 progress.interrupted_batch or "Backfill stopped. Check the server configuration and archive availability.",
                 err=True,
             )
             raise typer.Exit(code=1) from None
+        if isinstance(outcome, BackfillSelectionLimitExceeded):
+            typer.echo("Selection exceeds the batch limit. Narrow the date range or increase --limit.", err=True)
+            raise typer.Exit(code=1)
         if outcome is _BackfillOutcome.BATCH_FAILED:
             raise typer.Exit(code=1)
 
@@ -191,10 +191,12 @@ def _parse_backfill_selection(options: dict[str, str]) -> ReplayBatch | Backfill
 
 async def _run_backfill(
     selection: ReplayBatch | BackfillWindow, progress: _BackfillProgress, *, apply: bool,
-) -> _BackfillOutcome:
+) -> _BackfillOutcome | BackfillSelectionLimitExceeded:
     config = load_server_app_config(".env")
     async with create_log_archive_backfill(config, apply=apply) as store:
         batches = (selection,) if isinstance(selection, ReplayBatch) else await store.select(selection)
+        if isinstance(batches, BackfillSelectionLimitExceeded):
+            return batches
         mode = "Apply" if apply else "Preview"
         operation = store.apply if apply else store.preview
         total = len(batches)

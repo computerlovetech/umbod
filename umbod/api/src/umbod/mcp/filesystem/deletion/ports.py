@@ -11,6 +11,7 @@ from .models import DeleteFileCommand
 
 class FileDeletionApproval(Enum):
     APPROVED = "approved"
+    DENIED = "denied"
 
 
 class FileDeletionApprovalPolicy(Protocol):

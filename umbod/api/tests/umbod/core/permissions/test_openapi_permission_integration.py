@@ -44,7 +44,9 @@ class FixedCatalog:
 
 def _candidate(operations: tuple[tuple[str, str], ...]) -> ImportedOpenApiCandidate:
     paths = {f'/items/{index}': {'get': {'operationId': operation_id, 'summary': summary, 'responses': {'200': {'description': 'OK'}}}} for (index, (operation_id, summary)) in enumerate(operations)}
-    return InMemoryOpenApiCandidateImporter().import_candidate({'openapi': '3.1.0', 'info': {'title': 'API', 'version': '1'}, 'servers': [{'url': 'https://api.example.test'}], 'paths': paths})
+    imported = InMemoryOpenApiCandidateImporter().import_candidate({'openapi': '3.1.0', 'info': {'title': 'API', 'version': '1'}, 'servers': [{'url': 'https://api.example.test'}], 'paths': paths})
+    assert isinstance(imported, ImportedOpenApiCandidate), imported
+    return imported
 
 def _connector(connector_id: str, display_name: str) -> OpenApiConnector:
     return OpenApiConnector.model_validate({'connector_id': connector_id, 'display_name': display_name, 'tool_name_prefix': display_name, 'capability_description': f'{display_name} capabilities', 'created_at': 'time', 'updated_at': 'time'})

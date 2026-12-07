@@ -10,9 +10,9 @@ from ..authorization import (
     FilesystemIdentityResolver, ObservedUserPrincipalResolver, PermissionDenied, ResolvedIdentity,
     UnresolvedIdentity,
 )
-from ..errors import OwnershipNotFound, RevisionConflict
+from ..errors import RevisionConflict
 from ..authorization.service import resolved_permissions
-from ..models import AccessGrant, NodeId, NodeKind, Permission, Principal, PrincipalType
+from ..models import AccessGrant, NodeId, NodeKind, Ownership, Permission, Principal, PrincipalType
 from .errors import InvalidSharingPolicy, SharingPolicyUnavailable
 from .models import (
     EligibleSharingGroup, EligibleSharingGroups, NodePolicyView, NodePolicyState,
@@ -47,11 +47,7 @@ class SharingService:
         permissions = await resolved_permissions(identity, node_id, session.namespace, session.access_control)
         if not {Permission.DISCOVER, Permission.SHARE}.issubset(permissions):
             return False
-        try:
-            await session.access_control.get_owner(node_id)
-        except OwnershipNotFound:
-            return False
-        return True
+        return isinstance(await session.access_control.find_owner(node_id), Ownership)
 
     async def _observe(
         self, session: SharingSession, identity: ResolvedIdentity, node_id: NodeId,

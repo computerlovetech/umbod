@@ -1,4 +1,5 @@
-from umbod.core.connectors.downstream_mcp.errors import DownstreamPermissionGrantConflict
+from dataclasses import dataclass
+
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition
 from umbod.core.connectors.downstream_mcp.management.queries import DownstreamConnectorQueries
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
@@ -6,6 +7,12 @@ from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     DownstreamConnectorUnitOfWork,
 )
 from umbod.core.permissions.ports import GroupPermissionReader
+
+
+@dataclass(frozen=True)
+class DownstreamConnectorDeleteBlocked:
+    connector_id: str
+    affected_group_ids: tuple[str, ...]
 
 
 class DownstreamConnectorDeleter:
@@ -19,7 +26,7 @@ class DownstreamConnectorDeleter:
         self._unit_of_work = unit_of_work
         self._queries = queries
 
-    async def delete(self, connector_id: str) -> ConnectorDefinition:
+    async def delete(self, connector_id: str) -> ConnectorDefinition | DownstreamConnectorDeleteBlocked:
         definition = await self._queries.get(connector_id)
         affected_groups = tuple(
             sorted(
@@ -30,7 +37,7 @@ class DownstreamConnectorDeleter:
             )
         )
         if affected_groups:
-            raise DownstreamPermissionGrantConflict(connector_id, affected_groups)
+            return DownstreamConnectorDeleteBlocked(connector_id, affected_groups)
         await self._unit_of_work.delete(
             DeleteDownstreamConnectorAggregate(connector_id=connector_id)
         )

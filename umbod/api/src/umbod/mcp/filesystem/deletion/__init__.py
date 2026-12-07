@@ -4,7 +4,6 @@ from typing import Any
 __all__ = [
     "DeleteFileCommand",
     "FileDeletionApproval",
-    "FileDeletionApprovalDenied",
     "FileDeletionApprovalStateCodec",
     "FileDeletionConfirmation",
     "FilesystemDeleteFileTool",
@@ -15,7 +14,6 @@ __all__ = [
 _EXPORTS: dict[str, str] = {
     "DeleteFileCommand": ".models",
     "FileDeletionApproval": ".ports",
-    "FileDeletionApprovalDenied": ".approval_state",
     "FileDeletionApprovalStateCodec": ".approval_state",
     "FileDeletionConfirmation": ".models",
     "FilesystemDeleteFileTool": ".tool",

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import TypeAlias
 
 from pydantic import ConfigDict
@@ -15,22 +16,17 @@ class OpenApiValidationIssue(Model):
     message: str
 
 
-class OpenApiCandidateValidationError(ValueError):
+@dataclass(frozen=True)
+class OpenApiCandidateRejected:
     issues: tuple[OpenApiValidationIssue, ...]
 
-    def __init__(self, issues: tuple[OpenApiValidationIssue, ...]) -> None:
-        self.issues = issues
-        super().__init__("OpenAPI candidate validation failed")
+
+class OpenApiImportPreparationRejected(ValueError):
+    pass
 
 
-class OpenApiPermissionGrantConflict(ValueError):
-    def __init__(
-        self,
-        connector_id: str,
-        removed_operation_ids: tuple[str, ...],
-        affected_group_ids: tuple[str, ...],
-    ) -> None:
-        self.connector_id = connector_id
-        self.removed_operation_ids = removed_operation_ids
-        self.affected_group_ids = affected_group_ids
-        super().__init__("Active permission grants prevent removing OpenAPI operations")
+@dataclass(frozen=True)
+class OpenApiPermissionGrantConflict:
+    connector_id: str
+    removed_operation_ids: tuple[str, ...]
+    affected_group_ids: tuple[str, ...]

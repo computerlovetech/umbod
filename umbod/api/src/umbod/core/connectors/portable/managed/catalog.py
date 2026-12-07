@@ -4,9 +4,8 @@ from uuid import UUID
 from .catalog_models import (
     ConfigurationCheckResult,
     ConfigurationFieldRejection,
+    ConfigurationReplacementResult,
     ManagedConfigurationField,
-    ManagedConfigurationFieldRejected,
-    ManagedConfigurationRejected,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
     ManagedToolInventory,
@@ -39,26 +38,8 @@ class PortableConnectorCatalog:
 
     async def replace_configuration(
         self, connector_id: UUID, values: Mapping[str, object],
-    ) -> ManagedConnectorConfiguration:
+    ) -> ConfigurationReplacementResult:
         return await self._store.replace_configuration(connector_id, values)
-
-
-def validate_configuration(
-    fields: tuple[ManagedConfigurationField, ...],
-    values: Mapping[str, object],
-) -> SavedConfiguration:
-    result = check_configuration(fields, values)
-    if isinstance(result, SavedConfiguration):
-        return result
-    raise configuration_rejection_error(result)
-
-
-def configuration_rejection_error(
-    rejection: ConfigurationFieldRejection | UnknownConfigurationFields,
-) -> ManagedConfigurationRejected:
-    if isinstance(rejection, ConfigurationFieldRejection):
-        return ManagedConfigurationFieldRejected(rejection.code, rejection.field_name)
-    return ManagedConfigurationRejected("unknown_field")
 
 
 def check_configuration(

@@ -9,6 +9,7 @@ from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, Data
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.catalog_models import (
+    ManagedConnectorConfiguration,
     SavedConfiguration,
     UnsavedConfiguration,
 )
@@ -82,6 +83,7 @@ async def test_pre_configuration_database_keeps_submissions_and_new_values_after
         )
 
         assert resubmitted == receipt
+        assert isinstance(latest, ManagedConnectorConfiguration)
         assert latest.configuration == SavedConfiguration({"workspace": "reviewed"})
     finally:
         await upgraded.shutdown()

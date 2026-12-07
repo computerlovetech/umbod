@@ -17,9 +17,9 @@ from umbod.core.persistence import (
 )
 
 from ..drafts.queries import shared_draft_ids
-from .catalog import check_configuration, configuration_rejection_error
+from .catalog import check_configuration
 from .catalog_models import (
-    ConfigurationFieldRejection,
+    ConfigurationReplacementResult,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
     ManagedPermissionTarget,
@@ -27,7 +27,6 @@ from .catalog_models import (
     ManagedToolInventoryAvailable,
     ManagedToolInventoryUnavailable,
     SavedConfiguration,
-    UnknownConfigurationFields,
     UnsavedConfiguration,
 )
 from .configuration_schema import UnsupportedManagedConfiguration, pinned_configuration_fields
@@ -242,19 +241,15 @@ class DatabaseManagedConnectorCatalogStore:
 
     async def replace_configuration(
         self, connector_id: UUID, values: Mapping[str, object],
-    ) -> ManagedConnectorConfiguration:
+    ) -> ConfigurationReplacementResult:
         result = await self._replace_configuration(connector_id, values)
         if isinstance(result, _MissingConnectorRow):
             raise ManagedConnectorNotFound()
-        if isinstance(result, ManagedConnectorConfiguration):
-            return result
-        raise configuration_rejection_error(result)
+        return result
 
     async def _replace_configuration(
         self, connector_id: UUID, values: Mapping[str, object],
-    ) -> (
-        ManagedConnectorConfiguration | _MissingConnectorRow | ConfigurationFieldRejection | UnknownConfigurationFields
-    ):
+    ) -> ConfigurationReplacementResult | _MissingConnectorRow:
         try:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE

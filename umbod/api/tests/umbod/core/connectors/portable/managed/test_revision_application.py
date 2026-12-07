@@ -27,7 +27,7 @@ from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
 from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
-from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationRejected, SavedConfiguration
+from umbod.core.connectors.portable.managed.catalog_models import ConfigurationFieldRejection, ManagedConnectorConfiguration, SavedConfiguration
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable, read_managed_connector
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
@@ -480,6 +480,7 @@ async def test_configuration_write_returns_metadata_from_the_revision_at_commit(
     updated = await catalog.replace_configuration(command.connector_id, {"workspace": "reviewed"})
 
     assert before.connector.name == "Original"
+    assert isinstance(updated, ManagedConnectorConfiguration)
     assert updated.connector.name == "Candidate"
     assert updated.connector.configured
     assert {field.name for field in updated.fields} == {"workspace", "language"}
@@ -498,8 +499,8 @@ async def test_configuration_write_rejects_values_validated_against_obsolete_fie
     })
     await scenario.application.apply(EDITOR, command)
 
-    with pytest.raises(ManagedConfigurationRejected):
-        await catalog.replace_configuration(command.connector_id, {"workspace": "valid only under the old schema"})
+    result = await catalog.replace_configuration(command.connector_id, {"workspace": "valid only under the old schema"})
 
+    assert result == ConfigurationFieldRejection("invalid_choice", "workspace")
     assert await scenario.readiness.is_ready(command.connector_id)
     assert (await catalog.read_configuration(command.connector_id)).configuration == SavedConfiguration(SAVED_VALUES)

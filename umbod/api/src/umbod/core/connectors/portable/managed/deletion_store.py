@@ -21,11 +21,24 @@ from umbod.core.permissions.stores.schema import (
     CONNECTOR_PERMISSION_GROUP_ID_PROJECTION,
     CONNECTOR_PERMISSION_TABLE,
 )
-from umbod.core.persistence import AllOf, Database, DatabaseSession, DeleteQuery, Equals, Query, ReadSession, TransactionMode, Unordered
+from umbod.core.persistence import (
+    AllOf,
+    Database,
+    DatabaseSession,
+    DeleteQuery,
+    Equals,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    Query,
+    ReadSession,
+    TransactionMode,
+    Unordered,
+)
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE
 
 from .pinned_source import read_managed_connector
-from .ports import ManagedConnectorDeletionUnconfirmed, ManagedConnectorHasGrants, ManagedConnectorNotFound
+from .ports import ManagedCatalogUnavailable, ManagedConnectorDeletionResult, ManagedConnectorDeletionUnconfirmed
 from .readiness_store import emit_discovery_change
 from .schema import (
     ACTIVE_REVISION_CONNECTOR_ID,
@@ -55,20 +68,23 @@ class DatabaseManagedConnectorDeletion:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def delete(self, connector_id: UUID) -> None:
+    async def delete(self, connector_id: UUID) -> ManagedConnectorDeletionResult:
+        write_started = False
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 managed = await read_managed_connector(session, connector_id)
                 permission_id = portable_permission_id(connector_id)
                 if await _has_grants(session, permission_id):
-                    raise ManagedConnectorHasGrants()
+                    return ManagedConnectorDeletionResult.HAS_GRANTS
+                write_started = True
                 await _delete_shared_state(session, permission_id)
                 await _delete_managed_state(session, managed.connector_id, managed.draft_id)
                 await emit_discovery_change(session, connector_id)
-        except (ManagedConnectorNotFound, ManagedConnectorHasGrants, ManagedConnectorDeletionUnconfirmed):
-            raise
-        except Exception:
-            raise ManagedConnectorDeletionUnconfirmed() from None
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            if write_started:
+                raise ManagedConnectorDeletionUnconfirmed() from None
+            raise ManagedCatalogUnavailable() from None
+        return ManagedConnectorDeletionResult.DELETED
 
 
 async def _has_grants(session: ReadSession, permission_id: str) -> bool:

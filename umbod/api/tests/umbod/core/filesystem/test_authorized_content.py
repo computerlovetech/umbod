@@ -249,7 +249,7 @@ class FailingPublicationTransactions:
             for method in ("get_node", "list_children", "create_node", "update_node"):
                 getattr(namespace, method).side_effect = getattr(session.namespace, method)
             policies = create_autospec(AccessControlDriver, instance=True)
-            for method in ("get_owner", "list_grants", "set_owner", "list_namespace_policies"):
+            for method in ("find_owner", "get_owner", "list_grants", "set_owner", "list_namespace_policies"):
                 getattr(policies, method).side_effect = getattr(session.access_control, method)
             target = policies.set_owner if self._stage == "owner" else namespace.update_node
             target.side_effect = StorageFailure("publication failed")

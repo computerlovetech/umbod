@@ -3,7 +3,12 @@ from contextlib import asynccontextmanager
 from asyncio import Lock
 
 from umbod.core.groups.models import (
-    Group, RegisterGroupMetadata, UpdateGroupMetadata, GroupNotFound, GroupRevisionConflict,
+    Group,
+    GroupInUse,
+    GroupNotFound,
+    GroupRevisionConflict,
+    RegisterGroupMetadata,
+    UpdateGroupMetadata,
 )
 from umbod.core.groups.ports import GroupCatalogueSession, GroupUsage
 
@@ -33,18 +38,20 @@ class InMemoryGroupCatalogue:
     async def register_metadata(self, request: RegisterGroupMetadata) -> None:
         self._groups.setdefault(request.group_id, Group(**request.model_dump(), revision=1))
 
-    async def update_metadata(self, group_id: str, request: UpdateGroupMetadata) -> Group:
+    async def update_metadata(
+        self, group_id: str, request: UpdateGroupMetadata
+    ) -> Group | GroupNotFound | GroupRevisionConflict:
         if group_id not in self._groups:
-            raise GroupNotFound("Group not found")
+            return GroupNotFound()
         current = self._groups[group_id]
         if current.revision != request.expected_revision:
-            raise GroupRevisionConflict("Group metadata revision is stale")
+            return GroupRevisionConflict()
         updated = Group(group_id=group_id, label=request.label, description=request.description, revision=current.revision + 1)
         self._groups[group_id] = updated
         return updated
 
-    async def delete(self, group_id: str) -> None:
+    async def delete(self, group_id: str) -> GroupInUse | None:
+        if await self._usage.is_in_use(group_id):
+            return GroupInUse()
         self._groups.pop(group_id, None)
-
-    async def is_in_use(self, group_id: str) -> bool:
-        return await self._usage.is_in_use(group_id)
+        return None

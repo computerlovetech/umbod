@@ -7,18 +7,15 @@ from ..authorization import (
     allows_resolved,
 )
 from ..browsing import NodeSummary, summary
-from ..errors import OwnershipNotFound, StorageFailure
-from ..models import NodeId, NodeKind, NodeMetadata, Ownership, Permission
+from ..errors import StorageFailure
+from ..models import NodeId, NodeKind, NodeMetadata, NoOwnership, Ownership, Permission
 from ..transactions import FilesystemSession, FilesystemTransactions
 
 
 async def require_unowned_unshared_node(session: FilesystemSession, node_id: NodeId) -> None:
-    try:
-        await session.access_control.get_owner(node_id)
-    except OwnershipNotFound:
-        if not await session.access_control.list_grants(node_id):
-            return
-    raise StorageFailure("New node has pre-existing policies")
+    ownership = await session.access_control.find_owner(node_id)
+    if not isinstance(ownership, NoOwnership) or await session.access_control.list_grants(node_id):
+        raise StorageFailure("New node has pre-existing policies")
 
 
 class CreationService:

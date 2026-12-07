@@ -9,6 +9,7 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.activation import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.activation.stores.schema import CapabilityActivationStateRecord
 from umbod.core.connectors.openapi.importing import InMemoryOpenApiCandidateImporter
+from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 from umbod.core.connectors.openapi.management import OpenApiConnector, OpenApiConnectorCatalog, ReplaceCurrentOpenApiCatalog
 from umbod.core.connectors.openapi.stores import CATALOG_OPERATION_TABLE, CATALOG_SOURCE_TABLE, CONNECTOR_TABLE, CURRENT_CATALOG_HEADER_TABLE, OpenApiConnectorStore, OpenApiConnectorStoreService
 from umbod.core.connectors.openapi.stores.schema import CATALOG_OPERATION_SUMMARY_PROJECTION
@@ -39,6 +40,7 @@ def _store(database: Database) -> OpenApiConnectorStore:
 def _catalog(catalog_id: str, operation_id: str) -> OpenApiConnectorCatalog:
     source: dict[str, object] = {'openapi': '3.1.0', 'info': {'title': 'Catalog', 'version': '1'}, 'servers': [{'url': 'https://api.example.test'}], 'paths': {'/items': {'get': {'operationId': operation_id, 'summary': 'List items', 'tags': ['items'], 'responses': {'200': {'description': 'OK'}}}}}}
     candidate = InMemoryOpenApiCandidateImporter().import_candidate(source)
+    assert isinstance(candidate, ImportedOpenApiCandidate), candidate
     return OpenApiConnectorCatalog(connector_id='connector', catalog_id=catalog_id, source_document=source, candidate=candidate, approved_hosts=('api.example.test',), selected_server_url='https://api.example.test', operation_ids=(operation_id,), imported_at='now')
 
 

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import AfterValidator, ConfigDict, Field
 
 from umbod.proxies import Model
-from umbod.core.activity.cursor import InvalidSessionCursor
+from umbod.core.activity import InvalidSessionCursor
 from umbod.core.activity.models import (
     CursorToken,
     FirstPage,
@@ -83,10 +83,10 @@ async def list_activity_sessions(
 ) -> ActivitySessionsResponse:
     try:
         sessions = await service.list_sessions(owner, cast(UsageWindowDays, query.days), query.q, query.page_cursor(), query.limit)
-    except InvalidSessionCursor:
-        raise HTTPException(status_code=422, detail="Invalid session cursor") from None
     except ActivitySourceUnavailable:
         raise HTTPException(status_code=503, detail="Harness activity is unavailable") from None
+    if isinstance(sessions, InvalidSessionCursor):
+        raise HTTPException(status_code=422, detail="Invalid session cursor")
     return ActivitySessionsResponse(
         identity_key=identity.identity_key, period=sessions.period, sessions=sessions.sessions, page=sessions.page,
     )

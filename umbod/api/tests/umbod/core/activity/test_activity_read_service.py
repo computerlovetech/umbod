@@ -1,13 +1,15 @@
+from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from umbod.core.activity import ActivityReadService, ActivitySourceUnavailable
-from umbod.core.activity.cursor import InvalidSessionCursor
+from umbod.core.activity import ActivityReadService, ActivitySourceUnavailable, InvalidSessionCursor
+from umbod.core.activity.cursor import encode_session_cursor
 from umbod.core.activity.models import (
     AfterSession, CursorToken, FirstPage, HarnessOutcomes, HarnessSummary, MissingSession, MoreSessions,
-    SessionDetailQuery, SessionKey, SessionListQuery, SessionSlice, SessionSummary,
+    SessionDetailQuery, SessionKey, SessionListQuery, SessionPage, SessionSlice, SessionSummary,
 )
+from umbod.core.persistence import PersistenceOperationError
 from umbod.core.telemetry.analytics.models import TimeRange
 from umbod.core.telemetry.analytics.write_models import OwnedLog
 from umbod.core.usage.models import OwnedUsageQuery, UsageOwner, UsageSummary, UsageWindowDays
@@ -98,9 +100,11 @@ async def test_session_cursor_keeps_the_window_when_midnight_passes() -> None:
     harness = InMemoryHarness()
     service = ActivityReadService(harness, UnavailableMcp(), times.__next__)
     first = await service.list_sessions(OWNER, 7, ' example ', FirstPage(kind='first'), 20)
+    assert isinstance(first, SessionPage)
     assert isinstance(first.page, MoreSessions)
     second = await service.list_sessions(OWNER, 7, 'example', CursorToken(value=first.page.cursor), 20)
 
+    assert isinstance(second, SessionPage)
     assert second.period == first.period
     assert harness.queries[1].start == AfterSession(kind='after', position=first.sessions[0].position())
     assert second.page.kind == 'end'
@@ -116,8 +120,69 @@ async def test_session_cursor_is_bound_to_owner_period_and_search(owner: OwnedLo
     harness = InMemoryHarness()
     service = ActivityReadService(harness, UnavailableMcp(), lambda: AS_OF)
     first = await service.list_sessions(OWNER, 7, 'example', FirstPage(kind='first'), 20)
+    assert isinstance(first, SessionPage)
     assert isinstance(first.page, MoreSessions)
 
-    with pytest.raises(InvalidSessionCursor):
-        await service.list_sessions(owner, days, search, CursorToken(value=first.page.cursor), 20)
+    result = await service.list_sessions(owner, days, search, CursorToken(value=first.page.cursor), 20)
+
+    assert isinstance(result, InvalidSessionCursor)
     assert len(harness.queries) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('token', [
+    'not-a-cursor', 'é', b64encode(b'{').decode('ascii'), b64encode(b'{}').decode('ascii'),
+])
+async def test_malformed_cursor_is_rejected_without_querying_harness(token: str) -> None:
+    harness = InMemoryHarness()
+    service = ActivityReadService(harness, UnavailableMcp(), lambda: AS_OF)
+
+    result = await service.list_sessions(OWNER, 7, '', CursorToken(value=token), 20)
+
+    assert isinstance(result, InvalidSessionCursor)
+    assert harness.queries == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('as_of', 'offset_from_end'), [
+    (AS_OF, -timedelta(days=7, microseconds=1)),
+    (AS_OF, timedelta()),
+    (datetime.min.replace(tzinfo=timezone.utc), -timedelta(days=1)),
+    (datetime.max.replace(tzinfo=timezone.utc), -timedelta(days=1)),
+])
+async def test_invalid_cursor_window_is_rejected_without_querying_harness(
+    as_of: datetime, offset_from_end: timedelta,
+) -> None:
+    harness = InMemoryHarness()
+    service = ActivityReadService(harness, UnavailableMcp(), lambda: AS_OF)
+    first = await service.list_sessions(OWNER, 7, '', FirstPage(kind='first'), 20)
+    assert isinstance(first, SessionPage)
+    period = first.period.model_copy(update={'as_of': as_of})
+    position = first.sessions[0].position().model_copy(update={'last_seen_at': period.window.end + offset_from_end})
+    cursor = CursorToken(value=encode_session_cursor(OWNER, period, '', position))
+
+    result = await service.list_sessions(OWNER, 7, '', cursor, 20)
+
+    assert isinstance(result, InvalidSessionCursor)
+    assert len(harness.queries) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', [ActivitySourceUnavailable(), PersistenceOperationError('storage failure'), ValueError()])
+async def test_session_reader_failures_do_not_become_invalid_cursor_outcomes(
+    failure: Exception, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = InMemoryHarness()
+    service = ActivityReadService(harness, UnavailableMcp(), lambda: AS_OF)
+    first = await service.list_sessions(OWNER, 7, '', FirstPage(kind='first'), 20)
+    assert isinstance(first, SessionPage)
+    assert isinstance(first.page, MoreSessions)
+
+    async def fail_read(query: SessionListQuery) -> SessionSlice:
+        raise failure
+
+    monkeypatch.setattr(harness, 'list_sessions', fail_read)
+    with pytest.raises(type(failure)) as caught:
+        await service.list_sessions(OWNER, 7, '', CursorToken(value=first.page.cursor), 20)
+
+    assert caught.value is failure

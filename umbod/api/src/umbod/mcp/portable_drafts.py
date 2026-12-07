@@ -232,10 +232,14 @@ class PortableDraftTool[Command: PydanticModel](Tool):
             raise _rejected("draft_head_changed", "The expected revision is no longer current. Read the latest head with portable_connector_read_draft and reconcile your changes before saving; do not blindly retry.", RetryAdvice.AFTER_CORRECTION) from None
         except DraftWriteUnconfirmed:
             raise _rejected("draft_write_unconfirmed", "The write may have committed. Do not retry blindly. If you cannot verify the outcome, stop and contact an administrator with the request ID.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
-        except (DraftReadUnavailable, DraftValidationUnavailable):
+        except DraftReadUnavailable:
+            operation_rejected_before_work()
             if self.name in {LIST_DRAFTS, READ_DRAFT}:
-                operation_rejected_before_work()
                 raise _rejected("draft_read_unavailable", "Drafts could not be read. Check service availability and try again.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
+            if self.name == VALIDATE_REVISION:
+                raise _rejected("draft_validation_unavailable", "Could not read the draft or record validation. No write was attempted. Check service availability before trying again.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
+            raise _rejected("draft_read_unavailable", "Draft storage is unavailable. No write was attempted. Check service availability before trying again.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
+        except DraftValidationUnavailable:
             raise _rejected("draft_validation_unavailable", "Offline validation is unavailable. No draft was changed. Check service availability before validating this revision again.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
 
 

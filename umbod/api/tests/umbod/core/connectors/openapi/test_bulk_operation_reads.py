@@ -10,6 +10,7 @@ from umbod.core.activation import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.capabilities.catalog import CapabilityCatalog
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.openapi.importing import InMemoryOpenApiCandidateImporter
+from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 from umbod.core.connectors.openapi.management import (
     OpenApiConnector,
     OpenApiConnectorCatalog,
@@ -81,6 +82,7 @@ def _replacement(operation_ids: tuple[str, ...]) -> ReplaceCurrentOpenApiCatalog
         },
     }
     candidate = InMemoryOpenApiCandidateImporter().import_candidate(source)
+    assert isinstance(candidate, ImportedOpenApiCandidate), candidate
     connector = OpenApiConnector(
         connector_id="connector",
         display_name="Items",

@@ -11,9 +11,7 @@ from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.invocation import ApprovalNonceConsumption, ApprovalNonceStore
 
-from .approval_state import (
-    FileDeletionApprovalDenied, FileDeletionApprovalStateCodec, FileDeletionApprovalUnavailable,
-)
+from .approval_state import FileDeletionApprovalStateCodec, FileDeletionApprovalUnavailable
 from .models import DeleteFileCommand, FileDeletionConfirmation
 from .ports import FileDeletionApproval, FileDeletionApprovalPolicy
 
@@ -41,13 +39,13 @@ class McpFilesystemDeletionApproval:
         params = getattr(request, "params", None)
         tool_name = params.get("name") if isinstance(params, Mapping) else None
         if tool_name == "execute_code":
-            raise FileDeletionApprovalDenied("File deletion approval unavailable")
+            return FileDeletionApproval.DENIED
         modern = context._is_modern_protocol()
         request_state = context.request_state
         responses = context.input_responses
         if request_state is not None or responses is not None or self._has_continuation_fields(params):
             if not modern or request_state is None or responses is None:
-                raise FileDeletionApprovalDenied("File deletion approval continuation invalid")
+                return FileDeletionApproval.DENIED
             return await self._resume_modern(caller, command, self._client_id(), request_state, responses)
         if (
             getattr(request, "method", None) == "tools/call"
@@ -68,7 +66,7 @@ class McpFilesystemDeletionApproval:
             or not isinstance(confirmation, FileDeletionConfirmation)
             or confirmation.value is not True
         ):
-            raise FileDeletionApprovalDenied("File deletion approval denied")
+            return FileDeletionApproval.DENIED
         return FileDeletionApproval.APPROVED
 
     def _request_modern(
@@ -105,7 +103,7 @@ class McpFilesystemDeletionApproval:
         responses: InputResponses,
     ) -> FileDeletionApproval:
         if not isinstance(responses, dict) or set(responses) != {_APPROVAL_REQUEST_KEY}:
-            raise FileDeletionApprovalDenied("File deletion approval response invalid")
+            return FileDeletionApproval.DENIED
         response = responses[_APPROVAL_REQUEST_KEY]
         if (
             not isinstance(response, ElicitResult)
@@ -113,12 +111,14 @@ class McpFilesystemDeletionApproval:
             or response.content is None
             or response.content.get("value") is not True
         ):
-            raise FileDeletionApprovalDenied("File deletion approval denied")
+            return FileDeletionApproval.DENIED
         state = self._state_codec.verify(request_state, caller, command, client_id)
+        if state is FileDeletionApproval.DENIED:
+            return state
         if not await self._nonce_store.consume(
             ApprovalNonceConsumption(nonce=state.nonce, expires_at=state.expires_at)
         ):
-            raise FileDeletionApprovalDenied("File deletion approval already consumed")
+            return FileDeletionApproval.DENIED
         return FileDeletionApproval.APPROVED
 
     @staticmethod

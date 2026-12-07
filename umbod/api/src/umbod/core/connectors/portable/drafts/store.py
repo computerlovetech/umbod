@@ -13,10 +13,12 @@ from umbod.core.persistence import (
     PersistenceOperationError,
     Query,
     ReadSession,
+    Table,
     TransactionMode,
     Unordered,
     UpsertCommand,
 )
+from umbod.proxies import PydanticModel
 
 from .errors import DraftAuthorRequired, DraftHeadChanged, DraftReadUnavailable, DraftRevisionNotFound, DraftWriteUnconfirmed
 from .models import (
@@ -49,6 +51,29 @@ from .schema import (
 )
 
 
+class _DraftWrite:
+    def __init__(self, session: DatabaseSession) -> None:
+        self._session = session
+        self.attempted: bool = False
+
+    @property
+    def read_session(self) -> ReadSession:
+        return self._session
+
+    async def insert[Row: PydanticModel, Key: PydanticModel](
+        self, table: Table[Row, Key], command: InsertCommand[Row],
+    ) -> None:
+        self.attempted = True
+        if not await self._session.insert(table, command):
+            raise DraftWriteUnconfirmed("Could not confirm the draft write")
+
+    async def upsert[Row: PydanticModel, Key: PydanticModel](
+        self, table: Table[Row, Key], command: UpsertCommand[Row, Key],
+    ) -> None:
+        self.attempted = True
+        await self._session.upsert(table, command)
+
+
 class DatabaseDraftStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -61,22 +86,20 @@ class DatabaseDraftStore:
             subject=actor.subject,
             head_revision_id=str(revision.receipt.revision_id),
         )
-        async with self._write() as session:
-            if not await session.insert(DRAFT_TABLE, InsertCommand(row=draft)):
-                raise DraftWriteUnconfirmed("Could not confirm the draft write")
+        async with self._write() as write:
+            await write.insert(DRAFT_TABLE, InsertCommand(row=draft))
             marker = DraftKey(draft_id=draft.draft_id)
-            if not await session.insert(SHARED_DRAFT_TABLE, InsertCommand(row=marker)):
-                raise DraftWriteUnconfirmed("Could not confirm the draft write")
-            await _insert_revision(session, actor, revision)
+            await write.insert(SHARED_DRAFT_TABLE, InsertCommand(row=marker))
+            await _insert_revision(write, actor, revision)
 
     async def append(self, author: AdministratorDraftAuthor, expected_revision_id: UUID, revision: DraftRevision) -> None:
         actor = _administrator_identity(author)
-        async with self._write() as session:
-            current = await shared_draft(session, revision.receipt.draft_id)
+        async with self._write() as write:
+            current = await shared_draft(write.read_session, revision.receipt.draft_id)
             if current.head_revision_id != str(expected_revision_id):
                 raise DraftHeadChanged("The draft head has changed")
-            await _insert_revision(session, actor, revision)
-            await session.upsert(
+            await _insert_revision(write, actor, revision)
+            await write.upsert(
                 DRAFT_TABLE,
                 UpsertCommand(
                     key=DraftKey(draft_id=current.draft_id),
@@ -103,9 +126,9 @@ class DatabaseDraftStore:
     ) -> None:
         actor = _administrator_identity(author)
         key = RevisionKey(draft_id=str(draft_id), revision_id=str(revision_id))
-        async with self._write() as session:
-            await shared_draft(session, draft_id)
-            revision = await session.find_one(
+        async with self._write() as write:
+            await shared_draft(write.read_session, draft_id)
+            revision = await write.read_session.find_one(
                 REVISION_TABLE, Query(revision_filter(key.draft_id, key.revision_id), REVISION_DIGEST, Unordered())
             )
             if revision is None:
@@ -118,7 +141,7 @@ class DatabaseDraftStore:
                 issuer=actor.issuer,
                 subject=actor.subject,
             )
-            await session.upsert(REVISION_VALIDATION_TABLE, UpsertCommand(key=key, row=row))
+            await write.upsert(REVISION_VALIDATION_TABLE, UpsertCommand(key=key, row=row))
 
     async def _read[T](self, find: Callable[[ReadSession], Awaitable[T | DraftReadFailure]]) -> T:
         try:
@@ -129,14 +152,24 @@ class DatabaseDraftStore:
         return require_draft_read(result)
 
     @asynccontextmanager
-    async def _write(self) -> AsyncIterator[DatabaseSession]:
+    async def _write(self) -> AsyncIterator[_DraftWrite]:
+        write: _DraftWrite | None = None
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                yield session
-        except (DraftHeadChanged, DraftRevisionNotFound, DraftWriteUnconfirmed):
-            raise
-        except Exception:
-            raise DraftWriteUnconfirmed("Could not confirm the draft write") from None
+                write = _DraftWrite(session)
+                yield write
+        except (PersistenceBusyError, PersistenceOperationError, PersistenceDecodingError):
+            failure: DraftWriteUnconfirmed | DraftReadUnavailable
+            if write is not None and write.attempted:
+                failure = DraftWriteUnconfirmed("Could not confirm the draft write")
+            else:
+                failure = DraftReadUnavailable("Draft storage is unavailable; no write was attempted")
+        else:
+            return
+        try:
+            raise failure from None
+        finally:
+            failure.__context__ = None
 
 
 async def _find_revision(
@@ -196,7 +229,7 @@ def _administrator_identity(author: AdministratorDraftAuthor) -> DraftAuthor:
     return author.author
 
 
-async def _insert_revision(session: DatabaseSession, actor: DraftAuthor, revision: DraftRevision) -> None:
+async def _insert_revision(write: _DraftWrite, actor: DraftAuthor, revision: DraftRevision) -> None:
     receipt = revision.receipt
     row = RevisionRow(
         draft_id=str(receipt.draft_id),
@@ -204,8 +237,6 @@ async def _insert_revision(session: DatabaseSession, actor: DraftAuthor, revisio
         source=revision.source,
         source_sha256=receipt.source_sha256,
     )
-    if not await session.insert(REVISION_TABLE, InsertCommand(row=row)):
-        raise DraftWriteUnconfirmed("Could not confirm the draft write")
+    await write.insert(REVISION_TABLE, InsertCommand(row=row))
     attribution = RevisionActorRow(draft_id=row.draft_id, revision_id=row.revision_id, issuer=actor.issuer, subject=actor.subject)
-    if not await session.insert(REVISION_ACTOR_TABLE, InsertCommand(row=attribution)):
-        raise DraftWriteUnconfirmed("Could not confirm the draft write")
+    await write.insert(REVISION_ACTOR_TABLE, InsertCommand(row=attribution))

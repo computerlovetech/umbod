@@ -2,8 +2,14 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 from anyio.lowlevel import checkpoint_if_cancelled
+from pydantic import ValidationError
 
 from umbod.async_lifecycle import complete_cleanup
+from umbod.core.connectors.openapi.errors import (
+    OpenApiCandidateRejected,
+    OpenApiImportPreparationRejected,
+    OpenApiPermissionGrantConflict,
+)
 from umbod.core.connectors.openapi.importing import OpenApiCandidateImporter, OpenApiImportPreparer
 from umbod.core.connectors.openapi.management.configuration import OpenApiBearerConfiguration, OpenApiConfigurationPort
 from umbod.core.connectors.openapi.management.models import CreateOpenApiConnector, ImportOpenApiCatalog, OpenApiConnector
@@ -29,52 +35,59 @@ class OpenApiConnectorSetupService:
         self._configuration = configuration
         self._discovery = discovery
 
-    async def setup(self, request: SetupOpenApiConnector) -> OpenApiConnector:
+    async def setup(
+        self, request: SetupOpenApiConnector
+    ) -> OpenApiConnector | OpenApiCandidateRejected:
         try:
-            import_request, creation_request = await self._prepare(request)
+            preparation = await self._prepare(request)
+            if isinstance(preparation, OpenApiCandidateRejected):
+                return preparation
+            import_request, creation_request = preparation
             return await self._persist(request, import_request, creation_request)
-        except (OpenApiSetupInvalidRequest, OpenApiSetupCleanupFailed):
+        except (OpenApiSetupInvalidRequest, OpenApiSetupFailed, OpenApiSetupCleanupFailed):
             raise
         except Exception as error:
             raise OpenApiSetupFailed("OpenAPI setup failed") from error
 
     async def _prepare(
         self, request: SetupOpenApiConnector,
-    ) -> tuple[ImportOpenApiCatalog, CreateOpenApiConnector]:
+    ) -> tuple[ImportOpenApiCatalog, CreateOpenApiConnector] | OpenApiCandidateRejected:
+        self._validate_request(request)
+        candidate = self._importer.import_candidate(request.document)
+        if isinstance(candidate, OpenApiCandidateRejected):
+            return candidate
+        import_request = ImportOpenApiCatalog(
+            connector_id="pending-setup", source_document=request.document,
+            candidate=candidate, approved_hosts=request.approved_hosts,
+        )
         try:
-            if not request.display_name.strip():
-                raise ValueError("Display name must not be blank")
-            if request.authentication_type == "bearer":
-                OpenApiBearerConfiguration(bearer_token=request.bearer_token)
-            candidate = self._importer.import_candidate(request.document)
-            import_request = ImportOpenApiCatalog(
-                connector_id="pending-setup", source_document=request.document,
-                candidate=candidate, approved_hosts=request.approved_hosts,
-            )
             prepared = self._preparer.prepare(import_request)
-            discovery_result = await self._discovery.discover(FaviconDiscoveryRequest(
-                endpoint_url=prepared.selected_server_url, advertised_icons=(),
-            ))
-            creation_request = CreateOpenApiConnector(
-                display_name=request.display_name, tool_name_prefix=request.tool_name_prefix,
-                capability_description=request.capability_description,
-                icon_url=discovery_result.icon.url if isinstance(discovery_result, FaviconFound) else "",
-            )
-        except ValueError as error:
+        except OpenApiImportPreparationRejected as error:
             raise OpenApiSetupInvalidRequest("Invalid OpenAPI setup request") from error
+        discovery_result = await self._discovery.discover(FaviconDiscoveryRequest(
+            endpoint_url=prepared.selected_server_url, advertised_icons=(),
+        ))
+        creation_request = CreateOpenApiConnector(
+            display_name=request.display_name, tool_name_prefix=request.tool_name_prefix,
+            capability_description=request.capability_description,
+            icon_url=discovery_result.icon.url if isinstance(discovery_result, FaviconFound) else "",
+        )
         return import_request, creation_request
 
-    async def _create(self, request: CreateOpenApiConnector) -> OpenApiConnector:
-        try:
-            return await self._management.create_connector(request)
-        except ValueError as error:
-            raise OpenApiSetupInvalidRequest("Invalid OpenAPI setup request") from error
+    def _validate_request(self, request: SetupOpenApiConnector) -> None:
+        if not request.display_name.strip():
+            raise OpenApiSetupInvalidRequest("Invalid OpenAPI setup request")
+        if request.authentication_type == "bearer":
+            try:
+                OpenApiBearerConfiguration(bearer_token=request.bearer_token)
+            except ValidationError as error:
+                raise OpenApiSetupInvalidRequest("Invalid OpenAPI setup request") from error
 
     async def _persist(
         self, request: SetupOpenApiConnector, import_request: ImportOpenApiCatalog,
         creation_request: CreateOpenApiConnector,
     ) -> OpenApiConnector:
-        creation = asyncio.create_task(self._create(creation_request))
+        creation = asyncio.create_task(self._management.create_connector(creation_request))
 
         async def wait_for_creation() -> None:
             await asyncio.wait((creation,))
@@ -83,7 +96,13 @@ class OpenApiConnectorSetupService:
             await complete_cleanup(wait_for_creation())
             await checkpoint_if_cancelled()
             connector_id = creation.result().connector_id
-            await self._management.import_catalog(import_request.model_copy(update={"connector_id": connector_id}))
+            outcome = await self._management.import_catalog(
+                import_request.model_copy(update={"connector_id": connector_id})
+            )
+            if isinstance(outcome, OpenApiPermissionGrantConflict):
+                failure = OpenApiSetupFailed("OpenAPI setup failed")
+                failure.add_note("Active permission grants prevent removing OpenAPI operations")
+                raise failure
             if request.authentication_type == "none":
                 await self._configuration.clear(connector_id)
             else:

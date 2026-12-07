@@ -6,8 +6,8 @@ from ..authorization import FilesystemIdentityResolver, PermissionDenied, Resolv
 from ..authorization.service import allows_resolved, resolved_access
 from ..browsing import NodeSummary
 from ..browsing.service import summary
-from ..errors import MissingNode, OwnershipNotFound
-from ..models import Node, NodeId, NodeKind, Permission, RootParent
+from ..errors import MissingNode
+from ..models import Node, NodeId, NodeKind, Ownership, Permission, RootParent
 from ..namespaces.models import NamespacePolicy
 from ..transactions import FilesystemReadSession, FilesystemSession, FilesystemTransactions
 from .models import CallerNodeSummary, CallerPermissions, NamespaceVisibility, RestrictedVisibility, Visibility
@@ -57,11 +57,8 @@ def _project_access(
 
 
 async def _is_user_owned(session: FilesystemReadSession, identity: ResolvedIdentity, node_id: NodeId) -> bool:
-    try:
-        ownership = await session.access_control.get_owner(node_id)
-    except OwnershipNotFound:
-        return False
-    return ownership.owner == identity.user
+    ownership = await session.access_control.find_owner(node_id)
+    return isinstance(ownership, Ownership) and ownership.owner == identity.user
 
 
 async def _shared_summary(session: FilesystemReadSession, identity: ResolvedIdentity, node: Node) -> NodeSummary:

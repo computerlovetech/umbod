@@ -12,7 +12,9 @@ from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate, Objec
 def imported_openai_fixture() -> ImportedOpenApiCandidate:
     fixture_path = Path(__file__).parent / "fixtures" / "openai-openapi-3.1.json"
     candidate = cast(Any, json.loads(fixture_path.read_text()))
-    return InMemoryOpenApiCandidateImporter().import_candidate(candidate)
+    imported = InMemoryOpenApiCandidateImporter().import_candidate(candidate)
+    assert isinstance(imported, ImportedOpenApiCandidate), imported
+    return imported
 
 
 def test_imports_stable_metadata_servers_and_operation_count(

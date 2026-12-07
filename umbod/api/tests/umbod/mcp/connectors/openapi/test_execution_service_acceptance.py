@@ -45,6 +45,7 @@ import pytest
 from umbod.core.invocation.tools.execution import create_tool_execution_pipeline
 from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationDenied, ConnectorInvocationPolicy, PermitAllConnectorInvocationPolicy
 from umbod.core.connectors.openapi.importing import InMemoryOpenApiCandidateImporter
+from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 from umbod.core.connectors.openapi.execution import AggregateOpenApiOperationResolver, AuthenticatedOutboundRequest, ExactGroupOpenApiCapabilityAuthorizer, MissingJsonBody, OpenApiCapabilityExecutionResult, OpenApiCapabilityExecutionService, OpenApiExecutionLimits, OpenApiExecutionResponse, OpenApiOperationArguments, OpenApiOperationInput, OutboundNetworkError, OutboundPolicyError, OutboundRedirectError, OutboundRequest, OutboundTimeoutError, OutboundTlsError, PresentJsonBody, TrustedBearerAuthorization, UnauthenticatedOpenApiRequestAuthenticator
 from umbod.core.connectors.openapi.management import OpenApiConnector, OpenApiConnectorCatalog
 from umbod.core.connectors.openapi.stores import OpenApiConnectorStore, PersistedOpenApiOperation
@@ -151,6 +152,7 @@ class RecordingAuthorizer:
 def _records(catalog_id: str='cat-1', operation_id: str='getItem') -> tuple[OpenApiConnector, OpenApiConnectorCatalog]:
     document: dict[str, object] = {'openapi': '3.1.0', 'info': {'title': 'Inventory', 'version': '1'}, 'servers': [{'url': 'https://approved.example.test'}], 'paths': {'/items': {'get': {'operationId': operation_id, 'responses': {'200': {'description': 'OK'}}}}}}
     candidate = InMemoryOpenApiCandidateImporter().import_candidate(document)
+    assert isinstance(candidate, ImportedOpenApiCandidate), candidate
     connector = OpenApiConnector.model_validate({'connector_id': 'inventory', 'display_name': 'Inventory', 'tool_name_prefix': 'Inventory', 'capability_description': 'Inventory capabilities', 'created_at': 'time', 'updated_at': 'time'})
     catalog = OpenApiConnectorCatalog.model_validate({'connector_id': 'inventory', 'catalog_id': catalog_id, 'source_document': document, 'candidate': candidate, 'approved_hosts': ['approved.example.test'], 'selected_server_url': 'https://approved.example.test', 'operation_ids': [operation_id], 'imported_at': 'time'})
     return (connector, catalog)

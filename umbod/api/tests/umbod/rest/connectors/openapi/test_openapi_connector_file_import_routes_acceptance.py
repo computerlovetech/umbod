@@ -348,7 +348,10 @@ def test_file_import_maps_semantic_validation_issues_without_catalog() -> None:
     response = _upload(client, connector_id, b'{"openapi":"2.0"}')
 
     assert response.status_code == 422
-    assert response.json()["detail"]["issues"]
+    assert response.json() == {"detail": {"issues": [
+        {"code": "missing_info", "location": ["info"], "message": "Info is required"},
+        {"code": "missing_paths", "location": ["paths"], "message": "Paths are required"},
+    ]}}
     assert not _has_current_catalog(client, connector_id)
 
 

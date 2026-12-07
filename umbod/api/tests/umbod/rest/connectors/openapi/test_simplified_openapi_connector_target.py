@@ -244,6 +244,14 @@ def test_permission_conflict_rejects_removal_without_changing_current_catalog(
     )
 
     assert conflict.status_code == 409
+    assert conflict.json() == {
+        "detail": {
+            "code": "openapi_operation_grants_conflict",
+            "connector_id": connector_id,
+            "removed_operation_ids": ["readItems"],
+            "affected_group_ids": ["engineering"],
+        }
+    }
     assert [tool["operation_id"] for tool in _tools(client, connector_id)] == ["readItems"]
 
 

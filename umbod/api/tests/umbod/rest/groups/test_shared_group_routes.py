@@ -178,10 +178,18 @@ def test_metadata_roundtrip_conflict_and_missing(client: TestClient, body_route:
     assert response.status_code == 200
     expected = {"group_id": group_id, "label": "Edited", "description": "Saved", "revision": 2}
     assert response.json() == expected
-    assert client.put(path, json=payload).status_code == 409
+    payload["label"] = "Stale"
+    conflict = client.put(path, json=payload)
+    assert conflict.status_code == 409
+    assert conflict.json() == {"detail": "Group metadata revision is stale"}
     client.post("/api/admin/groups", json={"group_id": group_id})
-    assert expected in client.get("/api/admin/groups").json()["groups"]
-    assert client.put("/api/admin/groups/missing", json={"label": "Missing", "description": "", "expected_revision": 1}).status_code == 404
+    missing_path = path if body_route else "/api/admin/groups/missing"
+    if body_route:
+        payload["group_id"] = "missing"
+    missing = client.put(missing_path, json=payload)
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Group not found"}
+    assert client.get("/api/admin/groups").json() == {"groups": [expected]}
 
 
 @pytest.mark.parametrize("payload", [
@@ -248,9 +256,16 @@ def test_filesystem_reference_blocks_both_delete_routes(client: TestClient) -> N
     )
     assert response.status_code == 201
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("filesystem-only")]}
-    assert client.request("DELETE", "/api/admin/groups", json={"group_id": "filesystem-only"}).status_code == 409
-    assert client.delete("/api/admin/groups/filesystem-only").status_code == 409
-    assert client.delete("/api/admin/permissions/groups/filesystem-only").status_code == 409
+    for rejected in (
+        client.request("DELETE", "/api/admin/groups", json={"group_id": "filesystem-only"}),
+        client.delete("/api/admin/groups/filesystem-only"),
+        client.delete("/api/admin/permissions/groups/filesystem-only"),
+    ):
+        assert rejected.status_code == 409
+        assert rejected.json() == {
+            "detail": "Remove group permissions and ownership before deleting this group."
+        }
+    assert client.get("/api/admin/groups").json() == {"groups": [group_record("filesystem-only")]}
 
 
 def test_stale_namespace_save_does_not_register_rejected_group(client: TestClient) -> None:

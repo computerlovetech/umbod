@@ -76,16 +76,6 @@ class UnknownConfigurationFields:
     pass
 
 
-type ConfigurationCheckResult = SavedConfiguration | ConfigurationFieldRejection | UnknownConfigurationFields
-
-
-class ManagedConfigurationRejected(ValueError):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
-class ManagedConfigurationFieldRejected(ManagedConfigurationRejected):
-    def __init__(self, code: str, field_name: str) -> None:
-        super().__init__(code)
-        self.field_name = field_name
+type ConfigurationRejection = ConfigurationFieldRejection | UnknownConfigurationFields
+type ConfigurationCheckResult = SavedConfiguration | ConfigurationRejection
+type ConfigurationReplacementResult = ManagedConnectorConfiguration | ConfigurationRejection

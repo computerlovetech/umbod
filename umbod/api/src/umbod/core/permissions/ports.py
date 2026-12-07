@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from umbod.core.groups import GroupInstance
+from umbod.core.groups import GroupInstance, GroupInUse
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
     ConnectorCapabilityRef,
@@ -29,7 +29,7 @@ class GroupPermissionReader(GroupPermissionLookup, Protocol):
 class GroupPermissionRegistry(Protocol):
     async def register_group(self, group_id: str) -> None: ...
 
-    async def delete_group(self, group_id: str) -> None: ...
+    async def delete_group(self, group_id: str) -> GroupInUse | None: ...
 
 
 class GroupPermissionSnapshotWriter(Protocol):

@@ -12,6 +12,7 @@ import pytest
 import pytest_asyncio
 from umbod.core.connectors.openapi.execution import ExactHttpsDestinationPolicy
 from umbod.core.connectors.openapi.importing import InMemoryOpenApiCandidateImporter
+from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 from umbod.core.connectors.openapi.management import OpenApiConnector, OpenApiConnectorCatalog, ReplaceCurrentOpenApiCatalog
 from umbod.core.connectors.openapi.stores import OpenApiConnectorStore
 
@@ -37,6 +38,7 @@ async def test_configured_factory_shares_store_during_concurrent_initialization(
 
 def _records() -> tuple[OpenApiConnector, OpenApiConnectorCatalog]:
     candidate = InMemoryOpenApiCandidateImporter().import_candidate({'openapi': '3.1.0', 'info': {'title': 'T', 'version': '1'}, 'servers': [{'url': 'https://api.example.test/v1'}], 'paths': {'/items/{item}': {'get': {'operationId': 'getItem', 'parameters': [{'name': 'item', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}, {'name': 'tag', 'in': 'query', 'schema': {'type': 'array', 'items': {'type': 'string'}}}, {'name': 'X-Trace', 'in': 'header', 'schema': {'type': 'string'}}], 'responses': {'200': {'description': 'OK'}}}}}})
+    assert isinstance(candidate, ImportedOpenApiCandidate), candidate
     connector = OpenApiConnector(connector_id='c', display_name='C', tool_name_prefix='C', capability_description='C capabilities', created_at='t', updated_at='t')
     catalog = OpenApiConnectorCatalog(connector_id='c', catalog_id='cat-1', source_document={'b': 1, 'a': 2}, candidate=candidate, approved_hosts=('api.example.test',), selected_server_url='https://api.example.test/v1', operation_ids=('getItem',), imported_at='t')
     return (connector, catalog)

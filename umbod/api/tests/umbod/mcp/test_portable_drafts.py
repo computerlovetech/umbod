@@ -32,7 +32,9 @@ from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinitio
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, SaveConnectorDefinition
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.portable.draft_validation import DraftValidationReport, DraftValidationUnavailable, PortableDraftValidation
-from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftRevision, DraftWriteUnconfirmed
+from umbod.core.connectors.portable.drafts import (
+    AdministratorDraftAuthor, DatabaseDraftStore, DraftReadUnavailable, DraftRevision, DraftValidationSummary, DraftWriteUnconfirmed,
+)
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, REVISION_TABLE, DraftRow, RevisionRow
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedSubmissionWriteUnconfirmed
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
@@ -40,7 +42,10 @@ from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedP
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE, ManagedConnectorRow
 from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.core.identity.portable import portable_permission_id
-from umbod.core.persistence import AllFields, Database, InsertCommand, NoFilter, PersistenceRuntime, Query, TransactionMode, Unordered
+from umbod.core.persistence import (
+    AllFields, Database, DatabaseSession, InsertCommand, NoFilter, PersistenceBusyError, PersistenceRuntime, Query,
+    TransactionMode, Unordered,
+)
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings import SettingsStorageUnavailable, SystemSettingsService, create_system_settings_service_with_defaults
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
@@ -578,6 +583,55 @@ async def test_draft_tools_are_not_exposed_on_a_connector_scoped_proxy(monkeypat
         for name, arguments in _authoring_calls("1", str(uuid4()), str(uuid4())).items():
             assert (await client.call_tool(name, arguments, raise_on_error=False)).is_error, name
         assert await harness.authoring_state() == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "state"),
+    [
+        (PersistenceBusyError, "draft_read_unavailable", "not_started"),
+        (RuntimeError, "tool_operation_failed", "unknown"),
+    ],
+)
+async def test_create_storage_errors_distinguish_unavailability_from_an_unexpected_failure(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception], code: str, state: str,
+) -> None:
+    @asynccontextmanager
+    async def unavailable(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        raise error(_PRIVATE_SOURCE)
+        yield
+
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        with monkeypatch.context() as patch:
+            patch.setattr(harness.database, "session", unavailable)
+            result = await client.call_tool(_CREATE, {"source": _PRIVATE_SOURCE}, raise_on_error=False)
+        guidance = _failure(result)
+        assert guidance["error"]["code"] == code
+        assert guidance["operation_state"] == state
+        assert _PRIVATE_SOURCE not in repr(result)
+        if state == "not_started":
+            assert "No write was attempted" in repr(result.content)
+        assert await harness.authoring_state() == ([], [], [])
+
+
+async def test_validation_storage_preflight_failure_reports_no_write_attempted(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def cannot_record(
+        _store: DatabaseDraftStore, _author: AdministratorDraftAuthor, _draft_id: UUID, _revision_id: UUID,
+        _validation: DraftValidationSummary,
+    ) -> None:
+        raise DraftReadUnavailable(_PRIVATE_SOURCE)
+
+    monkeypatch.setattr(DatabaseDraftStore, "record_validation", cannot_record)
+    async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(True)
+        receipt = _payload(await client.call_tool(_CREATE, {"source": "1"}))
+        revision = {"draft_id": receipt["draft_id"], "revision_id": receipt["revision_id"]}
+        result = await client.call_tool(_VALIDATE, revision, raise_on_error=False)
+        guidance = _failure(result)
+        assert guidance["error"]["code"] == "draft_validation_unavailable"
+        assert guidance["operation_state"] == "not_started"
+        assert "No write was attempted" in repr(result.content)
+        assert _PRIVATE_SOURCE not in repr(result)
 
 
 async def test_uncertain_draft_write_requires_inspection_and_hides_storage_errors(monkeypatch: pytest.MonkeyPatch) -> None:
