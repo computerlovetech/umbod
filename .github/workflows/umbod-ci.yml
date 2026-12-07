@@ -191,7 +191,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15
             tests: test_plugin_installers.py
           - os: ubuntu-latest
             tests: test_plugin_installers.py
