@@ -251,7 +251,7 @@ async def test_same_configuration_update_preserves_valid_state_and_token() -> No
 
 @pytest.mark.asyncio
 async def test_published_prefix_only_update_preserves_connector_state() -> None:
-    (connector_service, _, credentials, catalogs, health, publishing, events) = standard_service()
+    (connector_service, _, credentials, catalogs, _, publishing, events) = standard_service()
     await create_configured(connector_service)
     await catalogs.replace(ReplaceToolCatalog(snapshot=tool_snapshot('alpha', 'search')))
     await connector_service.publish('alpha')

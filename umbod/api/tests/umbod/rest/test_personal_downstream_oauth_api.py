@@ -33,18 +33,22 @@ async def test_shared_oauth_service_rejects_personal_ownership_before_mutation(o
     host = PersonalOAuthHost()
     service = OAuthService(host, ScriptedSessionFactory(""), MemoryDiscovery())
     authorization_before = host.saved.export()
-    with pytest.raises(ValueError, match="Personal OAuth"):
-        if operation == "begin":
-            await service.begin("fixture", "", ReplaceOAuthScopes("write"))
-        else:
-            await getattr(service, operation)("fixture")
-    assert host.saved.export() == authorization_before
-    assert host.scopes == "read"
-    assert host.reconnections == 0
-    assert service.results == {}
-    assert service.events == {}
-    assert service.tasks == {}
-    await service.close()
+    try:
+        action = (
+            service.begin("fixture", "", ReplaceOAuthScopes("write"))
+            if operation == "begin"
+            else getattr(service, operation)("fixture")
+        )
+        with pytest.raises(ValueError, match="Personal OAuth"):
+            await action
+        assert host.saved.export() == authorization_before
+        assert host.scopes == "read"
+        assert host.reconnections == 0
+        assert service.results == {}
+        assert service.events == {}
+        assert service.tasks == {}
+    finally:
+        await service.close()
 
 
 @pytest.mark.asyncio

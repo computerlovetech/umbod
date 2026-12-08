@@ -30,9 +30,9 @@ LOOPBACK_CALLBACKS = (
 @pytest.mark.parametrize("uri", LOOPBACK_CALLBACKS)
 def test_http_callback_requires_local_policy_and_never_becomes_outbound_destination(uri: str) -> None:
     validate_callback_url(uri, CallbackURLPolicy.LOCAL_DEVELOPMENT)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^Invalid callback URL$"):
         validate_callback_url(uri, CallbackURLPolicy.STRICT)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^Invalid URL$"):
         validated_url(uri)
 
 
@@ -54,14 +54,14 @@ def test_http_callback_requires_local_policy_and_never_becomes_outbound_destinat
 ))
 @pytest.mark.parametrize("policy", tuple(CallbackURLPolicy))
 def test_callback_policy_rejects_nonliteral_or_unsafe_http_urls(uri: str, policy: CallbackURLPolicy) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^(?:Invalid callback URL|Invalid callback URI|Invalid URL)$"):
         validate_callback_url(uri, policy)
 
 
 @pytest.mark.parametrize("policy", tuple(CallbackURLPolicy))
 def test_https_callback_keeps_existing_validation(policy: CallbackURLPolicy) -> None:
     validate_callback_url("https://umbod.example/callback", policy)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^Nonpublic address$"):
         validate_callback_url("https://127.0.0.1/callback", policy)
 
 

@@ -384,7 +384,7 @@ async def test_disabled_runtime_performs_no_io(
     with pytest.raises(TelemetryAnalyticsUnavailable):
         await runtime.create_reader().count_logs(query)
     await runtime.shutdown()
-    assert tuple(tmp_path.iterdir()) == ()
+    assert await asyncio.to_thread(lambda: tuple(tmp_path.iterdir())) == ()
 
 
 def test_write_records_reject_duplicate_dimensions(batch: LogWriteBatch) -> None:

@@ -32,7 +32,7 @@ def validated_api_origin(value: str) -> str:
         ))
     ):
         raise ValueError("Upload requires a configured HTTPS or localhost API origin")
-    parsed.port
+    _ = parsed.port
     return value.rstrip("/")
 
 

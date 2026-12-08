@@ -116,7 +116,8 @@ async def test_rollback_removes_aborted_rows_without_losing_committed_history(
                 GeneratedRow(sequence=0, payload="committed"), sequence
             ),
         )
-    with pytest.raises(RuntimeError, match="rollback"):
+
+    async def write_keys_then_abort() -> None:
         async with database.session(mode=mode) as session:
             await session.insert_generated_integer_key(
                 table,
@@ -132,6 +133,10 @@ async def test_rollback_removes_aborted_rows_without_losing_committed_history(
                 ),
             )
             raise RuntimeError("rollback")
+
+    with pytest.raises(RuntimeError, match=r"^rollback$"):
+        await write_keys_then_abort()
+
     async with database.read_session() as session:
         rows = await session.find_many(
             table, Query(NoFilter(), AllFields(), OrderBy((sequence,)))

@@ -245,17 +245,19 @@ async def test_absent_principal_denied_before_any_storage_access(
 ) -> None:
     store = Mock(spec=PersonalConnectionStore)
     service = PersonalConnectionService(UnavailablePersonalCaller(kind="unavailable"), store)
-    with pytest.raises(MissingCanonicalPrincipal):
-        if operation == "get":
+    if operation == "get":
+        with pytest.raises(MissingCanonicalPrincipal):
             await service.get("alpha")
-        elif operation == "enable":
+    elif operation == "enable":
+        with pytest.raises(MissingCanonicalPrincipal):
             await service.set_enabled("alpha", True)
-        elif operation == "disconnect":
+    elif operation == "disconnect":
+        with pytest.raises(MissingCanonicalPrincipal):
             await service.disconnect("alpha")
-        else:
-            await service.replace_authorization(
-                "alpha", "revision", SecretStr("secret")
-            )
+    else:
+        authorization = SecretStr("secret")
+        with pytest.raises(MissingCanonicalPrincipal):
+            await service.replace_authorization("alpha", "revision", authorization)
     assert store.mock_calls == []
 
 

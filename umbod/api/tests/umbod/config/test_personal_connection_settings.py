@@ -140,18 +140,26 @@ def test_personal_connections_environment_and_inspection(
     assert entries["UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE"] == "test:local"
 
 
-@pytest.mark.parametrize("namespace", ["", " ", "authority", "test:", " test:local"])
+@pytest.mark.parametrize(
+    "namespace,message",
+    [
+        ("", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
+        (" ", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
+        ("authority", "Development personal connections require a test: identity namespace"),
+        ("test:", "Development personal connections require a test: identity namespace"),
+        (" test:local", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
+    ],
+)
 def test_development_personal_connections_require_explicit_test_namespace(
-    namespace: str,
+    namespace: str, message: str,
 ) -> None:
-    with pytest.raises(ValueError):
-        build_app_config(
-            OperatorSettings(
-                _env_file=None,
-                personal_connections_enabled=True,
-                personal_connections_identity_namespace=namespace,
-            )
-        )
+    operator = OperatorSettings(
+        _env_file=None,
+        personal_connections_enabled=True,
+        personal_connections_identity_namespace=namespace,
+    )
+    with pytest.raises(ValueError, match=message):
+        build_app_config(operator)
 
 
 def test_unauthenticated_operator_configuration_cannot_enable_personal_connections() -> (

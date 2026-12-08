@@ -71,17 +71,21 @@ async def test_factory_store_refuses_all_mutations_after_connector_deletion(
     current = await store.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=True))
     assert isinstance(current, PersonalConnection)
     await stores.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=key.connector_id))
-    with pytest.raises(PersonalConnectorUnavailable):
-        if operation == "disconnect":
+    if operation == "disconnect":
+        with pytest.raises(PersonalConnectorUnavailable):
             await store.disconnect(key)
-        elif operation == "authorization":
-            await store.replace_authorization(ReplacePersonalAuthorization(
-                key=key,
-                expected_revision=current.revision,
-                authorization=Authorized(authorization="stale-refresh"),
-            ))
-        else:
-            await store.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=operation == "enable"))
+    elif operation == "authorization":
+        replacement = ReplacePersonalAuthorization(
+            key=key,
+            expected_revision=current.revision,
+            authorization=Authorized(authorization="stale-refresh"),
+        )
+        with pytest.raises(PersonalConnectorUnavailable):
+            await store.replace_authorization(replacement)
+    else:
+        settings = SetPersonalConnectionEnabled(key=key, enabled=operation == "enable")
+        with pytest.raises(PersonalConnectorUnavailable):
+            await store.set_enabled(settings)
     assert not isinstance(await store.get(key), PersonalConnection)
 
 

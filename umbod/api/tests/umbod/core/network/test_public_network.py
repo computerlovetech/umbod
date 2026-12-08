@@ -16,7 +16,8 @@ async def test_dns_with_any_nonpublic_address_is_rejected_before_connecting(monk
     monkeypatch.setattr("umbod.core.network.adapters.anyio.getaddrinfo", resolver)
     transport = AsyncMock(spec=httpcore.AsyncNetworkBackend)
     backend: httpcore.AsyncNetworkBackend = PublicAddressNetworkBackend(transport)
-    with pytest.raises(ValueError):
+    expected_message = "Nonpublic address" if addresses else "No eligible address"
+    with pytest.raises(ValueError, match=rf"^{expected_message}$"):
         await backend.connect_tcp("example.com", 443, 1.0, None, None)
     transport.connect_tcp.assert_not_awaited()
 
@@ -52,6 +53,6 @@ async def test_dns_failure_does_not_connect(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_unix_socket_is_rejected_without_delegating() -> None:
     transport = AsyncMock(spec=httpcore.AsyncNetworkBackend)
     backend: httpcore.AsyncNetworkBackend = PublicAddressNetworkBackend(transport)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^Unix sockets are unsupported$"):
         await backend.connect_unix_socket("/tmp/socket", 1.0, None)
     transport.connect_unix_socket.assert_not_awaited()

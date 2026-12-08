@@ -3,6 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from pydantic import ValidationError
 
 from umbod.core.harness_plugins.ports import ScriptKind
 from umbod.rest.install import resources
@@ -16,9 +17,25 @@ def test_editable_installer_resources_match_canonical_source(kind: ScriptKind) -
     assert BundledInstallerSourceReader().read(kind).text.encode("utf-8") == source.read_bytes()
 
 
-@pytest.mark.parametrize("content", [b"\xff", b"", ("ø" * 131073).encode("utf-8")])
+@pytest.mark.parametrize(
+    "content,error,message",
+    [
+        pytest.param(b"\xff", UnicodeDecodeError, "invalid start byte", id="invalid-utf8"),
+        pytest.param(b"", ValidationError, "string_too_short", id="empty"),
+        pytest.param(
+            ("ø" * 131073).encode("utf-8"),
+            ValueError,
+            "Installer source exceeds the resource limit",
+            id="oversized",
+        ),
+    ],
+)
 def test_invalid_or_oversized_resource_is_rejected_before_rendering(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: bytes,
+    error: type[ValueError],
+    message: str,
 ) -> None:
     assets = tmp_path / "assets"
     assets.mkdir()
@@ -28,8 +45,9 @@ def test_invalid_or_oversized_resource_is_rejected_before_rendering(
         return tmp_path
 
     monkeypatch.setattr(resources, "files", package_directory)
-    with pytest.raises(ValueError):
-        BundledInstallerSourceReader().read("sh")
+    reader = BundledInstallerSourceReader()
+    with pytest.raises(error, match=message):
+        reader.read("sh")
 
 
 def test_wheel_contains_exact_canonical_installer_sources(tmp_path: Path) -> None:

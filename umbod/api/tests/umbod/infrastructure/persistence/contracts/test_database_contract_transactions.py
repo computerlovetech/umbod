@@ -88,10 +88,15 @@ async def test_delete_returns_count_and_is_rolled_back_with_transaction(database
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         await session.insert(contract_table, InsertCommand(row=row("first")))
         await session.insert(contract_table, InsertCommand(row=row("second")))
-    with pytest.raises(RuntimeError):
+
+    async def delete_then_abort() -> None:
         async with database.session(mode=TransactionMode.READ_WRITE) as session:
             assert await session.delete(contract_table, DeleteQuery(Equals(record, "first"))) == 1
             raise RuntimeError("rollback")
+
+    with pytest.raises(RuntimeError, match=r"^rollback$"):
+        await delete_then_abort()
+
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         stored = await session.find_many(
             contract_table, Query(NoFilter(), AllFields(), OrderBy((record,)))

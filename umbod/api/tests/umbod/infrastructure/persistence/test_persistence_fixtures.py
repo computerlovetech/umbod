@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 from typing import cast
@@ -46,7 +47,7 @@ async def test_runtime_construction_does_not_prepare_the_isolated_database(
 ) -> None:
     runtime = create_sqlite_runtime(isolated_connector_store_database)
     try:
-        assert not isolated_connector_store_database.exists()
+        assert not await asyncio.to_thread(isolated_connector_store_database.exists)
     finally:
         await runtime.shutdown()
 
@@ -59,7 +60,7 @@ async def test_explicit_preparation_provides_fresh_writable_store_state(
     display_name: str,
 ) -> None:
     assert prepared_connector_store_database == isolated_connector_store_database
-    assert prepared_connector_store_database.is_file()
+    assert await asyncio.to_thread(prepared_connector_store_database.is_file)
     runtime = create_sqlite_runtime(prepared_connector_store_database)
     try:
         await runtime.readiness.ensure_ready()

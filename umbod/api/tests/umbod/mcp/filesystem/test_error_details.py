@@ -109,11 +109,14 @@ def test_missing_and_inaccessible_nodes_have_identical_details() -> None:
 
 
 def test_post_commit_failure_preserves_completed_progress() -> None:
+    def fail_after_commit() -> None:
+        with filesystem_operation():
+            operation_completed()
+            raise StorageFailure("SECRET")
+
     with operation_progress_context() as progress:
         with pytest.raises(BuiltinToolError):
-            with filesystem_operation():
-                operation_completed()
-                raise StorageFailure("SECRET")
+            fail_after_commit()
         assert progress.state is OperationState.COMPLETED
 
 

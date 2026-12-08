@@ -364,10 +364,8 @@ async def test_resource_mapping_exposes_fastmcp_registration_metadata() -> None:
 def test_invalid_resource_declarations_are_rejected(variant: str, expected_message: str) -> None:
     plugin = _knowledge_base_connector(variant=variant)
 
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(ValueError, check=lambda error: str(error) == expected_message):
         plugin.registration()
-
-    assert str(error.value) == expected_message
 
 
 @pytest.mark.parametrize(

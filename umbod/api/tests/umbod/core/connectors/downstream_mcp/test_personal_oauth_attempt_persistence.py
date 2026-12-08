@@ -177,21 +177,23 @@ async def test_wrong_owner_cannot_read_or_mutate_attempt(
         )
     )
     query = case.query.model_copy(update={"key": other_key})
-    with pytest.raises(PersonalOAuthUnavailable):
-        if operation == "get":
+    if operation == "get":
+        with pytest.raises(PersonalOAuthUnavailable):
             await case.store.get(query)
-        elif operation == "cancel":
+    elif operation == "cancel":
+        with pytest.raises(PersonalOAuthUnavailable):
             await case.store.cancel(query)
-        elif operation == "abort":
+    elif operation == "abort":
+        with pytest.raises(PersonalOAuthUnavailable):
             await case.store.abort_preparation(query)
-        elif operation == "complete":
-            await case.store.complete(
-                completion(case).model_copy(update={"query": query})
-            )
-        else:
-            await case.store.fail(
-                FailPersonalOAuthAttempt(query=query, claim_id="exclusive-claim")
-            )
+    elif operation == "complete":
+        other_completion = completion(case).model_copy(update={"query": query})
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.complete(other_completion)
+    else:
+        failure = FailPersonalOAuthAttempt(query=query, claim_id="exclusive-claim")
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.fail(failure)
     assert (await case.store.get(case.query)).status == "exchanging"
 
 
@@ -351,15 +353,21 @@ async def test_every_transition_rechecks_atomic_eligibility(
         await case.store.claim(claim_command(case))
     await withdraw(case, change)
     previous = await case.bundle.personal_connections.get(case.query.key)
-    with pytest.raises(PersonalOAuthUnavailable):
-        if phase == "reserve":
+    if phase == "reserve":
+        with pytest.raises(PersonalOAuthUnavailable):
             await case.store.reserve(case.command)
-        elif phase == "publish":
-            await case.store.publish(publication(case))
-        elif phase == "claim":
-            await case.store.claim(claim_command(case))
-        else:
-            await case.store.complete(completion(case))
+    elif phase == "publish":
+        publish = publication(case)
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.publish(publish)
+    elif phase == "claim":
+        claim = claim_command(case)
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.claim(claim)
+    else:
+        complete = completion(case)
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.complete(complete)
     assert await case.bundle.personal_connections.get(case.query.key) == previous
     if change == "delete":
         with pytest.raises(PersonalOAuthUnavailable):
@@ -678,31 +686,34 @@ async def test_expired_attempt_is_not_purged_by_wrong_owner_or_invalid_credentia
         }
     )
     other_query = case.query.model_copy(update={"key": other_key})
-    with pytest.raises(PersonalOAuthUnavailable):
-        if operation == "get":
+    if operation == "get":
+        with pytest.raises(PersonalOAuthUnavailable):
             await case.store.get(other_query)
-        elif operation == "cancel":
+    elif operation == "cancel":
+        with pytest.raises(PersonalOAuthUnavailable):
             await case.store.cancel(other_query)
-        elif operation == "publish":
-            await case.store.publish(
-                publication(case).model_copy(update={"query": other_query})
-            )
-        elif operation == "complete":
-            await case.store.complete(
-                completion(case).model_copy(update={"query": other_query})
-            )
-        elif operation == "wrong_claim":
-            await case.store.complete(
-                completion(case).model_copy(update={"claim_id": "wrong"})
-            )
-        else:
-            await case.store.claim(
-                ClaimPersonalOAuthAttempt(
-                    route=GenericRoute(kind="generic"), issuer=PresentCallbackIssuer(kind="present", value="https://issuer.example"), state=case.command.attempt_id + ".invalid",
-                    claim_id="invalid",
-                    now=case.query.now,
-                )
-            )
+    elif operation == "publish":
+        other_publication = publication(case).model_copy(update={"query": other_query})
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.publish(other_publication)
+    elif operation == "complete":
+        other_completion = completion(case).model_copy(update={"query": other_query})
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.complete(other_completion)
+    elif operation == "wrong_claim":
+        wrong_claim_completion = completion(case).model_copy(update={"claim_id": "wrong"})
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.complete(wrong_claim_completion)
+    else:
+        invalid_claim = ClaimPersonalOAuthAttempt(
+            route=GenericRoute(kind="generic"),
+            issuer=PresentCallbackIssuer(kind="present", value="https://issuer.example"),
+            state=case.command.attempt_id + ".invalid",
+            claim_id="invalid",
+            now=case.query.now,
+        )
+        with pytest.raises(PersonalOAuthUnavailable):
+            await case.store.claim(invalid_claim)
     assert await persisted_attempt_document(case) == before
 
 

@@ -29,12 +29,16 @@ def test_source_build_identity_is_explicit() -> None:
 
 
 def test_nested_request_context_restores_previous_value() -> None:
-    assert current_request_id() is None
-    with request_id_context("outer"):
-        with pytest.raises(RuntimeError), request_id_context("inner"):
+    def fail_in_inner_context() -> None:
+        with request_id_context("inner"):
             assert current_request_id() == "inner"
             assert current_http_request_id() is None
             raise RuntimeError("failure")
+
+    assert current_request_id() is None
+    with request_id_context("outer"):
+        with pytest.raises(RuntimeError, match=r"^failure$"):
+            fail_in_inner_context()
         assert current_request_id() == "outer"
     assert current_request_id() is None
 

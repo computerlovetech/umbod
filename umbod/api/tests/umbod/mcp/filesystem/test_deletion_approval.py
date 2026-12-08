@@ -147,7 +147,7 @@ async def test_denied_approval_preserves_node_and_namespace_authority(
     filesystem_invocation_mcp: FilesystemMcp, response: str, mode: str,
 ) -> None:
     filesystem = filesystem_invocation_mcp
-    node_id, policy = await prepare_file(filesystem)
+    node_id, _policy = await prepare_file(filesystem)
     namespace = create_namespace_driver(database=filesystem.database)
     policies = create_access_control_driver(database=filesystem.database)
     before = await namespace.get_node(UUID(node_id))
@@ -246,7 +246,7 @@ async def test_nonboolean_wire_approval_cannot_delete(
     filesystem_invocation_mcp: FilesystemMcp, value: object, mode: str,
 ) -> None:
     filesystem = filesystem_invocation_mcp
-    node_id, policy = await prepare_file(filesystem)
+    node_id, _policy = await prepare_file(filesystem)
     namespace = create_namespace_driver(database=filesystem.database)
     policies = create_access_control_driver(database=filesystem.database)
     before = await namespace.get_node(UUID(node_id))
@@ -290,7 +290,7 @@ async def test_disabled_policy_does_not_authorize_invalid_continuation(
     filesystem_invocation_mcp: FilesystemMcp, approval_response: WireElicitResult | None,
 ) -> None:
     filesystem = filesystem_invocation_mcp
-    node_id, policy = await prepare_file(filesystem)
+    node_id, _policy = await prepare_file(filesystem)
     namespace = create_namespace_driver(database=filesystem.database)
     policies = create_access_control_driver(database=filesystem.database)
     before = await namespace.get_node(UUID(node_id))
@@ -322,7 +322,7 @@ async def test_disabled_policy_does_not_authorize_invalid_continuation(
 @pytest.mark.asyncio
 async def test_tampered_signed_continuation_cannot_delete(filesystem_invocation_mcp: FilesystemMcp) -> None:
     filesystem = filesystem_invocation_mcp
-    node_id, policy = await prepare_file(filesystem)
+    node_id, _policy = await prepare_file(filesystem)
     namespace = create_namespace_driver(database=filesystem.database)
     policies = create_access_control_driver(database=filesystem.database)
     before = await namespace.get_node(UUID(node_id))
@@ -382,7 +382,7 @@ async def test_revision_changed_during_approval_prevents_final_delete(
     filesystem_invocation_mcp: FilesystemMcp, mode: str,
 ) -> None:
     filesystem = filesystem_invocation_mcp
-    node_id, policy = await prepare_file(filesystem)
+    node_id, _policy = await prepare_file(filesystem)
     namespace = create_namespace_driver(database=filesystem.database)
     policies = create_access_control_driver(database=filesystem.database)
     owner = await policies.get_owner(UUID(node_id))

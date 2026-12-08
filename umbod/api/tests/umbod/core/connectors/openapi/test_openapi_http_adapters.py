@@ -204,11 +204,12 @@ async def test_outbound_transport_maps_neutral_http_errors_to_stable_codes(
     source_error: HttpTransportError, expected_error: type[OutboundTransportError]
 ) -> None:
     with invocation_failure_scope():
+        transport: OutboundOperationTransport = StreamingOutboundOperationAdapter(
+            RaisingAsyncHttpClient(source_error)
+        )
+        request = _outbound_request(False)
         with pytest.raises(expected_error) as caught:
-            transport: OutboundOperationTransport = StreamingOutboundOperationAdapter(
-                RaisingAsyncHttpClient(source_error)
-            )
-            await transport.send(_outbound_request(False))
+            await transport.send(request)
         evidence = current_invocation_failure()
 
     assert isinstance(evidence, InvocationExceptionEvidence)
@@ -374,28 +375,28 @@ def test_destination_policy_rejects_ip_literals_for_destinations_and_approvals(h
 
 
 @pytest.mark.parametrize(
-    "url,approved_hosts",
+    "url,approved_hosts,expected_message",
     [
-        ("https://api.example.test", ()),
-        ("https://api.example.test", ("",)),
-        ("https://api.example.test", ("*.example.test",)),
-        ("https://api.example.test", ("api.example.test/path",)),
-        ("https://sub.api.example.test", ("api.example.test",)),
-        ("https://user@api.example.test", ("api.example.test",)),
-        ("https://api.example.test/path#fragment", ("api.example.test",)),
-        ("http://api.example.test", ("api.example.test",)),
-        ("https://api.example.test:444", ("api.example.test",)),
-        ("https://localhost", ("localhost",)),
-        ("https://internal", ("internal",)),
-        ("https://api.example.test.", ("api.example.test",)),
-        ("https://éxample.test", ("éxample.test",)),
-        ("https://api.example.test", ("other.example.test",)),
+        ("https://api.example.test", (), "At least one approved host is required"),
+        ("https://api.example.test", ("",), "Approved host is malformed"),
+        ("https://api.example.test", ("*.example.test",), "Approved host is malformed"),
+        ("https://api.example.test", ("api.example.test/path",), "Approved host is malformed"),
+        ("https://sub.api.example.test", ("api.example.test",), "Destination host is not approved"),
+        ("https://user@api.example.test", ("api.example.test",), "Destination userinfo is forbidden"),
+        ("https://api.example.test/path#fragment", ("api.example.test",), "Destination fragment is forbidden"),
+        ("http://api.example.test", ("api.example.test",), "Destination must use HTTPS"),
+        ("https://api.example.test:444", ("api.example.test",), "Destination must use the default HTTPS port"),
+        ("https://localhost", ("localhost",), "Approved host is malformed"),
+        ("https://internal", ("internal",), "Approved host is malformed"),
+        ("https://api.example.test.", ("api.example.test",), "Destination trailing dot is forbidden"),
+        ("https://éxample.test", ("éxample.test",), "Approved host is malformed"),
+        ("https://api.example.test", ("other.example.test",), "Destination host is not approved"),
     ],
 )
 def test_destination_policy_rejects_unsafe_or_non_exact_hosts(
-    url: str, approved_hosts: tuple[str, ...]
+    url: str, approved_hosts: tuple[str, ...], expected_message: str,
 ) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=rf"^{expected_message}$"):
         ExactHttpsDestinationPolicy().validate(url, approved_hosts)
 
 

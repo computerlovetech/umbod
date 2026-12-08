@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from urllib.parse import parse_qs
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from tests.support.personal_oauth_applications import InMemoryPersonalOAuthApplicationStore, application_clock
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
@@ -262,5 +262,5 @@ async def test_confidential_setup_is_metadata_only(provider_case: ProviderCase) 
 
 def test_dynamic_confidential_requires_connector_identifier(provider_case: ProviderCase) -> None:
     preparation = confidential_preparation(provider_case, "client_secret_basic")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError, match="Value error, Connector identifier required"):
         PreparePersonalOAuth.model_validate({**preparation.model_dump(), "connector_id": ""})

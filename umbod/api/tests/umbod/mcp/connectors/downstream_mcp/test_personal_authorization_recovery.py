@@ -92,9 +92,22 @@ def test_recovery_origin_accepts_trusted_https_and_loopback(origin: str) -> None
     assert validate_recovery_origin(origin + "/") == origin
 
 
-@pytest.mark.parametrize("origin", ("", "http://workspace.example", "https://user:secret@workspace.example", "https://workspace.example/path", "https://workspace.example?next=evil", "https://workspace.example#evil", "https://workspace.example\\evil", "https://workspace.example\n", "//evil.example"))
-def test_recovery_origin_rejects_unsafe_destinations(origin: str) -> None:
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    ("origin", "message"),
+    [
+        ("", "Personal recovery requires an absolute public site origin"),
+        ("http://workspace.example", "requires HTTPS outside loopback"),
+        ("https://user:secret@workspace.example", "without credentials, query, or fragment"),
+        ("https://workspace.example/path", "Personal recovery requires an absolute public site origin"),
+        ("https://workspace.example?next=evil", "without credentials, query, or fragment"),
+        ("https://workspace.example#evil", "without credentials, query, or fragment"),
+        ("https://workspace.example\\evil", "must not contain whitespace or controls"),
+        ("https://workspace.example\n", "must not contain controls"),
+        ("//evil.example", "must be absolute HTTP"),
+    ],
+)
+def test_recovery_origin_rejects_unsafe_destinations(origin: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
         validate_recovery_origin(origin)
 
 

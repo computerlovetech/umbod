@@ -436,11 +436,12 @@ async def test_container_collision_never_adopts_existing_node(filesystem_runtime
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
     original = await management.list()
     monkeypatch.setattr("umbod.core.filesystem.stores.namespaces.uuid4", lambda: candidate)
+    if policy is None:
+        attempt = management.create(CreateSharedNamespace(name="New", groups=[]))
+    else:
+        attempt = management.save(policy.id, SaveSharedNamespace(name="New", expected_revision=1, groups=[]))
     with pytest.raises(PolicyConflict):
-        if policy is None:
-            await management.create(CreateSharedNamespace(name="New", groups=[]))
-        else:
-            await management.save(policy.id, SaveSharedNamespace(name="New", expected_revision=1, groups=[]))
+        await attempt
     assert await management.list() == original
     assert await namespace.list_children(ROOT_ID) == anchors
     assert await namespace.list_children(dormant.id) == []

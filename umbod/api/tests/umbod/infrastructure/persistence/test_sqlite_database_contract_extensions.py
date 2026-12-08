@@ -130,11 +130,16 @@ async def test_sqlite_trigger_error_rolls_back_preceding_mutations_across_tables
                 "CREATE TRIGGER reject_update BEFORE UPDATE ON second_records "
                 "BEGIN SELECT RAISE(ABORT, 'rejected'); END"
             )
-    with pytest.raises(sqlite3.IntegrityError, match="rejected"):
+
+    async def mutate_both_tables() -> None:
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.upsert(first, UpsertCommand(key=key, row=row("existing", "changed")))
             await session.insert(second, InsertCommand(row=row("new", "uncommitted")))
             await session.upsert(second, UpsertCommand(key=key, row=row("existing", "rejected")))
+
+    with pytest.raises(sqlite3.IntegrityError, match="rejected"):
+        await mutate_both_tables()
+
     reader = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
     async with reader.read_session() as session:
         assert await session.find_many(first, Query(NoFilter(), AllFields(), Unordered())) == (original,)
@@ -204,13 +209,18 @@ async def test_sqlite_generated_insert_trigger_error_rolls_back_preceding_mutati
                 "CREATE TRIGGER reject_generated BEFORE INSERT ON generated_records "
                 "BEGIN SELECT RAISE(ABORT, 'generated insert failed'); END"
             )
-    with pytest.raises(sqlite3.IntegrityError, match="generated insert failed"):
+
+    async def mutate_records_and_insert_generated_key() -> None:
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.upsert(records, UpsertCommand(key=key, row=row("existing", "changed")))
             await session.insert(records, InsertCommand(row=row("new", "uncommitted")))
             await session.insert_generated_integer_key(
                 generated, GeneratedIntegerKeyInsertCommand(GeneratedRow(sequence=0, payload="rejected"), sequence),
             )
+
+    with pytest.raises(sqlite3.IntegrityError, match="generated insert failed"):
+        await mutate_records_and_insert_generated_key()
+
     reader = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
     async with reader.read_session() as session:
         assert await session.find_many(records, Query(NoFilter(), AllFields(), Unordered())) == (original,)
@@ -241,7 +251,8 @@ async def test_sqlite_later_generated_insert_trigger_error_rolls_back_earlier_ge
                 "BEGIN SELECT RAISE(ABORT, 'later generated insert failed'); END"
             )
     successful_sequences: list[int] = []
-    with pytest.raises(sqlite3.IntegrityError, match="later generated insert failed"):
+
+    async def mutate_records_and_insert_generated_keys() -> None:
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.upsert(records, UpsertCommand(key=key, row=row("existing", "changed")))
             await session.insert(records, InsertCommand(row=row("new", "uncommitted")))
@@ -251,6 +262,10 @@ async def test_sqlite_later_generated_insert_trigger_error_rolls_back_earlier_ge
             await session.insert_generated_integer_key(
                 generated, GeneratedIntegerKeyInsertCommand(GeneratedRow(sequence=0, payload="rejected"), sequence),
             )
+
+    with pytest.raises(sqlite3.IntegrityError, match="later generated insert failed"):
+        await mutate_records_and_insert_generated_keys()
+
     assert len(successful_sequences) == 1
     reader = create_unpooled_sqlite_database(str(path), create_parent_dirs=True)
     async with reader.read_session() as session:

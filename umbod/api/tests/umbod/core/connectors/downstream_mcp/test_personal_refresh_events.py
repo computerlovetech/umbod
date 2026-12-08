@@ -95,12 +95,13 @@ async def test_stale_refresh_commands_publish_nothing(runtime_case: RuntimeCase,
         await refresh_store.release(stale)
     elif operation == "fail":
         await refresh_store.fail(FailPersonalRefresh(**stale.model_dump(), reason="refresh_denied"))
-    else:
+    elif operation == "exchange":
         with pytest.raises(PersonalRefreshChanged):
-            if operation == "exchange":
-                await refresh_store.exchange(stale)
-            else:
-                await refresh_store.complete(completion(runtime_case).model_copy(update={"claim_id": "stale"}))
+            await refresh_store.exchange(stale)
+    else:
+        stale_completion = completion(runtime_case).model_copy(update={"claim_id": "stale"})
+        with pytest.raises(PersonalRefreshChanged):
+            await refresh_store.complete(stale_completion)
     assert await events(runtime_case.database) == before
 
 

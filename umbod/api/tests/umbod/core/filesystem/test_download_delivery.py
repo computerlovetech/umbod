@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from umbod.core.filesystem import AccessGrant, NodeMetadata, Permission, Principal, PrincipalType, WrongNodeKind
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
@@ -83,7 +84,7 @@ async def test_directory_is_rejected_before_signing(content_context: ContentCont
     "https://storage.test/object#fragment", "https://storage.test/\r\nheader", "//storage.test/object",
 ])
 def test_external_download_instructions_reject_unsafe_urls(url: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError, match="Invalid download URL"):
         ExternalDownloadInstructions(url=url)
 
 

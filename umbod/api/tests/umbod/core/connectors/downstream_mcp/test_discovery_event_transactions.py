@@ -27,11 +27,14 @@ async def test_database_event_append_failure_rolls_back_aggregate(database: Data
     if mutation == "delete":
         await harness.unit_of_work.create(_command())
     reject_database_event_appends(database, monkeypatch)
-    with pytest.raises(RuntimeError, match="event append failed"):
-        if mutation == "create":
-            await harness.unit_of_work.create(_command())
-        else:
-            await harness.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id="alpha"))
+    if mutation == "create":
+        create = _command()
+        with pytest.raises(RuntimeError, match="event append failed"):
+            await harness.unit_of_work.create(create)
+    else:
+        delete = DeleteDownstreamConnectorAggregate(connector_id="alpha")
+        with pytest.raises(RuntimeError, match="event append failed"):
+            await harness.unit_of_work.delete(delete)
     query = ConnectorIdQuery(connector_id="alpha")
     assert (await harness.definitions.get(query)).found == (mutation == "delete")
     assert (await harness.catalogs.get(query)).found == (mutation == "delete")

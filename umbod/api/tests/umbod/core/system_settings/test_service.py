@@ -271,13 +271,14 @@ async def test_failed_write_transaction_rolls_back_without_reporting_success(
 
     monkeypatch.setattr(database, "session", interrupt_write)
 
+    if operation == "reset":
+        attempt = service.reset_mcp_file_deletion_approval(_ADMINISTRATOR)
+    else:
+        attempt = service.set_settings(
+            _ADMINISTRATOR,
+            UpdateSystemSettings(require_mcp_file_deletion_approval=True),
+        )
     with pytest.raises(expected_error):
-        if operation == "reset":
-            await service.reset_mcp_file_deletion_approval(_ADMINISTRATOR)
-        else:
-            await service.set_settings(
-                _ADMINISTRATOR,
-                UpdateSystemSettings(require_mcp_file_deletion_approval=True),
-            )
+        await attempt
 
     assert await service.get_effective_settings(_ADMINISTRATOR) == saved

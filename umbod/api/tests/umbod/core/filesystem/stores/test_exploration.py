@@ -107,7 +107,7 @@ async def test_unexpected_read_session_exit_error_propagates(
     error = ValueError("unexpected session defect")
     _fail_on_read_exit(database, monkeypatch, error)
 
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(ValueError, match=r"^unexpected session defect$") as failure:
         await DatabaseBrowseScopeReader(database).read_scope(uuid4(), identity)
 
     assert failure.value is error

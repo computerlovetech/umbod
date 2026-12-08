@@ -1,3 +1,4 @@
+from re import escape
 from unittest.mock import Mock
 
 import pytest
@@ -117,7 +118,7 @@ def test_registration_conflict_does_not_install_partial_side_effects(
         return None
 
     getattr(signals, channel_name).connect(receiver_name, existing_receiver)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=rf"^Signal receiver name already registered: {escape(receiver_name)}$"):
         register_mcp_listeners(signals, *ports)
 
     publisher = McpInvocationPublisher(signals)
@@ -133,7 +134,7 @@ def test_registration_conflict_does_not_install_partial_side_effects(
 def test_duplicate_registration_is_rejected_without_duplicate_delivery(ports: tuple[Mock, Mock, Mock]) -> None:
     signals = McpSignals(InMemorySignalFailureHandler())
     register_mcp_listeners(signals, *ports)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^Signal receiver name already registered: mcp\.capability\.logging$"):
         register_mcp_listeners(signals, *ports)
     publisher = McpInvocationPublisher(signals)
     publisher.succeeded(publisher.start(McpToolIdentity("tool", None, None)))

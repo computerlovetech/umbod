@@ -233,7 +233,8 @@ async def test_sqlite_late_event_insert_failure_rolls_back_configuration_records
                 "WHEN NEW.document = 'rejected' "
                 "BEGIN SELECT RAISE(ABORT, 'rejected document'); END"
             )
-        with pytest.raises(sqlite3.IntegrityError, match="rejected document"):
+
+        async def update_configuration_and_insert_events() -> None:
             async with writer.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 await _upsert_records(session, updated)
                 accepted_sequence = await session.insert_generated_integer_key(
@@ -251,6 +252,9 @@ async def test_sqlite_late_event_insert_failure_rolls_back_configuration_records
                         EVENT_SEQUENCE,
                     ),
                 )
+
+        with pytest.raises(sqlite3.IntegrityError, match="rejected document"):
+            await update_configuration_and_insert_events()
     finally:
         await writer.shutdown()
 

@@ -235,7 +235,7 @@ async def test_pinned_read_propagates_unexpected_failure(
     error = ValueError("Unexpected programming error")
     inject_pinned_read_failure(error)
 
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(ValueError, match=r"^Unexpected programming error$") as failure:
         await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_source(uuid4())
     assert failure.value is error
 

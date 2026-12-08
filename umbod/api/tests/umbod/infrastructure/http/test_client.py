@@ -244,13 +244,16 @@ async def test_proxy_translates_stream_read_timeout_and_closes_response(native: 
     async def respond(request: NativeRequest) -> NativeResponse:
         return native.Response(200, stream=stream)
 
+    async def read_stream(client: HttpxClientProxy) -> None:
+        async with client.stream(_get_request()) as response:
+            chunks = response.aiter_bytes()
+            assert await anext(chunks) == b"first"
+            await anext(chunks)
+
     async with aclosing(HttpxClientProxy(native.AsyncClient(transport=native.MockTransport(respond)))) as client:
         with pytest.raises(HttpTimeoutError, match=r"^HTTP request timed out$"):
-            async with client.stream(_get_request()) as response:
-                assert await anext(response.aiter_bytes()) == b"first"
-                await anext(response.aiter_bytes())
-
-    assert stream.closed
+            await read_stream(client)
+        assert stream.closed
 
 
 @pytest.mark.asyncio

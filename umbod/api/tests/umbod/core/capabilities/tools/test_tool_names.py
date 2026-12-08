@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, PublicToolNameValidator, mangle_public_tool_name
 
@@ -10,8 +11,9 @@ def test_public_tool_name_validator_accepts_valid_prefix(prefix: str) -> None:
 
 @pytest.mark.parametrize("prefix", ["", "billing api", "billing.api", "billing/api"])
 def test_public_tool_name_validator_rejects_invalid_prefix(prefix: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError) as failure:
         PublicToolNameValidator().validate_prefix(prefix)
+    assert [error["type"] for error in failure.value.errors()] == ["string_pattern_mismatch"]
 
 
 def test_public_tool_name_mangling_replaces_hyphens_with_underscores() -> None:
@@ -19,8 +21,9 @@ def test_public_tool_name_mangling_replaces_hyphens_with_underscores() -> None:
 
 
 def test_public_tool_name_mangling_rejects_a_name_without_valid_characters() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError) as failure:
         mangle_public_tool_name("-", "-")
+    assert [error["type"] for error in failure.value.errors()] == ["string_pattern_mismatch"]
 
 
 def test_public_tool_name_validator_rejects_public_name_collision() -> None:

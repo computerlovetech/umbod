@@ -56,10 +56,15 @@ async def test_exception_in_read_session_releases_resources(database: Database) 
     contract_table, _, record, _ = table()
     await database.ensure_schema((contract_table,))
     query = Query(NoFilter(), AllFields(), OrderBy((record,)))
-    with pytest.raises(RuntimeError, match="read failed"):
+
+    async def read_then_abort() -> None:
         async with database.read_session() as reader:
             assert await reader.find_many(contract_table, query) == ()
             raise RuntimeError("read failed")
+
+    with pytest.raises(RuntimeError, match=r"^read failed$"):
+        await read_then_abort()
+
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as writer:
         await writer.insert(contract_table, InsertCommand(row=row("retained", "value")))
     async with database.read_session() as reader:

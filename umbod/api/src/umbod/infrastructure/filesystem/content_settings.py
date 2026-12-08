@@ -65,7 +65,7 @@ class S3FilesystemContentConfig(ConfigModel):
         if value == "":
             return value
         parsed = urlsplit(value)
-        parsed.port
+        _ = parsed.port
         if (
             parsed.scheme not in ("http", "https")
             or not parsed.hostname

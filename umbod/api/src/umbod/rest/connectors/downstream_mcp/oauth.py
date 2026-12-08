@@ -69,8 +69,8 @@ async def get_connector_oauth_service(
 ConnectorService = Annotated[OAuthService, Depends(get_connector_oauth_service)]
 
 
-@router.get("/status")
-async def status(service: Service):
+@router.get("/status", response_model=None)
+async def status(service: Service) -> dict[str, dict[str, str]]:
     return {
         "oauth_status": service.results,
         "oauth_errors": service.errors,

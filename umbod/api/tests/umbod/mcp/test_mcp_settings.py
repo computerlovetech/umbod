@@ -1,4 +1,5 @@
 import jwt
+from pydantic import ValidationError
 from pytest import MonkeyPatch, raises
 
 from umbod.config import (
@@ -45,8 +46,12 @@ def test_mcp_settings_accept_positive_code_execution_timeout() -> None:
 
 
 def test_mcp_settings_reject_non_positive_code_execution_timeout() -> None:
-    with raises(ValueError):
+    with raises(ValidationError) as error:
         MCPSettings(connector_code_execution_timeout_seconds=0)
+
+    assert [(issue["loc"], issue["type"]) for issue in error.value.errors()] == [
+        (("connector_code_execution_timeout_seconds",), "greater_than"),
+    ]
 
 
 def test_mcp_settings_use_existing_environment_variable_names(monkeypatch: MonkeyPatch) -> None:

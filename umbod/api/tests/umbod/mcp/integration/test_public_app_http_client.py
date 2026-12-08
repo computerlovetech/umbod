@@ -153,15 +153,13 @@ def _http_transport(app: Starlette, token: Optional[str], request_hook: Optional
 @pytest.mark.asyncio
 async def test_agent_without_valid_authentication_is_rejected_during_http_initialization(runtime_resources: AsyncExitStack, presented_token: Optional[str]) -> None:
     (app, _token, _context, _publishing_store) = await _build_public_app(runtime_resources)
-    with pytest.raises(ExceptionGroup) as rejection:
-        async with app.router.lifespan_context(app):
-            async with Client(_http_transport(app, presented_token)):
-                pass
-    assert len(rejection.value.exceptions) == 1
-    error = rejection.value.exceptions[0]
-    assert isinstance(error, MCPError)
-    assert error.code == -32603
-    assert error.message == 'Server returned an error response'
+    client = Client(_http_transport(app, presented_token))
+    async with app.router.lifespan_context(app), AsyncExitStack() as clients:
+        with pytest.raises(MCPError, match=r'^Server returned an error response$') as rejection:
+            await clients.enter_async_context(client)
+
+    assert rejection.value.code == -32603
+    assert rejection.value.message == 'Server returned an error response'
 
 @pytest.mark.asyncio
 async def test_public_application_wires_configured_filesystem_resource_limit(runtime_resources: AsyncExitStack) -> None:

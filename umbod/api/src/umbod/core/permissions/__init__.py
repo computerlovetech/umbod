@@ -72,7 +72,6 @@ __all__ = [
     "AssignablePermissionCatalog",
     "AssignableCapabilityPermissionTarget",
     "AssignableConnectorPermissionTarget",
-    "AssignableCapabilityPermissionTarget",
     "CapabilityPermissionCatalog",
     "AssignablePermissionTargets",
     "CapabilityPermissionUpdate",

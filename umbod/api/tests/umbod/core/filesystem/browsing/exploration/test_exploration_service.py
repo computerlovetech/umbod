@@ -1,3 +1,4 @@
+from collections.abc import Awaitable
 from uuid import UUID
 
 import pytest
@@ -80,11 +81,13 @@ async def test_file_as_traversed_directory_raises_wrong_node_kind(
     file = browsing.add(1, "file", NodeKind.FILE, browsing.root)
     explorer = BrowsingExplorer(browsing)
     target = NodeTarget(type="node", node_id=file.id)
+    attempt: Awaitable[object]
+    if operation == "list":
+        attempt = explorer.list_directory(browsing.caller, target, ListingLimits(max_entries=10))
+    else:
+        attempt = explorer.read_tree(browsing.caller, target, TreeLimits(max_entries=10, depth=2))
     with pytest.raises(WrongNodeKind):
-        if operation == "list":
-            await explorer.list_directory(browsing.caller, target, ListingLimits(max_entries=10))
-        else:
-            await explorer.read_tree(browsing.caller, target, TreeLimits(max_entries=10, depth=2))
+        await attempt
     assert ("children", file.id) not in browsing.calls
 
 
@@ -177,11 +180,14 @@ async def test_repeated_ids_fail_without_looping(
     else:
         browsing.children[browsing.root.id].append(directory)
     explorer = BrowsingExplorer(browsing)
+    target = NodeTarget(type="node", node_id=browsing.root.id)
+    attempt: Awaitable[object]
+    if operation == "list":
+        attempt = explorer.list_directory(browsing.caller, target, ListingLimits(max_entries=1))
+    else:
+        attempt = explorer.read_tree(browsing.caller, target, TreeLimits(max_entries=10, depth=16))
     with pytest.raises(StorageFailure):
-        if operation == "list":
-            await explorer.list_directory(browsing.caller, NodeTarget(type="node", node_id=browsing.root.id), ListingLimits(max_entries=1))
-        else:
-            await explorer.read_tree(browsing.caller, NodeTarget(type="node", node_id=browsing.root.id), TreeLimits(max_entries=10, depth=16))
+        await attempt
 
 
 async def test_repeated_ids_across_branches_fail(browsing: InMemoryBrowsing) -> None:

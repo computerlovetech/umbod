@@ -126,11 +126,9 @@ async def test_duplicate_identity_rejects_snapshot_and_retries(
     underlying: CapabilityCatalog = source
     catalog: CapabilityCatalog = cached_catalog(underlying)
 
+    attempt = catalog.resolve(capability.identity) if resolve_first else catalog.list_capabilities()
     with pytest.raises(CapabilityIdentityConflictError) as caught:
-        if resolve_first:
-            await catalog.resolve(capability.identity)
-        else:
-            await catalog.list_capabilities()
+        await attempt
     assert caught.value.identity == capability.identity
     assert await catalog.resolve(capability.identity) == capability
     assert await catalog.list_capabilities() == (capability,)

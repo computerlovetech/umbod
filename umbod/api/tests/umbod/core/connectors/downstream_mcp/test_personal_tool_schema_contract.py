@@ -1,5 +1,6 @@
 import pytest
 from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, ToolIdentity, ValidatedJsonObject
 from umbod.core.connectors.downstream_mcp.personal.tools import ReplacePersonalToolPolicy
@@ -15,16 +16,24 @@ def approved(schema: ValidatedJsonObject) -> ReplacePersonalToolPolicy:
     return ReplacePersonalToolPolicy(connector_id="personal", expected_revision="unconfigured", tools=(tool,), native_identities=())
 
 
-@pytest.mark.parametrize("schema", [
-    {"$ref": "#/$defs/missing"}, {"$ref": "#missing"}, {"$ref": "#"},
-    {"$defs": {"loop": {"$ref": "#/$defs/loop"}}, "$ref": "#/$defs/loop"},
-    {"allOf": [{"$ref": "#"}]}, {"anyOf": [{"type": "null"}, {"$ref": "#"}]},
-    {"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}, "$ref": "#/$defs/a"},
-    {"$defs": {"a": {"$anchor": "same"}, "b": {"$anchor": "same"}}},
-    {"$ref": "#/default", "default": {"type": "string"}},
+@pytest.mark.parametrize("schema,expected_message", [
+    ({"$ref": "#/$defs/missing"}, "Invalid or unresolved contract schema"),
+    ({"$ref": "#missing"}, "Invalid or unresolved contract schema"),
+    ({"$ref": "#"}, "Schema recurses without descending into data"),
+    ({"$defs": {"loop": {"$ref": "#/$defs/loop"}}, "$ref": "#/$defs/loop"}, "Schema recurses without descending into data"),
+    ({"allOf": [{"$ref": "#"}]}, "Schema recurses without descending into data"),
+    ({"anyOf": [{"type": "null"}, {"$ref": "#"}]}, "Schema recurses without descending into data"),
+    (
+        {"$defs": {"a": {"$ref": "#/$defs/b"}, "b": {"$ref": "#/$defs/a"}}, "$ref": "#/$defs/a"},
+        "Schema recurses without descending into data",
+    ),
+    ({"$defs": {"a": {"$anchor": "same"}, "b": {"$anchor": "same"}}}, "Ambiguous local anchor"),
+    ({"$ref": "#/default", "default": {"type": "string"}}, "Reference does not target a subschema"),
 ])
-def test_invalid_or_non_descending_references_cannot_be_approved(schema: ValidatedJsonObject) -> None:
-    with pytest.raises(ValueError):
+def test_invalid_or_non_descending_references_cannot_be_approved(
+    schema: ValidatedJsonObject, expected_message: str,
+) -> None:
+    with pytest.raises(ValidationError, match=f"Value error, {expected_message}"):
         approved(schema)
 
 
@@ -84,5 +93,5 @@ def test_schema_complexity_is_bounded_before_recursive_validation() -> None:
     schema: ValidatedJsonObject = {"type": "string"}
     for _ in range(60):
         schema = {"type": "object", "properties": {"next": schema}}
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError, match="Value error, Schema exceeds complexity limit"):
         approved(schema)

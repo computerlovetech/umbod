@@ -227,7 +227,7 @@ async def test_unexpected_read_failure_propagates(
         raise unexpected
 
     monkeypatch.setattr(scenario.database, "read_session", fail)
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(ValueError, match=r"^unexpected read failure$") as failure:
         await _read_revision(scenario, operation, uuid4())
 
     assert failure.value is unexpected

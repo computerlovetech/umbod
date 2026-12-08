@@ -32,11 +32,12 @@ def test_prepare_detaches_projection_failure_and_ambient_exception(
         def to_mcp_result(self) -> CallToolResult:
             raise RuntimeError("private projection failure")
 
-    with pytest.raises(ToolResponseContractError) as caught:
-        try:
-            raise LookupError("private ambient failure")
-        except LookupError:
-            adapter.prepare(FailingWireResult(structured_content={"value": 4}), {})
+    result = FailingWireResult(structured_content={"value": 4})
+    try:
+        raise LookupError("private ambient failure")
+    except LookupError:
+        with pytest.raises(ToolResponseContractError) as caught:
+            adapter.prepare(result, {})
 
     assert caught.value.__cause__ is None
     assert caught.value.__context__ is None

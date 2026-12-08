@@ -128,20 +128,23 @@ async def test_published_catalogue_collision_rolls_back_catalogue_activation_and
     capability = CapabilityRef(connector_kind="downstream_mcp", connector_id="alpha", capability_kind="tool", capability_key="old")
     await aggregate.activations.set_status(capability, ActivationStatus.ENABLED)
     snapshot = _published_prefix_command("alpha", "Shared").catalog.snapshot
-    with pytest.raises(PublicToolNameConflictError):
-        if mutation == "discovery":
-            await aggregate.unit_of_work.apply_discovery(ApplyDiscoveredCatalog(
-                admission=await aggregate.unit_of_work.admit_discovery("alpha"),
-                connector_id="alpha", native_identities=native, catalog=snapshot,
-                health=ConnectorHealthy(connector_id="alpha", checked_at=snapshot.discovered_at),
-                operation_names=("search",),
-            ))
-        else:
-            await aggregate.unit_of_work.replace(ReplaceDownstreamConnectorAggregate(
-                native_identities=native, definition=alpha.definition, credential=KeepCredential(),
-                catalog=ReplaceCatalog(snapshot=snapshot), health=KeepHealth(),
-                activation=PreserveActivation(), publication=PreservePublication(),
-            ))
+    if mutation == "discovery":
+        discovery = ApplyDiscoveredCatalog(
+            admission=await aggregate.unit_of_work.admit_discovery("alpha"),
+            connector_id="alpha", native_identities=native, catalog=snapshot,
+            health=ConnectorHealthy(connector_id="alpha", checked_at=snapshot.discovered_at),
+            operation_names=("search",),
+        )
+        with pytest.raises(PublicToolNameConflictError):
+            await aggregate.unit_of_work.apply_discovery(discovery)
+    else:
+        replacement = ReplaceDownstreamConnectorAggregate(
+            native_identities=native, definition=alpha.definition, credential=KeepCredential(),
+            catalog=ReplaceCatalog(snapshot=snapshot), health=KeepHealth(),
+            activation=PreserveActivation(), publication=PreservePublication(),
+        )
+        with pytest.raises(PublicToolNameConflictError):
+            await aggregate.unit_of_work.replace(replacement)
     catalog = await aggregate.catalogs.get(ConnectorIdQuery(connector_id="alpha"))
     assert isinstance(catalog, ToolCatalogFound)
     assert catalog.snapshot == alpha.catalog.snapshot

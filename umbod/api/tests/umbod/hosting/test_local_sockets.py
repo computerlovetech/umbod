@@ -1,5 +1,6 @@
 import socket
 from collections.abc import Callable
+from errno import EADDRINUSE
 
 import pytest
 
@@ -35,8 +36,9 @@ def test_only_busy_preferred_local_ports_move(
             assert (bound.mcp_port != mcp_port) == mcp_busy
             assert bound.ui_port != bound.mcp_port
             for reserved_port in (bound.ui_port, bound.mcp_port):
-                with socket.socket() as contender, pytest.raises(OSError):
-                    contender.bind((LOOPBACK, reserved_port))
+                with socket.socket() as contender:
+                    with pytest.raises(OSError, check=lambda error: error.errno == EADDRINUSE):
+                        contender.bind((LOOPBACK, reserved_port))
 
 
 def test_explicit_mcp_port_takes_priority_over_default_workspace_port(unused_tcp_port: int) -> None:

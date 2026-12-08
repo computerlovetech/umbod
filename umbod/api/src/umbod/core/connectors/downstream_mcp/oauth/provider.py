@@ -1,11 +1,20 @@
 """Shared public-client OAuth policy layered on the SDK adapter."""
 
 import time
-from typing import Literal
+from collections.abc import Callable
+from typing import Literal, Never, Unpack
 
 from mcp.shared.auth import OAuthMetadata
 
-from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import ConnectorOAuth
+from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import (
+    ConnectorOAuth,
+    ConnectorOAuthOptions,
+    OAuthHttpRequest,
+    OAuthHttpResponse,
+)
+from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage import (
+    ConnectorOAuthStorage,
+)
 
 CLIENT_METADATA_URL = "https://umbod.ai/oauth/client-metadata.json"
 
@@ -20,18 +29,29 @@ class OAuthTokenResponseFailure(OAuthFailure):
         self.status_code = status_code
 
 
+class _InteractiveConnectorOAuthOptions(ConnectorOAuthOptions, total=False):
+    requested_scope: str
+    force_authorization: bool
+    force_refresh: bool
+    metadata_url: str | None
+
+
 class InteractiveConnectorOAuth(ConnectorOAuth):
-    def __init__(self, *args, **kwargs):
+    def __init__(
+        self,
+        storage: ConnectorOAuthStorage,
+        **kwargs: Unpack[_InteractiveConnectorOAuthOptions],
+    ) -> None:
         self.requested_scope = kwargs.pop("requested_scope", "")
         self.force_authorization = kwargs.pop("force_authorization", False)
         self.force_refresh = kwargs.pop("force_refresh", False)
         metadata_url = kwargs.pop("metadata_url", None)
-        super().__init__(*args, **kwargs)
+        super().__init__(storage, **kwargs)
         self.token_received = False
         self.context.client_metadata_url = metadata_url
         self.context.client_metadata.token_endpoint_auth_method = "none"
 
-    async def _initialize(self):
+    async def _initialize(self) -> None:
         await super()._initialize()
         if (
             self.context.client_info
@@ -46,17 +66,17 @@ class InteractiveConnectorOAuth(ConnectorOAuth):
             self.context.current_tokens = None
             self.context.token_expiry_time = None
 
-    async def _perform_authorization(self):
+    async def _perform_authorization(self) -> OAuthHttpRequest:
         # Discovery advertises available scopes, not the user's permission choice.
         # Apply the explicit limit after the SDK's discovery/step-up selection.
         if self.requested_scope:
             self.context.client_metadata.scope = self.requested_scope
         return await super()._perform_authorization()
 
-    async def _handle_token_response(self, response):
+    async def _handle_token_response(self, response: OAuthHttpResponse) -> None:
         await self._process_token_response(response, False)
 
-    async def _process_token_response(self, response, refresh):
+    async def _process_token_response(self, response: OAuthHttpResponse, refresh: bool) -> None:
         if response.status_code not in {200, 201}:
             await response.aread()
             try:
@@ -93,7 +113,7 @@ class InteractiveConnectorOAuth(ConnectorOAuth):
         self.storage.document.authorization_server = self.context.auth_server_url
         await self.storage.save()
 
-    async def _handle_refresh_response(self, response):
+    async def _handle_refresh_response(self, response: OAuthHttpResponse) -> bool:
         if response.status_code != 200:
             await self._process_token_response(response, True)
         refreshed = await super()._handle_refresh_response(response)
@@ -105,11 +125,13 @@ class InteractiveConnectorOAuth(ConnectorOAuth):
 class RuntimeOAuth(InteractiveConnectorOAuth):
     """Background use reports reauthentication without launching a browser."""
 
-    def __init__(self, storage, sign_in_required):
+    def __init__(
+        self, storage: ConnectorOAuthStorage, sign_in_required: Callable[[], None]
+    ) -> None:
         super().__init__(storage)
         self.sign_in_required = sign_in_required
 
-    async def _perform_authorization(self):
+    async def _perform_authorization(self) -> Never:
         from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import (
             SignInRequired,
         )

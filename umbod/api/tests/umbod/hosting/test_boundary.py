@@ -33,7 +33,7 @@ def test_public_exports_and_explicit_keyword_only_signatures() -> None:
         assert getattr(hosting, name) is original
         assert vars(hosting)[name] is original
     with pytest.raises(AttributeError, match="has no attribute unknown_export"):
-        hosting.unknown_export
+        _ = hosting.unknown_export
     assert not hasattr(hosting, "PublicAppConfig")
     assert not hasattr(hosting, "PublicAppRuntimeContext")
     for factory, expected_names in (
@@ -73,7 +73,7 @@ def test_rest_exports_preserve_original_owners_and_annotations() -> None:
     assert rest.create_app.__annotations__ == original_factory.__annotations__
     assert get_type_hints(rest.create_app) == get_type_hints(original_factory)
     with pytest.raises(AttributeError, match="has no attribute unknown_export"):
-        rest.unknown_export
+        _ = rest.unknown_export
 
 
 def test_telemetry_export_preserves_original_signature_and_annotations() -> None:

@@ -5,7 +5,7 @@ from umbod.config.app import EndpointsConfig
 from umbod.config import OperatorSettings, build_app_config
 
 
-def test_downstream_oauth_is_opt_in(monkeypatch):
+def test_downstream_oauth_is_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED", raising=False)
     disabled = build_app_config(OperatorSettings(_env_file=None))
     assert disabled.mcp.downstream_oauth_enabled is False

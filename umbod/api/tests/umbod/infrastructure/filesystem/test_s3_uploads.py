@@ -137,7 +137,7 @@ async def test_unexpected_upload_signing_failure_propagates() -> None:
     failure = ValueError("signing invariant failed")
     backend.failure_error = failure
 
-    with pytest.raises(ValueError) as caught:
+    with pytest.raises(ValueError, match=r"^signing invariant failed$") as caught:
         await S3UploadTransfer(configuration(), backend.provider).prepare_transfer(transfer_request())
 
     assert caught.value is failure

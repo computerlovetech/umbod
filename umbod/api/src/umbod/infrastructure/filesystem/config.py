@@ -79,7 +79,7 @@ class S3ContentConfig(AdapterConfig):
                 and not any(c.isspace() or category(c) == "Cc" for c in value)
                 and "\\" not in value
             )
-            parsed.port
+            _ = parsed.port
         except ValueError:
             raise ValueError("Invalid S3 endpoint") from None
         if not valid:

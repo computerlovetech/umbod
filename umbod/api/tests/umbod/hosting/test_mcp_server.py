@@ -152,10 +152,20 @@ async def test_occupied_admin_port_cleans_up_before_any_application_lifespan(
     assert persistence.shutdown_count == 1
 
 
-@pytest.mark.parametrize("port", [0, 65536, 8000, 8001, 8012])
-def test_effective_public_port_rejects_invalid_and_reserved_ports(port: int) -> None:
-    with pytest.raises(ValueError):
-        mcp_server.validate_listener_ports(AppConfig(), port)
+@pytest.mark.parametrize(
+    "port,message",
+    [
+        (0, "MCP listener port must be between 1 and 65535"),
+        (65536, "MCP listener port must be between 1 and 65535"),
+        (8000, "MCP listener port must differ from REST, collector and metrics ports"),
+        (8001, "MCP listener port must differ from REST, collector and metrics ports"),
+        (8012, "MCP listener port must differ from REST, collector and metrics ports"),
+    ],
+)
+def test_effective_public_port_rejects_invalid_and_reserved_ports(port: int, message: str) -> None:
+    settings = AppConfig()
+    with pytest.raises(ValueError, match=message):
+        mcp_server.validate_listener_ports(settings, port)
 
 
 def test_effective_public_port_cannot_collide_with_separate_admin_listener() -> None:

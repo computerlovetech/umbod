@@ -130,18 +130,18 @@ async def test_discovery_follows_metadata_hint_and_prefers_resource_scopes() -> 
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("url", "message"),
     [
-        "http://example.com/mcp",
-        "https://user:secret@example.com/mcp",
-        "https://example.com/mcp?token=secret",
-        "https://example.com/mcp#fragment",
+        ("http://example.com/mcp", "development HTTP endpoint must be loopback"),
+        ("https://user:secret@example.com/mcp", "endpoint URL must not contain user-info"),
+        ("https://example.com/mcp?token=secret", "Metadata URLs must use HTTPS without query or fragment"),
+        ("https://example.com/mcp#fragment", "endpoint URL must not contain a fragment"),
     ],
 )
-async def test_discovery_rejects_unsafe_endpoints_before_requesting(url: str) -> None:
+async def test_discovery_rejects_unsafe_endpoints_before_requesting(url: str, message: str) -> None:
     client = MetadataClient({})
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=message):
         await client.discovery().discover(url)
 
     assert client.requested == []

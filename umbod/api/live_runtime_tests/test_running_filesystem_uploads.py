@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -61,11 +62,15 @@ async def native_upload_runtime(runtime_endpoints: RuntimeEndpoints) -> AsyncIte
 async def test_deployed_browser_and_mcp_advertise_the_same_configured_preview_limit(
     native_upload_runtime: NativeUploadRuntime, filesystem_preview_max_bytes: int,
 ) -> None:
-    result = subprocess.run([
-        "kubectl", "--context", os.environ["UMBOD_TEST_KUBE_CONTEXT"],
-        "exec", "deployment/umbod-frontend", "--", "wget", "-qO-",
-        "http://127.0.0.1:3000/app-config.json",
-    ], check=True, capture_output=True, text=True, timeout=30)
+    result = await asyncio.to_thread(
+        subprocess.run,
+        [
+            "kubectl", "--context", os.environ["UMBOD_TEST_KUBE_CONTEXT"],
+            "exec", "deployment/umbod-frontend", "--", "wget", "-qO-",
+            "http://127.0.0.1:3000/app-config.json",
+        ],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
     assert json.loads(result.stdout)["filesystemPreviewMaxBytes"] == filesystem_preview_max_bytes
     templates = await native_upload_runtime.client.list_resource_templates()
     template = next(item for item in templates if str(item.uri_template) == "umbod://filesystem/files/{node_id}")

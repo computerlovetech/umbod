@@ -188,10 +188,15 @@ async def test_structural_change_event_rolls_back_with_outer_transaction(filesys
     events = DatabaseEventStream(filesystem_runtime.database)
     before = await events.list_after(0, 100)
     transactions = create_filesystem_transactions(database=filesystem_runtime.database)
-    with pytest.raises(InvalidMove):
+    abort = InvalidMove()
+
+    async def update_and_abort() -> None:
         async with transactions.transaction() as session:
             await session.namespace.update_details(node.id, details=details(node, name="uncommitted"), expected_revision=node.revision)
-            raise InvalidMove()
+            raise abort
+
+    with pytest.raises(InvalidMove, check=lambda failure: failure is abort):
+        await update_and_abort()
     assert await namespace.get_node(node.id) == node
     assert await events.list_after(0, 100) == before
     await namespace.update_details(node.id, details=details(node, name="committed"), expected_revision=node.revision)

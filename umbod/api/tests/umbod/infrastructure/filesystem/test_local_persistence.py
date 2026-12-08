@@ -19,7 +19,10 @@ async def test_cancelled_content_stream_cleans_incomplete_files(tmp_path: Path) 
     with pytest.raises(asyncio.CancelledError):
         await content.put(cancelled())
 
-    assert tuple(path for path in tmp_path.rglob("*") if path.is_file()) == ()
+    def stored_files() -> tuple[Path, ...]:
+        return tuple(path for path in tmp_path.rglob("*") if path.is_file())
+
+    assert await asyncio.to_thread(stored_files) == ()
 
 
 @pytest.mark.asyncio
@@ -32,7 +35,6 @@ async def test_content_symlink_cannot_expose_external_bytes(tmp_path: Path) -> N
     (directory / key).symlink_to(outside)
 
     with pytest.raises(StorageFailure):
-        async for _ in content.get(key):
-            pytest.fail("External bytes must not be returned")
+        await anext(content.get(key))
 
     assert outside.read_bytes() == b"private bytes"

@@ -136,7 +136,15 @@ async def test_store_instances_observe_committed_catalog(database: Database) -> 
     assert await reader.get_connector('c') == connector
     assert await reader.read_current_catalog('c') == catalog
 
-@pytest.mark.parametrize('url', ['http://api.example.test', 'https://user@api.example.test', 'https://api.example.test:444', 'https://sub.api.example.test'])
-def test_destination_policy_rejects_non_exact_or_unsafe_destinations(url: str) -> None:
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize(
+    'url,expected_message',
+    [
+        ('http://api.example.test', 'Destination must use HTTPS'),
+        ('https://user@api.example.test', 'Destination userinfo is forbidden'),
+        ('https://api.example.test:444', 'Destination must use the default HTTPS port'),
+        ('https://sub.api.example.test', 'Destination host is not approved'),
+    ],
+)
+def test_destination_policy_rejects_non_exact_or_unsafe_destinations(url: str, expected_message: str) -> None:
+    with pytest.raises(ValueError, match=rf'^{expected_message}$'):
         ExactHttpsDestinationPolicy().validate(url, ('api.example.test',))

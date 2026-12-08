@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from umbod.core.capabilities.tools.output_schema import AbsentConnectorToolOutputSchema, ConnectorToolOutputSchema, PresentConnectorToolOutputSchema
@@ -28,7 +28,7 @@ class ConcreteConnectorToolMapping:
     description: str
     operation: ConnectorToolOperation
     parameters: ConnectorToolParameters
-    output_schema: ConnectorToolOutputSchema = AbsentConnectorToolOutputSchema()
+    output_schema: ConnectorToolOutputSchema = field(default_factory=AbsentConnectorToolOutputSchema)
     tool_name_prefix: str = ""
 
 

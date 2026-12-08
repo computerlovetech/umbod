@@ -240,29 +240,26 @@ async def test_connector_rejection_references_nested_input(
     )
     connector = {"connector_kind": "native", "connector_id": "missing"}
 
-    with (
-        operation_progress_context() as progress,
-        pytest.raises(BuiltinToolRejected) as error,
-    ):
+    with operation_progress_context() as progress:
         if is_write:
-            await facade.admin_apply(
-                TypeAdapter(ApplyOperation).validate_python(
-                    {
-                        "operation": "update_connector_configuration",
-                        "connector": connector,
-                        "desired_state": {"operations": []},
-                    }
-                )
+            apply_request = TypeAdapter(ApplyOperation).validate_python(
+                {
+                    "operation": "update_connector_configuration",
+                    "connector": connector,
+                    "desired_state": {"operations": []},
+                }
             )
+            with pytest.raises(BuiltinToolRejected) as error:
+                await facade.admin_apply(apply_request)
         else:
-            await facade.admin_inspect(
-                TypeAdapter(InspectOperation).validate_python(
-                    {
-                        "operation": "read_connector_configuration",
-                        "connector": connector,
-                    }
-                )
+            inspect_request = TypeAdapter(InspectOperation).validate_python(
+                {
+                    "operation": "read_connector_configuration",
+                    "connector": connector,
+                }
             )
+            with pytest.raises(BuiltinToolRejected) as error:
+                await facade.admin_inspect(inspect_request)
 
     assert progress.state.value == "unknown"
     assert error.value.details.code == "connector_not_found"

@@ -78,8 +78,7 @@ class FastMCPDownstreamConnection:
             target_url = urljoin(current_url, location)
             current = urlsplit(current_url)
             target = urlsplit(target_url)
-            current.port
-            target.port
+            _ = current.port, target.port
         except ValueError:
             return None
         if target.username is not None or target.password is not None or target.fragment:

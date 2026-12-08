@@ -165,7 +165,7 @@ async def test_each_new_connection_resolves_again_and_rebinding_is_blocked(monke
     network = MemoryNetwork(stream=MemoryStream(content=b""))
     backend: httpcore.AsyncNetworkBackend = PublicAddressNetworkBackend(backend=network)
     await backend.connect_tcp(host="issuer.example", port=443, timeout=1.0, local_address=None, socket_options=None)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^Nonpublic address$"):
         await backend.connect_tcp(host="issuer.example", port=443, timeout=1.0, local_address=None, socket_options=None)
     assert network.targets == [("93.184.216.34", 443)]
 

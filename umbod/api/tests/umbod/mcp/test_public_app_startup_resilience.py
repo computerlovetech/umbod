@@ -145,7 +145,7 @@ async def test_projection_receiver_failure_is_isolated_from_other_receivers_and_
     adapters.create_projection_reader.return_value = SimpleNamespace(list_after=AsyncMock(side_effect=failure))
     app = await public_app.build_starlette_app(context)
 
-    with pytest.raises(OSError) as raised:
+    with pytest.raises(OSError, match=r"^projection source unavailable$") as raised:
         async with app.router.lifespan_context(app):
             pytest.fail("Failed bootstrap must not expose MCP")
 
@@ -265,7 +265,7 @@ async def test_lifespan_reports_flush_only_failure_after_stopping_projection(
     adapters.create_projection_reader.return_value = SimpleNamespace(list_after=read)
     app = await public_app.build_starlette_app(context)
 
-    with pytest.raises(OSError) as raised:
+    with pytest.raises(OSError, match=r"^could not flush logs$") as raised:
         async with app.router.lifespan_context(app):
             await asyncio.wait_for(polling.wait(), timeout=1)
 

@@ -209,7 +209,7 @@ async def test_unexpected_import_failure_propagates_unchanged_after_compensation
     failure = ValueError("details of an unconfirmed catalog import")
     ports.failures["import"] = failure
 
-    with pytest.raises(ValueError) as captured:
+    with pytest.raises(ValueError, match=r"^details of an unconfirmed catalog import$") as captured:
         await setup_service(ports).setup(setup_request)
 
     assert captured.value is failure

@@ -85,7 +85,7 @@ async def test_backfill_missing_database_does_not_create_directory(tmp_path: Pat
         async with create_log_archive_backfill(_config(tmp_path / "missing" / "analytics.sqlite3"), apply=apply):
             pass
 
-    assert list(tmp_path.iterdir()) == []
+    assert await asyncio.to_thread(lambda: list(tmp_path.iterdir())) == []
 
 
 @pytest.mark.parametrize("version", [0, 3, 4])
@@ -96,13 +96,13 @@ async def test_apply_backfill_does_not_initialize_or_migrate_unrecognized_schema
         if version:
             connection.execute(f"PRAGMA application_id = {APPLICATION_ID}")
             connection.execute(f"PRAGMA user_version = {version}")
-    before = database_path.read_bytes()
+    before = await asyncio.to_thread(database_path.read_bytes)
 
     with pytest.raises(TelemetryAnalyticsUnavailable, match="backfill is unavailable"):
         async with create_log_archive_backfill(_config(database_path), apply=True):
             pass
 
-    assert database_path.read_bytes() == before
+    assert await asyncio.to_thread(database_path.read_bytes) == before
 
 
 async def test_selection_uses_inclusive_start_exclusive_end_and_orders_ties(archive: AppConfig) -> None:

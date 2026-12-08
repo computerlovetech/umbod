@@ -107,16 +107,18 @@ def test_stdout_observable_emitter_failure_is_safe(
     logger.addFilter(failing_filter)
     try:
         sink: TelemetrySink = StdoutTelemetrySink()
-        with pytest.raises(TelemetryUnavailable, match=r"^Telemetry sink unavailable$") as error:
-            batch = TelemetryExport(
-                signal=TelemetrySignal.LOGS, payload={"private": "data"}, item_count=1
-            )
-            if ambient_failure:
-                try:
-                    raise RuntimeError("private caller failure")
-                except RuntimeError:
+        batch = TelemetryExport(
+            signal=TelemetrySignal.LOGS, payload={"private": "data"}, item_count=1
+        )
+        expected_failure = pytest.raises(TelemetryUnavailable, match=r"^Telemetry sink unavailable$")
+        if ambient_failure:
+            try:
+                raise RuntimeError("private caller failure")
+            except RuntimeError:
+                with expected_failure as error:
                     sink.export(batch)
-            else:
+        else:
+            with expected_failure as error:
                 sink.export(batch)
         assert error.value.__cause__ is None
         assert error.value.__context__ is None

@@ -1,3 +1,5 @@
+from typing import Literal
+
 import pytest
 from fastmcp import Client
 
@@ -14,7 +16,9 @@ from umbod.mcp.settings import MCPAppSettings, MCPSettings
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["flat", "gateway", "codemode"])
-async def test_setup_resource_available_without_connectors_or_permissions(mode):
+async def test_setup_resource_available_without_connectors_or_permissions(
+    mode: Literal["flat", "gateway", "codemode"],
+) -> None:
     mcp = await build_test_mcp(
         MCPAppSettings(
             mcp=MCPSettings(connector_tool_exposure_mode=mode, downstream_discovery_enabled=False),

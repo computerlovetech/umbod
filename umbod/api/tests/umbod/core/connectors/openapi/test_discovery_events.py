@@ -62,14 +62,17 @@ async def test_event_append_failure_rolls_back_openapi_mutation(
     await store.replace_current_catalog(ReplaceCurrentOpenApiCatalog(connector=connector, catalog=catalog))
     rejecting_store = await ConfiguredOpenApiConnectorStoreFactory(event_rejecting_database).create()
     changed = connector.model_copy(update={"display_name": "Changed"})
-    with pytest.raises(RuntimeError, match="event append failed"):
-        if mutation == "save":
+    if mutation == "save":
+        with pytest.raises(RuntimeError, match="event append failed"):
             await rejecting_store.save_connector(changed)
-        elif mutation == "replace_catalog":
-            await rejecting_store.replace_current_catalog(ReplaceCurrentOpenApiCatalog(
-                connector=changed, catalog=catalog.model_copy(update={"catalog_id": "replacement"}),
-            ))
-        else:
+    elif mutation == "replace_catalog":
+        replacement = ReplaceCurrentOpenApiCatalog(
+            connector=changed, catalog=catalog.model_copy(update={"catalog_id": "replacement"}),
+        )
+        with pytest.raises(RuntimeError, match="event append failed"):
+            await rejecting_store.replace_current_catalog(replacement)
+    else:
+        with pytest.raises(RuntimeError, match="event append failed"):
             await rejecting_store.delete_connector(connector.connector_id)
     assert await store.get_connector(connector.connector_id) == connector
     assert await store.read_current_catalog(connector.connector_id) == catalog
@@ -97,14 +100,18 @@ async def test_shared_configuration_and_publication_event_failure_rolls_back_sta
     events_before = await DatabaseEventStream(database).list_after(0, 100)
     rejecting_configurations = EncryptedConnectorConfigurationStoreService(event_rejecting_database, CONNECTOR_CONFIGURATION_TABLE)
     rejecting_publishing = await create_connector_publishing_store(event_rejecting_database)
-    with pytest.raises(RuntimeError, match="event append failed"):
-        if mutation == "configure":
-            await rejecting_configurations.save_encrypted_configuration(original.model_copy(update={"ciphertext": "replacement"}))
-        elif mutation == "clear":
+    if mutation == "configure":
+        replacement = original.model_copy(update={"ciphertext": "replacement"})
+        with pytest.raises(RuntimeError, match="event append failed"):
+            await rejecting_configurations.save_encrypted_configuration(replacement)
+    elif mutation == "clear":
+        with pytest.raises(RuntimeError, match="event append failed"):
             await rejecting_configurations.delete_encrypted_configuration("c")
-        elif mutation == "publish":
+    elif mutation == "publish":
+        with pytest.raises(RuntimeError, match="event append failed"):
             await rejecting_publishing.publish_connector("c")
-        else:
+    else:
+        with pytest.raises(RuntimeError, match="event append failed"):
             await rejecting_publishing.unpublish_connector("c")
     assert await configurations.get_encrypted_configuration("c") == original
     assert await publishing.is_published("c") == (mutation == "unpublish")

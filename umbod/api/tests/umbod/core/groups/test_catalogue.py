@@ -95,10 +95,15 @@ def test_new_registration_rejects_blank_values(group_id: str) -> None:
 
 @pytest.mark.asyncio
 async def test_catalogue_transaction_rolls_back(catalogue: GroupCatalogue) -> None:
-    with pytest.raises(RuntimeError):
+    abort = RuntimeError("abort")
+
+    async def register_and_abort() -> None:
         async with catalogue.write() as session:
             await session.register("rolled-back")
-            raise RuntimeError("abort")
+            raise abort
+
+    with pytest.raises(RuntimeError, check=lambda failure: failure is abort):
+        await register_and_abort()
     assert await catalogue.list_groups() == ()
 
 
@@ -199,10 +204,15 @@ async def test_grant_registration_rolls_back_with_transaction(
         permissions=set(),
         recursive=False,
     )
-    with pytest.raises(RuntimeError):
+    abort = RuntimeError("abort")
+
+    async def grant_and_abort() -> None:
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await SessionAccessControl(session).add_grant(grant)
-            raise RuntimeError("abort")
+            raise abort
+
+    with pytest.raises(RuntimeError, check=lambda failure: failure is abort):
+        await grant_and_abort()
     assert await create_group_management(database).list_groups() == ()
     assert await DatabaseAccessControl(database).list_grants(grant.node_id) == []
 

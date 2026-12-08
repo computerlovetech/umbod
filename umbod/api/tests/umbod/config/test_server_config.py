@@ -31,7 +31,7 @@ def test_server_loader_rejects_blank_root_before_profile_derivation(
     monkeypatch.setenv("UMBOD_OIDC_CLIENT_SECRET", "must-not-be-disclosed")
     if secret is not None:
         monkeypatch.setenv("UMBOD_ROOT_SECRET", secret)
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(ValueError, match="UMBOD_ROOT_SECRET is required and must not be blank") as failure:
         load_server_app_config(".env")
     assert str(failure.value) == (
         "UMBOD_ROOT_SECRET is required and must not be blank to start API or MCP servers. "
@@ -71,7 +71,7 @@ def test_server_loader_resolves_dotenv_and_environment_precedence(
 def test_missing_dotenv_root_error_does_not_disclose_other_dotenv_secrets(tmp_path: Path) -> None:
     dotenv = tmp_path / "provider.env"
     dotenv.write_text("UMBOD_OIDC_CLIENT_SECRET=private-provider-test-secret\nUMBOD_REST_PORT=invalid\n", encoding="utf-8")
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(ValueError, match="UMBOD_ROOT_SECRET is required and must not be blank") as failure:
         load_server_app_config(str(dotenv))
     assert str(failure.value) == (
         "UMBOD_ROOT_SECRET is required and must not be blank to start API or MCP servers. "

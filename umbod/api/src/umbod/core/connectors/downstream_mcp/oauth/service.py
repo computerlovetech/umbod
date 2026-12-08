@@ -358,7 +358,7 @@ class OAuthService:
         self.results[key] = "sign_in_required"
         await self.host.reconnect(key)
 
-    async def close(self):
+    async def close(self) -> None:
         for task in self.tasks.values():
             task.cancel()
         await asyncio.gather(*self.tasks.values(), return_exceptions=True)

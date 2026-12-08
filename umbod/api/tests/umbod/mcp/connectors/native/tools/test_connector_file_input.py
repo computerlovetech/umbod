@@ -86,20 +86,36 @@ def test_converter_creates_immutable_uploaded_file(media_type: str, data: bytes)
 
 
 @pytest.mark.parametrize(
-    "payload",
+    ("payload", "message"),
     [
-        {"name": "../secret.pdf", "type": "application/pdf", "size": 8, "data": "JVBERi0x"},
-        {"name": "secret.pdf", "type": "text/plain", "size": 8, "data": "JVBERi0x"},
-        {"name": "secret.pdf", "type": "application/pdf", "size": 9, "data": "JVBERi0x"},
-        {"name": "secret.pdf", "type": "application/pdf", "size": 6, "data": "bm90cGRm"},
-        {"name": "secret.pdf", "type": "application/pdf", "size": 1, "data": "!!!!"},
+        (
+            {"name": "../secret.pdf", "type": "application/pdf", "size": 8, "data": "JVBERi0x"},
+            "File name must be a safe basename",
+        ),
+        (
+            {"name": "secret.pdf", "type": "text/plain", "size": 8, "data": "JVBERi0x"},
+            "File media type is not supported",
+        ),
+        (
+            {"name": "secret.pdf", "type": "application/pdf", "size": 9, "data": "JVBERi0x"},
+            "Declared file size does not match file data",
+        ),
+        (
+            {"name": "secret.pdf", "type": "application/pdf", "size": 6, "data": "bm90cGRm"},
+            "File content does not match its declared media type",
+        ),
+        (
+            {"name": "secret.pdf", "type": "application/pdf", "size": 1, "data": "!!!!"},
+            "File data is not valid base64",
+        ),
     ],
 )
-def test_converter_rejects_unsafe_or_deceptive_payload(payload: dict[str, object]) -> None:
-    with pytest.raises(ValueError):
-        StrictUploadedFilePayloadAdapter(DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES).convert(
-            UploadedFileWirePayload.model_validate(payload)
-        )
+def test_converter_rejects_unsafe_or_deceptive_payload(payload: dict[str, object], message: str) -> None:
+    converter = StrictUploadedFilePayloadAdapter(DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES)
+    wire_payload = UploadedFileWirePayload.model_validate(payload)
+
+    with pytest.raises(ValueError, match=message):
+        converter.convert(wire_payload)
 
 
 def test_converter_rejects_encoded_payload_before_decoding_when_oversized() -> None:

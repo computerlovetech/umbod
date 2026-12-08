@@ -137,9 +137,7 @@ async def test_escaping_codec_error_rolls_back_prior_writes_and_new_session_reco
     async with database.session(mode=mode) as session:
         await session.insert(contract_table, InsertCommand(row=original))
 
-    with pytest.raises(
-        TypeError, match=r"Invalid value for codec_rejections\.payload: rejected text",
-    ):
+    async def write_through_codec_failure() -> None:
         async with database.session(mode=mode) as session:
             await session.upsert(
                 contract_table,
@@ -159,6 +157,11 @@ async def test_escaping_codec_error_rolls_back_prior_writes_and_new_session_reco
                         row=rejected,
                     ),
                 )
+
+    with pytest.raises(
+        TypeError, match=r"Invalid value for codec_rejections\.payload: rejected text",
+    ):
+        await write_through_codec_failure()
 
     async with database.read_session() as session:
         observed = await session.find_many(

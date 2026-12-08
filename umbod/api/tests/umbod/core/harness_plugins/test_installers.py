@@ -5,6 +5,7 @@ import shutil
 import subprocess
 
 import pytest
+from pydantic import ValidationError
 
 from umbod.core.harness_plugins.installers import HarnessInstallerService, InstallerConfiguration
 from umbod.core.harness_plugins.ports import InstallerSource, ScriptKind
@@ -97,8 +98,9 @@ def test_powershell_binding_executes_exact_literal_values_without_injection(
     "https://api.test;touch", "https://api.test'", "https://api.test/$(touch)", "https://api.test\\evil",
 ])
 def test_installer_configuration_rejects_nonliteral_or_nonorigin_api_urls(origin: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError) as failure:
         InstallerConfiguration(api_origin=origin, endpoint="https://mcp.test")
+    assert [(error["loc"], error["type"]) for error in failure.value.errors()] == [(("api_origin",), "value_error")]
 
 
 @pytest.mark.parametrize("endpoint", [
@@ -107,8 +109,9 @@ def test_installer_configuration_rejects_nonliteral_or_nonorigin_api_urls(origin
     "https://mcp.test/%0a", "https://mcp.test\\evil", "https://mcp.test'evil/path",
 ])
 def test_installer_configuration_rejects_unsafe_mcp_endpoints(endpoint: str) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError) as failure:
         InstallerConfiguration(api_origin="https://api.test", endpoint=endpoint)
+    assert [(error["loc"], error["type"]) for error in failure.value.errors()] == [(("endpoint",), "value_error")]
 
 
 def test_installer_configuration_normalizes_loopback_configuration() -> None:
@@ -120,5 +123,6 @@ def test_installer_configuration_normalizes_loopback_configuration() -> None:
 @pytest.mark.parametrize("source", ["#!/bin/sh\nexit 0\n", "#!/usr/bin/env bash"])
 def test_bash_binding_rejects_invalid_script_resources(source: str) -> None:
     configuration = InstallerConfiguration(api_origin="https://api.test", endpoint="https://mcp.test")
-    with pytest.raises(ValueError):
-        HarnessInstallerService(configuration, InMemoryInstallerSourceReader(source)).render("codex", "sh", "")
+    installer = HarnessInstallerService(configuration, InMemoryInstallerSourceReader(source))
+    with pytest.raises(ValueError, match=r"^Invalid Bash installer source$"):
+        installer.render("codex", "sh", "")

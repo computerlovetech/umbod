@@ -44,7 +44,7 @@ def install_skills(names: list[str], destination: Path, force: bool = False) -> 
 
     destination.mkdir(parents=True, exist_ok=True)
     resources = files("umbod_sdk").joinpath("skills")
-    for name, target in zip(names, targets):
+    for name, target in zip(names, targets, strict=True):
         with TemporaryDirectory(dir=destination) as staging:
             staged = Path(staging) / name
             with as_file(resources.joinpath(name)) as source:

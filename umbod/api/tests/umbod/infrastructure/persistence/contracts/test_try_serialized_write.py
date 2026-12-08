@@ -18,10 +18,15 @@ async def test_try_serialized_write_fails_promptly_under_contention_and_remains_
             with pytest.raises(PersistenceBusyError):
                 async with database.session(mode=TransactionMode.TRY_SERIALIZED_WRITE):
                     pytest.fail("Contended best-effort transaction acquired the write lock")
-    with pytest.raises(RuntimeError, match="rollback"):
+
+    async def insert_then_abort() -> None:
         async with database.session(mode=TransactionMode.TRY_SERIALIZED_WRITE) as session:
             await session.insert(records, InsertCommand(row=row("discarded", "value")))
             raise RuntimeError("rollback")
+
+    with pytest.raises(RuntimeError, match=r"^rollback$"):
+        await insert_then_abort()
+
     async with database.session(mode=TransactionMode.TRY_SERIALIZED_WRITE) as session:
         await session.insert(records, InsertCommand(row=row("committed", "value")))
     async with database.read_session() as session:

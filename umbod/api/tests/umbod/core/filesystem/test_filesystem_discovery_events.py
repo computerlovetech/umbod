@@ -87,13 +87,18 @@ async def test_policy_mutations_emit_sanitized_events(
 async def test_namespace_policy_and_events_rollback_together(
     event_runtime: PersistenceRuntime,
 ) -> None:
-    with pytest.raises(ValueError, match="abort"):
+    abort = ValueError("abort")
+
+    async def write_and_abort() -> None:
         async with event_runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             namespace = SessionNamespace(session)
             await namespace.initialize_root()
             node = await namespace.create_node(ROOT_ID, "rollback-file", NodeKind.FILE, metadata())
             await SessionAccessControl(session).set_owner(Ownership(node_id=node.id, owner=subject()))
-            raise ValueError("abort")
+            raise abort
+
+    with pytest.raises(ValueError, check=lambda failure: failure is abort):
+        await write_and_abort()
     snapshot = await DatabaseFilesystemAuthorizationReader(event_runtime.database).read()
     assert snapshot.nodes == ()
     assert snapshot.namespaces == ()

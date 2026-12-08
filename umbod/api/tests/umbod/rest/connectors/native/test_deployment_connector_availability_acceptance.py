@@ -91,11 +91,9 @@ def test_missing_deployment_file_environment_variable_fails_startup(
 ) -> None:
     monkeypatch.delenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", raising=False)
 
-    with pytest.raises(ValueError) as error:
-        create_app(connector_registrations=_installed_connectors())
-
-    assert "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH" in str(error.value)
-    assert "required" in str(error.value)
+    registrations = _installed_connectors()
+    with pytest.raises(ValueError, match="UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH is required"):
+        create_app(connector_registrations=registrations)
 
 
 def test_deployment_file_path_that_does_not_exist_fails_startup(
@@ -105,11 +103,11 @@ def test_deployment_file_path_that_does_not_exist_fails_startup(
     missing_file = tmp_path / "missing-connectors.json"
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(missing_file))
 
-    with pytest.raises(ValueError) as error:
-        create_app(connector_registrations=_installed_connectors())
+    registrations = _installed_connectors()
+    with pytest.raises(ValueError, match="could not be found") as error:
+        create_app(connector_registrations=registrations)
 
     assert str(missing_file) in str(error.value)
-    assert "could not be found" in str(error.value)
 
 
 def test_invalid_deployment_json_fails_startup(
@@ -120,10 +118,9 @@ def test_invalid_deployment_json_fails_startup(
     deployment_file.write_text("not json", encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
 
-    with pytest.raises(ValueError) as error:
-        create_app(connector_registrations=_installed_connectors())
-
-    assert "connector availability declaration is invalid" in str(error.value)
+    registrations = _installed_connectors()
+    with pytest.raises(ValueError, match="connector availability declaration is invalid"):
+        create_app(connector_registrations=registrations)
 
 
 def test_unknown_deployment_connector_id_fails_startup_with_available_ids(
@@ -136,12 +133,11 @@ def test_unknown_deployment_connector_id_fails_startup_with_available_ids(
     )
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
 
-    with pytest.raises(ValueError) as error:
-        create_app(connector_registrations=_installed_connectors())
+    registrations = _installed_connectors()
+    with pytest.raises(ValueError, match="unknown available connector ids: unknown-crm") as error:
+        create_app(connector_registrations=registrations)
 
     message = str(error.value)
-    assert "unknown-crm" in message
-    assert "available connector ids" in message
     assert "slack-read-only" in message
     assert "postgresql" in message
     assert "rest-api" in message
@@ -153,10 +149,9 @@ def test_deployment_file_rejects_runtime_adapter_declaration(tmp_path: Path) -> 
         {"connectors": [{"id": "slack", "runtime": {"adapter": "slack_api"}}]},
     )
 
-    with pytest.raises(ValueError) as error:
-        JsonFileDeploymentConnectorAvailabilitySource(deployment_file).load()
-
-    assert "unexpected fields: runtime" in str(error.value)
+    source = JsonFileDeploymentConnectorAvailabilitySource(deployment_file)
+    with pytest.raises(ValueError, match="unexpected fields: runtime"):
+        source.load()
 
 
 def test_connector_specific_configuration_data_in_deployment_file_fails_startup(
@@ -169,10 +164,10 @@ def test_connector_specific_configuration_data_in_deployment_file_fails_startup(
     )
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
 
-    with pytest.raises(ValueError) as error:
-        create_app(connector_registrations=_installed_connectors())
+    registrations = _installed_connectors()
+    with pytest.raises(ValueError, match="contains unsupported connector fields") as error:
+        create_app(connector_registrations=registrations)
 
-    assert "contains unsupported connector fields" in str(error.value)
     assert "api_token" in str(error.value)
 
 

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -42,8 +43,10 @@ class RecordingMcp:
         self.local_provider = RecordingLocalProvider()
         self.registered: list[str] = []
 
-    def resource(self, uri_template: str, **_kwargs: Any):
-        def decorator(fn: Any) -> Any:
+    def resource[F: Callable[..., object]](
+        self, uri_template: str, **_kwargs: object
+    ) -> Callable[[F], F]:
+        def decorator(fn: F) -> F:
             self.registered.append(uri_template)
             return fn
 

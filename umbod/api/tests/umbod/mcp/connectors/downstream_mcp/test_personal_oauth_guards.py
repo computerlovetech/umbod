@@ -6,6 +6,7 @@ from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 
 import pytest
 import pytest_asyncio
@@ -197,20 +198,26 @@ async def test_previously_materialized_tool_rechecks_ownership(ownership: Owners
     assert ownership.factory.created == []
 
 
+async def _native_capability_action(
+    ownership: OwnershipFixture, kind: str,
+) -> Callable[[], Awaitable[object]]:
+    if kind == "prompt":
+        prompt = (await ownership.provider.list_prompts())[0]
+        return partial(prompt.render, {})
+    if kind == "resource":
+        resource = (await ownership.provider.list_resources())[0]
+        return resource.read
+    template = (await ownership.provider.list_resource_templates())[0]
+    return partial(template.create_resource, "data://alpha/items/one", {"item": "one"})
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["prompt", "resource", "template"])
 async def test_previously_materialized_native_capability_rechecks_ownership(ownership: OwnershipFixture, kind: str) -> None:
-    prompts = await ownership.provider.list_prompts()
-    resources = await ownership.provider.list_resources()
-    templates = await ownership.provider.list_resource_templates()
+    invoke = await _native_capability_action(ownership, kind)
     await ownership.make_personal()
     with pytest.raises(ToolError, match="not available"):
-        if kind == "prompt":
-            await prompts[0].render({})
-        elif kind == "resource":
-            await resources[0].read()
-        else:
-            await templates[0].create_resource("data://alpha/items/one", {"item": "one"})
+        await invoke()
     assert ownership.factory.created == []
 
 
@@ -272,13 +279,10 @@ async def revoke_capability(ownership: OwnershipFixture, stage: str, kind: str, 
 async def test_held_capability_rechecks_full_admission(
     ownership: OwnershipFixture, stage: str, kind: str, key: str,
 ) -> None:
-    tool = await ownership.provider.get_tool("alpha_lookup")
-    prompt = (await ownership.provider.list_prompts())[0]
-    resource = (await ownership.provider.list_resources())[0]
-    template = (await ownership.provider.list_resource_templates())[0]
-    await revoke_capability(ownership, stage, kind, key)
     if kind == "tool":
+        tool = await ownership.provider.get_tool("alpha_lookup")
         assert tool is not None
+        await revoke_capability(ownership, stage, kind, key)
         public = FastMCP("public")
 
         @public.tool
@@ -289,13 +293,10 @@ async def test_held_capability_rechecks_full_admission(
             result = await client.call_tool_mcp("invoke_held", {})
         assert result.is_error
     else:
+        invoke = await _native_capability_action(ownership, kind)
+        await revoke_capability(ownership, stage, kind, key)
         with pytest.raises(ToolError, match="not available"):
-            if kind == "prompt":
-                await prompt.render({})
-            elif kind == "resource":
-                await resource.read()
-            else:
-                await template.create_resource("data://alpha/items/one", {"item": "one"})
+            await invoke()
     assert ownership.factory.created == []
 
 

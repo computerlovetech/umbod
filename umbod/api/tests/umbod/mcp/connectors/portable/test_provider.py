@@ -1353,11 +1353,13 @@ async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdra
             assert result["outcome"] == "failure"
             assert [call["outcome"] for call in result["nested_calls"]] == ["failure"]
         else:
+            tool_name, arguments = (
+                ("execute_tool", {"tool_name": name, "arguments": {}})
+                if exposure == "gateway"
+                else (name, {})
+            )
             with pytest.raises(ToolError, match="Portable tool is not available"):
-                if exposure == "gateway":
-                    await session.client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
-                else:
-                    await session.client.call_tool(name, {})
+                await session.client.call_tool(tool_name, arguments)
         assert not session.guest.invocations
 
 
@@ -1486,7 +1488,11 @@ async def test_stateful_session_checks_the_scope_of_each_http_message(
             if exposure == "codemode":
                 result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
                 assert result["outcome"] == "success"
-                session.guest.invocations.clear()
+            else:
+                tool_name, arguments = _tool_call(session, exposure, "hallo_world", {})
+                assert not (await session.client.call_tool(tool_name, arguments)).is_error
+            assert len(session.guest.invocations) == 1
+            session.guest.invocations.clear()
             scoped = True
             assert name not in await discovered_names()
             if exposure == "codemode":
@@ -1494,11 +1500,10 @@ async def test_stateful_session_checks_the_scope_of_each_http_message(
                 assert result["outcome"] == "failure"
                 assert not result["nested_calls"]
             else:
-                with pytest.raises(ToolError):
-                    if exposure == "gateway":
-                        await session.client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
-                    else:
-                        await session.client.call_tool(name, {})
+                tool_name, arguments = _tool_call(session, exposure, "hallo_world", {})
+                denial = "not found or not authorized" if exposure == "flat" else "Unknown tool"
+                with pytest.raises(ToolError, match=denial):
+                    await session.client.call_tool(tool_name, arguments)
             assert not session.guest.invocations
 
 

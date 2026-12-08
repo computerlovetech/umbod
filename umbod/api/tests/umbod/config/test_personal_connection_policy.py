@@ -110,16 +110,21 @@ def test_explicit_personal_modes_override_automatic_policy(
     assert config.personal_connections.oauth_enabled is oauth
 
 
-@pytest.mark.parametrize("namespace", [" ", " test:local", "test:", "authority"])
+@pytest.mark.parametrize(
+    "namespace,message",
+    [
+        (" ", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
+        (" test:local", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
+        ("test:", "Development personal connections require a test: identity namespace"),
+        ("authority", "Development personal connections require a test: identity namespace"),
+    ],
+)
 def test_automatic_selection_rejects_supplied_invalid_development_namespace(
-    namespace: str,
+    namespace: str, message: str,
 ) -> None:
-    with pytest.raises(ValueError):
-        build_app_config(
-            OperatorSettings(
-                _env_file=None, personal_connections_identity_namespace=namespace
-            )
-        )
+    operator = OperatorSettings(_env_file=None, personal_connections_identity_namespace=namespace)
+    with pytest.raises(ValueError, match=message):
+        build_app_config(operator)
 
 
 def test_automatic_selection_rejects_unauthenticated_deployment() -> None:

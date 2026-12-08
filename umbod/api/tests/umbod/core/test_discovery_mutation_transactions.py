@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 
 import pytest
 import pytest_asyncio
@@ -43,25 +43,27 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
     events = DatabaseEventStream(database)
     original_events = await events.list_after(0, 100)
     reject_database_event_appends(database, monkeypatch)
+    attempt: Awaitable[object]
+    if mutation == "single_activation":
+        attempt = activations.set_status(ref, ActivationStatus.ENABLED)
+    elif mutation == "batch_activation":
+        attempt = activations.set_statuses((CapabilityActivationState(ref=ref, activation_status=ActivationStatus.ENABLED),))
+    elif mutation == "tool_configuration":
+        attempt = tools.apply(ConnectorToolConfigurationMutation(
+            connector_kind="native", connector_id="test",
+            activation_changes=(ConnectorToolActivationChange(operation_name="echo", status=ActivationStatus.ENABLED),),
+            policy_changes=(ConnectorToolInvocationPolicyChange(operation_name="echo", mode="ask", expected_revision=0),),
+        ))
+    elif mutation == "activation_reconcile":
+        attempt = activations.reconcile("native", "test", "tool", ())
+    elif mutation == "description_set":
+        attempt = descriptions.set(SetCapabilityDescriptionOverride(key=key, description="Changed", expected_revision=0))
+    elif mutation == "description_clear":
+        attempt = descriptions.clear(ClearCapabilityDescriptionOverride(key=key, expected_revision=1))
+    else:
+        attempt = descriptions.delete(key)
     with pytest.raises(RuntimeError, match="event append failed"):
-        if mutation == "single_activation":
-            await activations.set_status(ref, ActivationStatus.ENABLED)
-        elif mutation == "batch_activation":
-            await activations.set_statuses((CapabilityActivationState(ref=ref, activation_status=ActivationStatus.ENABLED),))
-        elif mutation == "tool_configuration":
-            await tools.apply(ConnectorToolConfigurationMutation(
-                connector_kind="native", connector_id="test",
-                activation_changes=(ConnectorToolActivationChange(operation_name="echo", status=ActivationStatus.ENABLED),),
-                policy_changes=(ConnectorToolInvocationPolicyChange(operation_name="echo", mode="ask", expected_revision=0),),
-            ))
-        elif mutation == "activation_reconcile":
-            await activations.reconcile("native", "test", "tool", ())
-        elif mutation == "description_set":
-            await descriptions.set(SetCapabilityDescriptionOverride(key=key, description="Changed", expected_revision=0))
-        elif mutation == "description_clear":
-            await descriptions.clear(ClearCapabilityDescriptionOverride(key=key, expected_revision=1))
-        else:
-            await descriptions.delete(key)
+        await attempt
     assert await descriptions.get(key) == original_description
     assert await activations.get_status(ref) == original_activation
     assert await events.list_after(0, 100) == original_events

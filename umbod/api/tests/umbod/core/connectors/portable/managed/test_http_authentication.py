@@ -226,7 +226,7 @@ async def test_authentication_read_propagates_unrelated_session_value_error(
         raise error
 
     monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(ValueError, match=r"^Unrelated session failure$") as failure:
         await DatabasePortableHttpAuthenticationStore(catalog_database, _SECRET).read(uuid4())
     assert failure.value is error
 

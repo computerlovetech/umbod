@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from umbod.core.usage.models import UnavailableUsageOwner, UsageOwnership, UsageToolTarget, UnavailableUsageToolTarget
 
 from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic, NoInvocationFailureDiagnostic
 from umbod.core.invocation.failure_evidence import InvocationFailureEvidence
 from enum import StrEnum
+from functools import partial
 from typing import Literal, Protocol
 
 
@@ -33,7 +34,9 @@ class McpToolIdentity:
     connector_id: str | None
     operation_name: str | None
     connector_name: str | None = None
-    usage_target: UsageToolTarget = UnavailableUsageToolTarget(kind='unavailable')
+    usage_target: UsageToolTarget = field(
+        default_factory=partial(UnavailableUsageToolTarget, kind="unavailable"),
+    )
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,9 @@ class McpInvocationActor:
     authenticated_user_id: str | None = None
     agent_client_id: str | None = None
     session_id: str | None = None
-    usage_owner: UsageOwnership = UnavailableUsageOwner(kind='unavailable')
+    usage_owner: UsageOwnership = field(
+        default_factory=partial(UnavailableUsageOwner, kind="unavailable"),
+    )
 
 
 @dataclass(frozen=True)
@@ -83,7 +88,9 @@ class McpToolInvocationFailed:
     started: McpToolInvocationStarted
     duration_ms: float
     failure_category: McpToolInvocationFailureCategory
-    diagnostic: InvocationFailureDiagnostic | NoInvocationFailureDiagnostic = NoInvocationFailureDiagnostic()
+    diagnostic: InvocationFailureDiagnostic | NoInvocationFailureDiagnostic = field(
+        default_factory=NoInvocationFailureDiagnostic,
+    )
     evidence: InvocationFailureEvidence | None = None
 
     @property

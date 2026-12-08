@@ -81,9 +81,9 @@ async def test_policy_mutation_cleans_secrets_and_fences_late_completion(mutatio
             await stores.unit_of_work.delete(DeleteDownstreamConnectorAggregate(connector_id=binding.connector_id))
         async with runtime.database.read_session() as session:
             assert not await session.find_many(PERSONAL_OAUTH_APPLICATION_TABLE, query_all(NoFilter()))
-        with pytest.raises(ValueError):
+        with pytest.raises(OAuthApplicationUnavailable):
             await store.complete(CompleteOAuthApplication(claim=pending, credentials=application_credentials()))
-        with pytest.raises(ValueError):
+        with pytest.raises(OAuthApplicationUnavailable):
             await store.resolve(ResolveOAuthApplication(reference=RegisteredApplicationReference(registration_id=ready.registration_id), binding=binding, client_id=ready.credentials.client_id))
     finally:
         await runtime.shutdown()

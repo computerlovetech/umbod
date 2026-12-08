@@ -36,19 +36,20 @@ async def test_permission_event_append_failure_rolls_back_grants(
     events = DatabaseEventStream(database)
     previous_events = await events.list_after(0, 100)
     reject_database_event_appends(database, monkeypatch)
+    if operation == "update":
+        attempt = store.update_group_permissions(UpdateGroupPermissionsRequest(
+            group_id="readers",
+            connectors=(ConnectorPermissionUpdate(connector_id="test", permission_status="enabled" if action == "grant" else "disabled"),),
+            capabilities=(CapabilityPermissionUpdate(capability=capability, permission_status="enabled" if action == "grant" else "disabled"),),
+        ))
+    else:
+        attempt = store.save_group_permissions(SaveGroupPermissionsRequest(
+            group_id="readers",
+            connector_ids=("test",) if action == "grant" else (),
+            capabilities=(capability,) if action == "grant" else (),
+        ))
     with pytest.raises(RuntimeError, match="event append failed"):
-        if operation == "update":
-            await store.update_group_permissions(UpdateGroupPermissionsRequest(
-                group_id="readers",
-                connectors=(ConnectorPermissionUpdate(connector_id="test", permission_status="enabled" if action == "grant" else "disabled"),),
-                capabilities=(CapabilityPermissionUpdate(capability=capability, permission_status="enabled" if action == "grant" else "disabled"),),
-            ))
-        else:
-            await store.save_group_permissions(SaveGroupPermissionsRequest(
-                group_id="readers",
-                connector_ids=("test",) if action == "grant" else (),
-                capabilities=(capability,) if action == "grant" else (),
-            ))
+        await attempt
     assert await store.list_group_permissions("readers") == previous
     assert await events.list_after(0, 100) == previous_events
 

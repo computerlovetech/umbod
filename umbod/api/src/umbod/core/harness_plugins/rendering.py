@@ -15,7 +15,7 @@ def normalize_endpoint(value: str) -> str:
     try:
         parsed = urlsplit(value)
         host = parsed.hostname
-        parsed.port
+        _ = parsed.port
     except ValueError as error:
         raise ValueError("The MCP endpoint has an invalid host or port") from error
     if parsed.scheme not in {"http", "https"} or not host:

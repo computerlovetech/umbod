@@ -307,7 +307,7 @@ async def test_unexpected_runtime_check_failure_propagates(scenario: RevisionApp
         raise unexpected
 
     scenario.runtime.after_check = fail_check
-    with pytest.raises(ValueError) as failure:
+    with pytest.raises(ValueError, match=r"^unexpected configuration check failure$") as failure:
         await scenario.application.apply(EDITOR, command)
 
     assert failure.value is unexpected

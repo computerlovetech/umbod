@@ -52,10 +52,9 @@ def test_registration_rejects_duplicate_tool_operation_names(
     connector.tool(description="Read a record.", **first_options)(read_record)
     connector.tool(description="Read another record.", **second_options)(read_record)
 
-    with pytest.raises(ValueError) as error:
+    with pytest.raises(ValueError, match="duplicate tool operation name") as error:
         connector.registration()
 
-    assert "duplicate tool operation name" in str(error.value)
     assert connector.id in str(error.value)
     assert operation_name in str(error.value)
 

@@ -337,10 +337,15 @@ async def test_typed_transaction_rolls_back_on_failure(
 ) -> None:
     table, _, _, _ = make_table()
     await database.ensure_schema((table,))
-    with pytest.raises(RuntimeError):
+
+    async def insert_then_abort() -> None:
         async with database.session(mode=mode) as session:
             await session.insert(table, InsertCommand(row=make_row("a")))
             raise RuntimeError("rollback")
+
+    with pytest.raises(RuntimeError, match=r"^rollback$"):
+        await insert_then_abort()
+
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         rows = await session.find_many(
             table, Query(NoFilter(), AllFields(), Unordered())
@@ -376,7 +381,7 @@ async def test_typed_transaction_rolls_back_on_cancellation(
 async def test_serialized_writes_serialize_concurrent_upserts(
     database: Database,
 ) -> None:
-    table, owner, record, payload = make_table("serialized_samples")
+    table, owner, record, _payload = make_table("serialized_samples")
     await database.ensure_schema((table,))
 
     async def upsert(value: str) -> None:

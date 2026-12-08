@@ -7,13 +7,13 @@ SDK-specific token and issuer metadata stay out of the connector domain model.
 import asyncio
 from typing import TypedDict, Unpack
 from weakref import WeakValueDictionary
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 
 from mcp.client.auth import AuthorizationCodeResult, OAuthClientProvider
 from mcp.shared.auth import (
     OAuthClientMetadata,
 )
-import httpx2
+from httpx2 import Request as OAuthHttpRequest, Response as OAuthHttpResponse
 
 from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth_storage import ConnectorOAuthStorage
 
@@ -69,19 +69,21 @@ class ConnectorOAuth(OAuthClientProvider):
         self.context.oauth_metadata = self.storage.document.metadata
         self.context.auth_server_url = self.storage.document.authorization_server
 
-    async def _handle_oauth_metadata_response(self, response: httpx2.Response) -> None:
+    async def _handle_oauth_metadata_response(self, response: OAuthHttpResponse) -> None:
         await super()._handle_oauth_metadata_response(response)
         self.storage.document.metadata = self.context.oauth_metadata
         self.storage.document.authorization_server = self.context.auth_server_url
         await self.storage.save()
 
-    async def _perform_authorization(self) -> httpx2.Request:
+    async def _perform_authorization(self) -> OAuthHttpRequest:
         # Fail before registration/browser interaction in background runtime clients.
         if self.context.callback_handler is None:
             raise SignInRequired()
         return await super()._perform_authorization()
 
-    async def async_auth_flow(self, request: httpx2.Request):
+    async def async_auth_flow(
+        self, request: OAuthHttpRequest
+    ) -> AsyncGenerator[OAuthHttpRequest, OAuthHttpResponse]:
         # Local's API and MCP clients share a process, but not provider instances.
         # Serialize token use/rotation and reload the latest encrypted document.
         key = (

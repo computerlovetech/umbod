@@ -89,10 +89,7 @@ async def test_content_factory_honors_backend_persistence(
         )
     else:
         with pytest.raises(StorageFailure):
-            async for _ in second.get(reference.key):
-                pytest.fail(
-                    "A fresh in-memory content adapter must not retain another instance's data"
-                )
+            await anext(second.get(reference.key))
 
 
 @pytest.mark.parametrize(

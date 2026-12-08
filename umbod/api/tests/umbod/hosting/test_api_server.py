@@ -138,10 +138,19 @@ async def test_shutdown_deadline_exits_even_when_main_thread_is_blocked(
             ) from error
 
 
-@pytest.mark.parametrize("port", [0, 65536, 8011, 8012])
-def test_effective_rest_port_rejects_invalid_or_reserved_values(port: int) -> None:
-    with pytest.raises(ValueError):
-        validate_listener_ports(AppConfig(), port)
+@pytest.mark.parametrize(
+    "port,message",
+    [
+        (0, "REST listener port must be between 1 and 65535"),
+        (65536, "REST listener port must be between 1 and 65535"),
+        (8011, "REST listener port must differ from MCP and metrics ports"),
+        (8012, "REST listener port must differ from MCP and metrics ports"),
+    ],
+)
+def test_effective_rest_port_rejects_invalid_or_reserved_values(port: int, message: str) -> None:
+    settings = AppConfig()
+    with pytest.raises(ValueError, match=message):
+        validate_listener_ports(settings, port)
 
 
 def test_explicit_api_port_cannot_collide_with_enabled_collector() -> None:

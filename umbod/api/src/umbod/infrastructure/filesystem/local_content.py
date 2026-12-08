@@ -30,6 +30,20 @@ def publish_object(directory: Path, temporary: Path) -> StorageKey:
         return key
 
 
+def discard_temporary_object(descriptor: int, temporary: Path) -> None:
+    try:
+        os.close(descriptor)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def publish_temporary_object(directory: Path, descriptor: int, temporary: Path) -> StorageKey:
+    try:
+        return publish_object(directory, temporary)
+    finally:
+        discard_temporary_object(descriptor, temporary)
+
+
 class LocalContent:
     def __init__(self, directory: Path) -> None:
         self._directory = prepare_directory(directory)
@@ -41,11 +55,13 @@ class LocalContent:
             try:
                 size = await self._write_stream(descriptor, data)
                 await complete_io(partial(os.fsync, descriptor))
-                key = await complete_io(partial(publish_object, self._directory, temporary))
-                return ContentRef(key=key, size=size)
-            finally:
-                os.close(descriptor)
-                temporary.unlink(missing_ok=True)
+            except BaseException:
+                await complete_io(partial(discard_temporary_object, descriptor, temporary))
+                raise
+            key = await complete_io(
+                partial(publish_temporary_object, self._directory, descriptor, temporary),
+            )
+            return ContentRef(key=key, size=size)
         except OSError as error:
             raise StorageFailure("Cannot store content object") from error
 
