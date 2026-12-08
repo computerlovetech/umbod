@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import { hasNonBlankBackendText } from '#lib/text-validation.js';
 
 const literalString = z.string()
-  .refine((value): boolean => /[^\p{White_Space}\u001c-\u001f]/u.test(value), 'Must not be blank')
+  .refine(hasNonBlankBackendText, 'Must not be blank')
   .refine((value): boolean => !/[\uD800-\uDFFF]/u.test(value), 'Must be valid Unicode');
 
 const providerGroupMappingSchema = z.strictObject({

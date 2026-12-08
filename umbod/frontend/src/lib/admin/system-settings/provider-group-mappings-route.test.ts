@@ -60,7 +60,8 @@ test.each([
   { operation: 'set', mappings: [{ external_value: first.external_value }] },
   { operation: 'set', mappings: [{ ...first, issuer: 'provider' }] },
   { operation: 'set', mappings: [{ ...first, claim: 'team.role' }] },
-  { operation: 'set', mappings: [{ ...first, external_value: ' \u001c\u0085 ' }] },
+  { operation: 'set', mappings: [{ ...first, external_value: ' \u001c\u001d\u001e\u001f\u0085 ' }] },
+  { operation: 'set', mappings: [{ ...first, group_id: '\u001f' }] },
   { operation: 'set', mappings: [{ ...first, group_id: '' }] }
 ])('rejects invalid operations before sending a request: %j', async (body): Promise<void> => {
   const fetch = vi.fn<typeof globalThis.fetch>();
