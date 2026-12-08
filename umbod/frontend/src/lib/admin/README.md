@@ -57,6 +57,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [Provider group mappings](./system-settings/provider-group-mappings-route.ts) — Validated read, set, and reset operations for stored OAuth claim-to-group mappings.
 - [groups](./groups/README.md) — Shared group catalogue.
 - [Agent tokens](./agent-tokens/README.md) — Public MCP agent token lifecycle contracts and HTTP adapter.
+- [Skill sources](./skill-sources/README.md) — GitHub source settings, revision-checked saves, and editor state.
 - [infrastructure](./infrastructure/README.md) — Transport and API composition.
 - [operations](./operations/README.md) — Browser mutation dispatch.
 - [Personal MCP servers](./personal-mcp-servers/README.md) — Personal server registration, policy and pre-publication OAuth setup.

@@ -32,6 +32,7 @@ from .schema import (
     SkillSourceRow,
     StoredSkillSourceDefinition,
 )
+from .snapshot_store import discard_pending_skill_snapshot
 
 _STORAGE_ERRORS = (
     PersistenceBusyError,
@@ -141,6 +142,7 @@ class DatabaseSkillSourceConfigurationStore:
                     SKILL_SOURCE_TABLE,
                     UpsertCommand(key=SkillSourceKey(id=row.id), row=updated),
                 )
+                await discard_pending_skill_snapshot(session, row.id)
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
         return _configured(updated)

@@ -58,6 +58,7 @@ const administratorWorkspaceNavigation: readonly WorkspaceNavigationItem[] = [
 ];
 
 export const agentBehaviourFindingsHref = '/admin/insights/agent-behaviour';
+export const skillSourcesHref = '/admin/skill-sources';
 export const systemSettingsHref = '/admin/system-settings';
 export const agentDiagnosticsHref = '/admin/agent-diagnostics';
 export const agentDiagnosticsReportingHref = `${systemSettingsHref}?section=agent-diagnostics`;
@@ -76,6 +77,7 @@ export function legacyAgentDiagnosticsTarget(url: URL): string {
 
 export const administrationNavigation: readonly WorkspaceNavigationItem[] = [
   { id: 'connectors', label: 'Connectors', href: '/admin/connectors', icon: 'connectors' },
+  { id: 'skillSources', label: 'Skill Sources', href: skillSourcesHref, icon: 'files' },
   { id: 'access', label: 'Access', href: accessPaths.groups, icon: 'permissions' },
   { id: 'insights', label: 'Insights', href: agentBehaviourFindingsHref, icon: 'analytics' },
   { id: 'agentDiagnostics', label: 'Agent diagnostics', href: agentDiagnosticsHref, icon: 'administration' },

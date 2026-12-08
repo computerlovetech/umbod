@@ -1,0 +1,266 @@
+import type { SkillSource } from './domain/schemas.js';
+import type { SkillSources } from './port.js';
+import type { InterpretSkillSourceSyncError, SyncAccessLoss } from './skill-source-sync-errors.js';
+import { SkillSourceSyncState } from './skill-source-sync-state.svelte.js';
+import type { SkillSourceSync } from './sync-port.js';
+import {
+  definitionFrom, draftFrom, newSkillSourceDraft,
+  type FieldIssues, type InterpretSkillSourceError, type SkillSourceDraft, type SkillSourceFailure
+} from './skill-source-state-model.js';
+
+export type SkillSourceRow = Readonly<{
+  id: string;
+  revision: number;
+  draft: SkillSourceDraft;
+}>;
+
+type Inventory =
+  | { readonly kind: 'loading' | 'failed' }
+  | { readonly kind: 'ready'; readonly items: readonly SkillSourceRow[]; readonly github: boolean };
+
+type Target = { readonly kind: 'create' } | ({ readonly kind: 'edit' } & SkillSourceRow);
+type Feedback =
+  | { readonly kind: 'none' | 'saved' | 'missing' | 'conflict' }
+  | { readonly kind: 'uncertain'; readonly checked?: SkillSourceRow }
+  | { readonly kind: 'invalid'; readonly fields: FieldIssues; readonly unmapped: boolean };
+
+type Form = Readonly<{
+  kind: 'form';
+  target: Target;
+  draft: SkillSourceDraft;
+  feedback: Feedback;
+  reloadFailed: boolean;
+  verifyList: boolean;
+}>;
+
+type Screen =
+  | { readonly kind: 'list' }
+  | { readonly kind: 'opening' | 'read-failed' | 'missing'; readonly id: string }
+  | Form;
+
+type Pending = 'list' | 'detail' | 'save';
+
+function rowFrom(source: SkillSource): SkillSourceRow {
+  return {
+    id: source.id, revision: source.configuration_version, draft: draftFrom(source)
+  };
+}
+
+function editorFrom(source: SkillSource, feedback: Feedback): Form {
+  return {
+    kind: 'form', target: { kind: 'edit', ...rowFrom(source) },
+    draft: draftFrom(source), feedback, reloadFailed: false, verifyList: false
+  };
+}
+
+function syncTarget(screen: Screen): Target & { kind: 'edit' } | null {
+  if (screen.kind !== 'form' || screen.target.kind !== 'edit' || screen.draft.access !== 'public') return null;
+  if (screen.feedback.kind !== 'none' && screen.feedback.kind !== 'saved') return null;
+  const { target, draft } = screen;
+  return (Object.keys(draft) as (keyof SkillSourceDraft)[]).every((field) => draft[field] === target.draft[field]) ? target : null;
+}
+
+export class SkillSourcesState {
+  readonly sync: SkillSourceSyncState;
+  #inventory = $state.raw<Inventory>({ kind: 'loading' });
+  #screen = $state.raw<Screen>({ kind: 'list' });
+  #pending = $state<Pending | null>(null);
+  #access = $state<'signin' | 'forbidden' | null>(null);
+  #disposed = false;
+
+  constructor(
+    private readonly api: SkillSources,
+    private readonly interpret: InterpretSkillSourceError,
+    syncApi: SkillSourceSync,
+    interpretSync: InterpretSkillSourceSyncError
+  ) {
+    this.sync = new SkillSourceSyncState(syncApi, interpretSync, this.#loseAccess);
+  }
+
+  get inventory(): Inventory { return this.#inventory; }
+  get screen(): Screen { return this.#screen; }
+  get access(): 'signin' | 'forbidden' | null { return this.#access; }
+  get pending(): Pending | 'publish' | null { return this.sync.view.pending === 'publish' ? 'publish' : this.#pending; }
+  get canCreate(): boolean { return this.#screen.kind === 'list' && this.#inventory.kind === 'ready' && this.#inventory.github; }
+  get canSave(): boolean {
+    const form = this.#screen;
+    if (form.kind !== 'form' || this.pending || ['conflict', 'missing'].includes(form.feedback.kind)) return false;
+    if (form.feedback.kind !== 'uncertain') return true;
+    return form.target.kind === 'edit'
+      ? form.feedback.checked?.revision === form.target.revision
+      : form.verifyList && this.#inventory.kind === 'ready';
+  }
+  get canReload(): boolean {
+    return this.#screen.kind === 'form' && this.#screen.target.kind === 'edit'
+      && (this.sync.view.configurationChanged || ['conflict', 'uncertain'].includes(this.#screen.feedback.kind));
+  }
+
+  refreshList = async (): Promise<void> => {
+    if (this.#blocked()) return;
+    if (this.#screen.kind !== 'list' && !this.#startVerification()) return;
+    const confirmed = this.#inventory.kind === 'ready' ? this.#inventory.github : undefined;
+    this.#inventory = { kind: 'loading' };
+    await this.#run('list', async (): Promise<Inventory> => {
+      const github = confirmed ?? (await this.api.listTypes()).includes('github');
+      if (this.#disposed) return { kind: 'loading' };
+      return { kind: 'ready', github, items: (await this.api.list()).map(rowFrom) };
+    }, (inventory) => { this.#inventory = inventory; }, () => { this.#inventory = { kind: 'failed' }; });
+  };
+
+  create = (): void => {
+    if (this.#blocked() || !this.canCreate) return;
+    this.#screen = {
+      kind: 'form', target: { kind: 'create' }, draft: newSkillSourceDraft(),
+      feedback: { kind: 'none' }, reloadFailed: false, verifyList: false
+    };
+  };
+
+  open = async (id: string): Promise<void> => {
+    if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
+    if (this.#inventory.items.some((item) => item.id === id)) await this.#readSource(id);
+  };
+
+  retryOpen = async (): Promise<void> => {
+    if (!this.#blocked() && this.#screen.kind === 'read-failed') await this.#readSource(this.#screen.id);
+  };
+
+  reload = async (): Promise<void> => {
+    const form = this.#screen;
+    if (this.#blocked() || !this.canReload || form.kind !== 'form' || form.target.kind !== 'edit') return;
+    await this.#readSource(form.target.id, form);
+  };
+
+  useChecked = (): void => {
+    const form = this.#screen;
+    if (this.#blocked() || form.kind !== 'form' || form.feedback.kind !== 'uncertain' || !form.feedback.checked) return;
+    const checked = form.feedback.checked;
+    this.#setScreen({ ...form, draft: checked.draft, target: { kind: 'edit', ...checked }, feedback: { kind: 'none' }, reloadFailed: false });
+  };
+
+  back = async (): Promise<void> => {
+    if (this.#blocked() || this.#screen.kind === 'list') return;
+    const missing = this.#screen.kind === 'missing' || (this.#screen.kind === 'form' && this.#screen.feedback.kind === 'missing');
+    this.#setScreen({ kind: 'list' });
+    if (missing) await this.refreshList();
+  };
+
+  change<K extends keyof SkillSourceDraft>(field: K, value: SkillSourceDraft[K]): void {
+    const form = this.#screen;
+    if (this.#blocked() || form.kind !== 'form' || form.feedback.kind === 'missing') return;
+    this.#setScreen({ ...form, draft: { ...form.draft, [field]: value }, feedback: this.#feedbackAfterChange(form.feedback, field) });
+  }
+
+  setAccess = (value: string): void => {
+    if (value === 'public' || value === 'github_app') this.change('access', value);
+  };
+
+  save = async (): Promise<void> => {
+    const form = this.#screen;
+    if (this.#blocked() || !this.canSave || form.kind !== 'form') return;
+    const { target } = form;
+    const definition = definitionFrom(form.draft);
+    const saving: Form = { ...form, feedback: { kind: 'none' }, reloadFailed: false, verifyList: false };
+    this.#screen = saving;
+    this.sync.select(null);
+    await this.#run('save', () => target.kind === 'create'
+      ? this.api.create(definition)
+      : this.api.replace(target.id, { ...definition, expected_configuration_version: target.revision }),
+    (source) => {
+      this.#reconcile(source);
+      this.#setScreen(editorFrom(source, { kind: 'saved' }));
+    }, (failure) => { this.#setScreen({ ...saving, feedback: this.#saveFeedback(failure, target) }); });
+  };
+
+  dispose = (): void => {
+    this.#disposed = true;
+    this.#pending = null;
+    this.sync.dispose();
+    this.#clearData();
+  };
+
+  #loseAccess = (access: SyncAccessLoss): void => {
+    this.#access = access;
+    this.sync.dispose();
+    this.#clearData();
+  };
+
+  #blocked(): boolean {
+    return this.#disposed || this.pending !== null || this.#access !== null;
+  }
+
+  #clearData(): void {
+    this.#inventory = { kind: 'loading' };
+    this.#setScreen({ kind: 'list' });
+  }
+
+  #setScreen(screen: Screen): void {
+    this.#screen = screen;
+    const target = syncTarget(screen);
+    this.sync.select(target ? { id: target.id, revision: target.revision } : null);
+  }
+
+  #startVerification(): boolean {
+    const form = this.#screen;
+    if (form.kind !== 'form' || form.target.kind !== 'create' || form.feedback.kind !== 'uncertain') return false;
+    this.#screen = { ...form, verifyList: true };
+    return true;
+  }
+
+  async #readSource(id: string, form?: Form): Promise<void> {
+    this.#screen = form ? { ...form, reloadFailed: false } : { kind: 'opening', id };
+    if (!form) this.sync.select(null);
+    await this.#run('detail', () => this.api.get(id),
+      (source) => {
+        this.#reconcile(source);
+        this.#setScreen(form?.feedback.kind === 'uncertain'
+          ? { ...form, feedback: { kind: 'uncertain', checked: rowFrom(source) }, reloadFailed: false }
+          : editorFrom(source, { kind: 'none' }));
+      },
+      (failure) => {
+        if (!form) this.#setScreen({ kind: failure.kind === 'missing' ? 'missing' : 'read-failed', id });
+        else if (failure.kind === 'missing') this.#setScreen({ ...form, feedback: { kind: 'missing' } });
+        else this.#setScreen({ ...form, reloadFailed: true });
+      });
+  }
+
+  #reconcile(source: SkillSource): void {
+    const row = rowFrom(source);
+    const list = this.#inventory;
+    if (list.kind === 'ready') {
+      const items = list.items.some((item) => item.id === row.id)
+        ? list.items.map((item) => item.id === row.id ? row : item)
+        : [...list.items, row];
+      this.#inventory = { ...list, items };
+    }
+  }
+
+  #feedbackAfterChange(feedback: Feedback, field: keyof SkillSourceDraft): Feedback {
+    if (feedback.kind === 'saved') return { kind: 'none' };
+    if (feedback.kind !== 'invalid') return feedback;
+    const fields = { ...feedback.fields };
+    delete fields[field];
+    if (field === 'access') delete fields.connection_id;
+    return { ...feedback, fields };
+  }
+
+  #saveFeedback(failure: SkillSourceFailure, target: Target): Feedback {
+    if (failure.kind === 'invalid') return failure;
+    if (target.kind === 'edit' && (failure.kind === 'missing' || failure.kind === 'conflict')) return { kind: failure.kind };
+    return { kind: 'uncertain' };
+  }
+
+  async #run<T>(kind: Pending, send: () => Promise<T>, apply: (result: T) => void, fail: (failure: SkillSourceFailure) => void): Promise<void> {
+    this.#pending = kind;
+    try {
+      const result = await send();
+      if (!this.#disposed && !this.#access) apply(result);
+    } catch (error) {
+      if (this.#disposed || this.#access) return;
+      const failure = this.interpret(error);
+      if (failure.kind === 'signin' || failure.kind === 'forbidden') this.#loseAccess(failure.kind);
+      else fail(failure);
+    } finally {
+      this.#pending = null;
+    }
+  }
+}

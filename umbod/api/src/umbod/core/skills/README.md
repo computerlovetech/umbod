@@ -14,11 +14,6 @@ description: Transport-independent Agent Skills and their storage contracts.
 - [Configuration](./configuration.py) — Typed source definitions, GitHub access references, and configuration revisions.
 - [Schema](./schema.py) — Backend-neutral storage for source definitions and their revisions.
 - [Configuration store](./store.py) — Persist source settings and reject stale edits without importing skill content.
-- [Sync](./sync.py) — Prepare a diff without publishing, then approve the stored candidate without rereading the upstream source.
-
-# Store guarantees
-
-- [Configure](./ports.py#L28) — A changed source atomically advances its configuration version and invalidates only its candidates; its live snapshot stays in place.
-- [Read state](./ports.py#L32) — Read the source configuration, its version, the publication version, and the published snapshot together as one consistent state.
-- [Stage](./ports.py#L34) — Atomically compare both versions and store the immutable candidate under a fresh ID only if both still match.
-- [Approve](./ports.py#L38) — In one transaction, recheck both versions, publish the stored snapshot and its revision, and invalidate that source’s candidates.
+- [Sync](./sync.py) — Read one revision and compute a review diff without changing the last publication.
+- [Snapshot schema](./snapshot_schema.py) — Store candidate and publication bytes independently from the source definition.
+- [Snapshot store](./snapshot_store.py) — Replace the pending preview or publish its exact bytes after checking both source and publication versions.

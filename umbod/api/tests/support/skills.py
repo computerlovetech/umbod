@@ -16,7 +16,7 @@ from umbod.core.skills.sources import (
 class InMemorySkillStore:
     def __init__(self) -> None:
         self._sources: dict[str, SkillSourceState] = {}
-        self._candidates: dict[str, SkillImportCandidate] = {}
+        self._candidates: dict[str, tuple[str, SkillImportCandidate]] = {}
 
     async def list_skills(self, source_id: str) -> tuple[Skill, ...]:
         state = self._sources.get(source_id)
@@ -68,21 +68,17 @@ class InMemorySkillStore:
         if not self._matches_current(candidate.baseline):
             return SkillImportConflict.STALE_PREVIEW
         candidate_id = uuid4().hex
-        self._candidates[candidate_id] = candidate
-        return SkillImportPreview(
-            candidate_id=candidate_id,
-            baseline=candidate.baseline,
-            commit_id=candidate.snapshot.commit_id,
-            diff=candidate.diff,
-        )
+        self._candidates[candidate.baseline.source_id] = (candidate_id, candidate)
+        return candidate.preview(candidate_id)
 
     async def approve_candidate(
-        self, candidate_id: str
+        self, source_id: str, candidate_id: str
     ) -> PublishedSkillSnapshot | SkillImportConflict:
-        candidate = self._candidates.get(candidate_id)
-        if candidate is None or not self._matches_current(candidate.baseline):
+        pending = self._candidates.get(source_id)
+        if pending is None or pending[0] != candidate_id:
             return SkillImportConflict.CANDIDATE_NOT_PENDING
 
+        _, candidate = pending
         baseline = candidate.baseline
         state = self._sources[baseline.source_id]
         publication_version = baseline.publication_version + 1
@@ -109,8 +105,4 @@ class InMemorySkillStore:
         return state is not None and state.baseline == baseline
 
     def _discard_candidates(self, source_id: str) -> None:
-        self._candidates = {
-            key: value
-            for key, value in self._candidates.items()
-            if value.baseline.source_id != source_id
-        }
+        self._candidates.pop(source_id, None)

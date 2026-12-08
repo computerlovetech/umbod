@@ -17,6 +17,7 @@ description: Capability-checked administration layout, workspaces and compatibil
 - [Insights and diagnostic patterns](./(agent-insights)/insights/README.md) — Behaviour findings, log analytics and the standalone pattern editor.
 - [Portable connectors](./(connector-workspace)/portable-connectors/+page.svelte) — Configuration and Tools deep links, publication and activation for portable connectors in the shared inventory.
 - [Access](./access/README.md) — Groups, shared namespaces, group permissions, and agent tokens.
+- [Skill Sources](./skill-sources/+page.svelte) — Create and edit saved GitHub skill-source configuration.
 - [System settings](./system-settings/+page.svelte) — Instance-wide filesystem approval and diagnostic reporting settings.
 
 # Compatibility redirects

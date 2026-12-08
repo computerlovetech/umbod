@@ -10,6 +10,7 @@
     | 'insights'
     | 'agentDiagnostics'
     | 'connectors'
+    | 'skillSources'
     | 'access'
     | 'systemSettings';
 

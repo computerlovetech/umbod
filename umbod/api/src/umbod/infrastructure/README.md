@@ -18,6 +18,7 @@ description: "Concrete storage and metrics adapters with explicit infrastructure
 - [metrics/](./metrics/README.md) — Metrics exporters, vendor clients, and HTTP scrape listeners.
 - [persistence/](./persistence/README.md) — Database drivers, schema readiness and explicit personal-discovery preparation.
 - [portable_connectors/](./portable_connectors/README.md) — Isolated Monty adapter for portable connector source.
+- [Skills](./skills/README.md) — Bounded, commit-pinned public GitHub skill imports.
 - [telemetry/](./telemetry/README.md) — Independently configured SQLite analytics drivers and runtime composition.
 
 # Related links

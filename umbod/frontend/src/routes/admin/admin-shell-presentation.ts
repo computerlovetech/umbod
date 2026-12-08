@@ -1,8 +1,8 @@
 import { accessPaths } from '#lib/workspace/access-navigation.js';
-import { agentDiagnosticsHref, matchedPathname, systemSettingsHref } from '#lib/workspace/navigation.js';
+import { agentDiagnosticsHref, matchedPathname, skillSourcesHref, systemSettingsHref } from '#lib/workspace/navigation.js';
 
 type AdminShellPresentation = {
-  activeItem: 'connectors' | 'access' | 'insights' | 'agentDiagnostics' | 'systemSettings';
+  activeItem: 'connectors' | 'skillSources' | 'access' | 'insights' | 'agentDiagnostics' | 'systemSettings';
   contentWidth: 'default' | 'wide';
   navigationScope?: string;
   contentScrollScope: string;
@@ -20,6 +20,9 @@ export function adminShellPresentation(urlPathname: string): AdminShellPresentat
   }
   if (pathname === insightsPath || pathname.startsWith(`${insightsPath}/`)) {
     return { activeItem: 'insights', contentWidth: 'wide', navigationScope: insightsPath, contentScrollScope: 'agent-insights' };
+  }
+  if (pathname === skillSourcesHref) {
+    return { activeItem: 'skillSources', contentWidth: 'wide', contentScrollScope: 'skill-sources' };
   }
   if (pathname === systemSettingsHref) {
     return { activeItem: 'systemSettings', contentWidth: 'wide', contentScrollScope: 'system-settings' };

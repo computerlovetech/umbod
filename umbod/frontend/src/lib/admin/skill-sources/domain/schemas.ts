@@ -1,0 +1,43 @@
+import { z } from 'zod';
+
+const connectionId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+const access = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('public') }),
+  z.strictObject({ type: z.literal('github_app'), connection_id: connectionId })
+]);
+const repositoryUrl = z.string()
+  .trim()
+  .regex(/^https:\/\/github\.com\/[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_.-]{1,100}\/?$/i)
+  .refine((value: string): boolean => !/\/(?:\.{1,2}|[^/]*\.git)\/?$/i.test(value));
+const version = z.int().positive();
+export const skillSourceIdSchema = z.uuid();
+const githubConfiguration = z.strictObject({
+  repository_url: repositoryUrl,
+  ref: z.string().min(1).max(255),
+  directory: z.string().min(1).max(1024),
+  access
+});
+
+const sourceName = z.string().min(1).refine((value: string): boolean => [...value].length <= 120);
+
+export const skillSourceDefinitionSchema = z.strictObject({
+  name: z.string().transform((value: string): string => value.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')).pipe(sourceName),
+  type: z.literal('github'),
+  config: githubConfiguration
+});
+export const replaceSkillSourceSchema = skillSourceDefinitionSchema.extend({
+  expected_configuration_version: version
+});
+export const skillSourceSchema = skillSourceDefinitionSchema.extend({
+  name: sourceName,
+  id: skillSourceIdSchema,
+  configuration_version: version
+});
+export const skillSourceListSchema = z.strictObject({ items: z.array(skillSourceSchema) });
+export const skillSourceTypesSchema = z.strictObject({
+  items: z.array(z.strictObject({ type: z.literal('github') }))
+});
+
+export type SkillSourceDefinition = z.infer<typeof skillSourceDefinitionSchema>;
+export type ReplaceSkillSource = z.infer<typeof replaceSkillSourceSchema>;
+export type SkillSource = z.infer<typeof skillSourceSchema>;

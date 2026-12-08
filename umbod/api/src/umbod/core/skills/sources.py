@@ -47,12 +47,18 @@ class SkillSourceReadFailure(StrEnum):
     DIRECTORY_NOT_FOUND = "directory_not_found"
     INVALID_SKILL = "invalid_skill"
     DUPLICATE_SKILL_NAME = "duplicate_skill_name"
+    ACCESS_DENIED = "access_denied"
+    UNSUPPORTED_ACCESS = "unsupported_access"
+    SOURCE_LIMIT_EXCEEDED = "source_limit_exceeded"
+    UPSTREAM_RATE_LIMITED = "upstream_rate_limited"
+    UPSTREAM_TIMED_OUT = "upstream_timed_out"
 
 
 class SkillImportConflict(StrEnum):
     SOURCE_NOT_FOUND = "source_not_found"
     STALE_PREVIEW = "stale_preview"
     CANDIDATE_NOT_PENDING = "candidate_not_pending"
+    STORAGE_UNAVAILABLE = "storage_unavailable"
 
 
 class SkillImportBaseline(Model):
@@ -99,6 +105,15 @@ class SkillImportCandidate(Model):
     snapshot: SkillSourceSnapshot
     diff: SkillSnapshotDiff
 
+    def preview(self, candidate_id: str) -> "SkillImportPreview":
+        return SkillImportPreview(
+            candidate_id=candidate_id,
+            baseline=self.baseline,
+            commit_id=self.snapshot.commit_id,
+            diff=self.diff,
+            skill_count=len(self.snapshot.skills),
+        )
+
 
 class SkillImportPreview(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -107,3 +122,4 @@ class SkillImportPreview(Model):
     baseline: SkillImportBaseline
     commit_id: NonblankText
     diff: SkillSnapshotDiff
+    skill_count: NonNegativeInt

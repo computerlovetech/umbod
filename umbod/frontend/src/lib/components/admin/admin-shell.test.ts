@@ -47,7 +47,7 @@ describe('admin shell logout', () => {
     expect(shell.body).toContain('href="/admin/connectors"');
     expect(shell.body).toContain('href="/admin/access"');
     expect(Array.from(document.querySelectorAll('nav a'), (link): string => link.textContent.trim())).toEqual([
-      'Connectors', 'Access', 'Insights', 'Agent diagnostics', 'System settings'
+      'Connectors', 'Skill Sources', 'Access', 'Insights', 'Agent diagnostics', 'System settings'
     ]);
     expect(document.querySelectorAll('nav a[aria-current="page"]')).toHaveLength(1);
     expect(document.querySelector('nav a[aria-current="page"]')?.getAttribute('href')).toBe('/admin/connectors');

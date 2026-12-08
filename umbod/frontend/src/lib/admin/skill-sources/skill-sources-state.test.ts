@@ -1,0 +1,341 @@
+import { describe, expect, it, vi } from 'vitest';
+import { AuthenticationRequiredError, HttpError, NetworkError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
+import type { SkillSource } from './domain/schemas.js';
+import { deferred, InMemorySkillSources, storedSkillSource } from './in-memory.test-support.js';
+import { interpretSkillSourceError } from './skill-source-state-errors.js';
+import { SkillSourcesState } from './skill-sources-state.svelte.js';
+import { interpretSkillSourceSyncError } from './skill-source-sync-errors.js';
+import { InMemorySkillSourceSync } from './sync.test-support.js';
+
+type Editor = Extract<SkillSourcesState['screen'], { kind: 'form' }>;
+
+function editor(state: SkillSourcesState): Editor {
+  const screen = state.screen;
+  if (screen.kind !== 'form') throw new Error(`Expected an editor, received ${screen.kind}`);
+  return screen;
+}
+
+function workspace(initial: readonly SkillSource[] = []): { api: InMemorySkillSources; state: SkillSourcesState } {
+  const api = new InMemorySkillSources(initial);
+  return { api, state: createState(api) };
+}
+
+function createState(api: InMemorySkillSources): SkillSourcesState {
+  return new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+}
+
+async function opened(): Promise<{ source: SkillSource; api: InMemorySkillSources; state: SkillSourcesState }> {
+  const source = storedSkillSource();
+  const { api, state } = workspace([source]);
+  await state.refreshList();
+  await state.open(source.id);
+  return { source, api, state };
+}
+
+describe('Skill source administration state', (): void => {
+  it('distinguishes loading, failed, and confirmed empty inventory, and requires a supported type to create', async (): Promise<void> => {
+    const { api, state } = workspace();
+    const types = vi.spyOn(api, 'listTypes').mockRejectedValueOnce(new HttpError(503, 'Unavailable', null));
+    const list = vi.spyOn(api, 'list');
+    const loading = state.refreshList();
+    expect(state.inventory.kind).toBe('loading');
+    expect(state.canCreate).toBe(false);
+    await loading;
+    expect(state.inventory.kind).toBe('failed');
+    expect(list).not.toHaveBeenCalled();
+
+    types.mockResolvedValueOnce([]);
+    await state.refreshList();
+    expect(state.inventory).toEqual({ kind: 'ready', github: false, items: [] });
+    expect(state.canCreate).toBe(false);
+    const reopened = createState(api);
+    await reopened.refreshList();
+    expect(reopened.inventory).toEqual({ kind: 'ready', github: true, items: [] });
+    expect(reopened.canCreate).toBe(true);
+  });
+
+  it('creates a public source, shows the returned normalization and revision, and reopens its persisted configuration', async (): Promise<void> => {
+    const { api, state } = workspace();
+    const create = vi.spyOn(api, 'create');
+    await state.refreshList();
+    state.create();
+    state.change('name', '  Team skills  ');
+    state.change('repository_url', 'https://github.com/team/skills');
+    expect(state.inventory).toMatchObject({ items: [] });
+    await state.save();
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      name: '  Team skills  ', type: 'github',
+      config: { repository_url: 'https://github.com/team/skills', ref: 'main', directory: '.', access: { type: 'public' } }
+    });
+    const { target } = editor(state);
+    expect(target).toMatchObject({ kind: 'edit', revision: 1 });
+    if (target.kind !== 'edit') throw new Error('Expected the saved source');
+    expect(editor(state)).toMatchObject({ draft: { name: 'Team skills' }, feedback: { kind: 'saved' } });
+    expect(state.inventory).toMatchObject({ items: [{ id: target.id, revision: 1, draft: { name: 'Team skills' } }] });
+
+    const reopened = createState(api);
+    await reopened.refreshList();
+    await reopened.open(target.id);
+    expect(editor(reopened).draft).toEqual(editor(state).draft);
+  });
+
+  it('sends full replacements with the returned revision and removes the connection ID for Public access', async (): Promise<void> => {
+    const { source, api, state } = await opened();
+    const replace = vi.spyOn(api, 'replace');
+    state.setAccess('github_app');
+    state.change('connection_id', 'install_1');
+    state.change('ref', 'release');
+    await state.save();
+    expect(replace).toHaveBeenNthCalledWith(1, source.id, {
+      name: source.name, type: 'github', expected_configuration_version: 1,
+      config: { ...source.config, ref: 'release', access: { type: 'github_app', connection_id: 'install_1' } }
+    });
+    expect(editor(state).target).toMatchObject({ revision: 2 });
+    await state.back();
+    await state.open(source.id);
+    expect(editor(state).draft).toMatchObject({ access: 'github_app', connection_id: 'install_1' });
+
+    state.setAccess('public');
+    await state.save();
+    expect(replace).toHaveBeenNthCalledWith(2, source.id, {
+      name: source.name, type: 'github', expected_configuration_version: 2,
+      config: { ...source.config, ref: 'release', access: { type: 'public' } }
+    });
+    expect(editor(state)).toMatchObject({ target: { revision: 3 }, draft: { access: 'public', connection_id: '' } });
+  });
+
+  it('uses the server-returned revision again when normalization makes a save a no-op', async (): Promise<void> => {
+    const { source, api, state } = await opened();
+    const replace = vi.spyOn(api, 'replace');
+    state.change('name', ` ${source.name} `);
+    await state.save();
+    expect(editor(state)).toMatchObject({ target: { revision: 1 }, draft: { name: source.name }, feedback: { kind: 'saved' } });
+    state.change('ref', 'release');
+    await state.save();
+    expect(replace).toHaveBeenLastCalledWith(source.id, expect.objectContaining({ expected_configuration_version: 1 }));
+    expect(editor(state).target).toMatchObject({ revision: 2 });
+  });
+
+  it('uses live detail rather than inventory to open, and preserves a conflicted draft until a successful explicit reload', async (): Promise<void> => {
+    const source = storedSkillSource();
+    const { api, state } = workspace([source]);
+    const { id, name, type, config } = source;
+    const definition = { name, type, config };
+    await state.refreshList();
+    await api.replace(id, { ...definition, expected_configuration_version: 1, name: 'Current name' });
+    await state.open(id);
+    expect(editor(state)).toMatchObject({ target: { revision: 2 }, draft: { name: 'Current name' } });
+    await api.replace(id, { ...definition, expected_configuration_version: 2, name: 'Newer name' });
+    const read = vi.spyOn(api, 'get');
+    const replace = vi.spyOn(api, 'replace');
+    state.change('ref', 'my-release');
+    await state.save();
+    expect(editor(state)).toMatchObject({ target: { revision: 2 }, draft: { ref: 'my-release' }, feedback: { kind: 'conflict' } });
+    expect(state.canSave).toBe(false);
+    expect(state.canReload).toBe(true);
+    await state.save();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    read.mockRejectedValueOnce(new NetworkError('failure'));
+    await state.reload();
+    expect(editor(state)).toMatchObject({ draft: { ref: 'my-release' }, feedback: { kind: 'conflict' }, reloadFailed: true });
+    await state.reload();
+    expect(editor(state)).toMatchObject({ target: { revision: 3 }, draft: { name: 'Newer name', ref: 'main' }, feedback: { kind: 'none' } });
+    expect(state.inventory).toMatchObject({ items: [{ id, revision: 3, draft: { name: 'Newer name' } }] });
+    state.change('ref', 'my-release');
+    await state.save();
+    expect(replace).toHaveBeenLastCalledWith(id, expect.objectContaining({ expected_configuration_version: 3 }));
+  });
+
+  it('maps structured validation paths to safe messages, keeps unmapped issues at form level, and retains edits', async (): Promise<void> => {
+    const { api, state } = await opened();
+    state.change('ref', 'bad ref');
+    state.setAccess('github_app');
+    state.change('connection_id', 'bad id');
+    vi.spyOn(api, 'replace').mockRejectedValueOnce(new HttpError(422, 'raw text', { detail: {
+      code: 'validation_error', issues: ['config.ref', 'body.github.config.access.github_app.connection_id', 'secret.unmapped'].map((path) => ({ path, code: 'raw text' }))
+    } }));
+    await state.save();
+    const form = editor(state);
+    expect(form.draft).toMatchObject({ ref: 'bad ref', connection_id: 'bad id' });
+    expect(form.feedback).toMatchObject({ kind: 'invalid', unmapped: true });
+    expect(form.feedback).toHaveProperty('fields.ref', 'Enter a valid Git branch, tag, or commit.');
+    if (form.feedback.kind !== 'invalid') throw new Error('Expected validation feedback');
+    expect(form.feedback.fields.connection_id).toContain('Enter a connection ID');
+    state.change('ref', 'main');
+    expect(editor(state).feedback).toHaveProperty('fields.connection_id', form.feedback.fields.connection_id);
+    expect(editor(state).feedback).not.toHaveProperty('fields.ref');
+  });
+
+  it('handles an outbound schema issue as validation and an inbound schema issue as an uncertain save', async (): Promise<void> => {
+    const { api, state } = await opened();
+    const replace = vi.spyOn(api, 'replace');
+    const issue = { code: 'custom', path: ['config', 'repository_url'], message: 'raw backend detail' } as const;
+    const issues = [{ ...issue, path: [...issue.path] }];
+    replace.mockRejectedValueOnce(new SchemaValidationError('outbound', issues));
+    await state.save();
+    expect(editor(state).feedback).toEqual({ kind: 'invalid', unmapped: false, fields: { repository_url: 'Enter an HTTPS GitHub repository URL without .git.' } });
+    replace.mockRejectedValueOnce(new SchemaValidationError('inbound', issues));
+    await state.save();
+    expect(editor(state).feedback.kind).toBe('uncertain');
+    expect(state.canReload).toBe(true);
+  });
+
+  it('can retry a failed detail read and shows a missing result rather than creating a replacement', async (): Promise<void> => {
+    const source = storedSkillSource();
+    const { api, state } = workspace([source]);
+    await state.refreshList();
+    const missing = new HttpError(404, 'Not found', null);
+    vi.spyOn(api, 'get').mockRejectedValueOnce(new NetworkError('failure')).mockRejectedValueOnce(missing);
+    await state.open(source.id);
+    expect(state.screen).toMatchObject({ kind: 'read-failed' });
+    await state.retryOpen();
+    expect(state.screen).toMatchObject({ kind: 'missing' });
+    const list = vi.spyOn(api, 'list').mockResolvedValueOnce([]);
+    await state.back();
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(state.inventory).toMatchObject({ items: [] });
+    expect(state.screen.kind).toBe('list');
+  });
+
+  it('blocks further writes when replacement reports that the source no longer exists', async (): Promise<void> => {
+    const { api, state } = await opened();
+    const replace = vi.spyOn(api, 'replace').mockRejectedValueOnce(new HttpError(404, 'Not found', null));
+    const create = vi.spyOn(api, 'create');
+    await state.save();
+    expect(editor(state).feedback.kind).toBe('missing');
+    await state.save();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    await state.back();
+    expect(state.screen.kind).toBe('list');
+  });
+
+  it('retains a create draft on uncertain save and can reload the confirmed list without replaying the POST', async (): Promise<void> => {
+    const { api, state } = workspace();
+    await state.refreshList();
+    state.create();
+    state.change('name', 'Team skills');
+    state.change('repository_url', 'https://github.com/team/skills');
+    const store = api.create.bind(api);
+    const create = vi.spyOn(api, 'create').mockImplementationOnce(async (definition): Promise<SkillSource> => {
+      await store(definition);
+      throw new NetworkError('Response lost');
+    });
+    await state.save();
+    expect(state.inventory).toMatchObject({ items: [] });
+    expect(editor(state)).toMatchObject({ target: { kind: 'create' }, draft: { name: 'Team skills' }, feedback: { kind: 'uncertain' } });
+    const list = vi.spyOn(api, 'list').mockRejectedValueOnce(new HttpError(503, 'Unavailable', null));
+    await state.refreshList();
+    expect(state.inventory.kind).toBe('failed');
+    expect(editor(state).draft.name).toBe('Team skills');
+    await state.refreshList();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(state.inventory).toMatchObject({ items: [{ revision: 1, draft: { name: 'Team skills', ref: 'main', directory: '.', access: 'public' } }] });
+    expect(editor(state)).toMatchObject({ verifyList: true, feedback: { kind: 'uncertain' } });
+  });
+
+  it.each([false, true])('checks an uncertain replacement without discarding the draft (committed: %s)', async (committed: boolean): Promise<void> => {
+    const { api, source, state } = await opened();
+    const store = api.replace.bind(api);
+    const replace = vi.spyOn(api, 'replace').mockImplementationOnce(async (id, command): Promise<SkillSource> => {
+      if (committed) await store(id, command);
+      throw new NetworkError('Response lost');
+    });
+    state.change('ref', 'release');
+    await state.save();
+    expect(state.canSave).toBe(false);
+
+    await state.reload();
+    expect(editor(state)).toMatchObject({
+      target: { revision: 1 },
+      draft: { ref: 'release' },
+      feedback: { kind: 'uncertain', checked: { draft: { ref: committed ? 'release' : 'main' } } }
+    });
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(state.canSave).toBe(!committed);
+
+    if (committed) state.useChecked();
+    else await state.save();
+    expect(editor(state)).toMatchObject({ target: { id: source.id, revision: 2 }, draft: { ref: 'release' } });
+  });
+
+  it.each([
+    [new AuthenticationRequiredError(), 'signin'],
+    [new HttpError(403, 'raw denied', { detail: 'secret' }), 'forbidden']
+  ] as const)('clears protected data and refuses further requests after access loss: %s', async (failure, access): Promise<void> => {
+    const { api, state } = await opened();
+    state.change('ref', 'private-draft');
+    const replace = vi.spyOn(api, 'replace').mockRejectedValueOnce(failure);
+    const list = vi.spyOn(api, 'list');
+    await state.save();
+    expect(state.access).toBe(access);
+    expect(state.screen).toEqual({ kind: 'list' });
+    expect(state.inventory).not.toHaveProperty('items');
+    expect(state.canCreate).toBe(false);
+    await state.refreshList();
+    await state.save();
+    expect(list).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not disclose inventory or enable create when opening is denied', async (): Promise<void> => {
+    const { api, state } = workspace([storedSkillSource()]);
+    vi.spyOn(api, 'list').mockRejectedValueOnce(new HttpError(401, 'Unauthorized', null));
+    await state.refreshList();
+    expect(state.access).toBe('signin');
+    expect(state.inventory).not.toHaveProperty('items');
+    expect(state.canCreate).toBe(false);
+  });
+
+  it('prevents draft edits, navigation, and duplicate requests while saving', async (): Promise<void> => {
+    const { api, state, source } = await opened();
+    const pending = deferred<SkillSource>();
+    const replace = vi.spyOn(api, 'replace').mockReturnValueOnce(pending.promise);
+    state.change('name', 'Revision draft');
+    const saving = state.save();
+    expect(state.pending).toBe('save');
+    expect(state.canSave).toBe(false);
+    state.change('name', 'Ignored');
+    state.create();
+    await state.back();
+    await state.open(source.id);
+    await state.save();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(editor(state).draft.name).toBe('Revision draft');
+    pending.resolve({ ...source, name: 'Server name', configuration_version: 5 });
+    await saving;
+    expect(state.pending).toBeNull();
+    expect(editor(state)).toMatchObject({ target: { revision: 5 }, draft: { name: 'Server name' }, feedback: { kind: 'saved' } });
+  });
+
+  it('discards late list results after disposal', async (): Promise<void> => {
+    const { api, state } = workspace();
+    const pending = deferred<readonly SkillSource[]>();
+    const list = vi.spyOn(api, 'list').mockReturnValueOnce(pending.promise);
+    const reading = state.refreshList();
+    await Promise.resolve();
+    expect(list).toHaveBeenCalledTimes(1);
+    state.dispose();
+    pending.resolve([storedSkillSource()]);
+    await reading;
+    expect(state.inventory).not.toHaveProperty('items');
+    await state.refreshList();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a late authorization failure after disposal', async (): Promise<void> => {
+    const { api, state } = await opened();
+    const pending = deferred<SkillSource>();
+    vi.spyOn(api, 'replace').mockReturnValueOnce(pending.promise);
+    const saving = state.save();
+    state.dispose();
+    pending.reject(new AuthenticationRequiredError());
+    await saving;
+    expect(state.access).toBeNull();
+    expect(state.screen.kind).toBe('list');
+    expect(state.inventory).not.toHaveProperty('items');
+  });
+});

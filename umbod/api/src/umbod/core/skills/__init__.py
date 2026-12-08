@@ -1,5 +1,5 @@
 from .models import Skill, SkillFile, SkillName
-from .ports import SkillSourceReader, SkillStore
+from .ports import SkillSnapshotStore, SkillSourceReader
 from .sources import (
     GitSkillSource,
     PublishedSkillSnapshot,
@@ -30,7 +30,7 @@ __all__ = [
     "SkillSourceReader",
     "SkillSourceSnapshot",
     "SkillSourceState",
-    "SkillStore",
+    "SkillSnapshotStore",
     "SkillSync",
     "UnpublishedSkillSource",
 ]

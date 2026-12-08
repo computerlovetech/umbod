@@ -28,15 +28,15 @@ describe('contextual workspace navigation', (): void => {
 
   test('administration sidebar shows only administration destinations', (): void => {
     expect(administrationNavigation.map((link): string => link.href)).toEqual([
-      '/admin/connectors', '/admin/access', '/admin/insights/agent-behaviour', '/admin/agent-diagnostics', '/admin/system-settings'
+      '/admin/connectors', '/admin/skill-sources', '/admin/access', '/admin/insights/agent-behaviour', '/admin/agent-diagnostics', '/admin/system-settings'
     ]);
     expect(administrationNavigation.map((link): string | undefined => link.icon)).toEqual([
-      'connectors', 'permissions', 'analytics', 'administration', 'settings'
+      'connectors', 'files', 'permissions', 'analytics', 'administration', 'settings'
     ]);
     expect(administrationNavigation.map((link): string => link.id)).toEqual([
-      'connectors', 'access', 'insights', 'agentDiagnostics', 'systemSettings'
+      'connectors', 'skillSources', 'access', 'insights', 'agentDiagnostics', 'systemSettings'
     ]);
-    expect(new Set(administrationNavigation.map((link): string => link.id)).size).toBe(5);
+    expect(new Set(administrationNavigation.map((link): string => link.id)).size).toBe(6);
     expect(administrationNavigation.filter((link): boolean => link.startsSection === true).map((link): string => link.href)).toEqual([]);
   });
 });

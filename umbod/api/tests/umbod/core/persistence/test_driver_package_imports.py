@@ -134,6 +134,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'is_mcp_client_error',
         'open_anonymous_mcp_initialization',
         'open_official_mcp_registry',
+        'open_public_github_skill_reader',
         'migrate_local_content',
         'AppPersistenceRuntime',
         'ConfiguredPersistenceRuntimeProvider',
@@ -388,6 +389,7 @@ def test_infrastructure_contains_only_approved_io_composition_and_drivers() -> N
         'metrics',
         'persistence',
         'portable_connectors',
+        'skills',
         'telemetry',
     }
 

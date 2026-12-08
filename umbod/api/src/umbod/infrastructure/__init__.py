@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from umbod.infrastructure.mcp_client.client import is_mcp_client_error
     from umbod.infrastructure.mcp_endpoint_access import open_anonymous_mcp_initialization
     from umbod.infrastructure.mcp_registry import open_official_mcp_registry
+    from umbod.infrastructure.skills.composition import open_public_github_skill_reader
     from umbod.infrastructure.metrics.mcp.composition import create_mcp_metrics
     from umbod.infrastructure.metrics.rest.composition import (
         create_rest_metrics_recorder,
@@ -123,6 +124,7 @@ __all__ = [
     "is_mcp_client_error",
     "open_anonymous_mcp_initialization",
     "open_official_mcp_registry",
+    "open_public_github_skill_reader",
     "create_mcp_metrics",
     "create_rest_metrics_recorder",
     "create_rest_metrics_http_server",
@@ -224,6 +226,7 @@ _EXPORTS: dict[str, str] = {
     "is_mcp_client_error": ".mcp_client.client",
     "open_anonymous_mcp_initialization": ".mcp_endpoint_access",
     "open_official_mcp_registry": ".mcp_registry",
+    "open_public_github_skill_reader": ".skills.composition",
     "create_mcp_metrics": ".metrics.mcp.composition",
     "create_rest_metrics_recorder": ".metrics.rest.composition",
     "create_rest_metrics_http_server": ".metrics.rest.composition",

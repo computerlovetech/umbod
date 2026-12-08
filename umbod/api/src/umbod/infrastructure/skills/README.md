@@ -1,0 +1,12 @@
+---
+type: Software Module
+title: GitHub skill snapshots
+description: Read bounded skills and supporting files from one public GitHub commit.
+---
+
+# Files
+
+- [Composition](./composition.py) — Open a request-owned hardened client without ambient credentials.
+- [Snapshot reader](./github.py) — Resolve a GitHub ref, read immutable blobs, and validate skill documents without executing them.
+- [GitHub HTTP](./github_http.py) — Fixed trusted origins, streamed response limits, and typed upstream failures.
+- [Tree planning](./github_tree.py) — Locate skill roots, validate tree entries, and enforce imported file and byte limits before downloading.

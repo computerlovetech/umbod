@@ -19,6 +19,9 @@ import { HttpInstanceConfigurationRoute } from '../instance-configuration-api';
 import { OpenApiConnectorsApi } from '../openapi-connectors-api';
 import { McpEndpointSetupRoute } from '../mcp-endpoint-setup-api';
 import type { McpEndpointSetup } from '../mcp-endpoint-setup';
+import { SkillSourcesRoute } from '../skill-sources/http-route';
+import type { SkillSources } from '../skill-sources/port';
+import type { SkillSourceSync } from '../skill-sources/sync-port.js';
 import { browserTransport, type Transport } from './transport';
 
 
@@ -41,6 +44,7 @@ export class AdminApi {
   readonly portableConnectors: PortableConnectors;
   readonly openApiConnectors: OpenApiConnectorsApi;
   readonly mcpEndpointSetup: McpEndpointSetup;
+  readonly skillSources: SkillSources & SkillSourceSync;
 
   constructor(transport: Transport) {
     this.namespaces = new NamespacesRoute(transport);
@@ -61,6 +65,7 @@ export class AdminApi {
     this.portableConnectors = new PortableConnectorsRoute(transport);
     this.openApiConnectors = new OpenApiConnectorsApi(transport);
     this.mcpEndpointSetup = new McpEndpointSetupRoute(transport);
+    this.skillSources = new SkillSourcesRoute(transport);
   }
 }
 

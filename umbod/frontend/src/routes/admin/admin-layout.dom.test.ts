@@ -58,6 +58,7 @@ const destinations = [
   ['/admin/portable-connectors', 'Connectors', true],
   ['/admin/connectors/example/configuration', 'Connectors', false],
   ['/admin/access/permissions/filesystem', 'Access', true],
+  ['/admin/skill-sources', 'Skill Sources', true],
   ['/admin/insights/logs', 'Insights', true],
   ['/admin/agent-diagnostics', 'Agent diagnostics', true],
   ['/admin/system-settings', 'System settings', true],

@@ -1,9 +1,7 @@
 from .models import Skill
-from .ports import SkillSourceReader, SkillStore
+from .ports import SkillSnapshotStore, SkillSourceReader
 from .sources import (
-    GitSkillSource,
     PublishedSkillSnapshot,
-    SkillImportBaseline,
     SkillImportCandidate,
     SkillImportConflict,
     SkillImportPreview,
@@ -31,21 +29,20 @@ def _diff(before: tuple[Skill, ...], after: tuple[Skill, ...]) -> SkillSnapshotD
 
 
 class SkillSync:
-    def __init__(self, reader: SkillSourceReader, store: SkillStore) -> None:
+    def __init__(self, reader: SkillSourceReader, store: SkillSnapshotStore) -> None:
         self._reader = reader
         self._store = store
 
-    async def configure(
-        self, source_id: str, source: GitSkillSource
-    ) -> SkillImportBaseline:
-        return await self._store.configure_source(source_id, source)
-
     async def prepare(
-        self, source_id: str
+        self, source_id: str, expected_configuration_version: int
     ) -> SkillImportPreview | SkillImportConflict | SkillSourceReadFailure:
         state = await self._store.read_source_state(source_id)
         if state is None:
             return SkillImportConflict.SOURCE_NOT_FOUND
+        if isinstance(state, SkillImportConflict):
+            return state
+        if state.baseline.configuration_version != expected_configuration_version:
+            return SkillImportConflict.STALE_PREVIEW
 
         snapshot = await self._reader.read_snapshot(state.source)
         if isinstance(snapshot, SkillSourceReadFailure):
@@ -66,6 +63,6 @@ class SkillSync:
         )
 
     async def approve(
-        self, candidate_id: str
+        self, source_id: str, candidate_id: str
     ) -> PublishedSkillSnapshot | SkillImportConflict:
-        return await self._store.approve_candidate(candidate_id)
+        return await self._store.approve_candidate(source_id, candidate_id)
