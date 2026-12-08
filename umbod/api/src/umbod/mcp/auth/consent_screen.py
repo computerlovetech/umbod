@@ -171,6 +171,7 @@ def _scope_item(scope: str) -> str:
         "openid": ("Confirm your identity", "Verify your identity for this connection."),
         "profile": ("View your profile", "View your basic profile information."),
         "email": ("View your email address", "View the email address associated with your account."),
+        "groups": ("Read your group memberships", "Umbod uses your memberships to determine your access."),
         "offline_access": ("Maintain access", "Remain connected when you are not actively using the application."),
     }
     label, description = labels.get(
@@ -212,7 +213,7 @@ def create_group_consent_html(
         for group_id in group_ids
     )
     selector = f'''<div class="group-scope">
-<label for="group-scope">Group access</label>
+<label for="group-scope">Use permissions from</label>
 <select id="group-scope" name="group_scope"><option value="all">All my groups</option>{groups}</select>
 </div>'''
     return _consent_document(display, html.escape(action, quote=True), selector)

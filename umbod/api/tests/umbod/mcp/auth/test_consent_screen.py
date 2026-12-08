@@ -3,6 +3,8 @@ import re
 from pathlib import Path
 
 from umbod.mcp.auth.consent_screen import (
+    ConsentInputs,
+    create_group_consent_html,
     create_umbod_consent_html,
     install_umbod_consent_screen,
 )
@@ -70,6 +72,17 @@ def test_umbod_consent_screen_explains_each_requested_scope() -> None:
     assert "View resources made available through Umbod." in html
     assert "Use the access represented by the “custom&lt;scope&gt;” scope." in html
     assert "<code>custom&lt;scope&gt;</code>" in html
+
+
+def test_group_consent_distinguishes_membership_access_from_the_permission_picker() -> None:
+    page = create_group_consent_html(
+        ConsentInputs("client-1", "https://example.com/callback", ["groups"], "txn-1", "csrf-1"),
+        "/consent?group=1", ("admin",), {},
+    )
+
+    assert "Read your group memberships" in page
+    assert '<label for="group-scope">Use permissions from</label>' in page
+    assert '<option value="all">All my groups</option>' in page
 
 
 def test_umbod_consent_screen_preserves_consent_form_and_escapes_client_data() -> None:
