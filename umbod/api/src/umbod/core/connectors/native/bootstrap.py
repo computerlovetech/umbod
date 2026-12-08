@@ -1,13 +1,12 @@
 from collections.abc import Sequence
 from typing import Literal, Protocol
 
-from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
 from umbod.core.configuration import (
     ConnectorConfigurationRegistry,
     ConnectorConfigurationService,
     EncryptedConnectorConfigurationStoreProtocol,
-    EnvironmentConnectorConfigurationSecret,
 )
+from umbod.core.configuration.persistence import TextCipher
 from umbod.core.connectors.native.deployment import (
     CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH_VARIABLE,
     deployment_connector_availability_source_from_environment,
@@ -16,14 +15,6 @@ from umbod.core.connectors.native.plugin import ConnectorPlugin
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.connectors.native.runtime import ConnectorRuntime, assemble_connector_runtime
 from umbod.proxies import Model, is_pydantic_model_class
-
-
-class ConnectorSecuritySettingsPort(Protocol):
-    configuration_secret: str
-
-
-class ConnectorRuntimeSettingsPort(Protocol):
-    connector_security: ConnectorSecuritySettingsPort
 
 
 class ConnectorPluginLoader(Protocol):
@@ -49,7 +40,7 @@ class DefaultConnectorRuntimeFactory:
         self._configuration_store_factory = configuration_store_factory
         self._publishing_store_factory = publishing_store_factory
 
-    async def create(self, settings: ConnectorRuntimeSettingsPort) -> ConnectorRuntime:
+    async def create(self, cipher: TextCipher) -> ConnectorRuntime:
         plugins = self._plugin_loader(False)
         availability = deployment_connector_availability_source_from_environment(
             CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH_VARIABLE
@@ -58,10 +49,7 @@ class DefaultConnectorRuntimeFactory:
         configuration_store = ConnectorConfigurationService(
             registry=_configuration_registry_from_plugins(plugins),
             store=await self._configuration_store_factory(),
-            secret=EnvironmentConnectorConfigurationSecret.from_value(
-                settings.connector_security.configuration_secret
-                or LOCAL_CONNECTOR_CONFIGURATION_SECRET
-            ),
+            cipher=cipher,
         )
         return assemble_connector_runtime(
             plugins=plugins,
@@ -72,14 +60,14 @@ class DefaultConnectorRuntimeFactory:
 
 
 async def create_default_connector_runtime(
-    settings: ConnectorRuntimeSettingsPort,
+    cipher: TextCipher,
     plugin_loader: ConnectorPluginLoader,
     configuration_store_factory: EncryptedConnectorConfigurationStoreFactory,
     publishing_store_factory: ConnectorPublishingStoreFactory,
 ) -> ConnectorRuntime:
     return await DefaultConnectorRuntimeFactory(
         plugin_loader, configuration_store_factory, publishing_store_factory
-    ).create(settings)
+    ).create(cipher)
 
 
 def _configuration_registry_from_plugins(

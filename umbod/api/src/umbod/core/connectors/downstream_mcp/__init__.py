@@ -54,9 +54,6 @@ if TYPE_CHECKING:
     from umbod.core.connectors.downstream_mcp.publishing import (
         DownstreamConnectorPublisher,
     )
-    from umbod.core.connectors.downstream_mcp.security import (
-        resolve_downstream_mcp_credential_secret,
-    )
 
 
 _EXPORT_MODULES = {
@@ -95,7 +92,6 @@ _EXPORT_MODULES = {
     "DownstreamMcpProbe": "probe",
     "ProbeResult": "probe",
     "DownstreamConnectorPublisher": "publishing",
-    "resolve_downstream_mcp_credential_secret": "security",
 }
 
 __all__ = [
@@ -134,7 +130,6 @@ __all__ = [
     "StoreBackedDownstreamCapabilityCatalog",
     "ToolCatalogSnapshot",
     "connection_configuration_from_persisted_models",
-    "resolve_downstream_mcp_credential_secret",
 ]
 
 

@@ -1,3 +1,4 @@
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
 import asyncio
@@ -390,12 +391,15 @@ class AdminConnectorConfigurationJourneyFactory:
         connector: ConnectorReference,
     ) -> AdminConnectorConfigurationJourney:
         try:
+            ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
             context = await public_app.create_runtime_context(
                 config,
                 downstream_client_factory=await create_configured_downstream_client_factory(
                     config.settings, config.persistence_runtime.database,
+                    ciphers=ciphers,
                 ),
                 openapi_adapters=create_configured_openapi_runtime_adapters(config.settings),
+                ciphers=ciphers,
             )
             app = await public_app.build_starlette_app(context)
         except BaseException:

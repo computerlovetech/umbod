@@ -3,7 +3,7 @@ from pydantic import SecretStr
 
 from umbod.core.connectors.downstream_mcp.personal.oauth.callback import CallbackIssuer, GenericRoute, IssuerBinding, IssuerRoute, MissingCallbackIssuer, PresentCallbackIssuer, issuer_callback_uri, issuer_route_key
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import ClaimPersonalOAuthAttempt, PersonalOAuthUnavailable, PublishPersonalOAuthAttempt
-from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 
 from .test_personal_oauth_attempt_persistence import AttemptCase, case as case, publication
 

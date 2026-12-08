@@ -106,7 +106,10 @@ def get_portable_http_authentication(
     database: PortableCatalogDatabase,
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
 ) -> DatabasePortableHttpAuthenticationStore:
-    return DatabasePortableHttpAuthenticationStore(database, factories.settings.connector_security.configuration_secret)
+    ciphers = factories.connector_ciphers
+    return DatabasePortableHttpAuthenticationStore(
+        database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
+    )
 
 
 PortableHttpAuthenticationAccess = Annotated[

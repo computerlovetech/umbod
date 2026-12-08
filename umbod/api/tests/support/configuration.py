@@ -1,4 +1,7 @@
-from umbod.core.configuration.exceptions import ConnectorConfigurationSecretUnavailableError
+from umbod.core.configuration.exceptions import (
+    ConnectorConfigurationDecryptionError,
+    ConnectorConfigurationSecretUnavailableError,
+)
 from umbod.proxies import Model
 
 
@@ -16,6 +19,20 @@ class InMemoryConnectorCurrentConfigurationStore:
         self._configurations.pop(connector_id, None)
 
 
-class UnavailableConnectorConfigurationSecret:
-    def get_secret(self) -> str:
+class PrefixedTestCipher:
+    def encrypt(self, plaintext: str) -> str:
+        return f'test-cipher:{plaintext}'
+
+    def decrypt(self, ciphertext: str) -> str:
+        prefix = 'test-cipher:'
+        if not ciphertext.startswith(prefix):
+            raise ConnectorConfigurationDecryptionError()
+        return ciphertext.removeprefix(prefix)
+
+
+class UnavailableConfigurationCipher:
+    def encrypt(self, plaintext: str) -> str:
+        raise ConnectorConfigurationSecretUnavailableError()
+
+    def decrypt(self, ciphertext: str) -> str:
         raise ConnectorConfigurationSecretUnavailableError()

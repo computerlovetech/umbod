@@ -37,7 +37,3 @@ class EncryptedConnectorConfigurationStoreProtocol(
     Protocol,
 ):
     pass
-
-
-class ConnectorConfigurationSecretProtocol(Protocol):
-    def get_secret(self) -> str: ...

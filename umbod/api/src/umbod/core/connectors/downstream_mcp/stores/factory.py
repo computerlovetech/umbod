@@ -33,7 +33,7 @@ from umbod.core.connectors.downstream_mcp.stores.personal_connections import Def
 
 from umbod.core.activation import ActivationStore, CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.activation.stores.service import CapabilityActivationStoreService
-from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from umbod.core.configuration.persistence import TextCipher
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
@@ -89,31 +89,33 @@ class DownstreamMcpStores:
 
 
 async def create_downstream_mcp_stores(
-    credential_secret: str,
+    cipher: TextCipher,
     database: Database,
+    *,
+    oauth_application_encryption_available: bool,
 ) -> DownstreamMcpStores:
-    personal_tool_access = EncryptedPersonalToolAccessStore(database, AuthenticatedTextCipher(credential_secret))
+    personal_tool_access = EncryptedPersonalToolAccessStore(database, cipher)
     return DownstreamMcpStores(
-        personal_oauth_applications=EncryptedPersonalOAuthApplicationStore(database, AuthenticatedTextCipher(credential_secret), utc_clock) if credential_secret.strip() else UnavailablePersonalOAuthApplicationStore(),
-        personal_oauth_setup=PersonalOAuthSetupStoreService(database, AuthenticatedTextCipher(credential_secret), utc_clock),
-        personal_refresh=EncryptedPersonalRefreshStore(database, AuthenticatedTextCipher(credential_secret), utc_clock),
-        personal_authorization_health=EncryptedPersonalAuthorizationHealthStore(database, AuthenticatedTextCipher(credential_secret)),
+        personal_oauth_applications=(
+            EncryptedPersonalOAuthApplicationStore(database, cipher, utc_clock)
+            if oauth_application_encryption_available
+            else UnavailablePersonalOAuthApplicationStore()
+        ),
+        personal_oauth_setup=PersonalOAuthSetupStoreService(database, cipher, utc_clock),
+        personal_refresh=EncryptedPersonalRefreshStore(database, cipher, utc_clock),
+        personal_authorization_health=EncryptedPersonalAuthorizationHealthStore(database, cipher),
         personal_tool_policies=PersonalToolPolicyStoreService(database, utc_clock, no_downstream_connector_mutation_fault),
         personal_tool_access=personal_tool_access,
-        personal_tool_discovery=PersonalToolDiscoveryStore(database, AuthenticatedTextCipher(credential_secret)),
+        personal_tool_discovery=PersonalToolDiscoveryStore(database, cipher),
         personal_runtime_credentials=personal_tool_access,
-        personal_oauth_configurations=EncryptedPersonalOAuthConfigurationStore(database, AuthenticatedTextCipher(credential_secret)),
-        personal_oauth_attempts=EncryptedPersonalOAuthAttemptStore(
-            database, AuthenticatedTextCipher(credential_secret), utc_clock
-        ),
-        personal_connections=DefinitionBoundPersonalConnectionStore(
-            database, AuthenticatedTextCipher(credential_secret)
-        ),
+        personal_oauth_configurations=EncryptedPersonalOAuthConfigurationStore(database, cipher),
+        personal_oauth_attempts=EncryptedPersonalOAuthAttemptStore(database, cipher, utc_clock),
+        personal_connections=DefinitionBoundPersonalConnectionStore(database, cipher),
         definitions=ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE),
         credentials=EncryptedCredentialStoreService(
             database,
             CONNECTOR_CREDENTIAL_TABLE,
-            AuthenticatedTextCipher(credential_secret),
+            cipher,
         ),
         catalogs=ToolCatalogStoreService(database, TOOL_CATALOG_TABLE),
         health=ConnectorHealthStoreService(database, CONNECTOR_HEALTH_TABLE),
@@ -121,7 +123,7 @@ async def create_downstream_mcp_stores(
         activations=CapabilityActivationStoreService(database, CAPABILITY_ACTIVATION_STATE_TABLE),
         unit_of_work=DownstreamConnectorUnitOfWorkService(
             database,
-            AuthenticatedTextCipher(credential_secret),
+            cipher,
             no_downstream_connector_mutation_fault,
             utc_clock,
         ),

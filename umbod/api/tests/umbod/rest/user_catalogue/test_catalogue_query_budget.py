@@ -12,7 +12,6 @@ from tests.umbod.rest.user_catalogue.query_budget_support import CountingRuntime
 from umbod.config import AppConfig
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
-from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredToolWithoutOutputSchema,
     NoAuthConnectorDefinition,
@@ -27,13 +26,13 @@ from umbod.core.connectors.downstream_mcp.stores import (
     ReplaceToolCatalog,
     SaveConnectorDefinition,
     SaveCredential,
-    create_downstream_mcp_stores,
 )
 from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.user_catalogue import UserCatalogue
 from umbod.rest.authentication.authorization import JwtClaims
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app
@@ -77,10 +76,7 @@ def catalogue_http(
 
 
 async def seed_shared_tools(factories: ConnectorApiDependencyFactories, tool_count: int) -> None:
-    stores = await create_downstream_mcp_stores(
-        downstream_mcp_infrastructure_settings_from_app_config(factories.settings).credential_secret,
-        factories.persistence_runtime.database,
-    )
+    stores = await get_downstream_stores(factories)
     await stores.definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
         connector_id="shared", display_name="Shared", tool_name_prefix="Shared",
         endpoint_url="https://example.invalid/mcp",

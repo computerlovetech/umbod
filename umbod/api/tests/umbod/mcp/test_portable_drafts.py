@@ -25,6 +25,7 @@ from starlette.applications import Starlette
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.application_failures import CapturingApplicationFailures
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import load_app_config_without_env_file
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
@@ -194,9 +195,11 @@ async def _public_app(
         configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False,
         api_base_url=None, persistence_runtime=persistence, auth_provider=provider, telemetry=telemetry,
     )
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(
-        config, downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence.database),
+        config, downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence.database, ciphers=ciphers),
         openapi_adapters=create_configured_openapi_runtime_adapters(settings),
+        ciphers=ciphers,
     )
     return await build_starlette_app(context)
 

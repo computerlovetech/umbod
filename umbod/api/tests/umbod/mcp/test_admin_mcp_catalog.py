@@ -16,7 +16,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, ToolCatalogSnapshot,
     ToolIdentity,
 )
-from umbod.core.connectors.downstream_mcp.stores.factory import create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores.ports import (
     ConnectorDefinitionStore, ToolCatalogStore, ReplaceToolCatalog, SaveConnectorDefinition,
 )

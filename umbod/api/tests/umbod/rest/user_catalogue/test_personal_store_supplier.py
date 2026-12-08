@@ -3,8 +3,10 @@ import asyncio
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, create_downstream_mcp_stores
-from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcpInfrastructureSettings
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
+from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
+from umbod.core.configuration.persistence import TextCipher
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, SaveConnectorDefinition
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.persistence import Database, PersistenceReadiness, PersistenceRuntime
@@ -21,7 +23,8 @@ async def test_cancellation_during_readiness_leaves_runtime_with_application() -
     events: list[str] = []
     readiness = BlockingReadiness(events)
     recording_runtime = RecordingRuntime(runtime, events, readiness)
-    supplier: PersonalCatalogueStoreSupplier = ConfiguredPersonalCatalogueStoreSupplier(APISettings(), recording_runtime)
+    ciphers = ConnectorCiphers.from_settings(APISettings().connector_security)
+    supplier: PersonalCatalogueStoreSupplier = ConfiguredPersonalCatalogueStoreSupplier(ciphers, recording_runtime)
     task = asyncio.create_task(supplier.create())
     try:
         await asyncio.wait_for(readiness.started.wait(), timeout=1)
@@ -29,7 +32,7 @@ async def test_cancellation_during_readiness_leaves_runtime_with_application() -
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=1)
         assert events == ["readiness"]
-        stores = await create_downstream_mcp_stores("test-secret", runtime.database)
+        stores = await create_downstream_mcp_stores_for_test("test-secret", runtime.database)
         await stores.publishing.publish_connector("after-cancellation")
         assert await stores.publishing.is_published("after-cancellation")
     finally:
@@ -52,7 +55,7 @@ class FixedPersonalCatalogueStoreSupplier:
 async def test_fixed_supplier_returns_existing_validated_bundle() -> None:
     runtime = await prepared_inmemory_runtime()
     try:
-        stores = await create_downstream_mcp_stores("test-secret", runtime.database)
+        stores = await create_downstream_mcp_stores_for_test("test-secret", runtime.database)
         fixed = FixedPersonalCatalogueStoreSupplier(stores)
         supplier: PersonalCatalogueStoreSupplier = fixed
         assert await supplier.create() is stores
@@ -127,7 +130,7 @@ class RecordingRuntime:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stage", ["settings", "readiness", "construction", "cancellation"])
+@pytest.mark.parametrize("stage", ["readiness", "construction", "cancellation"])
 async def test_supplier_defers_work_and_propagates_failures_without_retry_or_shutdown(
     monkeypatch: pytest.MonkeyPatch, stage: str,
 ) -> None:
@@ -136,34 +139,27 @@ async def test_supplier_defers_work_and_propagates_failures_without_retry_or_shu
     failure = asyncio.CancelledError(stage) if stage == "cancellation" else RuntimeError(stage)
     recording_runtime = RecordingRuntime(runtime, events, RecordingReadiness(events, stage, failure))
 
-    def settings_from_config(settings: APISettings) -> DownstreamMcpInfrastructureSettings:
-        events.append("settings")
-        if stage == "settings":
-            raise failure
-        return DownstreamMcpInfrastructureSettings(
-            credential_secret="test-secret", tls_verification=True,
-            connection_timeout_seconds=10.0, discovery_timeout_seconds=10.0, oauth_enabled=False,
-        )
+    ciphers = ConnectorCiphers.from_settings(APISettings().connector_security)
 
-    async def construct_stores(secret: str, database: Database) -> DownstreamMcpStores:
+    async def construct_stores(
+        cipher: TextCipher, database: Database, *, oauth_application_encryption_available: bool,
+    ) -> DownstreamMcpStores:
         events.append("construction")
-        assert secret == "test-secret"
+        assert cipher is ciphers.downstream_mcp
+        assert oauth_application_encryption_available
         assert database is runtime.database
         raise failure
 
-    monkeypatch.setattr(store_supplier, "downstream_mcp_infrastructure_settings_from_app_config", settings_from_config)
     monkeypatch.setattr(store_supplier, "create_downstream_mcp_stores", construct_stores)
-    supplier: PersonalCatalogueStoreSupplier = ConfiguredPersonalCatalogueStoreSupplier(APISettings(), recording_runtime)
+    supplier: PersonalCatalogueStoreSupplier = ConfiguredPersonalCatalogueStoreSupplier(ciphers, recording_runtime)
     assert events == []
     try:
         with pytest.raises(type(failure)) as caught:
             await supplier.create()
         assert caught.value is failure
-        expected = ["settings"] if stage == "settings" else ["settings", "readiness"] if stage == "readiness" else [
-            "settings", "readiness", "database", "construction",
-        ]
+        expected = ["readiness"] if stage == "readiness" else ["readiness", "database", "construction"]
         assert events == expected
-        stores = await create_downstream_mcp_stores("test-secret", runtime.database)
+        stores = await create_downstream_mcp_stores_for_test("test-secret", runtime.database)
         await stores.publishing.publish_connector("still-owned-by-app")
         assert await stores.publishing.is_published("still-owned-by-app")
     finally:

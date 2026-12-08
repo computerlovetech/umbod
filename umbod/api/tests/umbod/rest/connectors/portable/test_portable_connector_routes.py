@@ -41,6 +41,7 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
     inactive_connector_snapshot,
 )
 from umbod.core.connectors.portable.managed.http_authentication import PortableHttpAuthenticationKey
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle, PinnedPortableHttpTargets, PinnedPortableSourceUnavailable
@@ -404,7 +405,7 @@ def test_publication_guard_rejects_authentication_revoked_between_preparation_an
     assert admin.client.put(authentication_url, json=_authentication_body(admin), headers=headers).status_code == 204
     assert admin.client.put(admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     recheck = ManagedPortableReadiness.recheck
-    store = DatabasePortableHttpAuthenticationStore(admin.runtime.database, _HTTP_SECRET)
+    store = DatabasePortableHttpAuthenticationStore(admin.runtime.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True)
 
     async def recheck_then_revoke(
         readiness: ManagedPortableReadiness, connector_id: UUID,

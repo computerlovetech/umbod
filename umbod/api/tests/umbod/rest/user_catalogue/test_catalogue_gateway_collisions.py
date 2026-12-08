@@ -25,7 +25,8 @@ from umbod.config import AppConfig
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
-from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
 from umbod.core.connectors.native.registry import ConnectorRegistration
 from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapping
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy

@@ -1,3 +1,4 @@
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
@@ -99,7 +100,8 @@ async def test_proxy_request_scope_does_not_leak_into_flat_root_tools_list(monke
     settings = MCPAppSettings(mcp=MCPSettings(metrics_enabled=False, connector_tool_exposure_mode='flat', downstream_discovery_enabled=False, stateless_http=True, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=True, api_base_url=None, persistence_runtime=persistence_runtime)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings))
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
     principal = Principal(type=PrincipalType.USER, issuer='https://issuer', id='scope-user')
     snapshot = CallerSnapshot(
         caller=CallerContext(
@@ -233,7 +235,8 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     downstream = FastMCP('approval-downstream')
     downstream.tool(name='search_tools')(recorder.search_tools)
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False, api_base_url=None, persistence_runtime=persistence_runtime)
-    context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), openapi_adapters=create_configured_openapi_runtime_adapters(settings))
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), openapi_adapters=create_configured_openapi_runtime_adapters(settings), ciphers=ciphers)
     harness = DownstreamApprovalHarness(context, mutation_adapter, ask_result.policies[0].revision, recorder)
     for group in ('test', settings.mcp.test_user_group):
         context.group_permission_runtime_state.grant_connector(group, CONNECTOR_ID)
@@ -282,7 +285,8 @@ async def test_separate_runtime_contexts_keep_injected_execution_factories_isola
             downstream.tool(name='search_tools')(recorder.search_tools)
             adapters = create_configured_openapi_runtime_adapters(settings)
             config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False, api_base_url=None, persistence_runtime=persistence)
-            context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), openapi_adapters=adapters)
+            ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+            context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), openapi_adapters=adapters, ciphers=ciphers)
             contexts.append(context)
             assert context.mcp.openapi_outbound_http_client_factory is adapters.outbound_http_client_factory
             context.group_permission_runtime_state.grant_connector(settings.mcp.test_user_group, CONNECTOR_ID)

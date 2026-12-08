@@ -27,7 +27,8 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
     validate_arguments,
     validate_contract_schema,
 )
-from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE, GroupCapabilityPermissionKey, GroupCapabilityPermissionRecord
 from umbod.core.persistence import AllFields, DeleteQuery, NoFilter, Query, TransactionMode, Unordered, UpsertCommand

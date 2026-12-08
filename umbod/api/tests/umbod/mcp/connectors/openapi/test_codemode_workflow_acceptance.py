@@ -1,3 +1,4 @@
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.connectors.openapi.discovery_runtime import reconcile_openapi_discovery
 from umbod.core.activation import CAPABILITY_ACTIVATION_STATE_TABLE
@@ -88,7 +89,8 @@ def _unused_connector_operation() -> dict[str, object]:
 async def _build(settings: AppConfig, factory: RecordingOutboundHttpClientFactory, persistence_runtime: PersistenceRuntime) -> FastMCP:
     default_runtime = await create_default_mcp_connector_runtime(settings, persistence_runtime)
     runtime = ConnectorRuntime(connector_registrations=({'id': 'acceptance', 'display_name': 'Acceptance', 'description': 'Acceptance boundary'},), connector_configuration_store=default_runtime.connector_configuration_store, connector_publishing_store=default_runtime.connector_publishing_store, connector_tool_mappings=(ConcreteConnectorToolMapping('acceptance', 'unused', 'Unused', _unused_connector_operation, {}),))
-    return await build_mcp_with_openapi_adapters(settings, configured_mcp_transport_authentication(settings), runtime, (), OpenApiRuntimeAdapters(factory), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence_runtime.database))
+    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+    return await build_mcp_with_openapi_adapters(settings, configured_mcp_transport_authentication(settings), runtime, (), OpenApiRuntimeAdapters(factory), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
 
 async def _build_default(settings: AppConfig, persistence_runtime: PersistenceRuntime) -> FastMCP:
     default_runtime = await create_default_mcp_connector_runtime(settings, persistence_runtime)

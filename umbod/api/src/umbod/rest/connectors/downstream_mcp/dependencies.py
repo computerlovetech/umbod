@@ -59,10 +59,12 @@ class UuidDownstreamConnectorIdGenerator:
 def get_downstream_infrastructure_settings(factories: Factories) -> DownstreamMcpInfrastructureSettings:
     return downstream_mcp_infrastructure_settings_from_app_config(factories.settings)
 
-async def get_downstream_stores(settings: Annotated[DownstreamMcpInfrastructureSettings, Depends(get_downstream_infrastructure_settings)], factories: Factories) -> DownstreamMcpStores:
+async def get_downstream_stores(factories: Factories) -> DownstreamMcpStores:
     await factories.persistence_runtime.readiness.ensure_ready()
+    ciphers = factories.connector_ciphers
     return await create_downstream_mcp_stores(
-        settings.credential_secret, factories.persistence_runtime.database
+        ciphers.downstream_mcp, factories.persistence_runtime.database,
+        oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
     )
 
 def get_personal_oauth_configuration_store(

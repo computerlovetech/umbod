@@ -31,7 +31,8 @@ from umbod.core.connectors.downstream_mcp.management import (
 from umbod.core.connectors.downstream_mcp.models import ConnectorHealthy, OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolPolicyInvalid, ReplacePersonalToolPolicy
 from umbod.core.connectors.downstream_mcp.publishing.service import DownstreamConnectorPublisher
-from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, SaveConnectorDefinition, ToolCatalogFound, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, SaveConnectorDefinition, ToolCatalogFound
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database
 

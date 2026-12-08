@@ -26,6 +26,7 @@ from umbod.core.connectors.portable.managed.capability_descriptions import Datab
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, PortableHttpAuthenticationKey
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import InactiveConnectorSnapshot, PortableConnectorSubmission
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, EffectivePortablePin
@@ -140,7 +141,7 @@ async def test_http_authentication_metadata_and_encrypted_token_survive_sqlite_r
         submission = await _new_submission(database, author, "probe", targets=(_ISSUE_TRACKER,))
         managed = await DatabaseManagedConnectorStore(database).submit(submission)
         assert isinstance(managed, ManagedConnectorReceipt)
-        store = DatabasePortableHttpAuthenticationStore(database, "shared-configuration-secret")
+        store = DatabasePortableHttpAuthenticationStore(database, AuthenticatedTextCipher("shared-configuration-secret"), bearer_encryption_available=True)
         key = PortableHttpAuthenticationKey(managed.connector_id, submission.revision.revision_id, _ISSUE_TRACKER.target_id)
         token = "test-token-must-not-be-in-sqlite"
         selection = BearerPortableHttp(
@@ -153,7 +154,7 @@ async def test_http_authentication_metadata_and_encrypted_token_survive_sqlite_r
 
     reopened = await prepared_sqlite_runtime(path)
     try:
-        store = DatabasePortableHttpAuthenticationStore(reopened.database, "shared-configuration-secret")
+        store = DatabasePortableHttpAuthenticationStore(reopened.database, AuthenticatedTextCipher("shared-configuration-secret"), bearer_encryption_available=True)
         snapshot = await store.read(managed.connector_id)
         assert snapshot.active_revision_id == submission.revision.revision_id
         assert snapshot.configured == {_ISSUE_TRACKER.target_id: saved}

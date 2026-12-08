@@ -12,7 +12,8 @@ from umbod.core.connectors.downstream_mcp.personal.connections import Authorized
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import UnknownPersonalTokenLifetime, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable, PersonalToolResult
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolDiscoveryService, PersonalToolRuntimeService
-from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE
 from umbod.core.persistence import DeleteQuery, NoFilter, TransactionMode
 

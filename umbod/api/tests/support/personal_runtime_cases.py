@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from pydantic import SecretStr
 
-from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from umbod.core.configuration.persistence import AuthenticatedTextCipher, TextCipher
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import (
     AbsentPersonalRefreshToken,
@@ -85,7 +85,11 @@ async def install_authorization(case: RuntimeCase, authorization: Authorized) ->
 
 
 async def _create_runtime_case(database: Database) -> RuntimeCase:
-    bundle = await create_downstream_mcp_stores("runtime-secret", database)
+    return await create_runtime_case_with_cipher(database, AuthenticatedTextCipher("runtime-secret"))
+
+
+async def create_runtime_case_with_cipher(database: Database, cipher: TextCipher) -> RuntimeCase:
+    bundle = await create_downstream_mcp_stores(cipher, database, oauth_application_encryption_available=True)
     definition = OAuthConnectorDefinition(
         connector_id="personal",
         display_name="Personal",
@@ -97,7 +101,7 @@ async def _create_runtime_case(database: Database) -> RuntimeCase:
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         configuration = await install_personal_oauth_configuration(
             session,
-            AuthenticatedTextCipher("runtime-secret"),
+            cipher,
             "personal",
             PersonalOAuthSettings(
                 requested_scopes=("read", "write"),

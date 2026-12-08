@@ -1,3 +1,4 @@
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
 from umbod.core.permissions.factories import create_group_permission_store
@@ -99,7 +100,8 @@ async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Li
         ActivationStatus.ENABLED,
     )
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=connector_runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=LocalConnectorRuntimeStateSourceStrategy(configuration_store, publishing_store), stateless_http=True, api_base_url=None, persistence_runtime=AppPersistenceRuntime(database=persistence_runtime.database, readiness=persistence_runtime.readiness), connector_tool_runtime_state_store=tool_state_store)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings))
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
     context.group_permission_runtime_state.grant_connector('agents', 'echo')
     context.group_permission_runtime_state.grant_tool('agents', 'echo', 'echo_message')
     context.group_permission_runtime_state.grant_capability(

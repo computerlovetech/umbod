@@ -11,6 +11,7 @@ from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.connectors.native.runtime import ConnectorRuntime, ConnectorToolMapping
 from umbod.core.persistence import PersistenceRuntime
 from umbod_sdk.connectors.discovery import load_connector_plugins
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.settings import MCPAppSettings
 
 @dataclass(frozen=True)
@@ -59,7 +60,8 @@ async def resolve_connector_runtime(settings: MCPAppSettings, options: Connector
         return options.connector_runtime
     if _uses_default_connector_runtime(options):
         await persistence_runtime.readiness.ensure_ready()
-        return await DefaultConnectorRuntimeFactory(load_connector_plugins, partial(create_encrypted_connector_configuration_store, persistence_runtime.database), ConfiguredConnectorPublishingStoreFactory(persistence_runtime.database)).create(settings)
+        ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+        return await DefaultConnectorRuntimeFactory(load_connector_plugins, partial(create_encrypted_connector_configuration_store, persistence_runtime.database), ConfiguredConnectorPublishingStoreFactory(persistence_runtime.database)).create(ciphers.configuration)
     return ConnectorRuntime(connector_registrations=cast(Sequence[object], options.connector_registrations or []), connector_configuration_store=options.connector_configuration_store, connector_publishing_store=options.connector_publishing_store, connector_tool_mappings=cast(Sequence[ConnectorToolMapping], options.connector_tool_mappings or []))
 
 def _uses_default_connector_runtime(options: ConnectorRuntimeOptions) -> bool:

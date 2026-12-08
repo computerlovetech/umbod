@@ -29,6 +29,7 @@ from umbod.core.connectors.portable.drafts import DraftReceipt
 from umbod.core.connectors.portable.drafts.schema import SHARED_DRAFT_ID, SHARED_DRAFT_TABLE
 from umbod.core.connectors.portable.managed.catalog import PortableConnectorCatalog
 from umbod.core.connectors.portable.managed.catalog_models import ConfigurationFieldRejection, ManagedConnectorConfiguration, SavedConfiguration
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableSourceUnavailable, read_managed_connector
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
@@ -95,7 +96,7 @@ async def test_switch_adds_tools_to_the_catalog_without_enabling_them(scenario: 
     manifest = scenario.runtime.manifests[BASELINE_SOURCE]
     added = manifest.tools[0].model_copy(update={"operation_name": "new_tool"})
     scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={"tools": (*manifest.tools, added)})
-    projection = DatabasePortableToolProjection(scenario.database, DatabasePortableHttpAuthenticationStore(scenario.database, ""))
+    projection = DatabasePortableToolProjection(scenario.database, DatabasePortableHttpAuthenticationStore(scenario.database, AuthenticatedTextCipher(""), bearer_encryption_available=False))
 
     await scenario.application.apply(EDITOR, command)
 

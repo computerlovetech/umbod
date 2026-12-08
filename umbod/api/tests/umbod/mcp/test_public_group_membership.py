@@ -29,9 +29,10 @@ from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.callers import GroupMembership
 from umbod.core.callers.membership import GroupMembershipResolver
-from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
-from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
@@ -159,8 +160,12 @@ def _register_tagged_capabilities(server: FastMCP) -> None:
 
 
 async def _publish_shared_connector(settings: AppConfig, persistence: PersistenceRuntime) -> None:
-    infrastructure = downstream_mcp_infrastructure_settings_from_app_config(settings)
-    stores = await create_downstream_mcp_stores(infrastructure.credential_secret, persistence.database)
+    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+    stores = await create_downstream_mcp_stores(
+        ciphers.downstream_mcp,
+        persistence.database,
+        oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
+    )
     await stores.definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
         connector_id="weather", display_name="Weather", tool_name_prefix="weather", endpoint_url="https://weather.example/mcp",
     )))

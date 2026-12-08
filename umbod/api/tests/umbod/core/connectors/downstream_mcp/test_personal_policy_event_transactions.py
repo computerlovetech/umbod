@@ -11,7 +11,8 @@ from umbod.core.messaging.stores.schema import EVENT_TABLE, MessagingEventKey, M
 from umbod.core.persistence import Database, DatabaseSession, GeneratedIntegerKeyInsertCommand, Table, TransactionMode
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalToolPolicyStore, ReplacePersonalToolPolicy
-from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, SaveConnectorDefinition, ToolCatalogFound, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, SaveConnectorDefinition, ToolCatalogFound
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 
 

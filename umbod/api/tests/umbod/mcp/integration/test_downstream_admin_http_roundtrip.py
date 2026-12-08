@@ -1,10 +1,12 @@
-from umbod.mcp.runtime_adapters import create_configured_openapi_runtime_adapters
+from umbod.config.connector_encryption import ConnectorCiphers
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.core.persistence import Database
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 from contextlib import AsyncExitStack
+from ssl import SSLContext
 import httpx
 from dataclasses import replace
 from pathlib import Path
@@ -15,13 +17,11 @@ import pytest
 from fastapi import FastAPI
 from fastmcp import Client, FastMCP
 
-from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
-from umbod.infrastructure import DownstreamMcpProxyClient
+from tests.umbod.infrastructure.mcp_client.client_fakes import FastMcpClient
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.tools import ToolResult
 from starlette.applications import Starlette
 from umbod.config import AppConfig, McpConfig
-from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, ProbeCapabilities, ScriptedDownstreamMcpProbe
 from umbod.core.permissions import ConnectorToolRef, SaveGroupPermissionsRequest
 from tests.mcp_fixtures import empty_connector_plugins
@@ -34,17 +34,20 @@ TOOL_NAME = 'lookup_record'
 TOOL_RESULT = {'record': {'id': 7, 'status': 'ready'}}
 DOWNSTREAM_VALIDATION_MESSAGE = 'record_id must identify an active record.'
 DOWNSTREAM_VALIDATION_DETAILS = {'field': 'record_id', 'reason': 'inactive_record'}
+DOWNSTREAM_TEST_BEARER = 'downstream-integration-test-bearer'
 
 class DeterministicDownstream:
 
     def __init__(self) -> None:
         self.invocations: list[dict[str, Any]] = []
+        self.request_headers: list[dict[str, str]] = []
         self.fail = False
         self.server = FastMCP('deterministic-downstream')
         self.server.tool(name=TOOL_NAME)(self._lookup_record)
 
-    def create(self, command: DiscoverDownstreamTools) -> DownstreamMcpProxyClient:
-        return wrap_proxy_client(Client(self.server))
+    def connect(self, endpoint_url: str, tls_verification: SSLContext | bool | str, *, headers: dict[str, str]) -> FastMcpClient:
+        self.request_headers.append(headers)
+        return FastMcpClient(Client(self.server))
 
     async def _lookup_record(self, record_id: int) -> ToolResult:
         self.invocations.append({'record_id': record_id})
@@ -119,7 +122,7 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     admin = await runtime_resources.enter_async_context(httpx.AsyncClient(
         transport=httpx.ASGITransport(app=admin_app), base_url="http://testserver",
     ))
-    created = await admin.post('/api/admin/connectors/mcp', json={'metadata': {'display_name': 'Deterministic downstream', 'capability_description': 'Look up records', 'public_path': '/mcp/proxies/deterministic-downstream'}, 'configuration': {'endpoint_url': 'https://downstream.example.test/mcp', 'auth_mode': 'none'}})
+    created = await admin.post('/api/admin/connectors/mcp', json={'metadata': {'display_name': 'Deterministic downstream', 'capability_description': 'Look up records', 'public_path': '/mcp/proxies/deterministic-downstream'}, 'configuration': {'endpoint_url': 'https://downstream.example.test/mcp', 'auth_mode': 'static_bearer', 'bearer_token': DOWNSTREAM_TEST_BEARER}})
     assert created.status_code == 201
     connector_id = created.json()['connector_id']
     published = await admin.put(f'/api/admin/connectors/mcp/{connector_id}/publication')
@@ -128,7 +131,12 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     assert enabled.status_code == 200
     await _grant_permission(base.database, connector_id)
     downstream = DeterministicDownstream()
-    context = await public_app.create_runtime_context(config, downstream_client_factory=downstream, openapi_adapters=create_configured_openapi_runtime_adapters(settings))
+    monkeypatch.setattr('umbod.infrastructure.mcp_client.shared_connection.create_shared_mcp_client', downstream.connect)
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    downstream_client_factory = await create_configured_downstream_client_factory(
+        settings, base.database, ciphers=ciphers,
+    )
+    context = await public_app.create_runtime_context(config, downstream_client_factory=downstream_client_factory, openapi_adapters=create_configured_openapi_runtime_adapters(settings), ciphers=ciphers)
     return DownstreamHttpJourney(await public_app.build_starlette_app(context), token, admin, connector_id, downstream, context)
 
 @pytest.mark.asyncio
@@ -137,12 +145,15 @@ async def test_admin_registered_downstream_tool_roundtrips_through_public_mcp_ht
     async with journey.app.router.lifespan_context(journey.app):
         journey.grant_permissions()
         async with Client(journey.transport()) as client:
-            tools = {tool.name for tool in await client.list_tools()}
+            tools = await client.list_tools()
             result = await client.call_tool('Deterministic_downstream_lookup_record', {'record_id': 7})
-    assert 'Deterministic_downstream_lookup_record' in tools
+    assert 'Deterministic_downstream_lookup_record' in {tool.name for tool in tools}
     assert result.is_error is False
     assert result.structured_content == TOOL_RESULT
     assert journey.downstream.invocations == [{'record_id': 7}]
+    assert journey.downstream.request_headers
+    assert all(headers == {'Authorization': f'Bearer {DOWNSTREAM_TEST_BEARER}'} for headers in journey.downstream.request_headers)
+    assert DOWNSTREAM_TEST_BEARER not in repr((tools, result))
 
 @pytest.mark.asyncio
 async def test_downstream_validation_failure_reaches_the_public_mcp_client(runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

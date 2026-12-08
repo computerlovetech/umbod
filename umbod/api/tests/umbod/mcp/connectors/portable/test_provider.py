@@ -32,6 +32,7 @@ from starlette.types import Receive, Scope, Send
 from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, HttpTransport, RawHttpResponse
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
@@ -77,6 +78,7 @@ from umbod.core.connectors.portable.managed.http_authentication import (
     PortableHttpAuthenticationKey,
     UnauthenticatedPortableHttp,
 )
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import (
     InactiveConnectorSnapshot,
@@ -282,7 +284,7 @@ async def _submitted_connector(database: Database, guest: _Runtime) -> UUID:
     assert isinstance(submitted, ManagedConnectorReceipt)
     connector_id = submitted.connector_id
     if guest.targets:
-        await DatabasePortableHttpAuthenticationStore(database, _HTTP_SECRET).put(
+        await DatabasePortableHttpAuthenticationStore(database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True).put(
             PortableHttpAuthenticationKey(connector_id, revision.receipt.revision_id, _HTTP_TARGET.target_id), _HTTP_AUTHENTICATION,
         )
     catalog = DatabaseManagedConnectorCatalogStore(database)
@@ -482,6 +484,7 @@ async def _session(
             runtime_permissions=permissions,
         )
         await reloader.reload_group_permissions()
+        ciphers = ConnectorCiphers.from_settings(settings.connector_security)
         server = await build_mcp_with_openapi_adapters(
             settings,
             UnauthenticatedMcpTransport() if anonymous else AuthenticatedMcpTransport(auth),
@@ -496,8 +499,10 @@ async def _session(
             persistence,
             telemetry=create_configured_mcp_telemetry(settings),
             downstream_client_factory=await create_configured_downstream_client_factory(
-                settings, database
+                settings, database,
+                ciphers=ciphers,
             ),
+            ciphers=ciphers,
         )
         if not anonymous:
             await server.managed_portable_tool_provider.reconcile()
@@ -760,7 +765,7 @@ async def test_portable_http_post_rechecks_revoked_authentication_before_sending
         result = await session.client.call_tool(name, {})
         assert result.structured_content == {"result": 200}
         assert portable_http_upstream == [_HTTP_REQUEST]
-        authentication = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        authentication = DatabasePortableHttpAuthenticationStore(session.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True)
         pin = await authentication.read(session.connector_id)
 
         create_transport = http_execution.create_bound_portable_https_transport
@@ -818,7 +823,7 @@ async def test_portable_http_only_sends_anonymous_requests_for_explicitly_config
     monkeypatch.setattr(http_execution, "create_bound_portable_https_transport", create_transport)
     async with _session(monkeypatch, "exact", live_http=True) as session:
         name = session.public_name("hallo_world")
-        authentication = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        authentication = DatabasePortableHttpAuthenticationStore(session.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True)
         pin = await authentication.read(session.connector_id)
         key = PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, "slack")
         await authentication.put(key, UnauthenticatedPortableHttp(
@@ -839,10 +844,10 @@ async def test_portable_http_wrong_key_denies_invocation_without_egress(
 ) -> None:
     async with _session(monkeypatch, "connector", live_http=True) as session:
         name = session.public_name("hallo_world")
-        store = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        store = DatabasePortableHttpAuthenticationStore(session.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True)
         snapshot = await store.read(session.connector_id)
         key = PortableHttpAuthenticationKey(session.connector_id, snapshot.active_revision_id, "slack")
-        await DatabasePortableHttpAuthenticationStore(session.database, "wrong-key").put(key, _HTTP_AUTHENTICATION)
+        await DatabasePortableHttpAuthenticationStore(session.database, AuthenticatedTextCipher("wrong-key"), bearer_encryption_available=True).put(key, _HTTP_AUTHENTICATION)
 
         rejected = await session.client.call_tool(name, {}, raise_on_error=False)
 
@@ -863,7 +868,7 @@ async def test_portable_http_ask_cannot_be_replayed_after_authentication_replace
         pending = await session.client.session.call_tool(name, {}, allow_input_required=True)
         assert isinstance(pending, mt.InputRequiredResult)
         assert not portable_http_upstream
-        authentication = DatabasePortableHttpAuthenticationStore(session.database, _HTTP_SECRET)
+        authentication = DatabasePortableHttpAuthenticationStore(session.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True)
         pin = await authentication.read(session.connector_id)
         await authentication.put(PortableHttpAuthenticationKey(session.connector_id, pin.active_revision_id, "slack"), _HTTP_AUTHENTICATION)
         approval = {"connector_approval": mt.ElicitResult(action="accept", content={"value": True})}

@@ -2,7 +2,6 @@ from collections.abc import Callable
 from functools import partial
 from uuid import UUID
 
-from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
 from umbod.config.identity_policy import filesystem_managed_issuer
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.administrator import (
@@ -19,10 +18,9 @@ from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCa
 from umbod.core.configuration import (
     ConnectorConfigurationService,
     ConnectorCurrentConfigurationStore,
-    EnvironmentConnectorConfigurationSecret,
 )
+from umbod.core.configuration.persistence import TextCipher
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
-from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
@@ -54,6 +52,7 @@ from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.infrastructure import create_filesystem_namespace_management
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.tools import McpObservedToolRegistrar
 
@@ -82,16 +81,14 @@ class _DeferredNamespaceManagement:
 
 
 async def _native_configuration_store(
-    runtime: ConnectorRuntime, registry: ConnectorRegistry, settings: MCPAppSettings, database: Database,
+    runtime: ConnectorRuntime, registry: ConnectorRegistry, cipher: TextCipher, database: Database,
 ) -> ConnectorCurrentConfigurationStore:
     if runtime.connector_configuration_store is not None:
         return runtime.connector_configuration_store
     return ConnectorConfigurationService(
         registry=ConnectorConfigurationSchemaRegistryAdapter(registry),
         store=await create_encrypted_connector_configuration_store(database),
-        secret=EnvironmentConnectorConfigurationSecret.from_value(
-            settings.connector_security.configuration_secret or LOCAL_CONNECTOR_CONFIGURATION_SECRET
-        ),
+        cipher=cipher,
     )
 
 
@@ -100,13 +97,15 @@ async def register_configured_administrator_tools(
     settings: MCPAppSettings,
     runtime: ConnectorRuntime,
     persistence_runtime: PersistenceRuntime,
+    *,
+    ciphers: ConnectorCiphers,
 ) -> None:
     database = persistence_runtime.database
     group_permissions = await create_group_permission_store(database)
     openapi = await ConfiguredOpenApiConnectorStoreFactory(database).create()
     downstream = await create_downstream_mcp_stores(
-        downstream_mcp_infrastructure_settings_from_app_config(settings).credential_secret,
-        database,
+        ciphers.downstream_mcp, database,
+        oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
     )
     native = InMemoryConnectorRegistry(
         runtime.connector_registrations,
@@ -118,7 +117,7 @@ async def register_configured_administrator_tools(
         publishing = await create_connector_publishing_store(database)
     native_permissions = compose_native_permission_catalog(
         NativeCapabilityCatalog.from_registry(native), native,
-        await _native_configuration_store(runtime, native, settings, database),
+        await _native_configuration_store(runtime, native, ciphers.configuration, database),
         publishing, activations,
     )
     permission_targets = compose_connector_permission_catalog(

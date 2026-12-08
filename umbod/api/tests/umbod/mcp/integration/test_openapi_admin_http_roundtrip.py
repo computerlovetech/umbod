@@ -1,3 +1,4 @@
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.core.activation import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.connectors.openapi.stores import CATALOG_OPERATION_TABLE, CATALOG_SOURCE_TABLE, CONNECTOR_TABLE, CURRENT_CATALOG_HEADER_TABLE, OpenApiConnectorStoreService
@@ -132,7 +133,8 @@ async def test_admin_openapi_connector_roundtrips_through_public_mcp_http(runtim
     assert enabled.status_code == 200
     await _grant_permission(base.database, connector_id)
     outbound_factory = RecordingOutboundHttpClientFactory()
-    context = await public_app.create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(settings, config.persistence_runtime.database), openapi_adapters=OpenApiRuntimeAdapters(outbound_factory))
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    context = await public_app.create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=OpenApiRuntimeAdapters(outbound_factory), ciphers=ciphers)
     context.group_permission_runtime_state.grant_tool('engineering', connector_id, 'getItem')
     app = await public_app.build_starlette_app(context)
     code = f'execute_openapi(connector_id="{connector_id}", operation_id="getItem", path={{"item_id": "item-7"}}, query={{"expand": "supplier"}}, headers={{"X-Trace": "trace-9"}}, body={{"state": "missing"}})'

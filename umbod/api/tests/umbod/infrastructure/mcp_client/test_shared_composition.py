@@ -6,7 +6,6 @@ from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcp
 
 def infrastructure_settings() -> DownstreamMcpInfrastructureSettings:
     return DownstreamMcpInfrastructureSettings(
-        credential_secret="test-credential-secret",
         tls_verification=True,
         connection_timeout_seconds=10.0,
         discovery_timeout_seconds=17.0,

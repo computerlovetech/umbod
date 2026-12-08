@@ -33,10 +33,10 @@ from umbod.core.connectors.downstream_mcp.refresh import (
     RefreshSkipReason,
     RefreshSucceeded,
 )
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
     SaveCredential,
-    create_downstream_mcp_stores,
 )
 
 

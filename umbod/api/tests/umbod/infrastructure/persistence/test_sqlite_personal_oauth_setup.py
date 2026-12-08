@@ -7,7 +7,8 @@ from tests.support.personal_oauth_setup import SETUP_CALLBACK, install_setup_val
 from umbod.core.connectors.downstream_mcp.management import PublishDownstreamConnectorAggregate
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import PersonalOAuthSetupQuery, SetupValidated
-from umbod.core.connectors.downstream_mcp.stores import SaveConnectorDefinition, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import SaveConnectorDefinition
 
 
 @pytest.mark.asyncio

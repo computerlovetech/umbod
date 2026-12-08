@@ -15,7 +15,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.applications.models imp
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthSettings, DynamicConfidentialOAuthClient, ReplacePersonalOAuthConfiguration
 from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate
-from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_applications import EncryptedPersonalOAuthApplicationStore
 
 

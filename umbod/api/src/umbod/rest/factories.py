@@ -1,7 +1,6 @@
 from umbod.build_identity import UMBOD_RELEASE
 from umbod.http_metadata import HttpMetadataMiddleware
 from starlette.types import ASGIApp
-from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.capabilities.descriptions.factories import (
     ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory as InfrastructureConnectorCapabilityDescriptionOverrideStoreFactory,
@@ -36,7 +35,6 @@ from umbod.core.capabilities.descriptions import (
 from umbod.core.configuration import (
     ConnectorConfigurationService,
     ConnectorCurrentConfigurationStore,
-    EnvironmentConnectorConfigurationSecret,
 )
 from umbod.core.connectors.native.configuration_adapter import (
     ConnectorConfigurationSchemaRegistryAdapter,
@@ -59,7 +57,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
     EncryptedCredentialStore,
     ToolCatalogStore,
 )
-from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from umbod.core.configuration.persistence import TextCipher
 from umbod.core.connectors.downstream_mcp.stores.catalogs import ToolCatalogStoreService
 from umbod.core.connectors.downstream_mcp.stores.credentials import (
     EncryptedCredentialStoreService,
@@ -79,9 +77,7 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.connectors.openapi.stores import OpenApiConnectorStore
 from umbod.core.permissions import GroupPermissionStore
-from umbod.core.connectors.downstream_mcp.adapters.settings import (
-    downstream_mcp_infrastructure_settings_from_app_config,
-)
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.rest.settings import APISettings
 
 
@@ -252,6 +248,7 @@ class ConnectorApiDependencyFactories:
         downstream_mcp_catalog_store: DownstreamMcpCatalogStoreFactory,
         downstream_mcp_health_store: DownstreamMcpHealthStoreFactory,
         personal_catalogue_stores: "PersonalCatalogueStoreSupplier",
+        connector_ciphers: ConnectorCiphers,
         openapi_json_import_max_bytes: int,
         settings: APISettings,
         persistence_runtime: PersistenceRuntime,
@@ -279,6 +276,7 @@ class ConnectorApiDependencyFactories:
         self.downstream_mcp_catalog_store = downstream_mcp_catalog_store
         self.downstream_mcp_health_store = downstream_mcp_health_store
         self.personal_catalogue_stores = personal_catalogue_stores
+        self.connector_ciphers = connector_ciphers
         self.openapi_json_import_max_bytes = openapi_json_import_max_bytes
 
     def validate_startup(self) -> None:
@@ -296,10 +294,11 @@ class ConnectorApiDependencyFactories:
         connector_registry = ConfiguredConnectorRegistryFactory(
             *connector_registrations
         )
+        connector_ciphers = ConnectorCiphers.from_settings(settings.connector_security)
         return cls(
             connector_registry=connector_registry,
             connector_current_configuration_store=ConfiguredConnectorCurrentConfigurationStoreFactory(
-                settings, connector_registry, persistence_runtime.database
+                connector_ciphers.configuration, connector_registry, persistence_runtime.database
             ),
             connector_publishing_store=ConfiguredConnectorPublishingStoreFactory(
                 persistence_runtime.database
@@ -320,7 +319,7 @@ class ConnectorApiDependencyFactories:
                 persistence_runtime.database
             ),
             downstream_mcp_credential_store=ConfiguredDownstreamMcpCredentialStoreFactory(
-                settings, persistence_runtime.database
+                connector_ciphers.downstream_mcp, persistence_runtime.database
             ),
             downstream_mcp_catalog_store=ConfiguredDownstreamMcpCatalogStoreFactory(
                 persistence_runtime.database
@@ -329,8 +328,9 @@ class ConnectorApiDependencyFactories:
                 persistence_runtime.database
             ),
             personal_catalogue_stores=ConfiguredPersonalCatalogueStoreSupplier(
-                settings, persistence_runtime
+                connector_ciphers, persistence_runtime
             ),
+            connector_ciphers=connector_ciphers,
             openapi_json_import_max_bytes=settings.openapi_connectors.json_import_max_bytes,
             settings=settings,
             persistence_runtime=persistence_runtime,
@@ -400,11 +400,11 @@ class ConfiguredConnectorRegistryFactory:
 class ConfiguredConnectorCurrentConfigurationStoreFactory:
     def __init__(
         self,
-        settings: APISettings,
+        cipher: TextCipher,
         connector_registry: ConnectorRegistryFactory,
         database: Database,
     ) -> None:
-        self.settings = settings
+        self.cipher = cipher
         self.connector_registry = connector_registry
         self.database = database
         self._store: ConnectorConfigurationService | None = None
@@ -418,10 +418,7 @@ class ConfiguredConnectorCurrentConfigurationStoreFactory:
                 store=await create_encrypted_connector_configuration_store(
                     self.database
                 ),
-                secret=EnvironmentConnectorConfigurationSecret.from_value(
-                    self.settings.connector_security.configuration_secret
-                    or LOCAL_CONNECTOR_CONFIGURATION_SECRET
-                ),
+                cipher=self.cipher,
             )
         return self._store
 
@@ -489,16 +486,15 @@ class ConfiguredDownstreamMcpDefinitionStoreFactory:
 
 
 class ConfiguredDownstreamMcpCredentialStoreFactory:
-    def __init__(self, settings: APISettings, database: Database) -> None:
-        self.settings = settings
+    def __init__(self, cipher: TextCipher, database: Database) -> None:
+        self.cipher = cipher
         self.database = database
 
     def create(self) -> EncryptedCredentialStore:
-        settings = downstream_mcp_infrastructure_settings_from_app_config(self.settings)
         return EncryptedCredentialStoreService(
             self.database,
             CONNECTOR_CREDENTIAL_TABLE,
-            AuthenticatedTextCipher(settings.credential_secret),
+            self.cipher,
         )
 
 

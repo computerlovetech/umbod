@@ -22,6 +22,7 @@ from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_a
     ConnectorToolMapping,
     InMemoryConnectorPublishingStore,
 )
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.operations import AdministratorAccess
 from umbod.core.agent_tokens import (
@@ -127,11 +128,13 @@ async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> 
         assert oauth is not None
         composite = create_public_agent_auth(oauth, create_agent_credential_verifier(runtime.database))
         invocations: list[str] = []
+        ciphers = ConnectorCiphers.from_settings(settings.connector_security)
         server = await build_mcp_with_openapi_adapters(
             settings, AuthenticatedMcpTransport(composite), await _connector_runtime(invocations), (),
             create_configured_openapi_runtime_adapters(settings), runtime,
             telemetry=create_configured_mcp_telemetry(settings),
-            downstream_client_factory=await create_configured_downstream_client_factory(settings, runtime.database),
+            downstream_client_factory=await create_configured_downstream_client_factory(settings, runtime.database, ciphers=ciphers),
+            ciphers=ciphers,
         )
 
         @server.tool(meta={"connector_id": "slack", "operation_name": "read"})

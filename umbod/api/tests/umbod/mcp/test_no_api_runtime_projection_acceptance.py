@@ -1,3 +1,4 @@
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
 import asyncio
@@ -12,7 +13,8 @@ from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.callers import GroupMembership
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
-from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
@@ -39,7 +41,8 @@ async def test_http_without_api_url_consumes_durable_permission_description_and_
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=('groups',))
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=None, connector_publishing_store=None, connector_tool_mappings=[])
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=True, api_base_url=None, persistence_runtime=persistence, group_permission_runtime_state=permissions)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings))
+    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
     app = await build_starlette_app(context)
     health = context.mcp.runtime_projection_health
     assert not health.ready

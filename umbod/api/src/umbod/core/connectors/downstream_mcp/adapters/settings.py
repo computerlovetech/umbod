@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..personal.connections import PersonalIdentityPolicy
-from umbod.core.connectors.downstream_mcp.security import resolve_downstream_mcp_credential_secret
 
 if TYPE_CHECKING:
     from umbod.config import AppConfig
@@ -27,7 +26,6 @@ def personal_identity_policy_from_app_config(settings: AppConfig) -> PersonalIde
 
 @dataclass(frozen=True)
 class DownstreamMcpInfrastructureSettings:
-    credential_secret: str
     tls_verification: bool
     connection_timeout_seconds: float
     discovery_timeout_seconds: float
@@ -38,7 +36,6 @@ def downstream_mcp_infrastructure_settings_from_app_config(
     settings: AppConfig,
 ) -> DownstreamMcpInfrastructureSettings:
     return DownstreamMcpInfrastructureSettings(
-        credential_secret=resolve_downstream_mcp_credential_secret(settings.connector_security),
         tls_verification=True,
         connection_timeout_seconds=10.0,
         discovery_timeout_seconds=settings.mcp.downstream_discovery_timeout_seconds,

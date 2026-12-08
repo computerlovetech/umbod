@@ -12,9 +12,6 @@ from starlette.routing import Mount
 from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime
 from tests.umbod.rest.user_catalogue.query_budget_support import CountingRuntime, QueryCounts
 from umbod.config import AppConfig
-from umbod.core.connectors.downstream_mcp.adapters.settings import (
-    downstream_mcp_infrastructure_settings_from_app_config,
-)
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorHealthy,
     ConnectorUnhealthy,
@@ -32,12 +29,12 @@ from umbod.core.connectors.downstream_mcp.stores import (
     ReplaceToolCatalog,
     SaveConnectorDefinition,
     SaveConnectorHealth,
-    create_downstream_mcp_stores,
 )
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.rest.connectors.dependencies import get_connector_publishing_store
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 
@@ -58,8 +55,7 @@ def inventory_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     runtime = CountingRuntime(create_inmemory_runtime(), counts)
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
     with TestClient(create_app_with_dependency_factories(factories)) as client:
-        secret = downstream_mcp_infrastructure_settings_from_app_config(settings).credential_secret
-        stores = client.portal.call(create_downstream_mcp_stores, secret, runtime.database)
+        stores = client.portal.call(get_downstream_stores, factories)
         yield client, stores, counts
 
 

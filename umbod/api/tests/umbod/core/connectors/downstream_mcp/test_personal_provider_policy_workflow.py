@@ -34,7 +34,7 @@ from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCo
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import PersonalOAuthProviderFailure, PersonalOAuthUnavailable
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.service import PersonalOAuthCallbackService, PersonalOAuthService
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import DynamicPublicOAuthClient, PersonalOAuthSettings, PreconfiguredConfidentialOAuthClient, PreconfiguredPublicOAuthClient, ReplacePersonalOAuthConfiguration
-from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 
 from .test_personal_oauth_attempt_persistence import AttemptCase, case as case
 

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 from fastapi import Depends, HTTPException, Request, status
-from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService, EnvironmentConnectorConfigurationSecret
+from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService
 from umbod.core.activation import (
     ActivationPort,
     ActivationStore,
@@ -58,8 +57,11 @@ def get_openapi_candidate_importer() -> OpenApiCandidateImporter:
 
 async def get_openapi_configuration_port(factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]) -> OpenApiConfigurationPort:
     await factories.persistence_runtime.readiness.ensure_ready()
-    settings = factories.settings
-    service = ConnectorConfigurationService(registry=ConnectorConfigurationRegistry({'openapi': OpenApiBearerConfiguration}), store=await create_encrypted_connector_configuration_store(factories.persistence_runtime.database), secret=EnvironmentConnectorConfigurationSecret.from_value(settings.connector_security.configuration_secret or LOCAL_CONNECTOR_CONFIGURATION_SECRET))
+    service = ConnectorConfigurationService(
+        registry=ConnectorConfigurationRegistry({'openapi': OpenApiBearerConfiguration}),
+        store=await create_encrypted_connector_configuration_store(factories.persistence_runtime.database),
+        cipher=factories.connector_ciphers.configuration,
+    )
     return OpenApiConfigurationAdapter(service)
 
 def get_openapi_tool_catalog(store: Annotated[OpenApiConnectorStore, Depends(get_openapi_connector_store)], activation_store: Annotated[ActivationStore, Depends(get_capability_activation_store)]) -> OpenApiConnectorToolCatalog:

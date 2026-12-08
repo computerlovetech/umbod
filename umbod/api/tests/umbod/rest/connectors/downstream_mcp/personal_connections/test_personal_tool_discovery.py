@@ -17,7 +17,8 @@ from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalP
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import AbsentPersonalRefreshToken, ExpiringPersonalToken, PersonalOAuthGrant, authorize_personal_grant
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeAuthorizationQuery, PersonalToolInventory
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationQuery
-from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, DownstreamMcpStores, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, DownstreamMcpStores
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.personal_oauth import create_personal_oauth_app
 from umbod.rest.factories import ConnectorApiDependencyFactories

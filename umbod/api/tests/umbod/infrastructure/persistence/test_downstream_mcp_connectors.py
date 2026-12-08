@@ -14,7 +14,6 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
 from umbod.core.connectors.downstream_mcp.stores.personal_connections import EncryptedPersonalConnectionStore
 from umbod.core.persistence import AllFields, NoFilter, Query, Unordered
 from umbod.core.connectors.downstream_mcp.stores.schema import PERSONAL_CONNECTION_TABLE
-from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcpInfrastructureSettings
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorHealthy,
     DiscoveredToolWithoutOutputSchema,
@@ -24,6 +23,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     ToolCatalogSnapshot,
     ToolIdentity,
 )
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import (
     ConnectorDefinitionFound,
     ConnectorHealthFound,
@@ -34,29 +34,19 @@ from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorHealth,
     SaveCredential,
     ToolCatalogFound,
-    create_downstream_mcp_stores,
 )
 from umbod.infrastructure.persistence.schema_preparation import prepare_application_schema
 from umbod.infrastructure.persistence.sqlite.factories import create_unpooled_sqlite_database
 
 
-def infrastructure_settings() -> DownstreamMcpInfrastructureSettings:
-    return DownstreamMcpInfrastructureSettings(
-        credential_secret="test-credential-secret",
-        tls_verification=True,
-        connection_timeout_seconds=10.0,
-        discovery_timeout_seconds=17.0,
-    )
-
-
 @pytest.mark.asyncio
 async def test_store_composition_creates_request_owned_bundles(tmp_path: Path) -> None:
-    settings = infrastructure_settings()
+    credential_secret = "test-credential-secret"
     database_path = str(tmp_path / "connectors.sqlite3")
     database = create_unpooled_sqlite_database(database_path, create_parent_dirs=True)
     await prepare_application_schema(database)
-    first_stores = await create_downstream_mcp_stores(settings.credential_secret, database)
-    second_stores = await create_downstream_mcp_stores(settings.credential_secret, database)
+    first_stores = await create_downstream_mcp_stores(credential_secret, database)
+    second_stores = await create_downstream_mcp_stores(credential_secret, database)
     assert first_stores is not second_stores
     assert first_stores.definitions is not second_stores.definitions
     assert first_stores.credentials is not second_stores.credentials
@@ -107,7 +97,7 @@ async def test_store_composition_creates_request_owned_bundles(tmp_path: Path) -
 
     reopened_database = create_unpooled_sqlite_database(database_path, create_parent_dirs=False)
     third_stores = await create_downstream_mcp_stores(
-        settings.credential_secret, reopened_database
+        credential_secret, reopened_database
     )
     for stores in (second_stores, third_stores):
         assert await stores.definitions.get(query) == ConnectorDefinitionFound(

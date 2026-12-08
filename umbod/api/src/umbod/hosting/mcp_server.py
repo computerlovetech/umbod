@@ -26,6 +26,7 @@ from umbod.mcp.public_app import (
     create_runtime_context,
     load_configured_public_app_config,
 )
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.runtime_adapters import (
     create_configured_downstream_client_factory,
     create_configured_openapi_runtime_adapters,
@@ -80,13 +81,15 @@ async def serve_configured_mcp(
             if shutdown_requested.is_set():
                 return
             async with asyncio.timeout(30):
+                ciphers = ConnectorCiphers.from_settings(settings.connector_security)
                 downstream_clients = await create_configured_downstream_client_factory(
-                    settings, config.persistence_runtime.database
+                    settings, config.persistence_runtime.database, ciphers=ciphers,
                 )
                 context = await create_runtime_context(
                     config,
                     downstream_client_factory=downstream_clients,
                     openapi_adapters=create_configured_openapi_runtime_adapters(settings),
+                    ciphers=ciphers,
                 )
                 application = await build_starlette_app_with_shared_persistence(context)
                 configure_app(application)

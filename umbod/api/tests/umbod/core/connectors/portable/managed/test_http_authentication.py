@@ -8,6 +8,8 @@ import pytest
 from pydantic import SecretStr
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.configuration import PrefixedTestCipher, UnavailableConfigurationCipher
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts,
@@ -83,7 +85,7 @@ async def test_identical_authentication_put_and_reapproval_each_get_a_new_versio
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     await authentication.put(fixture.key, _AUTHENTICATION)
     first = (await authentication.read(fixture.connector_id)).configured[_TARGET]
     await authentication.put(fixture.key, _AUTHENTICATION)
@@ -108,7 +110,7 @@ async def test_authentication_settings_do_not_follow_revision_switch_and_waiting
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     await authentication.put(fixture.key, _AUTHENTICATION)
     next_revision = await PortableConnectorDrafts(DatabaseDraftStore(fixture.database)).save_revision(
         fixture.author, fixture.receipt.draft_id, fixture.receipt.revision_id, "new source",
@@ -149,7 +151,7 @@ async def test_authentication_store_rejects_undeclared_target_mutations() -> Non
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     undeclared = PortableHttpAuthenticationKey(fixture.connector_id, fixture.receipt.revision_id, "not_declared")
 
     with pytest.raises(PortableHttpAuthenticationError) as rejected_write:
@@ -166,7 +168,7 @@ async def test_connector_deletion_removes_stored_authentication() -> None:
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     await authentication.put(fixture.key, _AUTHENTICATION)
     await DatabaseManagedConnectorDeletion(fixture.database).delete(fixture.connector_id)
 
@@ -181,7 +183,7 @@ async def test_connector_deletion_removes_stored_authentication() -> None:
 async def test_authentication_read_exit_failure_takes_precedence_over_lookup_rejection(
     catalog_database: Database, connector_exists: bool, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    authentication = DatabasePortableHttpAuthenticationStore(catalog_database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(catalog_database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     connector_id = uuid4()
     error_type: type[Exception] = ManagedConnectorNotFound
     if connector_exists:
@@ -227,7 +229,7 @@ async def test_authentication_read_propagates_unrelated_session_value_error(
 
     monkeypatch.setattr(catalog_database, "read_session", failing_read_session)
     with pytest.raises(ValueError, match=r"^Unrelated session failure$") as failure:
-        await DatabasePortableHttpAuthenticationStore(catalog_database, _SECRET).read(uuid4())
+        await DatabasePortableHttpAuthenticationStore(catalog_database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True).read(uuid4())
     assert failure.value is error
 
 
@@ -237,7 +239,7 @@ async def test_authentication_read_rejects_malformed_metadata_without_exposing_v
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     async with fixture.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.insert(MANAGED_HTTP_AUTHENTICATION_TABLE, InsertCommand(row=ManagedHttpAuthenticationRow(
             connector_id=str(fixture.connector_id), revision_id=str(fixture.receipt.revision_id), target_id=_TARGET,
@@ -258,7 +260,7 @@ async def test_bearer_authentication_returns_no_token_if_the_read_session_fails(
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     await authentication.put(fixture.key, _AUTHENTICATION)
     version = (await authentication.read(fixture.connector_id)).configured[_TARGET].version
     read_session = fixture.database.read_session
@@ -284,7 +286,7 @@ async def test_authentication_read_operations_propagate_cancellation(
 ) -> None:
     runtime = create_inmemory_runtime()
     fixture = PortableHttpAuthenticationKey(uuid4(), uuid4(), _TARGET)
-    authentication = DatabasePortableHttpAuthenticationStore(runtime.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     started = Event()
     blocked = Event()
     read_session = runtime.database.read_session
@@ -312,21 +314,45 @@ async def test_authentication_read_operations_propagate_cancellation(
 
 
 @pytest.mark.asyncio
-async def test_bearer_authentication_fails_closed_with_the_wrong_key() -> None:
+async def test_bearer_round_trip_uses_the_injected_cipher() -> None:
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, _SECRET)
+    authentication = DatabasePortableHttpAuthenticationStore(
+        fixture.database, PrefixedTestCipher(), bearer_encryption_available=True,
+    )
+    await authentication.put(fixture.key, _AUTHENTICATION)
+
+    saved = await authentication.read(fixture.connector_id)
+    assert await authentication.bearer_token_for(fixture.key, saved.configured[_TARGET].version) == SecretStr(_TOKEN)
+
+    legacy = DatabasePortableHttpAuthenticationStore(
+        fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True,
+    )
+    assert not (await legacy.read(fixture.connector_id)).ready
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("secret", "available"), [("wrong-key", True), (_SECRET, False)])
+async def test_bearer_authentication_fails_closed_when_encryption_is_unusable(secret: str, available: bool) -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database)
+    authentication = DatabasePortableHttpAuthenticationStore(
+        fixture.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True,
+    )
     await authentication.put(fixture.key, _AUTHENTICATION)
     saved = await authentication.read(fixture.connector_id)
-    wrong_key = DatabasePortableHttpAuthenticationStore(fixture.database, "wrong-key")
+    unavailable = DatabasePortableHttpAuthenticationStore(
+        fixture.database, AuthenticatedTextCipher(secret), bearer_encryption_available=available,
+    )
 
     assert saved.ready
-    unreadable = await wrong_key.read(fixture.connector_id)
+    unreadable = await unavailable.read(fixture.connector_id)
     assert not unreadable.ready
     assert unreadable.configured[_TARGET].authentication.authentication_type == "bearer"
     with pytest.raises(PortableHttpAuthorizationUnavailable) as failure:
-        await wrong_key.bearer_token_for(fixture.key, saved.configured[_TARGET].version)
+        await unavailable.bearer_token_for(fixture.key, saved.configured[_TARGET].version)
 
     assert not str(failure.value)
     assert failure.value.__context__ is failure.value.__cause__ is None
@@ -337,7 +363,9 @@ async def test_bearer_requires_a_configured_secret_but_none_does_not() -> None:
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     fixture = await _prepare(runtime.database)
-    authentication = DatabasePortableHttpAuthenticationStore(fixture.database, "")
+    authentication = DatabasePortableHttpAuthenticationStore(
+        fixture.database, UnavailableConfigurationCipher(), bearer_encryption_available=False,
+    )
 
     with pytest.raises(PortableHttpAuthenticationError) as failure:
         await authentication.put(fixture.key, _AUTHENTICATION)

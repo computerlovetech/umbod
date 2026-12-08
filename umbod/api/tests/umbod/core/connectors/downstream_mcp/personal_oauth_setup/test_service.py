@@ -19,7 +19,8 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import Dy
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.models import DiscoverPersonalOAuthSetup, PersonalOAuthSetupDiscovery, PersonalOAuthSetupScopeMismatch, PersonalOAuthSetupValidation, ValidatePersonalOAuthSetup
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.service import PersonalOAuthSetupService
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.state import CompletePersonalOAuthSetup, PersonalOAuthSetupConflict, PersonalOAuthSetupQuery, PersonalOAuthSetupRequired, SetupFailed, SetupInProgress, SetupRequired, SetupValidated, StartPersonalOAuthSetup
-from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, SaveConnectorDefinition, create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, SaveConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import PersonalOAuthSetupStoreService
 from umbod.core.invocation.diagnostics import DownstreamHttpResponse, NoDownstreamResponse
 

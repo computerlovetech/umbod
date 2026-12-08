@@ -139,7 +139,7 @@ from umbod.mcp.connectors.openapi import DatabaseGroupPermissionReaderFactory, b
 from umbod.mcp.connectors.openapi.inventory import read_openapi_tool_inventory
 from umbod.mcp.connectors.openapi.discovery_runtime import initialize_openapi_discovery, reconcile_openapi_discovery
 from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, ConnectorStorePair, HttpConnectorRuntimeStateSourceStrategy, LocalConnectorRuntimeStateSourceStrategy, StoreBackedConnectorRuntimeStateSourceStrategy, resolve_connector_runtime_state_source_strategy
-from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PostgreSQLConnectorStoreConfig, SQLiteConnectorStoreConfig, load_server_app_config
 from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
@@ -158,11 +158,14 @@ OpenApiCodemodeDiscoveryExposureMode = Literal['codemode']
 OPENAPI_CODEMODE_DISCOVERY_EXPOSURE_MODES: frozenset[OpenApiCodemodeDiscoveryExposureMode] = frozenset({'codemode'})
 
 async def build_mcp(settings: MCPAppSettings, auth_provider: MCPAuthProvider | None, runtime: ConnectorRuntime, persistence_runtime: PersistenceRuntime, *runtime_state: RuntimeStateArgument) -> FastMCP:
-    downstream_client_factory = await create_configured_downstream_client_factory(settings, persistence_runtime.database)
+    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+    downstream_client_factory = await create_configured_downstream_client_factory(
+        settings, persistence_runtime.database, ciphers=ciphers,
+    )
     authentication = UnauthenticatedMcpTransport() if auth_provider is None else AuthenticatedMcpTransport(auth_provider)
-    return await build_mcp_with_openapi_adapters(settings, authentication, runtime, runtime_state, create_configured_openapi_runtime_adapters(settings), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=downstream_client_factory)
+    return await build_mcp_with_openapi_adapters(settings, authentication, runtime, runtime_state, create_configured_openapi_runtime_adapters(settings), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=downstream_client_factory, ciphers=ciphers)
 
-async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authentication: McpTransportAuthentication, runtime: ConnectorRuntime, runtime_state: tuple[RuntimeStateArgument, ...], openapi_adapters: OpenApiRuntimeAdapters, persistence_runtime: PersistenceRuntime, *, telemetry: McpTelemetryDependencies, downstream_client_factory: DownstreamClientFactory) -> FastMCP:
+async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authentication: McpTransportAuthentication, runtime: ConnectorRuntime, runtime_state: tuple[RuntimeStateArgument, ...], openapi_adapters: OpenApiRuntimeAdapters, persistence_runtime: PersistenceRuntime, *, telemetry: McpTelemetryDependencies, downstream_client_factory: DownstreamClientFactory, ciphers: ConnectorCiphers) -> FastMCP:
     auth_provider = fastmcp_authentication_provider(authentication)
     (requested_tool_state, group_permission_runtime_state) = _resolve_runtime_state(runtime_state)
     await persistence_runtime.readiness.ensure_ready()
@@ -220,7 +223,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     mcp.capability_activation_store = await create_capability_activation_store(persistence_runtime.database)
     mcp.group_permission_reader_factory = DatabaseGroupPermissionReaderFactory(persistence_runtime.database)
     mcp.permission_group_claim = settings.mcp.permission_group_claim
-    mcp.openapi_configuration_secret = settings.connector_security.configuration_secret or LOCAL_CONNECTOR_CONFIGURATION_SECRET
+    mcp.openapi_configuration_cipher = ciphers.configuration
     openapi_config = settings.openapi_connectors
     mcp.openapi_execution_timeout_seconds = openapi_config.execution_read_timeout_seconds
     mcp.openapi_execution_maximum_response_bytes = openapi_config.json_import_max_bytes
@@ -230,6 +233,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     if settings.feature_toggles.mcp_administrator_enabled and settings.mcp_administrator.hosting == 'shared':
         await register_configured_administrator_tools(
             McpObservedToolRegistrar(mcp, publisher), settings, runtime, persistence_runtime,
+            ciphers=ciphers,
         )
     filesystem_callers = CurrentFilesystemCallerCapture(
         mcp,
@@ -252,13 +256,14 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     signals.tool_inventory_observed.send(await read_openapi_tool_inventory(await mcp.openapi_connector_store_factory.create()))
     shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
-    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures)
+    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers)
     if portable_pool is not None and group_permission_runtime_state is not None:
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
         portable_authority = PersistedPortableToolAuthority(mcp, membership_source, group_permission_runtime_state.group_claim_fields)
         portable_http_authentication = DatabasePortableHttpAuthenticationStore(
-            persistence_runtime.database, settings.connector_security.configuration_secret,
+            persistence_runtime.database, ciphers.portable_http,
+            bearer_encryption_available=ciphers.bearer_encryption_available,
         )
         portable_execution = PortableToolExecution(
             persistence_runtime.database, portable_authority, portable_pool, portable_caller,
@@ -297,10 +302,11 @@ def _unrestricted_shared_capability(_context: AuthContext) -> bool:
     return True
 
 
-async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure]) -> None:
+async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers) -> None:
     infrastructure_settings = downstream_mcp_infrastructure_settings_from_app_config(settings)
     stores = await create_downstream_mcp_stores(
-        infrastructure_settings.credential_secret, database
+        ciphers.downstream_mcp, database,
+        oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
     )
     discovery = create_downstream_mcp_discovery(infrastructure_settings, create_downstream_mcp_probe(infrastructure_settings, stores.credentials))
     discovery_runtime = create_downstream_discovery_runtime(
@@ -381,12 +387,13 @@ async def load_configured_public_app_config(settings: AppConfig) -> PublicAppCon
             configured_source_strategy = StoreBackedConnectorRuntimeStateSourceStrategy()
         else:
             raise TypeError('unsupported connector store configuration')
-        return PublicAppConfig(settings=settings, connector_runtime=await DefaultConnectorRuntimeFactory(load_connector_plugins, partial(create_encrypted_connector_configuration_store, persistence_runtime.database), ConfiguredConnectorPublishingStoreFactory(persistence_runtime.database)).create(settings), source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=configured_source_strategy, stateless_http=settings.mcp.stateless_http, api_base_url=private_api_base_url or api_base_url or None, persistence_runtime=persistence_runtime, telemetry=create_configured_mcp_telemetry(settings))
+        ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+        return PublicAppConfig(settings=settings, connector_runtime=await DefaultConnectorRuntimeFactory(load_connector_plugins, partial(create_encrypted_connector_configuration_store, persistence_runtime.database), ConfiguredConnectorPublishingStoreFactory(persistence_runtime.database)).create(ciphers.configuration), source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=configured_source_strategy, stateless_http=settings.mcp.stateless_http, api_base_url=private_api_base_url or api_base_url or None, persistence_runtime=persistence_runtime, telemetry=create_configured_mcp_telemetry(settings))
     except BaseException:
         await persistence_runtime.shutdown()
         raise
 
-async def create_runtime_context(config: PublicAppConfig, *, downstream_client_factory: DownstreamClientFactory, openapi_adapters: OpenApiRuntimeAdapters) -> PublicAppRuntimeContext:
+async def create_runtime_context(config: PublicAppConfig, *, downstream_client_factory: DownstreamClientFactory, openapi_adapters: OpenApiRuntimeAdapters, ciphers: ConnectorCiphers) -> PublicAppRuntimeContext:
     install_umbod_consent_screen()
     source_strategy = resolve_connector_runtime_state_source_strategy(config.source_stores, config.configured_source_strategy)
     connector_tool_runtime_state_store = config.connector_tool_runtime_state_store if config.connector_tool_runtime_state_store is not None else InMemoryConnectorToolRuntimeStateStore()
@@ -395,7 +402,7 @@ async def create_runtime_context(config: PublicAppConfig, *, downstream_client_f
         group_permission_runtime_state = InMemoryGroupConnectorToolPermissions(group_claim_fields=(config.settings.mcp.permission_group_claim,))
     authentication = await _public_transport_authentication(config)
     persistence_runtime = config.persistence_runtime
-    mcp = await build_mcp_with_openapi_adapters(config.settings, authentication, config.connector_runtime, (connector_tool_runtime_state_store, group_permission_runtime_state), openapi_adapters, persistence_runtime, telemetry=config.telemetry, downstream_client_factory=downstream_client_factory)
+    mcp = await build_mcp_with_openapi_adapters(config.settings, authentication, config.connector_runtime, (connector_tool_runtime_state_store, group_permission_runtime_state), openapi_adapters, persistence_runtime, telemetry=config.telemetry, downstream_client_factory=downstream_client_factory, ciphers=ciphers)
     return PublicAppRuntimeContext(mcp=mcp, http_app=create_mcp_http_app(mcp, path=_MCP_HTTP_PATH, stateless_http=config.stateless_http, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES), telemetry=config.telemetry, settings=config.settings, connector_runtime=config.connector_runtime, connector_tool_runtime_state_store=connector_tool_runtime_state_store, group_permission_runtime_state=group_permission_runtime_state, target_stores=ConnectorStorePair(connector_configuration_store=config.connector_runtime.connector_configuration_store, connector_publishing_store=config.connector_runtime.connector_publishing_store), source_strategy=source_strategy, api_base_url=config.api_base_url, persistence_runtime=persistence_runtime)
 
 async def _public_transport_authentication(config: PublicAppConfig) -> McpTransportAuthentication:

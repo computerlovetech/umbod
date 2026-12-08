@@ -15,14 +15,10 @@ from umbod.core.configuration.models import (
     ConnectorConfigurationResult,
     EncryptedConnectorConfiguration,
 )
-from umbod.core.configuration.persistence.crypto import (
-    _configuration_plain_json,
-    _decrypt,
-    _encrypt,
-)
+from umbod.core.configuration.persistence.cipher import TextCipher
+from umbod.core.configuration.persistence.crypto import _configuration_plain_json
 from umbod.core.configuration.ports import (
     ConnectorConfigurationRegistryProtocol,
-    ConnectorConfigurationSecretProtocol,
     EncryptedConnectorConfigurationStoreProtocol,
 )
 
@@ -34,11 +30,11 @@ class ConnectorConfigurationService:
         self,
         registry: ConnectorConfigurationRegistryProtocol,
         store: EncryptedConnectorConfigurationStoreProtocol,
-        secret: ConnectorConfigurationSecretProtocol,
+        cipher: TextCipher,
     ) -> None:
         self.registry = registry
         self.store = store
-        self.secret = secret
+        self._cipher = cipher
 
     async def configure_connector(
         self,
@@ -60,8 +56,7 @@ class ConnectorConfigurationService:
         return await self.get_connector_configuration(connector_id, schema)
 
     async def save_current_configuration(self, connector_id: str, configuration: Model) -> None:
-        secret_value = self.secret.get_secret()
-        ciphertext = _encrypt(_configuration_plain_json(configuration), secret_value)
+        ciphertext = self._cipher.encrypt(_configuration_plain_json(configuration))
         await self.store.save_encrypted_configuration(
             EncryptedConnectorConfiguration(
                 connector_id=connector_id,
@@ -78,8 +73,7 @@ class ConnectorConfigurationService:
         encrypted = await self.store.get_encrypted_configuration(connector_id)
         if encrypted is None:
             raise ConnectorConfigurationNotFoundError(connector_id)
-        secret_value = self.secret.get_secret()
-        decrypted = _decrypt(encrypted.ciphertext, secret_value)
+        decrypted = self._cipher.decrypt(encrypted.ciphertext)
         try:
             configuration_data = json.loads(decrypted)
         except json.JSONDecodeError as error:

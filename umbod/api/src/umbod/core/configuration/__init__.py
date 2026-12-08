@@ -21,10 +21,8 @@ from umbod.core.configuration.models import (
 from umbod.core.configuration.persistence import (
     ConnectorConfigurationRegistry,
     ConnectorConfigurationRegistryProtocol,
-    ConnectorConfigurationSecretProtocol,
     ConnectorConfigurationService,
     EncryptedConnectorConfigurationStoreProtocol,
-    EnvironmentConnectorConfigurationSecret,
 )
 from umbod.core.configuration.ports import ConnectorCurrentConfigurationStore
 
@@ -37,14 +35,12 @@ __all__ = [
     "ConnectorConfigurationRegistry",
     "ConnectorConfigurationRegistryProtocol",
     "ConnectorConfigurationResult",
-    "ConnectorConfigurationSecretProtocol",
     "ConnectorConfigurationSecretUnavailableError",
     "ConnectorConfigurationService",
     "ConnectorConfigurationValidationError",
     "ConnectorCurrentConfigurationStore",
     "EncryptedConnectorConfiguration",
     "EncryptedConnectorConfigurationStoreProtocol",
-    "EnvironmentConnectorConfigurationSecret",
     "UnknownConnectorConfigurationError",
     "configuration_fields_from_schema",
     "masked_configuration_dump",

@@ -16,7 +16,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import Un
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthQuery, PersonalAuthorizationHealthUnavailable, RejectPersonalAuthorization
 from umbod.core.connectors.downstream_mcp.personal.connections.models import Authorized, CanonicalPrincipal, SetPersonalConnectionEnabled
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeUnavailable
-from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores.personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
 from umbod.core.connectors.downstream_mcp.stores.schema import PERSONAL_CONNECTION_TABLE, PersonalConnectionRecord, PersonalConnectionRecordKey
 from umbod.core.persistence import AllFields, DatabaseSession, NoFilter, PersistenceOperationError, Query, TransactionMode, Unordered, UpsertCommand

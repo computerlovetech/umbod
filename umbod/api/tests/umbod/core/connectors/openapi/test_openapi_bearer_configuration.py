@@ -3,7 +3,8 @@ from umbod.core.configuration.persistence.stores.service import EncryptedConnect
 from tests.persistence_runtime import create_inmemory_runtime
 import pytest
 from pydantic import SecretStr
-from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService, EnvironmentConnectorConfigurationSecret
+from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.openapi.management import OpenApiBearerConfiguration, OpenApiConfigurationAdapter
 from umbod.core.connectors.openapi.execution import BearerOpenApiRequestAuthenticator, OutboundRequest, TrustedBearerAuthorization
 pytestmark = pytest.mark.asyncio
@@ -13,7 +14,7 @@ def _request() -> OutboundRequest:
 
 def _adapter() -> tuple[OpenApiConfigurationAdapter, EncryptedConnectorConfigurationStoreService]:
     store = EncryptedConnectorConfigurationStoreService(create_inmemory_runtime().database, CONNECTOR_CONFIGURATION_TABLE)
-    service = ConnectorConfigurationService(registry=ConnectorConfigurationRegistry({'openapi': OpenApiBearerConfiguration}), store=store, secret=EnvironmentConnectorConfigurationSecret.from_value('test-secret'))
+    service = ConnectorConfigurationService(registry=ConnectorConfigurationRegistry({'openapi': OpenApiBearerConfiguration}), store=store, cipher=AuthenticatedTextCipher('test-secret'))
     return (OpenApiConfigurationAdapter(service), store)
 
 @pytest.mark.parametrize('token', ['token-value', 'token with spaces'])

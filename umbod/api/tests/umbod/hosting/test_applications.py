@@ -149,9 +149,13 @@ async def test_mcp_overrides_preserve_configured_defaults(
     assert selected.telemetry.metrics_recorder is configured.telemetry.metrics_recorder
     assert selected.telemetry.metrics_server_factory is configured.telemetry.metrics_server_factory
     assert result is build.return_value
-    downstream.assert_awaited_once_with(settings, configured.persistence_runtime.database)
+    selected_ciphers = context.await_args.kwargs["ciphers"]
+    downstream.assert_awaited_once_with(settings, configured.persistence_runtime.database, ciphers=selected_ciphers)
     openapi.assert_called_once_with(settings)
-    assert context.await_args.kwargs == dict(downstream_client_factory=downstream.return_value, openapi_adapters=openapi.return_value)
+    assert context.await_args.kwargs == dict(
+        downstream_client_factory=downstream.return_value, openapi_adapters=openapi.return_value,
+        ciphers=selected_ciphers,
+    )
     load.assert_awaited_once_with(settings)
     configured.persistence_runtime.shutdown.assert_not_awaited()
 

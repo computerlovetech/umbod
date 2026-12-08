@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import SecretStr
 
 from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
-from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from umbod.core.configuration.persistence import TextCipher
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.messaging.discovery_events import connector_discovery_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
@@ -35,10 +35,10 @@ from .schema import (
 
 
 class DatabasePortableHttpAuthenticationStore:
-    def __init__(self, database: Database, configuration_secret: str) -> None:
+    def __init__(self, database: Database, cipher: TextCipher, *, bearer_encryption_available: bool) -> None:
         self._database = database
-        self._configuration_secret_available = bool(configuration_secret.strip())
-        self._cipher = AuthenticatedTextCipher(configuration_secret)
+        self._cipher = cipher
+        self._bearer_encryption_available = bearer_encryption_available
 
     async def read(self, connector_id: UUID) -> PortableHttpAuthenticationSnapshot:
         try:
@@ -141,13 +141,13 @@ class DatabasePortableHttpAuthenticationStore:
     ) -> str:
         if not isinstance(authentication, BearerPortableHttp):
             return ""
-        if not self._configuration_secret_available:
+        if not self._bearer_encryption_available:
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.SECRET_UNAVAILABLE)
         scope = _secret_scope(target, authentication.origin, version)
         return self._cipher.encrypt(scope + authentication.bearer_token.get_secret_value())
 
     def _unprotect_token(self, row: ManagedHttpAuthenticationRow) -> SecretStr:
-        if not self._configuration_secret_available:
+        if not self._bearer_encryption_available:
             raise PortableHttpAuthorizationUnavailable()
         try:
             plaintext = self._cipher.decrypt(row.encrypted_bearer_token)

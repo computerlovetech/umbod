@@ -32,13 +32,13 @@ from umbod.core.connectors.downstream_mcp.models import (
     ToolIdentity,
 )
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import (
     ConnectorIdQuery,
     DownstreamMcpStores,
     ReplaceToolCatalog,
     SaveConnectorDefinition,
     SaveCredential,
-    create_downstream_mcp_stores,
 )
 from umbod.core.invocation import (
     ConnectorInvocation,

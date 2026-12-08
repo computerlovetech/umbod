@@ -20,6 +20,7 @@ from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.http_metadata import HttpMetadataStarlette
 from umbod.infrastructure import open_portable_draft_validator
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.administrator.authorization import current_administrator_is_authorized
 from umbod.mcp.administrator.composition import register_configured_administrator_tools
 from umbod.mcp.auth import MCPAuthProviderFactory
@@ -98,7 +99,10 @@ async def build_administrator_mcp(
     await persistence_runtime.readiness.ensure_ready()
     registrar = McpObservedToolRegistrar(mcp, McpInvocationPublisher(signals))
     if settings.feature_toggles.mcp_administrator_enabled:
-        await register_configured_administrator_tools(registrar, settings, runtime, persistence_runtime)
+        await register_configured_administrator_tools(
+            registrar, settings, runtime, persistence_runtime,
+            ciphers=ConnectorCiphers.from_settings(settings.connector_security),
+        )
     if authoring_available:
         register_portable_drafts(
             mcp, registrar, database,

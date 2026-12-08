@@ -5,8 +5,10 @@ from dataclasses import dataclass
 from typing import Any
 import pytest
 from umbod_sdk.connectors.proxies import Model
-from umbod.core.configuration import ConnectorConfigurationDecryptionError, ConnectorConfigurationNotFoundError, ConnectorConfigurationPermissionError, ConnectorConfigurationRegistry, ConnectorConfigurationSecretUnavailableError, ConnectorConfigurationService, ConnectorConfigurationValidationError, EnvironmentConnectorConfigurationSecret, UnknownConnectorConfigurationError
-from tests.support.configuration import UnavailableConnectorConfigurationSecret
+from umbod.core.configuration import ConnectorConfigurationDecryptionError, ConnectorConfigurationNotFoundError, ConnectorConfigurationPermissionError, ConnectorConfigurationRegistry, ConnectorConfigurationSecretUnavailableError, ConnectorConfigurationService, ConnectorConfigurationValidationError, UnknownConnectorConfigurationError
+from umbod.core.configuration.models import EncryptedConnectorConfiguration
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from tests.support.configuration import PrefixedTestCipher, UnavailableConfigurationCipher
 
 class SlackConfiguration(Model):
     name: str = 'Acme'
@@ -181,7 +183,36 @@ async def test_stored_configuration_is_revalidated_before_being_supplied() -> No
     with pytest.raises(ConnectorConfigurationValidationError):
         await changed_service.get_connector_configuration('slack', ChangedSlackConfiguration)
 
+@pytest.mark.asyncio
+async def test_configuration_round_trip_uses_the_injected_cipher() -> None:
+    store = EncryptedConnectorConfigurationStoreService(create_inmemory_runtime().database, CONNECTOR_CONFIGURATION_TABLE)
+    service = ConnectorConfigurationService(
+        ConnectorConfigurationRegistry(schemas={'slack': SlackConfiguration}), store, PrefixedTestCipher(),
+    )
+    configuration = SlackConfiguration(allowed_channel_ids=['configured-channel'])
+    await service.save_current_configuration('slack', configuration)
+
+    encrypted = await store.get_encrypted_configuration('slack')
+    assert encrypted is not None and encrypted.ciphertext.startswith('test-cipher:')
+    assert await service.get_current_configuration('slack') == configuration
+
+
+@pytest.mark.asyncio
+async def test_existing_v1_ciphertext_remains_readable(configuration_service: ConnectorConfigurationService) -> None:
+    await configuration_service.store.save_encrypted_configuration(EncryptedConnectorConfiguration(
+        connector_id='slack',
+        ciphertext=(
+            'djEAAQIDBAUGBwgJCgsMDQ4P8-WwvGDFy81dRh4z3Tmc--_X4bikKl74fgqFndMhujfSkHez1PaeNVzer'
+            '--YJL5mvLWDTY6151iZ-My0dbWcChjUPpDiaxwpn3tG6xxpS2PkZstoUrUObMF-1g=='
+        ),
+    ))
+
+    assert await configuration_service.get_current_configuration('slack') == SlackConfiguration(
+        allowed_channel_ids=['legacy-channel'],
+    )
+
+
 def _service(secret: str | None, dependencies: ServiceDependencies | None=None) -> ConnectorConfigurationService:
     resolved_dependencies = dependencies or ServiceDependencies(ConnectorConfigurationRegistry(schemas={'slack': SlackConfiguration}), EncryptedConnectorConfigurationStoreService(create_inmemory_runtime().database, CONNECTOR_CONFIGURATION_TABLE))
-    configuration_secret = EnvironmentConnectorConfigurationSecret.from_value(secret) if secret is not None else UnavailableConnectorConfigurationSecret()
-    return ConnectorConfigurationService(registry=resolved_dependencies.registry, store=resolved_dependencies.store, secret=configuration_secret)
+    cipher = AuthenticatedTextCipher(secret) if secret is not None else UnavailableConfigurationCipher()
+    return ConnectorConfigurationService(registry=resolved_dependencies.registry, store=resolved_dependencies.store, cipher=cipher)

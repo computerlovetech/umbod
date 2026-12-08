@@ -10,6 +10,7 @@ description: "Operator settings, validation and conversion into runtime applicat
 - [__init__.py](./__init__.py) — Package exports.
 - [app.py](./app.py) — Assembles module-owned runtime settings and coordinates cross-feature validation.
 - [build.py](./build.py) — Operator-to-runtime assembly, S3 backend selection, and local content directory normalization.
+- [connector_encryption.py](./connector_encryption.py) — Shared API and MCP selection of ciphers for saved connector credentials.
 - [defaults.py](./defaults.py) — Configuration defaults.
 - [derive.py](./derive.py) — Configuration loading.
 - [group_membership.py](./group_membership.py) — Loads provider mapping rules and registered Umbod group IDs for caller resolution.

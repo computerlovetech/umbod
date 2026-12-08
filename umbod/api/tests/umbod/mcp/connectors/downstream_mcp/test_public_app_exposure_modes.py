@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 from tests.support.application_failures import CapturingApplicationFailures
+from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
@@ -83,7 +84,8 @@ async def _build_public_mcp(exposure_mode: str, input_schema: dict[str, Any] | N
     recorder = DownstreamInvocationRecorder()
     settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     connector_runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
-    return (await build_mcp_with_openapi_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), create_configured_openapi_runtime_adapters(settings), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder), recorder)
+    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+    return (await build_mcp_with_openapi_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), create_configured_openapi_runtime_adapters(settings), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)
 
 @pytest.mark.asyncio
 async def test_public_apps_observe_existing_collisions_at_startup_with_independent_fingerprints() -> None:
@@ -116,10 +118,12 @@ async def test_public_apps_observe_existing_collisions_at_startup_with_independe
                 connector_tool_mappings=[],
             )
             recorder = DownstreamInvocationRecorder()
+            ciphers = ConnectorCiphers.from_settings(settings.connector_security)
             await build_mcp_with_openapi_adapters(
                 settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None),
                 create_configured_openapi_runtime_adapters(settings), persistence,
                 telemetry=telemetry, downstream_client_factory=recorder,
+                ciphers=ciphers,
             )
             event, = captures.events
             assert event.kind is ApplicationFailureKind.DOWNSTREAM_CAPABILITY_COLLISION

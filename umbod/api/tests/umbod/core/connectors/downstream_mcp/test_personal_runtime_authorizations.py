@@ -46,9 +46,9 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import (
     PersonalRefreshCommand,
     ReservePersonalRefresh,
 )
+from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
-    create_downstream_mcp_stores,
 )
 from umbod.core.connectors.downstream_mcp.stores import personal_runtime_authorizations
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configuration_schema import (
