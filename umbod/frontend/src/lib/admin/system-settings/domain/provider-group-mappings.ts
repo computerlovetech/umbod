@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
-const literalString = z.string().refine((value): boolean => /[^\p{White_Space}\u001c-\u001f]/u.test(value), 'Must not be blank');
+const literalString = z.string()
+  .refine((value): boolean => /[^\p{White_Space}\u001c-\u001f]/u.test(value), 'Must not be blank')
+  .refine((value): boolean => !/[\uD800-\uDFFF]/u.test(value), 'Must be valid Unicode');
 
 const providerGroupMappingSchema = z.strictObject({
   external_value: literalString,

@@ -18,7 +18,7 @@
     section: SystemSettingsSection;
     diagnosticsAllowed: boolean;
     diagnostics: Snippet;
-    providerMappings: Snippet;
+    providerMappings: Snippet<[Snippet<[Snippet | undefined]>]>;
   } = $props();
   const approvalLabel = 'Require approval for MCP file deletion';
   const detailLabels: Record<SystemSettingsSection, string> = {
@@ -77,8 +77,7 @@
       {@render detailHeader('Agent diagnostics', 'Controls for diagnostic reporting on this instance.', diagnosticsIcon)}
       {@render diagnostics()}
     {:else if section === 'provider-group-mappings'}
-      {@render detailHeader('Group mappings', 'Provider values grant group access only through saved mappings.', providerMappingsIcon)}
-      {@render providerMappings()}
+      {@render providerMappings(providerMappingsHeader)}
     {:else if section === 'portable-connectors'}
       {@render detailHeader('Portable connectors', 'Instance-wide controls for portable connector drafts.', portableConnectorsIcon)}
       {@render portableConnectorSettings()}
@@ -89,11 +88,18 @@
   {/snippet}
 </AdminSplitWorkspace>
 
-{#snippet detailHeader(title: string, description: string, icon: Snippet)}
+{#snippet providerMappingsHeader(actions: Snippet | undefined)}
+  {@render detailHeader('Group mappings', 'Provider values grant group access only through saved mappings.', providerMappingsIcon, actions)}
+{/snippet}
+
+{#snippet detailHeader(title: string, description: string, icon: Snippet, actions?: Snippet)}
   <header class="detail-header">
     <span class="detail-icon">{@render icon()}</span>
-    <div>
-      <h2>{title}</h2>
+    <div class="detail-copy">
+      <div class="detail-title">
+        <h2 tabindex="-1">{title}</h2>
+        {@render actions?.()}
+      </div>
       <p>{description}</p>
     </div>
   </header>
@@ -163,6 +169,8 @@
   .section-copy small { color: var(--admin-muted); font-size: 11px; }
   .detail-icon { align-items: center; background: var(--admin-action); border-radius: 50%; color: var(--admin-panel); display: inline-flex; flex: 0 0 36px; height: 36px; justify-content: center; }
   .detail-header { align-items: center; display: flex; gap: 0.75rem; margin-bottom: 24px; }
+  .detail-copy { flex: 1; min-width: 0; }
+  .detail-title { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; justify-content: space-between; }
   h2 { font-size: 20px; margin: 0; }
   p { color: var(--admin-muted); font-size: 13px; line-height: 1.5; margin: 0; }
   .detail-header p { margin-top: 0.375rem; }

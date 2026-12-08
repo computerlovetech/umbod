@@ -222,11 +222,6 @@
       "count": 4
     }
   },
-  "src/lib/admin/system-settings/domain/provider-group-mappings.ts": {
-    "no-control-regex": {
-      "count": 1
-    }
-  },
   "src/lib/admin/system-settings/filesystem-settings-route.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -799,26 +794,11 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/system-settings/ProviderGroupMappingsEditor.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    }
-  },
-  "src/lib/components/admin/system-settings/SystemSettingsContent.svelte": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/system-settings/SystemSettingsWorkspace.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
     },
     "svelte/no-navigation-without-resolve": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/system-settings/provider-group-mappings-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
       "count": 1
     }
   },
@@ -829,7 +809,7 @@
   },
   "src/lib/components/admin/system-settings/system-settings-content.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 23
+      "count": 1
     }
   },
   "src/lib/components/admin/system-settings/system-settings-workspace.dom.test.ts": {

@@ -10,7 +10,7 @@
   import type { IdentityGroupDirectory } from '#lib/identity-directory/port.js';
   import ConfigurationEditor from '../agent-behaviour/ConfigurationEditor.svelte';
   import ProviderGroupMappingsEditor from './ProviderGroupMappingsEditor.svelte';
-  import SystemSettingsWorkspace, { type SystemSettingsSection } from './SystemSettingsWorkspace.svelte';
+  import SystemSettingsWorkspace from './SystemSettingsWorkspace.svelte';
   import { FilesystemSettingsState } from './filesystem-settings-state.svelte';
   import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
   import { ProviderGroupMappingsState } from './provider-group-mappings-state.svelte';
@@ -29,7 +29,7 @@
   const portableConnectors = new PortableConnectorSettingsState(untrack(() => portableConnectorSettings));
   const mappings = untrack(() => new ProviderGroupMappingsState(providerGroupMappings, groups));
   const configuration = new ConfigurationState(untrack(() => diagnosticsConfiguration));
-  const section = $derived.by((): SystemSettingsSection => {
+  const section = $derived.by(() => {
     const requested = query.get('section');
     return requested === 'agent-diagnostics' || requested === 'provider-group-mappings' || requested === 'portable-connectors'
       ? requested
@@ -44,14 +44,22 @@
   });
 
   $effect(() => {
-    if (section === 'provider-group-mappings') untrack(mappings.start);
+    if (section === 'provider-group-mappings') {
+      untrack(mappings.start);
+      return mappings.dispose;
+    }
     if (section === 'portable-connectors') untrack(() => { void portableConnectors.load(); });
   });
 
   beforeNavigate(({ from, to, type, willUnload, shallow, cancel }): void => {
-    if (shallow || (!willUnload && from?.route.id && from.route.id === to?.route.id)) return;
-    if (!configuration.dirty && !mappings.dirty && !portableConnectors.dirty) return;
-    const message = mappings.dirty || portableConnectors.dirty
+    if (shallow) return;
+    if (mappings.saving) {
+      cancel();
+      return;
+    }
+    if (!willUnload && from?.route.id && from.route.id === to?.route.id) return;
+    if (!configuration.dirty && !portableConnectors.dirty) return;
+    const message = portableConnectors.dirty
       ? 'Leave System settings and lose your unsaved changes?'
       : 'Leave System settings and lose your unsaved reporting changes?';
     if (type === 'leave' || !window.confirm(message)) cancel();
@@ -62,15 +70,14 @@
     return (): void => {
       filesystem.dispose();
       portableConnectors.dispose();
-      mappings.dispose();
       configuration.dispose();
     };
   });
 </script>
 
 <SystemSettingsWorkspace state={filesystem} {portableConnectors} {section} diagnosticsAllowed={configuration.allowed}>
-  {#snippet providerMappings()}
-    <ProviderGroupMappingsEditor state={mappings} {groupDirectory} />
+  {#snippet providerMappings(header)}
+    <ProviderGroupMappingsEditor state={mappings} {groupDirectory} {header} />
   {/snippet}
   {#snippet diagnostics()}
     {#if configuration.allowed}
