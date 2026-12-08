@@ -7,6 +7,8 @@ description: "Authenticated namespace filesystem browsing, item sharing, creatio
 # Files
 
 - [__init__.py](./__init__.py) — Package exports.
+- [app.py](./app.py) — Personal, administrator, and delegated transfer ASGI mounts under the existing API.
+- [runtime.py](./runtime.py) — Shared persistence and content dependencies for the mounted filesystem apps.
 - [access.py](./access.py) — Shared caller metadata dependency and enriched browse response schemas.
 - [deps.py](./deps.py) — Request-local caller and service composition.
 - [errors.py](./errors.py) — Safe domain error translation.

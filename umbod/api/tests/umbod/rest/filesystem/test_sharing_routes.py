@@ -34,7 +34,7 @@ OPAQUE = '"' + "a" * 64 + '"'
 
 @pytest.fixture
 def sharing_http(filesystem_http: FilesystemHttp) -> FilesystemHttp:
-    filesystem_http.factories.settings.admin_authentication.mode = "jwt"
+    filesystem_http.runtime.settings.admin_authentication.mode = "jwt"
     return filesystem_http
 
 
@@ -56,14 +56,14 @@ def access_path(node: dict[str, object]) -> str:
 
 def register_recipient(http: FilesystemHttp, group_id: str) -> None:
     async def register() -> None:
-        async with http.factories.persistence_runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        async with http.runtime.persistence_runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await register_group_in_session(session, group_id)
 
     http.client.portal.call(register)
 
 
 def grant_recipient(http: FilesystemHttp, node: dict[str, object], permissions: set[Permission]) -> None:
-    driver = create_access_control_driver(database=http.factories.persistence_runtime.database)
+    driver = create_access_control_driver(database=http.runtime.persistence_runtime.database)
     http.client.portal.call(driver.add_grant, AccessGrant(
         node_id=UUID(str(node["id"])),
         principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="team"),
@@ -226,15 +226,15 @@ def test_sharing_factory_is_request_scoped_with_exact_configured_issuer(
     sharing_http: FilesystemHttp, private_node: dict[str, object], monkeypatch: pytest.MonkeyPatch,
     configured_issuer: str, local: bool, expected_issuer: str,
 ) -> None:
-    sharing_http.factories.settings.oidc.issuer_url = configured_issuer
+    sharing_http.runtime.settings.oidc.issuer_url = configured_issuer
     if local:
-        sharing_http.factories.settings.admin_authentication.mode = "simulation"
+        sharing_http.runtime.settings.admin_authentication.mode = "simulation"
     services: list[FilesystemSharing] = []
     factory = deps.create_filesystem_sharing
 
     def track(*, database: Database, resolver: FilesystemIdentityResolver, issuer: str) -> FilesystemSharing:
         assert issuer == expected_issuer
-        assert database is sharing_http.factories.persistence_runtime.database
+        assert database is sharing_http.runtime.persistence_runtime.database
         service = factory(database=database, resolver=resolver, issuer=issuer)
         services.append(service)
         return service
@@ -247,7 +247,7 @@ def test_sharing_factory_is_request_scoped_with_exact_configured_issuer(
 
 @pytest.mark.parametrize("issuer", ["", "   "])
 def test_blank_configured_issuer_fails_closed(sharing_http: FilesystemHttp, issuer: str) -> None:
-    sharing_http.factories.settings.oidc.issuer_url = issuer
+    sharing_http.runtime.settings.oidc.issuer_url = issuer
     response = sharing_http.client.get(f"{BASE}/nodes/{uuid4()}/access")
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "filesystem_policy_unavailable"
@@ -256,7 +256,7 @@ def test_blank_configured_issuer_fails_closed(sharing_http: FilesystemHttp, issu
 def test_group_replacement_preserves_foreign_user_and_empty_grants(
     sharing_http: FilesystemHttp, private_node: dict[str, object],
 ) -> None:
-    driver = create_access_control_driver(database=sharing_http.factories.persistence_runtime.database)
+    driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
     identifier = UUID(str(private_node["id"]))
     protected = [AccessGrant(
         node_id=identifier,
@@ -287,14 +287,14 @@ def test_nonadmin_owner_can_select_registered_groups_without_admin_catalogue_acc
     filesystem_full_http: FilesystemHttp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sharing_http = filesystem_full_http
-    sharing_http.factories.settings.admin_authentication.mode = "jwt"
+    sharing_http.runtime.settings.admin_authentication.mode = "jwt"
     private_node = create_private_node(sharing_http)
 
     def reject_admin_token(self: SimulatedJwtVerifier, token: str) -> JwtClaims:
         raise JwtVerificationError()
 
     monkeypatch.setattr(SimulatedJwtVerifier, "verify", reject_admin_token)
-    management = create_group_management(sharing_http.factories.persistence_runtime.database)
+    management = create_group_management(sharing_http.runtime.persistence_runtime.database)
     sharing_http.client.portal.call(management.register_group_metadata, RegisterGroupMetadata(
         group_id=" Exact ", label="Display label", description="Managed collaboration",
     ))
@@ -468,7 +468,7 @@ def test_recipient_search_excludes_protected_collisions(
     kind: PrincipalType, subject: str,
 ) -> None:
     register_recipient(sharing_http, "reader-team")
-    driver = create_access_control_driver(database=sharing_http.factories.persistence_runtime.database)
+    driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
     sharing_http.client.portal.call(driver.add_grant, AccessGrant(
         node_id=UUID(str(private_node["id"])),
         principal=Principal(type=kind, issuer="issuer", id=subject),
@@ -494,7 +494,7 @@ def test_recipient_search_rejects_unverified_authentication(
 
 def observe_user(http: FilesystemHttp, issuer: str, subject: str, label: str) -> str:
     async def observe() -> str:
-        directory = DatabaseIdentityDirectory(http.factories.persistence_runtime.database)
+        directory = DatabaseIdentityDirectory(http.runtime.persistence_runtime.database)
         await directory.observe(IdentityObservation(
             issuer=issuer, subject=subject, claim="filesystem_groups", groups=(), name=label,
             email="private@example.test", email_verification="verified",
@@ -696,7 +696,7 @@ def test_observed_user_id_binds_to_subject_for_direct_authorization_and_revocati
         headers={"If-Match": before.headers["etag"]},
     )
     assert saved.status_code == 200, saved.text
-    driver = create_access_control_driver(database=sharing_http.factories.persistence_runtime.database)
+    driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
     stored = sharing_http.client.portal.call(driver.list_grants, UUID(str(private_node["id"])))
     assert stored == [AccessGrant(
         node_id=UUID(str(private_node["id"])),
@@ -737,7 +737,7 @@ def test_inspection_passes_explicit_sharing_scope_to_port(
 def test_user_replacement_preserves_empty_foreign_and_unobserved_grants(
     sharing_http: FilesystemHttp, private_node: dict[str, object], observed_user: str,
 ) -> None:
-    driver = create_access_control_driver(database=sharing_http.factories.persistence_runtime.database)
+    driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
     identifier = UUID(str(private_node["id"]))
     protected = [
         AccessGrant(

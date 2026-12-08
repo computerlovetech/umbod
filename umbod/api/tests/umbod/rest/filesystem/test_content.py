@@ -195,7 +195,7 @@ def test_private_and_missing_sessions_are_indistinguishable(filesystem_http: Fil
 def test_all_upload_mutations_keep_cookie_csrf(filesystem_http: FilesystemHttp, upload_path: str, stage: str) -> None:
     client = filesystem_http.client
     cookie = {"Cookie": "session=present"}
-    approved = {**cookie, "Origin": str(filesystem_http.factories.settings.endpoints.site_base_url).rstrip("/"), "X-Umbod-Web-Request": "1"}
+    approved = {**cookie, "Origin": str(filesystem_http.runtime.settings.endpoints.site_base_url).rstrip("/"), "X-Umbod-Web-Request": "1"}
     if stage == "begin":
         body = {"name": "file", "metadata": {"content_type": {}, "attributes": {}}, "size_bytes": 0}
         assert client.post(upload_path, json=body, headers=cookie).status_code == 403

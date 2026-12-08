@@ -28,7 +28,7 @@ from .models import ChildrenResponse, CreateNodeRequest
 from .uploads import router as uploads_router
 from .sharing import router as sharing_router
 
-router = APIRouter(prefix="/filesystem", tags=["filesystem"])
+router = APIRouter(tags=["filesystem"])
 
 Caller = Annotated[CallerSnapshot, Depends(get_filesystem_caller)]
 Browsing = Annotated[FilesystemBrowsing, Depends(get_filesystem_browsing)]

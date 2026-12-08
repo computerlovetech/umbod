@@ -11,9 +11,9 @@ from umbod.infrastructure import (
     S3ContentConfig,
     create_content_driver,
 )
-from umbod.rest import factories as factory_module
-from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.filesystem import runtime as runtime_module
 from umbod.rest.filesystem.deps import get_filesystem_content_driver, get_filesystem_uploads
+from umbod.rest.filesystem.runtime import FilesystemRestRuntime
 
 
 @pytest.mark.asyncio
@@ -30,18 +30,18 @@ async def test_rest_s3_selection_is_lazy_cached_and_services_remain_per_operatio
         selected.append(config)
         return content
 
-    monkeypatch.setattr(factory_module, "create_content_driver", fake_content_factory)
+    monkeypatch.setattr(runtime_module, "create_content_driver", fake_content_factory)
     settings = AppConfig(filesystem={"content": {
         "type": "s3", "bucket": "umbod-content", "region": "us-east-1",
         "endpoint_url": endpoint, "prefix": prefix, "addressing_style": style,
     }})
     runtime = await prepared_inmemory_runtime()
     try:
-        factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+        filesystem = FilesystemRestRuntime(settings, runtime)
         assert selected == []
 
-        first = await get_filesystem_content_driver(factories)
-        second = await get_filesystem_content_driver(factories)
+        first = await get_filesystem_content_driver(filesystem)
+        second = await get_filesystem_content_driver(filesystem)
 
         assert first is second is content
         assert len(selected) == 1

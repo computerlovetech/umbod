@@ -23,8 +23,9 @@ from contextlib import AbstractAsyncContextManager
 from functools import cached_property
 from typing import TYPE_CHECKING, Final, Protocol
 from umbod_sdk.connectors.discovery import load_connector_plugins
-from pydantic import TypeAdapter
 from fastapi import APIRouter, FastAPI, Request
+from fastapi.openapi.utils import get_openapi
+from starlette.routing import BaseRoute
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from umbod.core.messaging import DatabaseEventStream
@@ -82,8 +83,6 @@ from umbod.core.connectors.downstream_mcp.adapters.settings import (
     downstream_mcp_infrastructure_settings_from_app_config,
 )
 from umbod.rest.settings import APISettings
-from umbod.core.filesystem import ContentDriver
-from umbod.infrastructure import ContentConfig, create_content_driver
 
 
 if TYPE_CHECKING:
@@ -195,6 +194,9 @@ class SubApiAppFactory:
         self.router = router
 
     def create(self) -> FastAPI:
+        return self.create_with_schema_routes(())
+
+    def create_with_schema_routes(self, schema_routes: Sequence[BaseRoute]) -> FastAPI:
         sub_app = FastAPI(
             title=self.title,
             version=UMBOD_RELEASE,
@@ -209,6 +211,9 @@ class SubApiAppFactory:
             if getattr(route, "path", "") != "/openapi.json"
         ]
 
+        if schema_routes:
+            _include_mounted_routes_in_openapi(sub_app, schema_routes)
+
         async def mounted_openapi(request: Request) -> JSONResponse:
             root_path = request.scope.get("root_path", "").rstrip("/")
             schema = dict(sub_app.openapi())
@@ -217,6 +222,18 @@ class SubApiAppFactory:
 
         sub_app.add_route("/openapi.json", mounted_openapi, include_in_schema=False)
         return sub_app
+
+
+def _include_mounted_routes_in_openapi(app: FastAPI, schema_routes: Sequence[BaseRoute]) -> None:
+    def openapi_with_mounted_routes() -> dict[str, object]:
+        if app.openapi_schema is None:
+            app.openapi_schema = get_openapi(
+                title=app.title, version=app.version, openapi_version=app.openapi_version,
+                routes=[*app.routes, *schema_routes],
+            )
+        return app.openapi_schema
+
+    app.openapi = openapi_with_mounted_routes
 
 
 class ConnectorApiDependencyFactories:
@@ -263,13 +280,6 @@ class ConnectorApiDependencyFactories:
         self.downstream_mcp_health_store = downstream_mcp_health_store
         self.personal_catalogue_stores = personal_catalogue_stores
         self.openapi_json_import_max_bytes = openapi_json_import_max_bytes
-
-    @cached_property
-    def filesystem_content(self) -> ContentDriver:
-        config = TypeAdapter(ContentConfig).validate_python(
-            self.settings.filesystem.content.model_dump(mode="python")
-        )
-        return create_content_driver(config)
 
     def validate_startup(self) -> None:
         self.connector_registry.create()

@@ -42,7 +42,7 @@ def test_removed_upload_options_and_root_do_not_resolve_storage(filesystem_http:
 
 
 def test_upload_cors_preflight_is_not_an_authorized_options_handler(filesystem_http: FilesystemHttp) -> None:
-    origin = filesystem_http.factories.settings.cors.origins[0]
+    origin = filesystem_http.runtime.settings.cors.origins[0]
     response = filesystem_http.client.options(upload_path(str(uuid4())), headers={
         "Origin": origin, "Access-Control-Request-Method": "POST",
     })

@@ -31,8 +31,6 @@ from umbod.rest.authentication.local import LOCAL_DEVELOPMENT_ISSUER, local_rest
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims
 from umbod.rest.authentication.membership import RequestCallerSnapshot
-from umbod.rest.dependencies import get_connector_api_dependency_factories
-from umbod.rest.factories import ConnectorApiDependencyFactories
 
 from umbod.core.filesystem.uploads import SystemUploadClock, UploadClock, UploadService
 
@@ -42,12 +40,13 @@ from umbod.infrastructure import create_filesystem_access, create_filesystem_hom
 
 from .errors import filesystem_errors
 from .models import BrowseNodeQuery, DownloadQuery
+from .runtime import RequestFilesystemRuntime
 
 
 def get_filesystem_caller(
     caller: Annotated[CallerContext, Depends(get_caller_context)],
     claims: Annotated[JwtClaims, Depends(get_verified_access_claims)],
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+    runtime: RequestFilesystemRuntime,
     snapshot: RequestCallerSnapshot,
 ) -> CallerSnapshot:
     if isinstance(snapshot, CallerSnapshot):
@@ -55,26 +54,22 @@ def get_filesystem_caller(
     return CallerSnapshot(
         caller=caller,
         groups=resolve_legacy_group_membership(
-            claims.claims, (factories.settings.mcp.permission_group_claim,), LegacyGroupClaimPolicy.RUNTIME,
+            claims.claims, (runtime.settings.mcp.permission_group_claim,), LegacyGroupClaimPolicy.RUNTIME,
         ),
     )
 
 
-async def get_filesystem_database(
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> Database:
+async def get_filesystem_database(runtime: RequestFilesystemRuntime) -> Database:
     with filesystem_errors():
-        await factories.persistence_runtime.readiness.ensure_ready()
-        return factories.persistence_runtime.database
+        await runtime.persistence_runtime.readiness.ensure_ready()
+        return runtime.persistence_runtime.database
 
 
-def get_filesystem_identity_resolver(
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> FilesystemIdentityResolver:
-    if local_rest_identity_enabled(factories.settings):
+def get_filesystem_identity_resolver(runtime: RequestFilesystemRuntime) -> FilesystemIdentityResolver:
+    if local_rest_identity_enabled(runtime.settings):
         return LocalDevelopmentIdentityResolver(Principal(
             type=PrincipalType.USER, issuer=LOCAL_DEVELOPMENT_ISSUER,
-            id=factories.settings.admin_authentication.simulated_user_id,
+            id=runtime.settings.admin_authentication.simulated_user_id,
         ))
     return VerifiedIdentityResolver()
 
@@ -151,24 +146,20 @@ def get_filesystem_explorer(
 def get_filesystem_sharing(
     database: Annotated[Database, Depends(get_filesystem_database)],
     resolver: Annotated[FilesystemIdentityResolver, Depends(get_filesystem_identity_resolver)],
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+    runtime: RequestFilesystemRuntime,
 ) -> FilesystemSharing:
-    issuer = filesystem_managed_issuer(factories.settings)
+    issuer = filesystem_managed_issuer(runtime.settings)
     with filesystem_errors():
         return create_filesystem_sharing(database=database, resolver=resolver, issuer=issuer)
 
 
-def get_filesystem_upload_limit(
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> int:
-    return factories.settings.filesystem.upload_max_bytes
+def get_filesystem_upload_limit(runtime: RequestFilesystemRuntime) -> int:
+    return runtime.settings.filesystem.upload_max_bytes
 
 
-async def get_filesystem_content_driver(
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> ContentDriver:
+async def get_filesystem_content_driver(runtime: RequestFilesystemRuntime) -> ContentDriver:
     with filesystem_errors():
-        return factories.filesystem_content
+        return runtime.content
 
 
 def get_filesystem_content(

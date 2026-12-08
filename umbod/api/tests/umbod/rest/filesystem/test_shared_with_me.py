@@ -129,7 +129,7 @@ def test_share_in_inaccessible_shared_namespace_hides_its_location(sharing_http:
 
 
 def test_candidates_require_matching_principal_and_effective_discover(sharing_http: FilesystemHttp) -> None:
-    driver = create_access_control_driver(database=sharing_http.factories.persistence_runtime.database)
+    driver = create_access_control_driver(database=sharing_http.runtime.persistence_runtime.database)
     client = sharing_http.client
     wrong_issuer_id = _private_folder(sharing_http)
     undiscoverable_id = str(create_folder(sharing_http, wrong_issuer_id, "Undiscoverable item")["id"])

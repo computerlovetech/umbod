@@ -36,7 +36,7 @@ def namespace_http(namespace_settings: AppConfig, request: pytest.FixtureRequest
 
 
 def shared_for_user(http: FilesystemHttp, name: str, issuer: str = LOCAL_DEVELOPMENT_ISSUER) -> SharedNamespaceView:
-    database = http.factories.persistence_runtime.database
+    database = http.runtime.persistence_runtime.database
     management = create_filesystem_namespace_management(database=database, issuer=issuer)
     created = http.client.portal.call(management.create, CreateSharedNamespace(
         name=name, groups=[NamespaceGroupAccess(group_id="team", access="read_write")],
@@ -104,7 +104,7 @@ def test_delete_checks_eligibility_and_issuer_before_revisions(
     if target_kind == "personal":
         assert target_id in {entry["id"] for entry in client.get(f"{BASE}/namespaces").json()["namespaces"]}
     elif target_kind == "foreign":
-        management = create_filesystem_namespace_management(database=namespace_http.factories.persistence_runtime.database, issuer="foreign")
+        management = create_filesystem_namespace_management(database=namespace_http.runtime.persistence_runtime.database, issuer="foreign")
         assert client.portal.call(management.list) == [foreign]
 
 

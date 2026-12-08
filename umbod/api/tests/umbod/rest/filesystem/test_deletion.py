@@ -34,7 +34,7 @@ def test_file_etag_options_and_permanent_removal_without_content_io(
         return driver
 
     filesystem_http.app.dependency_overrides[get_filesystem_content_driver] = provide_driver
-    policies = create_access_control_driver(database=filesystem_http.factories.persistence_runtime.database)
+    policies = create_access_control_driver(database=filesystem_http.runtime.persistence_runtime.database)
     node_id = UUID(str(published_file["id"]))
     owner = client.portal.call(policies.get_owner, node_id)
     grants = client.portal.call(policies.list_grants, node_id)
@@ -147,7 +147,7 @@ def test_delete_keeps_cookie_csrf_protection(filesystem_http: FilesystemHttp, pu
     assert client.delete(path, headers=headers).status_code == 403
     assert client.get(path).status_code == 200
     allowed = client.delete(path, headers={
-        **headers, "Origin": str(filesystem_http.factories.settings.endpoints.site_base_url).rstrip("/"),
+        **headers, "Origin": str(filesystem_http.runtime.settings.endpoints.site_base_url).rstrip("/"),
         "X-Umbod-Web-Request": "1",
     })
     assert allowed.status_code == 204
@@ -179,7 +179,7 @@ def test_cross_origin_responses_expose_allow_and_etag(
     filesystem_http: FilesystemHttp, published_file: dict[str, object],
 ) -> None:
     client = filesystem_http.client
-    origin = filesystem_http.factories.settings.cors.origins[0]
+    origin = filesystem_http.runtime.settings.cors.origins[0]
     path = f"{BASE}/nodes/{published_file['id']}"
     for method in ("GET", "OPTIONS"):
         response = client.request(method, path, headers={"Origin": origin})

@@ -15,7 +15,8 @@ description: "MCP adapters for namespace-aware browsing, content, updates, file 
 
 # Files
 
-- [__init__.py](./__init__.py) — Public server composition interface for tool/resource registration, caller capture, services, discovery and deletion approval.
+- [__init__.py](./__init__.py) — Public filesystem MCP composition and registration interfaces.
+- [application.py](./application.py) — Filesystem provider and visibility middleware mounted on the existing FastMCP server without another transport.
 - [registration.py](./registration.py) — Built-in response metadata, explicit output schemas, observed filesystem tools, and native file links.
 - [factory.py](./factory.py) — Operation-local service composition.
 - [ports.py](./ports.py) — Caller capture and operation-local service factory contracts.

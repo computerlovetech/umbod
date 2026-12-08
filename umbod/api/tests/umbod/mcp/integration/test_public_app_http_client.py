@@ -11,6 +11,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal, Optional
+from unittest.mock import Mock
 import httpx2
 import jwt
 import pytest
@@ -22,6 +23,10 @@ from mcp.shared.exceptions import MCPError
 from pydantic import ConfigDict, Field, SecretStr
 from starlette.applications import Starlette
 from umbod.config import InMemoryConnectorStoreConfig
+from umbod.config.identity_policy import filesystem_managed_issuer
+from umbod.core.callers import AuthenticationProvenance
+from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
+from tests.umbod.mcp.filesystem.conftest import caller_snapshot
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.deployment.availability import DeploymentConnectorAvailability
 from umbod.core.connectors.native.runtime import assemble_connector_runtime
@@ -168,6 +173,25 @@ async def test_public_application_wires_configured_filesystem_resource_limit(run
     filesystem_template = next(template for template in templates if template.name == "filesystem_file")
     assert context.settings.filesystem.preview_max_bytes == 37
     assert filesystem_template.description == "Current authorized file content, complete reads up to 37 bytes."
+    assert filesystem_template.to_mcp_template().mime_type is None
+
+
+@pytest.mark.asyncio
+async def test_public_http_session_exposes_filesystem_and_connector_tools(
+    runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, token, context, _publishing_store = await _build_public_app(runtime_resources)
+    caller = caller_snapshot(
+        "alice", filesystem_managed_issuer(context.settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED,
+    )
+    monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
+    async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
+        names = {tool.name for tool in await client.list_tools()}
+        assert {"filesystem_browse", "echo_echo_message"} <= names
+        home = await client.call_tool("filesystem_browse", {"operation": "home"})
+        echo = await client.call_tool("echo_echo_message", {"message": "same session"})
+    assert not home.is_error
+    assert echo.structured_content == {"message": "same session"}
 
 
 @pytest.mark.asyncio

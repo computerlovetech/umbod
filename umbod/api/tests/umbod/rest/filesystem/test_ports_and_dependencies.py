@@ -111,7 +111,7 @@ def test_capture_reuses_accepted_state_once_and_never_promotes_provenance(filesy
     app.dependency_overrides[get_verified_access_claims] = observe_claims
     app.add_api_route("/capture", probe, methods=["GET"])
     for subject in ("alice", "bob", "alice"):
-        response = filesystem_http.client.get("/api/me/capture", headers={"Authorization": f"Bearer {subject}"})
+        response = filesystem_http.client.get("/api/me/filesystem/capture", headers={"Authorization": f"Bearer {subject}"})
         captured = CallerSnapshot.model_validate(response.json())
         assert captured.caller.authentication == AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED
         assert captured.caller.subject.subject == subject
@@ -133,7 +133,7 @@ def test_capture_preserves_shared_group_projection(
         subject=SubjectIdentity(issuer=DeclaredIssuer(value="issuer"), subject="alice"),
     ), "verified_access_claims": claims}})
     captured = deps.get_filesystem_caller(
-        get_caller_context(request), get_verified_access_claims(request), filesystem_http.factories,
+        get_caller_context(request), get_verified_access_claims(request), filesystem_http.runtime,
         VerifiedCallerSnapshotStatus.NOT_APPLICABLE,
     )
     assert captured.groups.group_ids == expected
@@ -167,5 +167,5 @@ def test_services_are_request_local_and_use_prepared_runtime(
         assert filesystem_http.client.get(f"{BASE}/nodes/{root_id}").status_code == 200
     assert factory.call_count == 2
     first, second = factory.call_args_list
-    assert first.kwargs["database"] is second.kwargs["database"] is filesystem_http.factories.persistence_runtime.database
+    assert first.kwargs["database"] is second.kwargs["database"] is filesystem_http.runtime.persistence_runtime.database
     assert first.kwargs["resolver"] is not second.kwargs["resolver"]

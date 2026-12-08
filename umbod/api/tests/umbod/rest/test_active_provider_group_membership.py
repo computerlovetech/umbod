@@ -35,7 +35,7 @@ _ADMIN_GROUP = "application-administrators"
 _PERMISSION_CLAIM = "https://identity.example/teams"
 _MAPPINGS = "/api/admin/system-settings/provider-group-mappings"
 _SUBJECT = "auth0|person"
-_PROJECTION = "/api/me/caller-projection"
+_PROJECTION = "/api/me/filesystem/caller-projection"
 _RULE = {"external_value": _EXTERNAL_GROUP}
 
 
@@ -111,14 +111,15 @@ def app(
     assert cache is not None
     cache.put({"keys": [public_key]})
     application = create_app_with_dependency_factories(factories, admin_verifier=verifier, user_verifier=verifier)
-    _personal_app(application).add_api_route("/caller-projection", _project_callers, methods=["GET"])
+    _personal_filesystem_app(application).add_api_route("/caller-projection", _project_callers, methods=["GET"])
     return application
 
 
-def _personal_app(app: FastAPI) -> FastAPI:
+def _personal_filesystem_app(app: FastAPI) -> FastAPI:
     personal = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/me")
-    assert isinstance(personal, FastAPI)
-    return personal
+    filesystem = next(route.app for route in personal.routes if isinstance(route, Mount) and route.path == "/filesystem")
+    assert isinstance(filesystem, FastAPI)
+    return filesystem
 
 
 def _headers(signing_key: rsa.RSAPrivateKey, subject: str, claims: dict[str, object]) -> dict[str, str]:
@@ -284,7 +285,7 @@ def test_nonverified_caller_uses_legacy_membership_without_reading_mappings(
     async def fail_capture() -> GroupMembershipResolver:
         pytest.fail("A nonverified caller must not read provider group mappings")
 
-    _personal_app(app).dependency_overrides[get_caller_context] = deployment_caller
+    _personal_filesystem_app(app).dependency_overrides[get_caller_context] = deployment_caller
     monkeypatch.setattr(factories.group_membership_source, "capture", fail_capture)
 
     assert _projection(client, user_headers).group_ids == ((_LOCAL_GROUP, _EXTERNAL_GROUP),) * 3

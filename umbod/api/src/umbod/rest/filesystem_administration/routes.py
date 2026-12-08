@@ -59,7 +59,7 @@ class PolicyRoute(APIRoute):
         return handle
 
 
-router = APIRouter(prefix="/filesystem", tags=["filesystem-administration"], route_class=PolicyRoute)
+router = APIRouter(tags=["filesystem-administration"], route_class=PolicyRoute)
 
 
 @router.get("/namespaces")

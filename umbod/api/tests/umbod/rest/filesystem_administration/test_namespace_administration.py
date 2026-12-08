@@ -221,7 +221,8 @@ def test_unknown_namespace_storage_failure_is_sanitized(namespace_client: TestCl
 
     from umbod.rest.filesystem_administration.deps import get_policy_database
 
-    app: FastAPI = next(route.app for route in namespace_client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
+    parent: FastAPI = next(route.app for route in namespace_client.app.routes if isinstance(route, Mount) and route.path == "/api/admin")
+    app: FastAPI = next(route.app for route in parent.routes if isinstance(route, Mount) and route.path == "/filesystem")
 
     def fail_database() -> None:
         raise RuntimeError("private storage credentials")

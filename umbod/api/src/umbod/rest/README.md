@@ -17,6 +17,7 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [capability_descriptions/](./capability_descriptions/) — Description overrides.
 - [connectors/](./connectors/README.md) — Connector administration and personal delivery.
 - [dependencies.py](./dependencies.py) — Shared dependency providers.
+- [errors.py](./errors.py) — Sanitized unexpected errors for personalized API responses.
 - [factories.py](./factories.py) — Adapter composition and lazy personal catalogue store wiring.
 - [filesystem/](./filesystem/README.md) — User namespace browsing, item sharing, creation, uploads and downloads.
 - [filesystem_administration/](./filesystem_administration/README.md) — Shared namespace administration.

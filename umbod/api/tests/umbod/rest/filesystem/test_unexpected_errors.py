@@ -99,7 +99,7 @@ def test_unexpected_readiness_errors_are_safe_and_no_store(
     async def failing_readiness() -> None:
         raise RuntimeError("private database credential")
 
-    monkeypatch.setattr(filesystem_http.factories.persistence_runtime.readiness, "ensure_ready", failing_readiness)
+    monkeypatch.setattr(filesystem_http.runtime.persistence_runtime.readiness, "ensure_ready", failing_readiness)
     response = nonraising_client.request(
         method, BASE + path.format(id=uuid4()),
         **creation_payload("uploads" if path.endswith("/uploads") else "directories", BODY),

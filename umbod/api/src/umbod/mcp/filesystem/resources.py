@@ -1,8 +1,7 @@
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 import anyio
-from fastmcp import FastMCP
 from fastmcp.exceptions import ResourceError
 from fastmcp.resources import Resource, ResourceTemplate
 from fastmcp.resources.base import ResourceContent, ResourceResult
@@ -14,7 +13,7 @@ from umbod.core.filesystem.content import ContentDownload
 from umbod.core.filesystem.errors import StorageFailure
 from umbod.core.filesystem.ports import ByteStream
 from umbod.core.signals import SignalPublisher
-from umbod.mcp.connectors.downstream_mcp.provider import _REQUEST_CONNECTOR_SCOPE
+from umbod.mcp.connector_scope import current_request_connector_scope
 
 from .errors import FILESYSTEM_ACCESS_DENIED, InvalidReadEncoding, ReadTooLarge, filesystem_resource_operation
 from .nodes.links import FILE_RESOURCE_TEMPLATE, file_resource_uri
@@ -22,7 +21,7 @@ from .ports import ClosableByteStream, FilesystemCallerCapture, FilesystemServic
 
 
 def ensure_resource_scope() -> None:
-    if _REQUEST_CONNECTOR_SCOPE.get():
+    if current_request_connector_scope():
         raise ResourceError(FILESYSTEM_ACCESS_DENIED)
 
 
@@ -172,8 +171,12 @@ class FilesystemFileResourceTemplate(ResourceTemplate):
         return FilesystemFileResource(node_id, self._callers, self._services, self._application_failures)
 
 
+class ResourceTemplateRegistry(Protocol):
+    def add_template(self, template: ResourceTemplate) -> ResourceTemplate: ...
+
+
 def register_filesystem_resources(
-    mcp: FastMCP, callers: FilesystemCallerCapture, services: FilesystemServiceFactory,
+    registry: ResourceTemplateRegistry, callers: FilesystemCallerCapture, services: FilesystemServiceFactory,
     application_failures: SignalPublisher[ApplicationFailure],
 ) -> None:
-    mcp.add_template(FilesystemFileResourceTemplate(callers, services, application_failures))
+    registry.add_template(FilesystemFileResourceTemplate(callers, services, application_failures))

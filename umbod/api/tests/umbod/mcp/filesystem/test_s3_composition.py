@@ -9,9 +9,7 @@ from umbod.infrastructure import (
     S3ContentConfig,
     create_content_driver,
 )
-from umbod.mcp import public_app
-from umbod.mcp.filesystem import DatabaseFilesystemServiceFactory
-from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
+from umbod.mcp.filesystem import DatabaseFilesystemServiceFactory, FilesystemCallerCapture, application
 from umbod.mcp.filesystem.discovery import FilesystemToolVisibility
 from umbod.mcp.filesystem.deletion import FilesystemDeletionApproval
 from umbod.mcp.tools import McpObservedToolRegistrar
@@ -27,22 +25,22 @@ async def test_mcp_composes_s3_once_and_retains_operation_scoped_services(
     selected: list[ContentConfig] = []
     captured: list[DatabaseFilesystemServiceFactory] = []
     content = create_content_driver(InMemoryContentConfig(type="inmemory"))
-    register_tools = public_app.register_filesystem_tools
+    register_tools = application.register_filesystem_tools
 
     def fake_content_factory(config: ContentConfig) -> ContentDriver:
         selected.append(config)
         return content
 
     def capture_registration(
-        registrar: McpObservedToolRegistrar, callers: CurrentFilesystemCallerCapture,
+        registrar: McpObservedToolRegistrar, callers: FilesystemCallerCapture,
         services: DatabaseFilesystemServiceFactory, visibility: FilesystemToolVisibility,
         deletion_approval: FilesystemDeletionApproval,
     ) -> None:
         captured.append(services)
         register_tools(registrar, callers, services, visibility, deletion_approval)
 
-    monkeypatch.setattr(public_app, "create_content_driver", fake_content_factory)
-    monkeypatch.setattr(public_app, "register_filesystem_tools", capture_registration)
+    monkeypatch.setattr(application, "create_content_driver", fake_content_factory)
+    monkeypatch.setattr(application, "register_filesystem_tools", capture_registration)
     settings = AppConfig(filesystem={"content": {
         "type": "s3", "bucket": "umbod-content", "region": "us-east-1",
         "endpoint_url": endpoint, "prefix": prefix, "addressing_style": style,

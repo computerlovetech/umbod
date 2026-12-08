@@ -11,16 +11,18 @@ def test_public_interface_exposes_server_registration_dependencies() -> None:
         "DatabaseFilesystemServiceFactory",
         "FilesystemCallerCapture",
         "FilesystemDiscoveryRuntime",
+        "FilesystemMcpApp",
         "FilesystemServiceFactory",
         "FilesystemToolVisibility",
         "FilesystemVisibilityMiddleware",
         "McpFilesystemDeletionApproval",
         "RuntimeFilesystemGroupClaimFields",
         "StaticFilesystemGroupClaimFields",
+        "create_filesystem_mcp_app",
         "register_filesystem_resources",
         "register_filesystem_tools",
     }
-    assert set(filesystem.__all__) == expected_exports
+    assert set(filesystem.__all__) == expected_exports | {"FILESYSTEM_TOOL_NAMES"}
     for name in expected_exports:
         assert callable(getattr(filesystem, name))
 

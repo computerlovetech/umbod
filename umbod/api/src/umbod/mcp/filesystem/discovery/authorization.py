@@ -11,7 +11,7 @@ from mcp.types import ListResourceTemplatesRequest, ListToolsRequest
 
 from umbod.core.filesystem.authorization import ResolvedIdentity, VerifiedIdentityResolver
 from umbod.core.filesystem.authorization.discovery import FilesystemOperation, permitted_operations
-from umbod.mcp.connectors.downstream_mcp.provider import _REQUEST_CONNECTOR_SCOPE
+from umbod.mcp.connector_scope import current_request_connector_scope
 
 from ..nodes.links import FILE_RESOURCE_TEMPLATE
 from ..ports import FilesystemCallerCapture
@@ -33,6 +33,7 @@ FILESYSTEM_TOOL_OPERATIONS: dict[str, FilesystemOperation] = {
     "filesystem_search_sharing_recipients": FilesystemOperation.SHARE,
     "filesystem_share": FilesystemOperation.SHARE,
 }
+FILESYSTEM_TOOL_NAMES = frozenset(FILESYSTEM_TOOL_OPERATIONS)
 
 
 class FilesystemToolVisibility:
@@ -46,7 +47,7 @@ class FilesystemToolVisibility:
         )
 
     async def capture(self) -> frozenset[FilesystemOperation]:
-        if _REQUEST_CONNECTOR_SCOPE.get():
+        if current_request_connector_scope():
             return frozenset()
         caller = self._callers.capture()
         snapshot = self._runtime.capture()
@@ -71,7 +72,7 @@ class FilesystemToolVisibility:
         return self.allows(context.component.name, operations)
 
     def allows(self, name: str, operations: frozenset[FilesystemOperation]) -> bool:
-        if _REQUEST_CONNECTOR_SCOPE.get():
+        if current_request_connector_scope():
             return False
         if name == "filesystem_browse":
             return bool(operations & {FilesystemOperation.INSPECT, FilesystemOperation.HOME})

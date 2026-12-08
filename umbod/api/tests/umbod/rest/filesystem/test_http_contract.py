@@ -2,9 +2,11 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
+from umbod.core.persistence import Database
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.filesystem.deps import get_filesystem_database
 
@@ -135,7 +137,7 @@ def test_creation_domain_errors_and_cookie_csrf(filesystem_http: FilesystemHttp)
     assert client.get(f"{BASE}/nodes/{root_id}/children").json() == {"nodes": []}
     allowed = client.post(path, **creation_payload("directories", BODY), headers={
         "Cookie": "session=present",
-        "Origin": str(filesystem_http.factories.settings.endpoints.site_base_url).rstrip("/"),
+        "Origin": str(filesystem_http.runtime.settings.endpoints.site_base_url).rstrip("/"),
         "X-Umbod-Web-Request": "1",
     })
     assert allowed.status_code == 201
@@ -167,6 +169,18 @@ def test_full_app_mounts_filesystem_with_authentication_csrf_and_openapi(
     assert blocked.headers["cache-control"] == "no-store"
     del filesystem_full_http.app.dependency_overrides[get_caller_context]
     assert client.get(BASE + "/browse").status_code == 403
+
+
+def test_filesystem_requests_have_the_child_as_their_asgi_app(filesystem_full_http: FilesystemHttp) -> None:
+    seen: list[tuple[object, str]] = []
+
+    def observe_app(request: Request) -> Database:
+        seen.append((request.app, request.scope["root_path"]))
+        return filesystem_full_http.runtime.persistence_runtime.database
+
+    filesystem_full_http.app.dependency_overrides[get_filesystem_database] = observe_app
+    assert filesystem_full_http.client.get(BASE + "/browse").status_code == 200
+    assert seen == [(filesystem_full_http.app, BASE)]
 
 
 def test_full_app_filesystem_sanitizes_unexpected_storage_errors(

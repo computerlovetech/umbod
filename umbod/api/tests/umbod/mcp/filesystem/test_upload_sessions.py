@@ -1,25 +1,29 @@
 import hashlib
 import json
+from contextlib import AsyncExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import UUID
 
 import httpx
 import pytest
-from fastapi import Request
 from fastmcp import Client, FastMCP
-from starlette.routing import Mount
 from mcp.types import ResourceLink
 
+from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import AppConfig
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem import AccessGrant, ByteStream, Permission, Principal, PrincipalType
-from umbod.infrastructure import LocalContentConfig, create_content_driver, create_access_control_driver
+from umbod.infrastructure import (
+    LocalContentConfig,
+    create_access_control_driver,
+    create_content_driver,
+    create_disabled_analytics_runtime,
+    create_rest_metrics_recorder,
+)
 from umbod.mcp.filesystem import DatabaseFilesystemServiceFactory
 from umbod.mcp.filesystem.uploads import FilesystemBeginUploadTool, FilesystemCompleteUploadTool
-from umbod.rest.main import create_app
-from umbod.rest.dependencies import get_connector_api_dependency_factories
-from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app_with_shared_persistence
 
 from .conftest import FilesystemMcp, ScopedCallerCapture, caller_snapshot
 from .test_tools import METADATA, root_id
@@ -96,21 +100,16 @@ async def test_shared_inmemory_local_storage_mcp_begin_capability_only_rest_put_
         connector_store={"type": "inmemory"},
         filesystem={"content": {"type": "local", "directory": str(content_config.directory)}, "upload_max_bytes": 20_971_520},
     )
-    app = create_app(settings, [])
-    transfer_app = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/filesystem")
-    captured: list[ConnectorApiDependencyFactories] = []
-
-    def capture_factories(request: Request) -> ConnectorApiDependencyFactories:
-        factories = get_connector_api_dependency_factories(request)
-        captured.append(factories)
-        return factories
-
-    transfer_app.dependency_overrides[get_connector_api_dependency_factories] = capture_factories
-    async with app.router.lifespan_context(app), httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://localhost", follow_redirects=False,
-    ) as rest:
-        await rest.put(f"/api/filesystem/uploads/{UUID(int=0)}/transfer", content=b"")
-        runtime = captured[0].persistence_runtime
+    async with AsyncExitStack() as stack:
+        runtime = create_inmemory_runtime()
+        stack.push_async_callback(runtime.shutdown)
+        app = create_app_with_shared_persistence(
+            runtime, create_disabled_analytics_runtime(), create_rest_metrics_recorder(), settings, [],
+        )
+        await stack.enter_async_context(app.router.lifespan_context(app))
+        rest = await stack.enter_async_context(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://localhost", follow_redirects=False,
+        ))
         services = DatabaseFilesystemServiceFactory(
             runtime.database, create_content_driver(content_config), 20_971_520, "https://issuer", "http://localhost", max_read_bytes=1_048_576, site_base_url="https://admin.example")
         callers = ScopedCallerCapture()

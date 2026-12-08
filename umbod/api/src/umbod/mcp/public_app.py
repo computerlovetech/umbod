@@ -27,12 +27,10 @@ from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_st
 from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
 from umbod.core.network.http import AsyncHttpClient
 from umbod.infrastructure import (
-    ContentConfig,
     ConfiguredPersistenceRuntimeProvider,
     OutboundHttpBackend,
     OutboundHttpClientFactory,
     OutboundHttpClientOptions,
-    create_content_driver,
     open_portable_tool_runtime,
 )
 from umbod.async_lifecycle import complete_cleanup
@@ -47,7 +45,6 @@ from umbod.build_identity import UMBOD_RELEASE
 from umbod.http_metadata import HttpMetadataStarlette
 from fastmcp import FastMCP
 from fastmcp.server.auth import AuthContext
-from pydantic import TypeAdapter
 from fastmcp.server.middleware import AuthMiddleware, Middleware
 from mcp.server.request_state import RequestStateSecurity
 from starlette.applications import Starlette
@@ -121,20 +118,12 @@ from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolExecuti
 from umbod.mcp.connectors.downstream_mcp.inventory import shared_tool_inventory
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
-from umbod.config.identity_policy import filesystem_managed_issuer
 from umbod.mcp.filesystem import (
     CurrentFilesystemCallerCapture,
-    DatabaseFilesystemServiceFactory,
-    FilesystemDiscoveryRuntime,
-    FilesystemToolVisibility,
-    FilesystemVisibilityMiddleware,
-    McpFilesystemDeletionApproval,
     RuntimeFilesystemGroupClaimFields,
     StaticFilesystemGroupClaimFields,
-    register_filesystem_resources,
-    register_filesystem_tools,
+    create_filesystem_mcp_app,
 )
-from umbod.core.filesystem.stores.discovery import DatabaseFilesystemAuthorizationReader
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.connectors.downstream_mcp.adapters.settings import (
@@ -151,8 +140,6 @@ from umbod.mcp.connectors.openapi.inventory import read_openapi_tool_inventory
 from umbod.mcp.connectors.openapi.discovery_runtime import initialize_openapi_discovery, reconcile_openapi_discovery
 from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, ConnectorStorePair, HttpConnectorRuntimeStateSourceStrategy, LocalConnectorRuntimeStateSourceStrategy, StoreBackedConnectorRuntimeStateSourceStrategy, resolve_connector_runtime_state_source_strategy
 from umbod.config.defaults import LOCAL_CONNECTOR_CONFIGURATION_SECRET
-from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
-from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PostgreSQLConnectorStoreConfig, SQLiteConnectorStoreConfig, load_server_app_config
 from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
@@ -244,38 +231,17 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
         await register_configured_administrator_tools(
             McpObservedToolRegistrar(mcp, publisher), settings, runtime, persistence_runtime,
         )
-    filesystem_content = create_content_driver(
-        TypeAdapter(ContentConfig).validate_python(settings.filesystem.content.model_dump())
-    )
     filesystem_callers = CurrentFilesystemCallerCapture(
         mcp,
         RuntimeFilesystemGroupClaimFields(group_permission_runtime_state)
         if group_permission_runtime_state is not None
         else StaticFilesystemGroupClaimFields(settings.mcp.permission_group_claim),
     )
-    filesystem_runtime = FilesystemDiscoveryRuntime(
-        DatabaseFilesystemAuthorizationReader(persistence_runtime.database),
+    filesystem_app = create_filesystem_mcp_app(
+        settings, persistence_runtime.database, filesystem_callers, publisher, telemetry.application_failures,
     )
-    mcp.filesystem_discovery_runtime = filesystem_runtime
-    filesystem_visibility = FilesystemToolVisibility(filesystem_callers, filesystem_runtime)
-    mcp.add_middleware(FilesystemVisibilityMiddleware(filesystem_visibility))
-    filesystem_services = DatabaseFilesystemServiceFactory(
-        persistence_runtime.database, filesystem_content, settings.filesystem.upload_max_bytes,
-        filesystem_managed_issuer(settings), settings.endpoints.api_base_url,
-        settings.filesystem.preview_max_bytes, site_base_url=settings.endpoints.site_base_url,
-    )
-    register_filesystem_tools(
-        McpObservedToolRegistrar(mcp, publisher), filesystem_callers,
-        filesystem_services, filesystem_visibility,
-        McpFilesystemDeletionApproval(
-            nonce_store=DatabaseApprovalNonceStore(persistence_runtime.database),
-            clock=time.time, random_token=random_approval_token,
-            policy=create_system_settings_service_with_defaults(
-                persistence_runtime.database, defaults=ConfiguredSystemSettingsDefaults(settings),
-            ),
-        ),
-    )
-    register_filesystem_resources(mcp, filesystem_callers, filesystem_services, telemetry.application_failures)
+    filesystem_app.mount(mcp)
+    mcp.filesystem_discovery_runtime = filesystem_app.discovery
     mcp.agent_behaviour_service = register_configured_agent_behaviour(
         mcp, McpObservedToolRegistrar(mcp, publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',

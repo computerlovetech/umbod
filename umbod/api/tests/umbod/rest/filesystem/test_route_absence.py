@@ -14,6 +14,8 @@ def forbid_database() -> NoReturn:
 
 
 @pytest.mark.parametrize("method,path,status", [
+    ("GET", "", 404),
+    ("GET", "/openapi.json", 404),
     ("GET", "/nodes?scope=owned", 404),
     ("GET", "/nodes?scope=shared", 404),
     ("PUT", "/nodes/{id}/content", 405),
@@ -24,7 +26,7 @@ def test_removed_routes_do_not_access_storage(
     filesystem_http: FilesystemHttp, method: str, path: str, status: int,
 ) -> None:
     filesystem_http.app.dependency_overrides[get_filesystem_database] = forbid_database
-    response = filesystem_http.client.request(method, BASE + path.format(id=uuid4()))
+    response = filesystem_http.client.request(method, BASE + path.format(id=uuid4()), follow_redirects=False)
     assert response.status_code == status
 
 

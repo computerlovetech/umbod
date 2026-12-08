@@ -2,9 +2,8 @@ import json
 
 from collections.abc import Callable
 from functools import lru_cache
-from typing import Any, TypedDict, Unpack
+from typing import Any, Protocol, TypedDict, Unpack
 
-from fastmcp import FastMCP
 from fastmcp.tools import FunctionTool, InputRequiredToolResult, ToolResult
 from fastmcp.tools.base import Tool
 from jsonschema.exceptions import SchemaError
@@ -153,9 +152,13 @@ class ObservedFunctionTool(Tool):
             raise ToolResponseContractError()
 
 
+class ToolRegistry(Protocol):
+    def add_tool(self, tool: Tool) -> Tool: ...
+
+
 class McpObservedToolRegistrar:
-    def __init__(self, mcp: FastMCP, publisher: McpInvocationPublisher) -> None:
-        self._mcp = mcp
+    def __init__(self, registry: ToolRegistry, publisher: McpInvocationPublisher) -> None:
+        self._registry = registry
         self._publisher = publisher
         self._response_factory = ToolResponseMetadataFactory(UMBOD_RELEASE, UMBOD_REVISION)
 
@@ -189,6 +192,6 @@ class McpObservedToolRegistrar:
         response_adapter = BuiltinToolResponseAdapter(self._response_factory, delegate) if builtin_response else UnmodifiedToolResponseAdapter()
         observed_delegate = BuiltinArgumentErrorsTool(delegate) if builtin_response else delegate
         tool = ObservedFunctionTool(observed_delegate, self._publisher, result_is_error, operation_names, response_adapter)
-        self._mcp.add_tool(tool)
+        self._registry.add_tool(tool)
         self._publisher.tool_registered(McpToolIdentity(tool_name=delegate.name, connector_id=None, operation_name=None, usage_target=BuiltinUsageToolTarget(kind='builtin', registered_name=delegate.name)))
         return tool

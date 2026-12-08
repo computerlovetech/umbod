@@ -19,7 +19,7 @@ def test_external_rest_instructions_pending_verification_and_unavailable_complet
         return None
 
     content = MemoryExternalContent(
-        filesystem_http.client.portal.call(get_filesystem_content_driver, filesystem_http.factories), inspect_namespace,
+        filesystem_http.client.portal.call(get_filesystem_content_driver, filesystem_http.runtime), inspect_namespace,
     )
 
     def external_content() -> ContentDriver:
@@ -59,7 +59,7 @@ def test_expired_external_transfer_can_be_inspected_and_completed_without_signin
         return None
 
     content = MemoryExternalContent(
-        filesystem_http.client.portal.call(get_filesystem_content_driver, filesystem_http.factories), inspect_namespace,
+        filesystem_http.client.portal.call(get_filesystem_content_driver, filesystem_http.runtime), inspect_namespace,
     )
 
     def external_content() -> ContentDriver:
@@ -72,7 +72,7 @@ def test_expired_external_transfer_can_be_inspected_and_completed_without_signin
     content.objects[content.preparations[-1].transfer.storage_key] = (b"abc", "application/octet-stream")
 
     async def expire_transfer() -> None:
-        async with DatabaseUploadTransactions(filesystem_http.factories.persistence_runtime.database).transaction() as transaction:
+        async with DatabaseUploadTransactions(filesystem_http.runtime.persistence_runtime.database).transaction() as transaction:
             upload = await transaction.uploads.get(UUID(data["id"]))
             assert upload is not None and isinstance(upload.delegated_transfer, ExternalTransfer)
             await transaction.uploads.save(upload.model_copy(update={

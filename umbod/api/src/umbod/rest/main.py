@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any, cast
 from time import monotonic
 from fastapi import APIRouter, FastAPI, Request, Response
-from fastapi.responses import JSONResponse
 from starlette.middleware import Middleware
 from starlette.routing import BaseRoute
 from umbod.core.connectors.native.registry import ConnectorRegistration
@@ -29,9 +28,9 @@ from umbod.rest.agent_behaviour import router as agent_behaviour_router
 from umbod.rest.activity import router as activity_router
 from umbod.rest.admin_overview import router as admin_overview_router
 from umbod.rest.user_catalogue import router as user_catalogue_router
-from umbod.rest.filesystem import router as filesystem_router
-from umbod.rest.filesystem.upload_transfers import router as filesystem_transfer_router
-from umbod.rest.filesystem_administration import router as filesystem_administration_router
+from umbod.rest.errors import personal_internal_error
+from umbod.rest.filesystem.app import FilesystemRestAppFactory
+from umbod.rest.filesystem.runtime import FilesystemRestRuntime
 from umbod.rest.connectors.downstream_mcp.personal_connections import router as personal_connections_router
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback import (
     PersonalOAuthQueryRedactionMiddleware,
@@ -190,6 +189,7 @@ def _mount_admin_app(
     oauth_dependencies: OAuthDependencyOverrides,
     analytics_runtime: TelemetryAnalyticsRuntime,
     application_failures: SignalPublisher[ApplicationFailure],
+    filesystem: FilesystemRestAppFactory,
 ) -> tuple[BaseRoute, ...]:
     admin_router = APIRouter()
     admin_router.include_router(connector_router)
@@ -206,12 +206,15 @@ def _mount_admin_app(
     admin_router.include_router(oauth_router)
     admin_router.include_router(downstream_mcp_connector_router)
     admin_router.include_router(instance_configuration_router)
-    admin_router.include_router(filesystem_administration_router)
     admin_router.include_router(system_settings_router)
     admin_router.include_router(portable_connector_router)
-    admin_app = SubApiAppFactory(title="umbod-admin-api", router=admin_router).create()
+    filesystem_routes = filesystem.admin_route_descriptions().routes
+    admin_app = SubApiAppFactory(
+        title="umbod-admin-api", router=admin_router,
+    ).create_with_schema_routes(filesystem_routes)
+    filesystem.mount_admin(admin_app)
     admin_app.dependency_overrides.update(oauth_dependencies)
-    admin_routes = tuple(admin_router.routes)
+    admin_routes = (*admin_router.routes, *filesystem_routes)
 
     def provide_app_config() -> AppConfig:
         return app_config
@@ -249,6 +252,7 @@ def _mount_personal_app(
     dependency_factories: ConnectorApiDependencyFactories,
     analytics_runtime: TelemetryAnalyticsRuntime,
     application_failures: SignalPublisher[ApplicationFailure],
+    filesystem: FilesystemRestAppFactory,
 ) -> None:
     user_router = APIRouter()
     user_router.include_router(create_user_profile_router())
@@ -260,19 +264,13 @@ def _mount_personal_app(
     user_router.include_router(personal_access_tokens_router)
     user_router.include_router(telemetry_setup_router)
     user_router.include_router(personal_install_claim_router)
-    user_router.include_router(filesystem_router)
     if settings.personal_connections.enabled:
         user_router.include_router(personal_connections_router)
     personal_app = SubApiAppFactory(
-        title="umbod-personal-api", router=user_router
-    ).create()
-    @personal_app.exception_handler(Exception)
-    async def user_internal_error(request: Request, exception: Exception) -> JSONResponse:
-        return JSONResponse(
-            status_code=500,
-            content={"detail": {"code": "internal_server_error", "message": "Request failed."}},
-            headers={"Cache-Control": "no-store"},
-        )
+        title="umbod-personal-api", router=user_router,
+    ).create_with_schema_routes(filesystem.personal_route_descriptions().routes)
+    filesystem.mount_personal(personal_app, dependency_factories.group_membership_source)
+    personal_app.add_exception_handler(Exception, personal_internal_error)
 
     _attach_dependency_factories(personal_app, dependency_factories)
     install_analytics_dependencies(personal_app, analytics_runtime)
@@ -466,16 +464,15 @@ def _assemble_application(
         if create_app_arguments.admin_verifier is not None else JwtVerifierFactory()
     )
     application_failures = create_application_failure_signal()
+    filesystem = FilesystemRestAppFactory(FilesystemRestRuntime(app_settings, persistence_runtime))
     admin_routes = _mount_admin_app(
         app, app_settings, dependency_factories, app_settings, verifier_factory,
-        create_app_arguments.oauth_dependencies, analytics_runtime, application_failures,
+        create_app_arguments.oauth_dependencies, analytics_runtime, application_failures, filesystem,
     )
     _mount_personal_app(
-        app, app_settings, dependency_factories, analytics_runtime, application_failures,
+        app, app_settings, dependency_factories, analytics_runtime, application_failures, filesystem,
     )
-    transfer_app = SubApiAppFactory(title="umbod-filesystem-transfer-api", router=filesystem_transfer_router).create()
-    _attach_dependency_factories(transfer_app, dependency_factories)
-    app.mount("/api/filesystem", transfer_app)
+    filesystem.mount_transfer(app)
     _mount_personal_oauth_callback_app(app, app_settings, dependency_factories, application_failures)
     _mount_system_app(app, dependency_factories)
     public_install_router = APIRouter()
