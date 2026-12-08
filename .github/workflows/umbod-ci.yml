@@ -371,6 +371,10 @@ jobs:
           disable_search: true
           fail_ci_if_error: false
 
+      - name: Lint frontend
+        working-directory: umbod/frontend
+        run: bun run lint
+
       - name: Check frontend
         working-directory: umbod/frontend
         run: bun run check

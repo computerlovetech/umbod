@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import type { MouseEventHandler } from 'svelte/elements';
   import Button from '#lib/components/admin/shared/Button.svelte';
   let { ariaLabel, page, pageCount, canGoPrevious, canGoNext, onPrevious, onNext }: {
     ariaLabel: string;
@@ -20,12 +21,17 @@
       button.closest('nav')?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     }
   }
+
+  const goToPreviousPage: MouseEventHandler<HTMLButtonElement> = (event): Promise<void> =>
+    changePage(event.currentTarget, onPrevious);
+  const goToNextPage: MouseEventHandler<HTMLButtonElement> = (event): Promise<void> =>
+    changePage(event.currentTarget, onNext);
 </script>
 
 <nav class="pagination" aria-label={ariaLabel}>
-  <Button variant="secondary" type="button" onclick={(event) => changePage(event.currentTarget, onPrevious)} disabled={!canGoPrevious}>Previous</Button>
+  <Button variant="secondary" type="button" onclick={goToPreviousPage} disabled={!canGoPrevious}>Previous</Button>
   <span role="status">Page {page} of {pageCount}</span>
-  <Button variant="secondary" type="button" onclick={(event) => changePage(event.currentTarget, onNext)} disabled={!canGoNext}>Next</Button>
+  <Button variant="secondary" type="button" onclick={goToNextPage} disabled={!canGoNext}>Next</Button>
 </nav>
 
 <style>

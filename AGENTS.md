@@ -41,7 +41,7 @@ Run the checks applicable to the changed area.
 
 - Python tests: `uv run umbod/scripts/run_tests.py <module>`. Modules: `all`, `cli`, `config`, `core`, `hosting`, `infrastructure`, `mcp`, `rest`, `messaging`, `deployment`. See `uv run umbod/scripts/run_tests.py --help` for defaults and pytest arguments.
 - Analyse test timings: `uv run umbod/scripts/run_tests.py core --analyse`.
-- Frontend: `cd umbod/frontend && bun run test && bun run check`
+- Frontend: `cd umbod/frontend && bun run test && bun run lint && bun run check`. ESLint checks TypeScript and Svelte patterns; `svelte-check` checks types and compiler diagnostics. Run `bun run lint --prune-suppressions` from `umbod/frontend` after fixing a baselined issue.
 - Python lint: `cd umbod/api && uv run --locked ruff check .`
 
 ### Frontend UI
