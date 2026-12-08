@@ -29,9 +29,9 @@
     searchPlaceholder: string;
     searchValue: string;
     onSearchChange: (value: string) => void;
-    statusOptions: SelectOption[];
-    statusValue: string;
-    onStatusChange: (value: string) => void;
+    statusOptions?: SelectOption[];
+    statusValue?: string;
+    onStatusChange?: (value: string) => void;
     pageSizeOptions: SelectOption[];
     pageSizeValue: string;
     onPageSizeChange: (value: string) => void;
@@ -55,7 +55,9 @@
     <div class="control"><Select options={methodOptions} label={methodLabel} value={methodValue} onchange={onMethodChange} /></div>
   {/if}
   {#if extraFilter}{@render extraFilter()}{/if}
-  <div class="control"><Select options={statusOptions} label={statusLabel} value={statusValue} onchange={onStatusChange} /></div>
+  {#if statusOptions && statusValue !== undefined && onStatusChange}
+    <div class="control"><Select options={statusOptions} label={statusLabel} value={statusValue} onchange={onStatusChange} /></div>
+  {/if}
   <div class="control"><Select options={pageSizeOptions} label={pageSizeLabel} value={pageSizeValue} onchange={onPageSizeChange} /></div>
   <p class="status" aria-live="polite">{countText}</p>
 </section>

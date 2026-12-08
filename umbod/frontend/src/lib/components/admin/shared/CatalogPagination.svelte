@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   let { ariaLabel, page, pageCount, canGoPrevious, canGoNext, onPrevious, onNext }: {
     ariaLabel: string;
@@ -9,12 +10,22 @@
     onPrevious: () => void;
     onNext: () => void;
   } = $props();
+
+  async function changePage(button: HTMLButtonElement, navigate: () => void): Promise<void> {
+    const hadFocus = button === document.activeElement;
+    navigate();
+    if (!hadFocus) return;
+    await tick();
+    if (button.disabled && (document.activeElement === button || document.activeElement === document.body)) {
+      button.closest('nav')?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    }
+  }
 </script>
 
 <nav class="pagination" aria-label={ariaLabel}>
-  <Button variant="secondary" type="button" onclick={onPrevious} disabled={!canGoPrevious}>Previous</Button>
-  <span>Page {page} of {pageCount}</span>
-  <Button variant="secondary" type="button" onclick={onNext} disabled={!canGoNext}>Next</Button>
+  <Button variant="secondary" type="button" onclick={(event) => changePage(event.currentTarget, onPrevious)} disabled={!canGoPrevious}>Previous</Button>
+  <span role="status">Page {page} of {pageCount}</span>
+  <Button variant="secondary" type="button" onclick={(event) => changePage(event.currentTarget, onNext)} disabled={!canGoNext}>Next</Button>
 </nav>
 
 <style>

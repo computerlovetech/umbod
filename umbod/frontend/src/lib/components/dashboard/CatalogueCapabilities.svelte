@@ -1,8 +1,11 @@
 <script lang="ts">
   import Button from '#lib/components/admin/shared/Button.svelte';
   import type { CatalogueCapability } from '#lib/dashboard/domain/schemas.js';
-  import { CapabilitiesState, capabilityGroups, capabilityGroupLabels } from '#lib/dashboard/state/capabilities-state.svelte.js';
+  import { CapabilitiesState, capabilityGroups, capabilityGroupLabels, toolPageSizes } from '#lib/dashboard/state/capabilities-state.svelte.js';
   import CapabilityCatalogGrid from '#lib/components/admin/shared/CapabilityCatalogGrid.svelte';
+  import CatalogControls from '#lib/components/admin/shared/CatalogControls.svelte';
+  import CatalogPagination from '#lib/components/admin/shared/CatalogPagination.svelte';
+  import ScrollableToolCatalog from '#lib/components/admin/shared/ScrollableToolCatalog.svelte';
   import ToolDescription from '#lib/components/shared/tools/ToolDescription.svelte';
   import CatalogueToolCard from './CatalogueToolCard.svelte';
 
@@ -10,6 +13,7 @@
   const state = new CapabilitiesState(() => capabilities);
   const headingId = $props.id();
   const searchId = `${headingId}-search`;
+  const pageSizeOptions = toolPageSizes.map((size) => ({ value: String(size), label: String(size) }));
 </script>
 
 <section class="capabilities" aria-labelledby={headingId}>
@@ -27,13 +31,24 @@
       <h4>{capabilityGroupLabels[state.activeGroup]}</h4>
       <p>Available to your account · Read-only</p>
     </div>
-    {#if state.counts[state.activeGroup] > 0}
+    {#if state.activeGroup === 'tools'}
+      <CatalogControls
+        ariaLabel="Tool catalog controls"
+        searchLabel="Search tools"
+        searchPlaceholder="Search by name or description"
+        searchValue={state.search}
+        onSearchChange={state.setSearch}
+        {pageSizeOptions}
+        pageSizeValue={String(state.pageSize)}
+        onPageSizeChange={state.setPageSize}
+        pageSizeLabel="Tools per page"
+        countText={state.toolCountText}
+      />
+    {:else if state.counts[state.activeGroup] > 0}
       <label for={searchId}>Search {capabilityGroupLabels[state.activeGroup].toLowerCase()}</label>
       <input id={searchId} type="search" value={state.search} oninput={(event) => state.setSearch(event.currentTarget.value)} placeholder="Search by name or description" />
     {/if}
-    {#if state.visibleCapabilities.length === 0}
-      <p class="empty" role="status">{state.search.trim() ? 'No matching capabilities' : `No ${capabilityGroupLabels[state.activeGroup].toLowerCase()} available`}</p>
-    {:else}
+    {#snippet catalogueGrid()}
       <CapabilityCatalogGrid>
         {#each state.visibleCapabilities as capability (capability.kind + ':' + capability.key)}
           <li>
@@ -51,6 +66,26 @@
           </li>
         {/each}
       </CapabilityCatalogGrid>
+    {/snippet}
+    {#if state.visibleCapabilities.length === 0}
+      <p class="empty" role="status">{state.search.trim() ? 'No matching capabilities' : `No ${capabilityGroupLabels[state.activeGroup].toLowerCase()} available`}</p>
+    {:else if state.activeGroup === 'tools'}
+      {#key `${state.page}:${state.pageSize}:${state.search}`}
+        <ScrollableToolCatalog>
+          {@render catalogueGrid()}
+        </ScrollableToolCatalog>
+      {/key}
+      <CatalogPagination
+        ariaLabel="Tool catalog pagination"
+        page={state.page}
+        pageCount={state.pageCount}
+        canGoPrevious={state.canGoPrevious}
+        canGoNext={state.canGoNext}
+        onPrevious={state.previousPage}
+        onNext={state.nextPage}
+      />
+    {:else}
+      {@render catalogueGrid()}
     {/if}
   </div>
 </section>

@@ -49,7 +49,8 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 - [ConnectorDetailItem](../src/lib/components/admin/connectors/ConnectorDetailItem.svelte) — Definition-list label/value row with indicator tones; use for connector summary or technical-detail properties.
 - [ConnectorListEmptyState](../src/lib/components/admin/connectors/ConnectorListEmptyState.svelte) — Centred, accessible placeholder icon for an empty connector inventory.
 - [AdminPublicationStatus](../src/lib/components/admin/shared/AdminPublicationStatus.svelte) — Publication-status pill; use for published, draft, or unconfigured states, not as a general-purpose badge.
-- [CatalogControls](../src/lib/components/admin/shared/CatalogControls.svelte) — Controlled search/filter/page-size toolbar; use for tool or operation catalogues with parent-owned filtering and counts.
+- [CatalogControls](../src/lib/components/admin/shared/CatalogControls.svelte) — Controlled search and page-size toolbar with optional filters; use for catalogues with caller-owned filtering and counts.
+- [ScrollableToolCatalog](../src/lib/components/admin/shared/ScrollableToolCatalog.svelte) — Height-bounded, labelled scroll region for tool lists; place catalogue controls and pagination outside it.
 - [CatalogPagination](../src/lib/components/admin/shared/CatalogPagination.svelte) — Controlled previous/next navigation with page count; use for paged catalogues while the parent owns navigation.
 - [ToolSaveBar](../src/lib/components/admin/connectors/ToolSaveBar.svelte) — Dirty/pending save-status strip with action content; use for unsaved tool, prompt, or resource catalogue changes.
 - [InvocationPolicyControl](../src/lib/components/admin/connectors/InvocationPolicyControl.svelte) — Direct/approval policy selector with conflict feedback; use for administrator-managed connector invocation policies.
