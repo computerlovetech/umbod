@@ -1,0 +1,321 @@
+from base64 import urlsafe_b64encode
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
+from hashlib import sha256
+import re
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+import pytest_asyncio
+from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.auth.oauth_proxy.proxy import OAuthProxy
+from fastmcp.server.auth.oauth_proxy.upstream import AsyncOAuth2Client
+from key_value.aio.stores.memory import MemoryStore
+from starlette.applications import Starlette
+
+from umbod.core.callers.membership import (
+    GroupMembershipResolver,
+    ProviderGroupOverrides,
+    ProviderMembershipClaim,
+)
+from umbod.mcp.auth.group_scope import resolve_mcp_groups
+from umbod.mcp.auth.scoped_oauth import ScopedOAuthProxy
+
+pytestmark = pytest.mark.asyncio
+
+_ISSUER = "https://identity.test/"
+_REDIRECT = "http://127.0.0.1:57847/callback"
+_VERIFIER = "a" * 43
+_CHALLENGE = urlsafe_b64encode(sha256(_VERIFIER.encode()).digest()).decode().rstrip("=")
+
+
+class TestIdentityVerifier(TokenVerifier):
+    __test__ = False
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        if token != "verified-access":
+            return None
+        return AccessToken(
+            token=token,
+            client_id="umbod",
+            scopes=["groups"],
+            claims={
+                "iss": _ISSUER,
+                "sub": "user-1",
+                "groups": ["role-a", "role-b"],
+            },
+        )
+
+
+class TestIdentityClient(AsyncOAuth2Client):
+    __test__ = False
+
+    async def _request_token(
+        self, url: str, data: dict[str, object]
+    ) -> dict[str, object]:
+        assert url == f"{_ISSUER}token"
+        assert data["grant_type"] in {"authorization_code", "refresh_token"}
+        return {
+            "access_token": "verified-access",
+            "refresh_token": "verified-refresh",
+            "expires_in": 3600,
+            "scope": "groups",
+        }
+
+
+class TestScopedOAuth(ScopedOAuthProxy):
+    __test__ = False
+
+    def _create_upstream_oauth_client(self) -> AsyncOAuth2Client:
+        return TestIdentityClient(client_id="umbod")
+
+
+@dataclass
+class Memberships:
+    mappings: Mapping[str, tuple[str, ...]]
+
+    async def capture(self) -> GroupMembershipResolver:
+        return GroupMembershipResolver(
+            ProviderGroupOverrides(
+                ProviderMembershipClaim(_ISSUER, "groups"), self.mappings
+            )
+        )
+
+
+@dataclass
+class OAuthFlow:
+    provider: TestScopedOAuth
+    administrator: OAuthProxy
+    memberships: Memberships
+    browser: httpx.AsyncClient
+
+
+@pytest_asyncio.fixture
+async def flow() -> AsyncIterator[OAuthFlow]:
+    memberships = Memberships(
+        {"role-a": ("admin",), "role-b": ("research",), "role-c": ("private",)}
+    )
+    storage = MemoryStore()
+    provider = TestScopedOAuth(
+        upstream_authorization_endpoint=f"{_ISSUER}authorize",
+        upstream_token_endpoint=f"{_ISSUER}token",
+        upstream_client_id="umbod",
+        token_verifier=TestIdentityVerifier(required_scopes=["groups"]),
+        base_url="https://umbod.test",
+        client_storage=storage,
+        jwt_signing_key="a" * 32,
+    )
+    administrator = OAuthProxy(
+        upstream_authorization_endpoint=f"{_ISSUER}authorize",
+        upstream_token_endpoint=f"{_ISSUER}token",
+        upstream_client_id="umbod",
+        token_verifier=TestIdentityVerifier(required_scopes=["groups"]),
+        base_url="https://admin.umbod.test",
+        client_storage=storage,
+        jwt_signing_key="a" * 32,
+    )
+    provider.scope_memberships = memberships
+    app = Starlette(routes=provider.get_routes("/mcp"))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://umbod.test"
+    ) as browser:
+        yield OAuthFlow(provider, administrator, memberships, browser)
+
+
+async def _start_login(browser: httpx.AsyncClient) -> tuple[str, str]:
+    registration = await browser.post(
+        "/register",
+        json={
+            "redirect_uris": [_REDIRECT],
+            "client_name": "MCP test client",
+            "token_endpoint_auth_method": "none",
+        },
+    )
+    assert registration.status_code == 201, registration.text
+    client_id = registration.json()["client_id"]
+    initial = await browser.get(
+        "/authorize",
+        params={
+            "client_id": client_id,
+            "redirect_uri": _REDIRECT,
+            "response_type": "code",
+            "scope": "groups",
+            "state": "client-state",
+            "code_challenge": _CHALLENGE,
+            "code_challenge_method": "S256",
+        },
+    )
+    assert initial.is_redirect, initial.text
+    login = await browser.get(initial.headers["location"])
+    assert login.is_redirect and login.headers["location"].startswith(
+        f"{_ISSUER}authorize?"
+    ), login.text
+    return client_id, _query(login, "state")
+
+
+async def _start_consent(browser: httpx.AsyncClient) -> tuple[str, httpx.Response]:
+    client_id, state = await _start_login(browser)
+    return client_id, await _complete_login(browser, state)
+
+
+async def _complete_login(browser: httpx.AsyncClient, state: str) -> httpx.Response:
+    return await browser.get(
+        "/auth/callback", params={"code": "provider-code", "state": state}
+    )
+
+
+def _field(response: httpx.Response, name: str) -> str:
+    match = re.search(rf'name="{name}" value="([^"]+)"', response.text)
+    assert match is not None, response.text
+    return match.group(1)
+
+
+def _query(response: httpx.Response, name: str) -> str:
+    return parse_qs(urlsplit(response.headers["location"]).query)[name][0]
+
+
+async def _approve(
+    browser: httpx.AsyncClient, page: httpx.Response, selection: str
+) -> httpx.Response:
+    selector = {"group_scope": selection} if selection else {}
+    return await browser.post(
+        "/consent?group=1",
+        data={
+            "action": "approve",
+            "csrf_token": _field(page, "csrf_token"),
+            **selector,
+        },
+    )
+
+
+async def _exchange(
+    browser: httpx.AsyncClient, client_id: str, approval: httpx.Response
+) -> httpx.Response:
+    return await browser.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "redirect_uri": _REDIRECT,
+            "code_verifier": _VERIFIER,
+            "code": _query(approval, "code"),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("selection", "allowed"),
+    [
+        ("one:admin", ("admin",)),
+        ("all", ("admin", "research")),
+        ("", ("admin", "research")),
+    ],
+)
+async def test_scoped_consent_binds_a_connection_and_its_refreshed_token(
+    flow: OAuthFlow, selection: str, allowed: tuple[str, ...]
+) -> None:
+    client_id, page = await _start_consent(flow.browser)
+    assert page.status_code == 200 and "location" not in page.headers
+    assert (
+        'value="one:admin"' in page.text
+        and 'value="one:research"' in page.text
+        and 'value="one:private"' not in page.text
+    )
+    approval = await _approve(flow.browser, page, selection)
+    assert approval.status_code == 303 and _query(approval, "state") == "client-state"
+    issued = await _exchange(flow.browser, client_id, approval)
+    assert issued.status_code == 200, issued.text
+    refresh = await flow.browser.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": issued.json()["refresh_token"],
+        },
+    )
+    assert refresh.status_code == 200, refresh.text
+    rules = await flow.memberships.capture()
+    for response in (issued, refresh):
+        token = await flow.provider.verify_token(response.json()["access_token"])
+        assert token is not None
+        assert resolve_mcp_groups(rules, token).group_ids == allowed
+
+
+async def test_pending_consent_is_not_an_authorization_code_on_either_listener(
+    flow: OAuthFlow,
+) -> None:
+    client_id, page = await _start_consent(flow.browser)
+    assert page.status_code == 200
+    client = await flow.administrator.get_client(client_id)
+    assert client is not None
+    pending = next(
+        cookie.value
+        for cookie in flow.browser.cookies.jar
+        if cookie.name.startswith("umbod_mcp_group_")
+    )
+    assert await flow.provider.load_authorization_code(client, pending) is None
+    assert await flow.administrator.load_authorization_code(client, pending) is None
+
+
+async def test_scoped_consent_rejects_a_group_not_available_to_the_user(
+    flow: OAuthFlow,
+) -> None:
+    _, page = await _start_consent(flow.browser)
+    rejected = await _approve(flow.browser, page, "one:private")
+    assert rejected.status_code == 400 and "location" not in rejected.headers
+
+
+async def test_public_login_callback_requires_the_browser_that_started_sign_in(
+    flow: OAuthFlow,
+) -> None:
+    _, state = await _start_login(flow.browser)
+    flow.browser.cookies.clear()
+    rejected = await _complete_login(flow.browser, state)
+    assert rejected.status_code == 403 and "location" not in rejected.headers
+
+
+async def test_scoped_consent_rejects_an_unbound_browser_submission(
+    flow: OAuthFlow,
+) -> None:
+    _, page = await _start_consent(flow.browser)
+    flow.browser.cookies.clear()
+    rejected = await _approve(flow.browser, page, "one:admin")
+    assert rejected.status_code == 400 and "location" not in rejected.headers
+
+
+async def test_refresh_requires_new_authorization_when_membership_was_lost(
+    flow: OAuthFlow,
+) -> None:
+    client_id, page = await _start_consent(flow.browser)
+    approval = await _approve(flow.browser, page, "one:admin")
+    issued = await _exchange(flow.browser, client_id, approval)
+    assert issued.status_code == 200
+    original = flow.memberships.mappings
+    flow.memberships.mappings = {"role-b": ("research",)}
+    refreshed = await flow.browser.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": issued.json()["refresh_token"],
+        },
+    )
+    assert refreshed.status_code == 401 and refreshed.json()["error"] == "invalid_grant"
+    flow.memberships.mappings = original
+    assert await flow.provider.verify_token(issued.json()["access_token"]) is None
+
+
+async def test_scoped_connection_requires_new_authorization_after_membership_loss(
+    flow: OAuthFlow,
+) -> None:
+    client_id, page = await _start_consent(flow.browser)
+    approval = await _approve(flow.browser, page, "one:admin")
+    issued = await _exchange(flow.browser, client_id, approval)
+    access_token = issued.json()["access_token"]
+    assert await flow.provider.verify_token(access_token) is not None
+    original = flow.memberships.mappings
+    flow.memberships.mappings = {"role-b": ("research",)}
+    assert await flow.provider.verify_token(access_token) is None
+    flow.memberships.mappings = original
+    assert await flow.provider.verify_token(access_token) is None

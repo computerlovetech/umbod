@@ -18,6 +18,7 @@ from umbod.core.callers import (
 )
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider, is_agent_access_token
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
+from umbod.mcp.auth.scoped_oauth import ScopedAuth0Provider, ScopedAzureProvider, ScopedGoogleProvider
 
 
 def caller_context_from_access_token(
@@ -47,7 +48,7 @@ def caller_context_from_access_token(
 def authentication_provenance(provider: object) -> AuthenticationProvenance:
     if type(provider) is SingleTestUserOAuthProvider:
         return AuthenticationProvenance.LOCAL_TEST
-    if type(provider) in {GoogleProvider, AzureProvider, Auth0Provider}:
+    if type(provider) in {GoogleProvider, AzureProvider, Auth0Provider, ScopedGoogleProvider, ScopedAzureProvider, ScopedAuth0Provider}:
         return AuthenticationProvenance.UPSTREAM_VERIFIED
     return AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED
 

@@ -18,6 +18,7 @@ from umbod.core.permissions.domain import GroupPermissionSet
 from umbod.core.permissions.ports import GroupInstancePermissionReader
 from umbod.mcp.auth.agent_tokens import PublicAgentMultiAuth, is_agent_access_token, verified_agent_identity
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
+from umbod.mcp.auth.group_scope import resolve_mcp_groups
 
 
 _EMPTY_AGENT_GRANTS = GroupPermissionSet(group_id="", connector_ids=(), capabilities=())
@@ -89,7 +90,7 @@ class McpCallerSnapshotMiddleware(Middleware):
             rules = await self._source.capture()
             snapshot = CallerSnapshot(
                 caller=caller_context_from_access_token(access_token, AuthenticationProvenance.UPSTREAM_VERIFIED),
-                groups=rules.resolve_verified(access_token.claims),
+                groups=resolve_mcp_groups(rules, access_token),
             )
         else:
             return await call_next(context)

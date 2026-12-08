@@ -83,7 +83,7 @@ from umbod.mcp.auth.agent_tokens import PublicAgentMultiAuth, create_public_agen
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.auth.consent_screen import install_umbod_consent_screen
 from umbod.mcp.auth.debug_middleware import MCPAuthDebugMiddleware
-from umbod.mcp.auth.factory import MCPAuthProvider
+from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
 from umbod.mcp.context import ConnectorRuntimeStateSynchronizerOptions, PublicAppConfig, PublicAppRuntimeContext
 from umbod.core.invocation import DatabaseApprovalNonceStore
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
@@ -408,12 +408,14 @@ async def create_runtime_context(config: PublicAppConfig, *, downstream_client_f
 async def _public_transport_authentication(config: PublicAppConfig) -> McpTransportAuthentication:
     if config.auth_provider is not None:
         return AuthenticatedMcpTransport(config.auth_provider)
-    authentication = configured_mcp_transport_authentication(config.settings)
-    if config.settings.mcp.auth_mode != 'oidc' or not isinstance(authentication, AuthenticatedMcpTransport):
-        return authentication
+    if config.settings.mcp.auth_mode != 'oidc':
+        return configured_mcp_transport_authentication(config.settings)
     await config.persistence_runtime.readiness.ensure_ready()
-    verifier = create_agent_credential_verifier(config.persistence_runtime.database)
-    return AuthenticatedMcpTransport(create_public_agent_auth(authentication.provider, verifier))
+    database = config.persistence_runtime.database
+    provider = MCPAuthProviderFactory().create_scoped_public_oidc(
+        config.settings, ConfiguredGroupMembershipSource(config.settings, database),
+    )
+    return AuthenticatedMcpTransport(create_public_agent_auth(provider, create_agent_credential_verifier(database)))
 
 
 async def health_response(_request: Request) -> JSONResponse:

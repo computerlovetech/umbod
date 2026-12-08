@@ -173,7 +173,13 @@ def proxy_token(url: str, token: str, fixture: httpx.Client) -> str:
                 assert "csrf_token" in fields
                 fields["action"] = "approve"
                 cookie = "; ".join(f"{item.name}={item.value}" for item in proxy.cookies.jar)
-                response = proxy.post(response.request.url, data=fields, headers={"Cookie": cookie})
+                action = re.search(r'<form[^>]*action="([^"]*)"', response.text)
+                assert action is not None
+                form_action = urlsplit(html.unescape(action.group(1)))
+                target = response.request.url
+                if form_action.path:
+                    target = target.copy_with(path=form_action.path, query=form_action.query.encode())
+                response = proxy.post(target, data=fields, headers={"Cookie": cookie})
         raise AssertionError("Controlled upstream OAuth flow did not finish")
 
 

@@ -42,7 +42,7 @@ class ConsentDisplay:
 def create_umbod_consent_html(*args: object, **options: object) -> str:
     consent_inputs, display_options = _consent_arguments(args, options)
     display = _consent_display(consent_inputs, display_options)
-    return _consent_document(display)
+    return _consent_document(display, '', '')
 
 
 def install_umbod_consent_screen() -> None:
@@ -117,7 +117,7 @@ def _consent_display(consent_inputs: ConsentInputs, options: dict[str, object]) 
     )
 
 
-def _consent_document(display: ConsentDisplay) -> str:
+def _consent_document(display: ConsentDisplay, form_action: str, group_selector: str) -> str:
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -141,7 +141,7 @@ def _consent_document(display: ConsentDisplay) -> str:
 {_permissions_panel(display.scope_items)}
 {_redirect_panel(display.redirect_uri_display)}
 {_advanced_details(display)}
-{_consent_form(display.txn_id_display, display.csrf_token_display)}
+{_consent_form(display.txn_id_display, display.csrf_token_display, form_action, group_selector)}
 <p class="help">Only continue if you trust the client and recognize the callback address.</p>
 </section>
 </main>
@@ -203,8 +203,24 @@ def _advanced_details(display: ConsentDisplay) -> str:
 </details>"""
 
 
-def _consent_form(txn_id_display: str, csrf_token_display: str) -> str:
-    return f"""<form method="POST" action="" class="actions">
+def create_group_consent_html(
+    inputs: ConsentInputs, action: str, group_ids: tuple[str, ...], display_options: dict[str, object],
+) -> str:
+    display = _consent_display(inputs, display_options)
+    groups = ''.join(
+        f'<option value="one:{html.escape(group_id, quote=True)}">{html.escape(group_id)}</option>'
+        for group_id in group_ids
+    )
+    selector = f'''<div class="group-scope">
+<label for="group-scope">Group access</label>
+<select id="group-scope" name="group_scope"><option value="all">All my groups</option>{groups}</select>
+</div>'''
+    return _consent_document(display, html.escape(action, quote=True), selector)
+
+
+def _consent_form(txn_id_display: str, csrf_token_display: str, action: str, selector: str) -> str:
+    return f"""<form method="POST" action="{action}" class="actions">
+{selector}
 <input type="hidden" name="txn_id" value="{txn_id_display}" />
 <input type="hidden" name="csrf_token" value="{csrf_token_display}" />
 <input type="hidden" name="submit" value="true" />
@@ -304,6 +320,9 @@ summary:hover { color: var(--admin-accent); }
 .details-grid div { background: var(--admin-soft); border: 1px solid var(--admin-border); border-radius: var(--admin-radius); padding: 0.9rem; }
 .details-grid strong { color: var(--admin-ink); display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.85rem; margin-top: 1.5rem; }
+.group-scope { display: grid; flex-basis: 100%; gap: 0.45rem; }
+.group-scope label { font-weight: 650; }
+.group-scope select { background: var(--admin-panel); color: var(--admin-ink); border: 1px solid var(--admin-border-strong); border-radius: var(--admin-radius); font: inherit; padding: 0.65rem; width: 100%; }
 button { border-radius: var(--admin-radius); cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; line-height: 1.4; padding: 0.85rem 1.1rem; }
 .primary { background: var(--admin-action); border: 1px solid var(--admin-action); color: var(--admin-on-action); }
 .secondary { background: var(--admin-panel); border: 1px solid var(--admin-border-strong); color: var(--admin-ink); }
