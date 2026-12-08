@@ -15,6 +15,7 @@ from umbod.mcp.auth.group_consent import (
     ConsentRejection,
     GroupConsent,
     PendingGroupConsent,
+    parse_group_selection,
 )
 from umbod.mcp.auth.group_scope import GroupScopePolicy, OneMcpGroup
 
@@ -97,6 +98,26 @@ async def _prompt(flow: ConsentFixture) -> ConsentPrompt[ConsentCode]:
     )
     assert isinstance(prompt, ConsentPrompt)
     return prompt
+
+
+@pytest.mark.parametrize(
+    "selections",
+    [
+        [],
+        [""],
+        ["one:"],
+        ["one: "],
+        ["admin"],
+        ["one:admin", "one:admin"],
+        ["all", "one:admin"],
+        ["one:admin", "all"],
+        ["all", "all"],
+        [None],
+        ["one:admin", 42],
+    ],
+)
+def test_consent_rejects_invalid_group_selection(selections: list[object]) -> None:
+    assert parse_group_selection(selections) is ConsentRejection.REJECTED
 
 
 @pytest.mark.asyncio

@@ -140,7 +140,9 @@ def discover(client: httpx.Client, connector_id: str) -> None:
     checked(response, 204)
 
 
-def proxy_token(url: str, token: str, fixture: httpx.Client) -> str:
+def proxy_token(
+    url: str, token: str, fixture: httpx.Client, *, selected_groups: tuple[str, ...] = (),
+) -> str:
     redirect_uri = "http://127.0.0.1:29876/callback"
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -179,7 +181,12 @@ def proxy_token(url: str, token: str, fixture: httpx.Client) -> str:
                 target = response.request.url
                 if form_action.path:
                     target = target.copy_with(path=form_action.path, query=form_action.query.encode())
-                response = proxy.post(target, data=fields, headers={"Cookie": cookie})
+                form_data: dict[str, str | tuple[str, ...]] = dict(fields)
+                if target.params.get("group") == "1":
+                    form_data["group_scope"] = (
+                        tuple(f"one:{group}" for group in selected_groups) if selected_groups else "all"
+                    )
+                response = proxy.post(target, data=form_data, headers={"Cookie": cookie})
         raise AssertionError("Controlled upstream OAuth flow did not finish")
 
 

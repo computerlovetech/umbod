@@ -125,9 +125,7 @@ def create_group_consent_html(
     choices: tuple[ConsentGroupChoice, ...],
     display_options: dict[str, object],
 ) -> str:
-    all_groups = _GroupOption("all", "All my groups", "Uses all your group permissions.")
     label_counts = Counter(choice.label for choice in choices)
-    label_counts[all_groups.label] += 1
     groups = tuple(
         _GroupOption(
             f"one:{choice.group_id}",
@@ -136,7 +134,7 @@ def create_group_consent_html(
         )
         for choice in choices
     )
-    return _render_consent(inputs, display_options, action, (*groups, all_groups))
+    return _render_consent(inputs, display_options, action, groups)
 
 
 def _string_option(value: object, fallback: str) -> str:

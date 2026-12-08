@@ -1,9 +1,14 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from enum import Enum, auto
 
 from .groups import validated_group_claim_values
 from .models import GroupMembership
+
+
+def select_group_membership(groups: GroupMembership, selected: Set[str]) -> GroupMembership:
+    group_ids = tuple(sorted(selected)) if selected <= set(groups.group_ids) else ()
+    return GroupMembership(group_ids=group_ids)
 
 
 @dataclass(frozen=True)

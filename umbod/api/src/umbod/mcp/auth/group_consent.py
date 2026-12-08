@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from hmac import compare_digest
@@ -10,6 +10,7 @@ from umbod.mcp.auth.group_scope import (
     GroupScopeStatus,
     McpGroupScope,
     OneMcpGroup,
+    SelectedMcpGroups,
 )
 
 
@@ -56,13 +57,22 @@ class ConsentApproval:
     lifetime: float
 
 
-def parse_group_selection(value: str) -> McpGroupScope | ConsentRejection:
-    if value == "all":
+def parse_group_selection(values: Sequence[object]) -> McpGroupScope | ConsentRejection:
+    if len(values) == 1 and isinstance(values[0], str) and values[0] == "all":
         return ALL_MCP_GROUPS
-    selector, separator, group = value.partition(":")
-    if selector == "one" and separator and group:
-        return OneMcpGroup(kind="one", group_id=group)
-    return ConsentRejection.REJECTED
+    selected: set[str] = set()
+    for value in values:
+        if not isinstance(value, str) or not value.startswith("one:"):
+            return ConsentRejection.REJECTED
+        group_id = value.removeprefix("one:")
+        if not group_id.strip() or group_id in selected:
+            return ConsentRejection.REJECTED
+        selected.add(group_id)
+    if not selected:
+        return ConsentRejection.REJECTED
+    if len(selected) == 1:
+        return OneMcpGroup(kind="one", group_id=selected.pop())
+    return SelectedMcpGroups(kind="selected", group_ids=tuple(selected))
 
 
 class GroupConsent[Code: ExpiringConsentCode]:

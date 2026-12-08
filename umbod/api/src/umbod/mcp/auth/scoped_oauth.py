@@ -40,10 +40,10 @@ from umbod.mcp.auth.group_consent import (
 )
 from umbod.mcp.auth.group_scope import (
     ALL_MCP_GROUPS,
+    AllMcpGroups,
     GroupScopePolicy,
     GroupScopeStatus,
     McpGroupScope,
-    OneMcpGroup,
     ScopeMembershipSource,
 )
 from umbod.mcp.auth.scoped_consent_store import ScopedConsentStore
@@ -216,7 +216,7 @@ class ScopedOAuthProxy(OAuthProxy):
         )
 
     async def _approve_group_consent(self, request: Request) -> Response:
-        async with request.form(max_fields=8, max_files=0) as form:
+        async with request.form(max_files=0, max_fields=128, max_part_size=4096) as form:
             csrf = form.get("csrf_token")
             action = form.get("action")
             selections = form.getlist("group_scope")
@@ -232,9 +232,11 @@ class ScopedOAuthProxy(OAuthProxy):
             return self._finish_group_consent(
                 binding.pending, {"error": "access_denied"}
             )
-        if action != "approve" or len(selections) != 1 or not isinstance(selections[0], str):
+        if action == "approve_all" and not selections:
+            return await self._approve_scope(binding, ALL_MCP_GROUPS)
+        if action != "approve":
             return _authorization_error()
-        scope = parse_group_selection(selections[0])
+        scope = parse_group_selection(selections)
         if isinstance(scope, ConsentRejection):
             return _authorization_error()
         return await self._approve_scope(binding, scope)
@@ -328,14 +330,12 @@ class ScopedOAuthProxy(OAuthProxy):
             )
         finally:
             _ISSUING_SCOPE.reset(binding)
-        if (
-            isinstance(scope, OneMcpGroup)
-            and await self.load_access_token(renewed.access_token) is None
-        ):
-            raise TokenError(
-                "invalid_grant", "Selected group access is no longer available"
-            )
-        return renewed
+        if isinstance(scope, AllMcpGroups):
+            return renewed
+        checked = await self._load_scoped_access_token(renewed.access_token)
+        if isinstance(checked, GroupScopedAccessToken) or checked is GroupScopeStatus.UNAVAILABLE:
+            return renewed
+        raise TokenError("invalid_grant", "Selected group access is no longer available")
 
     async def _extract_upstream_claims(
         self, idp_tokens: dict[str, Any]
@@ -344,6 +344,12 @@ class ScopedOAuthProxy(OAuthProxy):
         return {**(upstream or {}), _SCOPE_KEY: _ISSUING_SCOPE.get().model_dump()}
 
     async def load_access_token(self, token: str) -> AccessToken | None:
+        checked = await self._load_scoped_access_token(token)
+        return checked if isinstance(checked, GroupScopedAccessToken) else None
+
+    async def _load_scoped_access_token(
+        self, token: str
+    ) -> GroupScopedAccessToken | GroupScopeStatus | None:
         verified = await super().load_access_token(token)
         if verified is None:
             return None
@@ -358,7 +364,7 @@ class ScopedOAuthProxy(OAuthProxy):
             if mapping is not None:
                 await self._end_grant(mapping.upstream_token_id)
         if status is not GroupScopeStatus.ALLOWED:
-            return None
+            return status
         return GroupScopedAccessToken(**verified.model_dump(), group_scope=scope)
 
 

@@ -150,11 +150,11 @@
       <input type="hidden" name="submit" value="true">
       {% if groups %}
       <fieldset class="group-scope">
-        <legend>Which group should this app use?</legend>
+        <legend>Which groups should this app use?</legend>
         <div class="group-choices">
           {% for group in groups %}
           <label class="group-choice">
-            <input type="radio" name="group_scope" value="{{ group.value }}" required>
+            <input type="checkbox" name="group_scope" value="{{ group.value }}">
             <span>{{ group.label }}{% if group.description %}<small>{{ group.description }}</small>{% endif %}</span>
           </label>
           {% endfor %}
@@ -162,10 +162,22 @@
       </fieldset>
       {% endif %}
       <div class="actions">
+        {% if groups %}
+        <button type="submit" name="action" value="approve" class="primary">Allow selected groups</button>
+        {% elif not action %}
         <button type="submit" name="action" value="approve" class="primary">Allow access</button>
+        {% endif %}
+        {% if action %}
+        <button type="submit" name="action" value="approve_all" form="all-groups-consent">All my groups</button>
+        {% endif %}
         <button type="submit" name="action" value="deny" class="secondary" formnovalidate>Deny</button>
       </div>
     </form>
+    {% if action %}
+    <form method="POST" action="{{ action }}" id="all-groups-consent" hidden>
+      <input type="hidden" name="csrf_token" value="{{ inputs.csrf_token }}">
+    </form>
+    {% endif %}
 
     <details>
       <summary>Technical details</summary>

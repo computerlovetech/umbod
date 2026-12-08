@@ -158,3 +158,37 @@ async def test_provider_group_overrides_change_live_access_across_api_and_mcp_wo
         for rest, public_mcp in (*member_workers, (primary_admin, public_admin)):
             await assert_membership_access(rest, public_mcp, set(), all_roots)
         assert not (await administrator.call_tool("admin_discover", administrator_discovery)).is_error
+
+
+@pytest.mark.asyncio
+async def test_public_mcp_oauth_applies_only_the_explicitly_selected_groups(
+    runtime_endpoints: RuntimeEndpoints,
+) -> None:
+    member_bearer = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN")
+    if not member_bearer:
+        pytest.skip("Requires the runner's signed personal-runtime phase")
+    test_id = uuid4().hex[:12]
+    selected_groups = (f"observability-{test_id}", f"adr-author-{test_id}")
+    group_ids = (*selected_groups, f"unselected-{test_id}")
+    tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    url = runtime_endpoints.mcp_url
+    with ExitStack() as resources:
+        admin = caller_api(resources, runtime_endpoints.api_base_url, runtime_endpoints.bearer_token)
+        member = caller_api(resources, runtime_endpoints.api_base_url, member_bearer)
+        identity = resources.enter_context(httpx.Client(
+            base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30,
+        ))
+        roots = prepare_membership_namespaces(resources, admin, test_id, group_ids)
+        assert checked(admin.get(MAPPINGS)) == {"source": "built_in_default", "mappings": []}
+        try:
+            set_overrides(admin, admin, [mapping(DIRECT_GROUP, group_id) for group_id in group_ids])
+            assert set(roots.values()) <= {namespace["root_node_id"] for namespace in caller_namespaces(member)}
+
+            token = proxy_token(url, member_bearer, identity, selected_groups=selected_groups)
+            async with mcp_client(url, token) as client:
+                await wait_for_filesystem_tools(client, {"filesystem_browse"})
+                namespaces = tool_payload(await client.call_tool("filesystem_browse", {"operation": "namespaces"}))
+                visible_roots = {namespace["root_node_id"] for namespace in namespaces["result"]["namespaces"]}
+                assert visible_roots.intersection(roots.values()) == {roots[group_id] for group_id in selected_groups}
+        finally:
+            checked(admin.patch(MAPPINGS, json={"operation": "reset"}))

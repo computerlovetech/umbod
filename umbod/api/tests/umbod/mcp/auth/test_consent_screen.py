@@ -103,14 +103,13 @@ def test_group_consent_distinguishes_membership_access_from_the_permission_picke
     )
 
     assert "Read your group memberships" in page
-    assert "<legend>Which group should this app use?</legend>" in page
-    assert 'type="radio" name="group_scope" value="one:admin&#34;team" required' in page
+    assert "<legend>Which groups should this app use?</legend>" in page
+    assert 'type="checkbox" name="group_scope" value="one:admin&#34;team"' in page
     assert '<span>Admin &lt; Team</span>' in page
-    assert 'type="radio" name="group_scope" value="all" required' in page
-    assert page.index("Admin &lt; Team") < page.index("All my groups")
-    assert page.index("All my groups") < page.index("Allow access") < page.index("Technical details")
+    assert 'value="approve_all" form="all-groups-consent">All my groups</button>' in page
+    assert page.index("Admin &lt; Team") < page.index("Allow selected groups")
+    assert page.index("Allow selected groups") < page.index("All my groups") < page.index("Technical details")
     assert page.index("<button type=\"submit\" name=\"action\" value=\"deny\"") < page.index("<details>")
-    assert "Uses all your group permissions." in page
     assert not re.search(r'<input[^>]*\bchecked\b', page)
     assert 'value="deny" class="secondary" formnovalidate' in page
 
@@ -140,14 +139,31 @@ def test_group_consent_preserves_parsed_form_target_and_values() -> None:
         )
     )
 
-    assert parsed.forms == [{"method": "POST", "action": action}]
+    assert parsed.forms == [
+        {"method": "POST", "action": action},
+        {"method": "POST", "action": action, "id": "all-groups-consent", "hidden": None},
+    ]
     assert [(field["name"], field["value"]) for field in parsed.inputs] == [
         ("txn_id", 'txn-"1'),
         ("csrf_token", "csrf-<&>"),
         ("submit", "true"),
         ("group_scope", 'one:admin"&<>'),
-        ("group_scope", "all"),
+        ("csrf_token", "csrf-<&>"),
     ]
+
+
+def test_group_consent_offers_only_all_or_deny_when_no_memberships_are_available() -> None:
+    page = create_group_consent_html(
+        ConsentInputs("client-1", "/callback", [], "txn-1", "csrf-1"),
+        "/consent?group=1",
+        (),
+        {},
+    )
+
+    assert 'name="group_scope"' not in page
+    assert 'name="action" value="approve"' not in page
+    assert 'name="action" value="approve_all"' in page
+    assert 'name="action" value="deny"' in page
 
 
 def test_group_consent_distinguishes_groups_with_the_same_label() -> None:

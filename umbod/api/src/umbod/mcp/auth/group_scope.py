@@ -2,12 +2,13 @@ from collections.abc import Mapping
 from enum import Enum, auto
 from typing import Annotated, Literal, Protocol
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
 from umbod.core.callers import GroupMembership
 from umbod.core.callers.membership import (
     GroupMembershipResolver,
     MembershipRuleAvailability,
+    select_group_membership,
 )
 from umbod.proxies import Model
 
@@ -21,7 +22,24 @@ class OneMcpGroup(Model):
     group_id: Annotated[str, StringConstraints(min_length=1)]
 
 
-McpGroupScope = Annotated[AllMcpGroups | OneMcpGroup, Field(discriminator="kind")]
+class SelectedMcpGroups(Model):
+    kind: Literal["selected"]
+    group_ids: Annotated[
+        tuple[Annotated[str, StringConstraints(strict=True, min_length=1, pattern=r"\S")], ...],
+        Field(min_length=2, json_schema_extra={"uniqueItems": True}),
+    ]
+
+    @field_validator("group_ids")
+    @classmethod
+    def canonical_group_ids(cls, group_ids: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(group_ids)) != len(group_ids):
+            raise ValueError("Selected group IDs must be unique")
+        return tuple(sorted(group_ids))
+
+
+McpGroupScope = Annotated[
+    AllMcpGroups | OneMcpGroup | SelectedMcpGroups, Field(discriminator="kind")
+]
 ALL_MCP_GROUPS = AllMcpGroups(kind="all")
 
 
@@ -41,9 +59,8 @@ def restrict_group_membership(
 ) -> GroupMembership:
     if isinstance(scope, AllMcpGroups):
         return groups
-    return GroupMembership(
-        group_ids=tuple(group for group in groups.group_ids if group == scope.group_id)
-    )
+    selected = {scope.group_id} if isinstance(scope, OneMcpGroup) else set(scope.group_ids)
+    return select_group_membership(groups, selected)
 
 
 class GroupScopePolicy:

@@ -45,7 +45,7 @@ class TestIdentityVerifier(TokenVerifier):
             claims={
                 "iss": _ISSUER,
                 "sub": "user-1",
-                "groups": ["role-a", "role-b"],
+                "groups": ["role-a", "role-b", "role-c"],
             },
         )
 
@@ -103,7 +103,12 @@ async def _read_group_labels(group_ids: tuple[str, ...]) -> Mapping[str, str]:
 @pytest_asyncio.fixture
 async def flow() -> AsyncIterator[OAuthFlow]:
     memberships = Memberships(
-        {"role-a": ("admin",), "role-b": ("research",), "role-c": ("private",)}
+        {
+            "role-a": ("admin",),
+            "role-b": ("research",),
+            "role-c": ("private",),
+            "role-d": ("unheld",),
+        }
     )
     storage = MemoryStore()
     provider = TestScopedOAuth(
@@ -186,13 +191,17 @@ def _query(response: httpx.Response, name: str) -> str:
 
 
 async def _approve(
-    browser: httpx.AsyncClient, page: httpx.Response, selection: str
+    browser: httpx.AsyncClient,
+    page: httpx.Response,
+    selection: str | tuple[str, ...],
+    *,
+    action: str = "approve",
 ) -> httpx.Response:
     selector = {"group_scope": selection} if selection else {}
     return await browser.post(
         "/consent?group=1",
         data={
-            "action": "approve",
+            "action": action,
             "csrf_token": _field(page, "csrf_token"),
             **selector,
         },
@@ -215,18 +224,20 @@ async def _exchange(
 
 
 @pytest.mark.parametrize(
-    ("selection", "allowed"),
+    ("action", "selection", "allowed"),
     [
-        ("one:admin", ("admin",)),
-        ("all", ("admin", "research")),
+        ("approve", "one:admin", ("admin",)),
+        ("approve", ("one:research", "one:admin"), ("admin", "research")),
+        ("approve", "all", ("admin", "private", "research")),
+        ("approve_all", (), ("admin", "private", "research")),
     ],
 )
 async def test_scoped_consent_binds_a_connection_and_its_refreshed_token(
-    flow: OAuthFlow, selection: str, allowed: tuple[str, ...]
+    flow: OAuthFlow, action: str, selection: str | tuple[str, ...], allowed: tuple[str, ...]
 ) -> None:
     client_id, page = await _start_consent(flow.browser)
     assert page.status_code == 200 and "location" not in page.headers
-    approval = await _approve(flow.browser, page, selection)
+    approval = await _approve(flow.browser, page, selection, action=action)
     assert approval.status_code == 303 and _query(approval, "state") == "client-state"
     issued = await _exchange(flow.browser, client_id, approval)
     assert issued.status_code == 200, issued.text
@@ -251,8 +262,21 @@ async def test_scoped_consent_displays_labels_only_for_resolved_memberships(flow
 
     assert '<span>Administrators</span>' in page.text
     assert '<span>research</span>' in page.text
-    assert 'Private workspace' not in page.text
-    assert 'value="one:private"' not in page.text
+    assert '<span>Private workspace</span>' in page.text
+    assert 'value="one:unheld"' not in page.text
+
+
+async def test_urlencoded_consent_accepts_more_than_eight_explicit_groups(flow: OAuthFlow) -> None:
+    group_ids = tuple(f"group-{index}" for index in range(10))
+    flow.memberships.mappings = {"role-a": (*group_ids, "unselected")}
+    client_id, page = await _start_consent(flow.browser)
+
+    approval = await _approve(flow.browser, page, tuple(f"one:{group_id}" for group_id in group_ids))
+    issued = await _exchange(flow.browser, client_id, approval)
+
+    token = await flow.provider.verify_token(issued.json()["access_token"])
+    assert token is not None
+    assert resolve_mcp_groups(await flow.memberships.capture(), token).group_ids == group_ids
 
 
 async def test_pending_consent_is_not_an_authorization_code_on_either_listener(
@@ -287,11 +311,20 @@ async def test_scoped_consent_requires_an_explicit_group_selection(flow: OAuthFl
     assert rejected.status_code == 400 and "location" not in rejected.headers
 
 
+@pytest.mark.parametrize("selection", ["one:unheld", ("one:admin", "one:unheld")])
 async def test_scoped_consent_rejects_a_group_not_available_to_the_user(
-    flow: OAuthFlow,
+    flow: OAuthFlow, selection: str | tuple[str, ...]
 ) -> None:
     _, page = await _start_consent(flow.browser)
-    rejected = await _approve(flow.browser, page, "one:private")
+    rejected = await _approve(flow.browser, page, selection)
+    assert rejected.status_code == 400 and "location" not in rejected.headers
+
+
+async def test_separate_all_approval_rejects_submitted_individual_choices(flow: OAuthFlow) -> None:
+    _, page = await _start_consent(flow.browser)
+
+    rejected = await _approve(flow.browser, page, ("one:admin", "all"), action="approve_all")
+
     assert rejected.status_code == 400 and "location" not in rejected.headers
 
 
@@ -313,15 +346,24 @@ async def test_scoped_consent_rejects_an_unbound_browser_submission(
     assert rejected.status_code == 400 and "location" not in rejected.headers
 
 
-async def test_refresh_requires_new_authorization_when_membership_was_lost(
-    flow: OAuthFlow,
+@pytest.mark.parametrize(
+    ("selection", "lost_role"),
+    [
+        ("one:admin", "role-a"),
+        (("one:research", "one:admin"), "role-a"),
+        (("one:research", "one:admin"), "role-b"),
+    ],
+)
+async def test_refresh_requires_new_authorization_when_a_selected_membership_was_lost(
+    flow: OAuthFlow, selection: str | tuple[str, ...], lost_role: str
 ) -> None:
     client_id, page = await _start_consent(flow.browser)
-    approval = await _approve(flow.browser, page, "one:admin")
+    approval = await _approve(flow.browser, page, selection)
     issued = await _exchange(flow.browser, client_id, approval)
     assert issued.status_code == 200
     original = flow.memberships.mappings
-    flow.memberships.mappings = {"role-b": ("research",)}
+    assert isinstance(original, Mapping)
+    flow.memberships.mappings = {role: groups for role, groups in original.items() if role != lost_role}
     refreshed = await flow.browser.post(
         "/token",
         data={
@@ -337,7 +379,7 @@ async def test_refresh_requires_new_authorization_when_membership_was_lost(
 
 async def test_scoped_connection_recovers_after_temporary_membership_unavailability(flow: OAuthFlow) -> None:
     client_id, page = await _start_consent(flow.browser)
-    approval = await _approve(flow.browser, page, "one:admin")
+    approval = await _approve(flow.browser, page, ("one:admin", "one:research"))
     issued = await _exchange(flow.browser, client_id, approval)
     token = issued.json()["access_token"]
     original = flow.memberships.mappings
@@ -347,14 +389,40 @@ async def test_scoped_connection_recovers_after_temporary_membership_unavailabil
     flow.memberships.mappings = original
     verified = await flow.provider.verify_token(token)
     assert verified is not None
-    assert resolve_mcp_groups(await flow.memberships.capture(), verified).group_ids == ("admin",)
+    assert resolve_mcp_groups(await flow.memberships.capture(), verified).group_ids == ("admin", "research")
 
 
+async def test_refresh_during_membership_outage_keeps_the_explicit_scope(flow: OAuthFlow) -> None:
+    client_id, page = await _start_consent(flow.browser)
+    approval = await _approve(flow.browser, page, ("one:admin", "one:research"))
+    issued = await _exchange(flow.browser, client_id, approval)
+    original = flow.memberships.mappings
+    flow.memberships.mappings = MembershipRuleAvailability.UNAVAILABLE
+
+    refreshed = await flow.browser.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": issued.json()["refresh_token"],
+        },
+    )
+
+    assert refreshed.status_code == 200
+    token = refreshed.json()["access_token"]
+    assert await flow.provider.verify_token(token) is None
+    flow.memberships.mappings = original
+    verified = await flow.provider.verify_token(token)
+    assert verified is not None
+    assert resolve_mcp_groups(await flow.memberships.capture(), verified).group_ids == ("admin", "research")
+
+
+@pytest.mark.parametrize("selection", ["one:admin", ("one:admin", "one:research")])
 async def test_scoped_connection_requires_new_authorization_after_membership_loss(
-    flow: OAuthFlow,
+    flow: OAuthFlow, selection: str | tuple[str, ...]
 ) -> None:
     client_id, page = await _start_consent(flow.browser)
-    approval = await _approve(flow.browser, page, "one:admin")
+    approval = await _approve(flow.browser, page, selection)
     issued = await _exchange(flow.browser, client_id, approval)
     access_token = issued.json()["access_token"]
     assert await flow.provider.verify_token(access_token) is not None

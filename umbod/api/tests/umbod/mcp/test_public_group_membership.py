@@ -44,7 +44,7 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
-from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, OneMcpGroup
+from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, McpGroupScope, OneMcpGroup, SelectedMcpGroups
 from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.connectors.downstream_mcp.permissions import GroupDownstreamToolPermissionPolicy
@@ -290,21 +290,36 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
 
 
 @pytest.mark.asyncio
-async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group(
+@pytest.mark.parametrize(
+    ("scope", "allowed"),
+    [
+        (OneMcpGroup(kind="one", group_id="admin"), {"connector_manage"}),
+        (
+            SelectedMcpGroups(kind="selected", group_ids=("admin", "internal")),
+            {"connector_manage", "connector_read"},
+        ),
+        (ALL_MCP_GROUPS, {"connector_manage", "connector_read", "connector_publish"}),
+    ],
+)
+async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_groups(
     persistence: PersistenceRuntime, entra_settings: AppConfig, monkeypatch: pytest.MonkeyPatch,
+    scope: McpGroupScope, allowed: set[str],
 ) -> None:
     settings = entra_settings.model_copy(update={"mcp": entra_settings.mcp.model_copy(update={
         "connector_tool_exposure_mode": "flat",
     })})
     groups = create_group_management(persistence.database)
-    await groups.register_group(RegisterGroup(group_id="internal"))
-    await groups.register_group(RegisterGroup(group_id="admin"))
+    for group_id in ("internal", "admin", "publishing"):
+        await groups.register_group(RegisterGroup(group_id=group_id))
     await create_provider_group_mappings_service(persistence.database).replace("administrator", (
-        _GROUP_RULE, ProviderGroupMapping(external_value="administrators", group_id="admin"),
+        _GROUP_RULE,
+        ProviderGroupMapping(external_value="administrators", group_id="admin"),
+        ProviderGroupMapping(external_value="publishers", group_id="publishing"),
     ))
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
     permissions.grant_tool("internal", "connector", "read")
     permissions.grant_tool("admin", "connector", "manage")
+    permissions.grant_tool("publishing", "connector", "publish")
     server = await build_test_server(settings, persistence, permissions)
     _register_tagged_capabilities(server)
 
@@ -312,29 +327,28 @@ async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group
     async def connector_manage() -> str:
         return "manage"
 
+    @server.tool(meta={"connector_id": "connector", "operation_name": "publish"})
+    async def connector_publish() -> str:
+        return "publish"
+
     async def verify_token(value: str) -> AccessToken | None:
-        if value not in {"accepted", "all-groups"}:
+        if value != "accepted":
             return None
-        scope = OneMcpGroup(kind="one", group_id="admin") if value == "accepted" else ALL_MCP_GROUPS
         return GroupScopedAccessToken(token=value, client_id="mcp-client", scopes=["read"], group_scope=scope, claims={
-            "iss": _ISSUER, "sub": "member", _PERMISSION_CLAIM: ["external", "administrators"],
+            "iss": _ISSUER, "sub": "member", _PERMISSION_CLAIM: ["external", "administrators", "publishers"],
         })
 
     monkeypatch.setattr(server.auth, "verify_token", verify_token)
     app = server.http_app(path="/mcp", stateless_http=True, json_response=True)
-    scoped_transport = _wire_transport(app, "/mcp")
-    all_transport = _wire_token_transport(app, "/mcp", "all-groups")
-    async with (
-        app.router.lifespan_context(app),
-        Client(scoped_transport, timeout=5, mode="legacy") as scoped,
-        Client(all_transport, timeout=5, mode="legacy") as all_groups,
-    ):
-        assert {tool.name for tool in await scoped.list_tools()} & {"connector_read", "connector_manage"} == {"connector_manage"}
-        assert not (await scoped.call_tool("connector_manage", {})).is_error
-        with pytest.raises(ToolError, match="insufficient permissions"):
-            await scoped.call_tool("connector_read", {})
-        assert {"connector_read", "connector_manage"} <= {tool.name for tool in await all_groups.list_tools()}
-        assert not (await all_groups.call_tool("connector_read", {})).is_error
+    transport = _wire_transport(app, "/mcp")
+    candidates = {"connector_read", "connector_manage", "connector_publish"}
+    async with app.router.lifespan_context(app), Client(transport, timeout=5, mode="legacy") as client:
+        assert {tool.name for tool in await client.list_tools()} & candidates == allowed
+        for name in sorted(allowed):
+            assert not (await client.call_tool(name, {})).is_error
+        for name in sorted(candidates - allowed):
+            with pytest.raises(ToolError, match="insufficient permissions"):
+                await client.call_tool(name, {})
 
 
 @pytest.mark.asyncio
