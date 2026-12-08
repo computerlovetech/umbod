@@ -57,6 +57,7 @@ from umbod.core.personal_access_tokens.schema import PERSONAL_ACCESS_TOKEN_TABLE
 from umbod.core.system_settings.provider_group_mappings.schema import (
     PROVIDER_GROUP_MAPPINGS_TABLE,
 )
+from umbod.core.skills.schema import SKILL_SOURCE_TABLE
 from umbod.core.system_settings.schema import SYSTEM_SETTINGS_TABLE
 from umbod.core.usage.schema import USAGE_TABLES
 from .group_reconciliation import reconcile_group_catalogue
@@ -90,6 +91,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     *PORTABLE_CONNECTOR_DRAFT_TABLES,
     *PORTABLE_MANAGED_CONNECTOR_TABLES,
     SYSTEM_SETTINGS_TABLE,
+    SKILL_SOURCE_TABLE,
     PROVIDER_GROUP_MAPPINGS_TABLE,
     CONNECTOR_PERMISSION_TABLE,
     CAPABILITY_PERMISSION_TABLE,

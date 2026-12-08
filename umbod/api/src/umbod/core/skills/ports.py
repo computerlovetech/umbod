@@ -1,5 +1,12 @@
 from typing import Protocol
+from uuid import UUID
 
+from .configuration import (
+    ConfiguredSkillSource,
+    SkillSourceConfigurationFailure,
+    SkillSourceDefinition,
+    SkillSourceVersionConflict,
+)
 from .models import Skill, SkillName
 from .sources import (
     GitSkillSource,
@@ -12,6 +19,28 @@ from .sources import (
     SkillSourceSnapshot,
     SkillSourceState,
 )
+
+
+class SkillSourceConfigurationStore(Protocol):
+    async def create(
+        self, source: SkillSourceDefinition
+    ) -> ConfiguredSkillSource | SkillSourceConfigurationFailure: ...
+
+    async def list_sources(
+        self,
+    ) -> tuple[ConfiguredSkillSource, ...] | SkillSourceConfigurationFailure: ...
+
+    async def get(
+        self, source_id: UUID
+    ) -> ConfiguredSkillSource | SkillSourceConfigurationFailure: ...
+
+    async def replace(
+        self, source_id: UUID, expected_version: int, source: SkillSourceDefinition
+    ) -> (
+        ConfiguredSkillSource
+        | SkillSourceConfigurationFailure
+        | SkillSourceVersionConflict
+    ): ...
 
 
 class SkillSourceReader(Protocol):

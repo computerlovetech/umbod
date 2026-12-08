@@ -11,6 +11,9 @@ description: Transport-independent Agent Skills and their storage contracts.
 - [Frontmatter](./frontmatter.py) — Validate required SKILL.md frontmatter without rewriting the document or interpreting optional fields.
 - [Ports](./ports.py) — Read one upstream revision, stage a candidate against current versions, and atomically approve by candidate ID.
 - [Sources](./sources.py) — Git selectors, snapshot revisions, import previews, and typed failures.
+- [Configuration](./configuration.py) — Typed source definitions, GitHub access references, and configuration revisions.
+- [Schema](./schema.py) — Backend-neutral storage for source definitions and their revisions.
+- [Configuration store](./store.py) — Persist source settings and reject stale edits without importing skill content.
 - [Sync](./sync.py) — Prepare a diff without publishing, then approve the stored candidate without rereading the upstream source.
 
 # Store guarantees
