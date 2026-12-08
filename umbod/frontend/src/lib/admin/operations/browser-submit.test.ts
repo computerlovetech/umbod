@@ -1,8 +1,9 @@
+import * as paths from '$app/paths';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { Window } from 'happy-dom';
 import { AdminApi } from '../infrastructure/admin-api';
 import { AuthenticationRequiredError, HttpError } from '../infrastructure/transport';
-import { createBrowserSubmit, type BrowserSubmitDependencies, type BrowserSubmitFunction } from './browser-submit';
+import { createBrowserSubmit, type BrowserSubmitAfter, type BrowserSubmitDependencies, type BrowserSubmitFunction } from './browser-submit';
 import { operationFailure, operationRedirect, type BrowserOperation } from './contracts';
 import { OperationState } from './operation-state.svelte';
 
@@ -13,7 +14,7 @@ beforeEach(() => {
   window = new Window();
   vi.stubGlobal('FormData', window.FormData);
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function fixture(callback?: BrowserSubmitFunction): {
   form: HTMLFormElement;
@@ -81,11 +82,12 @@ describe('browser submissions', () => {
   });
   test('delivers forbidden and expired authentication results without losing cleanup', async () => {
     for (const cause of [new HttpError(403, 'Forbidden', null), new AuthenticationRequiredError()]) {
-      const cleanup = vi.fn(); const after = vi.fn(async ({ update }) => { await update({ reset: false }); });
+      const cleanup = vi.fn(); const after = vi.fn<BrowserSubmitAfter>(async ({ update }): Promise<void> => { await update({ reset: false }); });
       const setup = fixture(({ onComplete }) => { onComplete(cleanup); return after; });
       setup.operation.mockRejectedValue(cause);
       setup.submit(); await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
-      expect(after).toHaveBeenCalledWith(expect.objectContaining({ result: expect.objectContaining({ status: cause instanceof HttpError ? 403 : 401 }) }));
+      const expectedResult: unknown = expect.objectContaining({ status: cause instanceof HttpError ? 403 : 401 });
+      expect(after).toHaveBeenCalledWith(expect.objectContaining({ result: expectedResult }));
       expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
       expect(setup.dependencies.navigate).not.toHaveBeenCalled();
       expect(setup.operation).toHaveBeenCalledOnce();
@@ -97,8 +99,21 @@ describe('browser submissions', () => {
       expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
     }
   });
+  test('dispatches connector operations under a base prefix and redirects within that base', async (): Promise<void> => {
+    const resolved = vi.spyOn(paths, 'resolve')
+      .mockReturnValueOnce('/embedded/')
+      .mockReturnValueOnce('/embedded/admin/connectors');
+    const setup = fixture();
+    setup.dependencies.pathname = () => '/embedded/admin/connectors';
+    setup.operation.mockImplementation((): Promise<unknown> => Promise.resolve(operationRedirect(paths.resolve('admin/connectors'))));
+    setup.submit();
+    await vi.waitFor(() => expect(setup.dependencies.navigate).toHaveBeenCalledExactlyOnceWith('/embedded/admin/connectors'));
+    expect(setup.operation).toHaveBeenCalledOnce();
+    expect(resolved).toHaveBeenNthCalledWith(1, '/');
+    expect(resolved).toHaveBeenNthCalledWith(2, 'admin/connectors');
+  });
   test('navigates redirects without resetting form values', async () => {
-    const setup = fixture(); setup.operation.mockResolvedValue(operationRedirect('/admin/connectors?connector=billing'));
+    const setup = fixture(); setup.operation.mockResolvedValue(operationRedirect(paths.resolve('admin/connectors?connector=billing')));
     setup.submit(); await vi.waitFor(() => expect(setup.dependencies.navigate).toHaveBeenCalledWith('/admin/connectors?connector=billing'));
     expect(setup.dependencies.replaceFeedback).toHaveBeenCalledWith(null);
   });

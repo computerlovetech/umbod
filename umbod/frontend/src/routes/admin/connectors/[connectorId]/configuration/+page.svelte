@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { operationState } from '#lib/admin/operations/operation-state.svelte.js';
   import ConnectorConfigurationForm from '#lib/components/admin/connectors/ConnectorConfigurationForm.svelte';
@@ -13,6 +14,7 @@
   } | null;
 
   let { data }: { data: ConnectorConfigurationPageData } = $props();
+  const backHref = resolve('/admin/(connector-workspace)/connectors');
   const form = $derived(operationState.forOwner({ route: page.url.pathname, connectorId: page.params.connectorId }) as ActionData);
 </script>
 
@@ -21,7 +23,7 @@
 </svelte:head>
 
 <div class="admin-page">
-  <a class="admin-back-link" href="/admin/connectors">← Connectors</a>
+  <a class="admin-back-link" href={backHref}>← Connectors</a>
 
   {#if data.status === 'ready'}
     <h1 class="admin-title">{data.connector.name}</h1>
@@ -29,7 +31,7 @@
   {:else}
     <div class="admin-message admin-message-error failure-state">
       <p>{data.message}</p>
-      <a class="admin-back-link" href={data.backHref}>Back to connectors</a>
+      <a class="admin-back-link" href={backHref}>Back to connectors</a>
     </div>
   {/if}
 </div>

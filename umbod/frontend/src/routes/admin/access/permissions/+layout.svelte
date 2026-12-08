@@ -16,9 +16,7 @@
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
   const route = new GroupPermissionsRouteState(() => new URL(page.url.href));
   function updateGroupLink(id: string): void {
-    const url = new URL(page.url.href);
-    url.searchParams.set('group', id);
-    void goto(url, { replace: true, reset: false, state: page.state });
+    void goto(route.groupHref(id), { replace: true, reset: false, state: page.state });
   }
 
   const state = new GroupPermissionsWorkspaceState(() => data.permissionGroups, new BrowserGroupPermissionsLoader(), new BrowserGroupPermissionsSaver(), () => route.initialTarget, adminApi().namespaces, untrack(() => route.requestedGroupId), updateGroupLink);

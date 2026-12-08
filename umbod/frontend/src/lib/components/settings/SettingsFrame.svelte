@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
   import type { Snippet } from 'svelte';
   import { workspaceSettingsHref, workspaceTokensHref } from '#lib/workspace/navigation.js';
 
@@ -37,13 +38,13 @@
     <nav class="settings-nav" aria-label={title}>
       <div>
         <p class="eyebrow">Personal</p>
-        <a href={workspaceSettingsHref} aria-current={currentPage === 'profile' ? 'page' : undefined}>
+        <a href={resolveWorkspaceHref(workspaceSettingsHref)} aria-current={currentPage === 'profile' ? 'page' : undefined}>
           {@render profileIcon()} {pageLabels.profile}
         </a>
       </div>
       <div>
         <p class="eyebrow">Access</p>
-        <a href={workspaceTokensHref} aria-current={currentPage === 'tokens' ? 'page' : undefined}>
+        <a href={resolveWorkspaceHref(workspaceTokensHref)} aria-current={currentPage === 'tokens' ? 'page' : undefined}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3a6 6 0 0 0-5.7 7.8L3 17v4h4v-3h3v-3l1.2-1.2A6 6 0 1 0 15 3zM16 8h.01" /></svg>
           {pageLabels.tokens}
         </a>

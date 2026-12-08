@@ -77,10 +77,11 @@ describe('OpenApiConnectorsApi connector response contract', () => {
     });
 
     test.each([undefined, null, 42, {}, []])('rejects malformed or missing icon URL %j at the inbound boundary', async (iconUrl) => {
+      const expectedIssues: unknown = expect.arrayContaining([expect.objectContaining({ path: ['icon_url'] })]);
       await expect(run(apiFrom(connectorFixture({ icon_url: iconUrl })))).rejects.toMatchObject({
         name: 'SchemaValidationError',
         direction: 'inbound',
-        issues: expect.arrayContaining([expect.objectContaining({ path: ['icon_url'] })])
+        issues: expectedIssues
       });
     });
 

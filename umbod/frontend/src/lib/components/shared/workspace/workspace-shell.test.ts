@@ -9,13 +9,15 @@ const navigating = vi.hoisted(() => ({
   to: null as { url: URL } | null,
   from: null as { url: URL } | null
 }));
+const paths = vi.hoisted(() => ({ base: '' }));
 vi.mock('$app/state', () => ({ navigating }));
-afterEach((): void => { navigating.to = null; navigating.from = null; });
+vi.mock('$app/paths', () => ({ resolve: (pathname: string): string => `${paths.base}/${pathname.replace(/^\//, '')}` }));
+afterEach((): void => { navigating.to = null; navigating.from = null; paths.base = ''; });
 
 const navigationItems = [
   { id: 'dashboard', label: 'Dashboard', href: '/dashboard' },
-  { id: 'tools', label: 'Tools', href: '/tools' }
-];
+  { id: 'tools', label: 'Tools', href: '/connectors' }
+] as const;
 
 describe('workspace shell public interface', () => {
   test('renders only supplied navigation with neutral account fallback and wide content', () => {
@@ -36,6 +38,23 @@ describe('workspace shell public interface', () => {
     expect(body).not.toContain('/admin');
     expect(body).not.toContain('Administration');
     expect(logout).not.toHaveBeenCalled();
+  });
+
+  test('a deployed base prefixes links once without changing pending navigation matching', (): void => {
+    paths.base = '/embedded';
+    navigating.from = { url: new URL('https://umbod.test/embedded/dashboard') };
+    navigating.to = { url: new URL('https://umbod.test/embedded/connectors') };
+    const { body } = render(WorkspaceShell, { props: {
+      workspaceLabel: 'Workspace', homeHref: '/dashboard', navigationItems,
+      activeItem: 'dashboard',
+      backLink: { label: 'Back to workspace', href: '/embedded/files?node=a%2Fb%3Fc#selected' },
+      children: createRawSnippet(() => ({ render: (): string => '<p>Catalogue</p>' }))
+    } });
+    const document = new Window().document;
+    document.body.innerHTML = body;
+    expect(document.querySelector('.brand')?.getAttribute('href')).toBe('/embedded/dashboard');
+    expect(document.querySelector('nav a[aria-current="page"]')?.getAttribute('href')).toBe('/embedded/connectors');
+    expect(document.querySelector('.workspace-back')?.getAttribute('href')).toBe('/embedded/files?node=a%2Fb%3Fc#selected');
   });
 
   test('an inert design preview account label offers no live account controls', (): void => {
@@ -67,14 +86,14 @@ describe('workspace shell public interface', () => {
     };
     const state = new WorkspaceShellState(() => context);
     expect(state.displayedActiveItem).toBe('dashboard');
-    context = { ...context, destinationPath: '/tools' };
+    context = { ...context, destinationPath: '/connectors' };
     expect(state.pendingNavigationItem?.id).toBe('tools');
     expect(state.displayedActiveItem).toBe('tools');
     context = { ...context, destinationPath: '/unrelated' };
     expect(state.pendingNavigationItem).toBeUndefined();
     context = { ...context, destinationPath: '/dashboard' };
     expect(state.pendingNavigationItem).toBeUndefined();
-    context = { ...context, destinationPath: '/tools', originPath: '/tools' };
+    context = { ...context, destinationPath: '/connectors', originPath: '/connectors' };
     expect(state.pendingNavigationItem).toBeUndefined();
   });
 

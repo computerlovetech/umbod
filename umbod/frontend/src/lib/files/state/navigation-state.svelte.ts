@@ -2,6 +2,8 @@ import type { FilesystemApi } from '../api';
 import { breadcrumbsSchema, type BreadcrumbItem, type Breadcrumbs } from '../domain/schemas';
 import { readFailure, type FilesPhase } from '../errors';
 
+export type FilesHref = '/files' | `/files?${string}`;
+
 export class FilesNavigationState {
   phase = $state<FilesPhase>('loading');
   path = $state.raw<Breadcrumbs | undefined>(undefined);
@@ -11,7 +13,7 @@ export class FilesNavigationState {
   private controller: AbortController | undefined;
   private disposed = false;
 
-  constructor(private readonly api: FilesystemApi, private readonly personalRoot: () => string | undefined = () => undefined, private readonly namespaceLabel: (id: string) => string | undefined = () => undefined, private readonly sharedEntry: () => string | null = () => null, private readonly sharedHref: (id: string) => string = (id) => '/files?node=' + encodeURIComponent(id)) {}
+  constructor(private readonly api: FilesystemApi, private readonly personalRoot: () => string | undefined = () => undefined, private readonly namespaceLabel: (id: string) => string | undefined = () => undefined, private readonly sharedEntry: () => string | null = () => null, private readonly sharedHref: (id: string) => FilesHref = (id) => `/files?node=${encodeURIComponent(id)}`) {}
 
   readonly displayItems: readonly BreadcrumbItem[] = $derived.by(() => {
     const items = this.path?.items ?? [];
@@ -112,7 +114,7 @@ export class FilesNavigationState {
 
   label = (item: BreadcrumbItem): string => this.namespaceLabel(item.id) ?? (this.isPersonalRoot(item) ? 'My files' : item.name || 'Files');
 
-  href = (item: BreadcrumbItem): string => this.sharedEntry() !== null ? this.sharedHref(item.id) : this.isPersonalRoot(item) ? '/files' : '/files?node=' + encodeURIComponent(item.id);
+  href = (item: BreadcrumbItem): FilesHref => this.sharedEntry() !== null ? this.sharedHref(item.id) : this.isPersonalRoot(item) ? '/files' : `/files?node=${encodeURIComponent(item.id)}`;
 
   readonly visibleItems: readonly BreadcrumbItem[] = $derived.by(() => {
     const items = this.displayItems;

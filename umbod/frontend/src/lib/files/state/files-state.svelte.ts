@@ -3,6 +3,7 @@ import { NodeUpdateState } from './node-update-state.svelte';
 import { DescriptionState } from './description-state.svelte';
 import { SharingEligibilityState } from './sharing-eligibility-state.svelte';
 import { SvelteMap } from 'svelte/reactivity';
+import type { FilesHref } from './navigation-state.svelte';
 import { FilesNavigationState } from './navigation-state.svelte';
 import { RowDeletionState } from './row-deletion-state.svelte';
 import { RowEditingState } from './row-editing-state.svelte';
@@ -13,12 +14,12 @@ import { browseResultSchema, childrenSchema, filesystemNamespacesSchema, nodeIdS
 import { readFailure, type FilesPhase } from '../errors';
 
 const sharedWithMeParam = 'shared-with-me';
-export const sharedWithMeHref = '/files?' + sharedWithMeParam;
+export const sharedWithMeHref = `/files?${sharedWithMeParam}`;
 
-export function filesHref(id?: string, sharedEntry: string | null = null): string {
+export function filesHref(id?: string, sharedEntry: string | null = null): FilesHref {
   if (!id) return sharedEntry === null ? '/files' : sharedWithMeHref;
-  const href = '/files?node=' + encodeURIComponent(id);
-  return sharedEntry === null ? href : href + '&' + sharedWithMeParam + '=' + encodeURIComponent(sharedEntry);
+  const node = encodeURIComponent(id);
+  return sharedEntry === null ? `/files?node=${node}` : `/files?node=${node}&${sharedWithMeParam}=${encodeURIComponent(sharedEntry)}`;
 }
 
 export function filesTarget(url: URL): { node: string | null; sharedEntry: string | null } {
@@ -28,7 +29,7 @@ export function filesTarget(url: URL): { node: string | null; sharedEntry: strin
 export interface FilesLocation {
   readonly id: string;
   readonly label: string;
-  readonly href: string;
+  readonly href: FilesHref;
   readonly selected: boolean;
 }
 
@@ -70,7 +71,7 @@ export class FilesState {
   private sharedEntry = $state<string | null>(null);
   get inSharedWithMe(): boolean { return this.sharedEntry !== null; }
   get atSharedWithMe(): boolean { return this.inSharedWithMe && this.target === null; }
-  childHref = (id: string): string => filesHref(id, this.atSharedWithMe ? id : this.sharedEntry);
+  childHref = (id: string): FilesHref => filesHref(id, this.atSharedWithMe ? id : this.sharedEntry);
   private rootId = $state<string | undefined>(undefined);
   private identityFingerprint: string | undefined;
   private generation = $state(0);
@@ -103,7 +104,7 @@ export class FilesState {
   readonly dragMove: DragMoveState;
   readonly sharing: SharingEligibilityState;
 
-  constructor(private readonly api: FilesApi, navigate?: (href: string) => Promise<void>, readonly preview?: FilePreviewState) {
+  constructor(private readonly api: FilesApi, navigate?: (href: FilesHref) => Promise<void>, readonly preview?: FilePreviewState) {
     this.update = new NodeUpdateState(api.filesystem, this.acceptUpdate, this.reload, () => this.rootId);
     this.description = new DescriptionState(api.filesystem, this.acceptDescription, this.reload);
     this.rowEditing = new RowEditingState(api.filesystem, this.acceptUpdate, this.reload, () => this.rootId);

@@ -90,6 +90,19 @@ test('keeps the same open picker while loading and hands off when the destinatio
   expect(toastError).toHaveBeenCalledOnce();
 });
 
+test('clears only the native setup marker when resuming the setup modal', async (): Promise<void> => {
+  navigation.url = new URL('https://umbod.test/admin/connectors?setup=native&connector=calendar&capability=prompts#details');
+  navigation.state = { openConnectorSetup: 'native' };
+  const state = new AddConnectorState();
+  const create = vi.fn<(trigger: HTMLButtonElement) => void>();
+  state.registerSetup({ kind: 'native', nativeAvailable: () => true, nativeUnavailable: () => false, disabled: () => false, create });
+  component = mount(AddConnector, { target: document.body, props: { state } });
+
+  await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector')));
+  expect(replaceState).toHaveBeenCalledExactlyOnceWith('/admin/connectors?connector=calendar&capability=prompts#details', {});
+  expect(goto).not.toHaveBeenCalled();
+});
+
 test('keeps the selected type and re-enables Next when navigation fails', async (): Promise<void> => {
   const load = Promise.withResolvers<void>();
   vi.mocked(goto).mockReturnValue(load.promise);

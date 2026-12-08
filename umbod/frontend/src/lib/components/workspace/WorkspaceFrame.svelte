@@ -7,7 +7,7 @@
   import { WorkspaceScope } from '#lib/workspace/workspace-scope.svelte.js';
   import { provideWorkspace } from '#lib/workspace/workspace-context.js';
   import { WorkspaceNavigationState } from '#lib/workspace/workspace-navigation-state.svelte.js';
-  import { workspaceAccountLinks, workspaceNavigation, workspacePresentation } from '#lib/workspace/navigation.js';
+  import { matchedPathname, workspaceAccountLinks, workspaceNavigation, workspacePresentation } from '#lib/workspace/navigation.js';
   import { logoutNavigation } from '#lib/admin/infrastructure/logout.js';
   import WorkspaceShell from '#lib/components/shared/workspace/WorkspaceShell.svelte';
 
@@ -24,7 +24,7 @@
 
   const access = createAccess();
   const scope = new WorkspaceScope(access);
-  const navigation = new WorkspaceNavigationState(() => pathname);
+  const navigation = new WorkspaceNavigationState(() => matchedPathname(pathname));
   provideWorkspace(scope);
 
   $effect.pre(() => {

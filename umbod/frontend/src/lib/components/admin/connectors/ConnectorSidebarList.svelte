@@ -1,9 +1,10 @@
 <script lang="ts" generics="Item extends { id: string; name: string; iconDataUrl?: string }">
   import Button from '#lib/components/admin/shared/Button.svelte';
   import type { Snippet } from 'svelte';
+  import type { ResolvedPathname } from '$app/types';
   import ConnectorIcon from './ConnectorIcon.svelte';
 
-  type LinkItem = { key: string; href: string; name: string; iconDataUrl?: string; label: string };
+  type LinkItem = { key: string; href: ResolvedPathname; name: string; iconDataUrl?: string; label: string };
 
   type Props = {
     items: readonly Item[];

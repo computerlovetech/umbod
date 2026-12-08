@@ -1,15 +1,16 @@
 import { z } from 'zod';
+import { hasAsciiControlCharacters } from '#lib/text-validation.js';
 import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorSchema } from '../../downstream-mcp-connectors';
 
 export const scopesSchema = z.array(z.string().min(1).max(256).regex(/^[\x21\x23-\x5b\x5d-\x7e]+$/)).max(64)
   .refine((scopes) => new Set(scopes).size === scopes.length && scopes.join(' ').length <= 4096)
   .transform((scopes) => [...scopes].sort());
-export const clientTextSchema = z.string().min(1).max(4096).refine((value) => value.trim().length > 0 && !/[\x00-\x1f\x7f]/.test(value));
+export const clientTextSchema = z.string().min(1).max(4096).refine((value) => value.trim().length > 0 && !hasAsciiControlCharacters(value));
 export const issuerSchema = z.string().min(1).max(4096).refine((value) => {
   try {
     const url = new URL(value);
     const authority = value.split('/')[2] ?? '';
-    return /^https:\/\//i.test(value) && url.protocol === 'https:' && !!url.hostname && !authority.includes('@') && !url.username && !url.password && !/[?#\\\s\x00-\x20\x7f-\uffff]/.test(value) && !authority.includes('%') && url.port !== '0' && !/%(?:0[\da-f]|1[\da-f]|7f)/i.test(value);
+    return /^https:\/\//i.test(value) && url.protocol === 'https:' && !!url.hostname && !authority.includes('@') && !url.username && !url.password && !/[?#\\]|[^!-~]/.test(value) && !authority.includes('%') && url.port !== '0' && !/%(?:0[\da-f]|1[\da-f]|7f)/i.test(value);
   } catch { return false; }
 });
 export const confidentialAuthMethodSchema = z.enum(['client_secret_basic', 'client_secret_post']);
@@ -25,7 +26,7 @@ export const replacePolicySchema = z.object({ expected_revision: z.string().min(
 export const endpointSchema = z.string().url().refine((value) => {
   try {
     const url = new URL(value);
-    return /^https:\/\//i.test(value) && !!url.hostname && !(value.split('/')[2] ?? '').includes('@') && !value.includes('#') && !/[\\\x00-\x20\x7f]/.test(value) && url.port !== '0';
+    return /^https:\/\//i.test(value) && !!url.hostname && !(value.split('/')[2] ?? '').includes('@') && !value.includes('#') && !/[\\ ]/.test(value) && !hasAsciiControlCharacters(value) && url.port !== '0';
   } catch { return false; }
 });
 export const createPersonalServerSchema = z.object({ metadata: downstreamMcpConnectorCreateInputSchema.shape.metadata, configuration: z.object({ endpoint_url: endpointSchema, oauth_configuration: settingsSchema }).strict() }).strict();

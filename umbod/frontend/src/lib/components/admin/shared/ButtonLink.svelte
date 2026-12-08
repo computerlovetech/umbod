@@ -1,10 +1,10 @@
 <script lang="ts">
-  import type { ComponentProps, Snippet } from 'svelte';
+  import type { Snippet } from 'svelte';
   import type { HTMLAnchorAttributes } from 'svelte/elements';
-  import type Button from './Button.svelte';
+  import type { ButtonAppearance } from './button-appearance.js';
   import '#lib/styles/buttons.css';
 
-  type Props = Omit<HTMLAnchorAttributes, 'children'> & Pick<ComponentProps<typeof Button>, 'variant' | 'size'> & {
+  type Props = Omit<HTMLAnchorAttributes, 'children'> & ButtonAppearance & {
     children: Snippet;
   };
 

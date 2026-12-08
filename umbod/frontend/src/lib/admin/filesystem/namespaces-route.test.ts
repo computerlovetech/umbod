@@ -74,9 +74,10 @@ describe('namespace HTTP contract', () => {
     const api = new NamespacesRoute(browserTransport({ fetch, configuration }));
     const id = '00000000-0000-4000-8000-000000000001';
     await expect(api.delete(id, { expected_revision: 2, expected_root_revision: 3 })).resolves.toBeUndefined();
+    const expectedHeaders: unknown = expect.objectContaining({ 'content-type': 'application/json' });
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/admin/filesystem/namespaces/' + id, expect.objectContaining({
       method: 'DELETE',
-      headers: expect.objectContaining({ 'content-type': 'application/json' }),
+      headers: expectedHeaders,
       body: JSON.stringify({ expected_revision: 2, expected_root_revision: 3 })
     }));
   });

@@ -1,12 +1,15 @@
 <script module lang="ts">
+  import type { WorkspaceHref } from '#lib/workspace/navigation.js';
+
   export interface SubpageLink {
     readonly id: string;
     readonly label: string;
-    readonly href: string;
+    readonly href: WorkspaceHref;
   }
 </script>
 
 <script lang="ts">
+  import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
   import '#lib/styles/subpage-navigation.css';
 
@@ -22,7 +25,7 @@
 
 <nav class="subpage-navigation" aria-label={label}>
   {#each links as link (link.id)}
-    <a class="subpage-navigation-item" href={link.href} aria-current={activeId === link.id ? current : undefined}>{link.label}</a>
+    <a class="subpage-navigation-item" href={resolveWorkspaceHref(link.href)} aria-current={activeId === link.id ? current : undefined}>{link.label}</a>
   {/each}
 </nav>
 {#if pending}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { operationState } from '#lib/admin/operations/operation-state.svelte.js';
   import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
   import ConnectorCatalogModal from '#lib/components/admin/connectors/ConnectorCatalogModal.svelte';
@@ -31,12 +32,12 @@
   }));
 
   async function selectCatalogConnector(connectorId: string): Promise<void> {
-    await goto(`?connector=${encodeURIComponent(connectorId)}`, { reset: false });
+    await goto(resolve(`admin/connectors?connector=${encodeURIComponent(connectorId)}`), { reset: false });
     catalogState.select(connectorId);
   }
 
   async function configureConnector(connectorId: string): Promise<void> {
-    await goto(`?connector=${encodeURIComponent(connectorId)}`, { reset: false });
+    await goto(resolve(`admin/connectors?connector=${encodeURIComponent(connectorId)}`), { reset: false });
     catalogState.showConfigure(connectorId);
   }
 </script>

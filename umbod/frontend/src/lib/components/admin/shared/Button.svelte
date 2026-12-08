@@ -3,11 +3,10 @@
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import '#lib/styles/buttons.css';
   import { attachButtonTooltip } from './button-tooltip.js';
+  import type { ButtonAppearance } from './button-appearance.js';
 
-  type Props = Omit<HTMLButtonAttributes, 'children'> & {
+  type Props = Omit<HTMLButtonAttributes, 'children'> & ButtonAppearance & {
     children: Snippet;
-    variant?: 'primary' | 'secondary' | 'soft' | 'danger' | 'quiet' | 'unstyled';
-    size?: 'normal' | 'compact';
     iconOnly?: boolean;
     tooltip?: string;
     ref?: HTMLButtonElement;

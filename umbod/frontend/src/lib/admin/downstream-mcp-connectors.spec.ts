@@ -16,6 +16,7 @@ describe('downstream MCP schemas', () => {
     expect(downstreamMcpConnectorCreateInputSchema.parse({ metadata, configuration }).metadata.capability_description).toBe('Search customer records');
     expect(downstreamMcpConnectorConfigurationInputSchema.safeParse({ endpoint_url: 'bad', auth_mode: 'none', bearer_token: null }).success).toBe(false);
     expect(downstreamMcpConnectorCreateInputSchema.safeParse({ metadata: { ...metadata, capability_description: 'x'.repeat(301) }, configuration }).success).toBe(false);
+    expect(downstreamMcpConnectorCreateInputSchema.safeParse({ metadata: { ...metadata, capability_description: 'Search\u0085records' }, configuration }).success).toBe(false);
   });
 
   test('rejects exposed credential material in responses', () => {

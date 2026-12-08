@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
   import type { GroupsState } from './groups-state.svelte';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
@@ -30,7 +31,7 @@
             <div>
               <h3>{group.label}</h3>
               {#if group.description}<p class="group-description">{group.description}</p>{/if}
-              <a class="permissions-link" href={permissionEditorHref('connectors', group.group_id)} aria-label={'View permissions for ' + group.label}>View permissions</a>
+              <a class="permissions-link" href={resolve(permissionEditorHref('connectors', group.group_id))} aria-label={'View permissions for ' + group.label}>View permissions</a>
             </div>
           </div>
         {/snippet}

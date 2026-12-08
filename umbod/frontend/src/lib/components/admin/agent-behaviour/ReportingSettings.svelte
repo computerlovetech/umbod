@@ -1,10 +1,10 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import { tick } from 'svelte';
   import type { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
   import AdminToggleSetting from '#lib/components/admin/shared/AdminToggleSetting.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import TextAreaField from '#lib/components/shared/TextAreaField.svelte';
-  import { agentDiagnosticsHref } from '#lib/workspace/navigation.js';
   import { ReportingInstructionsState } from './reporting-instructions-state.svelte';
 
   let { state }: { state: ConfigurationState } = $props();
@@ -76,7 +76,7 @@
   </div>
   <div class="pattern-status">
     <p>{state.enabledPatternCount} enabled {state.enabledPatternCount === 1 ? 'pattern' : 'patterns'}</p>
-    <a class="admin-back-link" href={agentDiagnosticsHref}>Manage patterns <span aria-hidden="true">→</span></a>
+    <a class="admin-back-link" href={resolve('/admin/(agent-insights)/agent-diagnostics')}>Manage patterns <span aria-hidden="true">→</span></a>
   </div>
 </section>
 

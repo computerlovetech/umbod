@@ -1,5 +1,3 @@
-import type { Attachment } from 'svelte/attachments';
-
 export interface DiagramRenderer {
   render(source: string): Promise<string>;
 }
@@ -104,20 +102,14 @@ function diagramSvg(svg: string): SVGSVGElement {
   return root;
 }
 
-export function attachDiagrams(_content: string, renderer: DiagramRenderer = mermaidRenderer): Attachment<HTMLElement> {
-  return (element: HTMLElement): (() => void) => {
-    let disposed = false;
-    const originals = Array.from(element.querySelectorAll<HTMLElement>('[data-mermaid]'), (target: HTMLElement): { target: HTMLElement; children: Node[] } => ({ target, children: Array.from(target.childNodes) }));
-    for (const { target } of originals) {
-      const source = target.textContent ?? '';
-      if (!isSafeDiagramSource(source)) continue;
-      void renderer.render(source).then((svg: string): void => {
-        if (!disposed) target.replaceChildren(diagramSvg(svg));
-      }).catch((): void => {});
-    }
-    return (): void => {
-      disposed = true;
-      for (const { target, children } of originals) target.replaceChildren(...children);
-    };
-  };
+export function renderDiagrams(element: HTMLElement, renderer: DiagramRenderer): () => void {
+  let disposed = false;
+  for (const target of element.querySelectorAll<HTMLElement>('[data-mermaid]')) {
+    const source = target.textContent ?? '';
+    if (!isSafeDiagramSource(source)) continue;
+    void renderer.render(source).then((svg: string): void => {
+      if (!disposed) target.replaceChildren(diagramSvg(svg));
+    }).catch((): void => {});
+  }
+  return (): void => { disposed = true; };
 }

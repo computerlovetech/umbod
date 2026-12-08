@@ -1,9 +1,12 @@
+import { resolve } from '$app/paths';
+import type { ResolvedPathname } from '$app/types';
 import { z } from 'zod';
 import type { GroupPermissionsInitialTarget } from '#lib/admin/group-permissions.js';
-import { accessPaths, type GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
+import { accessPaths, permissionGroupHref, type GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
 import { matchedPathname } from '#lib/workspace/navigation.js';
+import { hasAsciiControlCharacters } from '#lib/text-validation.js';
 
-const targetValue = z.string().min(1).max(200).regex(/^[^\u0000-\u001F\u007F]+$/);
+const targetValue = z.string().min(1).max(200).refine((value): boolean => !hasAsciiControlCharacters(value));
 const targetSchema = z.object({ connectorId: targetValue, operationId: targetValue });
 
 export class GroupPermissionsRouteState {
@@ -28,8 +31,12 @@ export class GroupPermissionsRouteState {
     return result.success ? result.data : null;
   }
 
-  get backHref(): string | null {
+  get backHref(): ResolvedPathname | null {
     const target = this.initialTarget;
-    return target ? `/admin/openapi-connectors/${encodeURIComponent(target.connectorId)}` : null;
+    return target ? resolve('/admin/openapi-connectors/[connectorId]', { connectorId: encodeURIComponent(target.connectorId) }) : null;
+  }
+
+  groupHref(id: string): ResolvedPathname {
+    return permissionGroupHref(this.activeTab, this.location(), id);
   }
 }

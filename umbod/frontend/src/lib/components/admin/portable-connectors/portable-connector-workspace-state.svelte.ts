@@ -1,6 +1,8 @@
+import { resolve } from '$app/paths';
+import type { ResolvedPathname } from '$app/types';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
-import { connectorWorkspaceHref, connectorWorkspacePaths, portableRow, type PortableConnectorRow, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
+import { connectorWorkspaceHref, connectorWorkspaceRoutes, portableRow, type PortableConnectorRow, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
 import { portableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolsState } from './portable-tools-state.svelte.js';
 import { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
@@ -173,7 +175,7 @@ export class PortableConnectorWorkspaceState {
     return id;
   };
 
-  confirmDeletion = async (): Promise<string | undefined> => {
+  confirmDeletion = async (): Promise<ResolvedPathname | undefined> => {
     const pending = this.#pendingDeletion;
     if (!pending || !this.canDelete) return undefined;
     const request = new AbortController();
@@ -195,7 +197,7 @@ export class PortableConnectorWorkspaceState {
     this.httpAuthentication?.dispose();
     this.#deletedId = pending.id;
     const next = this.items[0] ?? this.data.unifiedRows.find((row) => row.kind !== 'portable');
-    return next ? connectorWorkspaceHref(next, this.requestedCapability) : connectorWorkspacePaths.portable;
+    return next ? connectorWorkspaceHref(next, this.requestedCapability) : resolve(connectorWorkspaceRoutes.portable);
   };
 
   initialize = (): (() => void) => {

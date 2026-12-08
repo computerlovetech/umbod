@@ -121,7 +121,7 @@
             { value: '', label: field.required ? 'Choose an option' : 'No value', disabled: field.required },
             ...field.choices.map((choice) => ({ value: `choice:${choice}`, label: choice || '(Empty string)' }))
           ]}
-          onchange={(choice) => state.change(field, choice === '' ? undefined : choice.slice('choice:'.length))}
+          onchange={(choice: string): void => state.change(field, choice === '' ? undefined : choice.slice('choice:'.length))}
           disabled={state.editingDisabled || wizard.saving}
           invalid={Boolean(message)}
           describedBy={message ? `${fieldId}-error` : undefined}

@@ -171,8 +171,7 @@ export class ConnectorsApi {
 
 const configurationLoadFailure: ConnectorConfigurationFailedPageData = {
   status: 'failed',
-  message: 'Connector configuration could not be loaded',
-  backHref: '/admin/connectors'
+  message: 'Connector configuration could not be loaded'
 };
 
 export async function loadConnectorConfiguration(api: ConnectorsApi, connectorId: string): Promise<ConnectorConfigurationPageData> {

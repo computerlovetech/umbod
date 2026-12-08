@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import AccountPicture from '#lib/components/header/AccountPicture.svelte';
   import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
 
@@ -6,8 +7,8 @@
 </script>
 
 <header class="app-header" aria-label="Application header">
-  <a class="brand" href="/">Umbod</a>
-  <nav aria-label="Application navigation"><a href="/dashboard">Dashboard</a></nav>
+  <a class="brand" href={resolve('/')}>Umbod</a>
+  <nav aria-label="Application navigation"><a href={resolve('dashboard')}>Dashboard</a></nav>
 
   {#if accountIdentity.kind === 'visible'}
     <section class="account" aria-label="Current account">

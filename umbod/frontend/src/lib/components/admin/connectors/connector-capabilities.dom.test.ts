@@ -24,7 +24,7 @@ function renderCapabilities(): void {
     props: {
       selected: 'tools',
       counts: { tools: 1, prompts: 2, resources: 3 },
-      currentUrl: new URL('https://umbod.test/admin/connectors?connector=calendar'),
+      currentUrl: new URL('https://umbod.test/admin/connectors?connector=calendar&filter=enabled#section//[tools]'),
       children: createRawSnippet<[ConnectorCapability]>(() => ({ render: (): string => '<input aria-label="Draft">' }))
     }
   });
@@ -43,8 +43,11 @@ test('capability navigation is shallow, retains connector selection and preserve
   const input = document.querySelector<HTMLInputElement>('input');
   expect(input).not.toBeNull();
   input!.value = 'Unsaved draft';
-  promptsLink().click();
-  expect(goto).toHaveBeenCalledWith(new URL('https://umbod.test/admin/connectors?connector=calendar&capability=prompts'), { shallow: true, state: {} });
+  const link = promptsLink();
+  const destination = '/admin/connectors?connector=calendar&filter=enabled&capability=prompts#section//[tools]';
+  expect(link.getAttribute('href')).toBe(destination);
+  link.click();
+  expect(goto).toHaveBeenCalledWith(destination, { shallow: true, state: {} });
   pending.resolve();
   await vi.waitFor(() => expect(promptsLink().getAttribute('aria-current')).toBe('page'));
   expect(document.querySelector('input')).toBe(input);

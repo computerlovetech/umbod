@@ -77,7 +77,8 @@ describe('upload session contract', () => {
     { expires_at: 'tomorrow' }
   ])('rejects invalid session descriptors before transfer or completion: %j', async (override): Promise<void> => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...session(), ...override }));
-    await expect(client(request).filesystem.uploadFile(rootId, selected)).rejects.toMatchObject({ phase: 'begin', cause: expect.any(SchemaValidationError) });
+    const expectedCause: unknown = expect.any(SchemaValidationError);
+    await expect(client(request).filesystem.uploadFile(rootId, selected)).rejects.toMatchObject({ phase: 'begin', cause: expectedCause });
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -149,7 +150,8 @@ describe('upload instruction headers and configured bases', () => {
     const value = session();
     value.transfer.headers[header] = 'attacker-value';
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(value));
-    await expect(client(request).filesystem.uploadFile(rootId, selected)).rejects.toMatchObject({ phase: 'transfer', message: expect.stringContaining('cannot override') });
+    const expectedMessage: unknown = expect.stringContaining('cannot override');
+    await expect(client(request).filesystem.uploadFile(rootId, selected)).rejects.toMatchObject({ phase: 'transfer', message: expectedMessage });
     expect(request).toHaveBeenCalledTimes(1);
   });
 
@@ -160,7 +162,8 @@ describe('upload instruction headers and configured bases', () => {
   ])('rejects invalid header instructions %j before transfer', async (headers): Promise<void> => {
     const value = { ...session(), transfer: { ...session().transfer, headers } };
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json(value));
-    await expect(client(request).filesystem.uploadFile(rootId, selected)).rejects.toMatchObject({ phase: 'begin', cause: expect.any(SchemaValidationError) });
+    const expectedCause: unknown = expect.any(SchemaValidationError);
+    await expect(client(request).filesystem.uploadFile(rootId, selected)).rejects.toMatchObject({ phase: 'begin', cause: expectedCause });
     expect(request).toHaveBeenCalledTimes(1);
   });
 

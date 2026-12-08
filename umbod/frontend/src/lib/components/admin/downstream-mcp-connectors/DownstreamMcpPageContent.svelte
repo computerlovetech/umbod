@@ -9,7 +9,7 @@
   import McpEndpointSetupWizard from './McpEndpointSetupWizard.svelte';
   import { McpEndpointSetupState, type McpSetupDraft, type McpSetupMode } from './mcp-endpoint-setup-state.svelte';
   import Button from '../shared/Button.svelte';
-  import type { UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
+  import { connectorWorkspaceRoutes, resolveConnectorWorkspaceLocation, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
   import type { DownstreamMcpConnector, DownstreamMcpConnectorSummary, DownstreamMcpToolList } from '#lib/admin/downstream-mcp-connectors.js';
   import type { PromptCatalog, ResourceCatalog } from '#lib/admin/capability-catalogs.js';
   import type { InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
@@ -49,7 +49,7 @@
     data.connectors,
     new BrowserSelectionUrlAdapter({
       readUrl: () => new URL((page.shallow?.url ?? page.url).href),
-      replaceUrl: (url) => { void goto(url, { shallow: true, replace: true, state: {} }).catch(() => toast.error('Could not update connector URL')); }
+      replaceUrl: (url) => { void goto(resolveConnectorWorkspaceLocation(connectorWorkspaceRoutes.mcp, url), { shallow: true, replace: true, state: {} }).catch(() => toast.error('Could not update connector URL')); }
     })
   ] as const));
   const api = adminApi();

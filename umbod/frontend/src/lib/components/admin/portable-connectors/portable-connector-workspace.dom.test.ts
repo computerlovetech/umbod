@@ -1,3 +1,4 @@
+import * as paths from '$app/paths';
 import { mount, tick, unmount } from 'svelte';
 import { SvelteURL } from 'svelte/reactivity';
 import type { beforeNavigate } from '$app/navigation';
@@ -9,7 +10,7 @@ import { portableRevisionReportSchema } from '#lib/admin/portable-connectors/dom
 import type { PortableConnectorRuntime, PortableConnectorTools, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
 import { appliedRevision, availableRevision, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
-import { portableRow } from '#lib/admin/unified-connectors.js';
+import { portableRow, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
 import { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
 import DownstreamMcpWorkspace from '../downstream-mcp-connectors/DownstreamMcpWorkspace.svelte';
 import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downstream-mcp-workspace-state.svelte.js';
@@ -30,8 +31,8 @@ vi.mock('$app/state', () => ({ page: { get url(): URL | undefined { return navig
 vi.mock('$app/navigation', () => ({
   refreshAll: vi.fn(),
   beforeNavigate: navigation.beforeNavigate,
-  goto: async (target: URL): Promise<void> => {
-    if (navigation.url) navigation.url.search = target.search;
+  goto: async (target: string | URL): Promise<void> => {
+    if (navigation.url) navigation.url.search = new URL(target, navigation.url).search;
   }
 }));
 vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({ error: vi.fn() }) }));
@@ -64,13 +65,15 @@ afterEach(async (): Promise<void> => {
   component = undefined;
   document.body.replaceChildren();
   navigation.beforeNavigate.mockClear();
+  vi.restoreAllMocks();
 });
 
 function show(
   getTools: PortableConnectors['getTools'],
   capability: 'tools' | 'prompts' | 'resources' | 'configuration' = 'tools',
   apiOverrides: Partial<OptionalApi> = {},
-  connector = selected
+  connector = selected,
+  rows: readonly UnifiedConnectorRow[] = [selected, second, { kind: 'openapi', id: 'other', name: 'Other connector', status: 'Draft' }]
 ): {
   url: SvelteURL;
   getConfiguration: ReturnType<typeof vi.fn<PortableConnectors['getConfiguration']>>;
@@ -108,8 +111,8 @@ function show(
         ...apiOverrides
       },
       data: {
-        connectors: [selected, second], selected: connector, nativeAvailable: false, unavailableKinds: [],
-        unifiedRows: [selected, second, { kind: 'openapi', id: 'other', name: 'Other connector', status: 'Draft' }]
+        connectors: rows.filter((row) => row.kind === 'portable'), selected: connector, nativeAvailable: false, unavailableKinds: [],
+        unifiedRows: rows
       },
       navigate
     }
@@ -759,7 +762,8 @@ test('waits for runtime support, validates once, and saves only after the check 
 });
 
 test('focuses an authored choice error and lets an unchanged draft be checked again', async (): Promise<void> => {
-  const fieldMessages = Object.setPrototypeOf({ mode: 'Choose review mode.', undeclared: 'Undeclared message' }, { workspace: 'Inherited message' });
+  const fieldMessages = { mode: 'Choose review mode.', undeclared: 'Undeclared message' };
+  Object.setPrototypeOf(fieldMessages, { workspace: 'Inherited message' });
   const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>()
     .mockResolvedValueOnce({ valid: false, message: 'The connector rejected this configuration.', field_messages: fieldMessages })
     .mockResolvedValue({ valid: true });
@@ -974,6 +978,17 @@ test('confirmed deletion removes a configured portable connector and selects the
   await vi.waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=tools', { invalidateAll: true, replaceState: true }));
   expect(document.querySelector('dialog')).toBeNull();
   expect(document.querySelector('ul[aria-label="Connectors"]')?.textContent).not.toContain(selected.name);
+});
+
+test('returns to the prefixed portable workspace after removing its last connector', async (): Promise<void> => {
+  const remove = vi.fn<PortableConnectors['delete']>().mockResolvedValue(undefined);
+  const { navigate } = show((): Promise<PortableConnectorTools> => Promise.resolve(toolsResponse), 'tools', { delete: remove }, selected, [selected]);
+  await requestDeletion();
+  const resolve = vi.spyOn(paths, 'resolve').mockReturnValueOnce('/embedded/admin/portable-connectors');
+  press('Delete connector');
+  await vi.waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/embedded/admin/portable-connectors', { invalidateAll: true, replaceState: true }));
+  expect(resolve).toHaveBeenCalledWith('admin/portable-connectors');
+  expect(remove).toHaveBeenCalledOnce();
 });
 
 test('a connector with grants remains selected when deletion is rejected', async (): Promise<void> => {

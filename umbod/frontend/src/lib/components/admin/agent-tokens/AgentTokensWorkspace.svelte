@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import { onDestroy, onMount } from 'svelte';
   import type { AgentTokenMetadata } from '#lib/admin/agent-tokens/domain/schemas.js';
   import type { AgentTokens } from '#lib/admin/agent-tokens/port.js';
@@ -32,7 +33,7 @@
   {#snippet actions()}
     <Button disabled={state.pending || !state.groups.length} onclick={state.openCreate}><PlusIcon />Create agent token</Button>
   {/snippet}
-  {#if !state.groups.length}<p>Create a <a href={accessPaths.groups}>group</a> before issuing an agent token.</p>{/if}
+  {#if !state.groups.length}<p>Create a <a href={resolve(accessPaths.groups)}>group</a> before issuing an agent token.</p>{/if}
   {#if state.error && state.dialog.kind === 'closed'}<p class="admin-message admin-message--error" role="alert">{state.error}</p>{/if}
   <AdminRecordList items={state.agents} keyOf={(agent: AgentTokenMetadata) => agent.agent_id} label="Agent tokens" recordHeading="Agent" detailHeading="Expiration" emptyMessage="No agent tokens yet.">
     {#snippet identity(agent)}

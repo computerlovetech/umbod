@@ -1,5 +1,7 @@
+import { hasAsciiControlCharacters } from '#lib/text-validation.js';
+
 export function normalizeInstallationUrl(value: string): string {
-  if (!value || /[\s\u0000-\u001f\u007f\\${}]/u.test(value) || !/^https?:\/\//i.test(value)) {
+  if (!value || /[\s\\${}]/u.test(value) || hasAsciiControlCharacters(value) || !/^https?:\/\//i.test(value)) {
     throw new Error('Use a literal HTTP or HTTPS installer URL without whitespace or placeholders.');
   }
   const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1];

@@ -2,8 +2,12 @@ import { describe, expect, test } from 'vitest';
 import { type ConnectorApiItem } from './connectors.js';
 import { HttpError, SchemaValidationError } from './infrastructure/transport.js';
 import { summaryFixture } from './personal-mcp-servers/fixtures.test-support.js';
-import { connectorWorkspaceHref, loadUnifiedConnectorInventory } from './unified-connectors.js';
+import { connectorWorkspaceHref, connectorWorkspacePath, loadUnifiedConnectorInventory } from './unified-connectors.js';
 import { submittedConnector } from './portable-connectors/fixtures.test-support.js';
+
+test('matches encoded connector workspace pathnames before resolving shallow navigation', (): void => {
+  expect(connectorWorkspacePath(new URL('https://umbod.test/admin/%63onnectors?connector=calendar'))).toBe('admin/connectors');
+});
 
 type InventoryApi = Parameters<typeof loadUnifiedConnectorInventory>[0];
 

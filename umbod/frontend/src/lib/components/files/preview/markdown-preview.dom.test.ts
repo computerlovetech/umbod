@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import MarkdownPreview from './MarkdownPreview.svelte';
-import { attachDiagrams, type DiagramRenderer } from './mermaid';
-import { renderMarkdown } from './markdown';
+import type { DiagramRenderer } from './mermaid';
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -26,6 +26,31 @@ test('renders highlighted Markdown and never invokes diagrams for ordinary fence
   expect(document.querySelector('.hljs-keyword')?.textContent).toBe('const');
   expect(document.querySelectorAll('pre')[1].textContent).toBe('<img src=x>\n');
   expect(document.querySelector('img')).toBeNull();
+  expect(render).not.toHaveBeenCalled();
+});
+
+test('preserves links, list numbering and table alignment without mounting raw HTML or remote images', async (): Promise<void> => {
+  const render = vi.fn<DiagramRenderer['render']>();
+  mountPreview([
+    '[Site](https://example.org "Example") · [Email](mailto:hello@example.org)',
+    '3. Third',
+    '| Left | Center | Right |\n| :--- | :---: | ---: |\n| A | B | C |',
+    '![Remote image](https://example.org/image.png)',
+    '<strong>Raw HTML</strong>'
+  ].join('\n\n'), { render });
+  await tick();
+  const article = document.querySelector('article');
+  if (!article) throw new Error('Missing Markdown article');
+  expect([...article.querySelectorAll('a')].map((link) => [link.getAttribute('href'), link.title])).toEqual([
+    ['https://example.org', 'Example'], ['mailto:hello@example.org', '']
+  ]);
+  expect(article.querySelector('ol')?.start).toBe(3);
+  expect([...article.querySelectorAll('th')].map((cell) => cell.className)).toEqual([
+    'markdown-align-left', 'markdown-align-center', 'markdown-align-right'
+  ]);
+  expect(article.querySelector('img, strong, [style]')).toBeNull();
+  expect(article.textContent).toContain('<strong>Raw HTML</strong>');
+  expect(article.textContent).toContain('Remote image');
   expect(render).not.toHaveBeenCalled();
 });
 
@@ -113,18 +138,25 @@ test('does not insert a diagram after component disposal', async (): Promise<voi
   expect(document.querySelector('svg')).toBeNull();
 });
 
-test('fences obsolete results when attachment content is replaced', async (): Promise<void> => {
-  const element = document.createElement('article');
-  document.body.append(element);
-  element.innerHTML = renderMarkdown('~~~mermaid\ngraph TD; A-->B\n~~~');
+test('replaces Markdown through its content prop and discards obsolete diagrams', async (): Promise<void> => {
+  const content = new SvelteMap([['current', '~~~mermaid\ngraph TD; A-->B\n~~~']]);
   let resolve: (value: string) => void = (): void => {};
   const pending = new Promise<string>((complete: (value: string) => void): void => { resolve = complete; });
-  const dispose = attachDiagrams('old', { render: (): Promise<string> => pending })(element);
-  if (typeof dispose !== 'function') throw new Error('Missing attachment cleanup');
-  dispose();
-  element.innerHTML = renderMarkdown('# Replacement');
+  const render = vi.fn<DiagramRenderer['render']>().mockReturnValue(pending);
+  component = mount(MarkdownPreview, { target: document.body, props: {
+    get content(): string { return content.get('current') ?? ''; },
+    diagramRenderer: { render }
+  } });
+  await tick();
+  const oldDiagram = document.querySelector('[data-mermaid]');
+  expect(oldDiagram).not.toBeNull();
+  expect(render).toHaveBeenCalledOnce();
+
+  content.set('current', '# Replacement');
+  await tick();
   resolve(svg);
   await pending;
-  expect(element.querySelector('svg')).toBeNull();
-  expect(element.textContent).toBe('Replacement\n');
+  expect(oldDiagram?.querySelector('svg')).toBeNull();
+  expect(document.querySelector('[data-mermaid], svg')).toBeNull();
+  expect(document.querySelector('article')?.textContent).toBe('Replacement\n');
 });

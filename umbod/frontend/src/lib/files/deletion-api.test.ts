@@ -71,7 +71,8 @@ describe('file deletion HTTP adapter', (): void => {
     await api.filesystem.checkDeleteEligibility(fileId, signal);
     await api.filesystem.deleteFile(fileId, 7);
     expect(fetch).toHaveBeenNthCalledWith(1, '/api/me/filesystem/nodes/' + fileId, expect.objectContaining({ method: 'OPTIONS', signal }));
-    expect(fetch).toHaveBeenNthCalledWith(2, '/api/me/filesystem/nodes/' + fileId, expect.objectContaining({ method: 'DELETE', credentials: 'same-origin', redirect: 'error', headers: expect.objectContaining({ 'If-Match': '"7"' }) }));
+    const expectedHeaders: unknown = expect.objectContaining({ 'If-Match': '"7"' });
+    expect(fetch).toHaveBeenNthCalledWith(2, '/api/me/filesystem/nodes/' + fileId, expect.objectContaining({ method: 'DELETE', credentials: 'same-origin', redirect: 'error', headers: expectedHeaders }));
     expect(fetch.mock.calls[1][1]?.body).toBeUndefined();
   });
 

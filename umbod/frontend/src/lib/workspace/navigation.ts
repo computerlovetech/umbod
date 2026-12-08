@@ -1,4 +1,14 @@
+import { resolve } from '$app/paths';
+import type { PathnameWithSearchOrHash, ResolvedPathname } from '$app/types';
 import { accessPaths } from './access-navigation.js';
+
+export type WorkspaceHref = `/${PathnameWithSearchOrHash}`;
+
+type KitPathnameArgs = Parameters<typeof resolve<PathnameWithSearchOrHash>>;
+
+export function resolveWorkspaceHref(href: WorkspaceHref): ResolvedPathname {
+  return resolve<PathnameWithSearchOrHash>(...([href.slice(1)] as KitPathnameArgs));
+}
 
 export type WorkspaceNavigationIcon =
   | 'dashboard'
@@ -15,20 +25,20 @@ export type WorkspaceNavigationIcon =
 export interface WorkspaceNavigationItem {
   id: string;
   label: string;
-  href: string;
+  href: WorkspaceHref;
   icon?: WorkspaceNavigationIcon;
   startsSection?: boolean;
 }
 
 export interface WorkspaceAccountLink {
   label: string;
-  href: string;
+  href: WorkspaceHref;
   icon: WorkspaceNavigationIcon;
 }
 
 export const workspacePresentation = {
   workspaceLabel: 'Workspace',
-  homeHref: '/dashboard',
+  homeHref: '/dashboard' as const,
   accountFallback: 'Your account',
   sidebarLabel: 'Workspace sidebar',
   navigationLabel: 'Workspace navigation'
@@ -44,13 +54,13 @@ export const workspaceAccountLinks: readonly WorkspaceAccountLink[] = [
   { label: 'Access tokens', href: workspaceTokensHref, icon: 'key' }
 ];
 
-const dashboardNavigation: readonly WorkspaceNavigationItem[] = [
+const dashboardNavigation = [
   { id: 'dashboard', label: 'Dashboard', href: '/dashboard', icon: 'dashboard' },
   { id: 'connectors', label: 'Connectors', href: '/connectors', icon: 'connectors' },
   { id: 'files', label: 'Files', href: '/files', icon: 'files' },
   { id: 'insights', label: 'Insights', href: personalInsightsHref, icon: 'analytics' },
   { id: 'gettingStarted', label: 'Getting started', href: '/getting-started', icon: 'gettingStarted' }
-];
+] as const satisfies readonly WorkspaceNavigationItem[];
 
 const administratorWorkspaceNavigation: readonly WorkspaceNavigationItem[] = [
   ...dashboardNavigation,
@@ -98,12 +108,40 @@ function isWithin(pathname: string, root: string): boolean {
 
 const workspaceRoots = ['/admin', '/dashboard', '/connectors', '/files', '/insights', '/getting-started', workspaceSettingsHref];
 
-export function matchedPathname(pathname: string): string {
+const workspaceReturnPaths = [
+  ...dashboardNavigation.map((item) => item.href),
+  '/getting-started/telemetry', '/insights', '/insights/activity', personalInsightsLogsHref,
+  workspaceSettingsHref, workspaceTokensHref
+] as const satisfies readonly WorkspaceHref[];
+
+type WorkspaceReturnPath = (typeof workspaceReturnPaths)[number];
+
+export function workspaceReturnHref(href: string): WorkspaceReturnPath | `${WorkspaceReturnPath}?${string}` | `${WorkspaceReturnPath}#${string}` {
+  if (!href.startsWith('/') || href.startsWith('//')) return workspacePresentation.homeHref;
+  const end = href.search(/[?#]/);
+  const pathname = matchedPathname(end === -1 ? href : href.slice(0, end));
+  const path = workspaceReturnPaths.find((candidate) => candidate === pathname);
+  if (path === undefined) return workspacePresentation.homeHref;
+  if (href[end] === '?') return `${path}?${href.slice(end + 1)}`;
+  if (href[end] === '#') return `${path}#${href.slice(end + 1)}`;
+  return path;
+}
+
+export function matchedPathname(urlPathname: string): string {
+  const resolvedRoot = resolve('/');
+  const root = resolvedRoot.startsWith('/') ? resolvedRoot : resolveRelativeRoot(resolvedRoot, urlPathname);
+  const pathname = urlPathname.startsWith(root) ? urlPathname.slice(root.length - 1) : urlPathname;
   try {
     return pathname.split('%25').map((part): string => decodeURI(part)).join('%25');
   } catch {
     return pathname;
   }
+}
+
+function resolveRelativeRoot(root: string, pathname: string): string {
+  const current = new URL('https://umbod.invalid');
+  current.pathname = pathname;
+  return new URL(root, current).pathname;
 }
 
 export function suppressesApplicationHeader(routeId: string | null, pathname: string): boolean {

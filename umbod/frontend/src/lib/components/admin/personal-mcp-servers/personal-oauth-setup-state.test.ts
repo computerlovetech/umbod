@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, assert, describe, expect, test, vi } from 'vitest';
 import { PersonalOAuthSetupState } from './personal-oauth-setup-state.svelte';
 import { InMemoryPersonalServers } from '#lib/admin/personal-mcp-servers/in-memory.js';
 import { InMemoryPersonalOAuthSetup, discoveryFixture, setupFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
@@ -137,7 +137,9 @@ describe('personal OAuth pre-publication setup', (): void => {
     const validate = vi.spyOn(setup, 'validate');
     await state.load('personal');
     await state.check();
-    const receipt = await validate.mock.results[0].value;
+    const result = validate.mock.results[0];
+    assert(result?.type === 'return', 'Expected validation to return a receipt');
+    const receipt = await result.value;
     expect(setup.calls.map((call) => call.operation)).toEqual(['status', 'validation', 'discovery']);
     expect(setup.calls.at(-1)?.input?.expected_revision).toBe(receipt.revision);
     expect(receipt.revision).not.toBe('setup-1');

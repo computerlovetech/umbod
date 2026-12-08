@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { agentBehaviourFindingsHref, resolveWorkspaceHref, personalInsightsHref } from '#lib/workspace/navigation.js';
   import { onMount, onDestroy, type Snippet } from 'svelte';
   import DateTimeView from '#lib/components/shared/DateTimeView.svelte';
   import Disclosure from '#lib/components/shared/Disclosure.svelte';
   import { reportStatuses, type ReportsState } from '#lib/agent-behaviour/state/reports-state.svelte.js';
 
   let { state, reportId, listHref, actions }: {
-    state: ReportsState; reportId: string; listHref: string; actions?: Snippet;
+    state: ReportsState; reportId: string; listHref: typeof personalInsightsHref | typeof agentBehaviourFindingsHref; actions?: Snippet;
   } = $props();
   const statuses = ['observed', 'not_assessed', 'not_observed'] as const;
   onMount((): void => { void state.open(reportId); });
@@ -18,7 +19,7 @@
   }
 </script>
 
-<a class="admin-back-link" href={listHref}>← Back to reports</a>
+<a class="admin-back-link" href={resolveWorkspaceHref(listHref)}>← Back to reports</a>
 {#if state.detail}
   {@const report = state.detail}
   {@const assessments = state.assessments}

@@ -1,4 +1,6 @@
 import { goto, refreshAll } from '$app/navigation';
+import type { ResolvedPathname } from '$app/types';
+import { matchedPathname } from '#lib/workspace/navigation.js';
 import { tick } from 'svelte';
 import { adminApi, type AdminApi } from '../infrastructure/admin-api';
 import { AuthenticationRequiredError, HttpError } from '../infrastructure/transport';
@@ -11,7 +13,7 @@ import { operationState, type FeedbackOwner } from './operation-state.svelte';
 
 export type BrowserOperationResult =
   | { type: 'success' | 'failure'; status: number; data: Record<string, unknown> }
-  | { type: 'redirect'; status: number; location: string }
+  | { type: 'redirect'; status: number; location: ResolvedPathname }
   | { type: 'error'; status: number; error: Error };
 export type BrowserSubmitUpdate = (options?: { reset?: boolean; invalidateAll?: boolean }) => Promise<void>;
 export type BrowserSubmitAfter = (input: { result: BrowserOperationResult; update: BrowserSubmitUpdate }) => void | Promise<void>;
@@ -28,7 +30,7 @@ export interface BrowserSubmitDependencies {
   api: () => AdminApi;
   pathname: () => string;
   location?: () => string;
-  navigate: (location: string) => Promise<void>;
+  navigate: (location: ResolvedPathname) => Promise<void>;
   invalidate: () => Promise<void>;
   replaceFeedback: (data: Record<string, unknown> | null, owner?: FeedbackOwner) => void;
   flush: () => Promise<void>;
@@ -86,7 +88,7 @@ export function createBrowserSubmit(dependencies: BrowserSubmitDependencies): Br
         try {
           after = await currentCallback?.({ formData, formElement: form, submitter, cancel: () => { cancelled = true; }, onComplete: (cleanup) => cleanups.push(cleanup) });
           if (cancelled || !isCurrent()) return;
-          const context = dependencies.pathname().split('/')[2];
+          const context = matchedPathname(dependencies.pathname()).split('/')[2];
           const name = submitter?.dataset.operation ?? form.dataset.operation ?? 'saveConfiguration';
           const operation = dependencies.operations[context]?.[name];
           if (!operation) throw new Error(`Unknown browser operation: ${context}.${name}`);

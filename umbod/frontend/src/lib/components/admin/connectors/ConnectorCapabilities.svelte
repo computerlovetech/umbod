@@ -1,8 +1,10 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import type { ResolvedPathname } from '$app/types';
   import { untrack, type Snippet } from 'svelte';
   import { useToast } from '#lib/components/feedback/index.js';
   import { connectorCapabilities, connectorCapabilityUrl, parseConnectorCapability, type ConnectorCapability } from '#lib/admin/connector-capabilities.js';
+  import { connectorWorkspacePath, resolveConnectorWorkspaceLocation } from '#lib/admin/unified-connectors.js';
   import { ConnectorCapabilitySelection } from './connector-capability-selection.svelte.js';
 
   let { selected, counts, currentUrl, children }: {
@@ -15,6 +17,7 @@
   const selection = new ConnectorCapabilitySelection(untrack(() => selected));
   const id = $props.id();
   const toast = useToast();
+  const path = $derived(currentUrl && connectorWorkspacePath(currentUrl));
 
   const labels: Record<ConnectorCapability, string> = {
     tools: 'Tools',
@@ -22,12 +25,12 @@
     resources: 'Resources'
   };
 
-  async function navigate(event: MouseEvent, capability: ConnectorCapability, url: URL): Promise<void> {
+  async function navigate(event: MouseEvent, capability: ConnectorCapability, href: ResolvedPathname): Promise<void> {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (capability === selection.active) return;
     try {
-      await goto(connectorCapabilityUrl(url, capability), { shallow: true, state: {} });
+      await goto(href, { shallow: true, state: {} });
       selection.select(capability);
     } catch {
       toast.error('Could not change connector capability');
@@ -54,17 +57,17 @@
   {#if counts[capability] !== undefined}<strong>{counts[capability]}</strong>{/if}
 {/snippet}
 
-{#if currentUrl}
-  {@const url = currentUrl}
+{#if currentUrl && path}
   <section class="capabilities" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}>Capabilities</h3>
     <nav aria-label="Connector capabilities">
       {#each connectorCapabilities as capability (capability)}
+        {@const href = resolveConnectorWorkspaceLocation(path, connectorCapabilityUrl(currentUrl, capability))}
         <a
           class={{ active: selection.active === capability }}
-          href={connectorCapabilityUrl(url, capability).toString()}
+          {href}
           aria-current={selection.active === capability ? 'page' : undefined}
-          onclick={(event) => navigate(event, capability, url)}
+          onclick={(event) => navigate(event, capability, href)}
         >{@render label(capability)}</a>
       {/each}
     </nav>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import type { FilesNavigationState } from '#lib/files/state/navigation-state.svelte.js';
   import ActionMenu from '#lib/components/shared/ActionMenu.svelte';
@@ -30,7 +31,7 @@
                   {#snippet trigger()}<span aria-hidden="true">…</span>{/snippet}
                   {#snippet menu()}
                     {#each state.omittedAncestors as ancestor (ancestor.id)}
-                      <a role="menuitem" href={state.href(ancestor)} title={state.label(ancestor)}>{state.label(ancestor)}</a>
+                      <a role="menuitem" href={resolveWorkspaceHref(state.href(ancestor))} title={state.label(ancestor)}>{state.label(ancestor)}</a>
                     {/each}
                   {/snippet}
                 </ActionMenu>
@@ -41,7 +42,7 @@
               {#if index === state.visibleItems.length - 1}
                 <span class="name" aria-current="page" title={state.label(item)}>{state.label(item)}</span>
               {:else}
-                <a class="name" href={state.href(item)} title={state.label(item)}>{state.label(item)}</a>
+                <a class="name" href={resolveWorkspaceHref(state.href(item))} title={state.label(item)}>{state.label(item)}</a>
               {/if}
             </li>
           {/each}
@@ -53,7 +54,7 @@
             <span class="name" aria-current="page" title={state.label(item)}>{state.label(item)}</span>
           {/each}
         {:else if state.parent}
-          <a class="parent-link" href={state.href(state.parent)} title={state.label(state.parent)}><span aria-hidden="true">‹</span><span class="name">{state.label(state.parent)}</span></a>
+          <a class="parent-link" href={resolveWorkspaceHref(state.href(state.parent))} title={state.label(state.parent)}><span aria-hidden="true">‹</span><span class="name">{state.label(state.parent)}</span></a>
         {:else}
           <span class="name" title="Earlier folders are unavailable">Earlier folders unavailable</span>
         {/if}

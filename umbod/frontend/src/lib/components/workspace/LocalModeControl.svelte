@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
   import WorkspaceNavigationIcon from '#lib/components/shared/workspace/WorkspaceNavigationIcon.svelte';
   import { workspaceTokensHref } from '#lib/workspace/navigation.js';
 
@@ -7,7 +8,7 @@
 
 <div class={['local-mode-control', compact && 'compact']}>
   <span>Local mode</span>
-  <a href={workspaceTokensHref} aria-label="Access tokens" title="Access tokens">
+  <a href={resolveWorkspaceHref(workspaceTokensHref)} aria-label="Access tokens" title="Access tokens">
     <WorkspaceNavigationIcon name="key" />
   </a>
 </div>

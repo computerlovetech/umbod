@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
   import { useToast } from '#lib/components/feedback/index.js';
   import { useWorkspace } from '#lib/workspace/workspace-context.js';
   import { WorkspaceIdentityBinding } from '#lib/workspace/workspace-scope.svelte.js';
@@ -46,7 +47,7 @@
 
   const api = createFilesApi();
   const preview = createPreview();
-  const state = new FilesState(api, async (href: string): Promise<void> => { await goto(href); }, preview);
+  const state = new FilesState(api, (href) => goto(resolveWorkspaceHref(href)), preview);
   const folder = new NewFolderState(api, state);
   const upload = new UploadState(api, state);
   const workspace = useWorkspace();

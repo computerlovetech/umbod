@@ -61,6 +61,7 @@ describe('personal access token routes', (): void => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
     const api = new PersonalAccessTokensApi(browserTransport({ fetch: request, configuration: { get: async () => ({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', filesystemPreviewMaxBytes: 257 }) } }));
     await api.tokens.revoke('a'.repeat(32));
-    expect(request).toHaveBeenCalledWith('/api/me/personal-access-tokens/' + 'a'.repeat(32), expect.objectContaining({ method: 'DELETE', headers: expect.objectContaining({ 'X-Umbod-Web-Request': '1' }) }));
+    const expectedHeaders: unknown = expect.objectContaining({ 'X-Umbod-Web-Request': '1' });
+    expect(request).toHaveBeenCalledWith('/api/me/personal-access-tokens/' + 'a'.repeat(32), expect.objectContaining({ method: 'DELETE', headers: expectedHeaders }));
   });
 });

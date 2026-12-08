@@ -10,7 +10,7 @@ export const downstreamMcpPublicPathSchema = z.string().refine(
   'Public path must use /mcp/proxies/{slug}'
 );
 
-export const downstreamMcpCapabilityDescriptionSchema = z.string().trim().min(1).max(300).refine((value) => !/[\u0000-\u001f\u007f-\u009f]/.test(value), 'Capability description must be plain text');
+export const downstreamMcpCapabilityDescriptionSchema = z.string().trim().min(1).max(300).refine((value) => !/\p{Cc}/u.test(value), 'Capability description must be plain text');
 export const downstreamMcpToolNamePrefixSchema = z.string().trim().regex(/^[a-zA-Z0-9_-]+$/);
 
 export const downstreamMcpAuthModeSchema = z.enum(['none', 'static_bearer']);

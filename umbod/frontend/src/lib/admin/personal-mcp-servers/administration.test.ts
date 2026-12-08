@@ -69,6 +69,11 @@ describe('strict personal OAuth boundaries', () => {
   test.each(['http://issuer.test', 'https://name@issuer.test', 'https://issuer.test?q', 'https://issuer.test#', 'https://issuer.test/\npath', 'https://issuer.test/%0a', 'https://issuer.test:0', 'https://iss%75er.test', 'https://issuer.test\\path'])('rejects unsafe issuer %s', (value) => {
     expect(issuerSchema.safeParse(value).success).toBe(false);
   });
+  test('requires non-ASCII issuer paths to be percent-encoded', (): void => {
+    expect(issuerSchema.safeParse('https://issuer.test/café!~').success).toBe(false);
+    const encodedIssuer = 'https://issuer.test/caf%C3%A9!~';
+    expect(issuerSchema.parse(encodedIssuer)).toBe(encodedIssuer);
+  });
   test.each(['', ' ', 'a\nb', 'a\u007fb', 'x'.repeat(4097)])('rejects invalid identifiers and fresh secrets', (value) => {
     expect(clientRequestSchema.safeParse({ ...clients[2], client_id: value }).success).toBe(false);
     expect(clientRequestSchema.safeParse({ ...clients[2], client_secret: value }).success).toBe(false);

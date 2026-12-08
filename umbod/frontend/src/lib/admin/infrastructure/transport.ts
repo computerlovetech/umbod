@@ -109,7 +109,7 @@ class HttpTransport implements Transport {
     }
 
     if (!response.ok) {
-      const body = await response.json().catch(() => null);
+      const body: unknown = await response.json().catch(() => null);
       throw new HttpError(response.status, response.statusText, body);
     }
 
@@ -121,7 +121,7 @@ class HttpTransport implements Transport {
       return undefined as TOut;
     }
 
-    const payload = opts.responseBody === 'headers'
+    const payload: unknown = opts.responseBody === 'headers'
       ? { allow: response.headers.get('Allow') }
       : typeof opts.responseBody === 'object'
         ? opts.responseBody.kind === 'bytes'

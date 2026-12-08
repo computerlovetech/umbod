@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import WorkspaceShell from '#lib/components/shared/workspace/WorkspaceShell.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import { workspaceNavigation, workspacePresentation } from '#lib/workspace/navigation.js';
@@ -28,7 +29,7 @@
         <Button variant={state.scenario === 'empty' ? 'secondary' : 'quiet'} aria-pressed={state.scenario === 'empty'} onclick={() => state.setScenario('empty')}>Empty state</Button>
       </div>
       <DashboardPeriodSwitch value={state.period} onchange={state.setPeriod} />
-      <a class="back-link" href="/dashboard" aria-label="Back to live dashboard">Exit preview ↗</a>
+      <a class="back-link" href={resolve('dashboard')} aria-label="Back to live dashboard">Exit preview ↗</a>
     {/snippet}
     <DashboardRow>
       <DashboardColumn span={6}>

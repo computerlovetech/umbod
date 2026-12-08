@@ -183,8 +183,8 @@ describe('filesystem upload HTTP boundary', () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ detail: 'rejected' }, { status }));
     const api: FilesApi = new HttpFilesApi(browserTransport({ origin: () => 'https://umbod.test', fetch: request, configuration }), () => 'https://umbod.test');
     const result = api.filesystem.uploadFile(rootId, { file: new File([], 'original'), name: 'chosen' });
-    if (status === 401) await expect(result).rejects.toMatchObject({ phase: 'begin', cause: expect.any(AuthenticationRequiredError) });
-    else await expect(result).rejects.toMatchObject({ phase: 'begin', cause: { status } });
+    const cause: unknown = status === 401 ? expect.any(AuthenticationRequiredError) : { status };
+    await expect(result).rejects.toMatchObject({ phase: 'begin', cause });
     expect(request).toHaveBeenCalledTimes(1);
   });
 });

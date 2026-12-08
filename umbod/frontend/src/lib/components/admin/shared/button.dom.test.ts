@@ -209,8 +209,8 @@ test('forwards keyboard and nested click callbacks with the native currentTarget
   const received: Array<{ key: string; target: EventTarget | null }> = [];
   const clicked: Array<EventTarget | null> = [];
   await setup('button', {
-    onkeydown: (event): void => { received.push({ key: event.key, target: event.currentTarget }); event.preventDefault(); },
-    onclick: (event): void => { clicked.push(event.currentTarget); }
+    onkeydown: (event: KeyboardEvent): void => { received.push({ key: event.key, target: event.currentTarget }); event.preventDefault(); },
+    onclick: (event: MouseEvent): void => { clicked.push(event.currentTarget); }
   });
   button().focus();
   expect(document.activeElement).toBe(button());
@@ -348,7 +348,7 @@ test.each(['primary', 'secondary', 'soft', 'danger', 'quiet'] as const)('ButtonL
   const view = await setup('link', {
     href: '/destination', target: '_blank', rel: 'noopener noreferrer', id: 'destination',
     'aria-label': 'Open destination', 'data-action': 'navigate', variant, size: 'compact', class: 'consumer-link',
-    onclick: (event): void => { event.preventDefault(); clicked.push(event.currentTarget); }
+    onclick: (event: MouseEvent): void => { event.preventDefault(); clicked.push(event.currentTarget); }
   });
   const anchor = document.querySelector('a')!;
   expect(document.querySelector('button')).toBeNull();

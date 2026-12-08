@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
-  import { agentBehaviourFindingsHref, agentDiagnosticsReportingHref } from '#lib/workspace/navigation.js';
+  import { agentDiagnosticsReportingHref } from '#lib/workspace/navigation.js';
   import type { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
   import ConfigurationEditor from './ConfigurationEditor.svelte';
 
@@ -10,8 +11,8 @@
 <SubpageContainer title="Agent diagnostics">
   {#snippet actions()}
     <div class="actions">
-      <a class="admin-back-link" href={agentDiagnosticsReportingHref}>Reporting settings</a>
-      <a class="admin-back-link" href={agentBehaviourFindingsHref}>View findings <span aria-hidden="true">→</span></a>
+      <a class="admin-back-link" href={resolve(agentDiagnosticsReportingHref)}>Reporting settings</a>
+      <a class="admin-back-link" href={resolve('/admin/(agent-insights)/insights/agent-behaviour')}>View findings <span aria-hidden="true">→</span></a>
     </div>
   {/snippet}
   <ConfigurationEditor {state} section="patterns" />

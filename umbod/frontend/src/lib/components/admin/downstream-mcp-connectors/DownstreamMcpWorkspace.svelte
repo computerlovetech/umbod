@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import { accessPaths } from '#lib/workspace/access-navigation.js';
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { page } from '$app/state';
@@ -11,7 +12,7 @@
   import ConnectorCapabilities from '#lib/components/admin/connectors/ConnectorCapabilities.svelte';
   import ConnectorDetailItem from '#lib/components/admin/connectors/ConnectorDetailItem.svelte';
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
-  import ConnectorStatusOverview, { type ConnectorStatusSpotlight } from '../connectors/ConnectorStatusOverview.svelte';
+  import ConnectorStatusOverview from '../connectors/ConnectorStatusOverview.svelte';
   import ConnectorDetailSummary from '#lib/components/admin/connectors/ConnectorDetailSummary.svelte';
   import ConnectorReferenceGroup from '#lib/components/admin/connectors/ConnectorReferenceGroup.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
@@ -123,7 +124,7 @@
 {/if}
 {#if form?.message && (form.status === 'stale' || form.status === 'conflict' || form.status === 'authentication' || form.status === 'invalid')}<p class="feedback" role="alert">{form.message}</p>{/if}
 {#if state.operations.busy}<p role="status" class="feedback">Updating MCP connector…</p>{/if}
-{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href={accessPaths.connectors}>Permissions</a></p>{/if}
+{#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href={resolve(accessPaths.connectors)}>Permissions</a></p>{/if}
 {#if state.operations.blocked}<Button onclick={state.operations.reload}>Reload servers</Button>{/if}
 {#if !state.operations.blocked}
 <UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" rowForItem={(item: UnifiedConnectorRow) => item} onselect={(connector) => state.selectConnector(connector.id)}>
@@ -171,13 +172,13 @@
       value: authenticationRequired ? `${credentialName} ${missingCredential ? 'missing' : 'configured'}` : 'Not required',
       icon: missingCredential ? 'warning' : authenticationRequired ? 'lock' : 'open',
       tone: missingCredential ? 'warning' : 'neutral'
-    } satisfies ConnectorStatusSpotlight}
+    } as const}
     {@const discoveryStatus = readyDetail.health.status}
     {@const discovery = {
       label: 'Discovery health',
       ...discoveryIndicators[discoveryStatus],
       value: discoveryStatus === 'unknown' && !readyDetail.health.checked_at ? 'Not checked' : discoveryIndicators[discoveryStatus].value
-    } satisfies ConnectorStatusSpotlight}
+    }}
     {@const toolCount = catalog?.tools.length ?? 0}
     <ConnectorStatusOverview spotlight={missingCredential ? authentication : discovery} entries={[
       { label: 'Authorization mode', value: 'Shared', icon: 'shared' },

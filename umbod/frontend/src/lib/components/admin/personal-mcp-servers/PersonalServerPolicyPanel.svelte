@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import type { ClientKind } from '#lib/admin/personal-mcp-servers/domain/schemas.js';
 
@@ -48,7 +49,7 @@
         <div><dt>Connection</dt><dd>Enable and sign in</dd></div>
         <div><dt>Tool discovery</dt><dd>Private to each account</dd></div>
       </dl>
-      <div class="actions"><a href="/dashboard">Dashboard</a></div>
+      <div class="actions"><a href={resolve('/(workspace)/dashboard')}>Dashboard</a></div>
     </section>
   </div>
 </section>

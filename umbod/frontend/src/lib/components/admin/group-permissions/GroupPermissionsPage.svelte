@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ResolvedPathname } from '$app/types';
   import type { Snippet } from 'svelte';
   import type { GroupPermissionsInitialTarget } from '#lib/admin/group-permissions.js';
   import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
@@ -10,7 +11,7 @@
     selectedGroupId?: string | null;
     target?: GroupPermissionsInitialTarget | null;
     description: string;
-    backHref?: string | null;
+    backHref?: ResolvedPathname | null;
     actions?: Snippet;
     children: Snippet;
   } = $props();

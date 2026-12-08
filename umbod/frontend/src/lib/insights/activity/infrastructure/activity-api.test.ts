@@ -109,7 +109,7 @@ describe('activity API transport', () => {
     await expect(setup(respond(report)).session(unicodeKey)).resolves.toEqual(report);
   });
 
-  test.each(['.', '..', '\u0000', ' \t ', 'a'.repeat(1025), '\ud800'])('rejects invalid session IDs before network access: %j', async (session_id): Promise<void> => {
+  test.each(['.', '..', '\u0000', ' \t ', '\u001f\u0085', 'a'.repeat(1025), '\ud800'])('rejects invalid session IDs before network access: %j', async (session_id): Promise<void> => {
     const request = vi.fn<typeof fetch>();
 
     await expect(setup(request).session({ ...key, session_id })).rejects.toMatchObject({ name: 'SchemaValidationError', direction: 'outbound' });

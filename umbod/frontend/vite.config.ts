@@ -3,6 +3,8 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
 
+const markdownDomTests = 'src/lib/components/files/preview/{file-preview,image-preview,markdown-preview,mermaid-renderer}.dom.test.ts';
+
 export default defineConfig({
   plugins: [sveltekit({
     preprocess: vitePreprocess(),
@@ -24,7 +26,17 @@ export default defineConfig({
         test: {
           name: 'dom',
           environment: 'happy-dom',
-          include: ['src/**/*.dom.test.ts']
+          include: ['src/**/*.dom.test.ts'],
+          exclude: [markdownDomTests]
+        }
+      },
+      {
+        extends: true,
+        resolve: { conditions: ['browser'] },
+        test: {
+          name: 'markdown-dom',
+          environment: 'jsdom',
+          include: [markdownDomTests]
         }
       }
     ],

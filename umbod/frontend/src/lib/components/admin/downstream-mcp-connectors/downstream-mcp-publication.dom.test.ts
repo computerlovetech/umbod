@@ -96,7 +96,7 @@ test('shallow capability navigation uses the selected connector URL rather than 
   expect(resources).not.toBeNull();
   resources!.click();
   await tick();
-  expect(goto).toHaveBeenCalledWith(new URL('http://localhost/admin/downstream-mcp-connectors?connector=grafana&capability=resources'), { shallow: true, state: {} });
+  expect(goto).toHaveBeenCalledWith('/admin/downstream-mcp-connectors?connector=grafana&capability=resources', { shallow: true, state: {} });
 });
 
 test('keeps the detail header mounted while a newly selected MCP connector loads', async (): Promise<void> => {

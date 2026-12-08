@@ -19,7 +19,7 @@
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorPublicationMenuAction from '#lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
-  import { nativeRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { connectorWorkspaceRoutes, nativeRow, resolveConnectorWorkspaceLocation, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
   import ToolCard from '#lib/components/admin/connectors/ToolCard.svelte';
   import InvocationPolicyControl from '#lib/components/admin/connectors/InvocationPolicyControl.svelte';
@@ -83,7 +83,7 @@
     loadDetail: (connectorId, signal) => detailsRoute.get(connectorId, signal),
     selectionUrl: new BrowserSelectionUrlAdapter({
       readUrl: () => new URL((page.shallow?.url ?? page.url).href),
-      replaceUrl: (url) => { void goto(url, { shallow: true, replace: true, state: {} }).catch(() => toast.error('Could not update connector URL')); }
+      replaceUrl: (url) => { void goto(resolveConnectorWorkspaceLocation(connectorWorkspaceRoutes.native, url), { shallow: true, replace: true, state: {} }).catch(() => toast.error('Could not update connector URL')); }
     })
   });
   onMount(() => {

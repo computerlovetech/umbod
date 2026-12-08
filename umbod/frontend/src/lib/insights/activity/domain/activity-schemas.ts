@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { hasNonBlankBackendText } from '#lib/text-validation.js';
 import { usageDaysSchema, usageSummarySchema } from '#lib/usage/usage-schemas.js';
 
 export const activityDaysSchema = usageDaysSchema;
@@ -76,8 +77,8 @@ export const harnessSourceSchema = z.enum(['claude-code', 'claude-code-desktop',
 export type HarnessSource = z.infer<typeof harnessSourceSchema>;
 
 const sessionIdSchema = z.string().refine((value): boolean =>
-  Array.from(value).length <= 1024 && /[^\p{White_Space}\u001c-\u001f]/u.test(value)
-  && !/[\u0000\p{Surrogate}]/u.test(value) && value !== '.' && value !== '..',
+  Array.from(value).length <= 1024 && hasNonBlankBackendText(value)
+  && !value.includes('\0') && !/\p{Surrogate}/u.test(value) && value !== '.' && value !== '..',
 'Expected a URL-safe, nonblank session ID of up to 1,024 characters');
 
 export const activitySessionKeySchema = z.strictObject({

@@ -3,6 +3,8 @@
 </script>
 
 <script lang="ts">
+  import { resolve } from '$app/paths';
+  import type { ResolvedPathname } from '$app/types';
   import type { Snippet } from 'svelte';
   import { agentDiagnosticsReportingHref, portableConnectorSettingsHref, providerGroupMappingsHref, systemSettingsHref } from '#lib/workspace/navigation.js';
   import AdminSplitWorkspace from '../shared/AdminSplitWorkspace.svelte';
@@ -45,7 +47,7 @@
   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-14-4 16" /></svg>
 {/snippet}
 
-{#snippet sectionLink(href: string, title: string, count: number, current: 'page' | 'location' | undefined, icon: Snippet)}
+{#snippet sectionLink(href: ResolvedPathname, title: string, count: number, current: 'page' | 'location' | undefined, icon: Snippet)}
   <li>
     <a class="section-row" {href} aria-current={current}>
       <span class="section-marker">{@render icon()}</span>
@@ -58,15 +60,15 @@
   {#snippet sidebar()}
     <nav aria-label="Available sections">
       <ul class="sections">
-        {@render sectionLink(systemSettingsHref, 'Filesystem', 1, section === 'filesystem' ? 'page' : undefined, folderIcon)}
+        {@render sectionLink(resolve(systemSettingsHref), 'Filesystem', 1, section === 'filesystem' ? 'page' : undefined, folderIcon)}
         {#if state.canNavigateToProtectedSettings}
-          {@render sectionLink(providerGroupMappingsHref, 'Group mappings', 1, section === 'provider-group-mappings' ? 'location' : undefined, providerMappingsIcon)}
+          {@render sectionLink(resolve(providerGroupMappingsHref), 'Group mappings', 1, section === 'provider-group-mappings' ? 'location' : undefined, providerMappingsIcon)}
         {/if}
         {#if diagnosticsAllowed}
-          {@render sectionLink(agentDiagnosticsReportingHref, 'Agent diagnostics', 2, section === 'agent-diagnostics' ? 'location' : undefined, diagnosticsIcon)}
+          {@render sectionLink(resolve(agentDiagnosticsReportingHref), 'Agent diagnostics', 2, section === 'agent-diagnostics' ? 'location' : undefined, diagnosticsIcon)}
         {/if}
         {#if portableConnectors.allowed}
-          {@render sectionLink(portableConnectorSettingsHref, 'Portable connectors', 1, section === 'portable-connectors' ? 'location' : undefined, portableConnectorsIcon)}
+          {@render sectionLink(resolve(portableConnectorSettingsHref), 'Portable connectors', 1, section === 'portable-connectors' ? 'location' : undefined, portableConnectorsIcon)}
         {/if}
       </ul>
     </nav>

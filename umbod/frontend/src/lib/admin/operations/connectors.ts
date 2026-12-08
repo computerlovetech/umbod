@@ -1,3 +1,4 @@
+import { resolve } from '$app/paths';
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { promptActivationBatchRequestSchema, resourceActivationBatchRequestSchema } from '#lib/admin/capability-catalogs.js';
 import { isOperationalError } from '#lib/admin/infrastructure/transport.js';
@@ -143,7 +144,7 @@ export const connectorsOperations: BrowserOperations = {
     const { connectorId, configuration, values } = connectorConfigurationActionInput(data);
     const result = await saveConnectorConfiguration(api.connectors, connectorId, configuration);
     if (result.status === 'failed') return { status: 'failed', connectorId, errorMessage: result.errorMessage, values };
-    return operationRedirect(`/admin/connectors?configured=${encodeURIComponent(connectorId)}`);
+    return operationRedirect(resolve(`admin/connectors?configured=${encodeURIComponent(connectorId)}`));
   },
   saveConfiguration: async (api, data) => {
     const { connectorId, configuration, values } = connectorConfigurationActionInput(data);

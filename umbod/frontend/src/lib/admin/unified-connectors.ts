@@ -1,3 +1,6 @@
+import { resolve } from '$app/paths';
+import type { Path, ResolvedPathname } from '$app/types';
+import { matchedPathname } from '#lib/workspace/navigation.js';
 import { connectorCapabilities } from './connector-capabilities.js';
 import { mapConnectorApiItem, type ConnectorListItem } from './connectors.js';
 import type { DownstreamMcpConnectorSummary } from './downstream-mcp-connectors.js';
@@ -11,18 +14,39 @@ import type { PortableConnectors } from './portable-connectors/port.js';
 export type ExistingSetupKind = 'native' | 'openapi' | 'mcp';
 export type UnifiedConnectorKind = ExistingSetupKind | 'portable';
 
-export const connectorWorkspacePaths: Readonly<Record<UnifiedConnectorKind, string>> = {
-  native: '/admin/connectors',
-  openapi: '/admin/openapi-connectors',
-  mcp: '/admin/downstream-mcp-connectors',
-  portable: '/admin/portable-connectors'
-};
+export const connectorWorkspaceRoutes = {
+  native: 'admin/connectors',
+  openapi: 'admin/openapi-connectors',
+  mcp: 'admin/downstream-mcp-connectors',
+  portable: 'admin/portable-connectors'
+} as const satisfies Readonly<Record<UnifiedConnectorKind, Path>>;
 
-export function connectorWorkspaceHref(row: Pick<UnifiedConnectorRow, 'kind' | 'id'>, requestedCapability: string | null): string {
+type ConnectorWorkspacePath = (typeof connectorWorkspaceRoutes)[UnifiedConnectorKind];
+
+export function connectorWorkspacePath(url: Pick<URL, 'pathname'>): ConnectorWorkspacePath | undefined {
+  const pathname = matchedPathname(url.pathname);
+  return Object.values(connectorWorkspaceRoutes).find((path) => `/${path}` === pathname);
+}
+
+export function resolveConnectorWorkspaceLocation(path: ConnectorWorkspacePath, url: URL): ResolvedPathname {
+  const { search, hash } = url;
+  if (search) return resolve(`${path}?${search.slice(1)}${hash}`);
+  return resolve(hash ? `${path}#${hash.slice(1)}` : path);
+}
+
+export function connectorSetupHref(kind: ExistingSetupKind, capability: string | null): ResolvedPathname {
+  const query = new URLSearchParams();
+  if (kind === 'native') query.set('setup', 'native');
+  if (capability) query.set('capability', capability);
+  const path = connectorWorkspaceRoutes[kind];
+  return resolve(query.size ? `${path}?${query}` : path);
+}
+
+export function connectorWorkspaceHref(row: Pick<UnifiedConnectorRow, 'kind' | 'id'>, requestedCapability: string | null): ResolvedPathname {
   const query = new URLSearchParams({ connector: row.id });
   const capability = connectorCapabilities.find((value) => value === requestedCapability);
   if (capability) query.set('capability', capability);
-  return `${connectorWorkspacePaths[row.kind]}?${query}`;
+  return resolve(`${connectorWorkspaceRoutes[row.kind]}?${query}`);
 }
 
 type ConnectorRowIdentity = { id: string; name: string; iconDataUrl?: string };

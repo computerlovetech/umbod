@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import DelayedLoadingOverlay from '#lib/components/admin/shared/DelayedLoadingOverlay.svelte';
   import { sharedWithMeHref, type FilesState } from '#lib/files/state/files-state.svelte.js';
@@ -85,7 +86,7 @@
         {#if state.atSharedWithMe}
           <h2 class="shared-heading">Shared with me</h2>
         {:else if state.inSharedWithMe}
-          <a class="shared-back" href={sharedWithMeHref}>Back to Shared with me</a>
+          <a class="shared-back" href={resolveWorkspaceHref(sharedWithMeHref)}>Back to Shared with me</a>
         {/if}
         {#if state.node}
           <FilesNavigation state={state.navigation} {signIn} />
@@ -162,7 +163,7 @@
                         {@const presentation = state.nodePresentation(item)}
                         <tr role="row" class={['item-row', presentation.isHome && 'home-row', state.dragMove.isSource(item.id) && 'drag-source', state.dragMove.isTarget(item.id) && 'drop-target']} draggable={state.dragMove.canDrag(item.id)} {@attach state.dragMove.attachRow(item.id)} ondragstart={(event) => state.dragMove.start(item.id, event)} ondragover={(event) => state.dragMove.over(item.id, event)} ondragleave={(event) => state.dragMove.leave(item.id, event)} ondrop={(event) => state.dragMove.drop(item.id, event)}>
                           <td role="cell" class="name-cell">
-                            <div class="row-name"><a class="item-name" href={state.childHref(item.id)} title={presentation.name} draggable="false">
+                            <div class="row-name"><a class="item-name" href={resolveWorkspaceHref(state.childHref(item.id))} title={presentation.name} draggable="false">
                                 <FileTypeIcon kind={presentation.iconKind} name={presentation.name} contentType={item.metadata.content_type} />
                                 <span class="item-name-label">{presentation.name}</span>
                               </a><PermissionBadge permissions={item.permissions} /></div>

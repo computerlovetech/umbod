@@ -1,3 +1,5 @@
+import { resolve } from '$app/paths';
+import type { ResolvedPathname } from '$app/types';
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { openApiSetupRequestSchema, openApiSetupCleanupFailureSchema } from '../openapi-setup';
 import { z } from 'zod';
@@ -14,9 +16,9 @@ import { createOpenApiConnector, openApiImportConflictResult, setOpenApiPublicat
 import { invocationPolicyBatchUpdateRequestSchema } from '#lib/admin/invocation-policy.js';
 import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation, toolSettingsRequest } from '#lib/admin/tool-activation-reconciliation.js';
 
-function listLocation(connectorId: string, query?: Record<string, string>): string {
+function listLocation(connectorId: string, query?: Record<string, string>): ResolvedPathname {
   const params = new URLSearchParams({ connector: connectorId, ...query });
-  return `/admin/openapi-connectors?${params.toString()}`;
+  return resolve(`admin/openapi-connectors?${params}`);
 }
 
 function connectorIdFromForm(data: FormData): string {

@@ -8,7 +8,7 @@
   import ModalShell from '../../shared/ModalShell.svelte';
   import { useToast } from '../../feedback/index.js';
   import { connectorSetupSteps, connectorSetupTypeStep } from './connector-setup-steps.js';
-  import { connectorWorkspaceHref, connectorWorkspacePaths, isPortableRow, portableDuplicateReference, type PortableConnectorRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { connectorSetupHref, connectorWorkspaceHref, connectorWorkspacePath, isPortableRow, portableDuplicateReference, resolveConnectorWorkspaceLocation, type PortableConnectorRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import ConnectorIcon from './ConnectorIcon.svelte';
   import type { AddConnectorState, ConnectorSetupKind } from './add-connector-state.svelte';
 
@@ -35,12 +35,14 @@
   const selected = $derived(choices.find((choice) => choice.kind === picker.kind));
   const steps = $derived(selected ? connectorSetupSteps(selected.kind, true) : [connectorSetupTypeStep]);
 
-  function clearPendingSetup(pending: ConnectorSetupKind): Promise<void> {
+  async function clearPendingSetup(pending: ConnectorSetupKind): Promise<void> {
     const remaining = { ...page.state };
     delete remaining.openConnectorSetup;
+    const path = connectorWorkspacePath(page.url);
+    if (!path) throw new Error('Pending connector setup is outside the connector workspace.');
     const url = new URL((page.shallow?.url ?? page.url).href);
     if (pending === 'native') url.searchParams.delete('setup');
-    return replaceState(url, remaining);
+    await replaceState(resolveConnectorWorkspaceLocation(path, url), remaining);
   }
 
   function resumeSetup(pending: ConnectorSetupKind | undefined, ready: boolean): (trigger: HTMLButtonElement) => void {
@@ -74,11 +76,8 @@
     }
     picker.beginHandoff();
     try {
-      const destination = new URL(connectorWorkspacePaths[selectedKind], page.url.href);
-      if (selectedKind === 'native') destination.searchParams.set('setup', 'native');
       const capability = (page.shallow?.url ?? page.url).searchParams.get('capability');
-      if (capability) destination.searchParams.set('capability', capability);
-      await goto(destination, { state: { openConnectorSetup: selectedKind }, reset: false });
+      await goto(connectorSetupHref(selectedKind, capability), { state: { openConnectorSetup: selectedKind }, reset: false });
       if (picker.open && page.state.openConnectorSetup === selectedKind) await clearPendingSetup(selectedKind);
       if (picker.open) toast.error('Connector setup could not be opened. Try again.');
     } catch {

@@ -25,6 +25,17 @@ describe('group permissions navigation', () => {
     expect(route.backHref).toBeNull();
   });
 
+  test.each(['connectors', 'filesystem'] as const)('keeps the active %s tab, query and fragment when changing groups', (tab): void => {
+    const url = new URL(`https://umbod.test/admin/access/permissions/${tab}?group=old&other=a&other=b#details/[section]`);
+    const route = new GroupPermissionsRouteState(() => url);
+    const next = new URL(route.groupHref('A/B + C'), url);
+    expect(next.pathname).toBe(url.pathname);
+    expect(next.searchParams.get('group')).toBe('A/B + C');
+    expect(next.searchParams.getAll('other')).toEqual(['a', 'b']);
+    expect(next.hash).toBe(url.hash);
+    expect(url.searchParams.get('group')).toBe('old');
+  });
+
   test('does not load the catalogue when the administration guard denies access', async (): Promise<void> => {
     const denial = { status: 403 };
     await expect(layoutLoad({ fetch: vi.fn(), parent: vi.fn().mockRejectedValue(denial) } as never)).rejects.toBe(denial);

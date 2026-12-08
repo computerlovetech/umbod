@@ -8,6 +8,7 @@ import {
 } from '#lib/admin/mcp-endpoint-setup.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { EndpointDiscoveryResult } from '#lib/admin/personal-mcp-servers/domain/discovery.js';
+import { hasAsciiControlCharacters } from '#lib/text-validation.js';
 
 export interface McpEndpointSetupApi {
   search(query: McpRegistrySearch): Promise<McpRegistryPage>;
@@ -35,7 +36,7 @@ export const registryEndpointKey = (endpoint: Endpoint): string => JSON.stringif
 function isConnectorUrl(value: string): boolean {
   const authority = /^(?:https?):\/\/([^/?#\\]+)(?=[/?#]|$)/i.exec(value)?.[1];
   const url = URL.parse(value);
-  if (!authority || !url || /[@\s]/.test(authority) || value.includes('#') || /[\u0000-\u001f\u007f]/.test(value) || url.port === '0') return false;
+  if (!authority || !url || /[@\s]/.test(authority) || value.includes('#') || hasAsciiControlCharacters(value) || url.port === '0') return false;
   if (url.protocol === 'https:') return true;
   if (url.hostname === '[::1]') return true;
   const host = authority.split(':')[0].toLowerCase();

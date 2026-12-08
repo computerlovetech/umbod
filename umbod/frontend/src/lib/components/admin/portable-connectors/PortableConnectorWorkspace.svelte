@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ResolvedPathname } from '$app/types';
   import { beforeNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import { onMount, tick, untrack } from 'svelte';
@@ -32,7 +33,7 @@
     api: PortableConnectors;
     addConnector: AddConnectorState;
     configurationSelection: PortableConnectorConfigurationSelection;
-    navigate: (href: string, options?: { invalidateAll: true; replaceState: true }) => Promise<void>;
+    navigate: (href: ResolvedPathname, options?: { invalidateAll: true; replaceState: true }) => Promise<void>;
   } = $props();
 
   const state = untrack(() => new PortableConnectorWorkspaceState(data, api, () => (page.shallow?.url ?? page.url).href));

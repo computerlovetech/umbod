@@ -213,7 +213,6 @@ export type ConnectorConfigurationReadyPageData = {
 export type ConnectorConfigurationFailedPageData = {
   status: 'failed';
   message: string;
-  backHref: string;
 };
 
 export type ConnectorConfigurationPageData =

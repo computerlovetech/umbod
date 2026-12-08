@@ -8,7 +8,7 @@
   import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
   import ActionMenu from '../ActionMenu.svelte';
   import { WorkspaceShellState, type AccountMenuLocation, type WorkspaceNavigationItem } from './workspace-shell-state.svelte';
-  import { matchedPathname, type WorkspaceAccountLink } from '#lib/workspace/navigation.js';
+  import { resolveWorkspaceHref, matchedPathname, workspaceReturnHref, type WorkspaceAccountLink, type WorkspaceHref } from '#lib/workspace/navigation.js';
   import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
   import { useWorkspaceNavigationHistory } from '#lib/workspace/navigation-history-context.js';
   import { SidebarPreference, useSidebarPreference } from '#lib/workspace/sidebar-preference.svelte.js';
@@ -18,7 +18,7 @@
 
   type Props = {
     workspaceLabel: string;
-    homeHref: string;
+    homeHref: WorkspaceHref;
     navigationItems: readonly WorkspaceNavigationItem[];
     activeItem: string | undefined;
     accountLinks?: readonly WorkspaceAccountLink[];
@@ -120,7 +120,7 @@
       {#snippet menu()}
         <div class="account-menu-heading" aria-hidden="true">Your account</div>
         {#each accountLinks as link (link.href)}
-          <a role="menuitem" tabindex="-1" href={link.href} onclick={() => state.setAccountMenuOpen(location, false)}>
+          <a role="menuitem" tabindex="-1" href={resolveWorkspaceHref(link.href)} onclick={() => state.setAccountMenuOpen(location, false)}>
             <span class="account-menu-item"><WorkspaceNavigationIcon name={link.icon} />{link.label}</span>
           </a>
         {/each}
@@ -162,11 +162,11 @@
             <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></svg>
           </Button>
         </div>
-        <a class="brand" href={homeHref} title="Umbod"><img src="/umbod-logo.svg" alt="" width="40" height="40" /><span class="sidebar-detail sidebar-label">Umbod</span></a>
+        <a class="brand" href={resolveWorkspaceHref(homeHref)} title="Umbod"><img src="/umbod-logo.svg" alt="" width="40" height="40" /><span class="sidebar-detail sidebar-label">Umbod</span></a>
       </div>
       <div class={["sidebar-navigation", state.sidebarTransition === 'forward' && "enter-forward", state.sidebarTransition === 'backward' && "enter-backward"]}>
         {#if backLink}
-          <a class="workspace-back" href={backLink.href} title={backLink.label}><span class="back-arrow" aria-hidden="true">←</span><svg class="back-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7" /></svg><span class="sidebar-detail sidebar-label">{backLink.label}</span></a>
+          <a class="workspace-back" href={resolveWorkspaceHref(workspaceReturnHref(backLink.href))} title={backLink.label}><span class="back-arrow" aria-hidden="true">←</span><svg class="back-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H4m7-7-7 7 7 7" /></svg><span class="sidebar-detail sidebar-label">{backLink.label}</span></a>
         {/if}
         <p class={["workspace", navigationDescription && "section-heading"]}>{workspaceLabel}</p>
         {#if navigationDescription}
@@ -175,7 +175,7 @@
 
         <nav class="navigation" aria-label={navigationLabel}>
           {#each navigationItems as item (item.id)}
-            <a class={["navigation-link", item.startsSection && "section-start", state.displayedActiveItem === item.id && "active"]} href={item.href} title={item.label} aria-current={state.displayedActiveItem === item.id ? 'page' : undefined}>
+            <a class={["navigation-link", item.startsSection && "section-start", state.displayedActiveItem === item.id && "active"]} href={resolveWorkspaceHref(item.href)} title={item.label} aria-current={state.displayedActiveItem === item.id ? 'page' : undefined}>
               {#if item.icon}
                 <WorkspaceNavigationIcon name={item.icon} />
               {:else}

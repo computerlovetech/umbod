@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { createRawSnippet, mount, tick, unmount } from 'svelte';
+import { createRawSnippet, mount, tick, unmount, type ComponentProps } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import Disclosure from './Disclosure.svelte';
 import { openFromParentEffect } from './disclosure.test-support.svelte';
@@ -10,7 +10,9 @@ type DisclosureTestOptions = {
   expanded?: boolean;
 };
 
-const components: ReturnType<typeof mount>[] = [];
+type DisclosureControls = { open: () => void; close: () => void };
+
+const components: DisclosureControls[] = [];
 
 afterEach(async (): Promise<void> => {
   await Promise.all(components.splice(0).map((component) => unmount(component)));
@@ -21,8 +23,8 @@ function renderDisclosure(
   target: HTMLElement,
   name: string,
   options: DisclosureTestOptions = {}
-): ReturnType<typeof Disclosure> {
-  const disclosure = mount(Disclosure, { target, props: {
+): DisclosureControls {
+  const disclosure = mount<ComponentProps<typeof Disclosure>, DisclosureControls>(Disclosure, { target, props: {
     ...options,
     get expanded(): boolean | undefined { return options.expanded; },
     label: createRawSnippet(() => ({ render: (): string => `<span>${name}</span>` })),

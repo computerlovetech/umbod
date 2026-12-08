@@ -1,3 +1,5 @@
+import { resolve } from '$app/paths';
+import type { ResolvedPathname } from '$app/types';
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
 import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorMetadataPatchSchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpToolActivationBatchRequestSchema, type DownstreamMcpConnectorCreateInput } from '#lib/admin/downstream-mcp-connectors.js';
@@ -6,8 +8,10 @@ import { promptActivationBatchRequestSchema, resourceActivationBatchRequestSchem
 
 import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation, toolSettingsRequest } from '#lib/admin/tool-activation-reconciliation.js';
 
-function location(connectorId?: string): string {
-  return connectorId ? `/admin/downstream-mcp-connectors?connector=${encodeURIComponent(connectorId)}` : '/admin/downstream-mcp-connectors';
+function location(connectorId?: string): ResolvedPathname {
+  return connectorId
+    ? resolve(`admin/downstream-mcp-connectors?connector=${encodeURIComponent(connectorId)}`)
+    : resolve('/admin/(connector-workspace)/downstream-mcp-connectors');
 }
 
 function presentActionFailure(error: unknown, action: string) {

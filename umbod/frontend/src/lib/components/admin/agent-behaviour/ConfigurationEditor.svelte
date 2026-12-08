@@ -14,6 +14,9 @@
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import type { ConfigurationState } from '#lib/agent-behaviour/state/configuration-state.svelte.js';
   import ReportingSettings from './ReportingSettings.svelte';
+
+  type Pattern = ConfigurationState['patterns'][number];
+
   let { state, section = 'patterns' }: { state: ConfigurationState; section?: 'patterns' | 'reporting' } = $props();
 
   function categoryInput(form: HTMLFormElement | null): HTMLInputElement | null {
@@ -90,8 +93,8 @@
       </div>
       <Button disabled={state.busy} onclick={state.addPattern}><PlusIcon />Add pattern</Button>
     </header>
-    <AdminRecordList items={state.patterns} keyOf={(pattern: ConfigurationState['patterns'][number]): string => pattern.id} label="Patterns" recordHeading="Pattern" detailHeading="Enabled" emptyMessage="No patterns configured.">
-      {#snippet identity(pattern)}
+    <AdminRecordList items={state.patterns} keyOf={(pattern: Pattern): string => pattern.id} label="Patterns" recordHeading="Pattern" detailHeading="Enabled" emptyMessage="No patterns configured.">
+      {#snippet identity(pattern: Pattern)}
         <div class="pattern-details">
           <Disclosure --disclosure-trigger-gap=".75rem">
             {#snippet label()}<span class="pattern-label">{pattern.name || 'New pattern'}</span>{/snippet}
@@ -129,10 +132,10 @@
           </Disclosure>
         </div>
       {/snippet}
-      {#snippet detail(pattern)}
+      {#snippet detail(pattern: Pattern)}
         <AdminToggle checked={pattern.enabled} ariaLabel={`Enable ${pattern.name || 'New pattern'}`} disabled={state.busy} onchange={(): void => state.updatePattern(pattern.id, 'enabled', !pattern.enabled)} />
       {/snippet}
-      {#snippet actions(pattern)}
+      {#snippet actions(pattern: Pattern)}
         {@const name = pattern.name || 'New pattern'}
         <Button variant="quiet" iconOnly aria-label={`Edit ${name}`} tooltip="Edit pattern" disabled={state.busy} onclick={(): void => state.editPattern(pattern.id)}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14z" /></svg>

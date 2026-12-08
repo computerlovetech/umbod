@@ -21,7 +21,7 @@
   import CopyableValue from '#lib/components/admin/connectors/CopyableValue.svelte';
   import ConnectorPublicationMenuAction from '#lib/components/admin/connectors/ConnectorPublicationMenuAction.svelte';
   import UnifiedConnectorWorkspace from '#lib/components/admin/connectors/UnifiedConnectorWorkspace.svelte';
-  import { openApiRow, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
+  import { connectorWorkspaceRoutes, openApiRow, resolveConnectorWorkspaceLocation, type UnifiedConnectorKind, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
 
@@ -73,7 +73,7 @@
     loadDetail: (connectorId, signal) => detailsRoute.get(connectorId, signal),
     selectionUrl: new BrowserSelectionUrlAdapter({
       readUrl: () => new URL((page.shallow?.url ?? page.url).href),
-      replaceUrl: (url) => { void goto(url, { shallow: true, replace: true, state: {} }).catch(() => toast.error('Could not update connector URL')); }
+      replaceUrl: (url) => { void goto(resolveConnectorWorkspaceLocation(connectorWorkspaceRoutes.openapi, url), { shallow: true, replace: true, state: {} }).catch(() => toast.error('Could not update connector URL')); }
     })
   });
   onMount(() => {

@@ -1,6 +1,7 @@
 import { dev } from '$app/env';
 import { z } from 'zod';
 import { previewConfigurationSchema } from '#lib/files/preview/configuration.js';
+import { hasAsciiControlCharacters } from '#lib/text-validation.js';
 
 const publicBaseSchema = z.string().refine((value) => {
   if (value.startsWith('/') && !value.startsWith('//')) return !value.includes('?') && !value.includes('#');
@@ -12,11 +13,11 @@ const publicBaseSchema = z.string().refine((value) => {
 
 export const logoutConfigurationSchema = z.object({
   auth0Domain: z.string().max(253).regex(/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/),
-  clientId: z.string().min(1).max(256).regex(/^[^\s\x00-\x1f\x7f]+$/),
+  clientId: z.string().min(1).max(256).refine((value): boolean => !/\s/.test(value) && !hasAsciiControlCharacters(value)),
   returnTo: z.string().regex(/^https:\/\/[^\s/?#@]+\/signed-out\.html$/).refine((value) => {
     try {
       const url = new URL(value);
-      return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/signed-out.html' && !/[\s\\\x00-\x1f\x7f]/.test(value);
+      return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/signed-out.html' && !/[\s\\]/.test(value) && !hasAsciiControlCharacters(value);
     } catch { return false; }
   }, 'Expected the fixed HTTPS signed-out page')
 }).strict();
