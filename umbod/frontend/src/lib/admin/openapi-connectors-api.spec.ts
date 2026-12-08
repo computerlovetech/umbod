@@ -98,9 +98,9 @@ describe('OpenApiConnectorsApi connector-list contract', () => {
     expect(() => createOpenApiConnectorRequestSchema.parse({ display_name: 'Inventory', tool_name_prefix: 'Inventory', capability_description: '   ' })).toThrow();
     expect(() => createOpenApiConnectorRequestSchema.parse({ display_name: 'Inventory', tool_name_prefix: 'Inventory', capability_description: 'x'.repeat(301) })).toThrow();
   });
-  test('lists the bounded OpenAPI connector collection through a validated route', () => {
+  test('lists the bounded OpenAPI connector collection through a validated route', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
-    new OpenApiConnectorsApi(transport).connectors.list();
+    await new OpenApiConnectorsApi(transport).connectors.list();
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/connectors/openapi' });
     expect(calls[0].outputSchema).toBeDefined();
   });

@@ -60,20 +60,19 @@ describe('GroupPermissionsApi route contracts', () => {
     ]);
   });
 
-  test('register and delete carry the exact group id in JSON', () => {
+  test('register and delete carry the exact group id in JSON', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
     const api = new GroupPermissionsApi(transport);
-    api.permissions.register('team a');
-    api.permissions.delete('team a');
+    await Promise.all([api.permissions.register('team a'), api.permissions.delete('team a')]);
 
     expect(calls[0]).toMatchObject({ method: 'POST', path: '/admin/groups', body: { group_id: 'team a' } });
     expect(calls[1]).toMatchObject({ method: 'DELETE', path: '/admin/groups', body: { group_id: 'team a' } });
   });
 
-  test('update PUTs only changed permissions to the partial endpoint', () => {
+  test('update PUTs only changed permissions to the partial endpoint', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
     const changes = { connectors: [{ connector_id: 'c1', permission_status: 'disabled' as const }], capabilities: [] };
-    new GroupPermissionsApi(transport).permissions.update('g1', changes);
+    await new GroupPermissionsApi(transport).permissions.update('g1', changes);
 
     expect(calls[0]).toMatchObject({
       method: 'PUT',

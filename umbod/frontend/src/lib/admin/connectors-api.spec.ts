@@ -61,24 +61,24 @@ describe('connector list and detail schemas', () => {
 });
 
 describe('ConnectorsApi route contracts', () => {
-  test('connectors.list GETs the connectors collection with an output schema', () => {
+  test('connectors.list GETs the connectors collection with an output schema', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
-    new ConnectorsApi(transport).connectors.list();
+    await new ConnectorsApi(transport).connectors.list();
 
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/connectors/catalog' });
     expect(calls[0].outputSchema).toBeDefined();
   });
 
-  test('connectors.get encodes the connector id in the path', () => {
+  test('connectors.get encodes the connector id in the path', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
-    new ConnectorsApi(transport).connectors.get('a b');
+    await new ConnectorsApi(transport).connectors.get('a b');
 
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/connectors/catalog/a%20b' });
   });
 
-  test('connectors.checkConfiguration POSTs with input and output validation', () => {
+  test('connectors.checkConfiguration POSTs with input and output validation', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
-    new ConnectorsApi(transport).connectors.checkConfiguration('c1', { configuration: { token: 'x' } });
+    await new ConnectorsApi(transport).connectors.checkConfiguration('c1', { configuration: { token: 'x' } });
 
     expect(calls[0]).toMatchObject({
       method: 'POST',
@@ -89,9 +89,9 @@ describe('ConnectorsApi route contracts', () => {
     expect(calls[0].outputSchema).toBeDefined();
   });
 
-  test('connectors.saveConfiguration PUTs with both input and output validation', () => {
+  test('connectors.saveConfiguration PUTs with both input and output validation', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
-    new ConnectorsApi(transport).connectors.saveConfiguration('c1', { configuration: { token: 'x' } });
+    await new ConnectorsApi(transport).connectors.saveConfiguration('c1', { configuration: { token: 'x' } });
 
     expect(calls[0]).toMatchObject({
       method: 'PUT',
@@ -101,19 +101,18 @@ describe('ConnectorsApi route contracts', () => {
     expect(calls[0].inputSchema).toBeDefined();
   });
 
-  test('connectors.publish and unpublish target the publication resource', () => {
+  test('connectors.publish and unpublish target the publication resource', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
     const api = new ConnectorsApi(transport);
-    api.connectors.publish('c1');
-    api.connectors.unpublish('c1');
+    await Promise.all([api.connectors.publish('c1'), api.connectors.unpublish('c1')]);
 
     expect(calls[0]).toMatchObject({ method: 'PUT', path: '/admin/connectors/catalog/c1/publication' });
     expect(calls[1]).toMatchObject({ method: 'DELETE', path: '/admin/connectors/catalog/c1/publication' });
   });
 
-  test('tools.saveActivations PUTs the activation collection with input and output schemas', () => {
+  test('tools.saveActivations PUTs the activation collection with input and output schemas', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
-    new ConnectorsApi(transport).tools.saveActivations('c1', [
+    await new ConnectorsApi(transport).tools.saveActivations('c1', [
       { toolId: 'op.run', activationStatus: 'enabled', invocationMode: 'ask', expectedPolicyRevision: 2 },
       { toolId: 'op.read', invocationMode: 'direct', expectedPolicyRevision: 0 }
     ]);

@@ -1,4 +1,4 @@
-import { goto } from '$app/navigation';
+import { goto, replaceState } from '$app/navigation';
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, expect, test, vi } from 'vitest';
 import { submittedConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
@@ -17,7 +17,10 @@ vi.mock('$app/state', async () => {
 });
 vi.mock('$app/navigation', () => ({
   goto: vi.fn<typeof goto>(),
-  replaceState: (url: URL, state: App.PageState): void => { navigation.url = url; navigation.state = state; }
+  replaceState: vi.fn<typeof replaceState>((url, state): Promise<void> => Promise.resolve().then(() => {
+    navigation.url = new URL(url, navigation.url);
+    navigation.state = state;
+  }))
 }));
 vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): { error: typeof toastError } => ({ error: toastError }) }));
 
@@ -57,7 +60,9 @@ async function startHandoff(): Promise<AddConnectorState> {
 
 test('keeps the same open picker while loading and hands off when the destination registers', async (): Promise<void> => {
   const load = Promise.withResolvers<void>();
+  const cleanup = Promise.withResolvers<void>();
   vi.mocked(goto).mockReturnValue(load.promise);
+  vi.mocked(replaceState).mockReturnValueOnce(cleanup.promise);
   const state = await startHandoff();
   const picker = pickerDialog();
   expect(picker).not.toBeNull();
@@ -75,11 +80,14 @@ test('keeps the same open picker while loading and hands off when the destinatio
   navigation.state = { openConnectorSetup: 'openapi' };
   state.registerSetup({ kind: 'openapi', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create });
   await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector')));
+  expect(pickerDialog()).toBeNull();
+  cleanup.reject(new Error('History update failed'));
+  await vi.waitFor(() => expect(toastError).toHaveBeenCalledExactlyOnceWith('Could not clear the pending connector setup.'));
   load.resolve();
   await load.promise;
   await tick();
   expect(pickerDialog()).toBeNull();
-  expect(toastError).not.toHaveBeenCalled();
+  expect(toastError).toHaveBeenCalledOnce();
 });
 
 test('keeps the selected type and re-enables Next when navigation fails', async (): Promise<void> => {
@@ -101,6 +109,20 @@ test('keeps the selected type and re-enables Next when navigation fails', async 
   expect(button('OpenAPI specification').getAttribute('aria-pressed')).toBe('true');
   expect(button('Close').disabled).toBe(false);
   expect(toastError).toHaveBeenCalledTimes(1);
+});
+
+test('keeps the picker usable when clearing an unsuccessful handoff fails', async (): Promise<void> => {
+  vi.mocked(goto).mockImplementation((): Promise<void> => {
+    navigation.state = { openConnectorSetup: 'openapi' };
+    return Promise.resolve();
+  });
+  vi.mocked(replaceState).mockRejectedValueOnce(new Error('History update failed'));
+  await startHandoff();
+  button('Next').click();
+
+  await vi.waitFor(() => expect(toastError).toHaveBeenCalledExactlyOnceWith('Connector setup could not be opened. Try again.'));
+  expect(pickerDialog()).not.toBeNull();
+  expect(button('Next').hasAttribute('aria-disabled')).toBe(false);
 });
 
 function registerPortableWorkspace(state: AddConnectorState, connectorId: string, configureSelected: () => boolean): void {

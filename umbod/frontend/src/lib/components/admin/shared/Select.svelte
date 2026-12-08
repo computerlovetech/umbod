@@ -83,7 +83,7 @@
     if (node.id === optionId(state.activeValue ?? '')) node.scrollIntoView?.({ block: 'nearest' });
   }
 
-  async function choose(optionValue: string): Promise<void> {
+  function choose(optionValue: string): void {
     if (unavailable() || (freeText && !state.isOpen)) return;
     const selectedValue = state.select(optionValue);
     if (selectedValue === undefined) return;
@@ -92,9 +92,10 @@
       freeText.onclose?.();
       return;
     }
-    await tick();
-    if (triggerElement?.isConnected) triggerElement.focus();
-    state.close();
+    void tick().then(() => {
+      if (triggerElement?.isConnected) triggerElement.focus();
+      state.close();
+    });
   }
 
   function dismissOnEscape(event: KeyboardEvent): void {

@@ -35,11 +35,11 @@
   const selected = $derived(choices.find((choice) => choice.kind === picker.kind));
   const steps = $derived(selected ? connectorSetupSteps(selected.kind, true) : [connectorSetupTypeStep]);
 
-  function clearPendingSetup(pending: ConnectorSetupKind): void {
+  function clearPendingSetup(pending: ConnectorSetupKind): Promise<void> {
     const { openConnectorSetup: _, ...remaining } = page.state;
     const url = new URL((page.shallow?.url ?? page.url).href);
     if (pending === 'native') url.searchParams.delete('setup');
-    replaceState(url, remaining);
+    return replaceState(url, remaining);
   }
 
   function resumeSetup(pending: ConnectorSetupKind | undefined, ready: boolean): (trigger: HTMLButtonElement) => void {
@@ -48,7 +48,9 @@
       queueMicrotask(() => {
         const target = picker.entry;
         if (!trigger.isConnected || target?.kind !== pending || target.kind === 'portable' || target.disabled() || page.state.openConnectorSetup !== pending || (pending === 'native' && !target.nativeAvailable())) return;
-        clearPendingSetup(pending);
+        void clearPendingSetup(pending).catch(() => {
+          toast.error('Could not clear the pending connector setup.');
+        });
         target.create(trigger);
         picker.close();
       });
@@ -76,7 +78,7 @@
       const capability = (page.shallow?.url ?? page.url).searchParams.get('capability');
       if (capability) destination.searchParams.set('capability', capability);
       await goto(destination, { state: { openConnectorSetup: selectedKind }, reset: false });
-      if (picker.open && page.state.openConnectorSetup === selectedKind) clearPendingSetup(selectedKind);
+      if (picker.open && page.state.openConnectorSetup === selectedKind) await clearPendingSetup(selectedKind);
       if (picker.open) toast.error('Connector setup could not be opened. Try again.');
     } catch {
       toast.error('Connector setup could not be opened. Try again.');

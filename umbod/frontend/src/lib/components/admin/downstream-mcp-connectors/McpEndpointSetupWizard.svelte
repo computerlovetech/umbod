@@ -69,10 +69,20 @@
     });
   }
 
-  function moveFocus(event: MouseEvent, command: () => void, selector: string): void {
+  async function runWithFocus(event: MouseEvent, command: () => Promise<void>, selector: string): Promise<void> {
     const dialog = event.currentTarget instanceof HTMLElement ? event.currentTarget.closest('dialog') : null;
-    command();
-    void tick().then(() => dialog?.querySelector<HTMLElement>(selector)?.focus());
+    await Promise.all([
+      command(),
+      tick().then(() => dialog?.querySelector<HTMLElement>(selector)?.focus())
+    ]);
+  }
+
+  function retrySearch(event: MouseEvent): Promise<void> {
+    return runWithFocus(event, state.retrySearch, '[name="term"]');
+  }
+
+  function retryCheck(event: MouseEvent): Promise<void> {
+    return runWithFocus(event, state.checkAccess, '[data-access-heading]');
   }
 
   function goBack(event: MouseEvent): void {
@@ -184,7 +194,7 @@
           {/if}
           {#if state.searchStatus === 'error'}
             <p class="admin-message admin-message--error" role="alert">Could not load results from the registry.</p>
-            <div><Button variant="secondary" onclick={(event) => moveFocus(event, state.retrySearch, '[name="term"]')}>Retry search</Button></div>
+            <div><Button variant="secondary" onclick={retrySearch}>Retry search</Button></div>
           {:else if state.hasMore}
             <div><Button variant="secondary" aria-disabled={state.searchStatus === 'loading'} onclick={loadMore}>Load more</Button></div>
           {/if}
@@ -292,7 +302,7 @@
         </fieldset>
       {/if}
       {#if state.uncertainAccess && state.canProbeEndpoint}
-        <div><Button variant="secondary" onclick={(event) => moveFocus(event, state.checkAccess, '[data-access-heading]')}>Retry check</Button></div>
+        <div><Button variant="secondary" onclick={retryCheck}>Retry check</Button></div>
       {/if}
       <div class="actions">
         <Button variant="soft" onclick={state.back}>Back</Button>
