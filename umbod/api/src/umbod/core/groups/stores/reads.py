@@ -2,9 +2,16 @@ from umbod.core.groups.models import GroupInstance
 from umbod.core.groups.ports import GroupInstanceLookup
 from umbod.core.persistence import Database, ReadSession
 from umbod.core.persistence.plan import ManyRead, ReadPlanOperations
-from umbod.core.persistence.query import Equals, NoFilter, Query, Unordered
+from umbod.core.persistence.query import Equals, NoFilter, OneOf, Query, Unordered
 
-from .schema import GROUP_ID, GROUP_ID_PROJECTION, GROUP_INSTANCE_PROJECTION, GROUP_TABLE, GroupIdResult
+from .schema import (
+    GROUP_ID,
+    GROUP_ID_PROJECTION,
+    GROUP_INSTANCE_PROJECTION,
+    GROUP_LABEL_PROJECTION,
+    GROUP_TABLE,
+    GroupIdResult,
+)
 
 
 _GROUP_IDS = Query(
@@ -19,6 +26,15 @@ def plan_group_inventory_read(plan: ReadPlanOperations) -> ManyRead[GroupIdResul
 async def read_registered_group_ids(session: ReadSession) -> frozenset[str]:
     records = await session.find_many(GROUP_TABLE, _GROUP_IDS)
     return frozenset(record.group_id for record in records)
+
+
+async def read_group_labels(
+    session: ReadSession, group_ids: tuple[str, ...]
+) -> dict[str, str]:
+    rows = await session.find_many(
+        GROUP_TABLE, Query(OneOf(GROUP_ID, group_ids), GROUP_LABEL_PROJECTION, Unordered())
+    )
+    return {row.group_id: row.label for row in rows}
 
 
 async def read_group_instance(session: ReadSession, group_id: str) -> GroupInstance | None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import html
 
@@ -20,6 +21,12 @@ class ConsentInputs:
     scopes: list[str]
     txn_id: str
     csrf_token: str
+
+
+@dataclass(frozen=True)
+class ConsentGroupChoice:
+    group_id: str
+    label: str
 
 
 @dataclass(frozen=True)
@@ -134,14 +141,13 @@ def _consent_document(display: ConsentDisplay, form_action: str, group_selector:
 </header>
 <main class="shell">
 <section class="card" aria-labelledby="consent-title">
-<p class="eyebrow">Application access</p>
-<h1 id="consent-title">Allow this client to connect?</h1>
+<p class="eyebrow">MCP login</p>
+<h1 id="consent-title">Authorize MCP access</h1>
 <p class="lede"><strong>{display.client_display}</strong> wants to access <strong>{display.server_display}</strong>.</p>
 {display.cimd_badge}
 {_permissions_panel(display.scope_items)}
 {_redirect_panel(display.redirect_uri_display)}
-{_advanced_details(display)}
-{_consent_form(display.txn_id_display, display.csrf_token_display, form_action, group_selector)}
+{_consent_form(display, form_action, group_selector)}
 <p class="help">Only continue if you trust the client and recognize the callback address.</p>
 </section>
 </main>
@@ -205,28 +211,52 @@ def _advanced_details(display: ConsentDisplay) -> str:
 
 
 def create_group_consent_html(
-    inputs: ConsentInputs, action: str, group_ids: tuple[str, ...], display_options: dict[str, object],
+    inputs: ConsentInputs,
+    action: str,
+    choices: tuple[ConsentGroupChoice, ...],
+    display_options: dict[str, object],
 ) -> str:
     display = _consent_display(inputs, display_options)
+    all_groups_label = 'All my groups'
+    label_counts = Counter(choice.label for choice in choices)
+    label_counts[all_groups_label] += 1
     groups = ''.join(
-        f'<option value="one:{html.escape(group_id, quote=True)}">{html.escape(group_id)}</option>'
-        for group_id in group_ids
+        _group_choice(
+            f'one:{choice.group_id}',
+            choice.label,
+            f'Group ID: {choice.group_id}' if label_counts[choice.label] > 1 else '',
+        )
+        for choice in choices
     )
-    selector = f'''<div class="group-scope">
-<label for="group-scope">Use permissions from</label>
-<select id="group-scope" name="group_scope"><option value="all">All my groups</option>{groups}</select>
-</div>'''
+    all_groups = _group_choice(
+        'all', all_groups_label, 'Uses permissions from every group you belong to.'
+    )
+    selector = f'''<fieldset class="group-scope">
+<legend>Which group should this app use?</legend>
+<div class="group-choices">{groups}{all_groups}</div>
+</fieldset>'''
     return _consent_document(display, html.escape(action, quote=True), selector)
 
 
-def _consent_form(txn_id_display: str, csrf_token_display: str, action: str, selector: str) -> str:
-    return f"""<form method="POST" action="{action}" class="actions">
+def _group_choice(value: str, label: str, description: str) -> str:
+    note = f'<small>{html.escape(description)}</small>' if description else ''
+    return f'''<label class="group-choice">
+<input type="radio" name="group_scope" value="{html.escape(value, quote=True)}" required />
+<span>{html.escape(label)}{note}</span>
+</label>'''
+
+
+def _consent_form(display: ConsentDisplay, action: str, selector: str) -> str:
+    return f"""<form method="POST" action="{action}">
 {selector}
-<input type="hidden" name="txn_id" value="{txn_id_display}" />
-<input type="hidden" name="csrf_token" value="{csrf_token_display}" />
+{_advanced_details(display)}
+<input type="hidden" name="txn_id" value="{display.txn_id_display}" />
+<input type="hidden" name="csrf_token" value="{display.csrf_token_display}" />
 <input type="hidden" name="submit" value="true" />
+<div class="actions">
 <button type="submit" name="action" value="approve" class="primary">Allow access</button>
-<button type="submit" name="action" value="deny" class="secondary">Deny</button>
+<button type="submit" name="action" value="deny" class="secondary" formnovalidate>Deny</button>
+</div>
 </form>"""
 
 
@@ -321,9 +351,15 @@ summary:hover { color: var(--admin-accent); }
 .details-grid div { background: var(--admin-soft); border: 1px solid var(--admin-border); border-radius: var(--admin-radius); padding: 0.9rem; }
 .details-grid strong { color: var(--admin-ink); display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.85rem; margin-top: 1.5rem; }
-.group-scope { display: grid; flex-basis: 100%; gap: 0.45rem; }
-.group-scope label { font-weight: 650; }
-.group-scope select { background: var(--admin-panel); color: var(--admin-ink); border: 1px solid var(--admin-border-strong); border-radius: var(--admin-radius); font: inherit; padding: 0.65rem; width: 100%; }
+.group-scope { border: 0; margin: 1.5rem 0 0; min-inline-size: 0; padding: 0; }
+.group-scope legend { font-weight: 650; margin-bottom: 0.6rem; padding: 0; }
+.group-choices { display: grid; gap: 0.5rem; }
+.group-choice { align-items: flex-start; border: 1px solid var(--admin-border-strong); border-radius: var(--admin-radius); cursor: pointer; display: flex; font-weight: 600; gap: 0.75rem; padding: 0.75rem; }
+.group-choice:hover { background: var(--admin-hover); }
+.group-choice:has(input:checked) { background: var(--admin-accent-soft); border-color: var(--admin-accent); }
+.group-choice input { accent-color: var(--admin-accent); flex: none; height: 1rem; margin: 0.2rem 0 0; width: 1rem; }
+.group-choice span { min-width: 0; overflow-wrap: anywhere; }
+.group-choice small { color: var(--admin-muted); display: block; font-size: 14px; font-weight: 400; line-height: 1.5; margin-top: 0.2rem; }
 button { border-radius: var(--admin-radius); cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; line-height: 1.4; padding: 0.85rem 1.1rem; }
 .primary { background: var(--admin-action); border: 1px solid var(--admin-action); color: var(--admin-on-action); }
 .secondary { background: var(--admin-panel); border: 1px solid var(--admin-border-strong); color: var(--admin-ink); }

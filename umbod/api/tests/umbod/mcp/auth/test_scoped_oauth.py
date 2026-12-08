@@ -95,6 +95,11 @@ class OAuthFlow:
     browser: httpx.AsyncClient
 
 
+async def _read_group_labels(group_ids: tuple[str, ...]) -> Mapping[str, str]:
+    labels = {"admin": "Administrators", "private": "Private workspace"}
+    return {group_id: labels[group_id] for group_id in group_ids if group_id in labels}
+
+
 @pytest_asyncio.fixture
 async def flow() -> AsyncIterator[OAuthFlow]:
     memberships = Memberships(
@@ -120,6 +125,7 @@ async def flow() -> AsyncIterator[OAuthFlow]:
         jwt_signing_key="a" * 32,
     )
     provider.scope_memberships = memberships
+    provider.read_consent_group_labels = _read_group_labels
     app = Starlette(routes=provider.get_routes("/mcp"))
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://umbod.test"
@@ -213,7 +219,6 @@ async def _exchange(
     [
         ("one:admin", ("admin",)),
         ("all", ("admin", "research")),
-        ("", ("admin", "research")),
     ],
 )
 async def test_scoped_consent_binds_a_connection_and_its_refreshed_token(
@@ -221,11 +226,6 @@ async def test_scoped_consent_binds_a_connection_and_its_refreshed_token(
 ) -> None:
     client_id, page = await _start_consent(flow.browser)
     assert page.status_code == 200 and "location" not in page.headers
-    assert (
-        'value="one:admin"' in page.text
-        and 'value="one:research"' in page.text
-        and 'value="one:private"' not in page.text
-    )
     approval = await _approve(flow.browser, page, selection)
     assert approval.status_code == 303 and _query(approval, "state") == "client-state"
     issued = await _exchange(flow.browser, client_id, approval)
@@ -244,6 +244,15 @@ async def test_scoped_consent_binds_a_connection_and_its_refreshed_token(
         token = await flow.provider.verify_token(response.json()["access_token"])
         assert token is not None
         assert resolve_mcp_groups(rules, token).group_ids == allowed
+
+
+async def test_scoped_consent_displays_labels_only_for_resolved_memberships(flow: OAuthFlow) -> None:
+    _, page = await _start_consent(flow.browser)
+
+    assert '<span>Administrators</span>' in page.text
+    assert '<span>research</span>' in page.text
+    assert 'Private workspace' not in page.text
+    assert 'value="one:private"' not in page.text
 
 
 async def test_pending_consent_is_not_an_authorization_code_on_either_listener(
@@ -270,6 +279,12 @@ async def test_denied_consent_returns_the_client_state_without_an_authorization_
     assert _query(denial, "error") == "access_denied"
     assert _query(denial, "state") == "client-state"
     assert "code" not in parse_qs(urlsplit(denial.headers["location"]).query)
+
+
+async def test_scoped_consent_requires_an_explicit_group_selection(flow: OAuthFlow) -> None:
+    _, page = await _start_consent(flow.browser)
+    rejected = await _approve(flow.browser, page, "")
+    assert rejected.status_code == 400 and "location" not in rejected.headers
 
 
 async def test_scoped_consent_rejects_a_group_not_available_to_the_user(

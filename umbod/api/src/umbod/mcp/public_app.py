@@ -412,8 +412,9 @@ async def _public_transport_authentication(config: PublicAppConfig) -> McpTransp
         return configured_mcp_transport_authentication(config.settings)
     await config.persistence_runtime.readiness.ensure_ready()
     database = config.persistence_runtime.database
+    memberships = ConfiguredGroupMembershipSource(config.settings, database)
     provider = MCPAuthProviderFactory().create_scoped_public_oidc(
-        config.settings, ConfiguredGroupMembershipSource(config.settings, database),
+        config.settings, memberships, memberships.labels,
     )
     return AuthenticatedMcpTransport(create_public_agent_auth(provider, create_agent_credential_verifier(database)))
 

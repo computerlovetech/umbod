@@ -7,8 +7,14 @@ from umbod.core.callers.membership import (
     ProviderGroupOverrides,
     ProviderMembershipClaim,
 )
-from umbod.core.groups.stores.reads import read_registered_group_ids
-from umbod.core.persistence import Database, ReadSession
+from umbod.core.groups.stores.reads import read_group_labels, read_registered_group_ids
+from umbod.core.persistence import (
+    Database,
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+    ReadSession,
+)
 from umbod.core.system_settings import SettingsNotConfigured, SettingsStorageUnavailable
 from umbod.core.system_settings.provider_group_mappings import read_saved_provider_group_mappings
 
@@ -59,6 +65,13 @@ class ConfiguredGroupMembershipSource:
                 }),
             )
         )
+
+    async def labels(self, group_ids: tuple[str, ...]) -> dict[str, str]:
+        try:
+            async with self._database.read_session() as session:
+                return await read_group_labels(session, group_ids)
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
+            return {}
 
     async def target_group_ids(self) -> frozenset[str]:
         try:

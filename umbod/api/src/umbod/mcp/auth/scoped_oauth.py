@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from functools import cached_property, partial
 from hashlib import sha256
@@ -25,7 +25,11 @@ from pydantic import TypeAdapter
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
-from umbod.mcp.auth.consent_screen import ConsentInputs, create_group_consent_html
+from umbod.mcp.auth.consent_screen import (
+    ConsentGroupChoice,
+    ConsentInputs,
+    create_group_consent_html,
+)
 from umbod.mcp.auth.group_consent import (
     BoundConsent,
     ConsentPrompt,
@@ -78,8 +82,12 @@ def _signed_scope(payload: Mapping[str, object]) -> McpGroupScope:
     return _SCOPE_ADAPTER.validate_python(claims[_SCOPE_KEY])
 
 
+ReadConsentGroupLabels = Callable[[tuple[str, ...]], Awaitable[Mapping[str, str]]]
+
+
 class ScopedOAuthProxy(OAuthProxy):
     scope_memberships: ScopeMembershipSource
+    read_consent_group_labels: ReadConsentGroupLabels
 
     @cached_property
     def _scope_policy(self) -> GroupScopePolicy:
@@ -182,7 +190,7 @@ class ScopedOAuthProxy(OAuthProxy):
         page = create_group_consent_html(
             ConsentInputs(code.client_id, code.redirect_uri, code.scopes, "", csrf),
             url,
-            prompt.group_ids,
+            await self._consent_group_choices(prompt.group_ids),
             display_options,
         )
         response = HTMLResponse(page, headers=_PRIVATE_HEADERS)
@@ -195,6 +203,17 @@ class ScopedOAuthProxy(OAuthProxy):
             samesite="lax",
         )
         return response
+
+    async def _consent_group_choices(
+        self, group_ids: tuple[str, ...]
+    ) -> tuple[ConsentGroupChoice, ...]:
+        if not group_ids:
+            return ()
+        labels = await self.read_consent_group_labels(group_ids)
+        return tuple(
+            ConsentGroupChoice(group_id, labels.get(group_id) or group_id)
+            for group_id in group_ids
+        )
 
     async def _approve_group_consent(self, request: Request) -> Response:
         async with request.form(max_fields=8, max_files=0) as form:
@@ -213,10 +232,9 @@ class ScopedOAuthProxy(OAuthProxy):
             return self._finish_group_consent(
                 binding.pending, {"error": "access_denied"}
             )
-        selected = selections[0] if selections else "all"
-        if action != "approve" or len(selections) > 1 or not isinstance(selected, str):
+        if action != "approve" or len(selections) != 1 or not isinstance(selections[0], str):
             return _authorization_error()
-        scope = parse_group_selection(selected)
+        scope = parse_group_selection(selections[0])
         if isinstance(scope, ConsentRejection):
             return _authorization_error()
         return await self._approve_scope(binding, scope)

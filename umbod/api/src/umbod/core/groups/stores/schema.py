@@ -41,6 +41,10 @@ class GroupIdResult(Model):
     group_id: str
 
 
+class GroupLabelResult(GroupIdResult):
+    label: str
+
+
 GROUP_IDENTITY = TableIdentity("mcp_permission_groups")
 GROUP_ID = Field[PermissionGroupRecord, str](GROUP_IDENTITY, "group_id", TextCodec())
 GROUP_LABEL = Field[PermissionGroupRecord, str](GROUP_IDENTITY, "label", TextCodec())
@@ -64,6 +68,11 @@ GROUP_TABLE = Table(
 GROUP_ID_PROJECTION = Fields(
     GroupIdResult,
     cast(tuple[Field[PermissionGroupRecord, object], ...], (GROUP_ID,)),
+)
+
+GROUP_LABEL_PROJECTION = Fields(
+    GroupLabelResult,
+    cast(tuple[Field[PermissionGroupRecord, object], ...], (GROUP_ID, GROUP_LABEL)),
 )
 
 GROUP_INSTANCE_PROJECTION = Fields(

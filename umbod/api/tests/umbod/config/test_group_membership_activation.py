@@ -9,7 +9,7 @@ from umbod.config import AppConfig
 from umbod.config.app import McpConfig, OidcConfig
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.callers.membership import UNAVAILABLE_GROUP_MEMBERSHIP, GroupMembershipResolver
-from umbod.core.groups import RegisterGroup
+from umbod.core.groups import RegisterGroup, RegisterGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import (
     Database,
@@ -106,6 +106,18 @@ async def test_captures_only_saved_rules_until_reset(database: Database) -> None
     await admin.reset(_ADMINISTRATOR)
     assert _resolved_groups(await source.capture()) == set()
     assert await source.target_group_ids() == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_reads_configured_labels_only_for_requested_groups(database: Database) -> None:
+    groups = create_group_management(database)
+    await groups.register_group_metadata(
+        RegisterGroupMetadata(group_id="team", label="Team workspace", description="")
+    )
+    await groups.register_group(RegisterGroup(group_id="other"))
+    source = ConfiguredGroupMembershipSource(_oidc_config(), database)
+
+    assert await source.labels(("team", "missing")) == {"team": "Team workspace"}
 
 
 @pytest.mark.asyncio

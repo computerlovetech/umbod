@@ -13,7 +13,11 @@ from umbod.mcp.auth.client_storage import MCPOAuthClientStorageFactory
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider, local_mcp_claims
 from umbod.mcp.auth.group_scope import ScopeMembershipSource
 from umbod.mcp.auth.scoped_oauth import (
-    ScopedAuth0Provider, ScopedAzureProvider, ScopedGoogleProvider, ScopedOAuthProxy,
+    ReadConsentGroupLabels,
+    ScopedAuth0Provider,
+    ScopedAzureProvider,
+    ScopedGoogleProvider,
+    ScopedOAuthProxy,
 )
 from umbod.mcp.settings import MCPAppSettings
 
@@ -64,12 +68,16 @@ class MCPAuthProviderFactory:
         )
 
     def create_scoped_public_oidc(
-        self, settings: MCPAppSettings, memberships: ScopeMembershipSource,
+        self,
+        settings: MCPAppSettings,
+        memberships: ScopeMembershipSource,
+        read_group_labels: ReadConsentGroupLabels,
     ) -> ScopedOAuthProxy:
         provider = self._create_oidc_provider(settings, settings.endpoints.mcp_base_url, scoped=True)
         if not isinstance(provider, ScopedOAuthProxy):
             raise TypeError("Public MCP OIDC requires a scoped provider")
         provider.scope_memberships = memberships
+        provider.read_consent_group_labels = read_group_labels
         return provider
 
     def _create_oidc_provider(self, settings: MCPAppSettings, base_url: str, *, scoped: bool) -> MCPAuthProvider:
