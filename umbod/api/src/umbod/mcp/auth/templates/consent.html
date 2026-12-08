@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjU0IDEyNTQiPjxwYXRoIGZpbGw9IiMwMDAiIGQ9Ik01ODIgMjQwaDkwdjE4OWwzMDUgMjkxdjI5MmgtOTBWNzQ3TDY3MiA1NDN2MzgxaC05MFY1NDNMMzY3IDc0N3YyNjVoLTkwVjcyMGwzMDUtMjkxWiIvPjwvc3ZnPgo=">
+  {% if csp_policy %}<meta http-equiv="Content-Security-Policy" content="{{ csp_policy }}">{% endif %}
+  <title>{{ title }}</title>
+  <style>
+    :root {
+      --admin-ink: #14201c;
+      --admin-muted: #5d6b64;
+      --admin-panel: #ffffff;
+      --admin-soft: #f4f7f5;
+      --admin-hover: #eaf0ec;
+      --admin-border: #dce4df;
+      --admin-border-strong: #b6c5bd;
+      --admin-accent: #07634e;
+      --admin-accent-soft: #e8f3ed;
+      --admin-focus: #07634e;
+      --admin-action: #14201c;
+      --admin-on-action: #ffffff;
+      color-scheme: light;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--admin-ink);
+      background: var(--admin-soft);
+      font: 1rem/1.45 system-ui, sans-serif;
+    }
+    .shell {
+      width: min(100% - 1.5rem, 29rem);
+      margin: clamp(.75rem, 5vh, 3rem) auto;
+      padding: clamp(1rem, 4vw, 1.5rem);
+      background: var(--admin-panel);
+      border: 1px solid var(--admin-border);
+      border-radius: 1rem;
+      box-shadow: 0 8px 24px #16231e0a;
+    }
+    h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+    .lede { display: flex; align-items: flex-start; gap: .35rem; margin: .35rem 0 0; font-size: .875rem; overflow-wrap: anywhere; }
+    .logo-mark { width: 1rem; height: 1rem; margin-top: .125rem; flex: none; object-fit: contain; }
+    a { color: var(--admin-accent); }
+    .verified {
+      display: inline-block;
+      margin: .45rem 0 0;
+      padding: .18rem .55rem;
+      border-radius: .75rem;
+      color: var(--admin-accent);
+      background: var(--admin-accent-soft);
+      font-size: .8125rem;
+      overflow-wrap: anywhere;
+    }
+    .permissions {
+      margin: 1rem 0 0;
+      padding: .75rem .875rem;
+      border: 1px solid var(--admin-border);
+      border-radius: .65rem;
+      overflow-wrap: anywhere;
+    }
+    h2 { margin: 0; font-size: .875rem; }
+    ul { margin: .35rem 0 0; padding-inline-start: 1.1rem; }
+    li + li { margin-top: .2rem; }
+    li { font-size: .9375rem; }
+    li::marker { color: var(--admin-accent); }
+    form { margin-top: .875rem; }
+    .group-scope { border: 0; margin: 0; min-inline-size: 0; padding: 0; }
+    .group-scope legend { font-weight: 650; margin-bottom: .45rem; padding: 0; }
+    .group-choices { display: grid; gap: .4rem; }
+    .group-choice {
+      align-items: flex-start;
+      border: 1px solid var(--admin-border-strong);
+      border-radius: .5rem;
+      cursor: pointer;
+      display: flex;
+      font-weight: 600;
+      gap: .75rem;
+      padding: .6rem .75rem;
+    }
+    .group-choice:hover { background: var(--admin-hover); }
+    .group-choice:has(input:checked) { background: var(--admin-accent-soft); border-color: var(--admin-accent); }
+    .group-choice input { accent-color: var(--admin-accent); flex: none; height: 1rem; margin: .2rem 0 0; width: 1rem; }
+    .group-choice span { min-width: 0; overflow-wrap: anywhere; }
+    .group-choice small { color: var(--admin-muted); display: block; font-size: .875rem; font-weight: 400; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    .group-scope + .actions { margin-top: .875rem; }
+    button {
+      min-height: 2.75rem;
+      padding: .45rem .875rem;
+      border: 1px solid var(--admin-border-strong);
+      border-radius: .55rem;
+      background: var(--admin-panel);
+      color: inherit;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:hover { background: var(--admin-hover); }
+    .primary { border-color: var(--admin-action); background: var(--admin-action); color: var(--admin-on-action); }
+    .primary:hover { background: #294239; }
+    :focus-visible { outline: 3px solid var(--admin-focus); outline-offset: 3px; }
+    details { margin-top: .75rem; color: var(--admin-muted); font-size: .875rem; }
+    summary { width: fit-content; padding: .3rem 0; cursor: pointer; color: var(--admin-ink); }
+    dl { margin: .35rem 0 0; padding: .65rem .75rem; border-radius: .55rem; background: var(--admin-soft); }
+    dt { font-weight: 650; }
+    dd { margin: .15rem 0 .45rem; overflow-wrap: anywhere; }
+    dd:last-child { margin-bottom: 0; }
+    @media (max-height: 500px) {
+      .shell { margin-block: .75rem; }
+      .permissions, form, .group-scope + .actions, details { margin-top: .6rem; }
+      .permissions { padding-block: .45rem; }
+      .permissions li, .group-choice small { font-size: .8125rem; }
+      .group-choices { gap: .25rem; }
+      .group-choice { padding-block: .35rem; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell" aria-labelledby="consent-title">
+    <header aria-label="Application header">
+      <h1 id="consent-title">Authorize MCP access</h1>
+      <p class="lede">
+        {% if server_icon %}
+        <img class="logo-mark" src="{{ server_icon }}" alt="">
+        {% else %}
+        <svg class="logo-mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" aria-hidden="true"><path fill="currentColor" d="M582 240h90v189l305 291v292h-90V747L672 543v381h-90V543L367 747v265h-90V720l305-291Z"/></svg>
+        {% endif %}
+        <span><strong>{{ client_name }}</strong> wants to access {% if server_website %}<a href="{{ server_website }}" target="_blank" rel="noopener noreferrer"><strong>{{ server_name }}</strong></a>{% else %}<strong>{{ server_name }}</strong>{% endif %}.</span>
+      </p>
+      {% if verified_domain %}
+      <p class="verified"><span aria-hidden="true">✓</span> Verified domain: <strong>{{ verified_domain }}</strong></p>
+      {% endif %}
+    </header>
+
+    <section class="permissions" aria-labelledby="permissions-title">
+      <h2 id="permissions-title">Permissions requested</h2>
+      <ul>
+        {% for permission in permissions %}
+        <li>{{ permission }}</li>
+        {% else %}
+        <li>No additional permissions</li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <form method="POST" action="{{ action }}">
+      <input type="hidden" name="txn_id" value="{{ inputs.txn_id }}">
+      <input type="hidden" name="csrf_token" value="{{ inputs.csrf_token }}">
+      <input type="hidden" name="submit" value="true">
+      {% if groups %}
+      <fieldset class="group-scope">
+        <legend>Which group should this app use?</legend>
+        <div class="group-choices">
+          {% for group in groups %}
+          <label class="group-choice">
+            <input type="radio" name="group_scope" value="{{ group.value }}" required>
+            <span>{{ group.label }}{% if group.description %}<small>{{ group.description }}</small>{% endif %}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      {% endif %}
+      <div class="actions">
+        <button type="submit" name="action" value="approve" class="primary">Allow access</button>
+        <button type="submit" name="action" value="deny" class="secondary" formnovalidate>Deny</button>
+      </div>
+    </form>
+
+    <details>
+      <summary>Technical details</summary>
+      <dl>
+        <dt>Requested scopes</dt>
+        <dd><code>{{ inputs.scopes | join(', ') if inputs.scopes else 'None' }}</code></dd>
+        <dt>Return address after approval</dt>
+        <dd><code>{{ inputs.redirect_uri }}</code></dd>
+        <dt>Application name</dt>
+        <dd>{{ client_name }}</dd>
+        <dt>Application website</dt>
+        <dd>{{ client_website }}</dd>
+        <dt>Application ID</dt>
+        <dd>{{ inputs.client_id }}</dd>
+      </dl>
+    </details>
+  </main>
+</body>
+</html>
