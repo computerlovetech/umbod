@@ -1,5 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import type { LayoutProps } from './$types';
   import { afterNavigate, beforeNavigate, onNavigate } from '$app/navigation';
   import { WorkspaceNavigationHistory } from '#lib/workspace/navigation-history.svelte.js';
   import { provideWorkspaceNavigationHistory } from '#lib/workspace/navigation-history-context.js';
@@ -15,7 +16,7 @@
   import '../app.css';
   import '#lib/styles/admin.css';
 
-  let { children, data } = $props();
+  let { children, data }: Pick<LayoutProps, 'children' | 'data'> = $props();
   const sessionPresentation = $derived(data.sessionPresentation ?? configuredWorkspaceSession);
   provideWorkspaceSession({
     presentation: () => sessionPresentation,

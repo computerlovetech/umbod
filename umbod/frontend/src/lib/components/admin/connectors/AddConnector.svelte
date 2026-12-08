@@ -36,7 +36,8 @@
   const steps = $derived(selected ? connectorSetupSteps(selected.kind, true) : [connectorSetupTypeStep]);
 
   function clearPendingSetup(pending: ConnectorSetupKind): Promise<void> {
-    const { openConnectorSetup: _, ...remaining } = page.state;
+    const remaining = { ...page.state };
+    delete remaining.openConnectorSetup;
     const url = new URL((page.shallow?.url ?? page.url).href);
     if (pending === 'native') url.searchParams.delete('setup');
     return replaceState(url, remaining);

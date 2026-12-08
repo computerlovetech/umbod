@@ -162,7 +162,7 @@
   unavailableKinds={state.data.unavailableKinds}
   selectedId={state.selectedId}
   detailLabel="Portable connector detail"
-  rowForItem={(row) => row}
+  rowForItem={(row: PortableConnectorRow) => row}
   onselect={select}
 >
   {#snippet actions(row)}

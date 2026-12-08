@@ -33,7 +33,6 @@
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
   import AdminSaveAction from '#lib/components/admin/shared/AdminSaveAction.svelte';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
-  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
   import { FormPendingState } from '#lib/components/admin/shared/form-pending-state.svelte.js';
   import { BrowserSelectionUrlAdapter } from '#lib/components/admin/shared/selection-url-port.js';
   import { ConnectorListState } from './connector-list-state.svelte';
@@ -453,7 +452,6 @@
                 connector={state.selectedConnector}
                 fields={state.selectedConnector.configurationFields}
                 operation="saveConfiguration"
-                submitConnectorId={true}
                 {form}
               />
             {:else}

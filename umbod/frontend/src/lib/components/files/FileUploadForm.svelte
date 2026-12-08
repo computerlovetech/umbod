@@ -51,7 +51,7 @@
 
 <svelte:window ondragover={drop.preventOutside} ondrop={drop.preventOutside} />
 
-<ModalShell title="Upload a file" titleId={id + '-title'} descriptionId={id + '-destination'} close={() => { void cancel(); }} closeDisabled={state.pending} initialFocus={'input[type="file"]:not(:disabled)'} --modal-width="42rem" --modal-padding="1.25rem" --modal-overflow="auto">
+<ModalShell title="Upload a file" titleId={id + '-title'} descriptionId={id + '-destination'} close={() => { void cancel(); }} closeDisabled={state.pending} initialFocus='input[type="file"]:not(:disabled)' --modal-width="42rem" --modal-padding="1.25rem" --modal-overflow="auto">
 <form id={id + '-form'} aria-label="Upload file" aria-busy={state.pending} onsubmit={(event) => { event.preventDefault(); void submit(event.currentTarget); }}>
   <div class="form-heading">
     <p id={id + '-destination'} class="destination">To <strong>{destination}</strong></p>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
   import Button from '../shared/Button.svelte';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
   import DelayedSpinner from '../shared/DelayedSpinner.svelte';
@@ -21,7 +22,7 @@
     </div>
   {/if}
   {#if state.namespaces.length || (state.inventoryLoaded && !state.busy && !state.needsReload)}
-    <AdminRecordList items={state.namespaces} keyOf={(namespace) => namespace.id} label="Shared namespaces" recordHeading="Namespace" detailHeading="Groups with access" emptyMessage="No shared namespaces">
+    <AdminRecordList items={state.namespaces} keyOf={(namespace: SharedNamespace) => namespace.id} label="Shared namespaces" recordHeading="Namespace" detailHeading="Groups with access" emptyMessage="No shared namespaces">
       {#snippet identity(namespace)}
         <div class="namespace-identity">
           <NamespaceIcon />

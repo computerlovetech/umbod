@@ -39,7 +39,7 @@ class ControllableLoader implements GroupPermissionsLoader {
     return structuredClone(value);
   }
 
-  async loadConnectorSummaries(_signal?: AbortSignal): Promise<import('./group-permissions-loader').ConnectorPresentationSummary[]> {
+  async loadConnectorSummaries(): Promise<import('./group-permissions-loader').ConnectorPresentationSummary[]> {
     return [];
   }
 

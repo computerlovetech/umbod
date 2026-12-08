@@ -29,7 +29,6 @@
     form: submittedForm = null,
     operation = 'saveConfiguration',
     checkAction = 'checkConfiguration',
-    submitConnectorId = false,
     onsaved,
     progress,
     onback
@@ -39,7 +38,6 @@
     form?: FormData;
     operation?: string;
     checkAction?: string;
-    submitConnectorId?: boolean;
     onsaved?: () => void;
     progress?: Snippet<[number]>;
     onback?: () => void;

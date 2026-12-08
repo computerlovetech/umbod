@@ -11,7 +11,7 @@ describe('capability description override contract', () => {
 
   test('uses validated GET and PUT route payloads', async () => {
     const calls: TransportRequest<unknown>[] = [];
-    const transport: Transport = { request: async <T>(request: TransportRequest<T>) => { calls.push(request as TransportRequest<unknown>); return {} as T; } };
+    const transport: Transport = { request: async <T>(request: TransportRequest<T>) => { calls.push(request); return {} as T; } };
     const route = new CapabilityDescriptionsRoute(transport);
     await route.get('downstream_mcp', 'payments');
     await route.set('downstream_mcp', 'payments', 'Custom', 3);

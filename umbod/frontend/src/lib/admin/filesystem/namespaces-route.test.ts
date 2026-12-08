@@ -27,8 +27,10 @@ describe('namespace HTTP contract', () => {
     const accessOnly = updateNamespaceSchema.parse({ name: entry.name, groups: [], expected_revision: 1 });
     expect(accessOnly).not.toHaveProperty('description');
     expect(accessOnly).not.toHaveProperty('expected_root_revision');
-    const { root_revision, ...missingRootRevision } = entry;
-    const { description, ...missingDescription } = entry;
+    const { id, root_node_id, name, revision, groups } = entry;
+    const namespace = { id, root_node_id, name, revision, groups };
+    const missingRootRevision = { ...namespace, description: entry.description };
+    const missingDescription = { ...namespace, root_revision: entry.root_revision };
     expect(sharedNamespaceSchema.safeParse(missingRootRevision).success).toBe(false);
     expect(sharedNamespaceSchema.safeParse(missingDescription).success).toBe(false);
   });

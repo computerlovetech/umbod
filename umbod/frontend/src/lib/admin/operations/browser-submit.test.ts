@@ -64,7 +64,7 @@ describe('browser submissions', () => {
     setup.button.dataset.operation = 'check';
     setup.dependencies.operations.connectors.check = setup.operation;
     setup.submit(); await vi.waitFor(() => expect(setup.operation).toHaveBeenCalledOnce());
-    const submitted = setup.operation.mock.calls[0][1] as FormData;
+    const submitted = setup.operation.mock.calls[0][1];
     expect(submitted.get('connectorId')).toBe('billing'); expect(submitted.get('extra')).toBe('prepared');
   });
   test('contains rejected preparation and completion callbacks and always cleans up', async () => {

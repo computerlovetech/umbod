@@ -72,7 +72,7 @@
     <LoadingButton label="Cancel" loading={false} disabled={state.pending} variant="secondary" data-dialog-cancel onclick={() => { void state.close(); }} />
     <LoadingButton type="submit" label={state.saveLabel} loadingLabel="Saving…" loading={state.pending} disabled={!state.canSave} />
   {/snippet}
-<ModalShell title={`Share “${state.nodeName}”`} titleId={id + '-title'} close={() => { void state.close(); }} closeDisabled={state.pending} initialFocus={'button[aria-label="Close"]'} --modal-width="42rem" --modal-padding="1.25rem">
+<ModalShell title={`Share “${state.nodeName}”`} titleId={id + '-title'} close={() => { void state.close(); }} closeDisabled={state.pending} initialFocus='button[aria-label="Close"]' --modal-width="42rem" --modal-padding="1.25rem">
   <Form aria-label="Manage sharing" onsubmit={submit} {fields} {actions} />
 </ModalShell>
 

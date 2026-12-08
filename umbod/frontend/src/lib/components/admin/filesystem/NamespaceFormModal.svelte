@@ -16,7 +16,7 @@
 </script>
 
 <ModalShell title={state.selected ? 'Edit namespace' : 'New namespace'} titleId={id + '-title'} close={state.closeEditor} closeDisabled={state.busy} initialFocus="input[name='namespace_name']">
-  {#snippet children()}
+  <Form aria-label="Namespace" onsubmit={submit}>
     {#snippet fields()}
       <fieldset disabled={state.busy}>
         <TextField id={id + '-namespace-name'} name="namespace_name" label="Name" value={state.name} autocomplete="off" data-1p-ignore="true" required maxlength={255} oninput={(event) => state.changeName(event.currentTarget.value)} />
@@ -32,8 +32,7 @@
       <Button variant="secondary" disabled={state.busy} onclick={state.closeEditor}>Cancel</Button>
       <LoadingButton type="submit" label={state.selected ? 'Save changes' : 'Create namespace'} loadingLabel="Saving namespace" loading={state.busy} disabled={!state.canSave} />
     {/snippet}
-    <Form aria-label="Namespace" onsubmit={submit} {fields} {actions} />
-  {/snippet}
+  </Form>
 </ModalShell>
 
 <style>

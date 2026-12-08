@@ -230,6 +230,20 @@ describe('single click personal connection through public ports', () => {
     state.dispose();
   });
 
+  test('still notifies the dashboard when sign-in status and the follow-up read are unavailable', async (): Promise<void> => {
+    const { state, api, clock, changed } = harness();
+    await state.connect();
+    vi.spyOn(api.authorization, 'get').mockRejectedValue(new HttpError(404, 'Unavailable', {}));
+    vi.spyOn(api.connections, 'get').mockRejectedValue(new NetworkError('Unavailable'));
+    await clock.advance();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(clock.pending).toBe(0);
+    expect(state.needsRefresh).toBe(true);
+    expect(state.healthPhase).toBe('unavailable');
+    expect(state.error).toContain('Sign-in status is unavailable');
+    state.dispose();
+  });
+
   test('completion owner read failure retains explicit tool loading intent even with old ready inventory', async (): Promise<void> => {
     const { state, api, clock } = harness();
     await state.connect();

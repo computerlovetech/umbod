@@ -103,8 +103,8 @@ describe('Connectors identity source epochs', () => {
     expect(container!.querySelector('.page-container-actions')).toBeNull();
     const workspace = document.querySelector('[aria-label="Your connector workspace"]');
     expect(workspace).not.toBeNull();
-    expect(container!.querySelector('.page-container-content')?.contains(workspace!)).toBe(true);
-    expect(workspace!.contains(header!)).toBe(false);
+    expect(container!.querySelector('.page-container-content')?.contains(workspace)).toBe(true);
+    expect(workspace!.contains(header)).toBe(false);
     expect(document.querySelector('a[href="/admin/connectors"]')).not.toBeNull();
     if (pending) {
       window.dispatchEvent(new Event('focus'));

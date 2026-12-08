@@ -13,7 +13,7 @@ import {
 function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
   const calls: TransportRequest<unknown>[] = [];
   return {
-    transport: { async request(opts) { calls.push(opts as TransportRequest<unknown>); return undefined as never; } },
+    transport: { async request(opts) { calls.push(opts); return undefined as never; } },
     calls
   };
 }

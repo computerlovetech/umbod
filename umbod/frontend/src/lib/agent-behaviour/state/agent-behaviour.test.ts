@@ -152,7 +152,7 @@ describe('pattern editing', (): void => {
     await state.save(); expect(api.current.reporting_enabled).toBe(false); expect(api.current.patterns).toHaveLength(1); expect(api.current.playbooks[0].pattern_ids).toEqual(['pattern-stable']);
   });
   test('uses pattern names and plain labels rather than internal validation paths', async (): Promise<void> => {
-    const { state } = setup(); await state.load(); await state.updatePattern('fallback', 'categories', ['INVALID_CATEGORY']); await state.save();
+    const { state } = setup(); await state.load(); state.updatePattern('fallback', 'categories', ['INVALID_CATEGORY']); await state.save();
     expect(state.message).toContain('Fallback'); expect(state.message).toContain('category labels');
     expect(state.message).not.toContain('patterns.'); expect(state.message).not.toContain('fallback'); expect(state.message).not.toContain('INVALID_CATEGORY');
     state.discard(); state.addPattern(); state.updatePattern('pattern-stable', 'description', 'Notice facts');

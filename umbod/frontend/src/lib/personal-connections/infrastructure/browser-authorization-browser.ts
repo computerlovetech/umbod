@@ -29,7 +29,9 @@ class BrowserAuthorizationWindow implements AuthorizationWindow {
   close = (): void => {
     try {
       this.popup.close();
-    } catch {}
+    } catch {
+      return;
+    }
   };
 }
 

@@ -4,15 +4,6 @@ import { loadOpenApiConnectorList } from '#lib/admin/openapi-connectors-api.js';
 import ImportCatalogPanel from '#lib/components/admin/openapi-connectors/ImportCatalogPanel.svelte';
 import { ImportCatalogState } from '#lib/components/admin/openapi-connectors/import-catalog-state.svelte.js';
 
-const catalogImport = {
-  connector_id: 'billing',
-  catalog_id: 'cat-3',
-  operation_ids: ['listInvoices'],
-  approved_hosts: ['api.example.com'],
-  selected_server_url: 'https://api.example.com',
-  imported_at: '2026-03-03T09:00:00Z'
-};
-
 describe('OpenAPI connector administration milestone 3', () => {
   test('file import accepts a valid hostname entered without adding a hostname chip', () => {
     const state = new ImportCatalogState();

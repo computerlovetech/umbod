@@ -52,7 +52,7 @@ test('inspects a pattern inline and keeps its labelled actions independent of th
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(pattern.hidden).toBe(false);
     expect(row!.querySelectorAll('button[aria-expanded]')).toHaveLength(1);
-    const facts = new Map(Array.from(pattern.querySelectorAll('dt'), (term): [string, Element] => [term.textContent!.trim(), term.nextElementSibling!]));
+    const facts = new Map(Array.from(pattern.querySelectorAll('dt'), (term): [string, Element] => [term.textContent.trim(), term.nextElementSibling!]));
     expect(facts.get('When it counts')?.textContent).toBe('Required facts are missing');
     expect(facts.get('When it does not count')?.textContent).toBe('The facts are already available');
     expect(facts.get('Assessment prompt')?.textContent).toBe('Assess missing facts');
@@ -304,7 +304,7 @@ test.each(['Close', 'Escape'])('dismisses an unsaved new pattern with %s without
 test('adds and removes category tags without publishing the pattern', async (): Promise<void> => {
   const api = new InMemoryAgentBehaviourApi();
   const state = new ConfigurationState(api.configuration, vi.fn(), (): string => 'new-pattern');
-  await state.load(); await state.addPattern();
+  await state.load(); state.addPattern();
   const target = document.createElement('div'); document.body.append(target);
   const component = mount(ConfigurationEditor, { target, props: { state } }); flushSync();
   try {
@@ -426,7 +426,7 @@ test('uses labelled shared dropdowns to draft filters before explicitly running 
 test('edits pattern polarity through the shared dropdown inside the pattern dialog', async (): Promise<void> => {
   const api = new InMemoryAgentBehaviourApi();
   const state = new ConfigurationState(api.configuration, vi.fn(), (): string => 'new-pattern');
-  await state.load(); await state.addPattern();
+  await state.load(); state.addPattern();
   const target = document.createElement('div'); document.body.append(target);
   const component = mount(ConfigurationEditor, { target, props: { state } }); flushSync();
   try {

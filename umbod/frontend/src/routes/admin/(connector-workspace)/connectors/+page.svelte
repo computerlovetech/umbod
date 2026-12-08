@@ -16,7 +16,7 @@
     errorMessage?: string;
   };
 
-  let { data }: { data: PageData; form?: PublicationForm } = $props();
+  let { data }: { data: PageData } = $props();
   const form = $derived(operationState.forOwner({ route: page.url.pathname, connectorId: (page.shallow?.url ?? page.url).searchParams.get('connector') ?? data.selectedConnectorId ?? data.connectors[0]?.id }) as PublicationForm);
 
   const catalogState = new ConnectorCatalogState();

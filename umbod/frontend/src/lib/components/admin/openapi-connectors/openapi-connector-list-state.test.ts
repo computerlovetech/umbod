@@ -212,7 +212,7 @@ describe('OpenAPI connector list state', () => {
   test('publishes lazy detail through public reactive state and reuses the cache', async () => {
     const summary = createConnector({ id: 'connector-a', name: 'Summary' });
     const detail = createConnector({ id: 'connector-a', name: 'Detailed', updatedAt: '2026-01-04T00:00:00Z' });
-    const loader = vi.fn(async (_connectorId: string) => detail);
+    const loader = vi.fn<(connectorId: string) => Promise<OpenApiConnectorListItem>>(async () => detail);
     const state = new OpenApiConnectorListState({ initialConnectorId: 'connector-b', loadDetail: loader });
 
     state.selectConnector(summary.id);

@@ -6,7 +6,7 @@ import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorListSche
 
 function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
   const calls: TransportRequest<unknown>[] = [];
-  return { calls, transport: { async request(options) { calls.push(options as TransportRequest<unknown>); return (options.method === 'GET' ? { ...serverFixture('a b'), authorization_mode: 'shared', auth_mode: 'none' } : undefined) as never; } } };
+  return { calls, transport: { async request(options) { calls.push(options); return (options.method === 'GET' ? { ...serverFixture('a b'), authorization_mode: 'shared', auth_mode: 'none' } : undefined) as never; } } };
 }
 
 describe('downstream MCP schemas', () => {

@@ -78,16 +78,14 @@
                       {:else}
                         <Disclosure accessibleName={`Compare ${fieldLabels[change.field].toLowerCase()} for ${tool.operation_name}`}>
                           {#snippet label()}<span>View before and after</span>{/snippet}
-                          {#snippet children()}
-                            <div class="definitions">
-                              {#each [{ label: 'Before', value: change.before }, { label: 'After', value: change.after }] as definition (definition.label)}
-                                <div><strong>{definition.label}</strong>
-                                  {#if definition.value === null}<p>No output schema declared.</p>
-                                  {:else}<pre>{JSON.stringify(definition.value, null, 2)}</pre>{/if}
-                                </div>
-                              {/each}
-                            </div>
-                          {/snippet}
+                          <div class="definitions">
+                            {#each [{ label: 'Before', value: change.before }, { label: 'After', value: change.after }] as definition (definition.label)}
+                              <div><strong>{definition.label}</strong>
+                                {#if definition.value === null}<p>No output schema declared.</p>
+                                {:else}<pre>{JSON.stringify(definition.value, null, 2)}</pre>{/if}
+                              </div>
+                            {/each}
+                          </div>
                         </Disclosure>
                       {/if}
                     </dd>

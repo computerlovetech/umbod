@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ConnectorApiItem } from '#lib/admin/connectors.js';
+import type { PortableConnectorList } from '#lib/admin/portable-connectors/domain/schemas.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 import { submittedConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
@@ -8,7 +9,11 @@ import { load as loadPortable } from '../portable-connectors/+page';
 
 type LoadEvent = Parameters<typeof load>[0];
 
-const api = vi.hoisted(() => ({ native: vi.fn(), openapi: vi.fn(), mcp: vi.fn(), portable: vi.fn(), getNative: vi.fn() }));
+const api = vi.hoisted(() => ({
+  native: vi.fn(), openapi: vi.fn(), mcp: vi.fn(),
+  portable: vi.fn<() => Promise<PortableConnectorList> | undefined>(),
+  getNative: vi.fn()
+}));
 vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: () => ({
   connectors: {
     connectors: { list: api.native, get: api.getNative, getConfiguration: vi.fn() },
@@ -18,7 +23,7 @@ vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: () => ({
   },
   openApiConnectors: { connectors: { list: api.openapi } },
   downstreamMcpConnectors: { list: api.mcp },
-  portableConnectors: { list: async (): Promise<{ connectors: typeof submittedConnector[] }> => api.portable() ?? { connectors: [] } }
+  portableConnectors: { list: async (): Promise<PortableConnectorList> => api.portable() ?? { connectors: [] } }
 }) }));
 
 afterEach(() => vi.resetAllMocks());

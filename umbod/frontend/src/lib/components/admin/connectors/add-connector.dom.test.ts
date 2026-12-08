@@ -6,7 +6,7 @@ import { portableRow } from '#lib/admin/unified-connectors.js';
 import AddConnector from './AddConnector.svelte';
 import { AddConnectorState } from './add-connector-state.svelte.js';
 
-const navigation = vi.hoisted(() => ({ state: {} as App.PageState, url: new URL('https://umbod.test/admin/downstream-mcp-connectors') }));
+const navigation = vi.hoisted(() => ({ state: {}, url: new URL('https://umbod.test/admin/downstream-mcp-connectors') }));
 const toastError = vi.hoisted(() => vi.fn<(message: string) => void>());
 vi.mock('$app/state', async () => {
   const { fromStore, writable } = await import('svelte/store');
@@ -76,7 +76,7 @@ test('keeps the same open picker while loading and hands off when the destinatio
   button('Next').click();
   expect(goto).toHaveBeenCalledTimes(1);
 
-  const create = vi.fn((_trigger: HTMLButtonElement): void => { expect(pickerDialog()).toBe(picker); });
+  const create = vi.fn<(trigger: HTMLButtonElement) => void>(() => { expect(pickerDialog()).toBe(picker); });
   navigation.state = { openConnectorSetup: 'openapi' };
   state.registerSetup({ kind: 'openapi', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create });
   await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector')));

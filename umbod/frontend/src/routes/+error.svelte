@@ -2,17 +2,16 @@
   import { page } from '$app/state';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
-  import { logoutNavigation, type LogoutNavigation } from '#lib/admin/infrastructure/logout.js';
+  import { logoutNavigation } from '#lib/admin/infrastructure/logout.js';
   import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
 
-  let { logout = logoutNavigation }: { logout?: LogoutNavigation } = $props();
   let loggingOut = $state(false);
   const session = useWorkspaceSession();
 
   async function handleLogout(): Promise<void> {
     if (loggingOut) return;
     loggingOut = true;
-    await logout.logout();
+    await logoutNavigation.logout();
   }
 
   const accessDenied = $derived(page.status === 401 || page.status === 403);

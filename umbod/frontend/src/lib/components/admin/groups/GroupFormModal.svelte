@@ -22,7 +22,7 @@
   titleId="group-form-title"
   close={state.cancel}
 >
-  {#snippet children()}
+  <Form onsubmit={submit}>
     {#snippet fields()}
       <fieldset disabled={state.pending}>
         <AdminConfigurationField
@@ -65,8 +65,7 @@
       <LoadingButton label="Cancel" loading={false} disabled={state.pending} variant="secondary" onclick={state.cancel} />
       <LoadingButton type="submit" label="Save group" loadingLabel="Saving…" loading={state.pending} disabled={!state.canSave} />
     {/snippet}
-    <Form onsubmit={submit} {fields} {actions} />
-  {/snippet}
+  </Form>
 </ModalShell>
 
 <style>

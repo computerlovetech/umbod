@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import { useToast } from '#lib/components/feedback/index.js';
   import { onMount, untrack } from 'svelte';
+  import type { Action } from 'svelte/action';
   import { parseConnectorCapability } from '#lib/admin/connector-capabilities.js';
   import { OpenApiConnectorToolsBrowserRoute } from '#lib/admin/openapi-connector-tools-browser-api.js';
   import { OpenApiConnectorDetailsBrowserRoute } from '#lib/admin/openapi-connector-details-browser-api.js';
@@ -84,9 +85,9 @@
   const selectedCapability = $derived(parseConnectorCapability((page.shallow?.url ?? page.url).searchParams.get('capability')));
   const capabilityCounts = $derived({ tools: selectedToolsState?.status === 'ready' ? selectedToolsState.tools.length : 0, prompts: 0, resources: 0 });
 
-  function loadToolsPanel(_node: HTMLElement): void {
+  const loadToolsPanel: Action<HTMLElement> = (): void => {
     if (selectedConnector) void state.loadOperations(selectedConnector);
-  }
+  };
 
   function requestPublicationConfirmation(event: MouseEvent, connectorName: string, actionLabel: 'Publish' | 'Unpublish'): void {
     if (!(event.currentTarget instanceof HTMLButtonElement) || !event.currentTarget.form) {

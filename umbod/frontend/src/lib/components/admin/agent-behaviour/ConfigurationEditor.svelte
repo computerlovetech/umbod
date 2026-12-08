@@ -90,7 +90,7 @@
       </div>
       <Button disabled={state.busy} onclick={state.addPattern}><PlusIcon />Add pattern</Button>
     </header>
-    <AdminRecordList items={state.patterns} keyOf={(pattern): string => pattern.id} label="Patterns" recordHeading="Pattern" detailHeading="Enabled" emptyMessage="No patterns configured.">
+    <AdminRecordList items={state.patterns} keyOf={(pattern: ConfigurationState['patterns'][number]): string => pattern.id} label="Patterns" recordHeading="Pattern" detailHeading="Enabled" emptyMessage="No patterns configured.">
       {#snippet identity(pattern)}
         <div class="pattern-details">
           <Disclosure --disclosure-trigger-gap=".75rem">
@@ -115,7 +115,7 @@
                 <div>
                   <dt>{@render factIcon('M4 4h8l8 8-8 8-8-8V4Zm4 4h.01')} Categories</dt>
                   <dd class="fact-badges">
-                    {#each pattern.categories as category, index (`${category}:${index}`)}
+                    {#each pattern.categories as category (category)}
                       <span class="fact-badge">{category}</span>
                     {:else}None{/each}
                   </dd>

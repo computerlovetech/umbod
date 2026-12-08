@@ -4,20 +4,24 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import ErrorPage from './+error.svelte';
 import { resolveWorkspaceSession } from '#lib/workspace/session-presentation.js';
 import { workspaceSessionKey } from '#lib/workspace/workspace-session-context.js';
+import { logoutNavigation } from '#lib/admin/infrastructure/logout.js';
 import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
 
 const state = vi.hoisted(() => ({ page: { status: 401, error: { message: 'private diagnostics and token' } } }));
 vi.mock('$app/state', () => state);
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach((): void => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('root error page', () => {
   test.each([401, 403, 404, 500])('renders safe status %s without automatic navigation', (status) => {
     state.page.status = status;
     const assign = vi.fn();
     vi.stubGlobal('window', { location: { assign } });
-    const logout = vi.fn<() => Promise<void>>().mockResolvedValue();
-    const { body } = render(ErrorPage, { props: { logout: { logout } } });
+    const logout = vi.spyOn(logoutNavigation, 'logout').mockResolvedValue();
+    const { body } = render(ErrorPage);
     expect(body).toContain(status === 401 || status === 403 ? 'Access denied' : 'Page unavailable');
     expect(body).not.toContain(state.page.error.message);
     const document = new Window().document;

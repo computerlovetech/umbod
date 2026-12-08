@@ -11,7 +11,7 @@
   const id = $props.id();
 </script>
 
-<ModalShell title={state.issuedToken ? 'Access token created' : 'Create access token'} titleId={`${id}-title`} close={state.closeCreate} closeDisabled={state.creating} initialFocus={'input[name="token-name"]'} --modal-width="32rem" --modal-overflow="auto">
+<ModalShell title={state.issuedToken ? 'Access token created' : 'Create access token'} titleId={`${id}-title`} close={state.closeCreate} closeDisabled={state.creating} initialFocus='input[name="token-name"]' --modal-width="32rem" --modal-overflow="auto">
   {#if state.issuedToken}
     <div class="result">
       <p>Copy your token now. It won’t be shown again.</p>

@@ -22,6 +22,7 @@ export class ObservationCoordinator {
       await this.observation.observe();
       this.lastSuccess = this.environment.now();
     } catch {
+      return;
     } finally {
       this.pending = false;
     }

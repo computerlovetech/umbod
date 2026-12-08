@@ -6,7 +6,7 @@ export class InMemoryLogCounts implements LogCountSource {
   response: LogCountResponse = { rows: [], has_more: false };
 
   get reportQueries(): LogCountQuery[] { return this.queries; }
-  failure: unknown;
+  failure: Error | undefined;
   readonly signals: Array<AbortSignal | undefined> = [];
   handler: ((query: LogCountQuery) => Promise<LogCountResponse>) | undefined;
 

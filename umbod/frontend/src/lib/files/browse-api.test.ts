@@ -93,7 +93,7 @@ describe('coherent filesystem browse', (): void => {
 
   test('home resolution and one GET initialize a directory without eligibility probes', async (): Promise<void> => {
     const response = await mixedResponse();
-    const { files, api, transport } = fixture(async () => response);
+    const { files, transport } = fixture(async () => response);
     await files.load(folderId);
     expect(files.phase).toBe('ready');
     expect(files.children).toEqual(response.entries);
@@ -119,7 +119,7 @@ describe('coherent filesystem browse', (): void => {
 
   test('accepted authoritative row and current updates reuse seeded eligibility without renewed probes', async (): Promise<void> => {
     const response = await mixedResponse();
-    const { files, transport, api } = fixture(async (request) => {
+    const { files, transport } = fixture(async (request) => {
       if (request.method === 'GET') return response;
       const original = request.path.endsWith(fileId) ? response.entries[0] : response.node;
       return { ...original, name: 'Canonical', revision: original.revision + 1 };

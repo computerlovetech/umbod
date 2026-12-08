@@ -22,7 +22,11 @@ export const connectorsOperations: BrowserOperations = {
     let activations: unknown;
     let policies: unknown;
     try { activations = JSON.parse(String(data.get('toolActivations') ?? '')); policies = JSON.parse(String(data.get('invocationPolicies') ?? '')); } catch { return operationFailure(422, { status: 'invalid', message: 'Tool changes are invalid.' }); }
-    const activationTools = Array.isArray(activations) ? activations.map((tool) => typeof tool === 'object' && tool !== null ? { tool_id: String(tool.operationName ?? ''), activation_status: tool.activationStatus } : tool) : [];
+    const activationTools = Array.isArray(activations)
+      ? activations.map((tool: unknown) => isActivationRecord(tool)
+        ? { tool_id: tool.operationName, activation_status: tool.activationStatus }
+        : tool)
+      : [];
     const activationInput = activationTools.length ? connectorToolActivationBatchRequestSchema.safeParse({ tools: activationTools }) : null;
     const policyTools = typeof policies === 'object' && policies !== null && 'tools' in policies && Array.isArray(policies.tools) ? policies.tools : [];
     const policyInput = policyTools.length ? invocationPolicyBatchUpdateRequestSchema.safeParse(policies) : null;
@@ -61,8 +65,8 @@ export const connectorsOperations: BrowserOperations = {
     try { activations = JSON.parse(String(data.get('promptActivations') ?? '')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Prompt changes are invalid.' }); }
     const prompts = Array.isArray(activations)
-      ? activations.map((item) => typeof item === 'object' && item !== null
-        ? { prompt_id: String((item as { promptId?: unknown }).promptId ?? ''), activation_status: (item as { activationStatus?: unknown }).activationStatus }
+      ? activations.map((item: unknown) => isActivationRecord(item)
+        ? { prompt_id: item.promptId, activation_status: item.activationStatus }
         : item)
       : [];
     const parsed = promptActivationBatchRequestSchema.safeParse({ prompts });
@@ -92,12 +96,8 @@ export const connectorsOperations: BrowserOperations = {
     try { activations = JSON.parse(String(data.get('resourceActivations') ?? '')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Resource changes are invalid.' }); }
     const resources = Array.isArray(activations)
-      ? activations.map((item) => typeof item === 'object' && item !== null
-        ? {
-            resource_id: String((item as { resourceId?: unknown }).resourceId ?? ''),
-            kind: (item as { kind?: unknown }).kind,
-            activation_status: (item as { activationStatus?: unknown }).activationStatus
-          }
+      ? activations.map((item: unknown) => isActivationRecord(item)
+        ? { resource_id: item.resourceId, kind: item.kind, activation_status: item.activationStatus }
         : item)
       : [];
     const parsed = resourceActivationBatchRequestSchema.safeParse({ resources });
@@ -156,6 +156,10 @@ export const connectorsOperations: BrowserOperations = {
     return { status: 'saved', connectorId, successMessage: `${connectorId} was configured successfully` };
   }
 };
+
+function isActivationRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
 
 function connectorConfigurationActionInput(formData: FormData): ConnectorConfigurationActionInput {
   const connectorId = String(formData.get('connectorId') ?? '');

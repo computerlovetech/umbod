@@ -71,7 +71,8 @@ describe('personal server HTTP port contract', () => {
   test('rejects response plaintext, masking placeholders and malformed ownership', async () => {
     const { api } = harness((path) => path.endsWith('/personal-oauth') ? { ...policyFixture(), client: { kind: 'preconfigured_confidential', issuer_url: 'https://issuer.test', client_id: 'id', token_endpoint_auth_method: 'client_secret_basic', client_secret_configured: true, client_secret: '********' } } : serverFixture());
     await expect(api.personalServers.policy('personal')).rejects.toMatchObject({ direction: 'inbound' });
-    const { authorization_mode, ...missingOwnership } = summaryFixture();
+    const { connector_id, display_name, icon_url, auth_mode, publication_status, health } = summaryFixture();
+    const missingOwnership = { connector_id, display_name, icon_url, auth_mode, publication_status, health };
     const malformed = harness(() => ({ connectors: [missingOwnership] }));
     await expect(malformed.api.downstreamMcpConnectors.list()).rejects.toMatchObject({ direction: 'inbound' });
   });

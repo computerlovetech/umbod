@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, assert, describe, expect, test, vi } from 'vitest';
 import { createRawSnippet, mount, tick, unmount } from 'svelte';
 import { administrationNavigation, workspaceNavigation, workspacePresentation } from '#lib/workspace/navigation.js';
 import { WorkspaceNavigationHistory } from '#lib/workspace/navigation-history.svelte.js';
@@ -70,8 +70,9 @@ describe('contextual sidebar rendering', (): void => {
     const sidebar = document.querySelector('aside');
     expect(sidebar?.querySelector('a[title="Back to workspace"]')?.getAttribute('href')).toBe('/dashboard');
     expect(sidebar?.querySelector('nav a[title="Access"][aria-current="page"]')?.getAttribute('href')).toBe('/admin/access');
-    const account = sidebar?.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]')!;
-    expect(account?.querySelector('svg')).not.toBeNull();
+    const account = sidebar?.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]');
+    assert(account, 'The account menu button should be present');
+    expect(account.querySelector('svg')).not.toBeNull();
     account.focus();
     account.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     await tick();

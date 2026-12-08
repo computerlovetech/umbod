@@ -35,7 +35,7 @@ export class SchemaValidationError extends Error {
     readonly direction: 'outbound' | 'inbound',
     readonly issues: z.core.$ZodIssue[]
   ) {
-    super(`Schema validation failed (${direction}): ${z.prettifyError({ issues } as z.ZodError)}`);
+    super(`Schema validation failed (${direction}): ${z.prettifyError({ issues })}`);
     this.name = 'SchemaValidationError';
   }
 }

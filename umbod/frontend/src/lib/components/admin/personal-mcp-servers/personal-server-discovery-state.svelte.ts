@@ -111,8 +111,9 @@ export class PersonalServerDiscoveryState {
     this.invalidateApproval();
   };
   setCustomScopes = (value: string): void => { this.customScopes = value; this.invalidateApproval(); };
-  get scopes(): readonly string[] { return scopesSchema.parse([...this.selectedScopes, ...parseScopeText(this.customScopes)]); }
-  get scopeError(): string { try { this.scopes; return ''; } catch { return 'Use unique ASCII scope tokens separated by spaces (up to 64 scopes).'; } }
+  private parseScopes(): readonly string[] { return scopesSchema.parse([...this.selectedScopes, ...parseScopeText(this.customScopes)]); }
+  get scopes(): readonly string[] { return this.parseScopes(); }
+  get scopeError(): string { try { this.parseScopes(); return ''; } catch { return 'Use unique ASCII scope tokens separated by spaces (up to 64 scopes).'; } }
   get scopeSummary(): string { return this.scopeError || this.scopes.join(' ') || 'No explicit scopes'; }
   get failureMessage(): string {
     if (!discoveryEndpointSchema.safeParse(this.endpoint).success) return 'Use an HTTPS endpoint without a query, fragment or credentials, or configure manually.';

@@ -11,7 +11,7 @@
 
 <AdminSplitWorkspace ariaLabel="Group permissions workspace" sidebarLabel="Groups" sidebarHeading="Groups" count={state.groupEntries.length} detailLabel="Permission editor">
   {#snippet sidebar()}
-    <GroupPermissionsGroupList groups={state.groupEntries} groupId={(group) => group.id} selectedGroupId={state.selectedGroupId} onselect={state.requestSelection} />
+    <GroupPermissionsGroupList groups={state.groupEntries} groupId={(group: GroupPermissionsWorkspaceState['groupEntries'][number]) => group.id} selectedGroupId={state.selectedGroupId} onselect={state.requestSelection} />
   {/snippet}
   {#snippet detail()}
     {#if state.selectedGroup}

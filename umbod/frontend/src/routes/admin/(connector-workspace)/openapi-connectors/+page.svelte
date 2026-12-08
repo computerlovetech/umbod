@@ -25,7 +25,7 @@
     | null
     | undefined;
 
-  let { data }: { data: PageData; form?: ActionData } = $props();
+  let { data }: { data: PageData } = $props();
   const form = $derived(operationState.forOwner({ route: page.url.pathname, connectorId: (page.shallow?.url ?? page.url).searchParams.get('connector') ?? data.connectors[0]?.id }) as ActionData);
   const listForm = $derived(form && !('displayName' in form) ? form : null);
   const addConnector = getAddConnector();

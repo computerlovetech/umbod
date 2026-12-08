@@ -14,7 +14,7 @@ function recordingTransport(): { transport: Transport; calls: TransportRequest<u
   const calls: TransportRequest<unknown>[] = [];
   const transport: Transport = {
     async request(opts) {
-      calls.push(opts as TransportRequest<unknown>);
+      calls.push(opts);
       if (opts.path.endsWith('/assignable-targets')) return { connectors: [], capabilities: [] } as never;
       if (opts.path === '/admin/groups') return { groups: [] } as never;
       if (opts.method === 'GET') return { group_id: 'team a', connector_ids: [], capabilities: [] } as never;
@@ -217,7 +217,7 @@ describe('partial group permission updates', () => {
   });
 
   test('update returns saved after sending the changed-only payload', async () => {
-    const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({
       status: 'applied',
       group_id: 'g1',
       clients_notified: true

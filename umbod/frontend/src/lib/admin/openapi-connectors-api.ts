@@ -4,7 +4,7 @@ import {
   mapOpenApiConnector, mapOpenApiConnectorSummary, mapOpenApiOperationTool, openApiCatalogImportResponseSchema, openApiConnectorListResponseSchema, openApiGrantConflictResponseSchema,
   openApiConnectorSchema, openApiConfigurationRequestSchema, openApiConfigurationResponseSchema, openApiOperationToolListResponseSchema, openApiPublicationResponseSchema,
   openApiToolActivationBatchRequestSchema, openApiToolActivationBatchResponseSchema, type CreateOpenApiConnectorRequest, type ImportOpenApiCatalogDocumentRequest, type OpenApiConnectorCreateAction,
-  type OpenApiConfigurationRequest, type OpenApiConnectorDetailPageData, type OpenApiConnectorListItem, type OpenApiConnectorListPageData
+  type OpenApiConfigurationRequest, type OpenApiConnectorDetailPageData, type OpenApiConnectorListPageData
 } from './openapi-connectors';
 import type { ToolActivationCapability, ToolActivationChange } from './tool-activation-capability';
 import { openApiSetupRequestSchema, type OpenApiSetupRequest } from './openapi-setup';
@@ -93,8 +93,10 @@ export class InMemoryOpenApiConnectorApi implements OpenApiConnectorPort {
     });
   }
   async create(input: CreateOpenApiConnectorRequest) { createOpenApiConnectorRequestSchema.parse(input); return openApiConnectorSchema.parse(this.connector); }
-  async delete(_connectorId: string) {}
-  async get(_connectorId: string) { return openApiConnectorSchema.parse(this.connector); }
+  delete(connectorId: string): ReturnType<OpenApiConnectorPort['delete']>;
+  async delete(): Promise<void> {}
+  get(connectorId: string): ReturnType<OpenApiConnectorPort['get']>;
+  async get(): ReturnType<OpenApiConnectorPort['get']> { return openApiConnectorSchema.parse(this.connector); }
   async listTools(connectorId: string) {
     const response = openApiOperationToolListResponseSchema.parse(this.toolsResponse);
     return openApiOperationToolListResponseSchema.parse({
@@ -149,7 +151,8 @@ export class InMemoryOpenApiConnectorApi implements OpenApiConnectorPort {
   private toolKey(connectorId: string, toolId: string): string { return `${connectorId}\u0000${toolId}`; }
   private policy(connectorId: string, toolId: string): { mode: 'direct' | 'ask'; revision: number } { return this.invocationPolicies.get(this.toolKey(connectorId, toolId)) ?? { mode: 'direct', revision: 0 }; }
   private activationStatus(connectorId: string, toolId: string, initial: 'enabled' | 'disabled'): 'enabled' | 'disabled' { return this.activationStatuses.get(this.toolKey(connectorId, toolId)) ?? initial; }
-  async getConfiguration(_connectorId: string) { return openApiConfigurationResponseSchema.parse({ configured: this.configurationConfigured, authentication_type: this.configurationConfigured ? 'bearer' : 'none', masked_token: this.configurationConfigured ? '********' : null }); }
+  getConfiguration(connectorId: string): ReturnType<OpenApiConnectorPort['getConfiguration']>;
+  async getConfiguration(): ReturnType<OpenApiConnectorPort['getConfiguration']> { return openApiConfigurationResponseSchema.parse({ configured: this.configurationConfigured, authentication_type: this.configurationConfigured ? 'bearer' : 'none', masked_token: this.configurationConfigured ? '********' : null }); }
   async putConfiguration(_connectorId: string, input: OpenApiConfigurationRequest) {
     const parsed = openApiConfigurationRequestSchema.parse(input);
     if (parsed.authentication_type === 'none') this.configurationConfigured = false;

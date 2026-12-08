@@ -14,7 +14,7 @@ function recordingTransport(): { transport: Transport; calls: TransportRequest<u
   const calls: TransportRequest<unknown>[] = [];
   const transport: Transport = {
     async request(opts) {
-      calls.push(opts as TransportRequest<unknown>);
+      calls.push(opts);
       return undefined as never;
     }
   };
@@ -150,7 +150,7 @@ describe('publishConnector', () => {
 
 describe('saveToolActivations', () => {
   test('sends all desired states in one batch request', async () => {
-    const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({
       connector_id: 'c1',
       tools: [
         { tool_id: 'first', activation_status: 'enabled', invocation_mode: 'ask', policy_revision: 1 },

@@ -66,7 +66,7 @@
 <svelte:window onkeydown={state.handleKeydown} />
 {#if state.modal === 'create' || state.modal === 'configure'}
   <ModalShell title={configuring ? 'Configure MCP proxy connector' : 'Add MCP proxy connector'} titleId={`${fieldPrefix}-title`} close={state.close}>
-    {#snippet children()}
+    <Form method="POST" operation={configuring ? 'configure' : 'create'} {submit}>
       {#snippet fields()}
         {#if guidedDraft}<SetupProgress {steps} current={steps.length} />{/if}
         {#if configuring}<input type="hidden" name="connectorId" value={connector?.connector_id ?? ''} />{/if}
@@ -122,8 +122,7 @@
         {/if}
         <LoadingButton type="submit" label="Save connector" loadingLabel="Saving…" loading={state.submitting} />
       {/snippet}
-      <Form method="POST" operation={configuring ? 'configure' : 'create'} {submit} {fields} {actions} />
-    {/snippet}
+    </Form>
   </ModalShell>
 {/if}
 

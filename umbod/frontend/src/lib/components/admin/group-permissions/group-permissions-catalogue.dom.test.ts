@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import GroupPermissionsManager from './GroupPermissionsManager.svelte';
 import { InMemoryGroupPermissionsLoader } from './group-permissions-loader';
-import type { GroupPermissionSet, UpdateGroupPermissionsRequest } from '#lib/admin/group-permissions.js';
+import type { GroupPermissionSet } from '#lib/admin/group-permissions.js';
 import { GroupPermissionsState, type GroupPermissionsInitialData } from './group-permissions-state.svelte';
+import type { GroupPermissionsSaver } from './group-permissions-saver';
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -47,7 +48,7 @@ describe('unavailable connector removal interactions', () => {
     const loader = new InMemoryGroupPermissionsLoader(new Map([['a', saved]]), initial.assignableTargets, [
       { id: 'retired', displayName: 'Retired search', publicationStatus: 'unpublished' }
     ]);
-    const save = vi.fn(async (_groupId: string, _changes: UpdateGroupPermissionsRequest): Promise<GroupPermissionSet> => {
+    const save = vi.fn<GroupPermissionsSaver['save']>(async () => {
       if (outcome === 'failure') throw new Error('Unavailable');
       return canonical;
     });

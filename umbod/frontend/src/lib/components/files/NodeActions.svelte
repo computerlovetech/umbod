@@ -35,7 +35,7 @@
         {#if description.eligibility === 'error'}<Button variant="unstyled" type="button" role="menuitem" onclick={() => menuState.run(description.checkEligibility)}><span class="action-label"><NodeActionIcon action="retry" />Retry description check</span></Button>{/if}
         {#if description.needsReload && !description.open}<Button variant="unstyled" type="button" role="menuitem" disabled={menuState.busy} onclick={() => menuState.run(description.reload)}><span class="action-label"><NodeActionIcon action="retry" />Reload description</span></Button>{/if}
         {#if description.eligibility === 'sign-in'}<Button variant="unstyled" type="button" role="menuitem" onclick={() => menuState.run(signIn)}><span class="action-label"><NodeActionIcon action="sign-in" />Sign in</span></Button>{/if}
-        {#if deletion && (deletion.available || deletion.pending)}<Button variant="unstyled" type="button" role="menuitem" class="danger" aria-label={`Delete “${name}”`} aria-busy={deletion.pending} disabled={menuState.busy || !!deletion.confirmation} onclick={() => menuState.run(deletion!.show)}><span class="action-label"><NodeActionIcon action="delete" />{deletion.pending ? 'Deleting…' : 'Delete'}</span></Button>{/if}
+        {#if deletion && (deletion.available || deletion.pending)}<Button variant="unstyled" type="button" role="menuitem" class="danger" aria-label={`Delete “${name}”`} aria-busy={deletion.pending} disabled={menuState.busy || !!deletion.confirmation} onclick={() => menuState.run(deletion.show)}><span class="action-label"><NodeActionIcon action="delete" />{deletion.pending ? 'Deleting…' : 'Delete'}</span></Button>{/if}
         {/if}
       {/snippet}
     </ActionMenu>

@@ -12,7 +12,7 @@
     values?: Record<string, string>;
   } | null;
 
-  let { data }: { data: ConnectorConfigurationPageData; form: ActionData } = $props();
+  let { data }: { data: ConnectorConfigurationPageData } = $props();
   const form = $derived(operationState.forOwner({ route: page.url.pathname, connectorId: page.params.connectorId }) as ActionData);
 </script>
 

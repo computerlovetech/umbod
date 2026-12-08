@@ -34,7 +34,7 @@
   {/snippet}
   {#if !state.groups.length}<p>Create a <a href={accessPaths.groups}>group</a> before issuing an agent token.</p>{/if}
   {#if state.error && state.dialog.kind === 'closed'}<p class="admin-message admin-message--error" role="alert">{state.error}</p>{/if}
-  <AdminRecordList items={state.agents} keyOf={(agent) => agent.agent_id} label="Agent tokens" recordHeading="Agent" detailHeading="Expiration" emptyMessage="No agent tokens yet.">
+  <AdminRecordList items={state.agents} keyOf={(agent: AgentTokenMetadata) => agent.agent_id} label="Agent tokens" recordHeading="Agent" detailHeading="Expiration" emptyMessage="No agent tokens yet.">
     {#snippet identity(agent)}
       <div class="token-identity">
         <span class="token-icon" aria-hidden="true">

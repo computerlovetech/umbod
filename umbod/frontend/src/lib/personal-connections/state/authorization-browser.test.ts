@@ -230,6 +230,25 @@ describe('continuing the existing sign-in', () => {
     state.dispose();
   });
 
+  test('reopens the existing attempt when the previous window cannot be focused or closed', async (): Promise<void> => {
+    const { state, memory } = setup();
+    await state.start();
+    const attempt = state.attempt;
+    const url = state.authorizationUrl;
+    const previous = memory.windows[0];
+    const focus = vi.spyOn(previous, 'focus').mockImplementation((): never => { throw new Error('Cannot focus'); });
+    const close = vi.spyOn(previous, 'close').mockImplementationOnce((): never => { throw new Error('Cannot close'); });
+    state.continueSignIn();
+    expect(focus).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(memory.windows).toHaveLength(2);
+    expect(memory.windows[1].url).toBe(url);
+    expect(state.attempt).toBe(attempt);
+    expect(state.authorizationOpened).toBe(true);
+    expect(state.error).toBe('');
+    state.dispose();
+  });
+
   test('blocked reopening can be retried without losing saved authorization or creating another attempt', async (): Promise<void> => {
     const { api, state, memory } = setup();
     const reserve = vi.spyOn(memory, 'reserve');

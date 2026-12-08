@@ -19,20 +19,18 @@
     <ConnectorDetailItem label="Authorization">{connector.ownership === 'personal' ? 'Personal' : 'Shared'}</ConnectorDetailItem>
     <ConnectorDetailItem label="Capabilities">{connector.capabilities.length} available</ConnectorDetailItem>
   {/snippet}
-  {#snippet children()}
-    <div class="managed-notice">
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /><path d="M12 14v3" /></svg>
-      <div>
-        <h3>Organisation-managed</h3>
-        <p>Your organisation controls connector settings and available capabilities.</p>
-        {#if connector.ownership === 'personal'}<p>You authorize access using your own account.</p>{/if}
-      </div>
+  <div class="managed-notice">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /><path d="M12 14v3" /></svg>
+    <div>
+      <h3>Organisation-managed</h3>
+      <p>Your organisation controls connector settings and available capabilities.</p>
+      {#if connector.ownership === 'personal'}<p>You authorize access using your own account.</p>{/if}
     </div>
-    {#if personalActions}
-      <div class="personal-connection">{@render personalActions()}</div>
-    {/if}
-    <CatalogueCapabilities capabilities={connector.capabilities} />
-  {/snippet}
+  </div>
+  {#if personalActions}
+    <div class="personal-connection">{@render personalActions()}</div>
+  {/if}
+  <CatalogueCapabilities capabilities={connector.capabilities} />
 </ConnectorDetailSummary>
 
 <style>

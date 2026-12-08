@@ -111,8 +111,9 @@ export class PortableConfigurationState {
 
   change = (field: PortableConnectorField, value: string | undefined): void => {
     if (this.#configuration.status !== 'ready' || this.editingDisabled) return;
-    const { [field.name]: _, ...remaining } = this.#draft;
-    this.#draft = value === undefined ? remaining : { ...remaining, [field.name]: value };
+    const draft = { ...this.#draft };
+    delete draft[field.name];
+    this.#draft = value === undefined ? draft : { ...draft, [field.name]: value };
     this.#configuration = { ...this.#configuration, save: 'idle' };
     if (!this.#checkRequest) this.#check = { status: 'idle' };
   };

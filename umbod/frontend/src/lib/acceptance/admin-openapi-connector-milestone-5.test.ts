@@ -1,6 +1,6 @@
 import { render } from 'svelte/server';
 import { Window } from 'happy-dom';
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import type { OpenApiOperationToolUiModel } from '#lib/admin/openapi-connectors.js';
 import OpenApiOperationCatalog from '#lib/components/admin/openapi-connectors/OpenApiOperationCatalog.svelte';
 

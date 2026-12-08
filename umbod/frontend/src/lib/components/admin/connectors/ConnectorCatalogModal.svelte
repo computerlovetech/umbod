@@ -38,6 +38,9 @@
 <svelte:window onkeydown={state.handleKeydown} />
 
 {#if state.open}
+  {#snippet progress(current: number)}
+    <SetupProgress {steps} current={current + Number(includesType)} />
+  {/snippet}
   <ModalShell title={state.mode === 'add' ? 'Add connector' : 'Configure connector'} titleId="connector-catalog-modal-title" close={state.close}
     initialFocus={state.mode === 'add' ? '[data-dialog-title]' : undefined}
     --modal-title-focus-outline={state.mode === 'add' ? 'none' : undefined}
@@ -45,52 +48,46 @@
     --modal-width={state.mode === 'add' ? '39rem' : undefined}
     --modal-background={state.mode === 'add' ? 'linear-gradient(135deg, var(--admin-accent-soft), var(--admin-panel) 17rem)' : undefined}
     --admin-radius-panel={state.mode === 'add' ? '24px' : undefined}>
-    {#snippet children()}
-      {#snippet progress(current: number)}
-        <SetupProgress {steps} current={current + Number(includesType)} />
-      {/snippet}
-      {#if state.mode === 'add' && !selectedConnector?.configurationFields}
-        {@render progress(selectedConnector ? 2 : 1)}
-      {/if}
-      {#if selectedConnector}
-        {#if selectedConnector.configurationFields}
-          <ConnectorConfigurationForm
-            connector={selectedConnector}
-            fields={selectedConnector.configurationFields}
-            operation="saveConfiguration"
-            submitConnectorId={true}
-            {form}
-            onsaved={state.close}
-            progress={state.mode === 'add' ? progress : undefined}
-            onback={state.clearSelection}
-          />
-        {:else}
-          <p class="empty" role="alert">This connector configuration could not be loaded.</p>
-          {#if state.mode === 'add'}<Button variant="soft" type="button" class="connector-catalog-retry-back" onclick={state.clearSelection}>Back</Button>{/if}
-        {/if}
-      {:else if connectors.some((connector) => !connector.isConfigured)}
-        <h3>Choose a connector</h3>
-        <ul aria-label="Available connectors">
-          {#each connectors.filter((connector) => !connector.isConfigured) as connector (connector.id)}
-            <li>
-              <Button variant="unstyled" type="button" onclick={() => onselect(connector.id)}>
-                <ConnectorIcon label={connector.name} dataUrl={connector.iconDataUrl} />
-                <span class="connector-copy">
-                  <strong>{connector.name}</strong>
-                  <span>{connector.description}</span>
-                </span>
-                <span class="arrow" aria-hidden="true">→</span>
-              </Button>
-            </li>
-          {/each}
-        </ul>
+    {#if state.mode === 'add' && !selectedConnector?.configurationFields}
+      {@render progress(selectedConnector ? 2 : 1)}
+    {/if}
+    {#if selectedConnector}
+      {#if selectedConnector.configurationFields}
+        <ConnectorConfigurationForm
+          connector={selectedConnector}
+          fields={selectedConnector.configurationFields}
+          operation="saveConfiguration"
+          {form}
+          onsaved={state.close}
+          progress={state.mode === 'add' ? progress : undefined}
+          onback={state.clearSelection}
+        />
       {:else}
-        <p class="empty">No connectors are available to add.</p>
+        <p class="empty" role="alert">This connector configuration could not be loaded.</p>
+        {#if state.mode === 'add'}<Button variant="soft" type="button" class="connector-catalog-retry-back" onclick={state.clearSelection}>Back</Button>{/if}
       {/if}
-      {#if includesType && !selectedConnector}
-        <div class="stage-actions"><Button type="button" variant="soft" onclick={backToType}>Back</Button></div>
-      {/if}
-    {/snippet}
+    {:else if connectors.some((connector) => !connector.isConfigured)}
+      <h3>Choose a connector</h3>
+      <ul aria-label="Available connectors">
+        {#each connectors.filter((connector) => !connector.isConfigured) as connector (connector.id)}
+          <li>
+            <Button variant="unstyled" type="button" onclick={() => onselect(connector.id)}>
+              <ConnectorIcon label={connector.name} dataUrl={connector.iconDataUrl} />
+              <span class="connector-copy">
+                <strong>{connector.name}</strong>
+                <span>{connector.description}</span>
+              </span>
+              <span class="arrow" aria-hidden="true">→</span>
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="empty">No connectors are available to add.</p>
+    {/if}
+    {#if includesType && !selectedConnector}
+      <div class="stage-actions"><Button type="button" variant="soft" onclick={backToType}>Back</Button></div>
+    {/if}
   </ModalShell>
 {/if}
 

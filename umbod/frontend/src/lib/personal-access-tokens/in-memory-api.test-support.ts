@@ -4,7 +4,7 @@ import { createTokenSchema, type CreatedToken, type CreateToken, type TokenMetad
 export class InMemoryPersonalAccessTokens implements PersonalAccessTokensPort, PersonalAccessTokensApi {
   readonly tokens = this;
   rows: TokenMetadata[] = [];
-  failure: unknown = undefined;
+  failure: Error | undefined;
   createCalls = 0;
   listCalls = 0;
   beforeCreate: () => Promise<void> = async (): Promise<void> => {};

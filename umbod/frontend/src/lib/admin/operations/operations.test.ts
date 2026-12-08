@@ -79,6 +79,42 @@ describe('typed browser administration operations', () => {
     expect(result).toBeInstanceOf(OperationFailure);
     expect(result).toMatchObject({ status: 503, data: { authoritativeActivationResponse: { tools: [{ tool_id: 'invoice', activation_status: 'disabled' }] } } });
   });
+  test.each([
+    {
+      operation: 'savePromptActivations',
+      field: 'promptActivations',
+      entries: [{ promptId: 'draft summary', activationStatus: 'enabled' }],
+      body: { prompts: [{ prompt_id: 'draft summary', activation_status: 'enabled' }] }
+    },
+    {
+      operation: 'saveResourceActivations',
+      field: 'resourceActivations',
+      entries: [{ resourceId: 'urn:reports:summary', activationStatus: 'disabled', kind: 'resource' }],
+      body: { resources: [{ resource_id: 'urn:reports:summary', activation_status: 'disabled', kind: 'resource' }] }
+    }
+  ] as const)('preserves string identifiers in $operation', async ({ operation, field, entries, body }): Promise<void> => {
+    const transport = new InMemoryOperationTransport([{ connector_id: 'billing', ...body }]);
+    const data = form({ connectorId: 'billing', [field]: JSON.stringify(entries) });
+    const result = await connectorsOperations[operation](new AdminApi(transport), data);
+    expect(result).toEqual({ status: 'saved', connectorId: 'billing' });
+    expect(transport.requests).toHaveLength(1);
+    expect(transport.requests[0].body).toEqual(body);
+  });
+  test.each([
+    ['saveToolActivations', 'toolActivations', 'operationName'],
+    ['savePromptActivations', 'promptActivations', 'promptId'],
+    ['saveResourceActivations', 'resourceActivations', 'resourceId']
+  ] as const)('rejects malformed entries in %s without making a request', async (operation, field, id): Promise<void> => {
+    const transport = new InMemoryOperationTransport([]);
+    const api = new AdminApi(transport);
+    for (const entries of [[null, 1, {}], [{ [id]: {}, activationStatus: 'enabled', kind: 'resource' }]]) {
+      const data = form({ connectorId: 'billing', [field]: JSON.stringify(entries), invocationPolicies: '{"tools":[]}' });
+      const result = await connectorsOperations[operation](api, data);
+      expect(result).toBeInstanceOf(OperationFailure);
+      expect(result).toMatchObject({ status: 422, data: { status: 'invalid' } });
+    }
+    expect(transport.requests).toHaveLength(0);
+  });
   test('does not turn expired mutations into retryable operational failures', async () => {
     const transport = new InMemoryOperationTransport([new AuthenticationRequiredError()]);
     await expect(connectorsOperations.publish(new AdminApi(transport), form({ connectorId: 'billing' }))).rejects.toBeInstanceOf(AuthenticationRequiredError);

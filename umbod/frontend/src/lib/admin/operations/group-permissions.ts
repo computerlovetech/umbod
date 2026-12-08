@@ -3,14 +3,6 @@ import { type BrowserOperations } from './contracts';
 import { deletePermissionGroup, registerPermissionGroup, updateGroupPermissions } from '#lib/admin/group-permissions-api.js';
 
 import { parseGroupIdFormValue, parsePermissionSetFormValue } from '#lib/admin/group-permissions-forms.js';
-import { z } from 'zod';
-
-const deepLinkValueSchema = z.string().min(1).max(200).regex(/^[^\u0000-\u001F\u007F]+$/);
-const deepLinkQuerySchema = z.object({
-  connector: deepLinkValueSchema,
-  operation: deepLinkValueSchema
-});
-
 export type {
   ConnectorCapability,
   ConnectorPermissionTarget,

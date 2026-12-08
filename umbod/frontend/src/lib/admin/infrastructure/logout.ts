@@ -27,7 +27,7 @@ export class BrowserLogoutNavigation implements LogoutNavigation {
   }
 
   private async navigate(): Promise<void> {
-    let destination = gatewayLogoutUrl;
+    let destination: string;
     try {
       destination = buildLogoutUrl((await this.configuration.get()).logout);
     } catch {

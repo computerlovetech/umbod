@@ -16,9 +16,12 @@ const rankedTool = { tool_name: 'Search', count: 1 };
 const harness = { status: 'available', summary: { outcomes, top_tools: [rankedTool], skill_activations: 4 } } as const;
 const key = { source: 'claude-code-desktop', session_id: ' logs/sub?#%é ' } as const;
 const session = { key, first_seen_at: '2026-11-04T09:10:00+00:00', last_seen_at: '2026-11-05T10:22:33.123456Z', outcomes };
-const sessionReport = { identity_key, session, top_tools: [rankedTool], failed_tools: [rankedTool], has_more_failed_tools: false, skill_activations: 5 };
-const sessionPage = { identity_key, period, sessions: [session], page: { kind: 'more', cursor: 'opaque+%/=?' } };
-const fullOutage = { identity_key, period, harness: unavailable, mcp: unavailable };
+const sessionReportWithoutIdentity = { session, top_tools: [rankedTool], failed_tools: [rankedTool], has_more_failed_tools: false, skill_activations: 5 };
+const sessionPageWithoutIdentity = { period, sessions: [session], page: { kind: 'more', cursor: 'opaque+%/=?' } };
+const fullOutageWithoutIdentity = { period, harness: unavailable, mcp: unavailable };
+const sessionReport = { identity_key, ...sessionReportWithoutIdentity };
+const sessionPage = { identity_key, ...sessionPageWithoutIdentity };
+const fullOutage = { identity_key, ...fullOutageWithoutIdentity };
 
 function setup(request: typeof fetch): ReturnType<typeof createActivityApi> {
   return createActivityApi(browserTransport({
@@ -29,11 +32,6 @@ function setup(request: typeof fetch): ReturnType<typeof createActivityApi> {
 
 function respond(body: unknown, status = 200): ReturnType<typeof vi.fn<typeof fetch>> {
   return vi.fn<typeof fetch>().mockResolvedValue(Response.json(body, { status }));
-}
-
-function withoutIdentity<T extends { identity_key: string }>(value: T): Omit<T, 'identity_key'> {
-  const { identity_key: _identityKey, ...summary } = value;
-  return summary;
 }
 
 describe('activity API transport', () => {
@@ -176,12 +174,12 @@ describe('activity API transport', () => {
   });
 
   test('requires an account identity on every Activity response', async (): Promise<void> => {
-    const overview = withoutIdentity({ ...fullOutage, harness });
+    const overview = { ...fullOutageWithoutIdentity, harness };
 
     await expect(setup(respond(overview)).overview(7)).rejects.toMatchObject({ direction: 'inbound' });
-    await expect(setup(respond(withoutIdentity(fullOutage), 503)).overview(7)).rejects.toMatchObject({ status: 503 });
-    await expect(setup(respond(withoutIdentity(sessionPage))).sessions({})).rejects.toMatchObject({ direction: 'inbound' });
-    await expect(setup(respond(withoutIdentity(sessionReport))).session(key)).rejects.toMatchObject({ direction: 'inbound' });
+    await expect(setup(respond(fullOutageWithoutIdentity, 503)).overview(7)).rejects.toMatchObject({ status: 503 });
+    await expect(setup(respond(sessionPageWithoutIdentity)).sessions({})).rejects.toMatchObject({ direction: 'inbound' });
+    await expect(setup(respond(sessionReportWithoutIdentity)).session(key)).rejects.toMatchObject({ direction: 'inbound' });
   });
 
   test('preserves transport failures on authenticated routes', async (): Promise<void> => {

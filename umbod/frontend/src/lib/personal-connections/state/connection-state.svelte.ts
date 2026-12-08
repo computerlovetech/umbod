@@ -216,7 +216,9 @@ export class ConnectionState implements PersonalConnectionController {
     this.authorizationOpened = false;
     try {
       reserved?.close();
-    } catch {}
+    } catch {
+      return;
+    }
   };
 
   private reserveAuthorizationWindow = (): AuthorizationWindow | null => {
@@ -230,6 +232,14 @@ export class ConnectionState implements PersonalConnectionController {
   private navigateAuthorizationWindow = (reserved: AuthorizationWindow | null, url: string): boolean => {
     try {
       return reserved?.navigate(url) ?? false;
+    } catch {
+      return false;
+    }
+  };
+
+  private focusAuthorizationWindow = (): boolean => {
+    try {
+      return this.authorizationWindow?.focus() ?? false;
     } catch {
       return false;
     }
@@ -394,13 +404,11 @@ export class ConnectionState implements PersonalConnectionController {
 
   continueSignIn = (): void => {
     if (!this.active || !this.selection.enabled || !this.attempt || !this.authorizationUrl || this.busy || this.needsRefresh) return;
-    try {
-      if (this.authorizationWindow?.focus()) {
-        this.authorizationOpened = true;
-        if (this.error === authorizationWindowUnavailableMessage) this.error = '';
-        return;
-      }
-    } catch {}
+    if (this.focusAuthorizationWindow()) {
+      this.authorizationOpened = true;
+      if (this.error === authorizationWindowUnavailableMessage) this.error = '';
+      return;
+    }
     this.closeAuthorizationWindow();
     const reserved = this.reserveAuthorizationWindow();
     this.authorizationWindow = reserved;
@@ -433,7 +441,7 @@ export class ConnectionState implements PersonalConnectionController {
           this.stopMonitoring();
           this.needsRefresh = true;
           this.error = 'Sign-in status is unavailable. Check authorization status before continuing.';
-          try { await this.readDetails(revision); } catch {}
+          await this.readDetails(revision).catch((): void => undefined);
           await this.notifyChanged(revision);
         } else {
           this.readFailures++;

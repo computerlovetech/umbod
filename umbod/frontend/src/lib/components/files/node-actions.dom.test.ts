@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { deferred, fileId, filesystemFixture, folderId, rootId } from '#lib/files/fixtures.test-support.js';
 import { InMemoryFilesApi } from '#lib/files/infrastructure/in-memory-api.test-support.js';
 import { FilesState } from '#lib/files/state/files-state.svelte.js';

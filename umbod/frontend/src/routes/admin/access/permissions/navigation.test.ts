@@ -14,7 +14,7 @@ beforeEach(() => {
 describe('group permissions navigation', () => {
   test.each([['billing', 'list'], ['team/billing ?#', 'list items+details'], ['a'.repeat(200), 'b'.repeat(200)]])('parses deep links: %s', (connectorId, operationId): void => {
     const query = new URLSearchParams({ connector: connectorId, operation: operationId });
-    const route = new GroupPermissionsRouteState(() => new URL('https://umbod.test/admin/access/permissions/connectors?' + query));
+    const route = new GroupPermissionsRouteState(() => new URL('https://umbod.test/admin/access/permissions/connectors?' + query.toString()));
     expect(route.initialTarget).toEqual({ connectorId, operationId });
     expect(route.backHref).toBe('/admin/openapi-connectors/' + encodeURIComponent(connectorId));
   });

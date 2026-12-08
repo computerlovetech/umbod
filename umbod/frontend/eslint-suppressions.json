@@ -5,16 +5,8 @@
     }
   },
   "src/lib/acceptance/admin-openapi-connector-milestone-3.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 4
-    }
-  },
-  "src/lib/acceptance/admin-openapi-connector-milestone-5.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "src/lib/admin/agent-tokens/http-route.test.ts": {
@@ -37,20 +29,12 @@
       "count": 1
     }
   },
-  "src/lib/admin/analytics/in-memory.test-support.ts": {
-    "@typescript-eslint/only-throw-error": {
-      "count": 1
-    }
-  },
   "src/lib/admin/analytics/query-draft.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 2
     }
   },
   "src/lib/admin/capability-descriptions.spec.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -64,12 +48,6 @@
     "@typescript-eslint/no-base-to-string": {
       "count": 1
     },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    },
     "@typescript-eslint/require-await": {
       "count": 9
     }
@@ -80,9 +58,6 @@
     }
   },
   "src/lib/admin/downstream-mcp-connectors.spec.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -96,9 +71,6 @@
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -106,12 +78,6 @@
   "src/lib/admin/group-permissions-api.spec.ts": {
     "@typescript-eslint/no-base-to-string": {
       "count": 5
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
     },
     "@typescript-eslint/require-await": {
       "count": 10
@@ -127,11 +93,6 @@
       "count": 5
     }
   },
-  "src/lib/admin/infrastructure/logout.ts": {
-    "no-useless-assignment": {
-      "count": 1
-    }
-  },
   "src/lib/admin/infrastructure/public-configuration.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -141,9 +102,6 @@
     }
   },
   "src/lib/admin/infrastructure/transport.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
     }
@@ -162,9 +120,6 @@
     "@typescript-eslint/no-base-to-string": {
       "count": 2
     },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
@@ -173,17 +128,11 @@
     }
   },
   "src/lib/admin/openapi-connectors-api.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 4
-    },
     "@typescript-eslint/require-await": {
       "count": 9
     }
   },
   "src/lib/admin/operations/browser-submit.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
     },
@@ -207,29 +156,12 @@
   },
   "src/lib/admin/operations/connectors.ts": {
     "@typescript-eslint/no-base-to-string": {
-      "count": 12
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 3
+      "count": 10
     }
   },
   "src/lib/admin/operations/downstream-mcp-connectors.ts": {
     "@typescript-eslint/no-base-to-string": {
       "count": 32
-    }
-  },
-  "src/lib/admin/operations/group-permissions.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
-    "no-control-regex": {
-      "count": 1
     }
   },
   "src/lib/admin/operations/openapi-connectors.ts": {
@@ -260,9 +192,6 @@
   "src/lib/admin/personal-mcp-servers/http-route.test.ts": {
     "@typescript-eslint/no-base-to-string": {
       "count": 6
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     },
     "@typescript-eslint/require-await": {
       "count": 1
@@ -333,11 +262,6 @@
       "count": 3
     }
   },
-  "src/lib/agent-behaviour/state/agent-behaviour.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/agent-behaviour/AgentBehaviourView.svelte": {
     "svelte/no-navigation-without-resolve": {
       "count": 1
@@ -354,13 +278,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 26
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    },
-    "@typescript-eslint/restrict-template-expressions": {
-      "count": 1
+      "count": 25
     }
   },
   "src/lib/components/admin/agent-behaviour/ConfigurationView.svelte": {
@@ -380,12 +298,6 @@
     }
   },
   "src/lib/components/admin/agent-behaviour/agent-behaviour.dom.test.ts": {
-    "@typescript-eslint/await-thenable": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/unbound-method": {
       "count": 1
     }
@@ -395,10 +307,7 @@
       "count": 6
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 9
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
+      "count": 8
     },
     "svelte/no-navigation-without-resolve": {
       "count": 1
@@ -430,9 +339,6 @@
     }
   },
   "src/lib/components/admin/connectors/AddConnector.svelte": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "svelte/no-navigation-without-resolve": {
       "count": 3
     }
@@ -442,25 +348,12 @@
       "count": 2
     }
   },
-  "src/lib/components/admin/connectors/ConnectorCatalogModal.svelte": {
-    "svelte/no-useless-children-snippet": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/connectors/ConnectorConfigurationForm.svelte": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/connectors/ConnectorList.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 6
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 11
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     },
     "svelte/no-navigation-without-resolve": {
       "count": 1
@@ -490,12 +383,6 @@
     }
   },
   "src/lib/components/admin/connectors/add-connector.dom.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -503,11 +390,6 @@
   "src/lib/components/admin/connectors/connector-list-state.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 3
-    }
-  },
-  "src/lib/components/admin/connectors/connector-refresh.dom.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 6
     }
   },
   "src/lib/components/admin/connectors/invocation-policy-draft-state.svelte.ts": {
@@ -523,11 +405,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpSetupModal.svelte": {
-    "svelte/no-useless-children-snippet": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 13
@@ -538,17 +415,11 @@
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 8
     },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    },
     "svelte/no-navigation-without-resolve": {
       "count": 1
     }
   },
   "src/lib/components/admin/downstream-mcp-connectors/downstream-mcp-publication.dom.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    },
     "@typescript-eslint/unbound-method": {
       "count": 24
     }
@@ -582,9 +453,6 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 1
-    },
-    "svelte/no-useless-children-snippet": {
-      "count": 1
     }
   },
   "src/lib/components/admin/filesystem/NamespaceManagement.svelte": {
@@ -592,10 +460,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
+      "count": 9
     }
   },
   "src/lib/components/admin/filesystem/NamespacePermissions.svelte": {
@@ -621,18 +486,7 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/group-permissions/GroupPermissionsWorkspace.svelte": {
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/group-permissions/group-permissions-catalogue.dom.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -661,9 +515,6 @@
     }
   },
   "src/lib/components/admin/group-permissions/group-permissions-state.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 3
     },
@@ -679,9 +530,6 @@
   "src/lib/components/admin/groups/GroupFormModal.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 2
-    },
-    "svelte/no-useless-children-snippet": {
-      "count": 1
     }
   },
   "src/lib/components/admin/groups/GroupsManager.svelte": {
@@ -689,15 +537,9 @@
       "count": 3
     },
     "@typescript-eslint/no-unsafe-member-access": {
-      "count": 10
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
+      "count": 9
     },
     "svelte/no-navigation-without-resolve": {
-      "count": 1
-    },
-    "svelte/no-useless-children-snippet": {
       "count": 1
     }
   },
@@ -713,15 +555,7 @@
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 10
     },
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "svelte/no-navigation-without-resolve": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/OpenApiConnectorSetupModal.svelte": {
-    "svelte/no-useless-children-snippet": {
       "count": 1
     }
   },
@@ -736,9 +570,6 @@
     }
   },
   "src/lib/components/admin/openapi-connectors/openapi-connector-list-state.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 8
     }
@@ -753,9 +584,6 @@
   },
   "src/lib/components/admin/openapi-connectors/openapi-connector-setup-state.test.ts": {
     "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
       "count": 1
     },
     "@typescript-eslint/require-await": {
@@ -812,9 +640,6 @@
     }
   },
   "src/lib/components/admin/personal-mcp-servers/PolicyFields.svelte": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
-    },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 4
     }
@@ -833,11 +658,6 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 2
-    }
-  },
-  "src/lib/components/admin/personal-mcp-servers/personal-server-discovery-state.svelte.ts": {
-    "@typescript-eslint/no-unused-expressions": {
-      "count": 1
     }
   },
   "src/lib/components/admin/personal-mcp-servers/personal-server-discovery-state.test.ts": {
@@ -896,25 +716,12 @@
       "count": 3
     }
   },
-  "src/lib/components/admin/portable-connectors/PortableConnectorRevisionReview.svelte": {
-    "svelte/no-useless-children-snippet": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/portable-connectors/PortableConnectorWorkspace.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 5
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 5
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/portable-connectors/portable-configuration-state.svelte.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
     }
   },
   "src/lib/components/admin/portable-connectors/portable-connector-configuration.dom.test.ts": {
@@ -944,9 +751,6 @@
     }
   },
   "src/lib/components/admin/portable-connectors/portable-runtime-state.svelte.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "svelte/prefer-svelte-reactivity": {
       "count": 1
     }
@@ -959,11 +763,6 @@
   "src/lib/components/admin/shared/ButtonLink.svelte": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
-    }
-  },
-  "src/lib/components/admin/shared/admin-configuration-field.test.ts": {
-    "no-useless-escape": {
-      "count": 1
     }
   },
   "src/lib/components/admin/shared/button.dom.test.ts": {
@@ -1038,27 +837,12 @@
       "count": 10
     }
   },
-  "src/lib/components/dashboard/ConnectorDetail.svelte": {
-    "svelte/no-useless-children-snippet": {
-      "count": 1
-    }
-  },
   "src/lib/components/dashboard/ConnectorWorkspace.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 4
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 9
-    }
-  },
-  "src/lib/components/dashboard/ConnectorsPage.svelte": {
-    "svelte/no-useless-children-snippet": {
-      "count": 1
-    }
-  },
-  "src/lib/components/dashboard/connectors-identity.dom.test.ts": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 2
     }
   },
   "src/lib/components/dashboard/dashboard-identity.dom.test.ts": {
@@ -1076,17 +860,9 @@
       "count": 1
     }
   },
-  "src/lib/components/files/FileUploadForm.svelte": {
-    "svelte/no-useless-mustaches": {
-      "count": 1
-    }
-  },
   "src/lib/components/files/FilesContent.svelte": {
     "svelte/no-navigation-without-resolve": {
       "count": 2
-    },
-    "svelte/no-useless-children-snippet": {
-      "count": 1
     }
   },
   "src/lib/components/files/FilesLocations.svelte": {
@@ -1101,21 +877,6 @@
   },
   "src/lib/components/files/FilesPage.svelte": {
     "svelte/no-navigation-without-resolve": {
-      "count": 1
-    }
-  },
-  "src/lib/components/files/NodeActions.svelte": {
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
-    }
-  },
-  "src/lib/components/files/NodeDetailsDialog.svelte": {
-    "svelte/no-useless-mustaches": {
-      "count": 1
-    }
-  },
-  "src/lib/components/files/NodeSharingDialog.svelte": {
-    "svelte/no-useless-mustaches": {
       "count": 1
     }
   },
@@ -1136,16 +897,6 @@
   },
   "src/lib/components/files/files-route-navigation.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
-  "src/lib/components/files/node-actions-state.svelte.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    }
-  },
-  "src/lib/components/files/node-actions.dom.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
       "count": 1
     }
   },
@@ -1242,11 +993,6 @@
       "count": 3
     }
   },
-  "src/lib/components/settings/PersonalTokenDialog.svelte": {
-    "svelte/no-useless-mustaches": {
-      "count": 1
-    }
-  },
   "src/lib/components/settings/SettingsFrame.svelte": {
     "svelte/no-navigation-without-resolve": {
       "count": 2
@@ -1293,9 +1039,6 @@
     },
     "@typescript-eslint/no-unsafe-call": {
       "count": 9
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
     }
   },
   "src/lib/components/shared/workspace/QueryPanel.svelte": {
@@ -1314,11 +1057,6 @@
     },
     "svelte/no-navigation-without-resolve": {
       "count": 4
-    }
-  },
-  "src/lib/components/shared/workspace/workspace-sidebar.dom.test.ts": {
-    "@typescript-eslint/no-non-null-asserted-optional-chain": {
-      "count": 1
     }
   },
   "src/lib/components/workspace/LocalModeControl.svelte": {
@@ -1352,9 +1090,6 @@
     }
   },
   "src/lib/files/browse-api.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    },
     "@typescript-eslint/require-await": {
       "count": 14
     }
@@ -1451,20 +1186,12 @@
       "count": 1
     }
   },
-  "src/lib/files/state/navigation-state.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 2
-    }
-  },
   "src/lib/files/state/new-folder-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 2
     }
   },
   "src/lib/files/state/page-drop-state.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "@typescript-eslint/unbound-method": {
       "count": 1
     }
@@ -1522,11 +1249,6 @@
       "count": 2
     }
   },
-  "src/lib/identity-directory/observation-coordinator.ts": {
-    "no-empty": {
-      "count": 1
-    }
-  },
   "src/lib/insights/activity/activity-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 1
@@ -1543,9 +1265,6 @@
     }
   },
   "src/lib/insights/activity/infrastructure/activity-api.test.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -1559,9 +1278,6 @@
     }
   },
   "src/lib/personal-access-tokens/in-memory-api.test-support.ts": {
-    "@typescript-eslint/only-throw-error": {
-      "count": 3
-    },
     "@typescript-eslint/require-await": {
       "count": 2
     }
@@ -1579,15 +1295,7 @@
       "count": 1
     }
   },
-  "src/lib/personal-connections/infrastructure/browser-authorization-browser.ts": {
-    "no-empty": {
-      "count": 1
-    }
-  },
   "src/lib/personal-connections/infrastructure/in-memory-api.ts": {
-    "@typescript-eslint/no-unused-vars": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 10
     }
@@ -1603,9 +1311,6 @@
   "src/lib/personal-connections/state/connection-state.svelte.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
-    },
-    "no-empty": {
-      "count": 3
     },
     "svelte/prefer-svelte-reactivity": {
       "count": 1
@@ -1659,25 +1364,6 @@
       "count": 1
     }
   },
-  "src/routes/+error.svelte": {
-    "svelte/valid-prop-names-in-kit-pages": {
-      "count": 1
-    }
-  },
-  "src/routes/+layout.svelte": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-call": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 3
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
   "src/routes/admin/(agent-insights)/insights/agent-behaviour/+page.svelte": {
     "svelte/no-navigation-without-resolve": {
       "count": 1
@@ -1691,17 +1377,6 @@
   "src/routes/admin/(connector-workspace)/connectors/+page.svelte": {
     "svelte/no-navigation-without-resolve": {
       "count": 2
-    },
-    "svelte/no-unused-props": {
-      "count": 1
-    }
-  },
-  "src/routes/admin/(connector-workspace)/connectors/landing.test.ts": {
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    },
-    "@typescript-eslint/require-await": {
-      "count": 1
     }
   },
   "src/routes/admin/(connector-workspace)/openapi-connectors/+page.svelte": {
@@ -1710,9 +1385,6 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 6
-    },
-    "svelte/no-unused-props": {
-      "count": 1
     }
   },
   "src/routes/admin/(connector-workspace)/portable-connectors/+page.svelte": {
@@ -1725,17 +1397,9 @@
       "count": 1
     }
   },
-  "src/routes/admin/access/permissions/navigation.test.ts": {
-    "@typescript-eslint/restrict-plus-operands": {
-      "count": 1
-    }
-  },
   "src/routes/admin/connectors/[connectorId]/configuration/+page.svelte": {
     "svelte/no-navigation-without-resolve": {
       "count": 2
-    },
-    "svelte/no-unused-props": {
-      "count": 1
     }
   },
   "src/routes/admin/layout.test.ts": {

@@ -126,7 +126,7 @@
 {#if state.operations.message}<p role="alert" class="feedback">{state.operations.message} <a href={accessPaths.connectors}>Permissions</a></p>{/if}
 {#if state.operations.blocked}<Button onclick={state.operations.reload}>Reload servers</Button>{/if}
 {#if !state.operations.blocked}
-<UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" rowForItem={(item) => item} onselect={(connector) => state.selectConnector(connector.id)}>
+<UnifiedConnectorWorkspace kind="mcp" items={sidebarConnectors} selectedId={selected?.connector_id} {unifiedRows} {unavailableKinds} detailLabel="Selected MCP connector detail" rowForItem={(item: UnifiedConnectorRow) => item} onselect={(connector) => state.selectConnector(connector.id)}>
    {#snippet actions(item)}
     {#if selected && item.id === selected.connector_id}
       <AdminSidebarActionMenu open={state.menuOpen} label={`Open actions for ${item.name}`} tooltip="Connector actions" onopenchange={state.setMenuOpen}>

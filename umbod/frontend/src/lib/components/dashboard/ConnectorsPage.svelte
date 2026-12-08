@@ -54,7 +54,6 @@
   {#snippet identity()}
     <h1 id="connectors-heading" class="admin-title">Connectors</h1>
   {/snippet}
-  {#snippet children()}
   <section aria-labelledby="connectors-heading" aria-busy={state.phase === 'loading' || state.refreshing}>
     {#if state.catalogueError}
       <div class="feedback" role="alert">
@@ -85,7 +84,6 @@
       <ConnectorWorkspace {state} />
     {/if}
   </section>
-  {/snippet}
 </PageContainer>
 
 <style>

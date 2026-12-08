@@ -20,7 +20,7 @@
 
 <div class="fields">
   <Select id={`${idPrefix}-client-kind`} label="OAuth application setup" options={clientOptions} value={form.clientSelection} onchange={onClientSelection ?? form.setKind} />
-  {#if proposal}<p>Discovered issuer: <code>{proposal.issuer}</code></p><Button variant="secondary" onclick={(): void => form.set('issuer', proposal!.issuer)}>Use discovered issuer</Button>{/if}
+  {#if proposal}<p>Discovered issuer: <code>{proposal.issuer}</code></p><Button variant="secondary" onclick={(): void => form.set('issuer', proposal.issuer)}>Use discovered issuer</Button>{/if}
   {#if !form.automatic}
     <AdminConfigurationField id={`${idPrefix}-issuer`} name="issuer" label="Exact HTTPS issuer URL" type="url" placeholder="https://auth.example.com" readonly={!!discoveredIssuer} value={discoveredIssuer ?? form.issuer} required oninput={(event) => form.set('issuer', (event.currentTarget as HTMLInputElement).value)} />
   {/if}
@@ -39,7 +39,7 @@
     {@render scopes()}
   {:else}
     <AdminConfigurationField id={`${idPrefix}-scopes`} name="scopes" label="Requested scopes" placeholder="Space-separated scope tokens" value={form.scopes} oninput={(event) => form.set('scopes', (event.currentTarget as HTMLInputElement).value)} />
-    {#if proposal?.scopes.length}<Button variant="secondary" onclick={() => form.set('scopes', proposal!.scopes.join(' '))}>Use selected scopes</Button>{/if}
+    {#if proposal?.scopes.length}<Button variant="secondary" onclick={() => form.set('scopes', proposal.scopes.join(' '))}>Use selected scopes</Button>{/if}
   {/if}
 </div>
 

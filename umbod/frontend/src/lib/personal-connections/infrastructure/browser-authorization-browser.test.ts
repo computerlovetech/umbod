@@ -56,9 +56,10 @@ describe('sign-in loading window', () => {
     expect(browserAuthorizationBrowser().reserve('Calendar')).toBeNull();
   });
 
-  test('render failure closes the unused window and preserves fallback', (): void => {
+  test.each([false, true])('render failure preserves fallback when closing also fails: %s', (closeFails): void => {
     const { popup } = setup(false);
     vi.spyOn(popup.document.head, 'replaceChildren').mockImplementation((): never => { throw new Error('Unavailable'); });
+    if (closeFails) popup.close.mockImplementation((): never => { throw new Error('Cannot close'); });
     expect(browserAuthorizationBrowser().reserve('Calendar')).toBeNull();
     expect(popup.close).toHaveBeenCalledOnce();
   });

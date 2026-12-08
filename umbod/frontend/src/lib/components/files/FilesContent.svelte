@@ -112,116 +112,114 @@
     </div>
     {/if}
   {/snippet}
-  {#snippet children()}
-<AdminSplitWorkspace ariaLabel="Files workspace" sidebarLabel="Locations" sidebarHeading="Locations" mobileSidebar detailLabel="Files content" --split-workspace-detail-padding="0">
-  {#snippet sidebar()}
-    <FilesLocations {state} {signIn} />
-  {/snippet}
-  {#snippet detail()}
-    {#if state.atSharedWithMe && state.phase === 'loading'}<p class="empty-folder" role="status">Loading Shared with me…</p>
-    {:else if state.contentLoading}<p class="visually-hidden" role="status">{state.phase === 'loading' ? 'Loading files…' : 'Loading preview…'}</p>{/if}
-    <div class="files-view">
-    <DelayedLoadingOverlay active={state.contentLoading} label={state.phase === 'loading' ? 'Loading files…' : 'Loading preview…'}>
-    <div aria-busy={state.contentLoading} inert={state.contentLoading}>
-<p class="upload-status" role="status" aria-atomic="true">{upload.pending ? 'Uploading file…' : upload.status}</p>
+  <AdminSplitWorkspace ariaLabel="Files workspace" sidebarLabel="Locations" sidebarHeading="Locations" mobileSidebar detailLabel="Files content" --split-workspace-detail-padding="0">
+    {#snippet sidebar()}
+      <FilesLocations {state} {signIn} />
+    {/snippet}
+    {#snippet detail()}
+      {#if state.atSharedWithMe && state.phase === 'loading'}<p class="empty-folder" role="status">Loading Shared with me…</p>
+      {:else if state.contentLoading}<p class="visually-hidden" role="status">{state.phase === 'loading' ? 'Loading files…' : 'Loading preview…'}</p>{/if}
+      <div class="files-view">
+        <DelayedLoadingOverlay active={state.contentLoading} label={state.phase === 'loading' ? 'Loading files…' : 'Loading preview…'}>
+          <div aria-busy={state.contentLoading} inert={state.contentLoading}>
+            <p class="upload-status" role="status" aria-atomic="true">{upload.pending ? 'Uploading file…' : upload.status}</p>
 
-{#if state.mutationNotice}<p role="status">{state.mutationNotice}</p>{/if}
-<p class="drag-status" role="status" aria-atomic="true">{state.dragMove.status}</p>
-{#if state.dragMove.error}<p role="alert">{state.dragMove.error}</p>{/if}
-{#if state.dragMove.needsReload}<Button variant="secondary" onclick={state.dragMove.reload} disabled={state.dragMove.pending}>Reload folder</Button>{/if}
+            {#if state.mutationNotice}<p role="status">{state.mutationNotice}</p>{/if}
+            <p class="drag-status" role="status" aria-atomic="true">{state.dragMove.status}</p>
+            {#if state.dragMove.error}<p role="alert">{state.dragMove.error}</p>{/if}
+            {#if state.dragMove.needsReload}<Button variant="secondary" onclick={state.dragMove.reload} disabled={state.dragMove.pending}>Reload folder</Button>{/if}
 
-{#if state.phase !== 'ready' && state.phase !== 'loading'}
-  <p role="alert">{state.phase === 'denied' ? "You don't have access to this location." : state.phase === 'sign-in' ? 'Sign in to view files.' : state.phase === 'missing' ? 'This location is unavailable.' : state.atSharedWithMe ? "Couldn't load Shared with me." : "Couldn't load files."}</p>
-  {#if state.phase === 'sign-in'}
-    <Button variant="secondary" onclick={signIn}>Sign in</Button>
-  {:else}
-    <Button variant="secondary" onclick={folder.reload}>Retry</Button>
-  {/if}
-{/if}
-{#if state.node?.kind === 'directory' || state.atSharedWithMe && state.phase === 'ready'}
-    {#if !state.atSharedWithMe}
-    <div class="directory-tools">
-    {#if !upload.available && upload.error}<p role="alert">{upload.error}</p>{/if}
-    {#if state.uploadAvailability === 'sign-in'}
-      <p class="availability-error">Sign in to check upload availability. <Button variant="quiet" size="compact" onclick={signIn}>Sign in</Button></p>
-    {/if}
-    {#if upload.open && upload.available}<FileUploadForm state={upload} destination={state.locationName} {signIn} />{/if}
-    {#if folder.open}<NewFolderForm state={folder} />{/if}
-    </div>
-    {/if}
-    {#if state.children.length === 0}
-      <p class="empty-folder" role="status">{state.atSharedWithMe ? 'Nothing has been shared with you yet.' : 'This folder is empty.'}</p>
-    {:else}
-      <div class="items">
-        <table role="table" aria-label={state.atSharedWithMe ? 'Files and folders shared with me' : 'Files and folders'}>
-          <colgroup><col /><col class="type-column" /><col class="updated-column" />{#if !state.atSharedWithMe}<col class="actions-column" />{/if}</colgroup>
-          <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Updated</th>{#if !state.atSharedWithMe}<th scope="col" class="row-actions">Actions</th>{/if}</tr></thead>
-          <tbody role="rowgroup">
-            {#each state.children as item (item.id)}
-              {@const deletion = state.rowDeletion.controllers.get(item.id)}
-              {@const editing = state.rowEditing.controllers.get(item.id)}
-              {@const presentation = state.nodePresentation(item)}
-              <tr role="row" class={['item-row', presentation.isHome && 'home-row', state.dragMove.isSource(item.id) && 'drag-source', state.dragMove.isTarget(item.id) && 'drop-target']} draggable={state.dragMove.canDrag(item.id)} {@attach state.dragMove.attachRow(item.id)} ondragstart={(event) => state.dragMove.start(item.id, event)} ondragover={(event) => state.dragMove.over(item.id, event)} ondragleave={(event) => state.dragMove.leave(item.id, event)} ondrop={(event) => state.dragMove.drop(item.id, event)}>
-                <td role="cell" class="name-cell">
-                  <div class="row-name"><a class="item-name" href={state.childHref(item.id)} title={presentation.name} draggable="false">
-                    <FileTypeIcon kind={presentation.iconKind} name={presentation.name} contentType={item.metadata.content_type} />
-                    <span class="item-name-label">{presentation.name}</span>
-                  </a><PermissionBadge permissions={item.permissions} /></div>
-                </td>
-                <td role="cell" class="type-cell">{item.kind === 'directory' ? 'Folder' : 'File'}</td>
-                <td role="cell" class="updated-cell"><time datetime={item.updated_at} title={item.updated_at}>{updatedAt(item.updated_at)}</time></td>
-                {#if !state.atSharedWithMe}
-                <td role="cell" class="row-actions">
-                  {#if editing}<NodeActions disabled={state.phase !== 'ready'} contextKey={state.navigationVersion} update={editing.update} description={editing.description} name={presentation.name} displayName={presentation.isHome ? presentation.name : undefined} node={state.nodeForDetails(item)} sharing={state.sharing} {deletion} onconfirm={() => { void state.rowDeletion.confirm(item.id); }} {signIn} />{/if}
-                  {#if item.kind === 'file' && deletion}
-                    {#if deletion.pending}<span class="visually-hidden" role="status">Deleting “{item.name}”…</span>{/if}
-                    {#if deletion.message}<p role="alert">{deletion.message}</p>{/if}
-                    {#if deletion.needsReload}<Button variant="secondary" {@attach state.rowDeletion.attachRecovery(item.id)} onclick={deletion.reconcile} disabled={deletion.pending}>Reload folder</Button>{/if}
-                    {#if deletion.signInRequired}<Button variant="secondary" onclick={signIn}>Sign in</Button>{/if}
+            {#if state.phase !== 'ready' && state.phase !== 'loading'}
+              <p role="alert">{state.phase === 'denied' ? "You don't have access to this location." : state.phase === 'sign-in' ? 'Sign in to view files.' : state.phase === 'missing' ? 'This location is unavailable.' : state.atSharedWithMe ? "Couldn't load Shared with me." : "Couldn't load files."}</p>
+              {#if state.phase === 'sign-in'}
+                <Button variant="secondary" onclick={signIn}>Sign in</Button>
+              {:else}
+                <Button variant="secondary" onclick={folder.reload}>Retry</Button>
+              {/if}
+            {/if}
+            {#if state.node?.kind === 'directory' || state.atSharedWithMe && state.phase === 'ready'}
+              {#if !state.atSharedWithMe}
+                <div class="directory-tools">
+                  {#if !upload.available && upload.error}<p role="alert">{upload.error}</p>{/if}
+                  {#if state.uploadAvailability === 'sign-in'}
+                    <p class="availability-error">Sign in to check upload availability. <Button variant="quiet" size="compact" onclick={signIn}>Sign in</Button></p>
                   {/if}
-                </td>
+                  {#if upload.open && upload.available}<FileUploadForm state={upload} destination={state.locationName} {signIn} />{/if}
+                  {#if folder.open}<NewFolderForm state={folder} />{/if}
+                </div>
+              {/if}
+              {#if state.children.length === 0}
+                <p class="empty-folder" role="status">{state.atSharedWithMe ? 'Nothing has been shared with you yet.' : 'This folder is empty.'}</p>
+              {:else}
+                <div class="items">
+                  <table role="table" aria-label={state.atSharedWithMe ? 'Files and folders shared with me' : 'Files and folders'}>
+                    <colgroup><col /><col class="type-column" /><col class="updated-column" />{#if !state.atSharedWithMe}<col class="actions-column" />{/if}</colgroup>
+                    <thead><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Updated</th>{#if !state.atSharedWithMe}<th scope="col" class="row-actions">Actions</th>{/if}</tr></thead>
+                    <tbody role="rowgroup">
+                      {#each state.children as item (item.id)}
+                        {@const deletion = state.rowDeletion.controllers.get(item.id)}
+                        {@const editing = state.rowEditing.controllers.get(item.id)}
+                        {@const presentation = state.nodePresentation(item)}
+                        <tr role="row" class={['item-row', presentation.isHome && 'home-row', state.dragMove.isSource(item.id) && 'drag-source', state.dragMove.isTarget(item.id) && 'drop-target']} draggable={state.dragMove.canDrag(item.id)} {@attach state.dragMove.attachRow(item.id)} ondragstart={(event) => state.dragMove.start(item.id, event)} ondragover={(event) => state.dragMove.over(item.id, event)} ondragleave={(event) => state.dragMove.leave(item.id, event)} ondrop={(event) => state.dragMove.drop(item.id, event)}>
+                          <td role="cell" class="name-cell">
+                            <div class="row-name"><a class="item-name" href={state.childHref(item.id)} title={presentation.name} draggable="false">
+                                <FileTypeIcon kind={presentation.iconKind} name={presentation.name} contentType={item.metadata.content_type} />
+                                <span class="item-name-label">{presentation.name}</span>
+                              </a><PermissionBadge permissions={item.permissions} /></div>
+                          </td>
+                          <td role="cell" class="type-cell">{item.kind === 'directory' ? 'Folder' : 'File'}</td>
+                          <td role="cell" class="updated-cell"><time datetime={item.updated_at} title={item.updated_at}>{updatedAt(item.updated_at)}</time></td>
+                          {#if !state.atSharedWithMe}
+                            <td role="cell" class="row-actions">
+                              {#if editing}<NodeActions disabled={state.phase !== 'ready'} contextKey={state.navigationVersion} update={editing.update} description={editing.description} name={presentation.name} displayName={presentation.isHome ? presentation.name : undefined} node={state.nodeForDetails(item)} sharing={state.sharing} {deletion} onconfirm={() => { void state.rowDeletion.confirm(item.id); }} {signIn} />{/if}
+                              {#if item.kind === 'file' && deletion}
+                                {#if deletion.pending}<span class="visually-hidden" role="status">Deleting “{item.name}”…</span>{/if}
+                                {#if deletion.message}<p role="alert">{deletion.message}</p>{/if}
+                                {#if deletion.needsReload}<Button variant="secondary" {@attach state.rowDeletion.attachRecovery(item.id)} onclick={deletion.reconcile} disabled={deletion.pending}>Reload folder</Button>{/if}
+                                {#if deletion.signInRequired}<Button variant="secondary" onclick={signIn}>Sign in</Button>{/if}
+                              {/if}
+                            </td>
+                          {/if}
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+              {/if}
+            {:else if state.node}
+              <section aria-label="File details">
+                {#if state.deletion.pending}<p role="status">Deleting file…</p>{/if}
+                {#if state.deletion.message}<p role="alert">{state.deletion.message}</p>{/if}
+                {#if state.deletion.needsReload}<Button variant="secondary" onclick={state.deletion.reconcile}>{state.deletion.mutationSucceeded ? state.inSharedWithMe ? 'Open Shared with me' : 'Reload parent folder' : 'Reload file'}</Button>{/if}
+                {#if state.deletion.signInRequired}<Button variant="secondary" onclick={signIn}>Sign in</Button>{/if}
+                {#if !state.contentLoading}
+                  <div class="file-preview-surface">
+                    <section class="metadata" aria-label="Metadata">
+                      <dl class="metadata-grid">
+                        <div><dt>Name</dt><dd class="metadata-filename" title={state.node.name}><span class="metadata-icon" aria-hidden="true"><FileTypeIcon kind="file" name={state.node.name} contentType={state.node.metadata.content_type} size={16} /></span><span class="metadata-filename-label">{state.node.name}</span></dd></div>
+                        <div><dt title="Content type">Type</dt><dd title={typeof state.node.metadata.content_type === 'string' ? state.node.metadata.content_type : undefined}><span class="metadata-type-label">{fileTypeIcon('file', state.node.name, state.node.metadata.content_type).label}</span></dd></div>
+                        <div><dt>Updated</dt><dd class="metadata-updated"><time datetime={state.node.updated_at} title={state.node.updated_at}>{updatedAt(state.node.updated_at)}</time></dd></div>
+                      </dl>
+                      <dl class="metadata-attributes">
+                        {#each Object.entries(state.node.metadata.attributes) as [name, value] (name)}
+                          {#if name !== 'description'}<div><dt>{name}</dt><dd>{value}</dd></div>{/if}
+                        {/each}
+                      </dl>
+                    </section>
+                    {#if state.preview}
+                      <div class="preview-document"><FilePreview state={state.preview} {signIn} /></div>
+                    {/if}
+                  </div>
                 {/if}
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-{:else if state.node}
-    <section aria-label="File details">
-      {#if state.deletion.pending}<p role="status">Deleting file…</p>{/if}
-      {#if state.deletion.message}<p role="alert">{state.deletion.message}</p>{/if}
-      {#if state.deletion.needsReload}<Button variant="secondary" onclick={state.deletion.reconcile}>{state.deletion.mutationSucceeded ? state.inSharedWithMe ? 'Open Shared with me' : 'Reload parent folder' : 'Reload file'}</Button>{/if}
-      {#if state.deletion.signInRequired}<Button variant="secondary" onclick={signIn}>Sign in</Button>{/if}
-      {#if !state.contentLoading}
-      <div class="file-preview-surface">
-        <section class="metadata" aria-label="Metadata">
-          <dl class="metadata-grid">
-            <div><dt>Name</dt><dd class="metadata-filename" title={state.node.name}><span class="metadata-icon" aria-hidden="true"><FileTypeIcon kind="file" name={state.node.name} contentType={state.node.metadata.content_type} size={16} /></span><span class="metadata-filename-label">{state.node.name}</span></dd></div>
-            <div><dt title="Content type">Type</dt><dd title={typeof state.node.metadata.content_type === 'string' ? state.node.metadata.content_type : undefined}><span class="metadata-type-label">{fileTypeIcon('file', state.node.name, state.node.metadata.content_type).label}</span></dd></div>
-            <div><dt>Updated</dt><dd class="metadata-updated"><time datetime={state.node.updated_at} title={state.node.updated_at}>{updatedAt(state.node.updated_at)}</time></dd></div>
-          </dl>
-          <dl class="metadata-attributes">
-            {#each Object.entries(state.node.metadata.attributes) as [name, value] (name)}
-              {#if name !== 'description'}<div><dt>{name}</dt><dd>{value}</dd></div>{/if}
-            {/each}
-          </dl>
-        </section>
-        {#if state.preview}
-          <div class="preview-document"><FilePreview state={state.preview} {signIn} /></div>
-        {/if}
-      </div>
-      {/if}
-    </section>
-{/if}
+              </section>
+            {/if}
 
-{#if state.sharing.dialog.open}<NodeSharingDialog state={state.sharing.dialog} {signIn} onSaved={onSharingSaved} />{/if}
-    </div>
-    </DelayedLoadingOverlay>
-    </div>
-  {/snippet}
-</AdminSplitWorkspace>
-  {/snippet}
+            {#if state.sharing.dialog.open}<NodeSharingDialog state={state.sharing.dialog} {signIn} onSaved={onSharingSaved} />{/if}
+          </div>
+        </DelayedLoadingOverlay>
+      </div>
+    {/snippet}
+  </AdminSplitWorkspace>
 </PageContainer>
 
 <style>

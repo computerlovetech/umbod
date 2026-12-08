@@ -489,7 +489,7 @@ describe('personal MCP editing from the action menu', (): void => {
 
     reject(new NetworkError(new Error('private replacement diagnostic')));
     await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('The outcome is unknown'));
-    const message = dialog.querySelector('[role="alert"]')!.textContent!;
+    const message = dialog.querySelector('[role="alert"]')!.textContent;
     expect(operations.locked).toBe(true);
     button('Open actions for Personal server').click();
     await tick();

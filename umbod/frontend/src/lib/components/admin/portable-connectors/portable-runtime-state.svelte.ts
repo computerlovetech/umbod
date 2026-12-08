@@ -1,6 +1,6 @@
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { acknowledgesToolSettings, decodeInvocationPolicyConflicts } from '#lib/admin/tool-activation-reconciliation.js';
-import type { PortableConnectorRuntime, PortableRuntimeDiagnostic, PortableToolActivationBatchRequest, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
+import type { PortableConnectorRuntime, PortableRuntimeDiagnostic, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableAccessFailure, portableEligibilityMessage, type PortableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolSettingsDraft } from './portable-tool-settings-draft.svelte.js';

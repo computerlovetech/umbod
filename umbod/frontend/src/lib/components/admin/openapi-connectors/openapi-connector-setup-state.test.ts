@@ -123,7 +123,7 @@ describe('OpenApiConnectorSetupState', () => {
   });
 
   test.each(['create', 'configure'] as const)('closes %s setup on successful SPA redirect', async (mode) => {
-    const state = new OpenApiConnectorSetupState(vi.fn(async () => response({ configured: false, authentication_type: 'none', masked_token: null })) as typeof fetch);
+    const state = new OpenApiConnectorSetupState(vi.fn(async () => response({ configured: false, authentication_type: 'none', masked_token: null })));
     const trigger = { focus: vi.fn() } as unknown as HTMLElement;
     if (mode === 'create') state.showCreate(trigger); else await state.showConfigure(trigger, 'billing', 'Billing', 'billing', 'Manage billing');
     state.beginSubmit();

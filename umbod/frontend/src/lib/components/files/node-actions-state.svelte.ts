@@ -37,7 +37,7 @@ export class NodeActionsState {
 
   closeDetails = (): void => { this.detailsId = undefined; };
 
-  attachDetails = (_element: HTMLElement): (() => void) => this.closeDetails;
+  attachDetails = (): (() => void) => this.closeDetails;
 
   get busy(): boolean { return this.inputs().disabled === true || this.inputs().update.pending || this.inputs().description.pending || this.inputs().deletion?.pending === true; }
   get canShare(): boolean {
@@ -57,7 +57,7 @@ export class NodeActionsState {
     return (): void => { this.element = undefined; };
   };
 
-  restoreAfterDialog = (_element: HTMLElement): (() => void) => (): void => {
+  restoreAfterDialog = (): (() => void) => (): void => {
     queueMicrotask((): void => {
       const trigger = this.element?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
       if (trigger?.isConnected) trigger.focus();

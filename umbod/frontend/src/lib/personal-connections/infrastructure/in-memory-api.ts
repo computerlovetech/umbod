@@ -88,8 +88,8 @@ export class InMemoryPersonalConnectionsApi implements PersonalConnectionsApi {
   };
 
   private view = (attempt: StartAttempt): Attempt => {
-    const { authorization_url: unused, ...view } = attempt;
-    return attemptSchema.parse(view);
+    const { attempt_id, status, expires_at } = attempt;
+    return attemptSchema.parse({ attempt_id, status, expires_at });
   };
 
   private invalidateAttempt = (id: string): void => {

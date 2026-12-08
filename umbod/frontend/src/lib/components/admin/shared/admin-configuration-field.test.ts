@@ -43,7 +43,7 @@ describe('AdminConfigurationField', () => {
     expect(body).toContain('placeholder="https://example.com"');
     expect(body).toContain('aria-describedby="external-error endpoint-helper"');
     expect(body).toContain('aria-invalid="true"');
-    expect(body).toMatch(/<p class="helper[^\"]*" id="endpoint-helper">Enter a secure endpoint.<\/p>/);
+    expect(body).toMatch(/<p class="helper[^"]*" id="endpoint-helper">Enter a secure endpoint.<\/p>/);
   });
 
   test('renders a non-editable prefix without including it in the input value', () => {
