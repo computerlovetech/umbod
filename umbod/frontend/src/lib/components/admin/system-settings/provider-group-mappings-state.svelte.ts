@@ -9,6 +9,10 @@ import {
 import type { ProviderGroupMappingsAdministration } from '#lib/admin/system-settings/provider-group-mappings-port.js';
 
 type Row = Readonly<{ id: number; mapping: Readonly<ProviderGroupMapping> }>;
+type MappingForm = Readonly<(
+  { kind: 'add' } | { kind: 'edit'; id: number }
+) & { mapping: Readonly<ProviderGroupMapping> }>;
+type Interaction = MappingForm | { kind: 'save' } | { kind: 'remove'; id: number };
 type GroupOption = { value: string; label: string; disabled?: boolean };
 type Catalogue = { kind: 'loading' | 'failed' } | { kind: 'ready'; options: GroupOption[]; ids: ReadonlySet<string> };
 type Failure = { kind: 'read' | 'write' | 'access'; message: string };
@@ -16,7 +20,7 @@ type Failure = { kind: 'read' | 'write' | 'access'; message: string };
 export class ProviderGroupMappingsState {
   #saved = $state.raw<readonly Row[]>();
   #draft = $state.raw<readonly Row[]>();
-  #confirmation = $state.raw<{ kind: 'save' } | { kind: 'remove'; id: number }>();
+  #interaction = $state.raw<Interaction>();
   #catalogue = $state.raw<Catalogue>({ kind: 'loading' });
   #failure = $state.raw<Failure>();
   #pending = $state.raw<AbortController>();
@@ -38,14 +42,18 @@ export class ProviderGroupMappingsState {
   get editable(): boolean { return this.ready && !this.busy && this.#catalogue.kind === 'ready'; }
   get rows(): readonly Row[] { return this.#draft ?? this.#saved ?? []; }
   get removalTarget(): Row | undefined {
-    const confirmation = this.#confirmation;
-    if (confirmation?.kind !== 'remove' || !this.editable) return undefined;
-    return this.rows.find((row): boolean => row.id === confirmation.id);
+    const interaction = this.#interaction;
+    if (interaction?.kind !== 'remove' || !this.editable) return undefined;
+    return this.rows.find((row): boolean => row.id === interaction.id);
   }
-  get removalGroupLabel(): string | undefined {
-    const groupId = this.removalTarget?.mapping.group_id;
-    if (!groupId) return undefined;
-    return this.groupOptions(groupId).find(({ value }): boolean => value === groupId)?.label;
+  get form(): MappingForm | undefined {
+    const interaction = this.#interaction;
+    return interaction?.kind === 'add' || interaction?.kind === 'edit' ? interaction : undefined;
+  }
+  get canApplyForm(): boolean {
+    const form = this.form;
+    return this.editable && form !== undefined && this.#catalogue.kind === 'ready'
+      && this.#catalogue.ids.has(form.mapping.group_id) && providerGroupMappingListSchema.safeParse([form.mapping]).success;
   }
 
   #validation = $derived.by((): { message?: string; patch?: ProviderGroupMappingsPatch } => {
@@ -66,10 +74,10 @@ export class ProviderGroupMappingsState {
 
   get validationMessage(): string | undefined { return this.#validation.message; }
   get canSave(): boolean { return !this.busy && this.#validation.patch !== undefined; }
-  get saveConfirmationOpen(): boolean { return this.#confirmation?.kind === 'save' && this.canSave; }
+  get saveConfirmationOpen(): boolean { return this.#interaction?.kind === 'save' && this.canSave; }
 
   start = (): void => {
-    this.cancelConfirmation();
+    this.closeInteraction();
     void this.load();
     void this.loadGroups();
   };
@@ -99,64 +107,85 @@ export class ProviderGroupMappingsState {
     }
   };
 
-  groupOptions(groupId: string): GroupOption[] {
+  groupOptions(groupId: string): readonly Readonly<GroupOption>[] {
     const label = groupId || 'Select a group';
     if (this.#catalogue.kind !== 'ready') return [{ value: groupId, label, disabled: true }];
     if (this.#catalogue.ids.has(groupId)) return [...this.#catalogue.options];
     return [{ value: groupId, label: groupId ? `${groupId} (unavailable)` : label, disabled: true }, ...this.#catalogue.options];
   }
 
-  add = (): void => {
-    if (!this.editable) return;
-    this.#replace([...this.rows, this.#row({ external_value: '', group_id: '' })]);
+  groupLabel(groupId: string): string {
+    if (this.#catalogue.kind !== 'ready') return groupId;
+    return this.#catalogue.options.find(({ value }): boolean => value === groupId)?.label ?? `${groupId} (unavailable)`;
+  }
+
+  openAdd = (): void => {
+    if (!this.editable || this.#interaction) return;
+    this.#interaction = { kind: 'add', mapping: { external_value: '', group_id: '' } };
   };
 
-  change(id: number, field: keyof ProviderGroupMapping, value: string): void {
-    if (!this.editable) return;
-    const rows = this.rows;
-    const row = rows.find((candidate): boolean => candidate.id === id);
-    if (!row || row.mapping[field] === value) return;
-    const updated = { ...row, mapping: { ...row.mapping, [field]: value } };
-    this.#replace(rows.map((candidate): Row => candidate === row ? updated : candidate));
+  openEdit(id: number): void {
+    if (!this.editable || this.#interaction) return;
+    const row = this.rows.find((candidate): boolean => candidate.id === id);
+    if (row) this.#interaction = { kind: 'edit', id, mapping: row.mapping };
   }
+
+  changeForm(field: keyof ProviderGroupMapping, value: string): void {
+    const form = this.form;
+    if (!form || !this.editable || form.mapping[field] === value) return;
+    this.#interaction = { ...form, mapping: { ...form.mapping, [field]: value } };
+  }
+
+  applyForm = (): void => {
+    const form = this.form;
+    if (!form || !this.canApplyForm) return;
+    this.closeInteraction();
+    if (form.kind === 'add') {
+      this.#replace([...this.rows, this.#row(form.mapping)]);
+      return;
+    }
+    const row = this.rows.find(({ id }): boolean => id === form.id);
+    if (!row || (row.mapping.external_value === form.mapping.external_value && row.mapping.group_id === form.mapping.group_id)) return;
+    this.#replace(this.rows.map((candidate): Row => candidate === row ? { ...row, mapping: form.mapping } : candidate));
+  };
 
   requestRemoval(id: number): void {
-    if (!this.editable || this.#confirmation || !this.rows.some((row): boolean => row.id === id)) return;
-    this.#confirmation = { kind: 'remove', id };
+    if (!this.editable || this.#interaction || !this.rows.some((row): boolean => row.id === id)) return;
+    this.#interaction = { kind: 'remove', id };
   }
 
-  cancelConfirmation = (): void => {
-    this.#confirmation = undefined;
+  closeInteraction = (): void => {
+    this.#interaction = undefined;
   };
 
   confirmRemoval = (): void => {
     const target = this.removalTarget;
     if (!target) return;
-    this.cancelConfirmation();
+    this.closeInteraction();
     this.#replace(this.rows.filter((row): boolean => row.id !== target.id));
   };
 
   discard = (): void => {
     if (this.busy) return;
-    this.cancelConfirmation();
+    this.closeInteraction();
     this.#draft = undefined;
     this.#failure = undefined;
   };
 
   requestSave = (): void => {
-    if (!this.canSave || this.#confirmation) return;
-    this.#confirmation = { kind: 'save' };
+    if (!this.canSave || this.#interaction) return;
+    this.#interaction = { kind: 'save' };
   };
 
   confirmSave = async (): Promise<void> => {
     const patch = this.#validation.patch;
     if (!this.saveConfirmationOpen || !patch) return;
-    this.cancelConfirmation();
+    this.closeInteraction();
     await this.#request((signal): Promise<ProviderGroupMappings> => this.settings.update(patch, signal), 'write');
   };
 
   dispose = (): void => {
-    this.cancelConfirmation();
+    this.closeInteraction();
     this.#pending?.abort();
     this.#catalogueRequest?.abort();
     this.#pending = undefined;

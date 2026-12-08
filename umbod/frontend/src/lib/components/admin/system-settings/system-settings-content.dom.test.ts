@@ -388,11 +388,69 @@ function mappingsAdministration(initial: ProviderGroupMappings): ProviderGroupMa
   };
 }
 
-function providerValueField(mapping = 1): HTMLTextAreaElement {
-  const fieldset = [...document.querySelectorAll('fieldset')].find((candidate): boolean => candidate.querySelector('legend')?.textContent === `Mapping ${mapping}`);
-  const field = [...(fieldset?.querySelectorAll('label') ?? [])].find((label): boolean => label.textContent === 'Provider value')?.control;
+const mappingDialogSelector = 'dialog[role="dialog"][open]';
+
+function mappingRow(mapping = 1): HTMLFieldSetElement {
+  const row = [...document.querySelectorAll('fieldset')].find((candidate): boolean => candidate.querySelector('legend')?.textContent === `Mapping ${mapping}`);
+  if (!row) throw new Error(`Missing mapping row: ${mapping}`);
+  return row;
+}
+
+function editMappingButton(mapping = 1): HTMLButtonElement {
+  return element<HTMLButtonElement>(`button[aria-label="Edit mapping ${mapping}"]`);
+}
+
+async function openMappingDialog(opener: HTMLButtonElement, title: 'Add mapping' | 'Edit mapping'): Promise<HTMLDialogElement> {
+  opener.focus();
+  opener.click();
+  await tick();
+  const dialog = element<HTMLDialogElement>(mappingDialogSelector);
+  expect(document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent).toBe(title);
+  return dialog;
+}
+
+async function openMappingEditor(mapping = 1): Promise<HTMLButtonElement> {
+  const opener = await vi.waitFor(() => {
+    const edit = editMappingButton(mapping);
+    expect(edit.disabled).toBe(false);
+    return edit;
+  });
+  await openMappingDialog(opener, 'Edit mapping');
+  return opener;
+}
+
+function mappingField(label: string): HTMLElement | null | undefined {
+  const dialog = element<HTMLDialogElement>(mappingDialogSelector);
+  return [...dialog.querySelectorAll('label')].find((candidate): boolean => candidate.textContent?.trim() === label)?.control;
+}
+
+function providerValueField(): HTMLTextAreaElement {
+  const field = mappingField('Provider value');
   if (!(field instanceof HTMLTextAreaElement)) throw new Error('Missing provider value field');
   return field;
+}
+
+function groupField(): HTMLButtonElement {
+  const field = mappingField('Umbod group');
+  if (!(field instanceof HTMLButtonElement)) throw new Error('Missing Umbod group field');
+  return field;
+}
+
+async function selectRegisteredGroup(): Promise<void> {
+  groupField().click();
+  await tick();
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry): boolean => entry.textContent?.trim() === 'Registered Team (registered-team)');
+  if (!option) throw new Error('Missing registered group option');
+  option.click();
+  await tick();
+}
+
+async function applyMapping(): Promise<void> {
+  const apply = button('Apply mapping');
+  expect(apply.disabled).toBe(false);
+  apply.click();
+  await tick();
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
 }
 
 function changeProviderValue(value: string): void {
@@ -406,21 +464,91 @@ function observedGroups(values: string[], hasMore = false): DirectoryGroups {
   return { issuer: 'issuer', claim: 'groups', groups: values.map((value) => ({ value, first_seen_at: seenAt, last_seen_at: seenAt })), has_more: hasMore };
 }
 
-function observedList(mapping = 1): HTMLElement | null {
-  const id = providerValueField(mapping).getAttribute('aria-controls');
+function observedList(): HTMLElement | null {
+  const id = providerValueField().getAttribute('aria-controls');
   return id ? document.getElementById(id) : null;
 }
 
-function observedOption(value: string, mapping = 1): HTMLElement {
-  const option = [...(observedList(mapping)?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
+function observedOption(value: string): HTMLElement {
+  const option = [...(observedList()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
     .find((entry): boolean => entry.textContent === value);
   if (!option) throw new Error(`Missing observed provider value: ${value}`);
   return option;
 }
 
-function dismissObservedList(mapping = 1): void {
-  providerValueField(mapping).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+function dismissObservedList(): void {
+  providerValueField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 }
+
+test('opens and cancels adding a mapping without creating a row or a draft', async (): Promise<void> => {
+  const providerGroupMappings = mappingsAdministration(builtInMappings);
+  const update = vi.spyOn(providerGroupMappings, 'update');
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
+  });
+  await vi.waitFor(() => expect(button('Add mapping').disabled).toBe(false));
+  const add = button('Add mapping');
+  const settings = element('section[aria-label="Group mapping settings"]');
+  await openMappingDialog(add, 'Add mapping');
+  expect(providerValueField().value).toBe('');
+  expect(groupField().textContent).toContain('Select a group');
+  expect(button('Apply mapping').disabled).toBe(true);
+
+  await selectRegisteredGroup();
+  changeProviderValue('   ');
+  await tick();
+  expect(button('Apply mapping').disabled).toBe(true);
+  changeProviderValue('Unsaved provider value');
+  await tick();
+  expect(button('Apply mapping').disabled).toBe(false);
+  expect(settings.textContent).toContain('No mappings.');
+  expect(button('Save changes').disabled).toBe(true);
+
+  button('Cancel').click();
+  await tick();
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(add));
+  expect(settings.textContent).toContain('No mappings.');
+  expect(settings.querySelector('fieldset')).toBeNull();
+  expect(button('Save changes').disabled).toBe(true);
+  expect(findButton('Discard changes')).toBeUndefined();
+  expect(update).not.toHaveBeenCalled();
+});
+
+test('displays read-only mapping rows and cancels an edit without staging a draft', async (): Promise<void> => {
+  const providerGroupMappings = mappingsAdministration(savedMappings);
+  const update = vi.spyOn(providerGroupMappings, 'update');
+  mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
+    providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
+  });
+  const original = savedMappings.mappings[0].external_value;
+  const row = await vi.waitFor(() => mappingRow());
+  expect(row.textContent).toContain(original);
+  await vi.waitFor(() => expect(row.textContent).toContain('Registered Team (registered-team)'));
+  const settings = element('section[aria-label="Group mapping settings"]');
+  expect(settings.querySelector('input, textarea, select, [role="combobox"]')).toBeNull();
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
+
+  const edit = await openMappingEditor();
+  expect(row.contains(edit)).toBe(true);
+  expect(edit.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  expect(providerValueField().value).toBe(original);
+  expect(groupField().textContent).toContain('Registered Team (registered-team)');
+  expect(row.querySelector('input, textarea, select, [role="combobox"]')).toBeNull();
+  changeProviderValue('Unapplied edit');
+  await tick();
+  expect(button('Apply mapping').disabled).toBe(false);
+  expect(row.textContent).not.toContain('Unapplied edit');
+
+  element<HTMLDialogElement>(mappingDialogSelector).dispatchEvent(new Event('cancel', { cancelable: true }));
+  await tick();
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
+  await vi.waitFor(() => expect(document.activeElement).toBe(edit));
+  expect(row.textContent).toContain(original);
+  expect(button('Save changes').disabled).toBe(true);
+  expect(findButton('Discard changes')).toBeUndefined();
+  expect(update).not.toHaveBeenCalled();
+});
 
 test('applies an exact observed provider value only to the selected mapping draft', async (): Promise<void> => {
   const exactValue = ' / Support\r\nTier 2 ';
@@ -433,17 +561,24 @@ test('applies an exact observed provider value only to the selected mapping draf
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     groupDirectory: directory, providerGroupMappings, groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField(2).disabled).toBe(false));
+  await vi.waitFor(() => expect(mappingRow(2).textContent).toContain(second.external_value));
   expect(list).not.toHaveBeenCalled();
-  providerValueField(2).focus();
-  const option = await vi.waitFor(() => observedOption(exactValue, 2));
-  expect(observedList(2)?.textContent).toContain('Observed from logins');
+  const edit = await openMappingEditor(2);
+  providerValueField().focus();
+  const option = await vi.waitFor(() => observedOption(exactValue));
+  expect(observedList()?.textContent).toContain('Observed from logins');
   expect(option.textContent).toBe(exactValue);
   option.click();
   await tick();
-  expect(observedList(2)).toBeNull();
-  expect(providerValueField().value).toBe(first.external_value);
-  expect(providerValueField(2).value).toBe(' / Support\nTier 2 ');
+  expect(observedList()).toBeNull();
+  expect(providerValueField().value).toBe(' / Support\nTier 2 ');
+  expect(mappingRow(2).textContent).toContain(second.external_value);
+  expect(button('Save changes').disabled).toBe(true);
+
+  await applyMapping();
+  await vi.waitFor(() => expect(document.activeElement).toBe(edit));
+  expect(mappingRow().textContent).toContain(first.external_value);
+  expect(mappingRow(2).textContent).toContain(exactValue);
   expect(update).not.toHaveBeenCalled();
   button('Save changes').click();
   await tick();
@@ -461,7 +596,7 @@ test('filters the observed list as the provider draft changes and ignores obsole
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     groupDirectory: { list }, providerGroupMappings: mappingsAdministration(savedMappings), groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  await openMappingEditor();
   providerValueField().focus();
   await tick();
   expect(list).toHaveBeenNthCalledWith(1, { query: '', limit: 50 });
@@ -480,26 +615,30 @@ test('filters the observed list as the provider draft changes and ignores obsole
 test('ignores a dismissed lookup after opening the picker for another mapping', async (): Promise<void> => {
   const first = deferred<DirectoryGroups>();
   const list = vi.fn<IdentityGroupDirectory['list']>().mockReturnValueOnce(first.promise).mockResolvedValueOnce(observedGroups(['Current']));
+  const second = { external_value: 'Second mapping', group_id: registeredGroup.group_id };
+  const providerGroupMappings = mappingsAdministration({ ...savedMappings, mappings: [...savedMappings.mappings, second] });
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
-    groupDirectory: { list }, providerGroupMappings: mappingsAdministration(savedMappings), groups: { list: async () => [registeredGroup] }
+    groupDirectory: { list }, providerGroupMappings, groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
-  button('Add mapping').click();
-  await tick();
+  await openMappingEditor();
   providerValueField().focus();
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  button('Cancel').click();
   await tick();
-  dismissObservedList();
-  await tick();
-  expect(observedList()).toBeNull();
-  providerValueField(2).focus();
-  await vi.waitFor(() => expect(observedOption('Current', 2)).toBeTruthy());
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
+
+  await openMappingEditor(2);
+  expect(providerValueField().value).toBe(second.external_value);
+  providerValueField().focus();
+  await vi.waitFor(() => expect(observedOption('Current')).toBeTruthy());
   first.resolve(observedGroups(['Dismissed']));
   await tick();
-  expect(observedList(2)?.textContent).not.toContain('Dismissed');
-  observedOption('Current', 2).click();
+  expect(observedList()?.textContent).not.toContain('Dismissed');
+  observedOption('Current').click();
   await tick();
-  expect(providerValueField().value).toBe(savedMappings.mappings[0].external_value);
-  expect(providerValueField(2).value).toBe('Current');
+  expect(providerValueField().value).toBe('Current');
+  expect(mappingRow().textContent).toContain(savedMappings.mappings[0].external_value);
+  expect(mappingRow(2).textContent).toContain(second.external_value);
   expect(button('Save changes').disabled).toBe(true);
 });
 
@@ -508,9 +647,10 @@ test.each([new AuthenticationRequiredError(), new HttpError(403, '', null)])('hi
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     groupDirectory: { list }, providerGroupMappings: mappingsAdministration(savedMappings), groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  await openMappingEditor();
   providerValueField().focus();
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toMatch(/sign in again|do not have permission/i));
+  expect(document.querySelector(mappingDialogSelector)).toBeNull();
   expect(document.querySelector('[role="listbox"]')).toBeNull();
   expect(findButton('Add mapping')).toBeUndefined();
 });
@@ -522,13 +662,15 @@ test('keeps manual provider entry and confirmed save available after a directory
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     groupDirectory: { list }, providerGroupMappings, groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  await openMappingEditor();
   providerValueField().focus();
   await vi.waitFor(() => expect(observedList()?.textContent).toMatch(/could not load/i));
   expect(providerValueField().disabled).toBe(false);
   changeProviderValue('Not observed');
   dismissObservedList();
   await tick();
+  expect(observedList()).toBeNull();
+  await applyMapping();
   button('Save changes').click();
   await tick();
   button('Save group mappings').click();
@@ -548,7 +690,8 @@ test('warns before deleting a mapping and applies the confirmed deletion only on
   expect(get).not.toHaveBeenCalled();
   navigate(link.getAttribute('href') ?? settingsPath);
 
-  await vi.waitFor(() => expect(providerValueField().value).toBe(' Maintainer\nTier 2 '));
+  const original = savedMappings.mappings[0].external_value;
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain(original));
   expect(link.getAttribute('aria-current')).toBe('location');
   const settings = element('section[aria-label="Group mapping settings"]');
   expect(settings.querySelector('header h2')?.textContent).toBe('Group mappings');
@@ -558,17 +701,17 @@ test('warns before deleting a mapping and applies the confirmed deletion only on
   expect(button('Add mapping').querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   expect(button('Save changes').disabled).toBe(true);
 
+  await openMappingEditor();
   changeProviderValue('Edited value');
   await tick();
+  await applyMapping();
   button('Discard changes').click();
   await tick();
-  expect(providerValueField().value).toBe(' Maintainer\nTier 2 ');
+  expect(mappingRow().textContent).toContain(original);
   expect(update).not.toHaveBeenCalled();
 
   const remove = element<HTMLButtonElement>('button[aria-label="Remove mapping 1"]');
-  const mapping = providerValueField().closest('fieldset');
-  expect(mapping?.contains(element<HTMLButtonElement>('button[role="combobox"]'))).toBe(true);
-  expect(mapping?.contains(remove)).toBe(true);
+  expect(mappingRow().contains(remove)).toBe(true);
   expect(remove.hasAttribute('title')).toBe(false);
   expect(remove.nextElementSibling?.getAttribute('role')).toBe('tooltip');
   expect(remove.nextElementSibling?.textContent).toBe('Remove mapping 1');
@@ -583,13 +726,13 @@ test('warns before deleting a mapping and applies the confirmed deletion only on
   expect(document.activeElement).toBe(button('Cancel'));
   expect(description?.textContent).toContain('may lose access to the Umbod group after you save changes');
   expect(description?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
-  expect(providerValueField().value).toBe(' Maintainer\nTier 2 ');
+  expect(mappingRow().textContent).toContain(original);
   expect(button('Save changes').disabled).toBe(true);
 
   button('Cancel').click();
   await tick();
   expect(document.querySelector('dialog')).toBeNull();
-  expect(providerValueField().value).toBe(' Maintainer\nTier 2 ');
+  expect(mappingRow().textContent).toContain(original);
   expect(update).not.toHaveBeenCalled();
 
   remove.click();
@@ -602,7 +745,7 @@ test('warns before deleting a mapping and applies the confirmed deletion only on
   expect(update).not.toHaveBeenCalled();
   button('Discard changes').click();
   await tick();
-  expect(providerValueField().value).toBe(' Maintainer\nTier 2 ');
+  expect(mappingRow().textContent).toContain(original);
 
   element<HTMLButtonElement>('button[aria-label="Remove mapping 1"]').click();
   await tick();
@@ -650,9 +793,10 @@ test('warns about instance-wide authorization before saving an edited mapping an
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings, groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  await openMappingEditor();
   changeProviderValue('Edited provider value');
   await tick();
+  await applyMapping();
 
   const save = button('Save changes');
   save.click();
@@ -667,7 +811,7 @@ test('warns about instance-wide authorization before saving an edited mapping an
   await tick();
   expect(document.querySelector('dialog[open]')).toBeNull();
   await vi.waitFor(() => expect(document.activeElement).toBe(save));
-  expect(providerValueField().value).toBe('Edited provider value');
+  expect(mappingRow().textContent).toContain('Edited provider value');
   expect(update).not.toHaveBeenCalled();
 
   save.click();
@@ -700,33 +844,30 @@ test('keeps rules visible after a catalogue failure and lets an unavailable grou
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, { providerGroupMappings, groups: { list } });
 
   await vi.waitFor(() => expect(document.body.textContent).toContain('Could not load registered groups.'));
-  const selector = element<HTMLButtonElement>('button[role="combobox"]');
-  expect(selector.textContent).toContain('removed-team');
-  expect(selector.disabled).toBe(true);
-  expect(providerValueField().disabled).toBe(true);
+  expect(mappingRow().textContent).toContain('removed-team');
+  expect(editMappingButton().disabled).toBe(true);
   expect(button('Save changes').disabled).toBe(true);
 
   button('Retry loading groups').click();
-  await vi.waitFor(() => expect(selector.textContent).toContain('removed-team (unavailable)'));
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain('removed-team (unavailable)'));
+  await openMappingEditor();
+  expect(groupField().textContent).toContain('removed-team (unavailable)');
   const editedValue = ' Support\nTier 2\nEscalation ';
   changeProviderValue(editedValue);
   await tick();
+  expect(button('Apply mapping').disabled).toBe(true);
   expect(button('Save changes').disabled).toBe(true);
 
-  selector.click();
-  await tick();
-  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry): boolean => entry.textContent?.trim() === 'Registered Team (registered-team)');
-  if (!option) throw new Error('Missing registered group option');
-  option.click();
-  await tick();
-  expect(selector.textContent).toContain('Registered Team (registered-team)');
+  await selectRegisteredGroup();
+  expect(groupField().textContent).toContain('Registered Team (registered-team)');
+  await applyMapping();
   button('Save changes').click();
   await tick();
   button('Save group mappings').click();
   await vi.waitFor(() => expect(update).toHaveBeenCalledWith({
     operation: 'set', mappings: [{ external_value: editedValue, group_id: registeredGroup.group_id }]
   }, expect.any(AbortSignal)));
-  await vi.waitFor(() => expect(providerValueField().value).toBe(editedValue));
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain(editedValue));
 });
 
 test('recognizes a previously unavailable target when it is registered before returning to mappings', async (): Promise<void> => {
@@ -734,12 +875,11 @@ test('recognizes a previously unavailable target when it is registered before re
   const navigate = mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings: mappingsAdministration(savedMappings), groups: { list }
   });
-  const selector = 'button[role="combobox"]';
-  await vi.waitFor(() => expect(element(selector).textContent).toContain('registered-team (unavailable)'));
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain('registered-team (unavailable)'));
   navigate(settingsPath);
   await tick();
   navigate(mappingsPath);
-  await vi.waitFor(() => expect(element(selector).textContent).toContain('Registered Team (registered-team)'));
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain('Registered Team (registered-team)'));
   expect(list).toHaveBeenCalledTimes(2);
 });
 
@@ -749,8 +889,10 @@ test('refreshes mappings when returning without replacing an unsaved draft', asy
   const navigate = mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings, groups: { list: async () => [registeredGroup] }
   });
-  await vi.waitFor(() => expect(providerValueField().disabled).toBe(false));
+  await openMappingEditor();
   changeProviderValue('unsaved provider value');
+  await tick();
+  await applyMapping();
   await providerGroupMappings.update({
     operation: 'set', mappings: [{ ...savedMappings.mappings[0], external_value: 'another admin’s provider value' }]
   }, new AbortController().signal);
@@ -758,14 +900,14 @@ test('refreshes mappings when returning without replacing an unsaved draft', asy
   navigate(settingsPath);
   await tick();
   navigate(mappingsPath);
-  await vi.waitFor(() => expect(providerValueField().value).toBe('unsaved provider value'));
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain('unsaved provider value'));
   expect(get).toHaveBeenCalledTimes(1);
 
   button('Discard changes').click();
   navigate(settingsPath);
   await tick();
   navigate(mappingsPath);
-  await vi.waitFor(() => expect(providerValueField().value).toBe('another admin’s provider value'));
+  await vi.waitFor(() => expect(mappingRow().textContent).toContain('another admin’s provider value'));
   expect(get).toHaveBeenCalledTimes(2);
 });
 
@@ -782,20 +924,20 @@ test('keeps an added draft when save fails and prevents duplicate requests while
   expect(settings.textContent).not.toContain('Clear saved mappings');
   expect(settings.querySelector('textarea')).toBeNull();
 
-  button('Add mapping').click();
-  await tick();
-  expect(button('Save changes').disabled).toBe(true);
+  const add = button('Add mapping');
+  await openMappingDialog(add, 'Add mapping');
   changeProviderValue(' Level 1 Support ');
   await tick();
-  const selector = element<HTMLButtonElement>('button[role="combobox"]');
-  expect(selector.textContent).toContain('Select a group');
+  expect(groupField().textContent).toContain('Select a group');
+  expect(button('Apply mapping').disabled).toBe(true);
+  await selectRegisteredGroup();
   expect(button('Save changes').disabled).toBe(true);
-  expect(update).not.toHaveBeenCalled();
-  selector.click();
-  await tick();
-  element<HTMLElement>('[role="option"]:not([aria-disabled])').click();
-  await tick();
+  expect(settings.textContent).toContain('No mappings.');
 
+  await applyMapping();
+  await vi.waitFor(() => expect(document.activeElement).toBe(add));
+  expect(mappingRow().textContent).toContain(' Level 1 Support ');
+  expect(update).not.toHaveBeenCalled();
   const save = button('Save changes');
   expect(save.disabled).toBe(false);
   save.click();
@@ -810,7 +952,7 @@ test('keeps an added draft when save fails and prevents duplicate requests while
   pending.reject(new HttpError(503, 'Service unavailable', null));
 
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Could not confirm that your changes were saved.'));
-  expect(providerValueField().value).toBe(' Level 1 Support ');
+  expect(mappingRow().textContent).toContain(' Level 1 Support ');
   expect(save.disabled).toBe(false);
   save.click();
   await tick();

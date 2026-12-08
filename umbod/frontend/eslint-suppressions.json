@@ -1002,7 +1002,7 @@
   },
   "src/lib/components/admin/system-settings/ProviderGroupMappingsEditor.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 3
+      "count": 2
     }
   },
   "src/lib/components/admin/system-settings/SystemSettingsContent.svelte": {
