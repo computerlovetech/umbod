@@ -71,6 +71,7 @@ from umbod.core.filesystem.stores.homes import HOME_TABLE
 from umbod.core.filesystem.stores.namespaces import NAMESPACE_TABLE, adopt_existing_homes
 from umbod.core.persistence import Database, Table
 from umbod.core.messaging import CHECKPOINT_TABLE, EVENT_TABLE
+from umbod.core.messaging.stores.recipient_schema import RECIPIENT_EVENT_TABLE
 
 APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = (
     NODE_TABLE,
@@ -123,6 +124,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     DISCOVERY_GENERATION_TABLE,
     EVENT_TABLE,
     CHECKPOINT_TABLE,
+    RECIPIENT_EVENT_TABLE,
 )
 
 async def prepare_application_schema(database: Database) -> None:

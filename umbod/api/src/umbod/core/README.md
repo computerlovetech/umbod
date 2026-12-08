@@ -31,7 +31,7 @@ description: Shared application workflows, domain contracts and feature-local ad
 - [invocation](./invocation/README.md) — Invocation policy, approval, and transport-neutral failure assessment.
 - [key_value](./key_value/README.md) — Key-value storage contracts.
 - [mcp_registry](./mcp_registry/README.md) — Provider-independent remote MCP server lookup.
-- [messaging](./messaging/) — Events and stream contracts.
+- [messaging](./messaging/README.md) — Transactional runtime and recipient event streams.
 - [network](./network/) — Shared network validation.
 - [permissions](./permissions/README.md) — Group grants and runtime access.
 - [personal_access_tokens](./personal_access_tokens/README.md) — Owner-scoped bearer-token issuance, validation and revocation.

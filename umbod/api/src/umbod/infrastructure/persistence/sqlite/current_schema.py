@@ -18,6 +18,7 @@ _CURRENT_SCHEMA_STATEMENTS = (
     "CREATE TABLE IF NOT EXISTS messaging_checkpoints (consumer_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL CHECK(sequence >= 0))",
     "CREATE UNIQUE INDEX IF NOT EXISTS downstream_mcp_connector_definitions_public_path_uq ON downstream_mcp_connector_definitions(public_path)",
     "CREATE INDEX IF NOT EXISTS messaging_events_type_sequence_idx ON messaging_events(event_type, sequence)",
+    "CREATE INDEX IF NOT EXISTS messaging_recipient_events_audience_sequence_idx ON messaging_recipient_events(audience_digest, sequence)",
     "CREATE UNIQUE INDEX IF NOT EXISTS mcp_permission_groups_instance_id_uq ON mcp_permission_groups(instance_id)",
 )
 

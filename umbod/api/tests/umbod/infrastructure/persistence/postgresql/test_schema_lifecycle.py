@@ -13,7 +13,20 @@ from tests.support.persistence_contracts import (
 from tests.umbod.infrastructure.persistence.postgresql.support import (
     PostgreSQLNamespace,
 )
-from umbod.core.messaging import DatabaseEventStream
+from umbod.core.callers import (
+    AuthenticationProvenance,
+    CallerContext,
+    DeclaredIssuer,
+    SubjectIdentity,
+)
+from umbod.core.messaging import (
+    DatabaseEventStream,
+    DatabaseRecipientEventStream,
+    RecipientEventCaller,
+    RecipientEventPage,
+    RecipientEventRead,
+    UserAudience,
+)
 from umbod.core.persistence import (
     AllFields,
     Database,
@@ -27,6 +40,9 @@ from umbod.core.persistence import (
     TransactionMode,
 )
 from umbod.infrastructure.persistence.postgresql import open_postgresql_database
+from umbod.infrastructure.persistence.postgresql.schema_preparation import (
+    prepare_postgresql_application_schema,
+)
 from umbod.infrastructure.persistence.schema_preparation import (
     prepare_application_schema,
 )
@@ -44,6 +60,46 @@ async def test_fresh_application_schema_supports_messaging_without_sqlite_prepar
         )
         appended = await stream.append(event)
         assert await stream.list_after(sequence=0, limit=1) == [appended]
+
+
+@pytest.mark.asyncio
+async def test_recipient_events_survive_postgresql_reopen_and_filter_before_limit(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    issuer = "https://identity.example"
+    audience = UserAudience(issuer=issuer, subject="r" * 4096)
+    caller = RecipientEventCaller(
+        caller=CallerContext(
+            authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+            subject=SubjectIdentity(
+                issuer=DeclaredIssuer(value=issuer), subject=audience.subject
+            ),
+        ),
+        authorized_group_instances=frozenset(),
+    )
+    async with namespace.open_database() as first:
+        await prepare_postgresql_application_schema(first, namespace.schema)
+        stream = DatabaseRecipientEventStream(first)
+        await stream.append(
+            UserAudience(issuer=issuer, subject="another-user"),
+            MessagingEvent(
+                event_type="filesystem.discovery_changed", subject="private"
+            ),
+        )
+        expected = await stream.append(
+            audience,
+            MessagingEvent(
+                event_type="filesystem.discovery_changed", subject="visible"
+            ),
+        )
+
+    async with namespace.open_database() as reopened:
+        await prepare_postgresql_application_schema(reopened, namespace.schema)
+        result = await DatabaseRecipientEventStream(reopened).read(
+            caller, RecipientEventRead(audience=audience, after_sequence=0, limit=1)
+        )
+
+    assert result == RecipientEventPage(events=(expected,))
 
 
 @pytest.mark.asyncio
