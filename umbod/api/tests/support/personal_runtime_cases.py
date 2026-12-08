@@ -18,11 +18,12 @@ from umbod.core.connectors.downstream_mcp.personal.connections.models import (
     ReplacePersonalAuthorization,
     SetPersonalConnectionEnabled,
 )
-from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import (
-    PersonalRuntimeAuthorizationQuery,
+from umbod.core.connectors.downstream_mcp.personal.connections.health_models import (
+    RejectPersonalAuthorization,
 )
-from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import (
-    PersonalRuntimeAuthorizationStore,
+from umbod.core.connectors.downstream_mcp.personal.tools import (
+    PersonalRuntimeAuthorizationQuery,
+    PersonalRuntimeTarget,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthSettings,
@@ -49,12 +50,27 @@ from umbod.core.persistence import (
 
 
 @dataclass(frozen=True)
+class SavedGrantRuntime:
+    bundle: DownstreamMcpStores
+
+    async def resolve(self, query: PersonalRuntimeAuthorizationQuery) -> PersonalRuntimeTarget:
+        admission = await self.bundle.personal_tool_access.admit_discovery(query)
+        return await self.bundle.personal_runtime_credentials.acquire(admission, lambda: query.now)
+
+    async def reject_authorization(self, command: RejectPersonalAuthorization) -> None:
+        await self.bundle.personal_runtime_credentials.reject_authorization(command)
+
+
+@dataclass(frozen=True)
 class RuntimeCase:
     database: Database
     bundle: DownstreamMcpStores
-    store: PersonalRuntimeAuthorizationStore
     query: PersonalRuntimeAuthorizationQuery
     grant: PersonalOAuthGrant
+
+    @property
+    def store(self) -> SavedGrantRuntime:
+        return SavedGrantRuntime(self.bundle)
 
 
 async def install_authorization(case: RuntimeCase, authorization: Authorized) -> None:
@@ -130,7 +146,6 @@ async def _create_runtime_case(database: Database) -> RuntimeCase:
     case = RuntimeCase(
         database=database,
         bundle=bundle,
-        store=bundle.personal_runtime_authorizations,
         query=PersonalRuntimeAuthorizationQuery(key=key, group_ids=("team",), now=now),
         grant=grant,
     )

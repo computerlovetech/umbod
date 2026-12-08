@@ -294,7 +294,7 @@ async def test_expired_personal_authorization_warns_in_invocation_and_audit_logs
     configure_logging("failure-test", "INFO")
     execution = await execution_case(runtime_case)
     runtime = McpPersonalToolRuntime(
-        execution.contexts, runtime_case.bundle.personal_tool_access, execution.transport,
+        execution.contexts, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport,
         lambda: runtime_case.query.now + timedelta(days=1), "https://workspace.example",
     )
     provider = await provider_for(

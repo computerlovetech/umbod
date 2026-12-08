@@ -54,7 +54,7 @@ async def test_reauthentication_and_fresh_discovery_replace_unsupported_persiste
     with pytest.raises(PersonalRuntimeUnavailable) as unavailable:
         await execution.runtime.execute(execution.command)
     assert not isinstance(unavailable.value, PersonalAuthorizationRequired)
-    discovery = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now)
+    discovery = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now)
     await discovery.discover(runtime_case.query)
     assert json.loads(cipher.decrypt((await observation_row(runtime_case)).document))["version"] == 3
     records = await read_available(runtime_case.bundle, runtime_case.query)
@@ -64,12 +64,12 @@ async def test_reauthentication_and_fresh_discovery_replace_unsupported_persiste
         now += timedelta(hours=2)
     else:
         connection = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
-        await runtime_case.bundle.personal_tool_access.reject_authorization(RejectPersonalAuthorization(key=runtime_case.query.key, expected_connection_revision=connection.revision))
+        await runtime_case.bundle.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=runtime_case.query.key, expected_connection_revision=connection.revision))
     query = runtime_case.query.model_copy(update={"now": now})
     assert await read_available(runtime_case.bundle, query) == records
     definitions = (await runtime_case.bundle.definitions.list()).definitions
     assert await runtime_case.bundle.personal_tool_discovery.read_available(PersonalToolDiscoveryQuery(principal=query.key.principal, definitions=definitions, now=now)) == ()
-    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now)
+    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
     with pytest.raises(PersonalAuthorizationRequired) as required:
         await runtime.execute(execution.command.model_copy(update={"inventory_revision": records[0].inventory_revision}))
     assert required.value.reason == block

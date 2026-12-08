@@ -52,9 +52,9 @@ async def enable_tool(case: RuntimeCase, name: str) -> None:
 
 
 async def save_matches(case: RuntimeCase, policy: PersonalToolPolicy) -> SavePersonalToolObservation:
-    target = await case.store.resolve(case.query)
-    command = SavePersonalToolObservation(query=case.query, target=target, expected_inventory_revision=await case.bundle.personal_tool_access.read_inventory_revision(case.query), tools=policy.tools, expires_at=target.expires_at)
-    await case.bundle.personal_tool_access.save_observation(command)
+    admission = await case.bundle.personal_tool_access.admit_discovery(case.query)
+    command = SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=policy.tools, expires_at=admission.binding.expires_at)
+    await case.bundle.personal_tool_access.save_observation(command, lambda: command.query.now)
     return command
 
 
@@ -151,7 +151,7 @@ async def assert_stale_observation_save_rejects_revocation(runtime_case: Runtime
         from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
         await install_authorization(runtime_case, authorize_personal_grant(runtime_case.grant.model_copy(update={"access_token": SecretStr("rotated")})))
     with pytest.raises(PersonalRuntimeUnavailable):
-        await runtime_case.bundle.personal_tool_access.save_observation(command)
+        await runtime_case.bundle.personal_tool_access.save_observation(command, lambda: command.query.now)
     records = await read_available(runtime_case.bundle, runtime_case.query)
     assert len(records) == (1 if revocation in ("unpublish", "connector_grant", "rotate") else 0)
 
@@ -205,7 +205,7 @@ class InventoryTransport:
 async def test_discovery_keeps_private_metadata_out_of_global_catalogue(runtime_case: RuntimeCase) -> None:
     tool = approved_tool("read")
     private = tool.model_copy(update={"title": "Private title", "description": "Private description"})
-    service = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, InventoryTransport((private, approved_tool("unapproved"))), lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((private, approved_tool("unapproved"))), lambda: runtime_case.query.now)
     result = await service.discover(runtime_case.query)
     assert result.tool_count == 2
     catalog = await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))
@@ -219,9 +219,9 @@ async def test_observation_cannot_be_saved_for_foreign_owner_or_after_expiry(run
     policy = await replace_policy(runtime_case, (approved_tool("read"),))
     command = await save_matches(runtime_case, policy)
     foreign = PersonalConnectionKey(principal=CanonicalPrincipal(namespace="trusted", subject="other"), connector_id="personal")
-    for query in (runtime_case.query.model_copy(update={"key": foreign}), runtime_case.query.model_copy(update={"now": command.target.expires_at + timedelta(seconds=1)})):
+    for query in (runtime_case.query.model_copy(update={"key": foreign}), runtime_case.query.model_copy(update={"now": command.binding.expires_at + timedelta(seconds=1)})):
         with pytest.raises(PersonalRuntimeUnavailable):
-            await runtime_case.bundle.personal_tool_access.save_observation(command.model_copy(update={"query": query}))
+            await runtime_case.bundle.personal_tool_access.save_observation(command.model_copy(update={"query": query}), lambda now=query.now: now)
 
 
 @pytest.mark.parametrize("schema", ({"$ref": "https://evil.example/schema"}, {"$dynamicRef": "file:///tmp/schema"}, {"$schema": "http://json-schema.org/draft-07/schema#"}, {"$id": "https://evil.example/", "$ref": "#x"}))
@@ -255,7 +255,7 @@ async def test_two_principals_keep_distinct_inventories_and_reject_cipher_transp
     await runtime_case.bundle.personal_connections.replace_authorization(ReplacePersonalAuthorization(key=other_key, expected_revision=other_connection.revision, authorization=authorize_personal_grant(other_grant)))
     other_query = runtime_case.query.model_copy(update={"key": other_key})
     for query, tool in ((runtime_case.query, first), (other_query, second)):
-        await PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, InventoryTransport((tool,)), lambda: runtime_case.query.now).discover(query)
+        await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((tool,)), lambda: runtime_case.query.now).discover(query)
     assert tuple(record.tool.identity.downstream_name for record in await read_available(runtime_case.bundle, runtime_case.query)) == ("read",)
     assert tuple(record.tool for record in await read_available(runtime_case.bundle, other_query)) == (second,)
     assert not (await runtime_case.bundle.catalogs.get(ConnectorIdQuery(connector_id="personal"))).found
@@ -273,7 +273,7 @@ async def test_live_schema_difference_becomes_private_inventory_after_explicit_d
     await replace_policy(runtime_case, (tool,))
     await enable_tool(runtime_case, "read")
     changed = tool.model_copy(update={"input_schema": {}})
-    result = await PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, InventoryTransport((changed,)), lambda: runtime_case.query.now).discover(runtime_case.query)
+    result = await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, InventoryTransport((changed,)), lambda: runtime_case.query.now).discover(runtime_case.query)
     assert result.tool_count == 1
     assert (await read_available(runtime_case.bundle, runtime_case.query))[0].tool == changed
 
@@ -347,9 +347,19 @@ async def test_observations_survive_store_recreation(runtime_case: RuntimeCase) 
 async def test_discovery_rechecks_time_after_network(runtime_case: RuntimeCase) -> None:
     tool = approved_tool("read")
     await replace_policy(runtime_case, (tool,))
-    service = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, InventoryTransport((tool,)), lambda: runtime_case.query.now + timedelta(hours=2))
+    now = runtime_case.query.now
+
+    class ExpiringDuringDiscovery(InventoryTransport):
+        async def list_tools(self, target: PersonalRuntimeTarget) -> PersonalToolInventory:
+            nonlocal now
+            now += timedelta(hours=2)
+            return await super().list_tools(target)
+
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, ExpiringDuringDiscovery((tool,)), lambda: now)
     with pytest.raises(PersonalRuntimeUnavailable):
         await service.discover(runtime_case.query)
+    assert now == runtime_case.query.now + timedelta(hours=2)
+    assert await read_available(runtime_case.bundle, runtime_case.query) == ()
 
 
 def test_local_schema_references_and_explicit_empty_output_contract() -> None:

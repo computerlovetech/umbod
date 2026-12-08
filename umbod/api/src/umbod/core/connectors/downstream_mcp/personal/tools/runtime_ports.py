@@ -1,14 +1,19 @@
+from collections.abc import Callable
+from datetime import datetime
 from typing import Protocol
 
 from umbod.core.connectors.downstream_mcp.personal.connections import RejectPersonalAuthorization
 
-from .runtime_models import PersonalRuntimeAuthorizationQuery, PersonalRuntimeTarget, PersonalToolCall, PersonalToolInventory, PersonalToolResult
+from .models import PersonalDiscoveryAdmission, PersonalToolAdmission
+from .runtime_models import PersonalRuntimeTarget, PersonalToolCall, PersonalToolInventory, PersonalToolResult
 
 
-class PersonalRuntimeAuthorizationStore(Protocol):
+class PersonalRuntimeCredentialSource(Protocol):
+    async def acquire(
+        self, admission: PersonalDiscoveryAdmission | PersonalToolAdmission, clock: Callable[[], datetime]
+    ) -> PersonalRuntimeTarget: ...
+
     async def reject_authorization(self, command: RejectPersonalAuthorization) -> None: ...
-
-    async def resolve(self, query: PersonalRuntimeAuthorizationQuery) -> PersonalRuntimeTarget: ...
 
 
 class PersonalMcpTransport(Protocol):

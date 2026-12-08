@@ -1,7 +1,6 @@
 from .personal_authorization_health import EncryptedPersonalAuthorizationHealthStore
 from .personal_connection_records import load_personal_connection
 from .personal_authorization_health_schema import PERSONAL_AUTHORIZATION_REJECTION_TABLE
-from .personal_runtime_authorizations import EncryptedPersonalRuntimeAuthorizationStore, load_personal_runtime_target
 from umbod.core.connectors.downstream_mcp.stores.personal_connections import (
     DefinitionBoundPersonalConnectionStore,
     EncryptedPersonalConnectionStore,
@@ -55,8 +54,6 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
 __all__ = [
     "EncryptedPersonalAuthorizationHealthStore",
     "PERSONAL_AUTHORIZATION_REJECTION_TABLE",
-    "EncryptedPersonalRuntimeAuthorizationStore",
-    "load_personal_runtime_target",
     "load_personal_connection",
     "DefinitionBoundPersonalConnectionStore",
     "EncryptedPersonalConnectionStore",

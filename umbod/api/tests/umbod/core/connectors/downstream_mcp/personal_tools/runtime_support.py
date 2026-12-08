@@ -23,18 +23,18 @@ class ExecutionCase:
 
 def runtime_for_caller(execution: ExecutionCase, caller: PersonalCaller | UnavailablePersonalCaller) -> PersonalToolRuntime:
     case = execution.case
-    return PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, execution.transport, lambda: case.query.now)
+    return PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, execution.transport, lambda: case.query.now)
 
 
 async def execution_case(case: RuntimeCase) -> ExecutionCase:
     tool = approved_tool("read")
-    target = await case.store.resolve(case.query)
-    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, target=target, expected_inventory_revision=await case.bundle.personal_tool_access.read_inventory_revision(case.query), tools=(tool,), expires_at=target.expires_at))
+    admission = await case.bundle.personal_tool_access.admit_discovery(case.query)
+    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(tool,), expires_at=admission.binding.expires_at), lambda: case.query.now)
     record = (await read_available(case.bundle, case.query))[0]
     caller = captured_personal_caller(case.query.key.principal, case.query.group_ids)
     transport = InMemoryPersonalMcpTransport()
     transport.inventories[case.query.key] = PersonalToolInventory(tools=(tool,))
     transport.results[(case.query.key, "read")] = PersonalToolResult(result={"content": [], "structuredContent": {"owner": "owner"}})
-    runtime: PersonalToolRuntime = PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, transport, lambda: case.query.now)
+    runtime: PersonalToolRuntime = PersonalToolRuntimeService(caller, case.bundle.personal_tool_access, case.bundle.personal_runtime_credentials, transport, lambda: case.query.now)
     command = InvokePersonalTool(identity=CapabilityIdentity(connector_kind="downstream_mcp", connector_id="personal", capability_kind="tool", capability_key="read"), inventory_revision=record.inventory_revision, fingerprint=contract_fingerprint(tool), arguments={"value": "same"})
     return ExecutionCase(case, caller, runtime, transport, command)

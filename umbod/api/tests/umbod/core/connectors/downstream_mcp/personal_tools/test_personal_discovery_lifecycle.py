@@ -49,7 +49,7 @@ async def test_rejection_retains_inventory_but_configuration_invalidation_hides_
     await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
     if mutation == "reject":
         connection = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
-        await runtime_case.bundle.personal_tool_access.reject_authorization(RejectPersonalAuthorization(key=runtime_case.query.key, expected_connection_revision=connection.revision))
+        await runtime_case.bundle.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=runtime_case.query.key, expected_connection_revision=connection.revision))
     elif mutation == "delete_configuration":
         await runtime_case.bundle.personal_oauth_configurations.delete_connector("personal")
     else:

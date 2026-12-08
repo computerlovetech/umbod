@@ -7,6 +7,7 @@ import pytest
 from pydantic import SecretStr
 
 from tests.support.personal_discovery_events import events, rollback_snapshot
+from tests.support.personal_runtime_cases import SavedGrantRuntime
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.management import DeleteDownstreamConnectorAggregate, DownstreamConnectorUnitOfWorkService, utc_clock
@@ -108,7 +109,7 @@ async def test_rejection_is_durable_and_does_not_rotate_or_remove_credentials(ru
     assert health.model_dump() == {"state": "reconnect_required", "reason": "provider_rejected"}
     assert await recreated.personal_connections.get(runtime_case.query.key) == previous
     with pytest.raises(PersonalRuntimeUnavailable):
-        await recreated.personal_runtime_authorizations.resolve(runtime_case.query)
+        await SavedGrantRuntime(recreated).resolve(runtime_case.query)
     expired_query = health_query(runtime_case).model_copy(update={"now": runtime_case.query.now + timedelta(hours=2)})
     assert (await recreated.personal_authorization_health.get(expired_query)).state == "reconnect_required"
 

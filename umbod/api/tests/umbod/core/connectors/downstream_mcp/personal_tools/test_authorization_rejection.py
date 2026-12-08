@@ -32,7 +32,7 @@ async def test_execution_records_only_specific_admitted_rejections(runtime_case:
     execution = await execution_case(runtime_case)
     error = PersonalAuthorizationRejected("Personal MCP unavailable") if specific else PersonalRuntimeUnavailable("Personal MCP unavailable")
     transport = FaultPersonalMcpTransport(error)
-    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, transport, lambda: runtime_case.query.now)
+    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, transport, lambda: runtime_case.query.now)
     with pytest.raises(PersonalRuntimeUnavailable) as caught:
         await runtime.execute(execution.command)
     assert isinstance(caught.value, PersonalAuthorizationRequired) is specific
@@ -57,7 +57,7 @@ async def test_discovery_records_only_resolved_target_rejections(runtime_case: R
     await execution_case(runtime_case)
     error = PersonalAuthorizationRejected("Personal MCP unavailable") if specific else PersonalRuntimeUnavailable("Personal MCP unavailable")
     transport = FaultPersonalMcpTransport(error)
-    discovery = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, transport, lambda: runtime_case.query.now)
+    discovery = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, transport, lambda: runtime_case.query.now)
     with pytest.raises(PersonalRuntimeUnavailable):
         await discovery.discover(runtime_case.query)
     assert (await runtime_case.bundle.personal_authorization_health.get(health_query(runtime_case))).state == ("reconnect_required" if specific else "authorized")

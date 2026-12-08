@@ -37,7 +37,7 @@ async def change_readiness(api: DiscoveryApi, stores: DownstreamMcpStores, state
     current_query = query(api, "alice")
     connection = await stores.personal_connections.get(current_query.key)
     if state == "rejected":
-        await stores.personal_tool_access.reject_authorization(RejectPersonalAuthorization(key=current_query.key, expected_connection_revision=connection.revision))
+        await stores.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=current_query.key, expected_connection_revision=connection.revision))
     elif state == "replacement":
         assert isinstance(connection.authorization, Authorized)
         grant = PersonalOAuthGrant.model_validate_json(connection.authorization.authorization.get_secret_value()).model_copy(update={"access_token": SecretStr("replacement-readiness-token")})

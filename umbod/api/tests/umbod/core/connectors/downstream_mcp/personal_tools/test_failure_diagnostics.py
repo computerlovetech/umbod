@@ -1,12 +1,13 @@
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
 import pytest
 
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import PersonalAuthorizationHealthUnavailable, RejectPersonalAuthorization
-from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalAuthorizationRejected, PersonalRuntimeAuthorizationQuery, PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolCall, PersonalToolInventory, PersonalToolResult
+from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalAuthorizationRejected, PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolCall, PersonalToolInventory, PersonalToolResult
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import PersonalMcpTransport
-from umbod.core.connectors.downstream_mcp.personal.tools import AdmitPersonalTool, PersonalInventoryRevision, PersonalToolAccessStore, PersonalToolAdmission, PersonalToolRuntimeService, SavePersonalToolObservation
+from umbod.core.connectors.downstream_mcp.personal.tools import PersonalDiscoveryAdmission, PersonalRuntimeCredentialSource, PersonalToolAdmission, PersonalToolRuntimeService
 
 from .runtime_support import execution_case, runtime_for_caller
 from umbod.core.connectors.downstream_mcp.personal.connections import UnavailablePersonalCaller
@@ -33,22 +34,16 @@ class FaultingPersonalMcpTransport:
         return await self._call_tool(command)
 
 
-class FaultingPersonalToolAccessStore:
-    def __init__(self, delegate: PersonalToolAccessStore, reject_authorization: Callable[[RejectPersonalAuthorization], Awaitable[None]]) -> None:
+class FaultingPersonalRuntimeCredentials:
+    def __init__(self, delegate: PersonalRuntimeCredentialSource, reject_authorization: Callable[[RejectPersonalAuthorization], Awaitable[None]]) -> None:
         self._delegate = delegate
         self._reject_authorization = reject_authorization
 
-    async def read_inventory_revision(self, query: PersonalRuntimeAuthorizationQuery) -> PersonalInventoryRevision:
-        return await self._delegate.read_inventory_revision(query)
+    async def acquire(self, admission: PersonalDiscoveryAdmission | PersonalToolAdmission, clock: Callable[[], datetime]) -> PersonalRuntimeTarget:
+        return await self._delegate.acquire(admission, clock)
 
     async def reject_authorization(self, command: RejectPersonalAuthorization) -> None:
         await self._reject_authorization(command)
-
-    async def save_observation(self, command: SavePersonalToolObservation) -> None:
-        await self._delegate.save_observation(command)
-
-    async def admit(self, command: AdmitPersonalTool) -> PersonalToolAdmission:
-        return await self._delegate.admit(command)
 
 
 @pytest.mark.asyncio
@@ -93,7 +88,8 @@ async def test_rejection_health_persistence_failure_keeps_its_distinct_exception
 
     runtime = PersonalToolRuntimeService(
         execution.caller,
-        FaultingPersonalToolAccessStore(runtime_case.bundle.personal_tool_access, unavailable),
+        runtime_case.bundle.personal_tool_access,
+        FaultingPersonalRuntimeCredentials(runtime_case.bundle.personal_runtime_credentials, unavailable),
         FaultingPersonalMcpTransport(execution.transport, rejected),
         lambda: runtime_case.query.now,
     )
@@ -126,6 +122,7 @@ async def test_runtime_preserves_original_safe_exception_evidence(runtime_case: 
     runtime = PersonalToolRuntimeService(
         execution.caller,
         runtime_case.bundle.personal_tool_access,
+        runtime_case.bundle.personal_runtime_credentials,
         FaultingPersonalMcpTransport(execution.transport, fail),
         lambda: runtime_case.query.now,
     )

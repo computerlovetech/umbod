@@ -95,7 +95,7 @@ class PausedReadSession:
 async def test_public_discovery_reads_one_inventory_with_outer_authorization(runtime_case: RuntimeCase, tool_count: int, exposure: str, monkeypatch: pytest.MonkeyPatch) -> None:
     execution = await execution_case(runtime_case)
     execution.transport.inventories[runtime_case.query.key] = PersonalToolInventory(tools=tuple(approved_tool(f"read_{index}") for index in range(tool_count)))
-    await PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
+    await PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now).discover(runtime_case.query)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     async with provider.discovery_operation() as operation:
         owner = operation.owner
@@ -313,7 +313,7 @@ async def test_public_execution_rechecks_admission_after_discovery_authorization
     settings = _settings(namespace="trusted")
     settings = settings.model_copy(update={"mcp": settings.mcp.model_copy(update={"permission_group_claim": "groups"})})
     callers = McpPersonalCallerProvider(settings, FastMCP())
-    runtime = McpPersonalToolRuntime(callers, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now, "https://umbod.example")
+    runtime = McpPersonalToolRuntime(callers, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now, "https://umbod.example")
     policy = PausedInvocationPolicy()
     provider = await provider_for(replace(execution, runtime=runtime, contexts=callers), policy, InvocationLog())
     public = FastMCP("paused-personal-execution", providers=[provider], middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])

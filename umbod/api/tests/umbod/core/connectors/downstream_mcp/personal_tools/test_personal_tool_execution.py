@@ -42,7 +42,7 @@ async def test_same_connector_and_arguments_use_two_owners_tokens_and_data(runti
     await runtime_case.bundle.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=True))
     query = runtime_case.query.model_copy(update={"key": key})
     grant = runtime_case.grant.model_copy(update={"key": key, "access_token": SecretStr("second-token")})
-    other = RuntimeCase(runtime_case.database, runtime_case.bundle, runtime_case.store, query, grant)
+    other = RuntimeCase(runtime_case.database, runtime_case.bundle, query, grant)
     await install_authorization(other, authorize_personal_grant(grant))
     policy = await replace_policy(other, (approved_tool("read"),))
     await save_matches(other, policy)
@@ -136,7 +136,7 @@ async def test_held_contract_identity_and_arguments_are_revalidated(runtime_case
 async def test_explicit_rediscovery_invalidates_held_handle_without_per_tool_admin_gates(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
     assert (await runtime_case.bundle.personal_tool_policies.get(ConnectorIdQuery(connector_id="personal"))).revision == "unconfigured"
-    service = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: runtime_case.query.now)
     await service.discover(runtime_case.query)
     with pytest.raises(PersonalRuntimeUnavailable):
         await execution.runtime.execute(execution.command)
@@ -151,7 +151,7 @@ async def test_explicit_rediscovery_invalidates_held_handle_without_per_tool_adm
 async def test_recreated_worker_uses_persisted_authority(runtime_case: RuntimeCase) -> None:
     execution = await execution_case(runtime_case)
     stores = await create_downstream_mcp_stores("runtime-secret", runtime_case.database)
-    runtime = PersonalToolRuntimeService(execution.caller, stores.personal_tool_access, execution.transport, lambda: runtime_case.query.now)
+    runtime = PersonalToolRuntimeService(execution.caller, stores.personal_tool_access, stores.personal_runtime_credentials, execution.transport, lambda: runtime_case.query.now)
     assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
     assert (await runtime.execute(execution.command)).result["structuredContent"] == {"owner": "owner"}
 

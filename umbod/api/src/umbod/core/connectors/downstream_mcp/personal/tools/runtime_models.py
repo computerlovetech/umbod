@@ -20,6 +20,15 @@ class PersonalRuntimeAuthorizationQuery(PersonalRuntimeModel):
     now: AwareDatetime
 
 
+class PersonalRuntimeBinding(PersonalRuntimeModel):
+    key: PersonalConnectionKey
+    authorization_revision: str = Field(min_length=1)
+    configuration_revision: str = Field(min_length=1)
+    endpoint_url: str = Field(min_length=1)
+    expires_at: AwareDatetime
+    credential_digest: str = Field(pattern="^[0-9a-f]{64}$", exclude=True, repr=False)
+
+
 class PersonalRuntimeTarget(PersonalRuntimeModel):
     key: PersonalConnectionKey
     authorization_revision: str = Field(min_length=1)

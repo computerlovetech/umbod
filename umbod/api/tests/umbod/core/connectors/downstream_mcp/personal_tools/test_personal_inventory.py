@@ -28,7 +28,7 @@ __all__ = ["runtime_case"]
 
 
 def discovery(case: RuntimeCase, tools: tuple[DiscoveredTool, ...]) -> PersonalToolDiscoveryService:
-    return PersonalToolDiscoveryService(case.store, case.bundle.personal_tool_access, InventoryTransport(tools), lambda: case.query.now)
+    return PersonalToolDiscoveryService(case.bundle.personal_runtime_credentials, case.bundle.personal_tool_access, InventoryTransport(tools), lambda: case.query.now)
 
 
 async def observation_row(case: RuntimeCase) -> PersonalToolObservationRecord:
@@ -46,7 +46,7 @@ async def replace_document(case: RuntimeCase, document: str) -> None:
 @pytest.mark.asyncio
 async def test_new_tools_require_explicit_rediscovery_without_admin_tool_policy(runtime_case: RuntimeCase) -> None:
     access = runtime_case.bundle.personal_tool_access
-    assert await access.read_inventory_revision(runtime_case.query) == MissingInventoryRevision(kind="missing")
+    assert (await access.admit_discovery(runtime_case.query)).inventory_revision == MissingInventoryRevision(kind="missing")
     assert await read_available(runtime_case.bundle, runtime_case.query) == ()
     first = approved_tool("read")
     await discovery(runtime_case, (first,)).discover(runtime_case.query)
@@ -92,7 +92,7 @@ async def test_overlapping_discoveries_cannot_overwrite_completed_inventory(runt
         document["version"] = 2
         await replace_document(runtime_case, cipher.encrypt(json.dumps(document)))
     blocked = BlockingInventory((approved_tool("older"),))
-    service = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now)
     pending = asyncio.create_task(service.discover(runtime_case.query))
     await blocked.started.wait()
     await discovery(runtime_case, (approved_tool("newer"),)).discover(runtime_case.query)
@@ -110,7 +110,7 @@ async def test_failed_discovery_preserves_previous_inventory(runtime_case: Runti
     await discovery(runtime_case, (approved_tool("initial"),)).discover(runtime_case.query)
     before = await read_available(runtime_case.bundle, runtime_case.query)
     blocked = BlockingInventory((approved_tool("replacement"),))
-    service = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now)
+    service = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, blocked, lambda: runtime_case.query.now)
     pending = asyncio.create_task(service.discover(runtime_case.query))
     await blocked.started.wait()
     if failure == "cancelled":
@@ -149,9 +149,9 @@ async def test_invalid_inventory_cannot_replace_valid_cache(runtime_case: Runtim
 
 @pytest.mark.asyncio
 async def test_inventory_count_is_bounded_at_private_save_boundary(runtime_case: RuntimeCase) -> None:
-    target = await runtime_case.store.resolve(runtime_case.query)
+    admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
     with pytest.raises(ValidationError):
-        SavePersonalToolObservation(query=runtime_case.query, target=target, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=tuple(approved_tool(str(index)) for index in range(257)), expires_at=target.expires_at)
+        SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=tuple(approved_tool(str(index)) for index in range(257)), expires_at=admission.binding.expires_at)
 
 
 @pytest.mark.asyncio
@@ -171,7 +171,7 @@ async def test_unsupported_inventory_requires_fresh_explicit_discovery(runtime_c
     await replace_document(runtime_case, cipher.encrypt(json.dumps(invalid)))
     access = runtime_case.bundle.personal_tool_access
     assert await read_available(runtime_case.bundle, runtime_case.query) == ()
-    assert await access.read_inventory_revision(runtime_case.query) == MissingInventoryRevision(kind="missing")
+    assert (await access.admit_discovery(runtime_case.query)).inventory_revision == MissingInventoryRevision(kind="missing")
     await discovery(runtime_case, (approved_tool("new"),)).discover(runtime_case.query)
     assert (await read_available(runtime_case.bundle, runtime_case.query))[0].tool.identity.downstream_name == "new"
 
@@ -181,8 +181,8 @@ async def test_unsupported_inventory_requires_fresh_explicit_discovery(runtime_c
 async def test_invalid_encrypted_inventory_fails_closed(runtime_case: RuntimeCase, invalidity: str) -> None:
     tool = approved_tool("private")
     await discovery(runtime_case, (tool,)).discover(runtime_case.query)
-    target = await runtime_case.store.resolve(runtime_case.query)
-    command = SavePersonalToolObservation(query=runtime_case.query, target=target, expected_inventory_revision=await runtime_case.bundle.personal_tool_access.read_inventory_revision(runtime_case.query), tools=(tool,), expires_at=target.expires_at)
+    admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
+    command = SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(tool,), expires_at=admission.binding.expires_at)
     cipher = AuthenticatedTextCipher("runtime-secret")
     row = await observation_row(runtime_case)
     assert "private" not in row.document
@@ -204,9 +204,9 @@ async def test_invalid_encrypted_inventory_fails_closed(runtime_case: RuntimeCas
     await replace_document(runtime_case, document)
     assert await read_available(runtime_case.bundle, runtime_case.query) == ()
     with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal inventory unavailable$"):
-        await runtime_case.bundle.personal_tool_access.read_inventory_revision(runtime_case.query)
+        await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
     with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal inventory unavailable$"):
-        await runtime_case.bundle.personal_tool_access.save_observation(command)
+        await runtime_case.bundle.personal_tool_access.save_observation(command, lambda: command.query.now)
     assert (await observation_row(runtime_case)).document == document
 
 
@@ -242,13 +242,13 @@ async def test_failed_inventory_transaction_leaves_observation_and_events_unchan
             if failure == "exit":
                 raise error
 
-    target = await runtime_case.store.resolve(runtime_case.query)
+    admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
     access = runtime_case.bundle.personal_tool_access
-    command = SavePersonalToolObservation(query=runtime_case.query, target=target, expected_inventory_revision=await access.read_inventory_revision(runtime_case.query), tools=(approved_tool("replacement"),), expires_at=target.expires_at)
+    command = SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(approved_tool("replacement"),), expires_at=admission.binding.expires_at)
     with monkeypatch.context() as patch:
         patch.setattr(runtime_case.database, "session", failing_session)
         with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal inventory unavailable$") as failure_info:
-            await access.save_observation(command)
+            await access.save_observation(command, lambda: command.query.now)
     assert failure_info.value.__cause__ is None
     assert failure_info.value.__context__ is None
     assert await observation_row(runtime_case) == previous_row
@@ -258,7 +258,7 @@ async def test_failed_inventory_transaction_leaves_observation_and_events_unchan
 @pytest.mark.asyncio
 async def test_private_inventory_dtos_are_frozen_and_revision_is_owner_specific(runtime_case: RuntimeCase) -> None:
     await discovery(runtime_case, (approved_tool("read"),)).discover(runtime_case.query)
-    revision = await runtime_case.bundle.personal_tool_access.read_inventory_revision(runtime_case.query)
+    revision = (await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)).inventory_revision
     assert isinstance(revision, PresentInventoryRevision)
     with pytest.raises((ValidationError, FrozenInstanceError)):
         revision.revision = "replacement"

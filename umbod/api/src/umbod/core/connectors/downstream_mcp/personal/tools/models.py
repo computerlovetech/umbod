@@ -8,7 +8,7 @@ from umbod.core.capabilities.tools.names import PublicToolIdentity
 
 from ...models import ConnectorDefinition, ConnectorDefinitionModel, DiscoveredTool, DomainModel, ValidatedJsonObject
 from ..connections import CanonicalPrincipal, PersonalConnectionKey
-from .runtime_models import PersonalRuntimeAuthorizationQuery, PersonalRuntimeTarget
+from .runtime_models import PersonalRuntimeAuthorizationQuery, PersonalRuntimeBinding
 from .contract_validation import PersonalToolPolicyInvalid, validate_contract_schema
 
 
@@ -118,7 +118,7 @@ class PersonalToolObservation(DomainModel):
 
 class SavePersonalToolObservation(DomainModel):
     query: PersonalRuntimeAuthorizationQuery
-    target: PersonalRuntimeTarget
+    binding: PersonalRuntimeBinding
     expected_inventory_revision: PersonalInventoryRevision
     tools: tuple[DiscoveredTool, ...] = Field(max_length=256)
     expires_at: AwareDatetime
@@ -143,8 +143,15 @@ class AdmitPersonalTool(DomainModel):
     fingerprint: str = Field(pattern="^[0-9a-f]{64}$")
 
 
+class PersonalDiscoveryAdmission(DomainModel):
+    query: PersonalRuntimeAuthorizationQuery
+    binding: PersonalRuntimeBinding
+    inventory_revision: PersonalInventoryRevision
+
+
 class PersonalToolAdmission(DomainModel):
-    target: PersonalRuntimeTarget
+    command: AdmitPersonalTool
+    binding: PersonalRuntimeBinding
     tool: DiscoveredTool
 
 

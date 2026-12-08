@@ -1,14 +1,14 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
-
-from umbod.core.connectors.downstream_mcp.personal.connections import RejectPersonalAuthorization
 
 from .runtime_models import PersonalRuntimeAuthorizationQuery, PersonalToolResult
 from .models import (
     AdmitPersonalTool,
     InvokePersonalTool,
-    PersonalInventoryRevision,
+    PersonalDiscoveryAdmission,
     PersonalToolAdmission,
     PersonalToolDiscoveryQuery,
     PersonalToolPolicy,
@@ -43,10 +43,8 @@ class PersonalToolPolicyStore(Protocol):
 
 
 class PersonalToolAccessStore(Protocol):
-    async def read_inventory_revision(self, query: PersonalRuntimeAuthorizationQuery) -> PersonalInventoryRevision: ...
+    async def admit_discovery(self, query: PersonalRuntimeAuthorizationQuery) -> PersonalDiscoveryAdmission: ...
 
-    async def reject_authorization(self, command: RejectPersonalAuthorization) -> None: ...
-
-    async def save_observation(self, command: SavePersonalToolObservation) -> None: ...
+    async def save_observation(self, command: SavePersonalToolObservation, clock: Callable[[], datetime]) -> None: ...
 
     async def admit(self, command: AdmitPersonalTool) -> PersonalToolAdmission: ...

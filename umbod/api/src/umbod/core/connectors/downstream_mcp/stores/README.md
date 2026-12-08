@@ -19,10 +19,10 @@ description: "Neutral encrypted stores, atomic lifecycle mutations and credentia
 - [personal_discovery_schema.py](./personal_discovery_schema.py) — Sanitized owner availability table.
 - [personal_discovery_projection.py](./personal_discovery_projection.py) — Write-time credential validation and secret-free availability states.
 - [personal_tool_discovery.py](./personal_tool_discovery.py) — One read-only owner snapshot using supplied runtime definitions.
-- [personal_tool_access.py](./personal_tool_access.py) — Authoritative serialized admission and private observation writes.
+- [personal_tool_access.py](./personal_tool_access.py) — Serialized admission, saved-credential acquisition and private observation writes.
 - [personal_tool_policies.py](./personal_tool_policies.py) — Administrator tool contracts.
 - [personal_tools_schema.py](./personal_tools_schema.py) — Private observations and administrator policy tables.
-- [personal_runtime_authorizations.py](./personal_runtime_authorizations.py) — Operation-scoped credential retrieval and current authority checks.
+- [personal_runtime_authorizations.py](./personal_runtime_authorizations.py) — Current connector authority, saved-grant binding and OAuth health checks.
 - [personal_oauth_applications.py](./personal_oauth_applications.py) — Encrypted shared registrations, serialized claims and current-policy fencing.
 - [personal_oauth_application_schema.py](./personal_oauth_application_schema.py) — Neutral registration table keyed by immutable application identity.
 - [personal_oauth_attempts.py](./personal_oauth_attempts.py) — Durable OAuth attempts and atomic connection installation.

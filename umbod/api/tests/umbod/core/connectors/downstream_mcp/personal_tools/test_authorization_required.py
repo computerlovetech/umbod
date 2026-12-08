@@ -26,7 +26,7 @@ __all__ = ["runtime_case", "refresh_store"]
 
 async def reject_authorization(case: RuntimeCase) -> None:
     connection = await case.bundle.personal_connections.get(case.query.key)
-    await case.bundle.personal_tool_access.reject_authorization(RejectPersonalAuthorization(key=case.query.key, expected_connection_revision=connection.revision))
+    await case.bundle.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=case.query.key, expected_connection_revision=connection.revision))
 
 
 @pytest.mark.asyncio
@@ -52,7 +52,7 @@ async def test_known_authorization_block_retains_descriptors_without_downstream_
     query = runtime_case.query.model_copy(update={"now": now})
     assert await read_available(runtime_case.bundle, query) == previous
     assert await runtime_case.bundle.personal_tool_discovery.read_available(PersonalToolDiscoveryQuery(principal=query.key.principal, definitions=definitions, now=now)) == ()
-    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now)
+    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
     for _ in range(2):
         with pytest.raises(PersonalAuthorizationRequired) as caught:
             await runtime.execute(execution.command)
@@ -69,9 +69,9 @@ async def test_expected_inventory_requires_loading_tools_after_staleness_without
     now = runtime_case.query.now
     invocation = execution.command
     if staleness == "expired_observation":
-        target = await runtime_case.store.resolve(runtime_case.query)
+        admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
         records = await read_available(runtime_case.bundle, runtime_case.query)
-        await runtime_case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=runtime_case.query, target=target, expected_inventory_revision=await runtime_case.bundle.personal_tool_access.read_inventory_revision(runtime_case.query), tools=tuple(record.tool for record in records), expires_at=now + timedelta(seconds=10)))
+        await runtime_case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=tuple(record.tool for record in records), expires_at=now + timedelta(seconds=10)), lambda: now)
         current = (await read_available(runtime_case.bundle, runtime_case.query))[0]
         invocation = invocation.model_copy(update={"inventory_revision": current.inventory_revision})
         now += timedelta(seconds=11)
@@ -84,7 +84,7 @@ async def test_expected_inventory_requires_loading_tools_after_staleness_without
             assert await read_available(runtime_case.bundle, runtime_case.query.model_copy(update={"now": now})) == previous
     query = runtime_case.query.model_copy(update={"now": now})
     assert await read_available(runtime_case.bundle, query) == previous
-    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now)
+    runtime = PersonalToolRuntimeService(execution.caller, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, execution.transport, lambda: now)
     definitions = (await runtime_case.bundle.definitions.list()).definitions
     discovery_query = PersonalToolDiscoveryQuery(principal=query.key.principal, definitions=definitions, now=now)
     assert await runtime_case.bundle.personal_tool_discovery.read_available(discovery_query) == ()
@@ -92,7 +92,7 @@ async def test_expected_inventory_requires_loading_tools_after_staleness_without
         await runtime.execute(invocation)
     assert execution.transport.calls == []
     assert execution.transport.list_requests == []
-    discovery = PersonalToolDiscoveryService(runtime_case.store, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now)
+    discovery = PersonalToolDiscoveryService(runtime_case.bundle.personal_runtime_credentials, runtime_case.bundle.personal_tool_access, execution.transport, lambda: now)
     await discovery.discover(query)
     assert len(await runtime_case.bundle.personal_tool_discovery.read_available(discovery_query)) == 1
     assert execution.transport.calls == []

@@ -4,6 +4,8 @@ from datetime import timedelta
 import pytest
 from pydantic import SecretStr
 
+from tests.support.personal_runtime_cases import SavedGrantRuntime
+
 from tests.umbod.core.connectors.downstream_mcp.test_personal_oauth_attempt_persistence import AttemptCase, CompletionWriteFailureCipher, case, claim_command, publication
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_attempts import EncryptedPersonalOAuthAttemptStore
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import AbsentPersonalRefreshToken, ExpiringPersonalToken, PersonalOAuthGrant, authorize_personal_grant
@@ -19,7 +21,7 @@ __all__ = ["case"]
 async def test_failed_completion_transaction_restores_rejection_and_connection(case: AttemptCase) -> None:
     prepared = await authorized_attempt_case(case)
     original = await prepared.bundle.personal_connections.get(prepared.query.key)
-    await prepared.bundle.personal_runtime_authorizations.reject_authorization(RejectPersonalAuthorization(key=original.key, expected_connection_revision=original.revision))
+    await prepared.bundle.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=original.key, expected_connection_revision=original.revision))
     await prepared.store.reserve(prepared.command)
     await prepared.store.publish(publication(prepared))
     await prepared.store.claim(claim_command(prepared))
@@ -49,7 +51,7 @@ async def test_interactive_completion_rotates_revision_clears_marker_and_ignores
     prepared = await authorized_attempt_case(case)
     original = await prepared.bundle.personal_connections.get(prepared.query.key)
     rejected = RejectPersonalAuthorization(key=original.key, expected_connection_revision=original.revision)
-    await prepared.bundle.personal_runtime_authorizations.reject_authorization(rejected)
+    await prepared.bundle.personal_runtime_credentials.reject_authorization(rejected)
     await prepared.store.reserve(prepared.command)
     await prepared.store.publish(publication(prepared))
     await prepared.store.claim(claim_command(prepared))
@@ -61,10 +63,10 @@ async def test_interactive_completion_rotates_revision_clears_marker_and_ignores
     current = await prepared.bundle.personal_connections.get(original.key)
     assert current.revision != original.revision
     assert current.authorization == authorization
-    await prepared.bundle.personal_runtime_authorizations.reject_authorization(rejected)
+    await prepared.bundle.personal_runtime_credentials.reject_authorization(rejected)
     result = await prepared.bundle.personal_authorization_health.get(PersonalAuthorizationHealthQuery(key=original.key, now=prepared.query.now))
     assert result.state == "authorized"
-    target = await prepared.bundle.personal_runtime_authorizations.resolve(PersonalRuntimeAuthorizationQuery(key=original.key, group_ids=("team",), now=prepared.query.now))
+    target = await SavedGrantRuntime(prepared.bundle).resolve(PersonalRuntimeAuthorizationQuery(key=original.key, group_ids=("team",), now=prepared.query.now))
     assert target.authorization_revision == current.revision
 
 
@@ -73,7 +75,7 @@ async def test_interactive_completion_rotates_revision_clears_marker_and_ignores
 async def test_unsuccessful_reconnect_retains_rejection(case: AttemptCase, outcome: str) -> None:
     prepared = await authorized_attempt_case(case)
     original = await prepared.bundle.personal_connections.get(prepared.query.key)
-    await prepared.bundle.personal_runtime_authorizations.reject_authorization(RejectPersonalAuthorization(key=original.key, expected_connection_revision=original.revision))
+    await prepared.bundle.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=original.key, expected_connection_revision=original.revision))
     await prepared.store.reserve(prepared.command)
     await prepared.store.publish(publication(prepared))
     if outcome == "failed":

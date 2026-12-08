@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import SecretStr
+
+from tests.support.personal_runtime_cases import SavedGrantRuntime
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.cleanup import CLEANUP_TIMEOUT_SECONDS
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models import (
     FinishCallback, ClaimPersonalOAuthAttempt, ClaimedPersonalOAuthAttempt, CompletePersonalOAuthAttempt,
@@ -90,7 +92,7 @@ async def test_configured_workflow_completes_on_recreated_worker_with_scoped_cal
     saved = json.loads(connection.authorization.authorization.get_secret_value())
     assert saved["granted_scopes"] == ["read"]
     assert saved["configuration_revision"] == revision
-    target = await recreated.personal_runtime_authorizations.resolve(PersonalRuntimeAuthorizationQuery(key=case.query.key, group_ids=("team",), now=datetime.now(UTC)))
+    target = await SavedGrantRuntime(recreated).resolve(PersonalRuntimeAuthorizationQuery(key=case.query.key, group_ids=("team",), now=datetime.now(UTC)))
     assert target.access_token.get_secret_value() == "user-access-token"
     assert target.expires_at == datetime.fromisoformat(saved["issued_at"]) + timedelta(hours=1)
     assert len(transport.requests) == 1

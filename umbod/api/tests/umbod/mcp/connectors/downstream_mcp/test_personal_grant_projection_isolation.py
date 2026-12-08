@@ -129,7 +129,7 @@ async def install_bob(execution: ExecutionCase, principal: CanonicalPrincipal) -
     grant = case.grant.model_copy(
         update={"key": key, "access_token": SecretStr("bob-only-token")}
     )
-    bob = RuntimeCase(case.database, case.bundle, case.store, query, grant)
+    bob = RuntimeCase(case.database, case.bundle, query, grant)
     await install_authorization(bob, authorize_personal_grant(grant))
     execution.transport.inventories[key] = PersonalToolInventory(
         tools=(approved_tool("read"),)
@@ -138,11 +138,11 @@ async def install_bob(execution: ExecutionCase, principal: CanonicalPrincipal) -
         result={"content": [], "structuredContent": {"owner": "bob"}}
     )
     await PersonalToolDiscoveryService(
-        bob.store, bob.bundle.personal_tool_access, execution.transport, lambda: query.now
+        bob.bundle.personal_runtime_credentials, bob.bundle.personal_tool_access, execution.transport, lambda: query.now
     ).discover(query)
     contexts = CurrentContext(captured_personal_caller(key.principal, query.group_ids))
     runtime = McpPersonalToolRuntime(
-        contexts, bob.bundle.personal_tool_access, execution.transport, lambda: query.now, "https://umbod.example",
+        contexts, bob.bundle.personal_tool_access, bob.bundle.personal_runtime_credentials, execution.transport, lambda: query.now, "https://umbod.example",
     )
     return replace(execution, case=bob, contexts=contexts, runtime=runtime)
 
@@ -257,7 +257,7 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
     bob_connection = await bob.case.bundle.personal_connections.get(bob.case.query.key)
     bob_records = await inventory_records(bob)
     assert len(bob_records) == 1
-    bob_inventory = await bob.case.bundle.personal_tool_access.read_inventory_revision(bob.case.query)
+    bob_inventory = (await bob.case.bundle.personal_tool_access.admit_discovery(bob.case.query)).inventory_revision
     list_requests = len(alice.transport.list_requests)
 
     await store.save_group_permissions(
@@ -285,7 +285,7 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
         )
     assert await alice_projection.poll_once()
     assert await bob.case.bundle.personal_connections.get(bob.case.query.key) == bob_connection
-    assert await bob.case.bundle.personal_tool_access.read_inventory_revision(bob.case.query) == bob_inventory
+    assert (await bob.case.bundle.personal_tool_access.admit_discovery(bob.case.query)).inventory_revision == bob_inventory
     assert (await bob.case.store.resolve(bob.case.query)).access_token.get_secret_value() == "bob-only-token"
     assert await bob_provider.get_tool("Personal_read") is None
     with pytest.raises(ToolError, match="not available"):
@@ -297,7 +297,7 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
     recovered = await bob_provider.get_tool("Personal_read")
     assert isinstance(recovered, AuthorizedPersonalTool)
     assert await bob.case.bundle.personal_connections.get(bob.case.query.key) == bob_connection
-    assert await bob.case.bundle.personal_tool_access.read_inventory_revision(bob.case.query) == bob_inventory
+    assert (await bob.case.bundle.personal_tool_access.admit_discovery(bob.case.query)).inventory_revision == bob_inventory
     assert await inventory_records(bob) == bob_records
     assert len(alice.transport.list_requests) == list_requests
     assert (await recovered.run({"value": "same"})).structured_content == {"owner": "bob"}
@@ -323,7 +323,7 @@ async def test_alice_revocation_concurrent_with_bob_call_preserves_bob_state_and
     permissions.grant_connector("team", "personal")
     gated = GatedPersonalTransport(bob.transport)
     bob = replace(bob, runtime=McpPersonalToolRuntime(
-        bob.contexts, bob.case.bundle.personal_tool_access, gated, lambda: bob.case.query.now, "https://umbod.example",
+        bob.contexts, bob.case.bundle.personal_tool_access, bob.case.bundle.personal_runtime_credentials, gated, lambda: bob.case.query.now, "https://umbod.example",
     ))
     alice_provider = await projected_provider(alice, permissions)
     bob_provider = await projected_provider(bob, permissions)
@@ -332,7 +332,7 @@ async def test_alice_revocation_concurrent_with_bob_call_preserves_bob_state_and
     connection = await bob.case.bundle.personal_connections.get(bob.case.query.key)
     records = await inventory_records(bob)
     assert len(records) == 1
-    inventory = await bob.case.bundle.personal_tool_access.read_inventory_revision(bob.case.query)
+    inventory = (await bob.case.bundle.personal_tool_access.admit_discovery(bob.case.query)).inventory_revision
 
     async def revoke_alice() -> None:
         if transition == "disable":
@@ -355,7 +355,7 @@ async def test_alice_revocation_concurrent_with_bob_call_preserves_bob_state_and
         result = await asyncio.wait_for(invocation, timeout=5)
     assert result.structured_content == {"owner": "bob"}
     assert await bob.case.bundle.personal_connections.get(bob.case.query.key) == connection
-    assert await bob.case.bundle.personal_tool_access.read_inventory_revision(bob.case.query) == inventory
+    assert (await bob.case.bundle.personal_tool_access.admit_discovery(bob.case.query)).inventory_revision == inventory
     assert await inventory_records(bob) == records
     assert await alice_provider.get_tool("Personal_read") is None
     assert (await alice_tool.run({"value": "same"})).is_error

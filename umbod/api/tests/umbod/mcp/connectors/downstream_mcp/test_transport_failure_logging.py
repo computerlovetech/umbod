@@ -146,7 +146,7 @@ async def test_scripted_network_failures_reach_public_tool_and_serialized_stdout
         return runtime_case.query.now + (timedelta(days=1) if scenario == "expired" else timedelta())
 
     transport = make_transport(limits, network, ScriptedResolver(), clock=clock)
-    runtime = McpPersonalToolRuntime(execution.contexts, runtime_case.bundle.personal_tool_access, transport, lambda: runtime_case.query.now, "https://umbod.example")
+    runtime = McpPersonalToolRuntime(execution.contexts, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials, transport, lambda: runtime_case.query.now, "https://umbod.example")
     execution = replace(execution, runtime=runtime)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), configured_signals.invocation_completed.send)
     held = await provider.get_tool("Personal_read")

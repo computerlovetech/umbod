@@ -29,6 +29,7 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
     PersonalAuthorizationRequired,
     PersonalInventoryRefreshRequired,
     PersonalMcpTransport,
+    PersonalRuntimeCredentialSource,
     PersonalToolAccessStore,
     PersonalToolResult,
     PersonalToolRuntimeService,
@@ -78,6 +79,7 @@ class McpPersonalToolRuntime:
         self,
         callers: PersonalCallerProvider,
         access: PersonalToolAccessStore,
+        credentials: PersonalRuntimeCredentialSource,
         transport: PersonalMcpTransport,
         clock: Callable[[], datetime],
         recovery_origin: str,
@@ -85,12 +87,13 @@ class McpPersonalToolRuntime:
         self._recovery_origin = validate_recovery_origin(recovery_origin)
         self._callers = callers
         self._access = access
+        self._credentials = credentials
         self._transport = transport
         self._clock = clock
 
     async def _operation(self) -> PersonalToolRuntimeService:
         caller = await self._callers.get_caller()
-        return PersonalToolRuntimeService(caller, self._access, self._transport, self._clock)
+        return PersonalToolRuntimeService(caller, self._access, self._credentials, self._transport, self._clock)
 
     async def execute(self, command: InvokePersonalTool) -> PersonalToolResult:
         operation = await self._operation()

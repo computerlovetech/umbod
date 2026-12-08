@@ -244,10 +244,10 @@ async def second_connector(case: RuntimeCase) -> PersonalConnectionKey:
     grant = case.grant.model_copy(update={"key": key, "configuration_revision": configuration.policy.revision})
     await case.bundle.personal_connections.replace_authorization(ReplacePersonalAuthorization(key=key, expected_revision=connection.revision, authorization=authorize_personal_grant(grant)))
     query = case.query.model_copy(update={"key": key})
-    target = await case.store.resolve(query)
+    admission = await case.bundle.personal_tool_access.admit_discovery(query)
     tool = approved_tool("read")
     tool = tool.model_copy(update={"identity": tool.identity.model_copy(update={"connector_id": "second"})})
-    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=query, target=target, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(tool,), expires_at=target.expires_at))
+    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(tool,), expires_at=admission.binding.expires_at), lambda: query.now)
     return key
 
 

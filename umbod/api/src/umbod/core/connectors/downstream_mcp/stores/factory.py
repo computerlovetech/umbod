@@ -7,7 +7,7 @@ from ..personal.oauth.setup import PersonalOAuthSetupStore
 from .personal_oauth_setup import PersonalOAuthSetupStoreService
 
 from ..personal.tools import (
-    PersonalRuntimeAuthorizationStore,
+    PersonalRuntimeCredentialSource,
     PersonalToolAccessStore,
     PersonalToolDiscoveryReader,
     PersonalToolPolicyStore,
@@ -22,8 +22,6 @@ from .personal_authorization_health import EncryptedPersonalAuthorizationHealthS
 
 from .personal_tool_access import EncryptedPersonalToolAccessStore
 from .personal_tool_policies import PersonalToolPolicyStoreService
-
-from .personal_runtime_authorizations import EncryptedPersonalRuntimeAuthorizationStore
 
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationStore
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
@@ -80,7 +78,7 @@ class DownstreamMcpStores:
     personal_tool_policies: PersonalToolPolicyStore
     personal_tool_access: PersonalToolAccessStore
     personal_tool_discovery: PersonalToolDiscoveryReader
-    personal_runtime_authorizations: PersonalRuntimeAuthorizationStore
+    personal_runtime_credentials: PersonalRuntimeCredentialSource
     personal_authorization_health: PersonalAuthorizationHealthStore
     personal_refresh: PersonalRefreshStore
     personal_connections: PersonalConnectionStore
@@ -94,15 +92,16 @@ async def create_downstream_mcp_stores(
     credential_secret: str,
     database: Database,
 ) -> DownstreamMcpStores:
+    personal_tool_access = EncryptedPersonalToolAccessStore(database, AuthenticatedTextCipher(credential_secret))
     return DownstreamMcpStores(
         personal_oauth_applications=EncryptedPersonalOAuthApplicationStore(database, AuthenticatedTextCipher(credential_secret), utc_clock) if credential_secret.strip() else UnavailablePersonalOAuthApplicationStore(),
         personal_oauth_setup=PersonalOAuthSetupStoreService(database, AuthenticatedTextCipher(credential_secret), utc_clock),
         personal_refresh=EncryptedPersonalRefreshStore(database, AuthenticatedTextCipher(credential_secret), utc_clock),
         personal_authorization_health=EncryptedPersonalAuthorizationHealthStore(database, AuthenticatedTextCipher(credential_secret)),
         personal_tool_policies=PersonalToolPolicyStoreService(database, utc_clock, no_downstream_connector_mutation_fault),
-        personal_tool_access=EncryptedPersonalToolAccessStore(database, AuthenticatedTextCipher(credential_secret)),
+        personal_tool_access=personal_tool_access,
         personal_tool_discovery=PersonalToolDiscoveryStore(database, AuthenticatedTextCipher(credential_secret)),
-        personal_runtime_authorizations=EncryptedPersonalRuntimeAuthorizationStore(database, AuthenticatedTextCipher(credential_secret)),
+        personal_runtime_credentials=personal_tool_access,
         personal_oauth_configurations=EncryptedPersonalOAuthConfigurationStore(database, AuthenticatedTextCipher(credential_secret)),
         personal_oauth_attempts=EncryptedPersonalOAuthAttemptStore(
             database, AuthenticatedTextCipher(credential_secret), utc_clock

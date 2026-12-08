@@ -11,11 +11,9 @@ from umbod.core.permissions.stores.schema import (
 )
 from umbod.core.persistence import (
     AllOf,
-    Database,
     DatabaseSession,
     Equals,
     OneOf,
-    TransactionMode,
 )
 from umbod.core.publishing.stores.schema import (
     PUBLICATION_STATE_CONNECTOR_ID,
@@ -23,16 +21,16 @@ from umbod.core.publishing.stores.schema import (
 )
 
 from ..models import uses_personal_oauth
-from ..personal.oauth.grants import ExpiringPersonalToken, validated_bound_grant
-from ..personal.connections import Authorized, PersonalConnection, RejectPersonalAuthorization
+from ..personal.oauth.grants import ExpiringPersonalToken, PersonalOAuthGrant, validated_bound_grant
+from ..personal.connections import Authorized, PersonalConnection
 from ..personal.tools import (
     PersonalAuthorizationRequired,
     PersonalRuntimeAuthorizationQuery,
+    PersonalRuntimeBinding,
     PersonalRuntimeTarget,
     PersonalRuntimeUnavailable,
 )
-from .personal_authorization_rejection_records import matching_rejection
-from .personal_authorization_rejections import record_rejection
+from .personal_authorization_rejection_records import authorization_fingerprint, matching_rejection
 from .personal_connection_records import load_personal_connection
 from .personal_refresh_records import matching_refresh
 from .personal_oauth_configurations import load_personal_oauth_configuration
@@ -42,14 +40,42 @@ from .schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABL
 from .queries import query_all as _query
 
 
-async def load_personal_runtime_target(
+async def load_saved_personal_runtime_target(
+    session: DatabaseSession, cipher: TextCipher, binding: PersonalRuntimeBinding
+) -> PersonalRuntimeTarget:
+    try:
+        connection = await load_personal_connection(session, cipher, binding.key)
+        if (
+            not isinstance(connection, PersonalConnection)
+            or not isinstance(connection.authorization, Authorized)
+            or not connection.enabled
+            or connection.revision != binding.authorization_revision
+            or authorization_fingerprint(connection.authorization) != binding.credential_digest
+        ):
+            raise PersonalRuntimeUnavailable("Personal authorization unavailable")
+        grant = PersonalOAuthGrant.model_validate_json(connection.authorization.authorization.get_secret_value())
+    except PersonalRuntimeUnavailable:
+        raise
+    except Exception:
+        raise PersonalRuntimeUnavailable("Personal authorization unavailable") from None
+    return PersonalRuntimeTarget(
+        key=binding.key,
+        authorization_revision=binding.authorization_revision,
+        configuration_revision=binding.configuration_revision,
+        endpoint_url=binding.endpoint_url,
+        expires_at=binding.expires_at,
+        access_token=grant.access_token,
+    )
+
+
+async def require_personal_runtime_grant_usable(
     session: DatabaseSession,
     cipher: TextCipher,
     query: PersonalRuntimeAuthorizationQuery,
-) -> PersonalRuntimeTarget:
-    target = await load_personal_runtime_binding(session, cipher, query)
+    binding: PersonalRuntimeBinding,
+) -> None:
     try:
-        result = await _read_target(session, cipher, query, target)
+        result = await _read_grant_health(session, cipher, query, binding)
     except PersonalRuntimeUnavailable:
         raise
     except Exception:
@@ -67,14 +93,13 @@ async def load_personal_runtime_target(
                 ),
             )
         raise PersonalAuthorizationRequired(result.reason)
-    return result
 
 
 async def load_personal_runtime_binding(
     session: DatabaseSession,
     cipher: TextCipher,
     query: PersonalRuntimeAuthorizationQuery,
-) -> PersonalRuntimeTarget:
+) -> PersonalRuntimeBinding:
     try:
         result = await _read_binding(session, cipher, query)
     except PersonalRuntimeUnavailable:
@@ -99,14 +124,19 @@ class _AuthorizationRequired:
     reason: Literal["expired", "rejected", "refresh_blocked", "refresh_in_progress"]
 
 
-async def _read_target(
+@dataclass(frozen=True)
+class _UsableGrant:
+    pass
+
+
+async def _read_grant_health(
     session: DatabaseSession,
     cipher: TextCipher,
     query: PersonalRuntimeAuthorizationQuery,
-    target: PersonalRuntimeTarget,
-) -> PersonalRuntimeTarget | _RuntimeRejection | _AuthorizationRequired:
+    binding: PersonalRuntimeBinding,
+) -> _UsableGrant | _RuntimeRejection | _AuthorizationRequired:
     connection = await load_personal_connection(session, cipher, query.key)
-    if not isinstance(connection, PersonalConnection):
+    if not isinstance(connection, PersonalConnection) or connection.revision != binding.authorization_revision:
         return _RuntimeRejection.AUTHORIZATION_UNAVAILABLE
     refresh = await matching_refresh(session, cipher, connection, query.now)
     if refresh is not None:
@@ -115,16 +145,16 @@ async def _read_target(
         return _AuthorizationRequired("refresh_blocked")
     if await matching_rejection(session, cipher, connection):
         return _AuthorizationRequired("rejected")
-    if target.expires_at <= query.now:
+    if binding.expires_at <= query.now:
         return _AuthorizationRequired("expired")
-    return target
+    return _UsableGrant()
 
 
 async def _read_binding(
     session: DatabaseSession,
     cipher: TextCipher,
     query: PersonalRuntimeAuthorizationQuery,
-) -> PersonalRuntimeTarget | _RuntimeRejection:
+) -> PersonalRuntimeBinding | _RuntimeRejection:
     connector_id = query.key.connector_id
     definition_row = await session.find_one(
         CONNECTOR_DEFINITION_TABLE,
@@ -145,12 +175,32 @@ async def _read_binding(
         or not isinstance(connection.authorization, Authorized)
     ):
         return _RuntimeRejection.AUTHORIZATION_UNAVAILABLE
+    if not await _has_connector_permission(session, query):
+        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
+    policy = configuration.policy
+    grant = validated_bound_grant(
+        connection.authorization, query.key, query.now, definition, policy
+    )
+    if not isinstance(grant.lifetime, ExpiringPersonalToken):
+        return _RuntimeRejection.UNSUPPORTED_LIFETIME
+    return PersonalRuntimeBinding(
+        key=query.key,
+        authorization_revision=connection.revision,
+        configuration_revision=policy.revision,
+        endpoint_url=definition.endpoint_url,
+        expires_at=grant.lifetime.expires_at,
+        credential_digest=authorization_fingerprint(connection.authorization),
+    )
+
+
+async def _has_connector_permission(session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery) -> bool:
+    connector_id = query.key.connector_id
     publication = await session.find_one(
         PUBLICATION_STATE_TABLE,
         _query(Equals(PUBLICATION_STATE_CONNECTOR_ID, connector_id)),
     )
     if publication is None or not publication.published or not query.group_ids:
-        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
+        return False
     permission = await session.find_one(
         CONNECTOR_PERMISSION_TABLE,
         _query(
@@ -162,36 +212,4 @@ async def _read_binding(
             )
         ),
     )
-    if permission is None:
-        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
-    policy = configuration.policy
-    grant = validated_bound_grant(
-        connection.authorization, query.key, query.now, definition, policy
-    )
-    if not isinstance(grant.lifetime, ExpiringPersonalToken):
-        return _RuntimeRejection.UNSUPPORTED_LIFETIME
-    return PersonalRuntimeTarget(
-        key=query.key,
-        authorization_revision=connection.revision,
-        configuration_revision=policy.revision,
-        endpoint_url=definition.endpoint_url,
-        access_token=grant.access_token,
-        expires_at=grant.lifetime.expires_at,
-    )
-
-
-class EncryptedPersonalRuntimeAuthorizationStore:
-    def __init__(self, database: Database, cipher: TextCipher) -> None:
-        self._database = database
-        self._cipher = cipher
-
-    async def reject_authorization(self, command: RejectPersonalAuthorization) -> None:
-        await record_rejection(self._database, self._cipher, command)
-
-    async def resolve(
-        self, query: PersonalRuntimeAuthorizationQuery
-    ) -> PersonalRuntimeTarget:
-        async with self._database.session(
-            mode=TransactionMode.SERIALIZED_WRITE
-        ) as session:
-            return await load_personal_runtime_target(session, self._cipher, query)
+    return permission is not None

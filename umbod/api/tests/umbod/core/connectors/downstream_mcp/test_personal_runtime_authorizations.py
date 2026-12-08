@@ -11,6 +11,7 @@ from pydantic import SecretStr, ValidationError
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.personal_runtime_cases import (
     RuntimeCase as RuntimeCase,
+    SavedGrantRuntime,
     install_authorization as install_authorization,
     _create_runtime_case,
 )
@@ -98,7 +99,7 @@ async def test_resolution_survives_store_recreation_without_resetting_expiry(
     recreated = await create_downstream_mcp_stores(
         "runtime-secret", runtime_case.database
     )
-    second = await recreated.personal_runtime_authorizations.resolve(
+    second = await SavedGrantRuntime(recreated).resolve(
         runtime_case.query.model_copy(
             update={"now": runtime_case.query.now + timedelta(minutes=30)}
         )

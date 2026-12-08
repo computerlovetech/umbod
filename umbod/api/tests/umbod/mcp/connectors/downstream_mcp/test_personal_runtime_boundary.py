@@ -25,7 +25,7 @@ async def test_retained_runtime_recaptures_after_listing_before_execution(runtim
         UnavailablePersonalCaller(kind="unavailable"),
     ]
     runtime: PersonalToolRuntime = McpPersonalToolRuntime(
-        callers, runtime_case.bundle.personal_tool_access,
+        callers, runtime_case.bundle.personal_tool_access, runtime_case.bundle.personal_runtime_credentials,
         execution.transport, lambda: runtime_case.query.now, "https://umbod.example",
     )
     provider = await provider_for(replace(execution, runtime=runtime, contexts=callers), PermitAllConnectorInvocationPolicy(), InvocationLog())

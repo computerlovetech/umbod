@@ -318,7 +318,10 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
     personal_runtime: PersonalToolRuntime = DisabledPersonalToolRuntime()
     if settings.personal_connections.enabled and settings.personal_connections.oauth_enabled:
         personal_transport = create_personal_mcp_transport(require_public_ip=settings.mcp.require_public_ip)
-        personal_runtime = McpPersonalToolRuntime(callers, stores.personal_tool_access, personal_transport, utc_clock, settings.endpoints.site_base_url)
+        personal_runtime = McpPersonalToolRuntime(
+            callers, stores.personal_tool_access, stores.personal_runtime_credentials,
+            personal_transport, utc_clock, settings.endpoints.site_base_url,
+        )
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_runtime=personal_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=downstream_client_factory, permission_policy=permission_policy, connector_scope='', signals=mcp.invocation_signals, execution_pipelines=mcp.execution_pipelines)
     mcp.invocation_signals.tool_inventory_observed.send(shared_tool_inventory(discovery_runtime.capture().records))
     mcp.downstream_mcp_tool_provider = provider

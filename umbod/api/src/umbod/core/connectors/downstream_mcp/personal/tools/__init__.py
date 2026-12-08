@@ -9,6 +9,7 @@ from .models import (
     AdmitPersonalTool,
     InvokePersonalTool,
     MissingInventoryRevision,
+    PersonalDiscoveryAdmission,
     PersonalInventoryRevision,
     PersonalToolAdmission,
     PersonalToolDiscoveryQuery,
@@ -37,6 +38,7 @@ from .runtime_models import (
     PersonalAuthorizationRequired,
     PersonalInventoryRefreshRequired,
     PersonalRuntimeAuthorizationQuery,
+    PersonalRuntimeBinding,
     PersonalRuntimeLimits,
     PersonalRuntimeTarget,
     PersonalRuntimeUnavailable,
@@ -44,7 +46,7 @@ from .runtime_models import (
     PersonalToolInventory,
     PersonalToolResult,
 )
-from .runtime_ports import PersonalMcpTransport, PersonalRuntimeAuthorizationStore
+from .runtime_ports import PersonalMcpTransport, PersonalRuntimeCredentialSource
 from .service import PersonalToolDiscoveryService
 
 __all__ = [
@@ -54,11 +56,13 @@ __all__ = [
     "MissingInventoryRevision",
     "PersonalAuthorizationRejected",
     "PersonalAuthorizationRequired",
+    "PersonalDiscoveryAdmission",
     "PersonalInventoryRefreshRequired",
     "PersonalInventoryRevision",
     "PersonalMcpTransport",
     "PersonalRuntimeAuthorizationQuery",
-    "PersonalRuntimeAuthorizationStore",
+    "PersonalRuntimeBinding",
+    "PersonalRuntimeCredentialSource",
     "PersonalRuntimeLimits",
     "PersonalRuntimeTarget",
     "PersonalRuntimeUnavailable",

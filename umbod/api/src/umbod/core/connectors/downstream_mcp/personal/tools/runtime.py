@@ -23,7 +23,7 @@ from ..connections import (
 )
 from .runtime_models import PersonalAuthorizationRejected, PersonalAuthorizationRequired, PersonalInventoryRefreshRequired
 from .runtime_models import PersonalRuntimeAuthorizationQuery, PersonalRuntimeUnavailable, PersonalToolCall, PersonalToolResult
-from .runtime_ports import PersonalMcpTransport
+from .runtime_ports import PersonalMcpTransport, PersonalRuntimeCredentialSource
 from .contract_validation import validate_arguments, validate_output
 from .models import AdmitPersonalTool, InvokePersonalTool
 from .ports import PersonalToolAccessStore
@@ -58,11 +58,13 @@ class PersonalToolRuntimeService:
         self,
         caller: PersonalCaller | UnavailablePersonalCaller,
         access: PersonalToolAccessStore,
+        credentials: PersonalRuntimeCredentialSource,
         transport: PersonalMcpTransport,
         clock: Callable[[], datetime],
     ) -> None:
         self._caller = caller
         self._access = access
+        self._credentials = credentials
         self._transport = transport
         self._clock = clock
 
@@ -91,10 +93,12 @@ class PersonalToolRuntimeService:
             ))
             stage = "arguments"
             validate_arguments(admission.tool, command.arguments)
+            stage = "admission"
+            target = await self._credentials.acquire(admission, self._clock)
             stage = "transport"
             try:
                 result = await self._transport.call_tool(PersonalToolCall(
-                    target=admission.target,
+                    target=target,
                     tool_name=command.identity.capability_key,
                     expected_fingerprint=command.fingerprint,
                     arguments=command.arguments,
@@ -102,9 +106,9 @@ class PersonalToolRuntimeService:
             except PersonalAuthorizationRejected as error:
                 if current_invocation_failure() is None:
                     capture_invocation_exception(error, InvocationFailureOrigin.MCP)
-                await self._access.reject_authorization(RejectPersonalAuthorization(
-                    key=admission.target.key,
-                    expected_connection_revision=admission.target.authorization_revision,
+                await self._credentials.reject_authorization(RejectPersonalAuthorization(
+                    key=target.key,
+                    expected_connection_revision=target.authorization_revision,
                 ))
                 raise PersonalAuthorizationRequired("rejected", diagnostic=error.diagnostic.model_copy(update={"stage": "authorization", "reason": "authorization_rejected"})) from None
             stage = "output"

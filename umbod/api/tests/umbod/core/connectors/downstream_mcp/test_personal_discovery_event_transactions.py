@@ -37,10 +37,10 @@ async def mutation(case: RuntimeCase, operation: str) -> Mutation:
     if operation == "authorization":
         return lambda: stores.personal_connections.replace_authorization(ReplacePersonalAuthorization(key=key, expected_revision=current.revision, authorization=Authorized(authorization="private-replacement")))
     if operation == "rejection":
-        return lambda: stores.personal_tool_access.reject_authorization(RejectPersonalAuthorization(key=key, expected_connection_revision=current.revision))
+        return lambda: stores.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=key, expected_connection_revision=current.revision))
     if operation == "observation":
-        target = await case.store.resolve(case.query)
-        return lambda: stores.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, target=target, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(_tool("private-tool"),), expires_at=target.expires_at))
+        admission = await stores.personal_tool_access.admit_discovery(case.query)
+        return lambda: stores.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(_tool("private-tool"),), expires_at=admission.binding.expires_at), lambda: case.query.now)
     if operation == "configuration":
         return lambda: stores.personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(connector_id="personal", expected_revision=configuration.policy.revision, settings=PersonalOAuthSettings(requested_scopes=("changed",), client=configuration.policy.client)))
     if operation == "delete_connection":
@@ -118,7 +118,7 @@ async def test_unchanged_configuration_and_stale_rejection_publish_nothing(disco
     configuration = await discovery_runtime_case.bundle.personal_oauth_configurations.get(PersonalOAuthConfigurationQuery(connector_id="personal"))
     before = await events(discovery_runtime_case.database)
     await discovery_runtime_case.bundle.personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(connector_id="personal", expected_revision=configuration.policy.revision, settings=PersonalOAuthSettings(requested_scopes=configuration.policy.requested_scopes, client=configuration.policy.client)))
-    await discovery_runtime_case.bundle.personal_tool_access.reject_authorization(RejectPersonalAuthorization(key=discovery_runtime_case.query.key, expected_connection_revision="stale"))
+    await discovery_runtime_case.bundle.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=discovery_runtime_case.query.key, expected_connection_revision="stale"))
     assert await events(discovery_runtime_case.database) == before
 
 
