@@ -22,7 +22,7 @@ from umbod.core.permissions.stores.reads import (
 from umbod.core.persistence import ReadPlan, ReadSession
 from umbod.mcp.auth.agent_tokens import is_agent_access_token, verified_agent_identity
 from umbod.mcp.auth.caller import authentication_provenance_for_token
-from umbod.mcp.auth.group_scope import resolve_mcp_groups
+from umbod.mcp.auth.scoped_token import resolve_mcp_groups
 from umbod.mcp.auth.membership import capture_mcp_caller, restricted_mcp_grants
 
 

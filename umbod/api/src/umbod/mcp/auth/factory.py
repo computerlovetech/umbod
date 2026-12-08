@@ -11,8 +11,9 @@ from umbod.config.identity_policy import local_development_identity_enabled
 from umbod.core.connectors.downstream_mcp.personal.connections.development_identity_models import SimulatedUserIdentity
 from umbod.mcp.auth.client_storage import MCPOAuthClientStorageFactory
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider, local_mcp_claims
+from umbod.mcp.auth.group_scope import ScopeMembershipSource
 from umbod.mcp.auth.scoped_oauth import (
-    ScopedAuth0Provider, ScopedAzureProvider, ScopedGoogleProvider, ScopedOAuthProxy, ScopeMembershipSource,
+    ScopedAuth0Provider, ScopedAzureProvider, ScopedGoogleProvider, ScopedOAuthProxy,
 )
 from umbod.mcp.settings import MCPAppSettings
 

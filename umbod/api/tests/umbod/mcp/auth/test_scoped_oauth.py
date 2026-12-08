@@ -16,11 +16,13 @@ from starlette.applications import Starlette
 
 from umbod.core.callers.membership import (
     GroupMembershipResolver,
+    MembershipRuleAvailability,
     ProviderGroupOverrides,
     ProviderMembershipClaim,
+    UNAVAILABLE_GROUP_MEMBERSHIP,
 )
-from umbod.mcp.auth.group_scope import resolve_mcp_groups
 from umbod.mcp.auth.scoped_oauth import ScopedOAuthProxy
+from umbod.mcp.auth.scoped_token import resolve_mcp_groups
 
 pytestmark = pytest.mark.asyncio
 
@@ -73,9 +75,11 @@ class TestScopedOAuth(ScopedOAuthProxy):
 
 @dataclass
 class Memberships:
-    mappings: Mapping[str, tuple[str, ...]]
+    mappings: Mapping[str, tuple[str, ...]] | MembershipRuleAvailability
 
     async def capture(self) -> GroupMembershipResolver:
+        if isinstance(self.mappings, MembershipRuleAvailability):
+            return UNAVAILABLE_GROUP_MEMBERSHIP
         return GroupMembershipResolver(
             ProviderGroupOverrides(
                 ProviderMembershipClaim(_ISSUER, "groups"), self.mappings
@@ -258,6 +262,16 @@ async def test_pending_consent_is_not_an_authorization_code_on_either_listener(
     assert await flow.administrator.load_authorization_code(client, pending) is None
 
 
+async def test_denied_consent_returns_the_client_state_without_an_authorization_code(flow: OAuthFlow) -> None:
+    _, page = await _start_consent(flow.browser)
+    denial = await flow.browser.post("/consent?group=1", data={"action": "deny", "csrf_token": _field(page, "csrf_token")})
+
+    assert denial.status_code == 303
+    assert _query(denial, "error") == "access_denied"
+    assert _query(denial, "state") == "client-state"
+    assert "code" not in parse_qs(urlsplit(denial.headers["location"]).query)
+
+
 async def test_scoped_consent_rejects_a_group_not_available_to_the_user(
     flow: OAuthFlow,
 ) -> None:
@@ -304,6 +318,21 @@ async def test_refresh_requires_new_authorization_when_membership_was_lost(
     assert refreshed.status_code == 401 and refreshed.json()["error"] == "invalid_grant"
     flow.memberships.mappings = original
     assert await flow.provider.verify_token(issued.json()["access_token"]) is None
+
+
+async def test_scoped_connection_recovers_after_temporary_membership_unavailability(flow: OAuthFlow) -> None:
+    client_id, page = await _start_consent(flow.browser)
+    approval = await _approve(flow.browser, page, "one:admin")
+    issued = await _exchange(flow.browser, client_id, approval)
+    token = issued.json()["access_token"]
+    original = flow.memberships.mappings
+    flow.memberships.mappings = MembershipRuleAvailability.UNAVAILABLE
+    assert await flow.provider.verify_token(token) is None
+
+    flow.memberships.mappings = original
+    verified = await flow.provider.verify_token(token)
+    assert verified is not None
+    assert resolve_mcp_groups(await flow.memberships.capture(), verified).group_ids == ("admin",)
 
 
 async def test_scoped_connection_requires_new_authorization_after_membership_loss(

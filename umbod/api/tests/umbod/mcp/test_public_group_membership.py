@@ -44,7 +44,8 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
-from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, GroupScopedAccessToken, OneMcpGroup
+from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, OneMcpGroup
+from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.connectors.downstream_mcp.permissions import GroupDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider

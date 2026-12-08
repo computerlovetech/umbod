@@ -1,11 +1,10 @@
 from collections.abc import Mapping
 from contextvars import ContextVar
-from functools import cached_property
+from functools import cached_property, partial
 from hashlib import sha256
-from hmac import compare_digest
 from secrets import token_urlsafe
 from time import time
-from typing import Any, Protocol
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from fastmcp.server.auth import AccessToken
@@ -20,26 +19,31 @@ from fastmcp.server.auth.providers.azure import AzureProvider
 from fastmcp.server.auth.providers.google import GoogleProvider
 from fastmcp.server.auth.redirect_validation import build_client_redirect
 from joserfc.errors import JoseError
-from key_value.aio.adapters.pydantic import PydanticAdapter
 from mcp.server.auth.provider import AuthorizationCode, RefreshToken, TokenError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import TypeAdapter
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
-from umbod.core.callers.membership import (
-    GroupMembershipResolver,
-    MembershipRuleAvailability,
-)
 from umbod.mcp.auth.consent_screen import ConsentInputs, create_group_consent_html
+from umbod.mcp.auth.group_consent import (
+    BoundConsent,
+    ConsentPrompt,
+    ConsentRejection,
+    GroupConsent,
+    PendingGroupConsent,
+    parse_group_selection,
+)
 from umbod.mcp.auth.group_scope import (
     ALL_MCP_GROUPS,
-    GroupScopedAccessToken,
+    GroupScopePolicy,
+    GroupScopeStatus,
     McpGroupScope,
     OneMcpGroup,
-    restrict_group_membership,
+    ScopeMembershipSource,
 )
-from umbod.proxies import Model
+from umbod.mcp.auth.scoped_consent_store import ScopedConsentStore
+from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 
 _GROUP_CONSENT_PATH = "/consent?group=1"
 _LOGIN_BINDING_TTL = 15 * 60
@@ -55,16 +59,6 @@ _PRIVATE_HEADERS = {
 }
 
 
-class ScopeMembershipSource(Protocol):
-    async def capture(self) -> GroupMembershipResolver: ...
-
-
-class PendingGroupConsent(Model):
-    code: ClientCode
-    csrf: str
-    client_state: str
-
-
 def _group_consent_cookie(csrf: str) -> str:
     return f"umbod_mcp_group_{sha256(csrf.encode()).hexdigest()[:32]}"
 
@@ -75,15 +69,6 @@ def _authorization_error() -> HTMLResponse:
         status_code=400,
         headers=_PRIVATE_HEADERS,
     )
-
-
-def _submitted_scope(value: str) -> McpGroupScope:
-    if value == "all":
-        return ALL_MCP_GROUPS
-    selector, separator, group = value.partition(":")
-    if selector == "one" and separator and group:
-        return OneMcpGroup(kind="one", group_id=group)
-    raise ValueError("Invalid MCP group scope")
 
 
 def _signed_scope(payload: Mapping[str, object]) -> McpGroupScope:
@@ -97,12 +82,16 @@ class ScopedOAuthProxy(OAuthProxy):
     scope_memberships: ScopeMembershipSource
 
     @cached_property
-    def _pending_group_consent(self) -> PydanticAdapter[PendingGroupConsent]:
-        return PydanticAdapter(
-            key_value=self._client_storage,
-            pydantic_model=PendingGroupConsent,
-            default_collection="umbod-pending-group-consent",
-            raise_on_validation_error=True,
+    def _scope_policy(self) -> GroupScopePolicy:
+        return GroupScopePolicy(self.scope_memberships)
+
+    @cached_property
+    def _group_consent(self) -> GroupConsent[ClientCode]:
+        return GroupConsent(
+            ScopedConsentStore(self._client_storage),
+            self._scope_policy,
+            time,
+            partial(token_urlsafe, 32),
         )
 
     async def _handle_consent(self, request: Request) -> Response:
@@ -161,17 +150,21 @@ class ScopedOAuthProxy(OAuthProxy):
         self, code: ClientCode, client_state: str
     ) -> HTMLResponse:
         claims = await self._code_claims(code)
-        if not claims:
+        prompt = await self._group_consent.begin(
+            code, client_state, claims, self._retire_unapproved_code
+        )
+        if isinstance(prompt, ConsentRejection):
             return _authorization_error()
-        rules = await self.scope_memberships.capture()
-        groups = rules.resolve_verified(claims)
-        csrf = token_urlsafe(32)
-        pending = PendingGroupConsent(code=code, csrf=csrf, client_state=client_state)
-        lifetime = code.expires_at - time()
-        if lifetime <= 0 or not await self._code_store.delete(key=code.code):
-            return _authorization_error()
-        handle = token_urlsafe(32)
-        await self._pending_group_consent.put(key=handle, value=pending, ttl=lifetime)
+        return await self._render_group_consent(prompt)
+
+    async def _retire_unapproved_code(self, code: ClientCode) -> bool:
+        return await self._code_store.delete(key=code.code)
+
+    async def _render_group_consent(
+        self, prompt: ConsentPrompt[ClientCode]
+    ) -> HTMLResponse:
+        code = prompt.binding.pending.code
+        csrf = prompt.binding.pending.csrf
         url = f"{str(self.base_url).rstrip('/')}{_GROUP_CONSENT_PATH}"
         client = await self.get_client(code.client_id)
         verified_domain = (
@@ -189,14 +182,14 @@ class ScopedOAuthProxy(OAuthProxy):
         page = create_group_consent_html(
             ConsentInputs(code.client_id, code.redirect_uri, code.scopes, "", csrf),
             url,
-            groups.group_ids,
+            prompt.group_ids,
             display_options,
         )
         response = HTMLResponse(page, headers=_PRIVATE_HEADERS)
         response.set_cookie(
             _group_consent_cookie(csrf),
-            handle,
-            max_age=int(lifetime),
+            prompt.binding.handle,
+            max_age=int(prompt.lifetime),
             httponly=True,
             secure=url.startswith("https:"),
             samesite="lax",
@@ -213,51 +206,44 @@ class ScopedOAuthProxy(OAuthProxy):
         handle = request.cookies.get(_group_consent_cookie(csrf), "")
         if not handle:
             return _authorization_error()
-        pending = await self._pending_group_consent.get(key=handle)
-        if (
-            pending is None
-            or pending.code.expires_at <= time()
-            or not compare_digest(csrf, pending.csrf)
-        ):
+        binding = await self._group_consent.bind(handle, csrf)
+        if isinstance(binding, ConsentRejection):
             return _authorization_error()
-        if action == "deny" and await self._pending_group_consent.delete(key=handle):
-            return self._finish_group_consent(pending, {"error": "access_denied"})
+        if action == "deny" and await self._group_consent.deny(binding):
+            return self._finish_group_consent(
+                binding.pending, {"error": "access_denied"}
+            )
         selected = selections[0] if selections else "all"
         if action != "approve" or len(selections) > 1 or not isinstance(selected, str):
             return _authorization_error()
-        try:
-            scope = _submitted_scope(selected)
-        except ValueError:
+        scope = parse_group_selection(selected)
+        if isinstance(scope, ConsentRejection):
             return _authorization_error()
-        return await self._approve_scope(handle, pending, scope)
+        return await self._approve_scope(binding, scope)
 
     async def _approve_scope(
-        self, handle: str, pending: PendingGroupConsent, scope: McpGroupScope
+        self,
+        binding: BoundConsent[ClientCode],
+        scope: McpGroupScope,
     ) -> Response:
-        code = pending.code
+        code = binding.pending.code
         claims = await self._code_claims(code)
-        if not claims or not self._validate_client_redirect_uri(code.redirect_uri):
+        if not self._validate_client_redirect_uri(code.redirect_uri):
             return _authorization_error()
-        rules = await self.scope_memberships.capture()
-        if (
-            isinstance(scope, OneMcpGroup)
-            and not restrict_group_membership(rules, claims, scope).group_ids
-        ):
-            return _authorization_error()
-        lifetime = code.expires_at - time()
-        if lifetime <= 0 or not await self._pending_group_consent.delete(key=handle):
+        approval = await self._group_consent.approve(binding, scope, claims)
+        if isinstance(approval, ConsentRejection):
             return _authorization_error()
         issued = token_urlsafe(32)
-        tokens = {**code.idp_tokens, _SCOPE_KEY: scope.model_dump()}
+        tokens = {**code.idp_tokens, _SCOPE_KEY: approval.scope.model_dump()}
         await self._code_store.put(
             key=issued,
             value=code.model_copy(update={"code": issued, "idp_tokens": tokens}),
-            ttl=lifetime,
+            ttl=approval.lifetime,
         )
-        return self._finish_group_consent(pending, {"code": issued})
+        return self._finish_group_consent(binding.pending, {"code": issued})
 
     def _finish_group_consent(
-        self, pending: PendingGroupConsent, result: dict[str, str]
+        self, pending: PendingGroupConsent[ClientCode], result: dict[str, str]
     ) -> RedirectResponse:
         url = build_client_redirect(
             pending.code.redirect_uri,
@@ -348,14 +334,13 @@ class ScopedOAuthProxy(OAuthProxy):
             scope = _signed_scope(payload)
         except JoseError, ValueError:
             return None
-        if isinstance(scope, OneMcpGroup):
-            rules = await self.scope_memberships.capture()
-            if not restrict_group_membership(rules, verified.claims, scope).group_ids:
-                if rules.overrides is not MembershipRuleAvailability.UNAVAILABLE:
-                    mapping = await self._jti_mapping_store.get(key=payload["jti"])
-                    if mapping is not None:
-                        await self._end_grant(mapping.upstream_token_id)
-                return None
+        status = await self._scope_policy.check(verified.claims, scope)
+        if status is GroupScopeStatus.MEMBERSHIP_LOST:
+            mapping = await self._jti_mapping_store.get(key=payload["jti"])
+            if mapping is not None:
+                await self._end_grant(mapping.upstream_token_id)
+        if status is not GroupScopeStatus.ALLOWED:
+            return None
         return GroupScopedAccessToken(**verified.model_dump(), group_scope=scope)
 
 

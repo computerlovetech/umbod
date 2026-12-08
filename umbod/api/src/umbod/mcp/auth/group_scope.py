@@ -1,11 +1,14 @@
 from collections.abc import Mapping
-from typing import Annotated, Literal
+from enum import Enum, auto
+from typing import Annotated, Literal, Protocol
 
-from fastmcp.server.auth import AccessToken
 from pydantic import Field, StringConstraints
 
 from umbod.core.callers import GroupMembership
-from umbod.core.callers.membership import GroupMembershipResolver
+from umbod.core.callers.membership import (
+    GroupMembershipResolver,
+    MembershipRuleAvailability,
+)
 from umbod.proxies import Model
 
 
@@ -22,30 +25,47 @@ McpGroupScope = Annotated[AllMcpGroups | OneMcpGroup, Field(discriminator="kind"
 ALL_MCP_GROUPS = AllMcpGroups(kind="all")
 
 
-class GroupScopedAccessToken(AccessToken):
-    group_scope: McpGroupScope = Field(exclude=True, repr=False, frozen=True)
+class ScopeMembershipSource(Protocol):
+    async def capture(self) -> GroupMembershipResolver: ...
 
 
-def resolve_mcp_groups(
-    resolver: GroupMembershipResolver,
-    token: AccessToken,
-) -> GroupMembership:
-    scope = (
-        token.group_scope
-        if isinstance(token, GroupScopedAccessToken)
-        else ALL_MCP_GROUPS
-    )
-    return restrict_group_membership(resolver, token.claims, scope)
+class GroupScopeStatus(Enum):
+    ALLOWED = auto()
+    UNAVAILABLE = auto()
+    MEMBERSHIP_LOST = auto()
 
 
 def restrict_group_membership(
-    resolver: GroupMembershipResolver,
-    claims: Mapping[str, object],
+    groups: GroupMembership,
     scope: McpGroupScope,
 ) -> GroupMembership:
-    groups = resolver.resolve_verified(claims)
     if isinstance(scope, AllMcpGroups):
         return groups
     return GroupMembership(
         group_ids=tuple(group for group in groups.group_ids if group == scope.group_id)
     )
+
+
+class GroupScopePolicy:
+    def __init__(self, memberships: ScopeMembershipSource) -> None:
+        self._memberships = memberships
+
+    async def available_groups(self, claims: Mapping[str, object]) -> GroupMembership:
+        return (await self._memberships.capture()).resolve_verified(claims)
+
+    async def check(
+        self,
+        claims: Mapping[str, object],
+        scope: McpGroupScope,
+    ) -> GroupScopeStatus:
+        if isinstance(scope, AllMcpGroups):
+            return GroupScopeStatus.ALLOWED
+        rules = await self._memberships.capture()
+        if rules.overrides is MembershipRuleAvailability.UNAVAILABLE:
+            return GroupScopeStatus.UNAVAILABLE
+        groups = restrict_group_membership(rules.resolve_verified(claims), scope)
+        return (
+            GroupScopeStatus.ALLOWED
+            if groups.group_ids
+            else GroupScopeStatus.MEMBERSHIP_LOST
+        )
