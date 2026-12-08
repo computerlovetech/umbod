@@ -38,6 +38,9 @@ export const skillSourceTypesSchema = z.strictObject({
   items: z.array(z.strictObject({ type: z.literal('github') }))
 });
 
+export const skillSourceValidationSchema = z.literal(true);
+
 export type SkillSourceDefinition = z.infer<typeof skillSourceDefinitionSchema>;
+export type SkillSourceType = SkillSourceDefinition['type'];
 export type ReplaceSkillSource = z.infer<typeof replaceSkillSourceSchema>;
 export type SkillSource = z.infer<typeof skillSourceSchema>;

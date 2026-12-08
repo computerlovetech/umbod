@@ -1,7 +1,8 @@
-import type { ReplaceSkillSource, SkillSource, SkillSourceDefinition } from './domain/schemas';
+import type { ReplaceSkillSource, SkillSource, SkillSourceDefinition, SkillSourceType } from './domain/schemas';
 
 export interface SkillSources {
-  listTypes(): Promise<readonly 'github'[]>;
+  listTypes(): Promise<readonly SkillSourceType[]>;
+  validate(definition: SkillSourceDefinition, signal: AbortSignal): Promise<void>;
   list(): Promise<readonly SkillSource[]>;
   get(id: string): Promise<SkillSource>;
   create(definition: SkillSourceDefinition): Promise<SkillSource>;

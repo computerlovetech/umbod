@@ -26,8 +26,16 @@ function fill(target: HTMLElement, name: string, value: string): void {
   flushSync(() => input.dispatchEvent(new Event('input', { bubbles: true })));
 }
 
-it('saves GitHub App access through the form and reopens the returned source from the list', async (): Promise<void> => {
-  const api = new InMemorySkillSources();
+function openDialog(target: HTMLElement, title: string): HTMLDialogElement {
+  const dialog = target.querySelector<HTMLDialogElement>('dialog[open]');
+  if (!dialog) throw new Error('Missing open skill source dialog');
+  const heading = document.getElementById(dialog.getAttribute('aria-labelledby') ?? '');
+  expect(heading?.textContent).toBe(title);
+  return dialog;
+}
+
+it('adds a second source through the modal and reopens its saved configuration for editing', async (): Promise<void> => {
+  const api = new InMemorySkillSources([{ ...storedSkillSource(), name: 'Existing skills' }]);
   const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
@@ -36,19 +44,41 @@ it('saves GitHub App access through the form and reopens the returned source fro
     await state.refreshList();
     flushSync();
     click(target, 'New skill source');
-    fill(target, 'Name', '  Team skills  ');
-    fill(target, 'Repository URL', 'https://github.com/team/skills');
-    flushSync(() => field(target, 'GitHub App').click());
-    fill(target, 'Connection ID', 'team_app');
-    click(target, 'Save configuration');
-    await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('Configuration saved'));
-    expect(field(target, 'Name').value).toBe('Team skills');
-    expect(target.textContent).toContain('Revision 1');
-    click(target, 'Back to sources');
+    const dialog = openDialog(target, 'New skill source');
+    expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
+    expect(dialog.querySelector('form')).toBeNull();
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Provider');
+    click(dialog, 'GitHub');
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Configuration');
+    click(dialog, 'Check configuration');
+    await vi.waitFor(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
+    fill(dialog, 'Name', '  Team skills  ');
+    fill(dialog, 'Repository URL', 'https://github.com/team/skills');
+    flushSync(() => field(dialog, 'GitHub App').click());
+    fill(dialog, 'Connection ID', 'team_app');
+    click(dialog, 'Back');
+    click(dialog, 'GitHub');
+    expect(field(dialog, 'Connection ID').value).toBe('team_app');
+    click(dialog, 'Check configuration');
+    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Configuration is valid'));
+    click(dialog, 'Check configuration');
+    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Configuration is valid'));
+    await expect(api.list()).resolves.toHaveLength(1);
+    click(dialog, 'Add skill source');
+    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Configuration saved'));
+    expect(field(dialog, 'Name').value).toBe('Team skills');
+    click(dialog, 'Done');
+    expect(target.querySelector('dialog')).toBeNull();
+    expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
     click(target, 'Edit Team skills');
-    await vi.waitFor(() => expect(field(target, 'Connection ID').value).toBe('team_app'));
-    expect(field(target, 'GitHub App').checked).toBe(true);
-    expect(target.textContent).not.toContain('Manual sync');
+    const editor = openDialog(target, 'Edit skill source');
+    await vi.waitFor(() => expect(field(editor, 'Connection ID').value).toBe('team_app'));
+    expect(document.activeElement).toBe(field(editor, 'Name'));
+    expect(field(editor, 'GitHub App').checked).toBe(true);
+    expect(editor.textContent).toContain('Revision 1');
+    expect(editor.textContent).not.toContain('Manual sync');
+    click(editor, 'Cancel');
+    expect(target.querySelector('dialog')).toBeNull();
   } finally {
     state.dispose();
     await unmount(screen);

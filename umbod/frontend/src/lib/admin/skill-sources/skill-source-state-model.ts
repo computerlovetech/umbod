@@ -1,4 +1,4 @@
-import type { SkillSource, SkillSourceDefinition } from './domain/schemas.js';
+import type { SkillSource, SkillSourceDefinition, SkillSourceType } from './domain/schemas.js';
 
 export type SkillSourceDraft = Readonly<{
   name: string;
@@ -12,9 +12,11 @@ export type SkillSourceDraft = Readonly<{
 export type SkillSourceField = keyof SkillSourceDraft;
 export type FieldIssues = Readonly<Partial<Record<SkillSourceField, string>>>;
 
+export type SkillSourceIssues = { readonly kind: 'invalid'; readonly fields: FieldIssues; readonly unmapped: boolean };
+
 export type SkillSourceFailure =
   | { readonly kind: 'signin' | 'forbidden' | 'missing' | 'conflict' | 'unavailable' }
-  | { readonly kind: 'invalid'; readonly fields: FieldIssues; readonly unmapped: boolean };
+  | SkillSourceIssues;
 
 export type InterpretSkillSourceError = (error: unknown) => SkillSourceFailure;
 
@@ -30,10 +32,10 @@ export function draftFrom(source: SkillSource): SkillSourceDraft {
   };
 }
 
-export function definitionFrom(draft: SkillSourceDraft): SkillSourceDefinition {
+export function definitionFrom(type: SkillSourceType, draft: SkillSourceDraft): SkillSourceDefinition {
   return {
     name: draft.name,
-    type: 'github',
+    type,
     config: {
       repository_url: draft.repository_url,
       ref: draft.ref,

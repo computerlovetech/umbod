@@ -1,5 +1,5 @@
-import { HttpError } from '#lib/admin/infrastructure/transport.js';
-import type { ReplaceSkillSource, SkillSource, SkillSourceDefinition } from './domain/schemas.js';
+import { HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
+import { skillSourceDefinitionSchema, type ReplaceSkillSource, type SkillSource, type SkillSourceDefinition } from './domain/schemas.js';
 import type { SkillSources } from './port.js';
 
 export class InMemorySkillSources implements SkillSources {
@@ -9,7 +9,13 @@ export class InMemorySkillSources implements SkillSources {
     for (const source of initial) this.#sources.set(source.id, structuredClone(source));
   }
 
-  listTypes(): Promise<readonly 'github'[]> { return Promise.resolve(['github']); }
+  listTypes(): Promise<readonly SkillSourceDefinition['type'][]> { return Promise.resolve(['github']); }
+
+  validate(definition: SkillSourceDefinition, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new Error('Validation cancelled'));
+    const result = skillSourceDefinitionSchema.safeParse(definition);
+    return result.success ? Promise.resolve() : Promise.reject(new SchemaValidationError('outbound', result.error.issues));
+  }
 
   list(): Promise<readonly SkillSource[]> { return Promise.resolve(structuredClone([...this.#sources.values()])); }
 

@@ -46,11 +46,11 @@ describe('Skill source administration state', (): void => {
 
     types.mockResolvedValueOnce([]);
     await state.refreshList();
-    expect(state.inventory).toEqual({ kind: 'ready', github: false, items: [] });
+    expect(state.inventory).toEqual({ kind: 'ready', providers: [], items: [] });
     expect(state.canCreate).toBe(false);
     const reopened = createState(api);
     await reopened.refreshList();
-    expect(reopened.inventory).toEqual({ kind: 'ready', github: true, items: [] });
+    expect(reopened.inventory).toEqual({ kind: 'ready', providers: ['github'], items: [] });
     expect(reopened.canCreate).toBe(true);
   });
 
@@ -59,9 +59,20 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create');
     await state.refreshList();
     state.create();
+    expect(state.screen.kind).toBe('provider');
+    state.selectProvider('github');
     state.change('name', '  Team skills  ');
     state.change('repository_url', 'https://github.com/team/skills');
+    await state.save();
+    expect(create).not.toHaveBeenCalled();
+    await state.validate();
+    expect(state.canSave).toBe(true);
     expect(state.inventory).toMatchObject({ items: [] });
+    state.change('ref', 'release');
+    await state.save();
+    expect(create).not.toHaveBeenCalled();
+    state.change('ref', 'main');
+    await state.validate();
     await state.save();
     expect(create).toHaveBeenCalledExactlyOnceWith({
       name: '  Team skills  ', type: 'github',
@@ -216,8 +227,10 @@ describe('Skill source administration state', (): void => {
     const { api, state } = workspace();
     await state.refreshList();
     state.create();
+    state.selectProvider('github');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
+    await state.validate();
     const store = api.create.bind(api);
     const create = vi.spyOn(api, 'create').mockImplementationOnce(async (definition): Promise<SkillSource> => {
       await store(definition);
@@ -235,6 +248,33 @@ describe('Skill source administration state', (): void => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(state.inventory).toMatchObject({ items: [{ revision: 1, draft: { name: 'Team skills', ref: 'main', directory: '.', access: 'public' } }] });
     expect(editor(state)).toMatchObject({ verifyList: true, feedback: { kind: 'uncertain' } });
+    await state.save();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels validation on dismissal and ignores late completion after reopening', async (): Promise<void> => {
+    const { api, state } = workspace();
+    const stale = deferred<void>();
+    const current = deferred<void>();
+    const validate = vi.spyOn(api, 'validate').mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise);
+    await state.refreshList();
+    state.create();
+    state.selectProvider('github');
+    const oldCheck = state.validate();
+    await state.back();
+    expect(validate.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(state.screen.kind).toBe('list');
+    state.create();
+    state.selectProvider('github');
+    const newCheck = state.validate();
+    stale.resolve(undefined);
+    await oldCheck;
+    expect(state.pending).toBe('validate');
+    expect(state.canSave).toBe(false);
+    current.reject(new NetworkError('Unavailable'));
+    await newCheck;
+    expect(state.canSave).toBe(false);
+    expect(editor(state).target).toMatchObject({ check: { kind: 'unavailable' } });
   });
 
   it.each([false, true])('checks an uncertain replacement without discarding the draft (committed: %s)', async (committed: boolean): Promise<void> => {

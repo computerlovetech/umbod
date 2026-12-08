@@ -6,6 +6,8 @@ import {
   skillSourceListSchema,
   skillSourceSchema,
   skillSourceTypesSchema,
+  skillSourceValidationSchema,
+  type SkillSourceType,
   type ReplaceSkillSource,
   type SkillSource,
   type SkillSourceDefinition
@@ -29,7 +31,7 @@ function sourcePath(id: string): string {
 export class SkillSourcesRoute implements SkillSources, SkillSourceSync {
   constructor(private readonly transport: Transport) {}
 
-  async listTypes(): Promise<readonly 'github'[]> {
+  async listTypes(): Promise<readonly SkillSourceType[]> {
     const response = await this.transport.request({
       method: 'GET', path: '/admin/skill-source-types', outputSchema: skillSourceTypesSchema
     });
@@ -45,6 +47,14 @@ export class SkillSourcesRoute implements SkillSources, SkillSourceSync {
 
   async get(id: string): Promise<SkillSource> {
     return this.transport.request({ method: 'GET', path: sourcePath(id), outputSchema: skillSourceSchema });
+  }
+
+  async validate(definition: SkillSourceDefinition, signal: AbortSignal): Promise<void> {
+    await this.transport.request({
+      method: 'POST', path: `${sourcesPath}/validate`,
+      requestBody: { kind: 'json', schema: skillSourceDefinitionSchema, value: definition },
+      outputSchema: skillSourceValidationSchema, expectedStatus: 200, signal
+    });
   }
 
   create(definition: SkillSourceDefinition): Promise<SkillSource> {

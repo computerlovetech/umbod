@@ -1,4 +1,4 @@
-from typing import Annotated, Never
+from typing import Annotated, Literal, Never
 from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
@@ -95,6 +95,18 @@ async def create_skill_source(
         "get_skill_source", source_id=str(created.id)
     ).path
     return created
+
+
+@router.post(
+    "/skill-sources/validate",
+    responses={422: _VALIDATION},
+    summary="Validate skill source configuration",
+    description="Checks configuration rules without saving the source or contacting GitHub.",
+)
+async def validate_skill_source(
+    source: Annotated[SkillSourceDefinition, Body()],
+) -> Literal[True]:
+    return True
 
 
 @router.get("/skill-sources", responses={503: _UNAVAILABLE})

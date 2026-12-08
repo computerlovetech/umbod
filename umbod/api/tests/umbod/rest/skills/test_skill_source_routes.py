@@ -15,6 +15,7 @@ from umbod.rest.skills.dependencies import get_skill_source_store
 
 SOURCES = "/api/admin/skill-sources"
 TYPES = "/api/admin/skill-source-types"
+VALIDATE = f"{SOURCES}/validate"
 
 
 @pytest.fixture
@@ -76,6 +77,34 @@ def test_create_returns_and_persists_the_configured_source(client: TestClient) -
     assert location == f"{SOURCES}/{source_id}"
     assert client.get(location).json() == source
     assert client.get(SOURCES).json() == {"items": [source]}
+
+
+def test_validate_accepts_configuration_without_persisting_it(client: TestClient) -> None:
+    command = _github_source(
+        access={"type": "github_app", "connection_id": "unresolved"}
+    )
+
+    response = client.post(VALIDATE, json=command)
+
+    assert response.status_code == 200
+    assert response.json() is True
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get(SOURCES).json() == {"items": []}
+
+
+@pytest.mark.parametrize(
+    "field,value", [("ref", "private-value..main"), ("directory", "../private-value")]
+)
+def test_validate_rejects_invalid_configuration_without_echoing_input(
+    client: TestClient, field: str, value: str
+) -> None:
+    response = client.post(VALIDATE, json=_github_source(**{field: value}))
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "validation_error"
+    assert [issue["path"].split(".")[-1] for issue in detail["issues"]] == [field]
+    assert "private-value" not in response.text
 
 
 def test_replacement_does_not_allow_stale_writes(client: TestClient) -> None:
@@ -191,6 +220,7 @@ def test_source_management_requires_an_administrator(
         assert client.get(TYPES).status_code == status
         assert client.get(SOURCES).status_code == status
         assert client.post(SOURCES, json=_github_source()).status_code == status
+        assert client.post(VALIDATE, json=_github_source()).status_code == status
 
 
 def test_cookie_csrf_prevents_creating_a_source(client: TestClient) -> None:

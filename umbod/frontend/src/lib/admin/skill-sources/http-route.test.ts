@@ -61,6 +61,20 @@ describe('skill sources HTTP adapter', (): void => {
     ]);
   });
 
+  it('checks a configuration without sending a create request', async (): Promise<void> => {
+    const transport = new RecordingTransport([true]);
+    const api = new AdminApi(transport).skillSources;
+
+    const { signal } = new AbortController();
+    await expect(api.validate(definition, signal)).resolves.toBeUndefined();
+    expect(transport.requests[0]?.signal).toBe(signal);
+    expect(transport.requests.map(({ method, path, expectedStatus, requestBody }) => [
+      method, path, expectedStatus, requestBody?.kind === 'json' ? requestBody.schema.parse(requestBody.value) : undefined
+    ])).toEqual([['POST', `${path}/validate`, 200, definition]]);
+    const malformed = browserClient(Response.json(false));
+    await expect(malformed.api.validate(definition, signal)).rejects.toMatchObject({ direction: 'inbound' });
+  });
+
   it('gets sync status, validates the preview request, and publishes a candidate without a body', async (): Promise<void> => {
     const status = { configuration_version: 1, published: { kind: 'unpublished' } };
     const published = { kind: 'published', configuration_version: 1, publication_version: 1, commit_id: previewCandidate.commit_id, skill_count: 1 };
