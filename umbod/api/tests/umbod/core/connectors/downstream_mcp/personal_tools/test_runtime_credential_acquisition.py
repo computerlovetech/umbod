@@ -220,7 +220,7 @@ async def test_discovery_cannot_acquire_or_save_after_expiry_while_waiting_for_t
 
         discovery = tasks.create_task(discover())
         await asyncio.wait_for(waiting.wait(), timeout=3)
-        now = admission.binding.expires_at
+        now = admission.binding.inventory_expires_at
         proceed.set()
 
     assert discovery.result() == "expired"

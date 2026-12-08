@@ -36,11 +36,13 @@ async def _inmemory(_: Path, fault: Callable[[str], None]) -> AggregateHarness:
     from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
 
     from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
+    from umbod.core.connectors.downstream_mcp.stores.personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
     from umbod.core.connectors.downstream_mcp.stores.personal_tool_access import EncryptedPersonalToolAccessStore
 
     definition_database = create_inmemory_runtime().database
     personal_policies = PersonalToolPolicyStoreService(definition_database, utc_clock, fault)
-    personal_access = EncryptedPersonalToolAccessStore(definition_database, AuthenticatedTextCipher('unit-of-work-secret'))
+    cipher = AuthenticatedTextCipher('unit-of-work-secret')
+    personal_access = EncryptedPersonalToolAccessStore(definition_database, cipher, SavedOAuthPersonalBindingPolicy(cipher))
     definitions = ConnectorDefinitionStoreService(definition_database, CONNECTOR_DEFINITION_TABLE)
     configurations = EncryptedPersonalOAuthConfigurationStore(definition_database, AuthenticatedTextCipher('unit-of-work-secret'))
     credentials = EncryptedCredentialStoreService(create_inmemory_runtime().database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('unit-of-work-secret'))

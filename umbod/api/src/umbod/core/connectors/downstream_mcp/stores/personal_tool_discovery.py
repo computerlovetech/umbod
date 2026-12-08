@@ -4,7 +4,6 @@ from umbod.core.configuration.exceptions import ConnectorConfigurationDecryption
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.persistence import AllOf, Database, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, ReadSession
 
-from ..models import uses_personal_oauth
 from ..personal.connections import PersonalConnectionKey
 from ..personal.tools import (
     PersonalRuntimeUnavailable,
@@ -13,16 +12,16 @@ from ..personal.tools import (
     PersonalToolRecord,
     contract_fingerprint,
 )
-from .personal_discovery_projection import DISCOVERY_AVAILABILITY_ADAPTER, AvailableDiscovery, BlockedRefresh, PreparingRefresh, discovery_filter
-from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
+from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
 from .personal_tools_schema import PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_NAMESPACE, PERSONAL_TOOL_OBSERVATION_SUBJECT, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
 from .queries import query_all
 
 
 class PersonalToolDiscoveryStore:
-    def __init__(self, database: Database, cipher: TextCipher) -> None:
+    def __init__(self, database: Database, cipher: TextCipher, binding_policy: PersonalAuthorizationBindingPolicy) -> None:
         self._database = database
         self._cipher = cipher
+        self._binding_policy = binding_policy
 
     async def read(self, query: PersonalToolDiscoveryQuery) -> tuple[PersonalToolRecord, ...]:
         return await self._read(query, executable_only=False)
@@ -43,24 +42,15 @@ class PersonalToolDiscoveryStore:
     async def _read_snapshot(self, session: ReadSession, query: PersonalToolDiscoveryQuery, *, executable_only: bool) -> tuple[PersonalToolRecord, ...]:
         records: list[PersonalToolRecord] = []
         for definition in query.definitions:
-            if not uses_personal_oauth(definition):
+            if not definition.is_personal or not self._binding_policy.supports(definition):
                 continue
             key = PersonalConnectionKey(principal=query.principal, connector_id=definition.connector_id)
-            try:
-                availability = await session.find_one(PERSONAL_DISCOVERY_TABLE, query_all(discovery_filter(key)))
-            except PersistenceDecodingError:
+            state = await self._binding_policy.read_projected_binding(session, key, query.now)
+            if not isinstance(state, ProjectedPersonalBinding) or state.key != key:
                 continue
-            if availability is None or (availability.namespace, availability.subject, availability.connector_id) != (key.principal.namespace, key.principal.subject, key.connector_id):
+            if state.endpoint_url != definition.endpoint_url or state.inventory_valid_from > query.now or state.inventory_expires_at <= state.inventory_valid_from:
                 continue
-            try:
-                state = DISCOVERY_AVAILABILITY_ADAPTER.validate_json(self._cipher.decrypt(availability.document))
-            except (ConnectorConfigurationDecryptionError, ValidationError):
-                continue
-            if not isinstance(state, AvailableDiscovery) or state.key != key:
-                continue
-            if state.endpoint_url != definition.endpoint_url or state.issued_at > query.now or state.expires_at <= state.issued_at:
-                continue
-            if executable_only and (state.authorization_rejected or state.expires_at <= query.now or isinstance(state.refresh, BlockedRefresh) or isinstance(state.refresh, PreparingRefresh) and state.refresh.deadline > query.now):
+            if executable_only and (not state.usable or state.inventory_expires_at <= query.now):
                 continue
             observation = await self._observation(session, key)
             if observation is None or observation.configuration_revision != state.configuration_revision:
@@ -87,8 +77,8 @@ class PersonalToolDiscoveryStore:
 
 
 def _observation_conflicts_with_authorization(
-    observation: PersonalToolObservation, state: AvailableDiscovery,
+    observation: PersonalToolObservation, state: ProjectedPersonalBinding,
 ) -> bool:
     if observation.authorization_revision == state.authorization_revision:
-        return observation.expires_at <= state.issued_at or observation.expires_at > state.expires_at
+        return observation.expires_at <= state.inventory_valid_from or observation.expires_at > state.inventory_expires_at
     return observation.authorization_revision != state.expected_authorization_revision

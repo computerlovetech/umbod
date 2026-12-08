@@ -20,6 +20,8 @@ from .personal_refresh import EncryptedPersonalRefreshStore
 from ..personal.connections import PersonalAuthorizationHealthStore, PersonalConnectionStore
 from .personal_authorization_health import EncryptedPersonalAuthorizationHealthStore
 
+from .personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy, SavedOAuthPersonalCredentialStrategy
+from .personal_runtime_credentials import RevalidatedPersonalCredentialSource
 from .personal_tool_access import EncryptedPersonalToolAccessStore
 from .personal_tool_policies import PersonalToolPolicyStoreService
 
@@ -94,7 +96,8 @@ async def create_downstream_mcp_stores(
     *,
     oauth_application_encryption_available: bool,
 ) -> DownstreamMcpStores:
-    personal_tool_access = EncryptedPersonalToolAccessStore(database, cipher)
+    personal_binding_policy = SavedOAuthPersonalBindingPolicy(cipher)
+    personal_tool_access = EncryptedPersonalToolAccessStore(database, cipher, personal_binding_policy)
     return DownstreamMcpStores(
         personal_oauth_applications=(
             EncryptedPersonalOAuthApplicationStore(database, cipher, utc_clock)
@@ -106,8 +109,10 @@ async def create_downstream_mcp_stores(
         personal_authorization_health=EncryptedPersonalAuthorizationHealthStore(database, cipher),
         personal_tool_policies=PersonalToolPolicyStoreService(database, utc_clock, no_downstream_connector_mutation_fault),
         personal_tool_access=personal_tool_access,
-        personal_tool_discovery=PersonalToolDiscoveryStore(database, cipher),
-        personal_runtime_credentials=personal_tool_access,
+        personal_tool_discovery=PersonalToolDiscoveryStore(database, cipher, personal_binding_policy),
+        personal_runtime_credentials=RevalidatedPersonalCredentialSource(
+            database, personal_tool_access, SavedOAuthPersonalCredentialStrategy(database, cipher),
+        ),
         personal_oauth_configurations=EncryptedPersonalOAuthConfigurationStore(database, cipher),
         personal_oauth_attempts=EncryptedPersonalOAuthAttemptStore(database, cipher, utc_clock),
         personal_connections=DefinitionBoundPersonalConnectionStore(database, cipher),

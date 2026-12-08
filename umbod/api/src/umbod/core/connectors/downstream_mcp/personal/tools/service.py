@@ -37,7 +37,7 @@ class PersonalToolDiscoveryService:
                 binding=admission.binding,
                 expected_inventory_revision=admission.inventory_revision,
                 tools=inventory.tools,
-                expires_at=target.expires_at,
+                expires_at=admission.binding.inventory_expires_at,
             )
         except ValueError:
             raise PersonalRuntimeUnavailable("Personal discovery unavailable") from None

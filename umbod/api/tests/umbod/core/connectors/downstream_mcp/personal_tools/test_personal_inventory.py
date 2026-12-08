@@ -151,7 +151,7 @@ async def test_invalid_inventory_cannot_replace_valid_cache(runtime_case: Runtim
 async def test_inventory_count_is_bounded_at_private_save_boundary(runtime_case: RuntimeCase) -> None:
     admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
     with pytest.raises(ValidationError):
-        SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=tuple(approved_tool(str(index)) for index in range(257)), expires_at=admission.binding.expires_at)
+        SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=tuple(approved_tool(str(index)) for index in range(257)), expires_at=admission.binding.inventory_expires_at)
 
 
 @pytest.mark.asyncio
@@ -182,7 +182,7 @@ async def test_invalid_encrypted_inventory_fails_closed(runtime_case: RuntimeCas
     tool = approved_tool("private")
     await discovery(runtime_case, (tool,)).discover(runtime_case.query)
     admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
-    command = SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(tool,), expires_at=admission.binding.expires_at)
+    command = SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(tool,), expires_at=admission.binding.inventory_expires_at)
     cipher = AuthenticatedTextCipher("runtime-secret")
     row = await observation_row(runtime_case)
     assert "private" not in row.document
@@ -244,7 +244,7 @@ async def test_failed_inventory_transaction_leaves_observation_and_events_unchan
 
     admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
     access = runtime_case.bundle.personal_tool_access
-    command = SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(approved_tool("replacement"),), expires_at=admission.binding.expires_at)
+    command = SavePersonalToolObservation(query=runtime_case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(approved_tool("replacement"),), expires_at=admission.binding.inventory_expires_at)
     with monkeypatch.context() as patch:
         patch.setattr(runtime_case.database, "session", failing_session)
         with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal inventory unavailable$") as failure_info:

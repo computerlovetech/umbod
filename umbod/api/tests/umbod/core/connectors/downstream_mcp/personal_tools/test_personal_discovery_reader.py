@@ -20,11 +20,17 @@ from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.personal.connections.models import CanonicalPrincipal, PersonalConnectionKey
 from umbod.core.connectors.downstream_mcp.personal.tools import PersonalRuntimeUnavailable, PersonalToolDiscoveryQuery
 from umbod.core.connectors.downstream_mcp.stores.personal_discovery_schema import PERSONAL_DISCOVERY_IDENTITY, PERSONAL_DISCOVERY_TABLE
+from umbod.core.connectors.downstream_mcp.stores.personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
 from umbod.core.connectors.downstream_mcp.stores.personal_tool_discovery import PersonalToolDiscoveryStore
 from umbod.core.connectors.downstream_mcp.stores.personal_tools_schema import PERSONAL_TOOL_OBSERVATION_IDENTITY, PERSONAL_TOOL_OBSERVATION_TABLE
-from umbod.core.persistence import AllFields, DeleteQuery, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
+from umbod.core.persistence import AllFields, Database, DeleteQuery, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
 
 __all__ = ["runtime_case"]
+
+
+def saved_oauth_reader(database: Database) -> PersonalToolDiscoveryStore:
+    cipher = AuthenticatedTextCipher("runtime-secret")
+    return PersonalToolDiscoveryStore(database, cipher, SavedOAuthPersonalBindingPolicy(cipher))
 
 
 async def discovery_query(case: RuntimeCase) -> PersonalToolDiscoveryQuery:
@@ -43,7 +49,7 @@ async def test_discovery_reads_one_snapshot_and_never_reads_or_decrypts_credenti
             permitted.update(row.document for row in rows)
     database = AuditedDatabase(runtime_case.database, discovery_only=True)
     cipher = RestrictedCipher(AuthenticatedTextCipher("runtime-secret"), frozenset(permitted))
-    reader = PersonalToolDiscoveryStore(database, cipher)
+    reader = PersonalToolDiscoveryStore(database, cipher, SavedOAuthPersonalBindingPolicy(cipher))
     query = await discovery_query(runtime_case)
     selected = query.definitions + (query.definitions[0].model_copy(update={"connector_id": "another"}),)
     read = reader.read_available if executable_only else reader.read
@@ -148,7 +154,7 @@ async def test_failed_snapshot_aborts_discovery_without_exposing_database_error(
     await save_matches(runtime_case, await replace_policy(runtime_case, (approved_tool("read"),)))
     await second_connector(runtime_case)
     database = FailingSnapshotDatabase(runtime_case, failure, PersistenceOperationError("private database failure sentinel"))
-    reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
+    reader = saved_oauth_reader(database)
     read = reader.read_available if executable_only else reader.read
     query = await discovery_query(runtime_case)
     with pytest.raises(PersonalRuntimeUnavailable, match=r"^Personal tools are temporarily unavailable$") as failure_info:
@@ -167,7 +173,7 @@ async def test_undecodable_row_does_not_hide_healthy_connector(
     await second_connector(runtime_case)
     failure = PersistenceDecodingError(table.name, "document", ValueError("corrupt row"))
     database = FailingSnapshotDatabase(runtime_case, table.identity, failure)
-    reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
+    reader = saved_oauth_reader(database)
     query = await discovery_query(runtime_case)
     for read in (reader.read, reader.read_available):
         assert [record.definition.connector_id for record in await read(query)] == [query.definitions[0].connector_id]
@@ -176,7 +182,7 @@ async def test_undecodable_row_does_not_hide_healthy_connector(
 @pytest.mark.asyncio
 async def test_cancelled_snapshot_read_propagates_cancellation(runtime_case: RuntimeCase) -> None:
     cancellation = CancelledError()
-    reader = PersonalToolDiscoveryStore(FailingSnapshotDatabase(runtime_case, "entry", cancellation), AuthenticatedTextCipher("runtime-secret"))
+    reader = saved_oauth_reader(FailingSnapshotDatabase(runtime_case, "entry", cancellation))
     query = await discovery_query(runtime_case)
     with pytest.raises(CancelledError) as failure_info:
         await reader.read(query)
@@ -189,7 +195,7 @@ async def test_unexpected_discovery_query_error_is_not_translated(runtime_case: 
     await second_connector(runtime_case)
     error = RuntimeError("unexpected query error")
     database = FailingSnapshotDatabase(runtime_case, PERSONAL_DISCOVERY_IDENTITY, error)
-    reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
+    reader = saved_oauth_reader(database)
     with pytest.raises(RuntimeError) as failure_info:
         await reader.read(await discovery_query(runtime_case))
     assert failure_info.value is error
@@ -247,7 +253,7 @@ async def second_connector(case: RuntimeCase) -> PersonalConnectionKey:
     admission = await case.bundle.personal_tool_access.admit_discovery(query)
     tool = approved_tool("read")
     tool = tool.model_copy(update={"identity": tool.identity.model_copy(update={"connector_id": "second"})})
-    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(tool,), expires_at=admission.binding.expires_at), lambda: query.now)
+    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(tool,), expires_at=admission.binding.inventory_expires_at), lambda: query.now)
     return key
 
 
@@ -260,7 +266,7 @@ async def test_two_selected_connectors_share_snapshot_despite_interleaved_commit
         await runtime_case.bundle.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=key, enabled=False))
 
     database = InterleavedDatabase(runtime_case, disable_second)
-    reader = PersonalToolDiscoveryStore(database, AuthenticatedTextCipher("runtime-secret"))
+    reader = saved_oauth_reader(database)
     records = await reader.read(await discovery_query(runtime_case))
     assert {record.definition.connector_id for record in records} == {"personal", "second"}
     assert database.read_sessions == 1

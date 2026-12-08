@@ -134,6 +134,10 @@ class ConnectorDefinitionModel(DomainModel):
     endpoint_url: EndpointUrl
     public_path: PublicPath
 
+    @property
+    def is_personal(self) -> bool:
+        return False
+
     @model_validator(mode="before")
     @classmethod
     def migrate_public_path(cls, value: object) -> object:
@@ -233,6 +237,10 @@ class OAuthConnectorDefinition(ConnectorDefinitionModel):
     auth_type: Literal["oauth"] = "oauth"
     authorization_mode: Literal["shared", "personal"] = "shared"
 
+    @property
+    def is_personal(self) -> bool:
+        return self.authorization_mode == "personal"
+
 
 ConnectorDefinition = Annotated[
     Union[NoAuthConnectorDefinition, StaticBearerConnectorDefinition, OAuthConnectorDefinition],
@@ -241,10 +249,7 @@ ConnectorDefinition = Annotated[
 
 
 def uses_personal_oauth(definition: ConnectorDefinition) -> bool:
-    return (
-        isinstance(definition, OAuthConnectorDefinition)
-        and definition.authorization_mode == "personal"
-    )
+    return isinstance(definition, OAuthConnectorDefinition) and definition.is_personal
 
 
 class NoAuthCredentialState(DomainModel):

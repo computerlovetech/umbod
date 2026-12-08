@@ -1,28 +1,18 @@
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import Literal
 
+from pydantic import Field, ValidationError
+
+from umbod.core.configuration.exceptions import ConnectorConfigurationDecryptionError
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.invocation.diagnostics import InvocationFailureDiagnostic
-from umbod.core.permissions.stores.schema import (
-    CONNECTOR_PERMISSION_CONNECTOR_ID,
-    CONNECTOR_PERMISSION_GROUP_ID,
-    CONNECTOR_PERMISSION_TABLE,
-)
-from umbod.core.persistence import (
-    AllOf,
-    DatabaseSession,
-    Equals,
-    OneOf,
-)
-from umbod.core.publishing.stores.schema import (
-    PUBLICATION_STATE_CONNECTOR_ID,
-    PUBLICATION_STATE_TABLE,
-)
+from umbod.core.persistence import Database, DatabaseSession, PersistenceDecodingError, ReadSession
 
-from ..models import uses_personal_oauth
+from ..models import ConnectorDefinitionModel, OAuthConnectorDefinition, uses_personal_oauth
 from ..personal.oauth.grants import ExpiringPersonalToken, PersonalOAuthGrant, validated_bound_grant
-from ..personal.connections import Authorized, PersonalConnection
+from ..personal.connections import Authorized, PersonalConnection, PersonalConnectionKey, RejectPersonalAuthorization
 from ..personal.tools import (
     PersonalAuthorizationRequired,
     PersonalRuntimeAuthorizationQuery,
@@ -31,17 +21,98 @@ from ..personal.tools import (
     PersonalRuntimeUnavailable,
 )
 from .personal_authorization_rejection_records import authorization_fingerprint, matching_rejection
+from .personal_authorization_rejections import record_rejection
+from .personal_binding_policy import ProjectedPersonalBinding, UnavailablePersonalBinding
 from .personal_connection_records import load_personal_connection
-from .personal_refresh_records import matching_refresh
+from .personal_discovery_projection import (
+    DISCOVERY_AVAILABILITY_ADAPTER,
+    AvailableDiscovery,
+    BlockedRefresh,
+    PreparingRefresh,
+    discovery_filter,
+)
+from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
 from .personal_oauth_configurations import load_personal_oauth_configuration
-from .ports import CONNECTOR_DEFINITION_ADAPTER
-from .schema import CONNECTOR_DEFINITION_CONNECTOR_ID, CONNECTOR_DEFINITION_TABLE
-
-from .queries import query_all as _query
+from .personal_refresh_records import matching_refresh
+from .queries import query_all
 
 
-async def load_saved_personal_runtime_target(
-    session: DatabaseSession, cipher: TextCipher, binding: PersonalRuntimeBinding
+class SavedOAuthPersonalBinding(PersonalRuntimeBinding):
+    authorization_fence: str = Field(pattern="^[0-9a-f]{64}$", exclude=True, repr=False)
+
+
+class SavedOAuthPersonalBindingPolicy:
+    def __init__(self, cipher: TextCipher) -> None:
+        self._cipher = cipher
+
+    def supports(self, definition: ConnectorDefinitionModel) -> bool:
+        return isinstance(definition, OAuthConnectorDefinition) and uses_personal_oauth(definition)
+
+    async def bind(
+        self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery, definition: ConnectorDefinitionModel,
+    ) -> PersonalRuntimeBinding:
+        if not isinstance(definition, OAuthConnectorDefinition) or not uses_personal_oauth(definition):
+            raise PersonalRuntimeUnavailable("Personal connector unavailable")
+        try:
+            result = await _read_saved_binding(session, self._cipher, query, definition)
+        except PersonalRuntimeUnavailable:
+            raise
+        except Exception:
+            raise PersonalRuntimeUnavailable("Personal authorization requires reconnect") from None
+        if isinstance(result, _RuntimeRejection):
+            raise PersonalRuntimeUnavailable(result.value)
+        return result
+
+    async def require_usable(
+        self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery, binding: PersonalRuntimeBinding,
+    ) -> None:
+        await _require_saved_grant_usable(session, self._cipher, query, binding)
+
+    async def read_projected_binding(
+        self, session: ReadSession, key: PersonalConnectionKey, now: datetime,
+    ) -> ProjectedPersonalBinding | UnavailablePersonalBinding:
+        try:
+            row = await session.find_one(PERSONAL_DISCOVERY_TABLE, query_all(discovery_filter(key)))
+            if row is None or (row.namespace, row.subject, row.connector_id) != (key.principal.namespace, key.principal.subject, key.connector_id):
+                return UnavailablePersonalBinding()
+            state = DISCOVERY_AVAILABILITY_ADAPTER.validate_json(self._cipher.decrypt(row.document))
+        except (PersistenceDecodingError, ConnectorConfigurationDecryptionError, ValidationError):
+            return UnavailablePersonalBinding()
+        if not isinstance(state, AvailableDiscovery) or state.key != key or not state.endpoint_url:
+            return UnavailablePersonalBinding()
+        return ProjectedPersonalBinding(
+            key=state.key,
+            endpoint_url=state.endpoint_url,
+            authorization_revision=state.authorization_revision,
+            expected_authorization_revision=state.expected_authorization_revision,
+            configuration_revision=state.configuration_revision,
+            inventory_valid_from=state.issued_at,
+            inventory_expires_at=state.expires_at,
+            usable=(
+                not state.authorization_rejected
+                and state.expires_at > now
+                and not isinstance(state.refresh, BlockedRefresh)
+                and not (isinstance(state.refresh, PreparingRefresh) and state.refresh.deadline > now)
+            ),
+        )
+
+
+class SavedOAuthPersonalCredentialStrategy:
+    def __init__(self, database: Database, cipher: TextCipher) -> None:
+        self._database = database
+        self._cipher = cipher
+
+    async def prepare(self, session: DatabaseSession, binding: PersonalRuntimeBinding) -> PersonalRuntimeTarget:
+        if not isinstance(binding, SavedOAuthPersonalBinding):
+            raise PersonalRuntimeUnavailable("Personal authorization unavailable")
+        return await _load_saved_personal_runtime_target(session, self._cipher, binding)
+
+    async def reject_authorization(self, command: RejectPersonalAuthorization) -> None:
+        await record_rejection(self._database, self._cipher, command)
+
+
+async def _load_saved_personal_runtime_target(
+    session: DatabaseSession, cipher: TextCipher, binding: SavedOAuthPersonalBinding
 ) -> PersonalRuntimeTarget:
     try:
         connection = await load_personal_connection(session, cipher, binding.key)
@@ -50,10 +121,12 @@ async def load_saved_personal_runtime_target(
             or not isinstance(connection.authorization, Authorized)
             or not connection.enabled
             or connection.revision != binding.authorization_revision
-            or authorization_fingerprint(connection.authorization) != binding.credential_digest
+            or authorization_fingerprint(connection.authorization) != binding.authorization_fence
         ):
             raise PersonalRuntimeUnavailable("Personal authorization unavailable")
         grant = PersonalOAuthGrant.model_validate_json(connection.authorization.authorization.get_secret_value())
+        if not isinstance(grant.lifetime, ExpiringPersonalToken):
+            raise PersonalRuntimeUnavailable("Personal authorization unavailable")
     except PersonalRuntimeUnavailable:
         raise
     except Exception:
@@ -63,12 +136,12 @@ async def load_saved_personal_runtime_target(
         authorization_revision=binding.authorization_revision,
         configuration_revision=binding.configuration_revision,
         endpoint_url=binding.endpoint_url,
-        expires_at=binding.expires_at,
+        expires_at=grant.lifetime.expires_at,
         access_token=grant.access_token,
     )
 
 
-async def require_personal_runtime_grant_usable(
+async def _require_saved_grant_usable(
     session: DatabaseSession,
     cipher: TextCipher,
     query: PersonalRuntimeAuthorizationQuery,
@@ -95,26 +168,7 @@ async def require_personal_runtime_grant_usable(
         raise PersonalAuthorizationRequired(result.reason)
 
 
-async def load_personal_runtime_binding(
-    session: DatabaseSession,
-    cipher: TextCipher,
-    query: PersonalRuntimeAuthorizationQuery,
-) -> PersonalRuntimeBinding:
-    try:
-        result = await _read_binding(session, cipher, query)
-    except PersonalRuntimeUnavailable:
-        raise
-    except Exception:
-        raise PersonalRuntimeUnavailable(
-            "Personal authorization requires reconnect"
-        ) from None
-    if isinstance(result, _RuntimeRejection):
-        raise PersonalRuntimeUnavailable(result.value)
-    return result
-
-
 class _RuntimeRejection(Enum):
-    CONNECTOR_UNAVAILABLE = "Personal connector unavailable"
     AUTHORIZATION_UNAVAILABLE = "Personal authorization unavailable"
     UNSUPPORTED_LIFETIME = "Personal authorization has unsupported lifetime"
 
@@ -145,29 +199,18 @@ async def _read_grant_health(
         return _AuthorizationRequired("refresh_blocked")
     if await matching_rejection(session, cipher, connection):
         return _AuthorizationRequired("rejected")
-    if binding.expires_at <= query.now:
+    if binding.inventory_expires_at <= query.now:
         return _AuthorizationRequired("expired")
     return _UsableGrant()
 
 
-async def _read_binding(
+async def _read_saved_binding(
     session: DatabaseSession,
     cipher: TextCipher,
     query: PersonalRuntimeAuthorizationQuery,
+    definition: OAuthConnectorDefinition,
 ) -> PersonalRuntimeBinding | _RuntimeRejection:
-    connector_id = query.key.connector_id
-    definition_row = await session.find_one(
-        CONNECTOR_DEFINITION_TABLE,
-        _query(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, connector_id)),
-    )
-    if definition_row is None:
-        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
-    definition = CONNECTOR_DEFINITION_ADAPTER.validate_python(definition_row.document)
-    if definition.connector_id != connector_id or not uses_personal_oauth(definition):
-        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
-    configuration = await load_personal_oauth_configuration(
-        session, cipher, connector_id
-    )
+    configuration = await load_personal_oauth_configuration(session, cipher, query.key.connector_id)
     connection = await load_personal_connection(session, cipher, query.key)
     if (
         not isinstance(connection, PersonalConnection)
@@ -175,41 +218,17 @@ async def _read_binding(
         or not isinstance(connection.authorization, Authorized)
     ):
         return _RuntimeRejection.AUTHORIZATION_UNAVAILABLE
-    if not await _has_connector_permission(session, query):
-        return _RuntimeRejection.CONNECTOR_UNAVAILABLE
     policy = configuration.policy
     grant = validated_bound_grant(
         connection.authorization, query.key, query.now, definition, policy
     )
     if not isinstance(grant.lifetime, ExpiringPersonalToken):
         return _RuntimeRejection.UNSUPPORTED_LIFETIME
-    return PersonalRuntimeBinding(
+    return SavedOAuthPersonalBinding(
         key=query.key,
         authorization_revision=connection.revision,
         configuration_revision=policy.revision,
         endpoint_url=definition.endpoint_url,
-        expires_at=grant.lifetime.expires_at,
-        credential_digest=authorization_fingerprint(connection.authorization),
+        inventory_expires_at=grant.lifetime.expires_at,
+        authorization_fence=authorization_fingerprint(connection.authorization),
     )
-
-
-async def _has_connector_permission(session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery) -> bool:
-    connector_id = query.key.connector_id
-    publication = await session.find_one(
-        PUBLICATION_STATE_TABLE,
-        _query(Equals(PUBLICATION_STATE_CONNECTOR_ID, connector_id)),
-    )
-    if publication is None or not publication.published or not query.group_ids:
-        return False
-    permission = await session.find_one(
-        CONNECTOR_PERMISSION_TABLE,
-        _query(
-            AllOf(
-                (
-                    Equals(CONNECTOR_PERMISSION_CONNECTOR_ID, connector_id),
-                    OneOf(CONNECTOR_PERMISSION_GROUP_ID, query.group_ids),
-                )
-            )
-        ),
-    )
-    return permission is not None

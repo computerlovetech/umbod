@@ -170,6 +170,7 @@ def service(definitions: Any, credentials: Any, catalogs: Any, health: Any, nati
     from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import EncryptedPersonalOAuthConfigurationStore
 
     from umbod.core.connectors.downstream_mcp.stores.personal_tool_policies import PersonalToolPolicyStoreService
+    from umbod.core.connectors.downstream_mcp.stores.personal_runtime_authorizations import SavedOAuthPersonalBindingPolicy
     from umbod.core.connectors.downstream_mcp.stores.personal_tool_access import EncryptedPersonalToolAccessStore
     from umbod.core.connectors.downstream_mcp.management import utc_clock
 
@@ -178,7 +179,8 @@ def service(definitions: Any, credentials: Any, catalogs: Any, health: Any, nati
     personal_database = create_inmemory_runtime().database
     setup = PersonalOAuthSetupStoreService(personal_database, AuthenticatedTextCipher('phase-two-secret'), utc_clock)
     personal_policies = PersonalToolPolicyStoreService(personal_database, utc_clock, lambda phase: None)
-    personal_access = EncryptedPersonalToolAccessStore(personal_database, AuthenticatedTextCipher('phase-two-secret'))
+    cipher = AuthenticatedTextCipher('phase-two-secret')
+    personal_access = EncryptedPersonalToolAccessStore(personal_database, cipher, SavedOAuthPersonalBindingPolicy(cipher))
     configurations = EncryptedPersonalOAuthConfigurationStore(create_inmemory_runtime().database, AuthenticatedTextCipher('phase-two-secret'))
     publishing = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     events = EventStreamFake()

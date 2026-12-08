@@ -54,7 +54,7 @@ async def enable_tool(case: RuntimeCase, name: str) -> None:
 
 async def save_matches(case: RuntimeCase, policy: PersonalToolPolicy) -> SavePersonalToolObservation:
     admission = await case.bundle.personal_tool_access.admit_discovery(case.query)
-    command = SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=policy.tools, expires_at=admission.binding.expires_at)
+    command = SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=policy.tools, expires_at=admission.binding.inventory_expires_at)
     await case.bundle.personal_tool_access.save_observation(command, lambda: command.query.now)
     return command
 
@@ -220,7 +220,7 @@ async def test_observation_cannot_be_saved_for_foreign_owner_or_after_expiry(run
     policy = await replace_policy(runtime_case, (approved_tool("read"),))
     command = await save_matches(runtime_case, policy)
     foreign = PersonalConnectionKey(principal=CanonicalPrincipal(namespace="trusted", subject="other"), connector_id="personal")
-    for query in (runtime_case.query.model_copy(update={"key": foreign}), runtime_case.query.model_copy(update={"now": command.binding.expires_at + timedelta(seconds=1)})):
+    for query in (runtime_case.query.model_copy(update={"key": foreign}), runtime_case.query.model_copy(update={"now": command.binding.inventory_expires_at + timedelta(seconds=1)})):
         with pytest.raises(PersonalRuntimeUnavailable):
             await runtime_case.bundle.personal_tool_access.save_observation(command.model_copy(update={"query": query}), lambda now=query.now: now)
 

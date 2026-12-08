@@ -29,7 +29,7 @@ def runtime_for_caller(execution: ExecutionCase, caller: PersonalCaller | Unavai
 async def execution_case(case: RuntimeCase) -> ExecutionCase:
     tool = approved_tool("read")
     admission = await case.bundle.personal_tool_access.admit_discovery(case.query)
-    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(tool,), expires_at=admission.binding.expires_at), lambda: case.query.now)
+    await case.bundle.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=admission.inventory_revision, tools=(tool,), expires_at=admission.binding.inventory_expires_at), lambda: case.query.now)
     record = (await read_available(case.bundle, case.query))[0]
     caller = captured_personal_caller(case.query.key.principal, case.query.group_ids)
     transport = InMemoryPersonalMcpTransport()

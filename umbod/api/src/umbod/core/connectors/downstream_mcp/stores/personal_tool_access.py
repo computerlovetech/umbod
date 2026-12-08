@@ -20,7 +20,7 @@ from umbod.core.persistence import (
     UpsertCommand,
 )
 
-from ..personal.connections import PersonalConnectionKey, RejectPersonalAuthorization
+from ..personal.connections import PersonalConnectionKey
 from ..personal.tools import (
     AdmitPersonalTool,
     MissingInventoryRevision,
@@ -30,7 +30,6 @@ from ..personal.tools import (
     PersonalInventoryRevision,
     PersonalRuntimeAuthorizationQuery,
     PersonalRuntimeBinding,
-    PersonalRuntimeTarget,
     PersonalRuntimeUnavailable,
     PersonalToolAdmission,
     PersonalToolObservation,
@@ -38,14 +37,8 @@ from ..personal.tools import (
     SavePersonalToolObservation,
     contract_fingerprint,
 )
-from .personal_authorization_rejections import record_rejection
-from .personal_runtime_authorizations import (
-    load_personal_runtime_binding,
-    load_saved_personal_runtime_target,
-    require_personal_runtime_grant_usable,
-)
-from .personal_discovery_projection import AvailableDiscovery, DISCOVERY_AVAILABILITY_ADAPTER, discovery_filter
-from .personal_discovery_schema import PERSONAL_DISCOVERY_TABLE
+from .personal_binding_policy import PersonalAuthorizationBindingPolicy, ProjectedPersonalBinding
+from .personal_connector_admission import bind_admitted_personal_connector
 from .queries import query_all as _query
 from .personal_tools_schema import (
     PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID,
@@ -60,12 +53,10 @@ _OBSERVATION_DOCUMENT_ADAPTER = TypeAdapter(dict[str, object])
 
 
 class EncryptedPersonalToolAccessStore:
-    def __init__(self, database: Database, cipher: TextCipher) -> None:
+    def __init__(self, database: Database, cipher: TextCipher, binding_policy: PersonalAuthorizationBindingPolicy) -> None:
         self._database = database
         self._cipher = cipher
-
-    async def reject_authorization(self, command: RejectPersonalAuthorization) -> None:
-        await record_rejection(self._database, self._cipher, command)
+        self._binding_policy = binding_policy
 
     async def _observation(self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery) -> PersonalToolObservation | None:
         row = await session.find_one(PERSONAL_TOOL_OBSERVATION_TABLE, _query(AllOf((Equals(PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID, query.key.connector_id), Equals(PERSONAL_TOOL_OBSERVATION_NAMESPACE, query.key.principal.namespace), Equals(PERSONAL_TOOL_OBSERVATION_SUBJECT, query.key.principal.subject)))))
@@ -90,8 +81,8 @@ class EncryptedPersonalToolAccessStore:
     async def _prepare_discovery(
         self, session: DatabaseSession, query: PersonalRuntimeAuthorizationQuery
     ) -> PersonalDiscoveryAdmission:
-        binding = await load_personal_runtime_binding(session, self._cipher, query)
-        await require_personal_runtime_grant_usable(session, self._cipher, query, binding)
+        binding = await bind_admitted_personal_connector(session, query, self._binding_policy)
+        await self._binding_policy.require_usable(session, query, binding)
         try:
             revision = await self._inventory_revision(session, query)
         except Exception:
@@ -102,34 +93,32 @@ class EncryptedPersonalToolAccessStore:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             return await self._prepare_discovery(session, query)
 
-    async def acquire(
-        self, admission: PersonalDiscoveryAdmission | PersonalToolAdmission, clock: Callable[[], datetime]
-    ) -> PersonalRuntimeTarget:
-        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            now = clock()
-            if isinstance(admission, PersonalDiscoveryAdmission):
-                query = admission.query.model_copy(update={"now": now})
-                current = await self._prepare_discovery(session, query)
-                if current != admission.model_copy(update={"query": query}):
-                    raise PersonalRuntimeUnavailable("Personal discovery became stale")
-                return await load_saved_personal_runtime_target(session, self._cipher, current.binding)
-            query = admission.command.query.model_copy(update={"now": now})
-            command = admission.command.model_copy(update={"query": query})
-            current_tool = await self._prepare_tool(session, command)
-            if current_tool != admission.model_copy(update={"command": command}):
-                raise PersonalRuntimeUnavailable("Personal tool unavailable")
-            return await load_saved_personal_runtime_target(session, self._cipher, current_tool.binding)
+    async def revalidate(
+        self, session: DatabaseSession, admission: PersonalDiscoveryAdmission | PersonalToolAdmission, now: datetime,
+    ) -> PersonalRuntimeBinding:
+        if isinstance(admission, PersonalDiscoveryAdmission):
+            query = admission.query.model_copy(update={"now": now})
+            current = await self._prepare_discovery(session, query)
+            if current != admission.model_copy(update={"query": query}):
+                raise PersonalRuntimeUnavailable("Personal discovery became stale")
+            return current.binding
+        query = admission.command.query.model_copy(update={"now": now})
+        command = admission.command.model_copy(update={"query": query})
+        current_tool = await self._prepare_tool(session, command)
+        if current_tool != admission.model_copy(update={"command": command}):
+            raise PersonalRuntimeUnavailable("Personal tool unavailable")
+        return current_tool.binding
 
     async def save_observation(self, command: SavePersonalToolObservation, clock: Callable[[], datetime]) -> None:
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
                 query = command.query.model_copy(update={"now": clock()})
-                binding = await load_personal_runtime_binding(session, self._cipher, query)
-                await require_personal_runtime_grant_usable(session, self._cipher, query, binding)
+                binding = await bind_admitted_personal_connector(session, query, self._binding_policy)
+                await self._binding_policy.require_usable(session, query, binding)
                 revision = await self._inventory_revision(session, query)
                 if binding != command.binding or revision != command.expected_inventory_revision:
                     raise PersonalRuntimeUnavailable("Personal discovery became stale")
-                if command.expires_at > binding.expires_at or command.expires_at <= query.now:
+                if command.expires_at > binding.inventory_expires_at or command.expires_at <= query.now:
                     raise PersonalRuntimeUnavailable("Invalid personal observation")
                 observation = PersonalToolObservation(version=3, key=binding.key, authorization_revision=binding.authorization_revision, configuration_revision=binding.configuration_revision, inventory_revision=str(uuid4()), tools=command.tools, expires_at=command.expires_at)
                 key = PersonalToolObservationRecordKey(namespace=binding.key.principal.namespace, subject=binding.key.principal.subject, connector_id=binding.key.connector_id)
@@ -142,20 +131,16 @@ class EncryptedPersonalToolAccessStore:
         raise unavailable from None
 
     async def _recognizes_revision(
-        self, session: DatabaseSession, binding: PersonalRuntimeBinding, observation: PersonalToolObservation
+        self, session: DatabaseSession, binding: PersonalRuntimeBinding, observation: PersonalToolObservation, now: datetime,
     ) -> bool:
         if observation.configuration_revision != binding.configuration_revision:
             return False
         if observation.authorization_revision == binding.authorization_revision:
-            return observation.expires_at <= binding.expires_at
-        key = binding.key
-        row = await session.find_one(PERSONAL_DISCOVERY_TABLE, _query(discovery_filter(key)))
-        if row is None or (row.namespace, row.subject, row.connector_id) != (key.principal.namespace, key.principal.subject, key.connector_id):
-            return False
-        state = DISCOVERY_AVAILABILITY_ADAPTER.validate_json(self._cipher.decrypt(row.document))
+            return observation.expires_at <= binding.inventory_expires_at
+        state = await self._binding_policy.read_projected_binding(session, binding.key, now)
         return (
-            isinstance(state, AvailableDiscovery)
-            and state.key == key
+            isinstance(state, ProjectedPersonalBinding)
+            and state.key == binding.key
             and state.endpoint_url == binding.endpoint_url
             and state.configuration_revision == binding.configuration_revision
             and state.authorization_revision == binding.authorization_revision
@@ -170,15 +155,15 @@ class EncryptedPersonalToolAccessStore:
         if identity.connector_kind != "downstream_mcp" or identity.capability_kind != "tool" or identity.connector_id != query.key.connector_id:
             raise PersonalRuntimeUnavailable("Personal tool unavailable")
         try:
-            binding = await load_personal_runtime_binding(session, self._cipher, query)
+            binding = await bind_admitted_personal_connector(session, query, self._binding_policy)
             observation = await self._observation(session, query)
             if observation is None or observation.inventory_revision != command.inventory_revision:
                 raise PersonalRuntimeUnavailable("Personal tool unavailable")
-            if not await self._recognizes_revision(session, binding, observation):
+            if not await self._recognizes_revision(session, binding, observation, query.now):
                 raise PersonalRuntimeUnavailable("Personal tool unavailable")
             for tool in observation.tools:
                 if tool.identity.downstream_name == identity.capability_key and contract_fingerprint(tool) == command.fingerprint:
-                    await require_personal_runtime_grant_usable(session, self._cipher, query, binding)
+                    await self._binding_policy.require_usable(session, query, binding)
                     if observation.authorization_revision != binding.authorization_revision or observation.expires_at <= query.now:
                         raise PersonalInventoryRefreshRequired()
                     return PersonalToolAdmission(command=command, binding=binding, tool=tool)

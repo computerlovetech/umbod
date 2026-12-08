@@ -40,7 +40,7 @@ async def mutation(case: RuntimeCase, operation: str) -> Mutation:
         return lambda: stores.personal_runtime_credentials.reject_authorization(RejectPersonalAuthorization(key=key, expected_connection_revision=current.revision))
     if operation == "observation":
         admission = await stores.personal_tool_access.admit_discovery(case.query)
-        return lambda: stores.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(_tool("private-tool"),), expires_at=admission.binding.expires_at), lambda: case.query.now)
+        return lambda: stores.personal_tool_access.save_observation(SavePersonalToolObservation(query=case.query, binding=admission.binding, expected_inventory_revision=MissingInventoryRevision(kind="missing"), tools=(_tool("private-tool"),), expires_at=admission.binding.inventory_expires_at), lambda: case.query.now)
     if operation == "configuration":
         return lambda: stores.personal_oauth_configurations.replace(ReplacePersonalOAuthConfiguration(connector_id="personal", expected_revision=configuration.policy.revision, settings=PersonalOAuthSettings(requested_scopes=("changed",), client=configuration.policy.client)))
     if operation == "delete_connection":
