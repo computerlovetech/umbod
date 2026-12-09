@@ -67,6 +67,7 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 
 - [Skill source administration](../src/lib/admin/skill-sources/README.md) — Owns source setup, configuration editing, and standalone snapshot review; reuse the indexed dialog and controls.
 - [Namespace administration composition](../src/lib/components/admin/filesystem/README.md) — Feature-owned namespace inventory, metadata dialogs, and a separate group access editor; reuse the indexed controls, not the workflows.
+- [Group permissions composition](../src/lib/components/admin/group-permissions/README.md) — One group selection across permission types; each domain owns its grant view and rules.
 - [Agent behaviour composition](../src/lib/components/admin/agent-behaviour/README.md) — Feature-owned pattern editing, global reporting switch, and report inspection; reuse the indexed controls, not the administrator workflows.
 - [Dashboard composition](../src/lib/components/dashboard/README.md) — Feature-owned personal activity and connector pages plus a design preview; reuse the indexed presenters, not the page workflows.
 - [Getting started composition](../src/lib/components/getting-started/README.md) — Feature-owned harness installer wizard and optional private script preparation.

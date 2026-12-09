@@ -1,3 +1,4 @@
+from .grants import SkillGrantFailure, SkillGrantService, SkillRef
 from .models import Skill, SkillFile, SkillName
 from .ports import SkillSnapshotStore, SkillSourceReader
 from .sources import (
@@ -20,11 +21,14 @@ __all__ = [
     "PublishedSkillSnapshot",
     "Skill",
     "SkillFile",
+    "SkillGrantFailure",
+    "SkillGrantService",
     "SkillImportBaseline",
     "SkillImportCandidate",
     "SkillImportConflict",
     "SkillImportPreview",
     "SkillName",
+    "SkillRef",
     "SkillSnapshotDiff",
     "SkillSourceReadFailure",
     "SkillSourceReader",

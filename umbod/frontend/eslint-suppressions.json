@@ -382,11 +382,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/group-permissions/workspace.test-support.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/groups/GroupFormModal.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 2

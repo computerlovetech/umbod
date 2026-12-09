@@ -1,19 +1,26 @@
 ---
 type: Software Module
 title: Skills
-description: Transport-independent Agent Skills and their storage contracts.
+description: Transport-independent Agent Skills, snapshot publication, and group grants.
 ---
 
 # Files
 
-- [Public API](./__init__.py) — Skill values and storage ports.
+- [Public API](./__init__.py) — Skill values, storage ports, and group grants.
 - [Models](./models.py) — Require DTO identity and description to match SKILL.md, and validate supporting file paths.
 - [Frontmatter](./frontmatter.py) — Validate required SKILL.md frontmatter without rewriting the document or interpreting optional fields.
 - [Ports](./ports.py) — Verify repository access, read one upstream revision, and stage or approve versioned import candidates.
 - [Sources](./sources.py) — Git selectors, snapshot revisions, import previews, and typed failures.
 - [Configuration](./configuration.py) — Typed source definitions, GitHub access references, and configuration revisions.
 - [Schema](./schema.py) — Backend-neutral storage for source definitions and their revisions.
-- [Configuration store](./store.py) — Persist revision-checked source settings and remove a deleted source’s pending and published snapshots atomically.
+- [Configuration store](./store.py) — Persist revision-checked settings and clear grants when a source changes Git selector or is deleted.
 - [Sync](./sync.py) — Read one revision and compute a review diff without changing the last publication.
 - [Snapshot schema](./snapshot_schema.py) — Store candidate and publication bytes independently from the source definition.
-- [Snapshot store](./snapshot_store.py) — Replace the pending preview or publish its exact bytes after checking both source and publication versions.
+- [Snapshot store](./snapshot_store.py) — Stage previews and publish approved snapshots while pruning grants for removed skills.
+- [Grant contract](./grants.py) — Published skill identities, typed grant outcomes, and group grant operations.
+- [Grant store](./grant_store.py) — Grant, revoke, and list published skill access for registered group instances.
+- [Grant catalogue contract](./grant_catalogue.py) — Read-only metadata and explicit assignment flags for published skills.
+- [Grant catalogue reader](./grant_catalogue_store.py) — Read group identity, saved grants, and last approved skills together without upstream access.
+- [Grant schema](./grant_schema.py) — Backend-neutral storage for explicit group-to-skill grants.
+- [Grant cleanup](./grant_cleanup.py) — Remove obsolete grants in the source or publication transaction.
+- [Grant usage](./grant_usage.py) — Prevent deletion of a group instance with active skill grants.

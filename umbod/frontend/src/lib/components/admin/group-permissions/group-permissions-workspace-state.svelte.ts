@@ -6,16 +6,21 @@ import { GroupPermissionsState } from './group-permissions-state.svelte';
 import type { GroupPermissionsLoader } from './group-permissions-loader';
 import type { GroupPermissionsSaver } from './group-permissions-saver';
 import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
+import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
+import type { GroupSkillGrants } from '#lib/admin/skill-grants/port.js';
+import { SkillGrantsState } from './skill-grants-state.svelte.js';
 
 type WorkspaceGroup = Readonly<CatalogueGroup & { id: string }>;
 
 export class GroupPermissionsWorkspaceState {
   readonly namespaces: NamespaceManagementState;
+  readonly skills: SkillGrantsState;
   private connectorState = $state.raw<GroupPermissionsState | null>(null);
   private selection = $state<string | null>(null);
   private pending = $state<string | null>(null);
   private activeTab: GroupPermissionsTab = 'connectors';
   private disposed = false;
+  private accountId: string | null | undefined;
   private summaries = $derived.by(() => this.catalogue().map(mapGroupPermissionSummary));
   private entries = $derived.by(() => this.catalogue().map((group) => ({ ...group, id: group.group_id })));
 
@@ -25,11 +30,13 @@ export class GroupPermissionsWorkspaceState {
     private readonly saver: GroupPermissionsSaver,
     private readonly target: () => GroupPermissionsInitialTarget | null,
     namespaceAdministration: NamespaceAdministration,
+    skillGrants: GroupSkillGrants,
     initialGroupId: string | null = null,
     private readonly onSelection?: (id: string) => void
   ) {
     this.selection = this.resolveGroupId(initialGroupId);
     this.namespaces = new NamespaceManagementState(namespaceAdministration, () => this.selectedGroupId);
+    this.skills = new SkillGrantsState(skillGrants);
   }
 
   get connectors(): GroupPermissionsState | null { return this.connectorState; }
@@ -48,11 +55,25 @@ export class GroupPermissionsWorkspaceState {
     if (this.disposed) return;
     this.activeTab = tab;
     if (requestedGroupId !== undefined) this.restoreRouteSelection(requestedGroupId);
-    if (tab === 'filesystem') {
-      void this.namespaces.ensureLoaded();
-      return;
+    if (tab !== 'skills') this.skills.hide();
+    switch (tab) {
+      case 'skills': this.skills.show(this.selectedGroupId); break;
+      case 'filesystem': void this.namespaces.ensureLoaded(); break;
+      case 'connectors': this.loadConnectors(); break;
     }
-    this.loadConnectors();
+  };
+
+  observeAccountIdentity = (identity: HeaderAccountIdentityState): void => {
+    if (this.disposed) return;
+    this.namespaces.observeAccountIdentity(identity);
+    const accountId = identity.kind === 'visible' ? identity.hiddenValues.id : null;
+    if (accountId === this.accountId) return;
+    const replacing = this.accountId !== undefined;
+    this.accountId = accountId;
+    if (replacing) {
+      this.skills.hide();
+      if (this.activeTab === 'skills') this.skills.show(this.selectedGroupId);
+    }
   };
 
   private loadConnectors(): void {
@@ -124,11 +145,13 @@ export class GroupPermissionsWorkspaceState {
   private completeUserSelection(id: string): void {
     this.onSelection?.(id);
     if (this.activeTab === 'connectors') this.loadConnectors();
+    if (this.activeTab === 'skills') this.skills.show(id);
   }
 
   dispose = (): void => {
     this.disposed = true;
     this.connectorState?.dispose();
     this.namespaces.dispose();
+    this.skills.hide();
   };
 }

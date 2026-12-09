@@ -13,6 +13,7 @@
 <SubpageNavigation
   links={[
     { id: 'connectors', label: 'Connectors', href: permissionEditorHref('connectors', selectedGroupId, target) },
+    { id: 'skills', label: 'Skills', href: permissionEditorHref('skills', selectedGroupId) },
     { id: 'filesystem', label: 'Filesystem', href: permissionEditorHref('filesystem', selectedGroupId) }
   ]}
   activeId={activeTab}

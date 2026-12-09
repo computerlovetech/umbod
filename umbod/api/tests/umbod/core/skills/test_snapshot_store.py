@@ -3,9 +3,6 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from uuid import UUID
 
 import pytest
-import pytest_asyncio
-
-from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.skill_snapshot_persistence import (
     RecordingReader,
     configure_skill_source,
@@ -48,15 +45,6 @@ from umbod.core.skills.snapshot_schema import (
 )
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
-
-
-@pytest_asyncio.fixture
-async def database() -> AsyncIterator[Database]:
-    runtime = await prepared_inmemory_runtime()
-    try:
-        yield runtime.database
-    finally:
-        await runtime.shutdown()
 
 
 @pytest.mark.asyncio

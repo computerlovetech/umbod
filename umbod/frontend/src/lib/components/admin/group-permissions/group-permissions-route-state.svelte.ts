@@ -13,7 +13,11 @@ export class GroupPermissionsRouteState {
   constructor(private readonly location: () => URL) {}
 
   get activeTab(): GroupPermissionsTab {
-    return matchedPathname(this.location().pathname) === accessPaths.filesystem ? 'filesystem' : 'connectors';
+    switch (matchedPathname(this.location().pathname)) {
+      case accessPaths.filesystem: return 'filesystem';
+      case accessPaths.skills: return 'skills';
+      default: return 'connectors';
+    }
   }
 
   get requestedGroupId(): string | null {
@@ -21,7 +25,7 @@ export class GroupPermissionsRouteState {
   }
 
   get description(): string {
-    return 'Choose a group to manage connector permissions and shared namespace access.';
+    return 'Choose a group to review permissions.';
   }
 
   get initialTarget(): GroupPermissionsInitialTarget | null {

@@ -23,6 +23,7 @@ from umbod.core.persistence import (
 )
 from umbod.proxies import Model
 
+from .grant_cleanup import prune_skill_grants
 from .schema import SKILL_SOURCE_ID, SKILL_SOURCE_TABLE, SkillSourceRow
 from .snapshot_schema import (
     PENDING_SKILL_CANDIDATE_ID,
@@ -118,7 +119,9 @@ def _publication(row: PublishedSkillSnapshotRow) -> PublishedSkillSnapshot:
     )
 
 
-async def _read_state(session: ReadSession, source_id: str) -> SkillSourceState | None:
+async def read_skill_source_state(
+    session: ReadSession, source_id: str
+) -> SkillSourceState | None:
     source = await _read_source(session, source_id)
     if source is None:
         return None
@@ -176,7 +179,7 @@ class DatabaseSkillSnapshotStore:
     ) -> SkillSourceState | SkillImportConflict | None:
         try:
             async with self._database.read_session() as session:
-                return await _read_state(session, source_id)
+                return await read_skill_source_state(session, source_id)
         except _STORAGE_ERRORS:
             return SkillImportConflict.STORAGE_UNAVAILABLE
 
@@ -227,6 +230,11 @@ class DatabaseSkillSnapshotStore:
                 await session.upsert(
                     PUBLISHED_SKILL_SNAPSHOT_TABLE,
                     UpsertCommand(key=SkillSnapshotKey(source_id=source_id), row=row),
+                )
+                await prune_skill_grants(
+                    session,
+                    source_id,
+                    frozenset(skill.name for skill in row.snapshot.skills),
                 )
                 await discard_pending_skill_snapshot(session, source_id)
         except _STORAGE_ERRORS:

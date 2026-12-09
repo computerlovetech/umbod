@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Skill Source Administration
-description: REST configuration and manual sync for externally authored skill sources.
+description: REST source configuration, manual sync, and read-only group skill assignments.
 ---
 
 # Files
@@ -11,4 +11,5 @@ description: REST configuration and manual sync for externally authored skill so
 - [Route policy](./route_policy.py) — Require administrator authentication and sanitize validation failures.
 - [Sync routes](./sync_routes.py) — Inspect publication, preview a saved revision, and publish an explicitly selected candidate.
 - [Sync models](./sync_models.py) — Review and publication summaries without repository file contents.
+- [Grant routes](./grant_routes.py) — List approved skill metadata and saved assignments for an exact registered group without evaluating runtime access.
 - [Dependencies](./dependencies.py) — Compose request-scoped stores and hardened GitHub access-check and preview dependencies.

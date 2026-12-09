@@ -6,6 +6,11 @@ from fastapi import Depends, HTTPException
 from umbod.core.persistence import Database
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.skills.configuration import SkillSourceConfigurationFailure
+from umbod.core.skills.grant_catalogue import (
+    SkillGrantCatalogueFailure,
+    SkillGrantCatalogueReader,
+)
+from umbod.core.skills.grant_catalogue_store import DatabaseSkillGrantCatalogueReader
 from umbod.core.skills.ports import (
     SkillSnapshotStore,
     SkillSourceAccessChecker,
@@ -20,10 +25,14 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
 
-async def get_skill_source_database(
-    factories: Annotated[
-        ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
-    ],
+SkillFactories = Annotated[
+    ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
+]
+
+
+async def _ready_database(
+    factories: ConnectorApiDependencyFactories,
+    unavailable: SkillGrantCatalogueFailure | SkillSourceConfigurationFailure,
 ) -> Database:
     runtime = factories.persistence_runtime
     try:
@@ -31,12 +40,27 @@ async def get_skill_source_database(
     except OSError, PersistenceStartupError:
         raise HTTPException(
             status_code=503,
-            detail={"code": SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE},
+            detail={"code": unavailable},
         ) from None
     return runtime.database
 
 
+async def get_skill_source_database(factories: SkillFactories) -> Database:
+    return await _ready_database(
+        factories, SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
+    )
+
+
 SkillDatabase = Annotated[Database, Depends(get_skill_source_database)]
+
+
+async def get_skill_grant_catalogue_reader(
+    factories: SkillFactories,
+) -> SkillGrantCatalogueReader:
+    database = await _ready_database(
+        factories, SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
+    )
+    return DatabaseSkillGrantCatalogueReader(database)
 
 
 async def get_skill_source_store(

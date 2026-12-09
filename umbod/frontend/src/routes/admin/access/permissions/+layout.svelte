@@ -19,11 +19,15 @@
     void goto(route.groupHref(id), { replace: true, reset: false, state: page.state });
   }
 
-  const state = new GroupPermissionsWorkspaceState(() => data.permissionGroups, new BrowserGroupPermissionsLoader(), new BrowserGroupPermissionsSaver(), () => route.initialTarget, adminApi().namespaces, untrack(() => route.requestedGroupId), updateGroupLink);
+  const api = adminApi();
+  const state = new GroupPermissionsWorkspaceState(
+    () => data.permissionGroups, new BrowserGroupPermissionsLoader(), new BrowserGroupPermissionsSaver(),
+    () => route.initialTarget, api.namespaces, api.skillGrants, untrack(() => route.requestedGroupId), updateGroupLink
+  );
   setGroupPermissionsWorkspace(state);
   $effect.pre(() => {
     const identity = data.accountIdentity ?? { kind: 'hidden' as const };
-    untrack(() => state.namespaces.observeAccountIdentity(identity));
+    untrack(() => state.observeAccountIdentity(identity));
   });
   afterNavigate(({ shallow }) => {
     if (!shallow) state.activate(route.activeTab, route.requestedGroupId);

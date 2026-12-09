@@ -25,7 +25,7 @@ describe('group permissions navigation', () => {
     expect(route.backHref).toBeNull();
   });
 
-  test.each(['connectors', 'filesystem'] as const)('keeps the active %s tab, query and fragment when changing groups', (tab): void => {
+  test.each(['connectors', 'skills', 'filesystem'] as const)('keeps the active %s tab, query and fragment when changing groups', (tab): void => {
     const url = new URL(`https://umbod.test/admin/access/permissions/${tab}?group=old&other=a&other=b#details/[section]`);
     const route = new GroupPermissionsRouteState(() => url);
     const next = new URL(route.groupHref('A/B + C'), url);

@@ -10,6 +10,7 @@ export const accessPaths = {
   namespaces: `${access}/namespaces`,
   permissions,
   connectors: `${permissions}/connectors`,
+  skills: `${permissions}/skills`,
   filesystem: `${permissions}/filesystem`,
   agentTokens: `${access}/agent-tokens`
 } as const;
@@ -21,7 +22,7 @@ export const accessSections = [
   { id: 'permissions', label: 'Permissions', href: accessPaths.connectors }
 ] as const;
 
-export type GroupPermissionsTab = 'connectors' | 'filesystem';
+export type GroupPermissionsTab = 'connectors' | 'skills' | 'filesystem';
 
 export function accessSection(pathname: string): (typeof accessSections)[number]['id'] {
   if (pathname === accessPaths.permissions || pathname.startsWith(`${accessPaths.permissions}/`)) return 'permissions';
@@ -33,9 +34,7 @@ type PermissionEditorPath = typeof accessPaths[GroupPermissionsTab];
 export function permissionGroupHref(tab: GroupPermissionsTab, location: URL, groupId: string): ResolvedPathname {
   const query = new URLSearchParams(location.search);
   query.set('group', groupId);
-  return tab === 'filesystem'
-    ? resolve(`admin/access/permissions/filesystem?${query}${location.hash}`)
-    : resolve(`admin/access/permissions/connectors?${query}${location.hash}`);
+  return resolve(`admin/access/permissions/${tab}?${query}${location.hash}`);
 }
 
 export function permissionEditorHref(tab: GroupPermissionsTab, groupId: string | null = null, target: GroupPermissionsInitialTarget | null = null): PermissionEditorPath | `${PermissionEditorPath}?${string}` {

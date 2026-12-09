@@ -8,12 +8,19 @@ from psycopg_pool import AsyncConnectionPool, PoolClosed
 from pydantic import SecretStr
 
 from messaging.models import MessagingEvent
+from tests.support.skill_grant_persistence import publish_skills, register_skill_group
+from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.umbod.infrastructure.persistence.postgresql.support import (
     PostgreSQLNamespace,
 )
 from umbod.config import PostgreSQLConnectorStoreConfig
+from umbod.core.groups import GroupInUse
+from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.messaging import DatabaseEventCheckpointStore, DatabaseEventStream
 from umbod.core.persistence import PersistenceRuntime
+from umbod.core.skills import SkillRef
+from umbod.core.skills.grant_store import DatabaseSkillGrantService
+from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
 
@@ -112,6 +119,33 @@ async def test_configured_runtime_prepares_check_constraints_and_indexes(
         await namespace.control.execute(group_insert, ("first",))
         with pytest.raises(UniqueViolation):
             await namespace.control.execute(group_insert, ("second",))
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_configured_runtime_persists_and_prunes_skill_grants(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    runtime = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await runtime.readiness.ensure_ready()
+        database = runtime.database
+        source = await configure_skill_source(database)
+        group = await register_skill_group(database, "team")
+        snapshots = DatabaseSkillSnapshotStore(database)
+        await publish_skills(snapshots, source, "live", "triage", "review")
+        ref = SkillRef(source_id=source.id, name="triage")
+        grants = DatabaseSkillGrantService(database)
+        groups = create_group_management(database)
+
+        assert await grants.grant(group, ref) is True
+        assert await grants.grant(group, ref) is True
+        assert await grants.list_for_group(group) == (ref,)
+        assert await groups.delete_group(group.group_id) == GroupInUse()
+        await publish_skills(snapshots, source, "remove", "review")
+        assert await grants.list_for_group(group) == ()
+        assert await groups.delete_group(group.group_id) is None
     finally:
         await runtime.shutdown()
 

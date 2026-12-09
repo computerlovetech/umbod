@@ -4,7 +4,7 @@
   interface Props {
     name: string;
     description: string;
-    icon: Snippet;
+    icon?: Snippet;
     actions?: Snippet;
     details?: Snippet;
   }
@@ -15,7 +15,7 @@
 <li>
   <div class="row">
     <div class="identity">
-      {@render icon()}
+      {@render icon?.()}
       <div class="copy">
         <span class="name">{name}</span>
         {#if description}<p>{description}</p>{/if}

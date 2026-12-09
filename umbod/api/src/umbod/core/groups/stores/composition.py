@@ -3,6 +3,7 @@ from umbod.core.groups.ports import GroupUsage
 from umbod.core.groups.service import GroupManagementService
 from umbod.core.filesystem.stores.group_usage import FilesystemGroupUsage
 from umbod.core.permissions.stores.group_usage import PermissionGroupUsage
+from umbod.core.skills.grant_usage import SkillGrantGroupUsage
 from .service import DatabaseGroupCatalogue
 
 
@@ -19,7 +20,11 @@ class SharedGroupUsage:
 
 def shared_group_usage(session: DatabaseSession) -> GroupUsage:
     return SharedGroupUsage(
-        (PermissionGroupUsage(session), FilesystemGroupUsage(session))
+        (
+            PermissionGroupUsage(session),
+            FilesystemGroupUsage(session),
+            SkillGrantGroupUsage(session),
+        )
     )
 
 

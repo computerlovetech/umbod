@@ -57,6 +57,7 @@ from umbod.core.personal_access_tokens.schema import PERSONAL_ACCESS_TOKEN_TABLE
 from umbod.core.system_settings.provider_group_mappings.schema import (
     PROVIDER_GROUP_MAPPINGS_TABLE,
 )
+from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE
 from umbod.core.skills.schema import SKILL_SOURCE_TABLE
 from umbod.core.skills.snapshot_schema import (
     PENDING_SKILL_SNAPSHOT_TABLE,
@@ -99,6 +100,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     SKILL_SOURCE_TABLE,
     PENDING_SKILL_SNAPSHOT_TABLE,
     PUBLISHED_SKILL_SNAPSHOT_TABLE,
+    SKILL_GROUP_GRANT_TABLE,
     PROVIDER_GROUP_MAPPINGS_TABLE,
     CONNECTOR_PERMISSION_TABLE,
     CAPABILITY_PERMISSION_TABLE,

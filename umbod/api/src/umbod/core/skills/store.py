@@ -22,10 +22,12 @@ from umbod.core.persistence import (
 
 from .configuration import (
     ConfiguredSkillSource,
+    GitHubSourceConfig,
     SkillSourceConfigurationFailure,
     SkillSourceDefinition,
     SkillSourceVersionConflict,
 )
+from .grant_cleanup import discard_skill_grants
 from .schema import (
     SKILL_SOURCE_ID,
     SKILL_SOURCE_TABLE,
@@ -63,6 +65,10 @@ def _configured(row: SkillSourceRow) -> ConfiguredSkillSource:
         configuration_version=row.configuration_version,
         source=row.definition.root,
     )
+
+
+def _selector(config: GitHubSourceConfig) -> tuple[str, str, str]:
+    return (config.repository_url, config.ref, config.directory)
 
 
 class DatabaseSkillSourceConfigurationStore:
@@ -146,6 +152,8 @@ class DatabaseSkillSourceConfigurationStore:
                     SKILL_SOURCE_TABLE,
                     UpsertCommand(key=SkillSourceKey(id=row.id), row=updated),
                 )
+                if _selector(row.definition.root.config) != _selector(source.config):
+                    await discard_skill_grants(session, row.id)
                 await discard_pending_skill_snapshot(session, row.id)
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
@@ -169,6 +177,7 @@ class DatabaseSkillSourceConfigurationStore:
                 await session.delete(
                     SKILL_SOURCE_TABLE, DeleteQuery(Equals(SKILL_SOURCE_ID, row.id))
                 )
+                await discard_skill_grants(session, row.id)
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
         return True

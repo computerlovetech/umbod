@@ -33,7 +33,7 @@ describe('persistent group permissions composition', () => {
     const nodes = selectors.map((selector) => document.querySelector(selector));
     for (const node of nodes) expect(node).not.toBeNull();
     const editorLinks = (): string[] => [...document.querySelectorAll('nav[aria-label="Group permission type"] a')].map((link) => link.getAttribute('href') ?? '');
-    expect(editorLinks()).toEqual(['/admin/access/permissions/connectors?group=a', '/admin/access/permissions/filesystem?group=a']);
+    expect(editorLinks()).toEqual(['/admin/access/permissions/connectors?group=a', '/admin/access/permissions/skills?group=a', '/admin/access/permissions/filesystem?group=a']);
     const grantedAccess = document.querySelector<HTMLInputElement>(grantedAccessSelector)!;
     grantedAccess.click();
     await settle();
@@ -42,6 +42,10 @@ describe('persistent group permissions composition', () => {
     inputs.set('tab', 'filesystem');
     await vi.waitFor(() => expect(document.body.textContent).toContain('Shared namespaces'));
     expect(grantedAccess.isConnected).toBe(false);
+    state.activate('skills');
+    inputs.set('tab', 'skills');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('No published skills.'));
+    selectors.forEach((selector, index) => expect(document.querySelector(selector)).toBe(nodes[index]));
     state.activate('connectors');
     inputs.set('tab', 'connectors');
     await settle();
@@ -56,7 +60,7 @@ describe('persistent group permissions composition', () => {
     await settle();
     expect(document.querySelector('.group-header h3')?.textContent).toBe('Readers');
     expect(state.selectedGroupId).toBe('b');
-    expect(editorLinks()).toEqual(['/admin/access/permissions/connectors?group=b', '/admin/access/permissions/filesystem?group=b']);
+    expect(editorLinks()).toEqual(['/admin/access/permissions/connectors?group=b', '/admin/access/permissions/skills?group=b', '/admin/access/permissions/filesystem?group=b']);
     state.activate('filesystem');
     inputs.set('tab', 'filesystem');
     await settle();

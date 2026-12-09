@@ -2,9 +2,96 @@ import { describe, expect, it, vi } from 'vitest';
 import { InMemoryNamespaceAdministration } from '../../../../../tests/support/filesystem/in-memory-namespace-administration';
 import { deferred } from '#lib/files/fixtures.test-support.js';
 import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
+import type { GroupSkills } from '#lib/admin/skill-grants/domain/schemas.js';
 import { createWorkspace } from './workspace.test-support';
 
 describe('persistent group permissions state', (): void => {
+  it('only reads Skills when active and preserves the connector draft and group guard', async (): Promise<void> => {
+    const { state, listSkills } = createWorkspace();
+    try {
+      state.activate('connectors', 'a');
+      await vi.waitFor(() => expect(state.connectors?.editorStatus).toBe('ready'));
+      expect(listSkills).not.toHaveBeenCalled();
+      state.connectors!.setConnectorPermission('reports', true);
+      state.activate('skills', 'a');
+      expect(listSkills).toHaveBeenCalledExactlyOnceWith('a', expect.any(AbortSignal));
+      state.requestSelection('b');
+      expect(state.pendingSelection).toBe('b');
+      expect(listSkills).toHaveBeenCalledTimes(1);
+      state.resolveSelection('cancel');
+      expect(state.selectedGroupId).toBe('a');
+      expect(state.connectors?.hasUnsavedChanges).toBe(true);
+      state.requestSelection('b');
+      state.resolveSelection('discard');
+      expect(listSkills).toHaveBeenLastCalledWith('b', expect.any(AbortSignal));
+      state.activate('filesystem', 'b');
+      expect(listSkills).toHaveBeenCalledTimes(2);
+    } finally {
+      state.dispose();
+    }
+  });
+
+  it('cannot show a late first-group response under the second group', async (): Promise<void> => {
+    const { state, listSkills } = createWorkspace();
+    const first = deferred<GroupSkills>();
+    const second = deferred<GroupSkills>();
+    listSkills.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    try {
+      state.activate('skills', 'a');
+      const firstSignal = listSkills.mock.calls[0]?.[1];
+      state.requestSelection('b');
+      expect(firstSignal?.aborted).toBe(true);
+      expect(state.skills.view).toEqual({ kind: 'loading', groupId: 'b' });
+      second.resolve({ group_id: 'b', items: [] });
+      await second.promise;
+      first.resolve({ group_id: 'a', items: [] });
+      await first.promise;
+      expect(state.skills.view).toEqual({ kind: 'ready', groupId: 'b', items: [] });
+      state.activate('connectors', 'b');
+      expect(state.skills.view).toEqual({ kind: 'idle' });
+      state.activate('skills', 'b');
+      expect(listSkills).toHaveBeenCalledTimes(3);
+    } finally {
+      state.dispose();
+    }
+  });
+
+  it('aborts and replaces the same-group read when the account changes', async (): Promise<void> => {
+    const { state, listSkills } = createWorkspace();
+    const previous = deferred<GroupSkills>();
+    listSkills.mockReturnValueOnce(previous.promise);
+    try {
+      state.observeAccountIdentity({ kind: 'hidden' });
+      state.activate('skills', 'a');
+      const oldSignal = listSkills.mock.calls[0]?.[1];
+      state.observeAccountIdentity({ kind: 'visible', name: 'New admin', email: null, picture: null, hiddenValues: { id: 'opaque-new-admin' } });
+      expect(oldSignal?.aborted).toBe(true);
+      expect(listSkills).toHaveBeenCalledTimes(2);
+      previous.resolve({
+        group_id: 'a', items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Old', name: 'old', description: 'Old session', granted: true }]
+      });
+      await previous.promise;
+      expect(state.skills.view).toEqual({ kind: 'ready', groupId: 'a', items: [] });
+      state.activate('filesystem', 'a');
+      state.observeAccountIdentity({ kind: 'hidden' });
+      expect(listSkills).toHaveBeenCalledTimes(2);
+    } finally {
+      state.dispose();
+    }
+  });
+
+  it('does not request published skills when no group is registered', (): void => {
+    const { state, catalogue, listSkills } = createWorkspace();
+    try {
+      catalogue.splice(0);
+      state.activate('skills');
+      expect(state.selectedGroupId).toBeNull();
+      expect(listSkills).not.toHaveBeenCalled();
+    } finally {
+      state.dispose();
+    }
+  });
+
   it('loads connectors once and retains drafts across namespace tab activation', async (): Promise<void> => {
     const { state, detail, targets } = createWorkspace();
     state.activate('connectors');

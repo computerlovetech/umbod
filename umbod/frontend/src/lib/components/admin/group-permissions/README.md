@@ -15,7 +15,11 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [GroupPermissionsWorkspace.svelte](./GroupPermissionsWorkspace.svelte) — Persistent group sidebar, selected-group header and editor slot.
 - [group-permissions-context.ts](./group-permissions-context.ts) — Layout-scoped workspace context.
 - [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group, and validated operation deep links.
-- [group-permissions-workspace-state.svelte.ts](./group-permissions-workspace-state.svelte.ts) — Layout-owned namespace and connector states, lazy loading, shared selection and cross-tab discard guards.
+- [group-permissions-workspace-state.svelte.ts](./group-permissions-workspace-state.svelte.ts) — Layout-owned permission state, lazy loading, shared selection and cross-tab discard guards.
+- [skill-grant-rows.ts](./skill-grant-rows.ts) — Distinguish published skills whose sources share a display label.
+- [skill-grants-state.svelte.ts](./skill-grants-state.svelte.ts) — Cancellable, group-scoped reads of published skills and stored grant status.
+- [SkillGrantsView.svelte](./SkillGrantsView.svelte) — Read-only metadata and stored assignments for the active group.
+- [skill-grants-view.dom.test.ts](./skill-grants-view.dom.test.ts) — Read-only metadata presentation, disambiguation, and retry behavior.
 - [group-permissions-workspace-state.test.ts](./group-permissions-workspace-state.test.ts) — Lazy loading, draft retention, shared selection and disposal tests.
 - [group-permissions-workspace.dom.test.ts](./group-permissions-workspace.dom.test.ts) — Stable chrome, editor replacement and save-after-unmount tests.
 - [group-permissions-saver.ts](./group-permissions-saver.ts) — Connector save port and validated browser adapter.
@@ -27,6 +31,6 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-layout.test.ts](./group-permissions-layout.test.ts) — Shared page composition and group identity presentation tests.
 - [GroupPermissionsGroupList.svelte](./GroupPermissionsGroupList.svelte) — Connector catalogue group selection, styling and accessibility.
 - [group-permissions-group-list.dom.test.ts](./group-permissions-group-list.dom.test.ts) — Group selection callbacks and reactive presentation tests.
-- [GroupPermissionsTabs.svelte](./GroupPermissionsTabs.svelte) — Group-aware connector and filesystem links composed through shared subpage navigation.
+- [GroupPermissionsTabs.svelte](./GroupPermissionsTabs.svelte) — Group-aware connector, skills and filesystem links composed through shared subpage navigation.
 - [shared/](./shared/) — Native dialog compatibility export.
 - [Group management](../groups/README.md) — Central catalogue labels, descriptions and registration.
