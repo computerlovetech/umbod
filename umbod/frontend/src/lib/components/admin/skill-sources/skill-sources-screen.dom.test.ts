@@ -41,8 +41,11 @@ function openDialog(target: HTMLElement, title: string): HTMLDialogElement {
 
 it('adds a second source through the modal and reopens its saved configuration for editing', async (): Promise<void> => {
   const api = new InMemorySkillSources([{ ...storedSkillSource(), name: 'Existing skills' }]);
-  vi.spyOn(api, 'create').mockRejectedValueOnce(new HttpError(422, 'Untrusted upstream detail', { detail: { code: 'directory_not_found' } }));
-  const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+  const create = vi.spyOn(api, 'create').mockRejectedValueOnce(new HttpError(422, 'Untrusted upstream detail', { detail: { code: 'directory_not_found' } }));
+  const sync = new InMemorySkillSourceSync();
+  const preview = vi.spyOn(sync, 'preview').mockRejectedValueOnce(new HttpError(502, 'Could not load preview', null));
+  const publish = vi.spyOn(sync, 'publish');
+  const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
   const screen = mount(SkillSourcesScreen, { target, props: { state } });
@@ -52,37 +55,36 @@ it('adds a second source through the modal and reopens its saved configuration f
     click(target, 'New skill source');
     const dialog = openDialog(target, 'New skill source');
     expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
-    expect(dialog.querySelector('form')).toBeNull();
-    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Provider');
-    click(dialog, 'GitHub');
-    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Configuration');
-    click(dialog, 'Check configuration');
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Configure');
+    click(dialog, 'Save source & preview');
     await vi.waitFor(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
     fill(dialog, 'Name', '  Team skills  ');
     fill(dialog, 'Repository URL', 'https://github.com/team/skills');
     expect(dialog.textContent).not.toContain('GitHub App');
     expect(dialog.textContent).not.toContain('Connection ID');
-    click(dialog, 'Back');
-    click(dialog, 'GitHub');
-    expect(field(dialog, 'Repository URL').value).toBe('https://github.com/team/skills');
-    click(dialog, 'Check configuration');
-    const checkedMessage = 'Repository, ref, and directory access checked.';
-    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe(checkedMessage));
-    await expect(api.list()).resolves.toHaveLength(1);
 
-    click(dialog, 'Add skill source');
+    click(dialog, 'Check configuration');
+    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Repository, ref, and directory access checked.'));
+    expect(create).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+
+    click(dialog, 'Save source & preview');
     await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Configuration not saved. Directory not found at this ref.'));
     expect(dialog.textContent).not.toContain('Untrusted upstream detail');
     expect(field(dialog, 'Name').value).toBe('  Team skills  ');
-    expect(findButton(dialog, 'Add skill source')?.disabled).toBe(true);
     expect(findButton(dialog, 'Refresh source list')).toBeUndefined();
-    click(dialog, 'Check configuration');
-    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe(checkedMessage));
-    expect(dialog.textContent).not.toContain('Configuration not saved');
-    click(dialog, 'Add skill source');
-    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Configuration saved'));
-    expect(field(dialog, 'Name').value).toBe('Team skills');
-    click(dialog, 'Done');
+    await expect(api.list()).resolves.toHaveLength(1);
+    expect(preview).not.toHaveBeenCalled();
+
+    click(dialog, 'Save source & preview');
+    await vi.waitFor(() => expect(findButton(dialog, 'Retry preview')).toBeDefined());
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Review skills');
+    expect(findButton(dialog, 'Continue to publish')).toBeUndefined();
+    click(dialog, 'Retry preview');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Added (1)'));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(publish).not.toHaveBeenCalled();
+    click(dialog, 'Finish without publishing');
     expect(target.querySelector('dialog')).toBeNull();
     expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
     click(target, 'Edit Team skills');
@@ -92,6 +94,54 @@ it('adds a second source through the modal and reopens its saved configuration f
     expect(document.activeElement).toBe(field(editor, 'Name'));
     expect(editor.textContent).not.toContain('GitHub App');
     click(editor, 'Cancel');
+    expect(target.querySelector('dialog')).toBeNull();
+  } finally {
+    state.dispose();
+    await unmount(screen);
+    target.remove();
+  }
+});
+
+it('reviews the skill diff before confirming publication of the exact snapshot', async (): Promise<void> => {
+  const api = new InMemorySkillSources();
+  const sync = new InMemorySkillSourceSync();
+  const preview = vi.spyOn(sync, 'preview');
+  const publish = vi.spyOn(sync, 'publish');
+  const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
+  const target = document.createElement('div');
+  document.body.append(target);
+  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  try {
+    await state.refreshList();
+    flushSync();
+    click(target, 'New skill source');
+    const dialog = openDialog(target, 'New skill source');
+    fill(dialog, 'Name', 'Team skills');
+    fill(dialog, 'Repository URL', 'https://github.com/team/skills');
+    click(dialog, 'Save source & preview');
+
+    await vi.waitFor(() => expect(findButton(dialog, 'Continue to publish')).toBeDefined());
+    expect(document.activeElement?.textContent).toBe('Review skills');
+    expect(dialog.textContent).toContain('first');
+    expect(dialog.textContent).not.toContain(previewCandidate.commit_id);
+    expect(findButton(dialog, 'Publish snapshot')).toBeUndefined();
+
+    click(dialog, 'Continue to publish');
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Publish snapshot'));
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Publish');
+    expect(dialog.textContent).toContain(previewCandidate.commit_id);
+    expect(dialog.textContent).toContain('Added (1)');
+    expect(publish).not.toHaveBeenCalled();
+
+    click(dialog, 'Back');
+    expect(dialog.textContent).toContain('first');
+    click(dialog, 'Continue to publish');
+    expect(preview).toHaveBeenCalledTimes(1);
+    click(dialog, 'Publish snapshot');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Snapshot published'));
+    const [saved] = await api.list();
+    expect(publish).toHaveBeenCalledExactlyOnceWith(saved?.id, previewCandidate.candidate_id);
+    click(dialog, 'Done');
     expect(target.querySelector('dialog')).toBeNull();
   } finally {
     state.dispose();

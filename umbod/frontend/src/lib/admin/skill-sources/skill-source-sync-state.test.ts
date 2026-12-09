@@ -43,6 +43,24 @@ it('previews the selected revision, fences obsolete results, and prevents duplic
   expect(state.view.status).toEqual(api.status);
 });
 
+it('automatically previews a reselected revision after an obsolete preview finishes', async (): Promise<void> => {
+  const { api, state } = await opened();
+  const pending = deferred<SkillSourcePreview>();
+  const preview = vi.spyOn(api, 'preview').mockReturnValueOnce(pending.promise);
+  const stale = state.preview();
+  state.select(null);
+  state.select(target, true);
+  expect(preview).toHaveBeenCalledTimes(1);
+
+  pending.resolve({ ...previewCandidate, commit_id: 'obsolete' });
+  await stale;
+  await vi.waitFor(() => expect(state.view.candidate).toEqual(previewCandidate));
+  expect(preview.mock.calls).toEqual([
+    [source.id, { expected_configuration_version: 1 }],
+    [source.id, { expected_configuration_version: 1 }]
+  ]);
+});
+
 it('retains the reviewed candidate after a confirmed upstream failure but not a lost response', async (): Promise<void> => {
   const { api, state } = await opened();
   await state.preview();
@@ -119,6 +137,29 @@ it('keeps publication uncertain until an explicit status check reconciles withou
   await state.checkStatus();
   expect(state.view.uncertain).toBe(false);
   expect(state.view.status?.published).toMatchObject({ kind: 'published', commit_id: previewCandidate.commit_id });
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('returns setup to review when a publication needs explicit status recovery', async (): Promise<void> => {
+  const api = new InMemorySkillSourceSync();
+  const state = new SkillSourcesState(new InMemorySkillSources(), interpretSkillSourceError, api, interpretSkillSourceSyncError);
+  const publish = vi.spyOn(api, 'publish').mockRejectedValueOnce(new NetworkError('Lost response'));
+  await state.refreshList();
+  state.create();
+  state.change('name', 'Team skills');
+  state.change('repository_url', 'https://github.com/team/skills');
+  await state.saveAndPreview();
+  await vi.waitFor(() => expect(state.sync.view.canPublish).toBe(true));
+
+  state.confirmSetup();
+  await state.publishSetup();
+  expect(state.screen).toMatchObject({ kind: 'setup', step: 'review' });
+  expect(state.sync.view.uncertain).toBe(true);
+  state.confirmSetup();
+  expect(state.screen).toMatchObject({ step: 'review' });
+  await state.sync.checkStatus();
+  expect(state.sync.view.uncertain).toBe(false);
+  expect(state.sync.view.candidate).toBeNull();
   expect(publish).toHaveBeenCalledTimes(1);
 });
 

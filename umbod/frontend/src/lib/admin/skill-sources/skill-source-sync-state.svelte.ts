@@ -35,7 +35,7 @@ function matchesCandidate(published: PublishedSkillSource, candidate: SkillSourc
 }
 
 export class SkillSourceSyncState {
-  #target = $state.raw<SyncTarget | null>(null);
+  #target = $state.raw<(SyncTarget & { readonly prepare: boolean }) | null>(null);
   #status = $state.raw<SkillSourceSyncStatus | null>(null);
   #candidate = $state.raw<SkillSourcePreview | null>(null);
   #statusPending = $state(false);
@@ -69,14 +69,21 @@ export class SkillSourceSyncState {
     };
   });
 
-  select = (target: SyncTarget | null): void => {
+  select = (target: SyncTarget | null, prepare = false): void => {
     if (this.#disposed || (this.#target?.id === target?.id && this.#target?.revision === target?.revision)) return;
     const previousStatus = target && this.#target?.id === target.id ? this.#status : null;
-    this.#target = target;
+    this.#target = target ? { ...target, prepare } : null;
     this.#clear();
     this.#status = previousStatus;
     this.#needsStatus = target !== null;
-    if (target) void this.checkStatus();
+    this.#loadSelection();
+  };
+
+  preparePreview = async (): Promise<void> => {
+    const target = this.#target;
+    if (!target || this.view.pending) return;
+    if (!this.view.canPreview) await this.checkStatus();
+    if (target === this.#target) await this.preview();
   };
 
   checkStatus = async (): Promise<void> => {
@@ -104,23 +111,20 @@ export class SkillSourceSyncState {
     });
   };
 
-  publish = async (): Promise<void> => {
-    if (!this.view.removesAll) await this.#publish();
-  };
+  publish = async (): Promise<boolean> => !this.view.removesAll && await this.#publish();
 
-  publishRemoval = async (): Promise<void> => {
-    if (this.view.removesAll) await this.#publish();
-  };
+  publishRemoval = async (): Promise<boolean> => this.view.removesAll && await this.#publish();
 
   dispose = (): void => {
     this.select(null);
     this.#disposed = true;
   };
 
-  async #publish(): Promise<void> {
+  async #publish(): Promise<boolean> {
     const target = this.#target;
     const candidate = this.#candidate;
-    if (!target || !candidate || !this.view.canPublish) return;
+    if (!target || !candidate || !this.view.canPublish) return false;
+    let confirmed = false;
     await this.#run(target, 'publish', () => this.api.publish(target.id, candidate.candidate_id), (published) => {
       this.#candidate = null;
       if (!matchesCandidate(published, candidate)) {
@@ -128,7 +132,13 @@ export class SkillSourceSyncState {
         return;
       }
       this.#status = { configuration_version: target.revision, published };
+      confirmed = true;
     });
+    return confirmed;
+  }
+
+  #loadSelection(): void {
+    if (this.#target) void (this.#target.prepare ? this.preparePreview() : this.checkStatus());
   }
 
   #clear(): void {
@@ -171,7 +181,7 @@ export class SkillSourceSyncState {
         if (target === this.#target) this.#statusPending = false;
       } else {
         this.#mutations.delete(target.id);
-        if (target !== this.#target && target.id === this.#target?.id) void this.checkStatus();
+        if (target !== this.#target && target.id === this.#target?.id) this.#loadSelection();
       }
     }
   }

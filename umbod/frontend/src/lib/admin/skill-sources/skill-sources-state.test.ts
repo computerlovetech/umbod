@@ -59,8 +59,7 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create');
     await state.refreshList();
     state.create();
-    expect(state.screen.kind).toBe('provider');
-    state.selectProvider('github');
+    expect(state.screen.kind).toBe('form');
     state.change('name', '  Team skills  ');
     state.change('repository_url', 'https://github.com/team/skills');
     await state.save();
@@ -78,16 +77,15 @@ describe('Skill source administration state', (): void => {
       name: '  Team skills  ', type: 'github',
       config: { repository_url: 'https://github.com/team/skills', ref: 'main', directory: '.', access: { type: 'public' } }
     });
-    const { target } = editor(state);
-    expect(target).toMatchObject({ kind: 'edit', revision: 1 });
-    if (target.kind !== 'edit') throw new Error('Expected the saved source');
-    expect(editor(state)).toMatchObject({ draft: { name: 'Team skills' }, feedback: { kind: 'saved' } });
-    expect(state.inventory).toMatchObject({ items: [{ id: target.id, revision: 1, draft: { name: 'Team skills' } }] });
+    const setup = state.screen;
+    if (setup.kind !== 'setup') throw new Error('Expected the saved source');
+    expect(setup).toMatchObject({ step: 'review', source: { revision: 1, draft: { name: 'Team skills' } } });
+    expect(state.inventory).toMatchObject({ items: [{ id: setup.source.id, revision: 1, draft: { name: 'Team skills' } }] });
 
     const reopened = createState(api);
     await reopened.refreshList();
-    await reopened.open(target.id);
-    expect(editor(reopened).draft).toEqual(editor(state).draft);
+    await reopened.open(setup.source.id);
+    expect(editor(reopened).draft).toEqual(setup.source.draft);
   });
 
   it.each([
@@ -100,7 +98,6 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create');
     await state.refreshList();
     state.create();
-    state.selectProvider('github');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
 
@@ -127,7 +124,6 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create').mockRejectedValueOnce(new HttpError(422, 'Denied', { detail: { code: 'access_denied' } }));
     await state.refreshList();
     state.create();
-    state.selectProvider('github');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
     await state.validate();
@@ -145,7 +141,7 @@ describe('Skill source administration state', (): void => {
     expect(editor(state).feedback.kind).toBe('none');
     await state.validate();
     await state.save();
-    expect(editor(state)).toMatchObject({ target: { kind: 'edit' }, draft: { ref: 'release' }, feedback: { kind: 'saved' } });
+    expect(state.screen).toMatchObject({ kind: 'setup', step: 'review', source: { draft: { ref: 'release' } } });
   });
 
   it('retries an edit after a repository rejection without a separate check or reload', async (): Promise<void> => {
@@ -271,7 +267,6 @@ describe('Skill source administration state', (): void => {
     const { api, state } = workspace();
     await state.refreshList();
     state.create();
-    state.selectProvider('github');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
     await state.validate();
@@ -303,13 +298,11 @@ describe('Skill source administration state', (): void => {
     const validate = vi.spyOn(api, 'validate').mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise);
     await state.refreshList();
     state.create();
-    state.selectProvider('github');
     const oldCheck = state.validate();
     await state.back();
     expect(validate.mock.calls[0]?.[1].aborted).toBe(true);
     expect(state.screen.kind).toBe('list');
     state.create();
-    state.selectProvider('github');
     const newCheck = state.validate();
     stale.resolve(undefined);
     await oldCheck;

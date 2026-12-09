@@ -31,6 +31,7 @@ type Feedback =
 
 type Form = Readonly<{
   kind: 'form';
+  setup: boolean;
   target: Target;
   draft: SkillSourceDraft;
   feedback: Feedback;
@@ -40,8 +41,8 @@ type Form = Readonly<{
 
 type Screen =
   | { readonly kind: 'list' }
-  | { readonly kind: 'provider'; readonly draft: SkillSourceDraft }
   | { readonly kind: 'opening' | 'read-failed' | 'missing'; readonly id: string }
+  | { readonly kind: 'setup'; readonly step: 'review' | 'publish' | 'published'; readonly source: SkillSourceRow }
   | Form;
 
 type Pending = 'list' | 'detail' | 'validate' | 'save';
@@ -52,15 +53,16 @@ function rowFrom(source: SkillSource): SkillSourceRow {
   };
 }
 
-function editorFrom(source: SkillSource, feedback: Feedback): Form {
+function editorFrom(row: SkillSourceRow, feedback: Feedback, setup: boolean): Form {
   return {
-    kind: 'form', target: { kind: 'edit', ...rowFrom(source) },
-    draft: draftFrom(source), feedback, reloadFailed: false, verifyList: false
+    kind: 'form', setup, target: { kind: 'edit', ...row },
+    draft: row.draft, feedback, reloadFailed: false, verifyList: false
   };
 }
 
-function syncTarget(screen: Screen): Target & { kind: 'edit' } | null {
-  if (screen.kind !== 'form' || screen.target.kind !== 'edit' || screen.draft.access !== 'public') return null;
+function syncTarget(screen: Screen): SkillSourceRow | null {
+  if (screen.kind === 'setup') return screen.source;
+  if (screen.kind !== 'form' || screen.setup || screen.target.kind !== 'edit' || screen.draft.access !== 'public') return null;
   if (screen.feedback.kind !== 'none' && screen.feedback.kind !== 'saved') return null;
   const { target, draft } = screen;
   return (Object.keys(draft) as (keyof SkillSourceDraft)[]).every((field) => draft[field] === target.draft[field]) ? target : null;
@@ -97,10 +99,6 @@ export class SkillSourcesState {
     if (form.target.kind === 'create' && form.target.check.kind === 'invalid') return form.target.check;
     return form.feedback.kind === 'invalid' ? form.feedback : undefined;
   }
-  get canChooseProvider(): boolean {
-    const form = this.#screen;
-    return form.kind === 'form' && form.target.kind === 'create' && form.feedback.kind !== 'uncertain' && this.pending === null;
-  }
   get canCheck(): boolean {
     const form = this.#screen;
     return form.kind === 'form' && form.target.kind === 'create' && form.draft.access === 'public'
@@ -131,24 +129,50 @@ export class SkillSourcesState {
   };
 
   create = (): void => {
-    if (this.#blocked() || this.#screen.kind !== 'list' || !this.canCreate) return;
-    this.#screen = { kind: 'provider', draft: newSkillSourceDraft() };
-  };
-
-  chooseProvider = (): void => {
-    const form = this.#screen;
-    if (this.#blocked() || form.kind !== 'form' || !this.canChooseProvider) return;
-    this.#screen = { kind: 'provider', draft: form.draft };
-  };
-
-  selectProvider(type: SkillSourceType): void {
-    const picker = this.#screen;
-    if (this.#blocked() || picker.kind !== 'provider' || !this.providers.includes(type)) return;
+    const [type] = this.providers;
+    if (this.#blocked() || this.#screen.kind !== 'list' || !type) return;
     this.#screen = {
-      kind: 'form', target: { kind: 'create', type, check: { kind: 'unchecked' } }, draft: picker.draft,
+      kind: 'form', setup: true, target: { kind: 'create', type, check: { kind: 'unchecked' } }, draft: newSkillSourceDraft(),
       feedback: { kind: 'none' }, reloadFailed: false, verifyList: false
     };
-  }
+  };
+
+  saveAndPreview = async (): Promise<void> => {
+    const form = this.#screen;
+    if (this.#blocked() || form.kind !== 'form' || !form.setup) return;
+    if (form.target.kind === 'create' && !this.canSave) await this.validate();
+    if (this.#screen.kind === 'form' && this.#screen.draft === form.draft) await this.save();
+  };
+
+  configureSetup = async (): Promise<void> => {
+    const setup = this.#screen;
+    if (this.#blocked() || setup.kind !== 'setup' || setup.step !== 'review') return;
+    const reload = this.sync.view.configurationChanged;
+    const form = editorFrom(setup.source, { kind: reload ? 'conflict' : 'none' }, true);
+    this.#setScreen(form);
+    if (reload) await this.#readSource(setup.source.id, form);
+  };
+
+  reviewSetup = (): void => {
+    const setup = this.#screen;
+    if (!this.#blocked() && setup.kind === 'setup' && setup.step === 'publish') {
+      this.#screen = { ...setup, step: 'review' };
+    }
+  };
+
+  confirmSetup = (): void => {
+    const setup = this.#screen;
+    if (!this.#blocked() && setup.kind === 'setup' && setup.step === 'review' && this.sync.view.canPublish) {
+      this.#screen = { ...setup, step: 'publish' };
+    }
+  };
+
+  publishSetup = async (): Promise<void> => {
+    const setup = this.#screen;
+    if (this.#blocked() || setup.kind !== 'setup' || setup.step !== 'publish' || !this.sync.view.canPublish) return;
+    const confirmed = await (this.sync.view.removesAll ? this.sync.publishRemoval() : this.sync.publish());
+    if (this.#screen === setup) this.#screen = { ...setup, step: confirmed ? 'published' : 'review' };
+  };
 
   open = async (id: string): Promise<void> => {
     if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
@@ -175,7 +199,8 @@ export class SkillSourcesState {
   back = async (): Promise<void> => {
     this.#cancelValidation();
     if (this.#blocked() || this.#screen.kind === 'list') return;
-    const missing = this.#screen.kind === 'missing' || (this.#screen.kind === 'form' && this.#screen.feedback.kind === 'missing');
+    const missing = this.#screen.kind === 'missing' || (this.#screen.kind === 'form' && this.#screen.feedback.kind === 'missing')
+      || (this.#screen.kind === 'setup' && this.sync.view.issue === 'source_not_found');
     this.#setScreen({ kind: 'list' });
     if (missing) await this.refreshList();
   };
@@ -229,8 +254,11 @@ export class SkillSourcesState {
       ? this.api.create(definition)
       : this.api.replace(target.id, { ...definition, expected_configuration_version: target.revision }),
     (source) => {
+      const row = rowFrom(source);
       this.#reconcile(source);
-      this.#setScreen(editorFrom(source, { kind: 'saved' }));
+      this.#setScreen(form.setup
+        ? { kind: 'setup', step: 'review', source: row }
+        : editorFrom(row, { kind: 'saved' }, false));
     }, (failure) => {
       const nextTarget = target.kind === 'create' && (failure.kind === 'invalid' || failure.kind === 'repository')
         ? { ...target, check: { kind: 'unchecked' as const } }
@@ -272,7 +300,7 @@ export class SkillSourcesState {
   #setScreen(screen: Screen): void {
     this.#screen = screen;
     const target = syncTarget(screen);
-    this.sync.select(target ? { id: target.id, revision: target.revision } : null);
+    this.sync.select(target ? { id: target.id, revision: target.revision } : null, screen.kind === 'setup');
   }
 
   #startVerification(): boolean {
@@ -290,7 +318,7 @@ export class SkillSourcesState {
         this.#reconcile(source);
         this.#setScreen(form?.feedback.kind === 'uncertain'
           ? { ...form, feedback: { kind: 'uncertain', checked: rowFrom(source) }, reloadFailed: false }
-          : editorFrom(source, { kind: 'none' }));
+          : editorFrom(rowFrom(source), { kind: 'none' }, form?.setup ?? false));
       },
       (failure) => {
         if (!form) this.#setScreen({ kind: failure.kind === 'missing' ? 'missing' : 'read-failed', id });

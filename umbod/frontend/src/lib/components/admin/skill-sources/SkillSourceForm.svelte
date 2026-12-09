@@ -6,12 +6,12 @@
   import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
 
-  let { form, state, dialogTitleId, close, backToProvider }: {
+  let { form, state, dialogTitleId, close, focusStep }: {
     form: Extract<SkillSourcesState['screen'], { kind: 'form' }>;
     state: SkillSourcesState;
     dialogTitleId: string;
     close: () => void;
-    backToProvider: () => void;
+    focusStep: () => Promise<void>;
   } = $props();
   const id = $props.id();
 
@@ -24,13 +24,17 @@
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (form.target.kind !== 'create') {
+    if (!form.setup) {
       await state.save();
       return;
     }
     const editor = event.currentTarget;
     const submitter = event.submitter;
-    await state.validate();
+    await state.saveAndPreview();
+    if (state.screen.kind === 'setup') {
+      await focusStep();
+      return;
+    }
     await tick();
     if (!(editor instanceof HTMLFormElement) || !editor.isConnected) return;
     if (document.activeElement !== document.body && document.activeElement !== submitter) return;
@@ -50,8 +54,7 @@
     <p class="admin-message admin-message-error" role="alert">Could not confirm that the configuration was saved.</p>
   {:else if form.feedback.kind === 'repository'}
     <p class="admin-message admin-message-error" role="alert">
-      {#if form.feedback.operation === 'save'}Configuration not saved. {/if}{form.feedback.message}
-      {#if form.feedback.operation === 'save' && form.target.kind === 'create'} Check the configuration again before adding it.{/if}
+      {form.feedback.operation === 'save' ? 'Configuration not saved. ' : ''}{form.feedback.message}
     </p>
   {/if}
 
@@ -99,18 +102,14 @@
         </div>
       </fieldset>
       <div class="actions">
-        {#if form.target.kind === 'create' && form.feedback.kind !== 'uncertain'}
-          <Button type="button" variant="secondary" disabled={!state.canChooseProvider} onclick={backToProvider}>Back</Button>
-        {:else}
-          <Button type="button" variant="secondary" disabled={state.pending !== null} onclick={close}>{form.feedback.kind === 'saved' ? 'Done' : 'Cancel'}</Button>
-        {/if}
-        {#if form.target.kind === 'edit'}
-          {#if form.draft.access === 'public'}
-            <LoadingButton type="submit" loading={state.pending === 'save'} disabled={!state.canSave} label="Save configuration" loadingLabel="Saving configuration" />
+        <Button type="button" variant="secondary" disabled={!state.canDismiss} onclick={close}>{form.feedback.kind === 'saved' ? 'Done' : 'Cancel'}</Button>
+        {#if form.setup && form.feedback.kind !== 'uncertain' && form.draft.access === 'public'}
+          {#if form.target.kind === 'create'}
+            <Button type="button" variant="secondary" disabled={!state.canCheck} onclick={state.validate}>Check configuration</Button>
           {/if}
-        {:else if form.feedback.kind !== 'uncertain'}
-          <LoadingButton type="submit" variant="secondary" loading={state.pending === 'validate'} disabled={!state.canCheck} label="Check configuration" loadingLabel="Checking configuration" />
-          <LoadingButton type="button" onclick={state.save} loading={state.pending === 'save'} disabled={!state.canSave} label="Add skill source" loadingLabel="Adding skill source" />
+          <LoadingButton type="submit" loading={state.pending === 'save' || state.pending === 'validate'} disabled={form.target.kind === 'create' ? !state.canCheck : !state.canSave} label="Save source & preview" loadingLabel={state.pending === 'validate' ? 'Checking configuration' : 'Saving configuration'} />
+        {:else if form.target.kind === 'edit' && form.draft.access === 'public'}
+          <LoadingButton type="submit" loading={state.pending === 'save'} disabled={!state.canSave} label={form.setup ? 'Save source & preview' : 'Save configuration'} loadingLabel="Saving configuration" />
         {/if}
       </div>
     </form>
