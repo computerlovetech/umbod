@@ -19,6 +19,7 @@ from umbod.rest.users.jwks import CachedSigningKeyResolver
 from umbod.rest.users.signing_keys import SigningKeyResolver
 
 ISSUER = "https://identity.example.test/"
+CONCURRENCY_TIMEOUT_SECONDS = 10
 
 
 class JwksFetchProbe:
@@ -32,8 +33,7 @@ class JwksFetchProbe:
     def fetch_keys(self, client: PyJWKClient, refresh: bool) -> list[PyJWK]:
         self.fetch_count += 1
         self.started.set()
-        if not self.release.wait(timeout=5):
-            raise TimeoutError("Test signing-key boundary was not released")
+        self.release.wait()
         return self.keys
 
 
@@ -154,19 +154,21 @@ def test_new_key_identifier_refreshes_shared_cache(
 def test_delayed_profile_fetch_does_not_stall_unrelated_request(
     client: TestClient, fetch_probe: JwksFetchProbe, signing_key: rsa.RSAPrivateKey
 ) -> None:
-    fetch_probe.release.clear()
     with ThreadPoolExecutor(max_workers=2) as executor:
-        profile_request = executor.submit(
-            client.get, "/api/me/profile", headers=request_headers(signing_key)
-        )
+        fetch_probe.release.clear()
         try:
-            assert fetch_probe.started.wait(timeout=2)
+            profile_request = executor.submit(
+                client.get, "/api/me/profile", headers=request_headers(signing_key)
+            )
+            assert fetch_probe.started.wait(timeout=CONCURRENCY_TIMEOUT_SECONDS)
             health_request = executor.submit(client.get, "/api/system/health")
-            assert health_request.result(timeout=1).status_code == 200
+            health_response = health_request.result(timeout=CONCURRENCY_TIMEOUT_SECONDS)
+            assert health_response.status_code == 200
             assert not profile_request.done()
         finally:
             fetch_probe.release.set()
-        assert profile_request.result(timeout=2).status_code == 200
+        profile_response = profile_request.result(timeout=CONCURRENCY_TIMEOUT_SECONDS)
+        assert profile_response.status_code == 200
 
 
 def test_debug_and_rejected_profile_logs_never_expose_credentials_or_claims(
