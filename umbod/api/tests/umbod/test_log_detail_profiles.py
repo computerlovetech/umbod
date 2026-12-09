@@ -4,6 +4,7 @@ import logging
 from collections.abc import Iterator
 
 import pytest
+from fastmcp.client.logging import LogMessage, default_log_handler
 
 from umbod.core.connectors.downstream_mcp.discovery_evidence import (
     DiscoveryDeadlineEvidence,
@@ -131,6 +132,123 @@ def test_concise_stdout_does_not_override_warning_threshold(
     create_application_failure_signal().send(discovery_failure)
 
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.usefixtures("isolated_logging")
+@pytest.mark.parametrize("profile", ["standard", "concise", "raw"])
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Authorization code not found in client codes: %s", "OAuth authorization code not found"),
+        ("IdP callback error: %s - %s", "OAuth callback returned an identity provider error"),
+        ("IdP token exchange failed: %s", "OAuth identity provider token exchange failed"),
+        ("Unexpected FastMCP auth message: %s", "Log message omitted"),
+    ],
+)
+def test_fastmcp_auth_uses_fixed_diagnostics_without_rendering_arguments(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: str, message: str, expected: str,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
+    configure_server_logging("test", "INFO")
+
+    arguments = ("private-credential",) * message.count("%s")
+    logging.getLogger("fastmcp.server.auth.oauth_proxy.proxy").error(message, *arguments)
+
+    output = capsys.readouterr().out
+    assert "private-credential" not in output
+    payload = json.loads(output)
+    assert payload["body"] == expected
+    assert payload["severity_text"] == "ERROR"
+
+
+@pytest.mark.usefixtures("isolated_logging")
+@pytest.mark.parametrize(
+    "logger_name",
+    [
+        "fastmcp.client.oauth_callback", "fastmcp.client.from_server", "fastmcp.client.logging",
+        "mcp.client.auth.oauth2", "mcp.server.streamable_http_manager",
+        "httpcore", "httpcore2", "httpx", "httpx2", "aiobotocore.endpoint", "botocore.auth",
+    ],
+)
+def test_raw_does_not_render_unapproved_auth_or_transport_messages(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, logger_name: str,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "raw")
+    configure_server_logging("test", "DEBUG")
+
+    logging.getLogger(logger_name).warning("Detail: %s", "private-value")
+
+    output = capsys.readouterr().out
+    assert "private-value" not in output
+    assert json.loads(output)["body"] == "Log message omitted"
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("isolated_logging")
+async def test_raw_does_not_export_downstream_mcp_log_payloads(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "raw")
+    configure_server_logging("test", "INFO")
+
+    await default_log_handler(LogMessage(level="error", logger="private-logger", data="private-payload"))
+
+    output = capsys.readouterr().out
+    assert "private-" not in output
+    assert json.loads(output)["body"] == "Log message omitted"
+
+
+@pytest.mark.usefixtures("isolated_logging")
+@pytest.mark.parametrize(
+    "message",
+    [
+        "GET /auth/callback?code=private-value",
+        "GET /auth/callback?state=private-value",
+        "Credential umbod_pat_v1_private-value",
+        "Credential umbod_agent_v1_private-value",
+        "Credential eyJfake.private-value.signature",
+        "Authorization: Bearer private-value",
+        "Request cookies {'Set-Cookie': 'session=private-value'}",
+        "Request JSON {'client_secret': 'private-value'}",
+        "Request header X-Umbod-Upload-Token: private-value",
+        "http.request.header.authorization=private-value",
+        "Connecting to https://user:private-value@example.test",
+        "Redirect to https://example.test/next?opaque=private-value",
+    ],
+)
+def test_raw_omits_messages_with_recognizable_credential_fields(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, message: str,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "raw")
+    configure_server_logging("test", "INFO")
+
+    logging.getLogger("third_party").info("%s", message)
+
+    output = capsys.readouterr().out
+    assert "private-value" not in output
+    assert json.loads(output)["body"] == "[sensitive data omitted]"
+
+
+@pytest.mark.usefixtures("isolated_logging")
+def test_raw_keeps_ordinary_formatted_logs_and_omits_nested_credential_fields(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "raw")
+    configure_server_logging("test", "INFO")
+
+    logging.getLogger("umbod.test").info(
+        "Completed %d items", 3,
+        extra={
+            "request": {"access_token": "private-value", "status": 200},
+            "http.request.header.authorization": "private-value",
+        },
+    )
+
+    output = capsys.readouterr().out
+    assert "private-value" not in output
+    payload = json.loads(output)
+    assert payload["body"] == "Completed 3 items"
+    assert payload["attributes"]["request"]["status"] == 200
 
 
 @pytest.mark.usefixtures("isolated_logging")

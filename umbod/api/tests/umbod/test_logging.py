@@ -106,7 +106,7 @@ def test_safe_exception_log_exports_frames_without_sensitive_message(
 
 @pytest.mark.parametrize(
     ("profile", "expected_body"),
-    [("standard", "Log message omitted"), ("concise", "Log message omitted"), ("raw", "Framework debug message: ready")],
+    [("standard", "Log message omitted"), ("concise", "Log message omitted"), ("raw", "Log message omitted")],
 )
 def test_configure_logging_is_idempotent_and_routes_framework_loggers(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: str, expected_body: str,

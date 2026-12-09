@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+from hashlib import sha256
 from typing import Mapping
 
 from umbod.mcp.logging.audit.event import (
@@ -28,7 +29,7 @@ class McpAuditAttribute(StrEnum):
     ACTOR_ANONYMOUS = "mcp.actor.anonymous"
     CLIENT_ID = "mcp.client.id"
     CLIENT_NAME = "mcp.client.name"
-    SESSION_ID = "mcp.session.id"
+    SESSION_ID_HASH = "mcp.session.id_hash"
     REQUEST_ID = "mcp.request.id"
     SERVER_NAME = "mcp.server.name"
     TOOL_NAME = "mcp.tool.name"
@@ -42,7 +43,6 @@ class McpAuditAttribute(StrEnum):
 _CLIENT_ATTRIBUTE_NAMES: Mapping[str, McpAuditAttribute] = {
     "client_id": McpAuditAttribute.CLIENT_ID,
     "client_name": McpAuditAttribute.CLIENT_NAME,
-    "session_id": McpAuditAttribute.SESSION_ID,
     "request_id": McpAuditAttribute.REQUEST_ID,
 }
 
@@ -107,11 +107,14 @@ def _actor_attributes(
 
 
 def _client_attributes(values: Mapping[str, str]) -> dict[str, StructuredAttributeValue]:
-    return {
+    attributes: dict[str, StructuredAttributeValue] = {
         attribute: values[name]
         for name, attribute in _CLIENT_ATTRIBUTE_NAMES.items()
         if name in values
     }
+    if "session_id" in values:
+        attributes[McpAuditAttribute.SESSION_ID_HASH] = sha256(values["session_id"].encode()).hexdigest()
+    return attributes
 
 
 def _target_attributes(

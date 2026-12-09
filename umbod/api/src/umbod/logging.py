@@ -23,6 +23,7 @@ from umbod.core.diagnostics import (
 from umbod.core.signals import Signal
 from umbod.core.telemetry.models import TelemetryExport
 from umbod.http_metadata import current_http_request_id
+from umbod.log_privacy import is_credential_key, protected_log_body, safe_log_text
 
 _SEVERITY_NUMBERS: Mapping[str, int] = {
     "DEBUG": 5,
@@ -188,7 +189,7 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
             "observed_timestamp": time.time_ns(),
             "severity_text": severity_text,
             "severity_number": _SEVERITY_NUMBERS.get(severity_text, record.levelno),
-            "body": self._body(record, trusted),
+            "body": safe_log_text(self._body(record, trusted)),
             "attributes": attributes,
             "resource": {"service.name": self._service_name},
         }
@@ -208,6 +209,9 @@ class ServerLogJsonFormatter(OpenTelemetryJsonFormatter):
         self._raw_messages = raw_messages
 
     def _body(self, record: logging.LogRecord, trusted: bool) -> str:
+        protected = protected_log_body(record)
+        if protected is not None:
+            return protected
         if self._raw_messages:
             return record.getMessage()
         if self._debug_enabled and record.name == "uvicorn.error" and type(record.msg) is str:
@@ -423,7 +427,7 @@ def _normalize_bounded_value(value: Any, depth: int, budget: list[int]) -> Any:
     if type(value) is float:
         return value if math.isfinite(value) else _OMITTED
     if type(value) is str:
-        return value if len(value) <= _MAX_METADATA_TEXT else _OMITTED
+        return safe_log_text(value) if len(value) <= _MAX_METADATA_TEXT else _OMITTED
     if type(value) is dict:
         return _normalize_bounded_mapping(value, depth, budget)
     if type(value) in (list, tuple):
@@ -436,8 +440,8 @@ def _normalize_bounded_mapping(value: dict[Any, Any], depth: int, budget: list[i
     for key, item in islice(value.items(), _MAX_METADATA_ITEMS):
         if isinstance(key, StrEnum):
             key = str.__str__(key)
-        if type(key) is str and len(key) <= _MAX_METADATA_KEY_TEXT:
-            result[key] = _normalize_bounded_value(item, depth + 1, budget)
+        if type(key) is str and len(key) <= _MAX_METADATA_KEY_TEXT and not is_credential_key(key):
+            result[safe_log_text(key)] = _normalize_bounded_value(item, depth + 1, budget)
         if budget[0] <= 0:
             break
     if len(value) > len(result):

@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 
 import pytest
 
@@ -59,7 +60,8 @@ def test_receiver_writes_one_correlated_capability_record_without_tool_fields(
     assert record.attributes['mcp.capability.duration_ms'] == 12.5
     assert record.attributes['enduser.id'] == 'user-id'
     assert record.attributes['mcp.client.id'] == 'client-id'
-    assert record.attributes['mcp.session.id'] == 'session-id'
+    assert 'mcp.session.id' not in record.attributes
+    assert record.attributes['mcp.session.id_hash'] == sha256(b'session-id').hexdigest()
     assert 'mcp.tool.name' not in record.attributes
     assert 'mcp.connector.id' not in record.attributes
     serialized = format_structured_record('test', record)

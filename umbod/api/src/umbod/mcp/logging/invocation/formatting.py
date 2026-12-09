@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from hashlib import sha256
 from typing import Mapping, Protocol, Self
 
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
@@ -30,7 +31,7 @@ class McpToolInvocationLogAttribute(StrEnum):
     EXECUTION_MODE = "mcp.execution_mode"
     ENDUSER_ID = "enduser.id"
     CLIENT_ID = "mcp.client.id"
-    SESSION_ID = "mcp.session.id"
+    SESSION_ID_HASH = "mcp.session.id_hash"
 
 
 class McpToolInvocationLogFormatter(Protocol):
@@ -57,11 +58,13 @@ def map_invocation_attributes(
         (McpToolInvocationLogAttribute.OPERATION_NAME, event.started.tool.operation_name),
         (McpToolInvocationLogAttribute.ENDUSER_ID, event.started.actor.authenticated_user_id),
         (McpToolInvocationLogAttribute.CLIENT_ID, event.started.actor.agent_client_id),
-        (McpToolInvocationLogAttribute.SESSION_ID, event.started.actor.session_id),
     )
     for key, value in optional_attributes:
         if value is not None:
             builder.with_attribute(key, value)
+    session_id = event.started.actor.session_id
+    if session_id is not None:
+        builder.with_attribute(McpToolInvocationLogAttribute.SESSION_ID_HASH, sha256(session_id.encode()).hexdigest())
     return builder.with_failure(event).build()
 
 

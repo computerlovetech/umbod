@@ -1,4 +1,5 @@
 from dataclasses import dataclass, replace
+from hashlib import sha256
 
 import pytest
 
@@ -101,7 +102,8 @@ def test_successful_tool_invocation_is_logged(
     assert record.attributes["mcp.operation.name"] == "create_issue"
     assert record.attributes["enduser.id"] == "user@example.com"
     assert record.attributes["mcp.client.id"] == "claude-code"
-    assert record.attributes["mcp.session.id"] == "session-123"
+    assert "mcp.session.id" not in record.attributes
+    assert record.attributes["mcp.session.id_hash"] == sha256(b"session-123").hexdigest()
     assert record.attributes["mcp.invocation.outcome"] == "success"
     assert "mcp.invocation.duration_ms" in record.attributes
 
@@ -151,10 +153,7 @@ def test_invocation_is_logged_without_agent_client_identity(
         "mcp.client.id" not in record.attributes
         or record.attributes["mcp.client.id"] == "unavailable"
     )
-    assert (
-        "mcp.session.id" not in record.attributes
-        or record.attributes["mcp.session.id"] == "unavailable"
-    )
+    assert "mcp.session.id_hash" not in record.attributes
 
 
 def test_tool_arguments_and_results_are_not_logged(

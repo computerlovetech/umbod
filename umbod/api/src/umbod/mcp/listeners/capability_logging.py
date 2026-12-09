@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from hashlib import sha256
 
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
 from umbod.logging import LogSeverity, StructuredAttributeValue, StructuredLogRecord
@@ -35,10 +36,12 @@ def format_capability_completed(event: McpCapabilityCompleted) -> StructuredLogR
     for key, value in (
         ('enduser.id', event.actor.authenticated_user_id),
         ('mcp.client.id', event.actor.agent_client_id),
-        ('mcp.session.id', event.actor.session_id),
     ):
         if value is not None:
             attributes[key] = value
+    session_id = event.actor.session_id
+    if session_id is not None:
+        attributes['mcp.session.id_hash'] = sha256(session_id.encode()).hexdigest()
     severity = LogSeverity.INFO
     result = event.result
     if isinstance(result, McpCapabilityFailed):

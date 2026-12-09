@@ -1,6 +1,7 @@
 import json
 
 from dataclasses import dataclass
+from hashlib import sha256
 from io import StringIO
 from typing import Any, Callable, Mapping, Protocol
 
@@ -268,7 +269,8 @@ def test_authenticated_mcp_client_connection_is_audited(mcp_audit: McpAuditOutpu
     assert record["attributes"]["enduser.id"] == "user@example.com"
     assert record["attributes"]["mcp.client.id"] == "claude-code"
     assert record["attributes"]["mcp.client.name"] == "Claude Code"
-    assert record["attributes"]["mcp.session.id"] == "session-123"
+    assert "session-123" not in json.dumps(record)
+    assert record["attributes"]["mcp.session.id_hash"] == sha256(b"session-123").hexdigest()
     assert record["attributes"]["mcp.audit.outcome"] == "success"
     assert "trace_id" in record
     assert _does_not_contain_sensitive_payload(record)
@@ -391,10 +393,7 @@ def test_audit_event_uses_available_identity_metadata_only(mcp_audit: McpAuditOu
 
     assert record["attributes"]["enduser.id"] == "user@example.com"
     assert record["attributes"]["mcp.client.id"] == "claude-code"
-    assert (
-        "mcp.session.id" not in record["attributes"]
-        or record["attributes"]["mcp.session.id"] == "unavailable"
-    )
+    assert "mcp.session.id_hash" not in record["attributes"]
 
 
 def test_audit_records_are_stdout_only_and_open_telemetry_structured(
