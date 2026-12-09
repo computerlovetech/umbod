@@ -1,14 +1,19 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import { InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
+import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { interpretSkillSourceError } from '#lib/admin/skill-sources/skill-source-state-errors.js';
 import { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
 import { interpretSkillSourceSyncError } from '#lib/admin/skill-sources/skill-source-sync-errors.js';
 import { InMemorySkillSourceSync, previewCandidate } from '#lib/admin/skill-sources/sync.test-support.js';
 import SkillSourcesScreen from './SkillSourcesScreen.svelte';
 
+function findButton(target: HTMLElement, label: string): HTMLButtonElement | undefined {
+  return [...target.querySelectorAll('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === label);
+}
+
 function click(target: HTMLElement, label: string): void {
-  const button = [...target.querySelectorAll('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === label);
+  const button = findButton(target, label);
   if (!button) throw new Error(`Missing button: ${label}`);
   flushSync(() => button.click());
 }
@@ -36,6 +41,7 @@ function openDialog(target: HTMLElement, title: string): HTMLDialogElement {
 
 it('adds a second source through the modal and reopens its saved configuration for editing', async (): Promise<void> => {
   const api = new InMemorySkillSources([{ ...storedSkillSource(), name: 'Existing skills' }]);
+  vi.spyOn(api, 'create').mockRejectedValueOnce(new HttpError(422, 'Untrusted upstream detail', { detail: { code: 'directory_not_found' } }));
   const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
@@ -54,16 +60,25 @@ it('adds a second source through the modal and reopens its saved configuration f
     await vi.waitFor(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
     fill(dialog, 'Name', '  Team skills  ');
     fill(dialog, 'Repository URL', 'https://github.com/team/skills');
-    flushSync(() => field(dialog, 'GitHub App').click());
-    fill(dialog, 'Connection ID', 'team_app');
+    expect(dialog.textContent).not.toContain('GitHub App');
+    expect(dialog.textContent).not.toContain('Connection ID');
     click(dialog, 'Back');
     click(dialog, 'GitHub');
-    expect(field(dialog, 'Connection ID').value).toBe('team_app');
+    expect(field(dialog, 'Repository URL').value).toBe('https://github.com/team/skills');
     click(dialog, 'Check configuration');
-    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Configuration is valid'));
-    click(dialog, 'Check configuration');
-    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toContain('Configuration is valid'));
+    const checkedMessage = 'Repository, ref, and directory access checked.';
+    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe(checkedMessage));
     await expect(api.list()).resolves.toHaveLength(1);
+
+    click(dialog, 'Add skill source');
+    await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Configuration not saved. Directory not found at this ref.'));
+    expect(dialog.textContent).not.toContain('Untrusted upstream detail');
+    expect(field(dialog, 'Name').value).toBe('  Team skills  ');
+    expect(findButton(dialog, 'Add skill source')?.disabled).toBe(true);
+    expect(findButton(dialog, 'Refresh source list')).toBeUndefined();
+    click(dialog, 'Check configuration');
+    await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe(checkedMessage));
+    expect(dialog.textContent).not.toContain('Configuration not saved');
     click(dialog, 'Add skill source');
     await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Configuration saved'));
     expect(field(dialog, 'Name').value).toBe('Team skills');
@@ -72,13 +87,50 @@ it('adds a second source through the modal and reopens its saved configuration f
     expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
     click(target, 'Edit Team skills');
     const editor = openDialog(target, 'Edit skill source');
-    await vi.waitFor(() => expect(field(editor, 'Connection ID').value).toBe('team_app'));
+    await vi.waitFor(() => expect(editor.textContent).toContain('Revision 1'));
+    expect(field(editor, 'Name').value).toBe('Team skills');
     expect(document.activeElement).toBe(field(editor, 'Name'));
-    expect(field(editor, 'GitHub App').checked).toBe(true);
-    expect(editor.textContent).toContain('Revision 1');
-    expect(editor.textContent).not.toContain('Manual sync');
+    expect(editor.textContent).not.toContain('GitHub App');
     click(editor, 'Cancel');
     expect(target.querySelector('dialog')).toBeNull();
+  } finally {
+    state.dispose();
+    await unmount(screen);
+    target.remove();
+  }
+});
+
+it('shows stored GitHub App access read-only and allows a Public replacement', async (): Promise<void> => {
+  const source = storedSkillSource();
+  const api = new InMemorySkillSources([{ ...source, config: { ...source.config, access: { type: 'github_app', connection_id: 'team_app' } } }]);
+  const replace = vi.spyOn(api, 'replace');
+  const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+  const target = document.createElement('div');
+  document.body.append(target);
+  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  try {
+    await state.refreshList();
+    flushSync();
+    click(target, 'Edit Team skills');
+    const dialog = openDialog(target, 'Edit skill source');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('GitHub App (unsupported)'));
+    expect(dialog.textContent).toContain('team_app');
+    expect(dialog.querySelector('input[value="team_app"]')).toBeNull();
+    expect(findButton(dialog, 'Save configuration')).toBeUndefined();
+    expect(findButton(dialog, 'Preview sync')).toBeUndefined();
+    const form = dialog.querySelector('form');
+    if (!form) throw new Error('Missing configuration form');
+    flushSync(() => form.requestSubmit());
+    expect(replace).not.toHaveBeenCalled();
+
+    click(dialog, 'Use Public access');
+    expect(dialog.textContent).not.toContain('team_app');
+    click(dialog, 'Save configuration');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Configuration saved'));
+    expect(replace).toHaveBeenCalledExactlyOnceWith(source.id, {
+      name: source.name, type: 'github', expected_configuration_version: 1, config: source.config
+    });
+    await expect(api.get(source.id)).resolves.toMatchObject({ configuration_version: 2, config: source.config });
   } finally {
     state.dispose();
     await unmount(screen);

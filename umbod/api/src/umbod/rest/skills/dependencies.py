@@ -8,6 +8,7 @@ from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.skills.configuration import SkillSourceConfigurationFailure
 from umbod.core.skills.ports import (
     SkillSnapshotStore,
+    SkillSourceAccessChecker,
     SkillSourceConfigurationStore,
     SkillSourceReader,
 )
@@ -46,6 +47,11 @@ async def get_skill_source_store(
 
 async def get_skill_snapshot_store(database: SkillDatabase) -> SkillSnapshotStore:
     return DatabaseSkillSnapshotStore(database)
+
+
+async def get_skill_source_access_checker() -> AsyncIterator[SkillSourceAccessChecker]:
+    async with open_public_github_skill_reader() as reader:
+        yield reader
 
 
 async def get_skill_source_reader() -> AsyncIterator[SkillSourceReader]:

@@ -7,6 +7,7 @@ from umbod.core.skills.configuration import (
     GitHubSourceDefinition,
     SkillSourceConfigurationFailure,
 )
+from umbod.core.skills.sources import SkillSourceReadFailure
 from umbod.proxies import Model
 
 
@@ -59,6 +60,14 @@ class ValidationFailure(Model):
 
 class ValidationFailureResponse(Model):
     detail: ValidationFailure
+
+
+class RepositoryAccessFailure(Model):
+    code: SkillSourceReadFailure
+
+
+class RepositoryAccessFailureResponse(Model):
+    detail: RepositoryAccessFailure
 
 
 class VersionConflictDetail(Model):

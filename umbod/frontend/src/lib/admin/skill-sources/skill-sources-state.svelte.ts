@@ -5,7 +5,8 @@ import { SkillSourceSyncState } from './skill-source-sync-state.svelte.js';
 import type { SkillSourceSync } from './sync-port.js';
 import {
   definitionFrom, draftFrom, newSkillSourceDraft,
-  type InterpretSkillSourceError, type SkillSourceDraft, type SkillSourceFailure, type SkillSourceIssues
+  type EditableSkillSourceField, type InterpretSkillSourceError, type RepositoryCheckFailure,
+  type SkillSourceDraft, type SkillSourceFailure, type SkillSourceIssues
 } from './skill-source-state-model.js';
 
 export type SkillSourceRow = Readonly<{
@@ -25,6 +26,7 @@ type Target = { readonly kind: 'create'; readonly type: SkillSourceType; readonl
 type Feedback =
   | { readonly kind: 'none' | 'saved' | 'missing' | 'conflict' }
   | { readonly kind: 'uncertain'; readonly checked?: SkillSourceRow }
+  | (RepositoryCheckFailure & { readonly operation: 'check' | 'save' })
   | SkillSourceIssues;
 
 type Form = Readonly<{
@@ -99,9 +101,14 @@ export class SkillSourcesState {
     const form = this.#screen;
     return form.kind === 'form' && form.target.kind === 'create' && form.feedback.kind !== 'uncertain' && this.pending === null;
   }
+  get canCheck(): boolean {
+    const form = this.#screen;
+    return form.kind === 'form' && form.target.kind === 'create' && form.draft.access === 'public'
+      && form.feedback.kind !== 'uncertain' && this.pending === null;
+  }
   get canSave(): boolean {
     const form = this.#screen;
-    if (form.kind !== 'form' || this.pending || ['conflict', 'missing'].includes(form.feedback.kind)) return false;
+    if (form.kind !== 'form' || form.draft.access !== 'public' || this.pending || ['conflict', 'missing'].includes(form.feedback.kind)) return false;
     if (form.target.kind === 'create' && form.target.check.kind !== 'checked') return false;
     if (form.feedback.kind !== 'uncertain') return true;
     return form.target.kind === 'edit' && form.feedback.checked?.revision === form.target.revision;
@@ -173,7 +180,7 @@ export class SkillSourcesState {
     if (missing) await this.refreshList();
   };
 
-  change<K extends keyof SkillSourceDraft>(field: K, value: SkillSourceDraft[K]): void {
+  change(field: EditableSkillSourceField, value: string): void {
     const form = this.#screen;
     if (this.#blocked() || form.kind !== 'form' || form.feedback.kind === 'missing') return;
     const target = form.target.kind === 'create'
@@ -182,21 +189,30 @@ export class SkillSourcesState {
     this.#setScreen({ ...form, target, draft: { ...form.draft, [field]: value }, feedback: this.#feedbackAfterChange(form.feedback, field) });
   }
 
-  setAccess = (value: string): void => {
-    if (value === 'public' || value === 'github_app') this.change('access', value);
+  usePublicAccess = (): void => {
+    const form = this.#screen;
+    if (this.#blocked() || form.kind !== 'form' || form.draft.access !== 'github_app' || form.feedback.kind === 'missing') return;
+    this.#setScreen({
+      ...form, draft: { ...form.draft, access: 'public', connection_id: '' },
+      feedback: this.#feedbackAfterChange(form.feedback, 'access')
+    });
   };
 
   validate = async (): Promise<void> => {
     const form = this.#screen;
-    if (this.#blocked() || form.kind !== 'form' || form.target.kind !== 'create' || form.feedback.kind === 'uncertain') return;
+    if (this.#blocked() || !this.canCheck || form.kind !== 'form' || form.target.kind !== 'create') return;
     const { target } = form;
     const validation = new AbortController();
     this.#validation = validation;
-    const checking: Form = { ...form, feedback: form.feedback.kind === 'invalid' ? { kind: 'none' } : form.feedback };
+    const checking: Form = { ...form, feedback: { kind: 'none' } };
     this.#screen = { ...checking, target: { ...target, check: { kind: 'unchecked' } } };
     await this.#run('validate', () => this.api.validate(definitionFrom(target.type, form.draft), validation.signal),
       () => { this.#screen = { ...checking, target: { ...target, check: { kind: 'checked' } } }; },
-      (failure) => { this.#screen = { ...checking, target: { ...target, check: failure.kind === 'invalid' ? failure : { kind: 'unavailable' } } }; },
+      (failure) => {
+        this.#screen = failure.kind === 'repository'
+          ? { ...checking, target: { ...target, check: { kind: 'unchecked' } }, feedback: { ...failure, operation: 'check' } }
+          : { ...checking, target: { ...target, check: failure.kind === 'invalid' ? failure : { kind: 'unavailable' } } };
+      },
       validation.signal);
     if (this.#validation === validation) this.#validation = undefined;
   };
@@ -216,7 +232,7 @@ export class SkillSourcesState {
       this.#reconcile(source);
       this.#setScreen(editorFrom(source, { kind: 'saved' }));
     }, (failure) => {
-      const nextTarget = target.kind === 'create' && failure.kind === 'invalid'
+      const nextTarget = target.kind === 'create' && (failure.kind === 'invalid' || failure.kind === 'repository')
         ? { ...target, check: { kind: 'unchecked' as const } }
         : target;
       this.#setScreen({ ...saving, target: nextTarget, feedback: this.#saveFeedback(failure, target) });
@@ -295,7 +311,7 @@ export class SkillSourcesState {
   }
 
   #feedbackAfterChange(feedback: Feedback, field: keyof SkillSourceDraft): Feedback {
-    if (feedback.kind === 'saved') return { kind: 'none' };
+    if (feedback.kind === 'saved' || feedback.kind === 'repository') return { kind: 'none' };
     return feedback.kind === 'invalid' ? this.#clearField(feedback, field) : feedback;
   }
 
@@ -308,6 +324,7 @@ export class SkillSourcesState {
 
   #saveFeedback(failure: SkillSourceFailure, target: Target): Feedback {
     if (failure.kind === 'invalid') return failure;
+    if (failure.kind === 'repository') return { ...failure, operation: 'save' };
     if (target.kind === 'edit' && (failure.kind === 'missing' || failure.kind === 'conflict')) return { kind: failure.kind };
     return { kind: 'uncertain' };
   }

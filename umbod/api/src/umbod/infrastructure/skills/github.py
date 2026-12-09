@@ -1,6 +1,7 @@
 import asyncio
 from hashlib import sha1
 from http import HTTPStatus
+from typing import Literal
 from urllib.parse import quote
 
 from pydantic import ValidationError
@@ -18,9 +19,11 @@ from umbod.core.skills.sources import (
 from .github_http import GitHubHttp
 from .github_tree import (
     BlobEntry,
+    RecursiveTree,
     ResolvedCommit,
     SkillTree,
     plan_skills,
+    verify_directory,
 )
 
 _SNAPSHOT_TIMEOUT_SECONDS = 30.0
@@ -61,6 +64,24 @@ class PublicGitHubSkillSourceReader:
     def __init__(self, client: AsyncHttpClient) -> None:
         self._http = GitHubHttp(client)
 
+    async def verify_access(
+        self, config: GitHubSourceConfig
+    ) -> Literal[True] | SkillSourceReadFailure:
+        if not isinstance(config.access, PublicRepositoryAccess):
+            return SkillSourceReadFailure.UNSUPPORTED_ACCESS
+        try:
+            async with asyncio.timeout(_SNAPSHOT_TIMEOUT_SECONDS):
+                repository = config.repository_url.removeprefix("https://github.com/")
+                location = await self._read_location(repository, config.ref)
+        except TimeoutError:
+            return SkillSourceReadFailure.UPSTREAM_TIMED_OUT
+        except UnicodeEncodeError:
+            return SkillSourceReadFailure.SOURCE_UNAVAILABLE
+        if isinstance(location, SkillSourceReadFailure):
+            return location
+        _, tree = location
+        return verify_directory(tree, config.directory)
+
     async def read_snapshot(self, source: GitSkillSource) -> ReadResult:
         config = _public_config(source)
         if isinstance(config, SkillSourceReadFailure):
@@ -75,7 +96,19 @@ class PublicGitHubSkillSourceReader:
 
     async def _read(self, config: GitHubSourceConfig) -> ReadResult:
         repository = config.repository_url.removeprefix("https://github.com/")
-        commit = await self._resolve(repository, config.ref)
+        location = await self._read_location(repository, config.ref)
+        if isinstance(location, SkillSourceReadFailure):
+            return location
+        commit, tree = location
+        plan = plan_skills(tree, config.directory)
+        if isinstance(plan, SkillSourceReadFailure):
+            return plan
+        return await self._snapshot(f"{repository}/{commit.sha}", commit.sha, plan)
+
+    async def _read_location(
+        self, repository: str, ref: str
+    ) -> tuple[ResolvedCommit, RecursiveTree] | SkillSourceReadFailure:
+        commit = await self._resolve(repository, ref)
         if isinstance(commit, SkillSourceReadFailure):
             return commit
         tree = await self._http.recursive_tree(repository, commit.commit.tree.sha)
@@ -83,10 +116,7 @@ class PublicGitHubSkillSourceReader:
             return tree
         if tree.sha != commit.commit.tree.sha:
             return SkillSourceReadFailure.SOURCE_UNAVAILABLE
-        plan = plan_skills(tree, config.directory)
-        if isinstance(plan, SkillSourceReadFailure):
-            return plan
-        return await self._snapshot(f"{repository}/{commit.sha}", commit.sha, plan)
+        return commit, tree
 
     async def _resolve(
         self, repository: str, ref: str

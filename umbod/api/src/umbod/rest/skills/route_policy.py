@@ -1,10 +1,12 @@
 from collections.abc import Awaitable, Callable
+from typing import Never
 
 from fastapi import HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from umbod.core.skills.sources import SkillSourceReadFailure
 from umbod.rest.authentication.deps import (
     ADMIN_AUTHORIZED_STATE_KEY,
     get_verified_access_claims,
@@ -18,6 +20,20 @@ from .models import (
     ValidationFailureResponse,
     ValidationIssue,
 )
+
+
+_READ_FAILURE_STATUS = {
+    SkillSourceReadFailure.SOURCE_UNAVAILABLE: 502,
+    SkillSourceReadFailure.UPSTREAM_RATE_LIMITED: 503,
+    SkillSourceReadFailure.UPSTREAM_TIMED_OUT: 504,
+}
+
+
+def raise_read_failure(failure: SkillSourceReadFailure) -> Never:
+    raise HTTPException(
+        status_code=_READ_FAILURE_STATUS.get(failure, 422),
+        detail={"code": failure.value},
+    )
 
 
 class SkillSourceRoute(APIRoute):

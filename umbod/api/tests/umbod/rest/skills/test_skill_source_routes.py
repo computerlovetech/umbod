@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 from unittest.mock import create_autospec
 from uuid import UUID, uuid4
 
@@ -9,9 +10,21 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from umbod.config import AdminAuthConfig, AppConfig
-from umbod.core.skills.ports import SkillSourceConfigurationStore
+from umbod.core.skills.configuration import (
+    ConfiguredSkillSource,
+    GitHubSourceConfig,
+    GitHubSourceDefinition,
+)
+from umbod.core.skills.ports import (
+    SkillSourceAccessChecker,
+    SkillSourceConfigurationStore,
+)
+from umbod.core.skills.sources import SkillSourceReadFailure
 from umbod.rest.main import create_app
-from umbod.rest.skills.dependencies import get_skill_source_store
+from umbod.rest.skills.dependencies import (
+    get_skill_source_access_checker,
+    get_skill_source_store,
+)
 
 SOURCES = "/api/admin/skill-sources"
 TYPES = "/api/admin/skill-source-types"
@@ -30,9 +43,44 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     )
 
 
+class InMemoryAccessChecker:
+    def __init__(self) -> None:
+        self.outcome: Literal[True] | SkillSourceReadFailure = True
+        self.checked: list[GitHubSourceConfig] = []
+
+    async def verify_access(
+        self, config: GitHubSourceConfig
+    ) -> Literal[True] | SkillSourceReadFailure:
+        self.checked.append(config)
+        return self.outcome
+
+
+def _admin_app(root: FastAPI) -> FastAPI:
+    admin = next(
+        route.app
+        for route in root.routes
+        if isinstance(route, Mount) and route.path == "/api/admin"
+    )
+    assert isinstance(admin, FastAPI)
+    return admin
+
+
 @pytest.fixture
-def client(settings: AppConfig) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, [])) as client:
+def checker() -> InMemoryAccessChecker:
+    return InMemoryAccessChecker()
+
+
+@pytest.fixture
+def client(settings: AppConfig, checker: InMemoryAccessChecker) -> Iterator[TestClient]:
+    root = create_app(settings, [])
+
+    def access_checker() -> SkillSourceAccessChecker:
+        return checker
+
+    _admin_app(root).dependency_overrides[get_skill_source_access_checker] = (
+        access_checker
+    )
+    with TestClient(root) as client:
         yield client
 
 
@@ -64,9 +112,7 @@ def test_discovery_only_advertises_github(client: TestClient) -> None:
 
 
 def test_create_returns_and_persists_the_configured_source(client: TestClient) -> None:
-    command = _github_source(
-        access={"type": "github_app", "connection_id": "unresolved"}
-    )
+    command = _github_source()
     created = client.post(SOURCES, json=command)
 
     assert created.status_code == 201
@@ -79,24 +125,69 @@ def test_create_returns_and_persists_the_configured_source(client: TestClient) -
     assert client.get(SOURCES).json() == {"items": [source]}
 
 
-def test_validate_accepts_configuration_without_persisting_it(client: TestClient) -> None:
-    command = _github_source(
-        access={"type": "github_app", "connection_id": "unresolved"}
-    )
-
-    response = client.post(VALIDATE, json=command)
+def test_validate_checks_repository_access_without_persisting(
+    client: TestClient, checker: InMemoryAccessChecker
+) -> None:
+    response = client.post(VALIDATE, json=_github_source())
 
     assert response.status_code == 200
     assert response.json() is True
+    assert len(checker.checked) == 1
+    assert checker.checked[0].directory == "skills/integrations"
     assert response.headers["Cache-Control"] == "no-store"
     assert client.get(SOURCES).json() == {"items": []}
+
+
+@pytest.mark.parametrize("endpoint", [VALIDATE, SOURCES])
+def test_unreadable_repository_is_rejected_without_persisting(
+    client: TestClient, checker: InMemoryAccessChecker, endpoint: str
+) -> None:
+    checker.outcome = SkillSourceReadFailure.ACCESS_DENIED
+
+    response = client.post(endpoint, json=_github_source())
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "access_denied"}}
+    assert client.get(SOURCES).json() == {"items": []}
+
+
+def test_create_rechecks_access_after_successful_validation(
+    client: TestClient, checker: InMemoryAccessChecker
+) -> None:
+    command = _github_source()
+    assert client.post(VALIDATE, json=command).status_code == 200
+    checker.outcome = SkillSourceReadFailure.REF_NOT_FOUND
+
+    response = client.post(SOURCES, json=command)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "ref_not_found"}}
+    assert client.get(SOURCES).json() == {"items": []}
+
+
+def test_replacement_timeout_keeps_saved_source_and_allows_retry(
+    client: TestClient, checker: InMemoryAccessChecker
+) -> None:
+    location = _create(client)
+    original = client.get(location).json()
+    command = {**_github_source(ref="release"), "expected_configuration_version": 1}
+    checker.outcome = SkillSourceReadFailure.UPSTREAM_TIMED_OUT
+
+    response = client.put(location, json=command)
+
+    assert response.status_code == 504
+    assert response.json() == {"detail": {"code": "upstream_timed_out"}}
+    assert client.get(location).json() == original
+    assert checker.checked[-1].ref == "release"
+    checker.outcome = True
+    assert client.put(location, json=command).json()["configuration_version"] == 2
 
 
 @pytest.mark.parametrize(
     "field,value", [("ref", "private-value..main"), ("directory", "../private-value")]
 )
 def test_validate_rejects_invalid_configuration_without_echoing_input(
-    client: TestClient, field: str, value: str
+    client: TestClient, checker: InMemoryAccessChecker, field: str, value: str
 ) -> None:
     response = client.post(VALIDATE, json=_github_source(**{field: value}))
 
@@ -105,6 +196,7 @@ def test_validate_rejects_invalid_configuration_without_echoing_input(
     assert detail["code"] == "validation_error"
     assert [issue["path"].split(".")[-1] for issue in detail["issues"]] == [field]
     assert "private-value" not in response.text
+    assert checker.checked == []
 
 
 def test_replacement_does_not_allow_stale_writes(client: TestClient) -> None:
@@ -250,13 +342,13 @@ def test_failed_replacement_is_sanitized_and_preserves_the_saved_source(
     original = client.get(location).json()
     root = client.app
     assert isinstance(root, FastAPI)
-    admin = next(
-        route.app
-        for route in root.routes
-        if isinstance(route, Mount) and route.path == "/api/admin"
-    )
-    assert isinstance(admin, FastAPI)
+    admin = _admin_app(root)
     store = create_autospec(SkillSourceConfigurationStore, instance=True)
+    store.get.return_value = ConfiguredSkillSource(
+        id=UUID(original["id"]),
+        configuration_version=1,
+        source=GitHubSourceDefinition.model_validate(_github_source()),
+    )
     store.replace.side_effect = RuntimeError("private storage diagnostic")
 
     def failed_store() -> SkillSourceConfigurationStore:
@@ -285,9 +377,11 @@ def test_openapi_documents_source_headers_and_errors(client: TestClient) -> None
     put = paths["/skill-sources/{source_id}"]["put"]["responses"]
 
     assert "Location" in post["201"]["headers"]
-    assert post["422"]["content"]["application/json"]["schema"]["$ref"].endswith(
-        "/ValidationFailureResponse"
-    )
+    invalid_schema = post["422"]["content"]["application/json"]["schema"]
+    assert {schema["$ref"].split("/")[-1] for schema in invalid_schema["anyOf"]} == {
+        "ValidationFailureResponse",
+        "RepositoryAccessFailureResponse",
+    }
     assert put["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/ConflictResponse"
     )

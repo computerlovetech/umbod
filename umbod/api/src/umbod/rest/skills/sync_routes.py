@@ -10,7 +10,7 @@ from umbod.core.skills.sync import SkillSync
 
 from .dependencies import get_skill_snapshot_store, get_skill_sync
 from .models import ValidationFailureResponse
-from .route_policy import SkillSourceRoute
+from .route_policy import SkillSourceRoute, raise_read_failure
 from .sync_models import (
     PrepareSkillSyncRequest,
     PublishedSkillSyncResponse,
@@ -39,19 +39,14 @@ _CONFLICT_STATUS = {
     SkillImportConflict.CANDIDATE_NOT_PENDING: 409,
     SkillImportConflict.STORAGE_UNAVAILABLE: 503,
 }
-_READ_FAILURE_STATUS = {
-    SkillSourceReadFailure.SOURCE_UNAVAILABLE: 502,
-    SkillSourceReadFailure.UPSTREAM_RATE_LIMITED: 503,
-    SkillSourceReadFailure.UPSTREAM_TIMED_OUT: 504,
-}
 
 
 def _raise_failure(failure: SkillImportConflict | SkillSourceReadFailure) -> Never:
-    if isinstance(failure, SkillImportConflict):
-        status = _CONFLICT_STATUS[failure]
-    else:
-        status = _READ_FAILURE_STATUS.get(failure, 422)
-    raise HTTPException(status_code=status, detail={"code": failure.value})
+    if isinstance(failure, SkillSourceReadFailure):
+        raise_read_failure(failure)
+    raise HTTPException(
+        status_code=_CONFLICT_STATUS[failure], detail={"code": failure.value}
+    )
 
 
 @router.get("")

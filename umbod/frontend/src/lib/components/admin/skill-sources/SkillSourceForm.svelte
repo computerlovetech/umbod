@@ -1,10 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { SkillSourceDraft } from '#lib/admin/skill-sources/skill-source-state-model.js';
+  import type { EditableSkillSourceField } from '#lib/admin/skill-sources/skill-source-state-model.js';
   import type { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
-  import SegmentedRadio from '#lib/components/shared/SegmentedRadio.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
 
   let { form, state, dialogTitleId, close, backToProvider }: {
@@ -15,11 +14,6 @@
     backToProvider: () => void;
   } = $props();
   const id = $props.id();
-
-  const accessOptions = [
-    { value: 'public', label: 'Public' },
-    { value: 'github_app', label: 'GitHub App' }
-  ] as const;
 
   function focusNameWhenReady(fields: HTMLFieldSetElement): void {
     const dialog = fields.closest('dialog[open]');
@@ -54,6 +48,11 @@
     <p class="admin-message admin-message-error" role="alert">This skill source no longer exists.</p>
   {:else if form.feedback.kind === 'uncertain' && !form.feedback.checked}
     <p class="admin-message admin-message-error" role="alert">Could not confirm that the configuration was saved.</p>
+  {:else if form.feedback.kind === 'repository'}
+    <p class="admin-message admin-message-error" role="alert">
+      {#if form.feedback.operation === 'save'}Configuration not saved. {/if}{form.feedback.message}
+      {#if form.feedback.operation === 'save' && form.target.kind === 'create'} Check the configuration again before adding it.{/if}
+    </p>
   {/if}
 
   {#if state.issues?.unmapped}
@@ -63,7 +62,7 @@
     {#if form.target.check.kind === 'unavailable'}
       <p class="admin-message admin-message-error" role="alert">Could not check the configuration. Try again.</p>
     {:else if form.target.check.kind === 'checked' && form.feedback.kind !== 'uncertain'}
-      <p class="admin-message admin-message-success" role="status">Configuration is valid. Repository access hasn’t been checked.</p>
+      <p class="admin-message admin-message-success" role="status">Repository, ref, and directory access checked.</p>
     {/if}
   {/if}
 
@@ -85,14 +84,19 @@
         {@render textField('ref', 'Git ref', state.issues?.fields.ref)}
         {@render textField('directory', 'Directory', state.issues?.fields.directory)}
         <div>
-          <SegmentedRadio label="Access" options={accessOptions} value={form.draft.access} onchange={state.setAccess} />
-          {#if state.issues?.fields.access}
-            <p class="field-error" role="alert">{state.issues.fields.access}</p>
+          <dl class="access-details">
+            <div><dt>Access</dt><dd>{form.draft.access === 'github_app' ? 'GitHub App (unsupported)' : 'Public'}</dd></div>
+            {#if form.draft.access === 'github_app'}
+              <div><dt>Connection ID</dt><dd>{form.draft.connection_id}</dd></div>
+            {/if}
+          </dl>
+          {#if form.draft.access === 'github_app'}
+            <Button type="button" variant="secondary" onclick={state.usePublicAccess}>Use Public access</Button>
+          {/if}
+          {#if state.issues?.fields.access || state.issues?.fields.connection_id}
+            <p class="field-error" role="alert">{state.issues.fields.access ?? state.issues.fields.connection_id}</p>
           {/if}
         </div>
-        {#if form.draft.access === 'github_app'}
-          {@render textField('connection_id', 'Connection ID', state.issues?.fields.connection_id)}
-        {/if}
       </fieldset>
       <div class="actions">
         {#if form.target.kind === 'create' && form.feedback.kind !== 'uncertain'}
@@ -101,9 +105,11 @@
           <Button type="button" variant="secondary" disabled={state.pending !== null} onclick={close}>{form.feedback.kind === 'saved' ? 'Done' : 'Cancel'}</Button>
         {/if}
         {#if form.target.kind === 'edit'}
-          <LoadingButton type="submit" loading={state.pending === 'save'} disabled={!state.canSave} label="Save configuration" loadingLabel="Saving configuration" />
+          {#if form.draft.access === 'public'}
+            <LoadingButton type="submit" loading={state.pending === 'save'} disabled={!state.canSave} label="Save configuration" loadingLabel="Saving configuration" />
+          {/if}
         {:else if form.feedback.kind !== 'uncertain'}
-          <LoadingButton type="submit" variant="secondary" loading={state.pending === 'validate'} disabled={state.pending !== null} label="Check configuration" loadingLabel="Checking configuration" />
+          <LoadingButton type="submit" variant="secondary" loading={state.pending === 'validate'} disabled={!state.canCheck} label="Check configuration" loadingLabel="Checking configuration" />
           <LoadingButton type="button" onclick={state.save} loading={state.pending === 'save'} disabled={!state.canSave} label="Add skill source" loadingLabel="Adding skill source" />
         {/if}
       </div>
@@ -111,7 +117,7 @@
   {/if}
 </div>
 
-{#snippet textField(field: Exclude<keyof SkillSourceDraft, 'access'>, label: string, message: string | undefined, placeholder?: string)}
+{#snippet textField(field: EditableSkillSourceField, label: string, message: string | undefined, placeholder?: string)}
   <div>
     <TextField id={`${id}-${field}`} {label} {placeholder} value={form.draft[field]} data-skill-source-name={field === 'name' ? '' : undefined} aria-invalid={Boolean(message)} aria-describedby={message ? `${id}-${field}-error` : undefined}
       oninput={(event: Event & { currentTarget: HTMLInputElement }) => state.change(field, event.currentTarget.value)} />
@@ -126,5 +132,9 @@
   .actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   form { margin-top: 1rem; }
   fieldset { display: grid; gap: .875rem; border: 0; margin: 0 0 1rem; min-width: 0; padding: 0; }
+  .access-details { display: grid; gap: .375rem; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+  .access-details div { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
+  .access-details dt { font-weight: 600; }
+  .access-details dd { margin: 0; }
   .field-error { color: var(--admin-danger-text); font-size: .8125rem; margin: .3rem 0 0; }
 </style>

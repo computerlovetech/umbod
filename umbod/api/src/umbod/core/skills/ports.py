@@ -1,8 +1,9 @@
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from .configuration import (
     ConfiguredSkillSource,
+    GitHubSourceConfig,
     SkillSourceConfigurationFailure,
     SkillSourceDefinition,
     SkillSourceVersionConflict,
@@ -39,6 +40,12 @@ class SkillSourceConfigurationStore(Protocol):
         | SkillSourceConfigurationFailure
         | SkillSourceVersionConflict
     ): ...
+
+
+class SkillSourceAccessChecker(Protocol):
+    async def verify_access(
+        self, config: GitHubSourceConfig
+    ) -> Literal[True] | SkillSourceReadFailure: ...
 
 
 class SkillSourceReader(Protocol):

@@ -90,29 +90,76 @@ describe('Skill source administration state', (): void => {
     expect(editor(reopened).draft).toEqual(editor(state).draft);
   });
 
-  it('sends full replacements with the returned revision and removes the connection ID for Public access', async (): Promise<void> => {
-    const { source, api, state } = await opened();
-    const replace = vi.spyOn(api, 'replace');
-    state.setAccess('github_app');
-    state.change('connection_id', 'install_1');
+  it.each([
+    [422, 'access_denied'], [422, 'ref_not_found'], [422, 'directory_not_found'],
+    [422, 'unsupported_access'], [422, 'source_limit_exceeded'], [502, 'source_unavailable'],
+    [503, 'upstream_rate_limited'], [504, 'upstream_timed_out']
+  ] as const)('blocks create after repository check failure %s %s without losing Umbod access', async (status, code): Promise<void> => {
+    const { api, state } = workspace();
+    const validate = vi.spyOn(api, 'validate').mockRejectedValueOnce(new HttpError(status, 'Raw upstream text', { detail: { code } }));
+    const create = vi.spyOn(api, 'create');
+    await state.refreshList();
+    state.create();
+    state.selectProvider('github');
+    state.change('name', 'Team skills');
+    state.change('repository_url', 'https://github.com/team/skills');
+
+    await state.validate();
+    expect(state.access).toBeNull();
+    expect(editor(state).feedback).toMatchObject({ kind: 'repository', operation: 'check', code });
+    expect(state.canCheck).toBe(true);
+    expect(state.canSave).toBe(false);
+    await state.save();
+    expect(create).not.toHaveBeenCalled();
+
+    const retry = deferred<void>();
+    validate.mockReturnValueOnce(retry.promise);
+    const checking = state.validate();
+    expect(editor(state).feedback.kind).toBe('none');
+    expect(state.canSave).toBe(false);
+    retry.resolve(undefined);
+    await checking;
+    expect(state.canSave).toBe(true);
+  });
+
+  it('preserves the draft, invalidates a successful check after a create rejection, and permits rechecking', async (): Promise<void> => {
+    const { api, state } = workspace();
+    const create = vi.spyOn(api, 'create').mockRejectedValueOnce(new HttpError(422, 'Denied', { detail: { code: 'access_denied' } }));
+    await state.refreshList();
+    state.create();
+    state.selectProvider('github');
+    state.change('name', 'Team skills');
+    state.change('repository_url', 'https://github.com/team/skills');
+    await state.validate();
+    expect(state.canSave).toBe(true);
+
+    const draft = editor(state).draft;
+    await state.save();
+    expect(editor(state)).toMatchObject({ draft, feedback: { kind: 'repository', operation: 'save', code: 'access_denied' } });
+    expect(state.canCheck).toBe(true);
+    expect(state.canSave).toBe(false);
+    await state.save();
+    expect(create).toHaveBeenCalledTimes(1);
+
+    state.change('ref', 'release');
+    expect(editor(state).feedback.kind).toBe('none');
+    await state.validate();
+    await state.save();
+    expect(editor(state)).toMatchObject({ target: { kind: 'edit' }, draft: { ref: 'release' }, feedback: { kind: 'saved' } });
+  });
+
+  it('retries an edit after a repository rejection without a separate check or reload', async (): Promise<void> => {
+    const { api, state } = await opened();
+    const recheck = vi.spyOn(api, 'validate');
+    vi.spyOn(api, 'replace').mockRejectedValueOnce(new HttpError(504, 'Timeout', { detail: { code: 'upstream_timed_out' } }));
     state.change('ref', 'release');
     await state.save();
-    expect(replace).toHaveBeenNthCalledWith(1, source.id, {
-      name: source.name, type: 'github', expected_configuration_version: 1,
-      config: { ...source.config, ref: 'release', access: { type: 'github_app', connection_id: 'install_1' } }
-    });
-    expect(editor(state).target).toMatchObject({ revision: 2 });
-    await state.back();
-    await state.open(source.id);
-    expect(editor(state).draft).toMatchObject({ access: 'github_app', connection_id: 'install_1' });
-
-    state.setAccess('public');
+    expect(editor(state)).toMatchObject({ draft: { ref: 'release' }, feedback: { kind: 'repository', operation: 'save', code: 'upstream_timed_out' } });
+    expect(state.canSave).toBe(true);
+    expect(state.canReload).toBe(false);
     await state.save();
-    expect(replace).toHaveBeenNthCalledWith(2, source.id, {
-      name: source.name, type: 'github', expected_configuration_version: 2,
-      config: { ...source.config, ref: 'release', access: { type: 'public' } }
-    });
-    expect(editor(state)).toMatchObject({ target: { revision: 3 }, draft: { access: 'public', connection_id: '' } });
+    expect(recheck).not.toHaveBeenCalled();
+    expect(editor(state)).toMatchObject({ target: { revision: 2 }, draft: { ref: 'release' }, feedback: { kind: 'saved' } });
   });
 
   it('uses the server-returned revision again when normalization makes a save a no-op', async (): Promise<void> => {
@@ -162,20 +209,17 @@ describe('Skill source administration state', (): void => {
   it('maps structured validation paths to safe messages, keeps unmapped issues at form level, and retains edits', async (): Promise<void> => {
     const { api, state } = await opened();
     state.change('ref', 'bad ref');
-    state.setAccess('github_app');
-    state.change('connection_id', 'bad id');
+    state.change('directory', '../bad');
     vi.spyOn(api, 'replace').mockRejectedValueOnce(new HttpError(422, 'raw text', { detail: {
-      code: 'validation_error', issues: ['config.ref', 'body.github.config.access.github_app.connection_id', 'secret.unmapped'].map((path) => ({ path, code: 'raw text' }))
+      code: 'validation_error', issues: ['config.ref', 'body.github.config.directory', 'secret.unmapped'].map((path) => ({ path, code: 'raw text' }))
     } }));
     await state.save();
     const form = editor(state);
-    expect(form.draft).toMatchObject({ ref: 'bad ref', connection_id: 'bad id' });
+    expect(form.draft).toMatchObject({ ref: 'bad ref', directory: '../bad' });
     expect(form.feedback).toMatchObject({ kind: 'invalid', unmapped: true });
     expect(form.feedback).toHaveProperty('fields.ref', 'Enter a valid Git branch, tag, or commit.');
-    if (form.feedback.kind !== 'invalid') throw new Error('Expected validation feedback');
-    expect(form.feedback.fields.connection_id).toContain('Enter a connection ID');
     state.change('ref', 'main');
-    expect(editor(state).feedback).toHaveProperty('fields.connection_id', form.feedback.fields.connection_id);
+    expect(editor(state).feedback).toHaveProperty('fields.directory', 'Enter a repository-relative directory, or . for the root.');
     expect(editor(state).feedback).not.toHaveProperty('fields.ref');
   });
 

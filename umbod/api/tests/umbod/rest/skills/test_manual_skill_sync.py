@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 import pytest
@@ -8,15 +9,19 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from umbod.config import AdminAuthConfig, AppConfig
+from umbod.core.skills.configuration import GitHubSourceConfig
 from umbod.core.skills.models import Skill, SkillFile
-from umbod.core.skills.ports import SkillSourceReader
+from umbod.core.skills.ports import SkillSourceAccessChecker, SkillSourceReader
 from umbod.core.skills.sources import (
     GitSkillSource,
     SkillSourceReadFailure,
     SkillSourceSnapshot,
 )
 from umbod.rest.main import create_app
-from umbod.rest.skills.dependencies import get_skill_source_reader
+from umbod.rest.skills.dependencies import (
+    get_skill_source_access_checker,
+    get_skill_source_reader,
+)
 
 _SOURCES = "/api/admin/skill-sources"
 _COMMIT = "a" * 40
@@ -41,6 +46,12 @@ class RecordedSkillReader:
     def __init__(self) -> None:
         self.outcome: SkillSourceSnapshot | SkillSourceReadFailure = _skill_snapshot()
         self.reads: list[GitSkillSource] = []
+        self.access_outcome: Literal[True] | SkillSourceReadFailure = True
+
+    async def verify_access(
+        self, config: GitHubSourceConfig
+    ) -> Literal[True] | SkillSourceReadFailure:
+        return self.access_outcome
 
     async def read_snapshot(
         self, source: GitSkillSource
@@ -80,7 +91,11 @@ def _app(settings: AppConfig, reader: RecordedSkillReader) -> FastAPI:
     def reader_provider() -> SkillSourceReader:
         return reader
 
+    def checker_provider() -> SkillSourceAccessChecker:
+        return reader
+
     admin.dependency_overrides[get_skill_source_reader] = reader_provider
+    admin.dependency_overrides[get_skill_source_access_checker] = checker_provider
     return app
 
 
@@ -169,6 +184,25 @@ def test_changed_settings_invalidate_a_preview_and_reject_the_old_editor_before_
         "configuration_version": 2,
         "published": {"kind": "unpublished"},
     }
+
+
+def test_failed_access_check_does_not_discard_a_pending_preview(
+    client: TestClient, reader: RecordedSkillReader
+) -> None:
+    location = _configure(client)
+    previews = f"{location}/sync/previews"
+    preview = client.post(previews, json=_VERSION)
+    assert preview.status_code == 200
+    reader.access_outcome = SkillSourceReadFailure.DIRECTORY_NOT_FOUND
+
+    rejected = client.put(location, json={**_source("release"), **_VERSION})
+
+    assert rejected.status_code == 422
+    assert rejected.json() == {"detail": {"code": "directory_not_found"}}
+    assert (
+        client.post(f"{previews}/{preview.json()['candidate_id']}/publish").status_code
+        == 200
+    )
 
 
 @pytest.mark.parametrize(

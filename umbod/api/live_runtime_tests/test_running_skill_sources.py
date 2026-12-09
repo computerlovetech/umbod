@@ -8,12 +8,13 @@ from conftest import RuntimeEndpoints
 
 
 @pytest.mark.asyncio
-async def test_running_admin_can_configure_a_github_source_without_importing(
+async def test_running_skill_sources_reject_unsupported_access_before_persisting(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     path = "/api/admin/skill-sources"
+    name = f"Kind skills {uuid4()}"
     command = {
-        "name": f"Kind skills {uuid4()}",
+        "name": name,
         "type": "github",
         "config": {
             "repository_url": "https://github.com/umbod-kind-fixture/nonexistent-skills",
@@ -23,76 +24,20 @@ async def test_running_admin_can_configure_a_github_source_without_importing(
         },
     }
     secondary_api = os.environ["UMBOD_TEST_API_B_BASE_URL"]
-    member_bearer = os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]
+    member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
+    admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     async with httpx.AsyncClient(timeout=10) as api:
         endpoint = runtime_endpoints.api_base_url + path
-        unauthenticated = await api.post(endpoint, json=command)
-        assert unauthenticated.status_code == 401
-        non_admin = await api.post(
-            endpoint, json=command, headers={"Authorization": f"Bearer {member_bearer}"}
-        )
-        assert non_admin.status_code == 403
+        for url in (f"{endpoint}/validate", endpoint):
+            assert (await api.post(url, json=command)).status_code == 401
+            assert (
+                await api.post(url, json=command, headers=member)
+            ).status_code == 403
+            rejection = await api.post(url, json=command, headers=admin)
+            assert rejection.status_code == 422
+            assert rejection.json() == {"detail": {"code": "unsupported_access"}}
 
-        headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-        created = await api.post(endpoint, json=command, headers=headers)
-        assert created.status_code == 201
-        fetched = await api.get(
-            secondary_api + created.headers["Location"], headers=headers
-        )
+        saved = await api.get(secondary_api + path, headers=admin)
 
-    assert fetched.status_code == 200
-    assert fetched.json() == {
-        **command,
-        "id": created.json()["id"],
-        "configuration_version": 1,
-    }
-
-
-@pytest.mark.asyncio
-async def test_running_sync_reports_unsupported_access_and_protects_manual_actions(
-    runtime_endpoints: RuntimeEndpoints,
-) -> None:
-    path = "/api/admin/skill-sources"
-    command = {
-        "name": f"Kind manual sync {uuid4()}",
-        "type": "github",
-        "config": {
-            "repository_url": "https://github.com/umbod-kind-fixture/nonexistent-skills",
-            "ref": "main",
-            "directory": ".",
-            "access": {"type": "github_app", "connection_id": "unresolved-fixture"},
-        },
-    }
-    admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
-    async with httpx.AsyncClient(timeout=10) as api:
-        created = await api.post(
-            runtime_endpoints.api_base_url + path, json=command, headers=admin
-        )
-        assert created.status_code == 201
-        sync = (
-            os.environ["UMBOD_TEST_API_B_BASE_URL"]
-            + created.headers["Location"]
-            + "/sync"
-        )
-        status = await api.get(sync, headers=admin)
-        assert status.status_code == 200
-        assert status.json() == {
-            "configuration_version": 1,
-            "published": {"kind": "unpublished"},
-        }
-
-        previews = f"{sync}/previews"
-        version = {"expected_configuration_version": 1}
-        denied = await api.post(previews, json=version, headers=member)
-        assert denied.status_code == 403
-        result = await api.post(previews, json=version, headers=admin)
-        assert result.status_code == 422
-        assert result.json() == {"detail": {"code": "unsupported_access"}}
-
-        publish = f"{previews}/{uuid4()}/publish"
-        denied_publish = await api.post(publish, headers=member)
-        assert denied_publish.status_code == 403
-        missing_preview = await api.post(publish, headers=admin)
-        assert missing_preview.status_code == 409
-        assert missing_preview.json() == {"detail": {"code": "candidate_not_pending"}}
+    assert saved.status_code == 200
+    assert all(item["name"] != name for item in saved.json()["items"])

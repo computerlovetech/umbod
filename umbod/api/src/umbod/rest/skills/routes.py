@@ -9,11 +9,16 @@ from umbod.core.skills.configuration import (
     SkillSourceDefinition,
     SkillSourceVersionConflict,
 )
-from umbod.core.skills.ports import SkillSourceConfigurationStore
+from umbod.core.skills.ports import (
+    SkillSourceAccessChecker,
+    SkillSourceConfigurationStore,
+)
+from umbod.core.skills.sources import SkillSourceReadFailure
 
-from .dependencies import get_skill_source_store
+from .dependencies import get_skill_source_access_checker, get_skill_source_store
 from .models import (
     ConflictResponse,
+    RepositoryAccessFailureResponse,
     ReplaceGitHubSourceRequest,
     SkillSourceList,
     SkillSourceResponse,
@@ -22,7 +27,7 @@ from .models import (
     SourceFailureResponse,
     ValidationFailureResponse,
 )
-from .route_policy import SkillSourceRoute
+from .route_policy import SkillSourceRoute, raise_read_failure
 
 router = APIRouter(
     tags=["skill-sources"],
@@ -42,7 +47,32 @@ _UNAVAILABLE = {
     "description": "Source storage unavailable",
 }
 _NOT_FOUND = {"model": SourceFailureResponse, "description": "Source not found"}
+_ACCESS_RESPONSES = {
+    422: {
+        "model": ValidationFailureResponse | RepositoryAccessFailureResponse,
+        "description": "Invalid configuration or unreadable repository location",
+    },
+    502: {
+        "model": RepositoryAccessFailureResponse,
+        "description": "GitHub unavailable",
+    },
+    503: {
+        "model": RepositoryAccessFailureResponse,
+        "description": "GitHub rate limited",
+    },
+    504: {"model": RepositoryAccessFailureResponse, "description": "GitHub timed out"},
+}
+_WRITE_ACCESS_RESPONSES = {
+    **_ACCESS_RESPONSES,
+    503: {
+        "model": SourceFailureResponse | RepositoryAccessFailureResponse,
+        "description": "Source storage unavailable or GitHub rate limited",
+    },
+}
 Store = Annotated[SkillSourceConfigurationStore, Depends(get_skill_source_store)]
+AccessChecker = Annotated[
+    SkillSourceAccessChecker, Depends(get_skill_source_access_checker)
+]
 
 _FAILURE_STATUS = {
     SkillSourceConfigurationFailure.NOT_FOUND: 404,
@@ -63,6 +93,25 @@ def _source_response(
     return SkillSourceResponse.from_configured(outcome)
 
 
+async def _verify_access(
+    source: SkillSourceDefinition, checker: SkillSourceAccessChecker
+) -> Literal[True]:
+    result = await checker.verify_access(source.config)
+    if isinstance(result, SkillSourceReadFailure):
+        raise_read_failure(result)
+    return result
+
+
+def _raise_version_conflict(current_version: int) -> Never:
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "code": "skill_source_version_conflict",
+            "current_configuration_version": current_version,
+        },
+    )
+
+
 @router.get("/skill-source-types")
 async def list_skill_source_types() -> SkillSourceTypeList:
     return SkillSourceTypeList(items=(SkillSourceType(type="github"),))
@@ -80,8 +129,7 @@ async def list_skill_source_types() -> SkillSourceTypeList:
                 }
             }
         },
-        422: _VALIDATION,
-        503: _UNAVAILABLE,
+        **_WRITE_ACCESS_RESPONSES,
     },
 )
 async def create_skill_source(
@@ -89,7 +137,9 @@ async def create_skill_source(
     request: Request,
     response: Response,
     store: Store,
+    checker: AccessChecker,
 ) -> SkillSourceResponse:
+    await _verify_access(source, checker)
     created = _source_response(await store.create(source))
     response.headers["Location"] = request.url_for(
         "get_skill_source", source_id=str(created.id)
@@ -99,14 +149,14 @@ async def create_skill_source(
 
 @router.post(
     "/skill-sources/validate",
-    responses={422: _VALIDATION},
-    summary="Validate skill source configuration",
-    description="Checks configuration rules without saving the source or contacting GitHub.",
+    responses=_ACCESS_RESPONSES,
+    summary="Validate skill source configuration and access",
+    description="Verifies read access to the configured GitHub repository, ref, and directory without saving or importing skills.",
 )
 async def validate_skill_source(
-    source: Annotated[SkillSourceDefinition, Body()],
+    source: Annotated[SkillSourceDefinition, Body()], checker: AccessChecker
 ) -> Literal[True]:
-    return True
+    return await _verify_access(source, checker)
 
 
 @router.get("/skill-sources", responses={503: _UNAVAILABLE})
@@ -135,24 +185,24 @@ async def get_skill_source(source_id: UUID, store: Store) -> SkillSourceResponse
             "model": ConflictResponse,
             "description": "Stale version or source type change",
         },
-        422: _VALIDATION,
-        503: _UNAVAILABLE,
+        **_WRITE_ACCESS_RESPONSES,
     },
 )
 async def replace_skill_source(
     source_id: UUID,
     source: Annotated[ReplaceGitHubSourceRequest, Body(discriminator="type")],
     store: Store,
+    checker: AccessChecker,
 ) -> SkillSourceResponse:
-    outcome = await store.replace(
-        source_id, source.expected_configuration_version, source.definition()
-    )
+    current = await store.get(source_id)
+    if isinstance(current, SkillSourceConfigurationFailure):
+        _raise_failure(current)
+    version = source.expected_configuration_version
+    if current.configuration_version != version:
+        _raise_version_conflict(current.configuration_version)
+    definition = source.definition()
+    await _verify_access(definition, checker)
+    outcome = await store.replace(source_id, version, definition)
     if isinstance(outcome, SkillSourceVersionConflict):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "skill_source_version_conflict",
-                "current_configuration_version": outcome.current_configuration_version,
-            },
-        )
+        _raise_version_conflict(outcome.current_configuration_version)
     return _source_response(outcome)

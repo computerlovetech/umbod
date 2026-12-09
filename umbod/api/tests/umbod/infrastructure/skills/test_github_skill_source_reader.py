@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Callable
 from hashlib import sha1
+from typing import Literal
 from urllib.parse import quote
 
 import httpx
@@ -11,7 +12,7 @@ from umbod.core.skills.configuration import (
     GitHubSourceConfig,
     PublicRepositoryAccess,
 )
-from umbod.core.skills.ports import SkillSourceReader
+from umbod.core.skills.ports import SkillSourceAccessChecker, SkillSourceReader
 from umbod.core.skills.sources import (
     GitSkillSource,
     SkillSourceReadFailure,
@@ -95,21 +96,67 @@ class FakeGitHub:
             200, content=content
         )
 
-    async def read(
-        self, source: GitSkillSource
-    ) -> SkillSourceSnapshot | SkillSourceReadFailure:
-        async with httpx.AsyncClient(
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
             transport=httpx.MockTransport(self.send),
             auth=("do-not-use", "secret"),
             cookies={"session": "do-not-use"},
             headers={"Proxy-Authorization": "do-not-use"},
             trust_env=False,
             follow_redirects=True,
-        ) as client:
+        )
+
+    async def read(
+        self, source: GitSkillSource
+    ) -> SkillSourceSnapshot | SkillSourceReadFailure:
+        async with self.client() as client:
             reader: SkillSourceReader = PublicGitHubSkillSourceReader(
                 HttpxClientProxy(client)
             )
             return await reader.read_snapshot(source)
+
+    async def verify_access(
+        self, config: GitHubSourceConfig
+    ) -> Literal[True] | SkillSourceReadFailure:
+        async with self.client() as client:
+            checker: SkillSourceAccessChecker = PublicGitHubSkillSourceReader(
+                HttpxClientProxy(client)
+            )
+            return await checker.verify_access(config)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "directory,expected",
+    [
+        ("skills", True),
+        (".", True),
+        ("missing", SkillSourceReadFailure.DIRECTORY_NOT_FOUND),
+    ],
+)
+async def test_verifies_directory_at_the_resolved_ref_without_fetching_blobs(
+    directory: str, expected: Literal[True] | SkillSourceReadFailure
+) -> None:
+    github = FakeGitHub()
+    github.routes[_LIST] = _tree(
+        _directory("skills"), _blob("skills/SKILL.md", b"not imported")
+    )
+
+    assert await github.verify_access(_source(directory)) is expected
+    assert [str(request.url) for request in github.requests] == [_RESOLVE, _LIST]
+
+
+@pytest.mark.asyncio
+async def test_verification_rejects_an_incomplete_tree_even_if_the_directory_is_listed() -> (
+    None
+):
+    github = FakeGitHub()
+    github.routes[_LIST] = _tree(_directory("skills"), truncated=True)
+
+    assert (
+        await github.verify_access(_source())
+        is SkillSourceReadFailure.SOURCE_LIMIT_EXCEEDED
+    )
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,7 @@ description: Transport-independent Agent Skills and their storage contracts.
 - [Public API](./__init__.py) — Skill values and storage ports.
 - [Models](./models.py) — Require DTO identity and description to match SKILL.md, and validate supporting file paths.
 - [Frontmatter](./frontmatter.py) — Validate required SKILL.md frontmatter without rewriting the document or interpreting optional fields.
-- [Ports](./ports.py) — Read one upstream revision, stage a candidate against current versions, and atomically approve by candidate ID.
+- [Ports](./ports.py) — Verify repository access, read one upstream revision, and stage or approve versioned import candidates.
 - [Sources](./sources.py) — Git selectors, snapshot revisions, import previews, and typed failures.
 - [Configuration](./configuration.py) — Typed source definitions, GitHub access references, and configuration revisions.
 - [Schema](./schema.py) — Backend-neutral storage for source definitions and their revisions.

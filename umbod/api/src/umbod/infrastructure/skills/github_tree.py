@@ -156,14 +156,30 @@ def _within_limits(blobs: list[BlobEntry]) -> bool:
     )
 
 
-def plan_skills(
+def _directory_index(
     tree: RecursiveTree, directory: str
-) -> tuple[SkillTree, ...] | SkillSourceReadFailure:
+) -> dict[str, Entry] | SkillSourceReadFailure:
     index = _index(tree)
     if isinstance(index, SkillSourceReadFailure):
         return index
     if directory != "." and not isinstance(index.get(directory), TreeEntry):
         return SkillSourceReadFailure.DIRECTORY_NOT_FOUND
+    return index
+
+
+def verify_directory(
+    tree: RecursiveTree, directory: str
+) -> Literal[True] | SkillSourceReadFailure:
+    index = _directory_index(tree, directory)
+    return index if isinstance(index, SkillSourceReadFailure) else True
+
+
+def plan_skills(
+    tree: RecursiveTree, directory: str
+) -> tuple[SkillTree, ...] | SkillSourceReadFailure:
+    index = _directory_index(tree, directory)
+    if isinstance(index, SkillSourceReadFailure):
+        return index
     entries = [
         entry
         for path, entry in sorted(index.items())
