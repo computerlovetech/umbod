@@ -1,4 +1,5 @@
 from umbod.core.persistence import Database, DatabaseSession
+from umbod.core.group_grants.group_usage import ExplicitGrantGroupUsage
 from umbod.core.groups.ports import GroupUsage
 from umbod.core.groups.service import GroupManagementService
 from umbod.core.filesystem.stores.group_usage import FilesystemGroupUsage
@@ -27,6 +28,7 @@ def shared_group_usage(session: DatabaseSession) -> GroupUsage:
             PermissionGroupUsage(session),
             FilesystemGroupUsage(session),
             SkillGrantGroupUsage(session),
+            ExplicitGrantGroupUsage(session),
         )
     )
 

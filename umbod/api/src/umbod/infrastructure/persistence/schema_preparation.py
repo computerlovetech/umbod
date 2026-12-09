@@ -50,6 +50,7 @@ from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
 )
+from umbod.core.group_grants.schema import GROUP_GRANT_TABLE
 from umbod.core.groups.stores.schema import GROUP_INSTANCE_RESERVATION_TABLE, GROUP_TABLE
 from umbod.core.identity_directory.schema import DIRECTORY_TABLES
 from umbod.core.personal_access_tokens.install_claim_schema import INSTALL_CLAIM_TABLES
@@ -88,6 +89,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     APPROVAL_NONCE_TABLE,
     GROUP_TABLE,
     GROUP_INSTANCE_RESERVATION_TABLE,
+    GROUP_GRANT_TABLE,
     *DIRECTORY_TABLES,
     *PERSONAL_ACCESS_TOKEN_TABLES,
     *INSTALL_CLAIM_TABLES,

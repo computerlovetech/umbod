@@ -2,12 +2,25 @@ from enum import StrEnum
 from typing import Literal, Protocol
 from uuid import UUID
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, JsonValue
 
+from umbod.core.group_grants import GrantResource
 from umbod.core.groups.models import GroupInstance
 from umbod.proxies import Model
 
 from .models import SkillName
+
+
+class SkillResource(GrantResource):
+    kind: Literal["skill"]
+    source_id: UUID
+    name: SkillName
+
+    def canonical_identity_fields(self) -> dict[str, JsonValue]:
+        return {"source_id": str(self.source_id), "name": self.name}
+
+
+SkillAction = Literal["use"]
 
 
 class SkillRef(Model):

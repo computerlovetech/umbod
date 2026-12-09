@@ -5,7 +5,6 @@ from uuid import UUID
 
 from pydantic import field_validator
 
-from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.persistence import (
     AllFields,
     Database,
@@ -28,7 +27,7 @@ from .grant_catalogue import (
     SkillGrantCatalogueItem,
     SkillGrantCatalogueReader,
 )
-from .grant_store import read_skill_group_grants
+from .grant_reader import resolve_skill_group_grant_reader
 from .schema import (
     SKILL_SOURCE_DEFINITION,
     SKILL_SOURCE_ID,
@@ -102,10 +101,11 @@ class DatabaseSkillGrantCatalogueReader(SkillGrantCatalogueReader):
     ) -> SkillGrantCatalogue | SkillGrantCatalogueFailure:
         try:
             async with self._database.read_session() as session:
-                group = await read_group_instance(session, group_id)
-                if group is None:
+                resolved = await resolve_skill_group_grant_reader(session, group_id)
+                if resolved is None:
                     return SkillGrantCatalogueFailure.GROUP_NOT_FOUND
-                grants = await read_skill_group_grants(session, group.instance_id)
+                group, grant_reader = resolved
+                grants = await grant_reader.list_for_group(group.instance_id)
                 publications = await session.find_many(
                     PUBLISHED_SKILL_SNAPSHOT_TABLE,
                     Query(NoFilter(), AllFields(), Unordered()),
@@ -120,7 +120,9 @@ class DatabaseSkillGrantCatalogueReader(SkillGrantCatalogueReader):
             return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
         if len(sources) != len(snapshots):
             return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
-        granted = frozenset((row.source_id, row.skill_name) for row in grants)
+        granted = frozenset(
+            (str(grant.resource.source_id), grant.resource.name) for grant in grants
+        )
         items = _catalogue_items(sources, snapshots, granted)
         if sum(item.granted for item in items) != len(granted):
             return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE

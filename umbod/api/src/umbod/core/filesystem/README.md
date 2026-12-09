@@ -16,6 +16,7 @@ description: "Storage-independent filesystem operations with separate authorizat
 - [deletion/](./deletion/README.md) — Authorized permanent single-file removal without byte deletion.
 - [updates/](./updates/README.md) — Atomic authorized rename, move and metadata updates for files and directories.
 - [errors.py](./errors.py) — Namespace and storage failures.
+- [group_grants.py](./group_grants.py) — Typed identities for explicit node ACL and namespace assignments.
 - [group_policy.py](./group_policy.py) — Shared per-node group validation and canonical grant rules.
 - [models.py](./models.py) — Nodes, metadata and access policy.
 - [namespace.py](./namespace.py) — Pure namespace rules.

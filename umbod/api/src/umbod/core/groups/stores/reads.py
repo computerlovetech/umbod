@@ -1,4 +1,4 @@
-from umbod.core.groups.models import GroupInstance
+from umbod.core.groups.models import GroupInstance, GroupInstanceId
 from umbod.core.groups.ports import GroupInstanceLookup
 from umbod.core.persistence import Database, ReadSession
 from umbod.core.persistence.plan import ManyRead, ReadPlanOperations
@@ -7,6 +7,7 @@ from umbod.core.persistence.query import Equals, NoFilter, OneOf, Query, Unorder
 from .schema import (
     GROUP_ID,
     GROUP_ID_PROJECTION,
+    GROUP_INSTANCE_ID,
     GROUP_INSTANCE_PROJECTION,
     GROUP_LABEL_PROJECTION,
     GROUP_TABLE,
@@ -41,6 +42,19 @@ async def read_group_instance(session: ReadSession, group_id: str) -> GroupInsta
     return await session.find_one(
         GROUP_TABLE, Query(Equals(GROUP_ID, group_id), GROUP_INSTANCE_PROJECTION, Unordered())
     )
+
+
+async def read_group_by_instance_id(
+    session: ReadSession, instance_id: GroupInstanceId
+) -> GroupInstance | None:
+    return await session.find_one(
+        GROUP_TABLE,
+        Query(Equals(GROUP_INSTANCE_ID, instance_id), GROUP_INSTANCE_PROJECTION, Unordered()),
+    )
+
+
+async def group_instance_exists(session: ReadSession, instance_id: GroupInstanceId) -> bool:
+    return await read_group_by_instance_id(session, instance_id) is not None
 
 
 class DatabaseGroupInstanceLookup(GroupInstanceLookup):

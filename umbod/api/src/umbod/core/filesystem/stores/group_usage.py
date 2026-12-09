@@ -1,38 +1,29 @@
-from umbod.core.persistence import (
-    DatabaseSession,
-    Query,
-    NoFilter,
-    Unordered,
-    AllFields,
-    Equals,
-    AllOf,
-)
+from umbod.core.persistence import AllFields, NoFilter, Query, ReadSession, Unordered
+
 from ..models import PrincipalType
-from .schema import GRANT_TABLE, GRANT_TYPE, GRANT_PRINCIPAL, OWNER_TABLE
+from .group_grants import (
+    has_node_acl,
+    namespace_assignments,
+    resolve_filesystem_grant_readers,
+)
+from .schema import OWNER_TABLE
 
 
 class FilesystemGroupUsage:
-    def __init__(self, session: DatabaseSession) -> None:
+    def __init__(self, session: ReadSession) -> None:
         self._session = session
 
     async def is_in_use(self, group_id: str) -> bool:
-        from .namespaces import namespace_policies
-        if any(grant.principal.type == PrincipalType.GROUP and grant.principal.id == group_id for policy in await namespace_policies(self._session) for grant in policy.grants):
-            return True
-        grant = await self._session.find_one(
-            GRANT_TABLE,
-            Query(
-                AllOf(
-                    (
-                        Equals(GRANT_TYPE, PrincipalType.GROUP.value),
-                        Equals(GRANT_PRINCIPAL, group_id),
-                    )
-                ),
-                AllFields(),
-                Unordered(),
-            ),
-        )
-        if grant is not None:
+        readers = await resolve_filesystem_grant_readers(self._session, group_id)
+        if readers is None:
+            assignments = await namespace_assignments(self._session, group_id)
+            if next(assignments, None) is not None:
+                return True
+        else:
+            instance_id, namespaces, nodes = readers
+            if await namespaces.list_for_group(instance_id) or await nodes.list_for_group(instance_id):
+                return True
+        if await has_node_acl(self._session, group_id):
             return True
         owners = await self._session.find_many(
             OWNER_TABLE, Query(NoFilter(), AllFields(), Unordered())

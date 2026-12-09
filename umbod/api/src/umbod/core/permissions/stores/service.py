@@ -2,9 +2,7 @@ from messaging.events import McpGroupPermissionChanged
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.groups import GroupInstance, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.groups.stores.registration import register_group_in_session
-from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.portable.managed.pinned_source import require_managed_permission_target
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
@@ -16,13 +14,18 @@ from umbod.core.permissions.domain import (
     UpdateGroupPermissionsRequest,
     _capability_sort_key,
 )
+from umbod.core.permissions.grants import (
+    ConnectorCapabilityResource,
+    ConnectorGroupGrant,
+    ConnectorResource,
+)
+from umbod.core.permissions.stores.grant_reader import resolve_connector_group_grant_reader
+from umbod.core.permissions.stores.reads import read_connector_capabilities, read_connector_ids
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_CONNECTOR_ID,
     CAPABILITY_PERMISSION_GROUP_ID,
     CAPABILITY_PERMISSION_KEY,
     CAPABILITY_PERMISSION_KIND,
-    CONNECTOR_CAPABILITY_PROJECTION,
-    CONNECTOR_ID_PROJECTION,
     CONNECTOR_PERMISSION_CONNECTOR_ID,
     CONNECTOR_PERMISSION_GROUP_ID,
     GroupCapabilityPermissionKey,
@@ -36,8 +39,6 @@ from umbod.core.persistence.query import (
     DeleteQuery,
     Equals,
     InsertCommand,
-    OrderBy,
-    Query,
     Table,
 )
 
@@ -61,48 +62,21 @@ class GroupPermissionStoreService:
 
     async def read_for_group_instance(self, group: GroupInstance) -> GroupPermissionSet:
         async with self._database.read_session() as session:
-            current = await read_group_instance(session, group.group_id)
-            if current != group:
+            reader = await resolve_connector_group_grant_reader(
+                session, group, self._connector_permissions, self._capability_permissions
+            )
+            if reader is None:
                 return GroupPermissionSet(group_id="", connector_ids=(), capabilities=())
-            return await self.list_group_permissions_in_session(session, group.group_id)
+            grants = await reader.list_for_group(group.instance_id)
+            return _permission_set_from_grants(group.group_id, grants)
 
     async def list_group_permissions_in_session(
         self, session: ReadSession, group_id: str
     ) -> GroupPermissionSet:
-        connector_ids = tuple(
-            row.connector_id
-            for row in await session.find_many(
-                self._connector_permissions,
-                Query(
-                    filter=Equals(CONNECTOR_PERMISSION_GROUP_ID, group_id),
-                    projection=CONNECTOR_ID_PROJECTION,
-                    ordering=OrderBy((CONNECTOR_PERMISSION_CONNECTOR_ID,)),
-                ),
-            )
-        )
-        capabilities = tuple(
-            ConnectorCapabilityRef(
-                connector_id=row.connector_id,
-                capability_kind=_capability_kind(row.capability_kind),
-                capability_key=row.capability_key,
-            )
-            for row in await session.find_many(
-                self._capability_permissions,
-                Query(
-                    filter=Equals(CAPABILITY_PERMISSION_GROUP_ID, group_id),
-                    projection=CONNECTOR_CAPABILITY_PROJECTION,
-                    ordering=OrderBy(
-                        (
-                            CAPABILITY_PERMISSION_CONNECTOR_ID,
-                            CAPABILITY_PERMISSION_KIND,
-                            CAPABILITY_PERMISSION_KEY,
-                        )
-                    ),
-                ),
-            )
-        )
         return GroupPermissionSet(
-            group_id=group_id, connector_ids=connector_ids, capabilities=capabilities
+            group_id=group_id,
+            connector_ids=await read_connector_ids(session, self._connector_permissions, group_id),
+            capabilities=await read_connector_capabilities(session, self._capability_permissions, group_id),
         )
 
     async def list_group_identifiers(self) -> tuple[GroupPermissionSummary, ...]:
@@ -218,10 +192,26 @@ class GroupPermissionStoreService:
         )
 
 
-def _capability_kind(value: str) -> CapabilityKind:
-    if value not in {"tool", "prompt", "resource", "resource_template"}:
-        raise ValueError(f"Unsupported capability kind: {value}")
-    return value  # type: ignore[return-value]
+def _permission_set_from_grants(
+    group_id: str, grants: tuple[ConnectorGroupGrant, ...]
+) -> GroupPermissionSet:
+    return GroupPermissionSet(
+        group_id=group_id,
+        connector_ids=tuple(
+            grant.resource.connector_id
+            for grant in grants
+            if isinstance(grant.resource, ConnectorResource)
+        ),
+        capabilities=tuple(
+            ConnectorCapabilityRef(
+                connector_id=grant.resource.connector_id,
+                capability_kind=grant.resource.capability_kind,
+                capability_key=grant.resource.capability_key,
+            )
+            for grant in grants
+            if isinstance(grant.resource, ConnectorCapabilityResource)
+        ),
+    )
 
 
 async def _append_permission_changes(session: DatabaseSession, previous: GroupPermissionSet, current: GroupPermissionSet) -> None:

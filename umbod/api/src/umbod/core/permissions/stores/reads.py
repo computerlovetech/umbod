@@ -3,17 +3,71 @@ from typing import cast
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, _capability_sort_key
 from umbod.core.permissions.stores.schema import (
+    CAPABILITY_PERMISSION_CONNECTOR_ID,
     CAPABILITY_PERMISSION_GROUP_ID,
+    CAPABILITY_PERMISSION_KEY,
+    CAPABILITY_PERMISSION_KIND,
     CAPABILITY_PERMISSION_TABLE,
+    CONNECTOR_CAPABILITY_PROJECTION,
+    CONNECTOR_ID_PROJECTION,
+    CONNECTOR_PERMISSION_CONNECTOR_ID,
     CONNECTOR_PERMISSION_GROUP_ID,
     CONNECTOR_PERMISSION_TABLE,
+    GroupCapabilityPermissionKey,
     GroupCapabilityPermissionRecord,
+    GroupConnectorPermissionKey,
     GroupConnectorPermissionRecord,
 )
 from umbod.core.persistence.plan import ManyRead, ReadPlanOperations
-from umbod.core.persistence.query import AllFields, OneOf, Query, Unordered
+from umbod.core.persistence.ports import ReadSession
+from umbod.core.persistence.query import AllFields, Equals, OneOf, OrderBy, Query, Table, Unordered
 
 PERMISSION_READ_BATCH_SIZE = 200
+
+
+async def read_connector_ids(
+    session: ReadSession,
+    table: Table[GroupConnectorPermissionRecord, GroupConnectorPermissionKey],
+    group_id: str,
+) -> tuple[str, ...]:
+    rows = await session.find_many(
+        table,
+        Query(
+            filter=Equals(CONNECTOR_PERMISSION_GROUP_ID, group_id),
+            projection=CONNECTOR_ID_PROJECTION,
+            ordering=OrderBy((CONNECTOR_PERMISSION_CONNECTOR_ID,)),
+        ),
+    )
+    return tuple(row.connector_id for row in rows)
+
+
+async def read_connector_capabilities(
+    session: ReadSession,
+    table: Table[GroupCapabilityPermissionRecord, GroupCapabilityPermissionKey],
+    group_id: str,
+) -> tuple[ConnectorCapabilityRef, ...]:
+    rows = await session.find_many(
+        table,
+        Query(
+            filter=Equals(CAPABILITY_PERMISSION_GROUP_ID, group_id),
+            projection=CONNECTOR_CAPABILITY_PROJECTION,
+            ordering=OrderBy(
+                (
+                    CAPABILITY_PERMISSION_CONNECTOR_ID,
+                    CAPABILITY_PERMISSION_KIND,
+                    CAPABILITY_PERMISSION_KEY,
+                )
+            ),
+        ),
+    )
+    return tuple(
+        ConnectorCapabilityRef(
+            connector_id=row.connector_id,
+            capability_kind=_capability_kind(row.capability_kind),
+            capability_key=row.capability_key,
+        )
+        for row in rows
+    )
 
 
 def plan_connector_permission_reads(

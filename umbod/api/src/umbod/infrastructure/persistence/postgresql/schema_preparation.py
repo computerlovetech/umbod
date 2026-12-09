@@ -4,6 +4,7 @@ from psycopg import AsyncConnection, sql
 from psycopg.rows import DictRow
 
 from umbod.core.filesystem.stores.namespaces import adopt_existing_homes
+from umbod.core.group_grants.schema import GROUP_GRANT_TABLE
 from umbod.infrastructure.persistence.group_reconciliation import (
     reconcile_group_catalogue,
 )
@@ -60,6 +61,12 @@ _INDEXES = (
         "mcp_permission_groups",
         ("instance_id",),
         True,
+    ),
+    _Index(
+        "__umbod_explicit_group_grant_resource",
+        "explicit_group_grants",
+        ("resource_kind", "resource_key"),
+        False,
     ),
 )
 _DESCRIPTION_TABLE = "connector_capability_description_overrides"
@@ -146,11 +153,29 @@ async def _ensure_check(
             )
 
 
+async def _check_explicit_group_grant_key(
+    connection: AsyncConnection[DictRow], schema: str
+) -> None:
+    relation = sql.Identifier(schema, GROUP_GRANT_TABLE.name).as_string(connection)
+    columns = [field.name for field in GROUP_GRANT_TABLE.key_codec.fields]
+    async with connection.cursor() as cursor:
+        await cursor.execute(
+            "SELECT ARRAY(SELECT pg_catalog.pg_get_indexdef(i.indexrelid, number, false) "
+            "FROM generate_series(1, i.indnkeyatts) AS number ORDER BY number) AS columns "
+            "FROM pg_catalog.pg_index i WHERE i.indrelid = pg_catalog.to_regclass(%s) "
+            "AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate",
+            (relation,),
+        )
+        if await cursor.fetchone() != {"columns": columns}:
+            raise ValueError("PostgreSQL explicit group grant table has an incompatible primary key")
+
+
 async def prepare_postgresql_application_schema(
     database: PostgreSQLDatabase, schema: str
 ) -> None:
     await database.ensure_schema(APPLICATION_PERSISTENCE_TABLES)
     async with database.schema_connection() as connection:
+        await _check_explicit_group_grant_key(connection, schema)
         for index in _INDEXES:
             await _ensure_index(connection, schema, index)
         for check in _CHECKS:

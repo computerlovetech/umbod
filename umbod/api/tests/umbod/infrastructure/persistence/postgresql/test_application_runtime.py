@@ -8,6 +8,13 @@ from psycopg_pool import AsyncConnectionPool, PoolClosed
 from pydantic import SecretStr
 
 from messaging.models import MessagingEvent
+from tests.support.explicit_group_grants import (
+    ArtifactGrant,
+    ArtifactResource,
+    add_while_deleting_group,
+    artifact_store,
+    register_group_instance,
+)
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.umbod.infrastructure.persistence.postgresql.support import (
@@ -17,7 +24,7 @@ from umbod.config import PostgreSQLConnectorStoreConfig
 from umbod.core.groups import GroupInUse
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.messaging import DatabaseEventCheckpointStore, DatabaseEventStream
-from umbod.core.persistence import PersistenceRuntime
+from umbod.core.persistence import PersistenceRuntime, TransactionMode
 from umbod.core.skills import SkillRef
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
@@ -146,6 +153,46 @@ async def test_configured_runtime_persists_and_prunes_skill_grants(
         await publish_skills(snapshots, source, "remove", "review")
         assert await grants.list_for_group(group) == ()
         assert await groups.delete_group(group.group_id) is None
+    finally:
+        await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_independent_runtimes_share_explicit_grants_and_group_deletion_guard(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    first = _configured_runtime(namespace.dsn, namespace.schema)
+    second = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        await first.readiness.ensure_ready()
+        await second.readiness.ensure_ready()
+        group = await register_group_instance(first.database, "team")
+        resource = ArtifactResource(kind="artifact", collection="policies", name="Release")
+        grant = ArtifactGrant(group_instance_id=group.instance_id, resource=resource, action="read")
+        assert await add_while_deleting_group(first.database, second.database, group, grant) == GroupInUse()
+        groups = create_group_management(second.database)
+        async with second.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            store = artifact_store(session)
+            assert await store.list_for_group(group.instance_id) == (grant,)
+            assert await store.revoke_resource(resource) == 1
+        assert await groups.delete_group(group.group_id) is None
+    finally:
+        await asyncio.gather(first.shutdown(), second.shutdown())
+
+
+@pytest.mark.asyncio
+async def test_readiness_rejects_grant_table_without_primary_key(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    await namespace.control.execute(
+        sql.SQL(
+            "CREATE TABLE {} (group_instance_id TEXT, resource_kind TEXT, resource_key TEXT, action TEXT)"
+        ).format(sql.Identifier(namespace.schema, "explicit_group_grants"))
+    )
+    runtime = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        with pytest.raises(RuntimeError, match="schema is incompatible"):
+            await runtime.readiness.ensure_ready()
     finally:
         await runtime.shutdown()
 

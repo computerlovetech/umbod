@@ -1,8 +1,6 @@
-from collections.abc import Sequence
 from typing import Literal
-from uuid import UUID
 
-from umbod.core.groups.models import GroupInstance, GroupInstanceId
+from umbod.core.groups.models import GroupInstance
 from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.persistence import (
     AllFields,
@@ -15,12 +13,12 @@ from umbod.core.persistence import (
     PersistenceDecodingError,
     PersistenceOperationError,
     Query,
-    ReadSession,
     TransactionMode,
     Unordered,
     UpsertCommand,
 )
 
+from .grant_reader import resolve_skill_group_grant_reader
 from .grant_schema import (
     GRANT_GROUP_INSTANCE_ID,
     GRANT_SKILL_NAME,
@@ -79,15 +77,6 @@ async def _grant_published_skill(
     return True
 
 
-async def read_skill_group_grants(
-    session: ReadSession, instance_id: GroupInstanceId
-) -> Sequence[SkillGroupGrantRow]:
-    return await session.find_many(
-        SKILL_GROUP_GRANT_TABLE,
-        Query(Equals(GRANT_GROUP_INSTANCE_ID, instance_id), AllFields(), Unordered()),
-    )
-
-
 class DatabaseSkillGrantService(SkillGrantService):
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -127,12 +116,18 @@ class DatabaseSkillGrantService(SkillGrantService):
     ) -> tuple[SkillRef, ...] | SkillGrantFailure:
         try:
             async with self._database.read_session() as session:
-                if await read_group_instance(session, group.group_id) != group:
+                resolved = await resolve_skill_group_grant_reader(
+                    session, group.group_id
+                )
+                if resolved is None:
                     return SkillGrantFailure.GROUP_NOT_FOUND
-                rows = await read_skill_group_grants(session, group.instance_id)
+                current_group, grant_reader = resolved
+                if current_group != group:
+                    return SkillGrantFailure.GROUP_NOT_FOUND
+                grants = await grant_reader.list_for_group(group.instance_id)
         except _STORAGE_ERRORS:
             return SkillGrantFailure.STORAGE_UNAVAILABLE
         return tuple(
-            SkillRef(source_id=UUID(row.source_id), name=row.skill_name)
-            for row in sorted(rows, key=lambda row: (row.source_id, row.skill_name))
+            SkillRef(source_id=grant.resource.source_id, name=grant.resource.name)
+            for grant in grants
         )

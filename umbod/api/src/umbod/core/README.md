@@ -23,6 +23,7 @@ description: Shared application workflows, domain contracts and feature-local ad
 - [credential_expiry.py](./credential_expiry.py) — Shared finite and never-expiring credential lifetimes.
 - [diagnostics](./diagnostics/README.md) — Safe failure-event snapshots and signal publication contracts.
 - [filesystem](./filesystem/README.md) — Namespaces, content and access policy.
+- [group_grants](./group_grants/README.md) — Shared storage for explicit group assignments, independent of domain authorization.
 - [groups](./groups/README.md) — Group catalogue.
 - [harness_plugins](./harness_plugins/README.md) — Instance-bound installer rendering, harness packages, and deterministic ZIP delivery contracts.
 - [icons](./icons/README.md) — Favicon discovery.

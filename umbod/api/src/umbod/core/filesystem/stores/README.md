@@ -12,7 +12,8 @@ description: "Database-neutral namespace and access-policy persistence."
 - [discovery.py](./discovery.py) — Coherent read-only authorization snapshots without root initialization or writer reservations.
 - [discovery_events.py](./discovery_events.py) — Sanitized durable invalidation events appended within namespace and policy transactions.
 - [exploration.py](./exploration.py) — Read-only complete ancestry and namespace-bounded ACL capture before authorized child enumeration.
-- [group_usage.py](./group_usage.py) — Group catalogue usage checks.
+- [group_grants.py](./group_grants.py) — Read-only projection of explicit group assignments over existing node ACLs and namespace policies.
+- [group_usage.py](./group_usage.py) — Deletion guard for group assignments and separate ownership checks.
 - [homes.py](./homes.py) — Exact issuer/user home bindings and serialized namespace, ownership and binding transactions.
 - [namespace.py](./namespace.py) — Node persistence, revision-checked mutations and namespace boundary protection.
 - [namespaces.py](./namespaces.py) — Serialized registry, private shared-root containers, lazy legacy rename relocation, group policies and home adoption.
