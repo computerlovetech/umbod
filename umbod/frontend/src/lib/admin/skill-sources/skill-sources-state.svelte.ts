@@ -41,6 +41,7 @@ type Form = Readonly<{
 
 type Screen =
   | { readonly kind: 'list' }
+  | { readonly kind: 'provider' }
   | { readonly kind: 'opening' | 'read-failed' | 'missing'; readonly id: string }
   | { readonly kind: 'delete'; readonly target: SkillSourceRow; readonly uncertain: boolean }
   | { readonly kind: 'setup'; readonly step: 'review' | 'publish' | 'published'; readonly source: SkillSourceRow }
@@ -132,8 +133,12 @@ export class SkillSourcesState {
   };
 
   create = (): void => {
-    const [type] = this.providers;
-    if (this.#blocked() || this.#screen.kind !== 'list' || !type) return;
+    if (this.#blocked() || this.#screen.kind !== 'list' || !this.canCreate) return;
+    this.#screen = { kind: 'provider' };
+  };
+
+  chooseProvider = (type: SkillSourceType): void => {
+    if (this.#blocked() || this.#screen.kind !== 'provider' || !this.providers.includes(type)) return;
     this.#screen = {
       kind: 'form', setup: true, target: { kind: 'create', type, check: { kind: 'unchecked' } }, draft: newSkillSourceDraft(),
       feedback: { kind: 'none' }, reloadFailed: false, verifyList: false

@@ -4,6 +4,7 @@
   import type { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
 
   let { form, state, dialogTitleId, close, focusStep }: {
@@ -43,7 +44,7 @@
 </script>
 
 <div>
-  <p class="metadata">GitHub{form.target.kind === 'edit' ? ` · Revision ${form.target.revision}` : ''}</p>
+  <p class="metadata"><GitHubIcon /> <span>GitHub{form.target.kind === 'edit' ? ` · Revision ${form.target.revision}` : ''}</span></p>
   {#if form.feedback.kind === 'saved'}
     <p class="admin-message admin-message-success" role="status">Configuration saved</p>
   {:else if form.feedback.kind === 'conflict'}
@@ -127,7 +128,7 @@
 {/snippet}
 
 <style>
-  .metadata { color: var(--admin-muted); font-size: .875rem; margin: 0 0 1rem; }
+  .metadata { display: flex; align-items: center; gap: .5rem; color: var(--admin-muted); font-size: .875rem; margin: 0 0 1rem; }
   .actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   form { margin-top: 1rem; }
   fieldset { display: grid; gap: .875rem; border: 0; margin: 0 0 1rem; min-width: 0; padding: 0; }

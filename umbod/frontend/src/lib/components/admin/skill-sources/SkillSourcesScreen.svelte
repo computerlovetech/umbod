@@ -21,8 +21,16 @@
   const session = useWorkspaceSession();
   const dialogTitleId = $props.id();
   const pageTitleId = `${dialogTitleId}-page`;
-  const steps = ['Configure', 'Review skills', 'Publish'];
+  const deleteTitleId = `${dialogTitleId}-delete`;
+  const deleteDescriptionId = `${deleteTitleId}-description`;
+  const verifyDeleteId = `${deleteTitleId}-verify`;
+  const steps = ['Provider', 'Configure', 'Review skills', 'Publish'];
   const providers = { github: { label: 'GitHub', Icon: GitHubIcon } } satisfies Record<SkillSourceType, { label: string; Icon: typeof GitHubIcon }>;
+
+  async function chooseProvider(type: SkillSourceType): Promise<void> {
+    state.chooseProvider(type);
+    await focusEditorControl('[data-skill-source-name]');
+  }
 
   async function focusEditorControl(selector: string): Promise<void> {
     await tick();
@@ -127,14 +135,28 @@
   </ModalShell>
 {:else if !state.access && state.screen.kind !== 'list'}
   <ModalShell
-    title={state.screen.kind === 'setup' || (state.screen.kind === 'form' && state.screen.setup) ? 'New skill source' : 'Edit skill source'}
+    title={state.screen.kind === 'provider' || state.screen.kind === 'setup' || (state.screen.kind === 'form' && state.screen.setup) ? 'New skill source' : 'Edit skill source'}
     titleId={dialogTitleId}
     close={closeEditor}
     closeDisabled={!state.canDismiss}
-    initialFocus="[data-skill-source-name]"
+    initialFocus="[data-skill-source-provider], [data-skill-source-name]"
   >
     <div class="modal-content">
-      {#if state.screen.kind === 'opening'}
+      {#if state.screen.kind === 'provider'}
+        <section aria-labelledby={`${dialogTitleId}-provider`}>
+          <SetupProgress {steps} current={1} />
+          <h3 id={`${dialogTitleId}-provider`}>Choose a provider</h3>
+          <div class="provider-options">
+            {#each state.providers as type (type)}
+              {@const { label, Icon } = providers[type]}
+              <Button variant="secondary" class="provider-card" data-skill-source-provider onclick={() => chooseProvider(type)}>
+                <span class="provider-icon"><Icon /></span>
+                {label}
+              </Button>
+            {/each}
+          </div>
+        </section>
+      {:else if state.screen.kind === 'opening'}
         <DelayedSpinner active={true} label="Loading skill source" inline />
       {:else if state.screen.kind === 'missing'}
         <p class="admin-message admin-message-error" role="alert">This skill source no longer exists.</p>
@@ -144,7 +166,7 @@
       {:else if state.screen.kind === 'form'}
         <div>
           {#if state.screen.setup}
-            <SetupProgress {steps} current={1} />
+            <SetupProgress {steps} current={2} />
             <h3 tabindex="-1" data-skill-source-step>Configure source</h3>
           {/if}
           <SkillSourceForm form={state.screen} {state} {dialogTitleId} close={closeEditor} {focusStep} />
@@ -166,7 +188,7 @@
         {/if}
       {:else if state.screen.kind === 'setup'}
         <div>
-          <SetupProgress {steps} current={state.screen.step === 'review' ? 2 : 3} />
+          <SetupProgress {steps} current={state.screen.step === 'review' ? 3 : 4} />
           <SkillSourceSetup setup={state.screen} {state} close={closeEditor} {focusStep} />
         </div>
       {/if}
@@ -239,6 +261,10 @@
   h3 { font-size: 1.125rem; margin: 0 0 .75rem; }
   .source-identity { align-items: center; display: flex; gap: .75rem; }
   .source-icon { color: var(--admin-muted); font-size: 1.5rem; }
+  .provider-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .625rem; }
+  .provider-options :global(.provider-card) { justify-content: flex-start; gap: .75rem; min-height: 3.75rem; padding: .75rem; border-radius: var(--admin-radius-panel); border-color: var(--admin-border-strong); background: var(--admin-soft); }
+  .provider-options :global(.provider-card:hover) { background: var(--admin-accent-soft); border-color: var(--admin-accent); }
+  .provider-icon { font-size: 1.5rem; }
   .source-text { min-width: 0; }
   .metadata { color: var(--admin-muted); font-size: .85rem; overflow-wrap: anywhere; }
   .verification { margin-top: 1.5rem; }

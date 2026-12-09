@@ -113,6 +113,8 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create');
     await state.refreshList();
     state.create();
+    expect(state.screen.kind).toBe('provider');
+    state.chooseProvider('github');
     expect(state.screen.kind).toBe('form');
     state.change('name', '  Team skills  ');
     state.change('repository_url', 'https://github.com/team/skills');
@@ -152,6 +154,7 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create');
     await state.refreshList();
     state.create();
+    state.chooseProvider('github');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
 
@@ -178,6 +181,7 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create').mockRejectedValueOnce(new HttpError(422, 'Denied', { detail: { code: 'access_denied' } }));
     await state.refreshList();
     state.create();
+    state.chooseProvider('github');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
     await state.validate();
@@ -321,6 +325,7 @@ describe('Skill source administration state', (): void => {
     const { api, state } = workspace();
     await state.refreshList();
     state.create();
+    state.chooseProvider('github');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
     await state.validate();
@@ -352,11 +357,13 @@ describe('Skill source administration state', (): void => {
     const validate = vi.spyOn(api, 'validate').mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise);
     await state.refreshList();
     state.create();
+    state.chooseProvider('github');
     const oldCheck = state.validate();
     await state.back();
     expect(validate.mock.calls[0]?.[1].aborted).toBe(true);
     expect(state.screen.kind).toBe('list');
     state.create();
+    state.chooseProvider('github');
     const newCheck = state.validate();
     stale.resolve(undefined);
     await oldCheck;

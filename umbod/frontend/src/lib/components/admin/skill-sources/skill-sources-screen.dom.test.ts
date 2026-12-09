@@ -136,7 +136,16 @@ it('adds a second source through the modal and reopens its saved configuration f
     click(target, 'New skill source');
     const dialog = openDialog(target, 'New skill source');
     expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Provider');
+    expect(dialog.querySelector('form')).toBeNull();
+    const provider = findButton(dialog, 'GitHub');
+    expect(provider?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(document.activeElement).toBe(provider);
+    click(dialog, 'GitHub');
     expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Configure');
+    const providerLabel = [...dialog.querySelectorAll('p')].find((item) => item.textContent?.trim() === 'GitHub');
+    expect(providerLabel?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    await vi.waitFor(() => expect(document.activeElement).toBe(field(dialog, 'Name')));
     click(dialog, 'Save source & preview');
     await vi.waitFor(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
     fill(dialog, 'Name', '  Team skills  ');
@@ -197,6 +206,7 @@ it('reviews the skill diff before confirming publication of the exact snapshot',
     flushSync();
     click(target, 'New skill source');
     const dialog = openDialog(target, 'New skill source');
+    click(dialog, 'GitHub');
     fill(dialog, 'Name', 'Team skills');
     fill(dialog, 'Repository URL', 'https://github.com/team/skills');
     click(dialog, 'Save source & preview');
