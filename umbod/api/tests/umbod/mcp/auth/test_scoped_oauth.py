@@ -35,6 +35,10 @@ _CHALLENGE = urlsafe_b64encode(sha256(_VERIFIER.encode()).digest()).decode().rst
 class TestIdentityVerifier(TokenVerifier):
     __test__ = False
 
+    def __init__(self, account_claims: Mapping[str, object]) -> None:
+        super().__init__(required_scopes=["groups"])
+        self.account_claims = account_claims
+
     async def verify_token(self, token: str) -> AccessToken | None:
         if token != "verified-access":
             return None
@@ -43,6 +47,7 @@ class TestIdentityVerifier(TokenVerifier):
             client_id="umbod",
             scopes=["groups"],
             claims={
+                **self.account_claims,
                 "iss": _ISSUER,
                 "sub": "user-1",
                 "groups": ["role-a", "role-b", "role-c"],
@@ -100,8 +105,13 @@ async def _read_group_labels(group_ids: tuple[str, ...]) -> Mapping[str, str]:
     return {group_id: labels[group_id] for group_id in group_ids if group_id in labels}
 
 
+@pytest.fixture
+def account_claims(request: pytest.FixtureRequest) -> Mapping[str, object]:
+    return getattr(request, "param", {})
+
+
 @pytest_asyncio.fixture
-async def flow() -> AsyncIterator[OAuthFlow]:
+async def flow(account_claims: Mapping[str, object]) -> AsyncIterator[OAuthFlow]:
     memberships = Memberships(
         {
             "role-a": ("admin",),
@@ -115,7 +125,7 @@ async def flow() -> AsyncIterator[OAuthFlow]:
         upstream_authorization_endpoint=f"{_ISSUER}authorize",
         upstream_token_endpoint=f"{_ISSUER}token",
         upstream_client_id="umbod",
-        token_verifier=TestIdentityVerifier(required_scopes=["groups"]),
+        token_verifier=TestIdentityVerifier(account_claims),
         base_url="https://umbod.test",
         client_storage=storage,
         jwt_signing_key="a" * 32,
@@ -124,7 +134,7 @@ async def flow() -> AsyncIterator[OAuthFlow]:
         upstream_authorization_endpoint=f"{_ISSUER}authorize",
         upstream_token_endpoint=f"{_ISSUER}token",
         upstream_client_id="umbod",
-        token_verifier=TestIdentityVerifier(required_scopes=["groups"]),
+        token_verifier=TestIdentityVerifier({}),
         base_url="https://admin.umbod.test",
         client_storage=storage,
         jwt_signing_key="a" * 32,
@@ -221,6 +231,43 @@ async def _exchange(
             "code": _query(approval, "code"),
         },
     )
+
+
+@pytest.mark.parametrize(
+    ("account_claims", "expected"),
+    [
+        (
+            {"email": " alex<work>@example.test ", "preferred_username": "alex"},
+            "Signed in as <strong>alex&lt;work&gt;@example.test</strong>",
+        ),
+        (
+            {"email": " ", "preferred_username": "alex.work"},
+            "Signed in as <strong>alex.work</strong>",
+        ),
+        (
+            {"email": "\u200b", "preferred_username": "alex.work"},
+            "Signed in as <strong>alex.work</strong>",
+        ),
+        (
+            {"email": "\ud800", "upn": "alex@work.example"},
+            "Signed in as <strong>alex@work.example</strong>",
+        ),
+        (
+            {"email": ["alex@example.test"], "preferred_username": False},
+            "Account details unavailable",
+        ),
+        ({}, "Account details unavailable"),
+    ],
+    indirect=["account_claims"],
+)
+async def test_public_consent_shows_verified_account_before_permissions(
+    flow: OAuthFlow, expected: str,
+) -> None:
+    _, page = await _start_consent(flow.browser)
+
+    assert page.status_code == 200
+    assert page.text.index(expected) < page.text.index("Permissions requested")
+    assert page.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(

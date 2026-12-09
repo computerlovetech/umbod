@@ -82,6 +82,14 @@ def _signed_scope(payload: Mapping[str, object]) -> McpGroupScope:
     return _SCOPE_ADAPTER.validate_python(claims[_SCOPE_KEY])
 
 
+def _consent_account_label(claims: Mapping[str, object]) -> str:
+    for key in ("email", "preferred_username", "upn", "unique_name"):
+        value = claims.get(key)
+        if isinstance(value, str) and (label := value.strip()) and label.isprintable():
+            return label
+    return ""
+
+
 ReadConsentGroupLabels = Callable[[tuple[str, ...]], Awaitable[Mapping[str, str]]]
 
 
@@ -163,13 +171,13 @@ class ScopedOAuthProxy(OAuthProxy):
         )
         if isinstance(prompt, ConsentRejection):
             return _authorization_error()
-        return await self._render_group_consent(prompt)
+        return await self._render_group_consent(prompt, _consent_account_label(claims))
 
     async def _retire_unapproved_code(self, code: ClientCode) -> bool:
         return await self._code_store.delete(key=code.code)
 
     async def _render_group_consent(
-        self, prompt: ConsentPrompt[ClientCode]
+        self, prompt: ConsentPrompt[ClientCode], account_label: str
     ) -> HTMLResponse:
         code = prompt.binding.pending.code
         csrf = prompt.binding.pending.csrf
@@ -192,6 +200,7 @@ class ScopedOAuthProxy(OAuthProxy):
             url,
             await self._consent_group_choices(prompt.group_ids),
             display_options,
+            account_label=account_label,
         )
         response = HTMLResponse(page, headers=_PRIVATE_HEADERS)
         response.set_cookie(

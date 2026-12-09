@@ -36,6 +36,8 @@ def test_umbod_consent_screen_uses_umbod_visual_language() -> None:
     assert "color-scheme: light" in html
     assert "radial-gradient" not in html
     assert 'aria-label="Application header"' in html
+    assert "Signed in as" not in html
+    assert "Account details unavailable" not in html
     assert '<svg class="logo-mark"' in html
     assert '>AC</span>' not in html
     assert "outline: 3px solid var(--admin-focus)" in html
@@ -100,6 +102,7 @@ def test_group_consent_distinguishes_membership_access_from_the_permission_picke
         "/consent?group=1",
         (ConsentGroupChoice('admin"team', "Admin < Team"),),
         {},
+        account_label="",
     )
 
     assert "Read your group memberships" in page
@@ -136,6 +139,7 @@ def test_group_consent_preserves_parsed_form_target_and_values() -> None:
             action,
             (ConsentGroupChoice('admin"&<>', "Admin"),),
             {},
+            account_label="alex@example.test",
         )
     )
 
@@ -158,6 +162,7 @@ def test_group_consent_offers_only_all_or_deny_when_no_memberships_are_available
         "/consent?group=1",
         (),
         {},
+        account_label="",
     )
 
     assert 'name="group_scope"' not in page
@@ -172,6 +177,7 @@ def test_group_consent_distinguishes_groups_with_the_same_label() -> None:
         "/consent?group=1",
         (ConsentGroupChoice("support-1", "Support"), ConsentGroupChoice("support-2", "Support")),
         {},
+        account_label="",
     )
 
     assert "<span>Support<small>Group ID: support-1</small></span>" in page

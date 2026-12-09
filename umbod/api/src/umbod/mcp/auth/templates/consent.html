@@ -40,6 +40,14 @@
     }
     h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
     .lede { display: flex; align-items: flex-start; gap: .35rem; margin: .35rem 0 0; font-size: .875rem; overflow-wrap: anywhere; }
+    .account {
+      margin: .875rem 0 0;
+      padding: .6rem .875rem;
+      border-radius: .65rem;
+      background: var(--admin-accent-soft);
+      font-size: 1.125rem;
+      overflow-wrap: anywhere;
+    }
     .logo-mark { width: 1rem; height: 1rem; margin-top: .125rem; flex: none; object-fit: contain; }
     a { color: var(--admin-accent); }
     .verified {
@@ -132,6 +140,10 @@
       <p class="verified"><span aria-hidden="true">✓</span> Verified domain: <strong>{{ verified_domain }}</strong></p>
       {% endif %}
     </header>
+
+    {% if action %}
+    <p class="account">{% if account_label %}Signed in as <strong>{{ account_label }}</strong>{% else %}Account details unavailable{% endif %}</p>
+    {% endif %}
 
     <section class="permissions" aria-labelledby="permissions-title">
       <h2 id="permissions-title">Permissions requested</h2>

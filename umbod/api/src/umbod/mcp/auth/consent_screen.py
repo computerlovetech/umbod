@@ -56,7 +56,7 @@ class _GroupOption:
 
 def create_umbod_consent_html(*args: object, **options: object) -> str:
     inputs, display_options = _consent_arguments(args, options)
-    return _render_consent(inputs, display_options, "", ())
+    return _render_consent(inputs, display_options, "", (), "")
 
 
 def install_umbod_consent_screen() -> None:
@@ -90,11 +90,13 @@ def _render_consent(
     options: dict[str, object],
     action: str,
     groups: tuple[_GroupOption, ...],
+    account_label: str,
 ) -> str:
     return _TEMPLATE.render(
         inputs=inputs,
         action=action,
         groups=groups,
+        account_label=account_label,
         permissions=_permission_labels(inputs.scopes),
         title=_string_option(options.get("title"), "") or "Umbod Access Request",
         client_name=_string_option(options.get("client_name"), "") or inputs.client_id,
@@ -124,6 +126,8 @@ def create_group_consent_html(
     action: str,
     choices: tuple[ConsentGroupChoice, ...],
     display_options: dict[str, object],
+    *,
+    account_label: str,
 ) -> str:
     label_counts = Counter(choice.label for choice in choices)
     groups = tuple(
@@ -134,7 +138,7 @@ def create_group_consent_html(
         )
         for choice in choices
     )
-    return _render_consent(inputs, display_options, action, groups)
+    return _render_consent(inputs, display_options, action, groups, account_label)
 
 
 def _string_option(value: object, fallback: str) -> str:
