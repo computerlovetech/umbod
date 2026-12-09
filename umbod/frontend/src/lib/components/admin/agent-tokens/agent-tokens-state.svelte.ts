@@ -4,6 +4,7 @@ import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
 import type { SelectOption } from '#lib/components/admin/shared/select-state.svelte.js';
 import { defaultTokenExpiration, isTokenExpirationChoice, timestampForTokenExpiration, tokenExpirationOptions, type TokenExpirationChoice } from '#lib/components/shared/token-expiration.js';
+import { formText } from '#lib/admin/form-data-text.js';
 
 type TokenDialog =
   | { kind: 'closed' | 'create' }
@@ -90,7 +91,7 @@ export class AgentTokensState {
       });
       return;
     }
-    const display_name = String(fields.get('display_name') ?? '').trim();
+    const display_name = formText(fields, 'display_name').trim();
     const group_id = this.selectedGroup;
     if (!display_name || !this.groups.some((group) => group.group_id === group_id)) {
       this.error = 'Enter an agent name and select a group.';

@@ -1,5 +1,6 @@
 import { InMemoryPublicConfigurationProvider } from './infrastructure/public-configuration';
 import { describe, expect, test, vi } from 'vitest';
+import { fetchUrl } from './infrastructure/fetch.test-support';
 import { HttpError, SchemaValidationError, browserTransport, type Transport, type TransportRequest } from './infrastructure/transport';
 import { createOpenApiConnectorRequestSchema, openApiConnectorListResponseSchema, openApiConnectorSchema } from './openapi-connectors';
 import {
@@ -108,7 +109,7 @@ describe('OpenApiConnectorsApi connector-list contract', () => {
 
   test('maps publication status and available actions defensively', async () => {
     const fetch = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
+      const url = fetchUrl(input);
       if (url.endsWith('/tools')) {
         return new Response(JSON.stringify({ tools: [] }), { status: 200 });
       }
@@ -135,7 +136,7 @@ describe('OpenApiConnectorsApi connector-list contract', () => {
       ]
     };
     const fetch = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
+      const url = fetchUrl(input);
       if (url.endsWith('/tools')) return new Response(JSON.stringify(tools), { status: 200 });
       return new Response(JSON.stringify({ connectors: [connectorSummaryFixture()] }), { status: 200 });
     }) as typeof globalThis.fetch;

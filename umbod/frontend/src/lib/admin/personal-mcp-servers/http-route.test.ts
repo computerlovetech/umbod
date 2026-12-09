@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { fetchUrl, parseJsonText } from '../infrastructure/fetch.test-support';
 import { AdminApi } from '../infrastructure/admin-api';
 import { browserTransport, SchemaValidationError } from '../infrastructure/transport';
 import { InMemoryPublicConfigurationProvider } from '../infrastructure/public-configuration';
@@ -8,7 +9,7 @@ import type { PersonalSettings } from './domain/schemas';
 
 function harness(response: (path: string, init: RequestInit) => unknown): { api: AdminApi; request: ReturnType<typeof vi.fn<typeof fetch>> } {
   const request = vi.fn<typeof fetch>(async (input, init) => {
-    const body = response(String(input), init ?? {});
+    const body = response(fetchUrl(input), init ?? {});
     return body === undefined ? new Response(null, { status: 204 }) : Response.json(body, { status: init?.method === 'POST' ? 201 : 200 });
   });
   return { api: new AdminApi(browserTransport({ fetch: request, configuration: new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp' }) })), request };
@@ -20,8 +21,8 @@ describe('personal server HTTP port contract', () => {
     const port: PersonalServerAdministration = api.personalServers;
     expect(await port.get('personal')).toEqual(serverFixture());
     expect(await port.policy('personal')).toEqual(policyFixture());
-    expect(request.mock.calls.every(([path]) => String(path).startsWith('/api/admin/'))).toBe(true);
-    expect(request.mock.calls.some(([path]) => String(path).includes('/api/api'))).toBe(false);
+    expect(request.mock.calls.every(([path]) => fetchUrl(path).startsWith('/api/admin/'))).toBe(true);
+    expect(request.mock.calls.some(([path]) => fetchUrl(path).includes('/api/api'))).toBe(false);
   });
   test.each<PersonalSettings['client']>([
     { kind: 'dynamic_public' },
@@ -37,14 +38,14 @@ describe('personal server HTTP port contract', () => {
     const [path, init] = request.mock.calls[0];
     expect(path).toBe('/api/admin/connectors/mcp/personal-oauth');
     expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual({ ...input, configuration: { ...input.configuration, oauth_configuration: { requested_scopes: ['A', 'z'], client } } });
+    expect(parseJsonText(init?.body)).toEqual({ ...input, configuration: { ...input.configuration, oauth_configuration: { requested_scopes: ['A', 'z'], client } } });
   });
   test('sends a complete revision-checked policy replacement with an encoded identifier', async () => {
     const { api, request } = harness((path) => path.endsWith('/personal-oauth') ? { ...policyFixture('a b'), revision: 'r2' } : { ...serverFixture(), connector_id: 'a b' });
     await api.personalServers.replacePolicy('a b', { expected_revision: 'r1', settings: { requested_scopes: ['read'], client: { kind: 'dynamic_public' } } });
     const writes = request.mock.calls.filter(([, init]) => init?.method !== 'GET');
     expect(writes.map(([path, init]) => [init?.method, path])).toEqual([['PUT', '/api/admin/connectors/mcp/a%20b/personal-oauth']]);
-    expect(JSON.parse(String(writes[0][1]?.body))).toEqual({ expected_revision: 'r1', settings: { requested_scopes: ['read'], client: { kind: 'dynamic_public' } } });
+    expect(parseJsonText(writes[0][1]?.body)).toEqual({ expected_revision: 'r1', settings: { requested_scopes: ['read'], client: { kind: 'dynamic_public' } } });
   });
   test.each(['https://user:secret@provider.test/mcp', 'https://@provider.test/mcp', 'https://provider.test/mcp#fragment', 'https://provider.test:0/mcp'])('invalid endpoint %s fails before network', async (endpoint) => {
     const { api, request } = harness(() => serverFixture());
@@ -86,7 +87,7 @@ describe('personal server HTTP port contract', () => {
     for (const operation of operations) await expect(operation()).rejects.toMatchObject({ direction: 'inbound' });
     expect(request).toHaveBeenCalledTimes(operations.length);
     expect(request.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
-    expect(request.mock.calls.every(([path]) => String(path).endsWith('/mcp/personal'))).toBe(true);
+    expect(request.mock.calls.every(([path]) => fetchUrl(path).endsWith('/mcp/personal'))).toBe(true);
   });
   test.each(['shared', 'personal'] as const)('generic publication, withdrawal and deletion support %s through common endpoints', async (mode) => {
     const { api, request } = harness((path, init) => {

@@ -1,4 +1,5 @@
 import { resolve } from '$app/paths';
+import { formText, hasFileInTextField } from '../form-data-text';
 import type { ResolvedPathname } from '$app/types';
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
@@ -19,26 +20,30 @@ function presentActionFailure(error: unknown, action: string) {
   return operationFailure(presented.statusCode, presented.data);
 }
 
+function invalidConnector(): ReturnType<typeof operationFailure> {
+  return operationFailure(422, { status: 'invalid', message: 'Choose a connector.' });
+}
+
 function connectorFields(data: FormData) {
-  const submittedPath = String(data.get('publicPath') ?? '').trim();
+  const submittedPath = formText(data, 'publicPath').trim();
   const publicPath = submittedPath.startsWith('/mcp/proxies/') ? submittedPath : `/mcp/proxies/${submittedPath.replace(/^\/+/, '')}`;
   return {
-    display_name: String(data.get('displayName') ?? '').trim(),
-    tool_name_prefix: String(data.get('toolNamePrefix') ?? '').trim(),
-    capability_description: String(data.get('capabilityDescription') ?? '').trim(),
-    endpoint_url: String(data.get('endpointUrl') ?? '').trim(),
+    display_name: formText(data, 'displayName').trim(),
+    tool_name_prefix: formText(data, 'toolNamePrefix').trim(),
+    capability_description: formText(data, 'capabilityDescription').trim(),
+    endpoint_url: formText(data, 'endpointUrl').trim(),
     public_path: publicPath
   };
 }
 
 function createConnectorInput(data: FormData): DownstreamMcpConnectorCreateInput | null {
-  const requestedMode = String(data.get('authMode') ?? 'none');
+  const requestedMode = formText(data, 'authMode', 'none');
   if (requestedMode !== 'none' && requestedMode !== 'static_bearer') return null;
   const authMode = requestedMode;
   const { endpoint_url, ...metadata } = connectorFields(data);
-  const headerType = String(data.get('headerType') ?? 'bearer');
+  const headerType = formText(data, 'headerType', 'bearer');
   const configuration = authMode === 'static_bearer'
-    ? { endpoint_url, auth_mode: 'static_bearer' as const, header_type: headerType, custom_header_name: headerType === 'custom' ? String(data.get('customHeaderName') ?? '') : null, bearer_token: String(data.get('bearerToken') ?? '') }
+    ? { endpoint_url, auth_mode: 'static_bearer' as const, header_type: headerType, custom_header_name: headerType === 'custom' ? formText(data, 'customHeaderName') : null, bearer_token: formText(data, 'bearerToken') }
     : { endpoint_url, auth_mode: authMode, header_type: null, custom_header_name: null, bearer_token: null };
   const candidate = {
     metadata,
@@ -50,28 +55,29 @@ function createConnectorInput(data: FormData): DownstreamMcpConnectorCreateInput
 }
 
 function updateConnectorInput(data: FormData) {
-  const requestedMode = String(data.get('authMode') ?? 'none');
+  if (hasFileInTextField(data, 'bearerToken')) return null;
+  const requestedMode = formText(data, 'authMode', 'none');
   if (requestedMode !== 'none' && requestedMode !== 'static_bearer') return null;
   const authMode = requestedMode;
   const fields = connectorFields(data);
   const metadata = downstreamMcpConnectorMetadataPatchSchema.safeParse({ display_name: fields.display_name, tool_name_prefix: fields.tool_name_prefix, capability_description: fields.capability_description, public_path: fields.public_path });
-  const token = String(data.get('bearerToken') ?? '');
-  const headerType = String(data.get('headerType') ?? 'bearer');
-  const configuration = downstreamMcpConnectorConfigurationInputSchema.safeParse(authMode === 'static_bearer' ? { endpoint_url: fields.endpoint_url, auth_mode: 'static_bearer', header_type: headerType, custom_header_name: headerType === 'custom' ? String(data.get('customHeaderName') ?? '') : null, bearer_token: token || null } : { endpoint_url: fields.endpoint_url, auth_mode: authMode, header_type: null, custom_header_name: null, bearer_token: null });
+  const token = formText(data, 'bearerToken');
+  const headerType = formText(data, 'headerType', 'bearer');
+  const configuration = downstreamMcpConnectorConfigurationInputSchema.safeParse(authMode === 'static_bearer' ? { endpoint_url: fields.endpoint_url, auth_mode: 'static_bearer', header_type: headerType, custom_header_name: headerType === 'custom' ? formText(data, 'customHeaderName') : null, bearer_token: token || null } : { endpoint_url: fields.endpoint_url, auth_mode: authMode, header_type: null, custom_header_name: null, bearer_token: null });
   return metadata.success && configuration.success ? { metadata: metadata.data, configuration: configuration.data } : null;
 }
 
 export const downstreamMcpConnectorsOperations: BrowserOperations = {
   create: async (api, data) => {
     const values = {
-      displayName: String(data.get('displayName') ?? '').trim(),
-      toolNamePrefix: String(data.get('toolNamePrefix') ?? '').trim(),
-      capabilityDescription: String(data.get('capabilityDescription') ?? '').trim(),
-      endpointUrl: String(data.get('endpointUrl') ?? '').trim(),
+      displayName: formText(data, 'displayName').trim(),
+      toolNamePrefix: formText(data, 'toolNamePrefix').trim(),
+      capabilityDescription: formText(data, 'capabilityDescription').trim(),
+      endpointUrl: formText(data, 'endpointUrl').trim(),
       publicPath: connectorFields(data).public_path,
-      authMode: String(data.get('authMode') ?? 'none'),
-      headerType: String(data.get('headerType') ?? 'bearer'),
-      customHeaderName: String(data.get('customHeaderName') ?? '')
+      authMode: formText(data, 'authMode', 'none'),
+      headerType: formText(data, 'headerType', 'bearer'),
+      customHeaderName: formText(data, 'customHeaderName')
     };
     const input = createConnectorInput(data);
     if (!input) {
@@ -90,7 +96,8 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     return operationRedirect(location(connector.connector_id));
   },
   configure: async (api, data) => {
-    const connectorId = String(data.get('connectorId') ?? '');
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    const connectorId = formText(data, 'connectorId');
     const input = updateConnectorInput(data);
     if (!input) return operationFailure(422, { status: 'invalid', message: 'Check the configuration values.' });
     try {
@@ -106,31 +113,34 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     return operationRedirect(location(connectorId));
   },
   refresh: async (api, data) => {
-    const id = String(data.get('connectorId') ?? '');
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    const id = formText(data, 'connectorId');
     let connector;
     try { connector = await api.downstreamMcpConnectors.discover(id); } catch (error) { return presentActionFailure(error, 'Discovery'); }
     if (connector.health.status === 'unhealthy') return operationFailure(422, { status: 'unhealthy', message: connector.health.reason ?? 'Discovery completed but the downstream server is unhealthy.' });
     return operationRedirect(location(id));
   },
   publish: async (api, data) => {
-    const id = String((data).get('connectorId') ?? '');
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    const id = formText(data, 'connectorId');
     try { await api.downstreamMcpConnectors.publish(id); } catch (error) { return presentActionFailure(error, 'Publication'); }
     return operationRedirect(location(id));
   },
   unpublish: async (api, data) => {
-    const id = String((data).get('connectorId') ?? '');
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    const id = formText(data, 'connectorId');
     try { await api.downstreamMcpConnectors.unpublish(id); } catch (error) { return presentActionFailure(error, 'Unpublication'); }
     return operationRedirect(location(id));
   },
   saveToolActivations: async (api, data) => {
-    const connectorId = String(data.get('connectorId') ?? '');
+    const connectorId = formText(data, 'connectorId');
     let candidate: unknown;
-    try { candidate = JSON.parse(String(data.get('toolActivations') ?? '')); }
+    try { candidate = JSON.parse(formText(data, 'toolActivations')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Tool activation changes are invalid.' }); }
     const activationTools = typeof candidate === 'object' && candidate !== null && 'tools' in candidate && Array.isArray(candidate.tools) ? candidate.tools : [];
     const parsed = activationTools.length > 0 ? downstreamMcpToolActivationBatchRequestSchema.safeParse(candidate) : null;
     let policyCandidate: unknown;
-    try { policyCandidate = JSON.parse(String(data.get('invocationPolicies') ?? '')); }
+    try { policyCandidate = JSON.parse(formText(data, 'invocationPolicies')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Invocation policy changes are invalid.' }); }
     const policyTools = typeof policyCandidate === 'object' && policyCandidate !== null && 'tools' in policyCandidate && Array.isArray(policyCandidate.tools) ? policyCandidate.tools : [];
     const policies = policyTools.length > 0 ? invocationPolicyBatchUpdateRequestSchema.safeParse(policyCandidate) : null;
@@ -170,9 +180,9 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     }
   },
   savePromptActivations: async (api, data) => {
-    const connectorId = String(data.get('connectorId') ?? '');
+    const connectorId = formText(data, 'connectorId');
     let candidate: unknown;
-    try { candidate = JSON.parse(String(data.get('promptActivations') ?? '')); }
+    try { candidate = JSON.parse(formText(data, 'promptActivations')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Prompt activation changes are invalid.' }); }
     const prompts = Array.isArray(candidate) ? candidate : [];
     const parsed = promptActivationBatchRequestSchema.safeParse({ prompts });
@@ -197,9 +207,9 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     }
   },
   saveResourceActivations: async (api, data) => {
-    const connectorId = String(data.get('connectorId') ?? '');
+    const connectorId = formText(data, 'connectorId');
     let candidate: unknown;
-    try { candidate = JSON.parse(String(data.get('resourceActivations') ?? '')); }
+    try { candidate = JSON.parse(formText(data, 'resourceActivations')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Resource activation changes are invalid.' }); }
     const resources = Array.isArray(candidate) ? candidate : [];
     const parsed = resourceActivationBatchRequestSchema.safeParse({ resources });
@@ -228,7 +238,8 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     }
   },
   delete: async (api, data) => {
-    const id = String((data).get('connectorId') ?? '');
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    const id = formText(data, 'connectorId');
     let nextConnectorId: string | undefined;
     try {
       await api.downstreamMcpConnectors.delete(id);

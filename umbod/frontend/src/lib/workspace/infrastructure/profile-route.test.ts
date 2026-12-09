@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { fetchUrl } from '#lib/admin/infrastructure/fetch.test-support.js';
 import { browserTransport, type Transport, type TransportRequest } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryPublicConfigurationProvider } from '#lib/admin/infrastructure/public-configuration.js';
 import { workspaceProfileSchema } from '../domain/profile';
@@ -35,7 +36,7 @@ describe('workspace profile transport', () => {
     expect(access.adminAccess).toBe('denied');
     expect(workspaceNavigation(access.adminAccess === 'allowed').some((item) => item.href.startsWith('/admin'))).toBe(false);
     expect(request).toHaveBeenCalledExactlyOnceWith(apiBaseUrl.replace(/\/$/, '') + '/me/profile', expect.objectContaining({ method: 'GET', credentials: 'same-origin' }));
-    expect(request.mock.calls.some(([url]) => String(url).includes('/admin/users'))).toBe(false);
+    expect(request.mock.calls.some(([url]) => fetchUrl(url).includes('/admin/users'))).toBe(false);
     access.dispose();
   });
 

@@ -1,4 +1,5 @@
 import { resolve } from '$app/paths';
+import { formText, hasFileInTextField } from '../form-data-text';
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { promptActivationBatchRequestSchema, resourceActivationBatchRequestSchema } from '#lib/admin/capability-catalogs.js';
 import { isOperationalError } from '#lib/admin/infrastructure/transport.js';
@@ -16,13 +17,19 @@ type ConnectorConfigurationActionInput = {
 };
 
 export const connectorsOperations: BrowserOperations = {
-  publish: async (api, data) => publishConnector(api.connectors, String(data.get('connectorId') ?? '')),
-  unpublish: async (api, data) => unpublishConnector(api.connectors, String(data.get('connectorId') ?? '')),
+  publish: async (api, data) => {
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    return publishConnector(api.connectors, formText(data, 'connectorId'));
+  },
+  unpublish: async (api, data) => {
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    return unpublishConnector(api.connectors, formText(data, 'connectorId'));
+  },
   saveToolActivations: async (api, data) => {
-    const connectorId = String(data.get('connectorId') ?? '');
+    const connectorId = formText(data, 'connectorId');
     let activations: unknown;
     let policies: unknown;
-    try { activations = JSON.parse(String(data.get('toolActivations') ?? '')); policies = JSON.parse(String(data.get('invocationPolicies') ?? '')); } catch { return operationFailure(422, { status: 'invalid', message: 'Tool changes are invalid.' }); }
+    try { activations = JSON.parse(formText(data, 'toolActivations')); policies = JSON.parse(formText(data, 'invocationPolicies')); } catch { return operationFailure(422, { status: 'invalid', message: 'Tool changes are invalid.' }); }
     const activationTools = Array.isArray(activations)
       ? activations.map((tool: unknown) => isActivationRecord(tool)
         ? { tool_id: tool.operationName, activation_status: tool.activationStatus }
@@ -61,9 +68,9 @@ export const connectorsOperations: BrowserOperations = {
     }
   },
   savePromptActivations: async (api, data) => {
-    const connectorId = String(data.get('connectorId') ?? '');
+    const connectorId = formText(data, 'connectorId');
     let activations: unknown;
-    try { activations = JSON.parse(String(data.get('promptActivations') ?? '')); }
+    try { activations = JSON.parse(formText(data, 'promptActivations')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Prompt changes are invalid.' }); }
     const prompts = Array.isArray(activations)
       ? activations.map((item: unknown) => isActivationRecord(item)
@@ -92,9 +99,9 @@ export const connectorsOperations: BrowserOperations = {
     }
   },
   saveResourceActivations: async (api, data) => {
-    const connectorId = String(data.get('connectorId') ?? '');
+    const connectorId = formText(data, 'connectorId');
     let activations: unknown;
-    try { activations = JSON.parse(String(data.get('resourceActivations') ?? '')); }
+    try { activations = JSON.parse(formText(data, 'resourceActivations')); }
     catch { return operationFailure(422, { status: 'invalid', message: 'Resource changes are invalid.' }); }
     const resources = Array.isArray(activations)
       ? activations.map((item: unknown) => isActivationRecord(item)
@@ -127,6 +134,7 @@ export const connectorsOperations: BrowserOperations = {
     }
   },
   checkConfiguration: async (api, data) => {
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
     const { connectorId, configuration, values } = connectorConfigurationActionInput(data);
     const result = await checkConnectorConfiguration(api.connectors, connectorId, configuration);
 
@@ -141,12 +149,14 @@ export const connectorsOperations: BrowserOperations = {
     return { status: 'failed', connectorId, errorMessage: result.errorMessage, values };
   },
   saveConfigurationAndReturn: async (api, data) => {
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
     const { connectorId, configuration, values } = connectorConfigurationActionInput(data);
     const result = await saveConnectorConfiguration(api.connectors, connectorId, configuration);
     if (result.status === 'failed') return { status: 'failed', connectorId, errorMessage: result.errorMessage, values };
     return operationRedirect(resolve(`admin/connectors?configured=${encodeURIComponent(connectorId)}`));
   },
   saveConfiguration: async (api, data) => {
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
     const { connectorId, configuration, values } = connectorConfigurationActionInput(data);
     const result = await saveConnectorConfiguration(api.connectors, connectorId, configuration);
 
@@ -158,12 +168,16 @@ export const connectorsOperations: BrowserOperations = {
   }
 };
 
+function invalidConnector(): ReturnType<typeof operationFailure> {
+  return operationFailure(422, { status: 'invalid', message: 'Choose a connector.' });
+}
+
 function isActivationRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
 function connectorConfigurationActionInput(formData: FormData): ConnectorConfigurationActionInput {
-  const connectorId = String(formData.get('connectorId') ?? '');
+  const connectorId = formText(formData, 'connectorId');
   const secretFields = getSecretFields(formData);
   return {
     connectorId,

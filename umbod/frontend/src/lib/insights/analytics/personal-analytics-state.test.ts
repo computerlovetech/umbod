@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { fetchUrl, parseJsonText } from '#lib/admin/infrastructure/fetch.test-support.js';
 import { logCountQuerySchema, type LogCountQuery, type LogCountResponse } from '#lib/admin/analytics/domain/schemas.js';
 import { InMemoryPublicConfigurationProvider } from '#lib/admin/infrastructure/public-configuration.js';
 import { browserTransport } from '#lib/admin/infrastructure/transport.js';
@@ -24,8 +25,8 @@ describe('personal log analytics', (): void => {
         method: 'POST', credentials: 'same-origin', redirect: 'error',
         headers: { 'X-Umbod-Web-Request': '1', 'content-type': 'application/json' }
       });
-      const query = logCountQuerySchema.parse(JSON.parse(String(init?.body)));
-      calls.push({ url: String(input), query });
+      const query = logCountQuerySchema.parse(parseJsonText(init?.body));
+      calls.push({ url: fetchUrl(input), query });
       return Response.json({
         rows: [{
           bucket: { kind: 'none' },

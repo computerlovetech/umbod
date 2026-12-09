@@ -2,12 +2,14 @@ import { approvedHostnameSchema, importOpenApiCatalogUrlRequestSchema, normalize
 import type { ToastApi } from '#lib/components/feedback/index.js';
 import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
 import { isOperationalError } from '#lib/admin/infrastructure/transport.js';
+import { formText } from '#lib/admin/form-data-text.js';
 
 export type OpenApiSetupMode = 'create' | 'configure';
 export type OpenApiAuthenticationType = 'none' | 'bearer';
 export type OpenApiImportMode = 'file' | 'url';
 
 type Specification = Record<string, unknown>;
+type OpenApiSetupSource = { kind: 'file'; file: File } | { kind: 'url'; document: string };
 
 function objectRecord(value: unknown): Specification | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Specification : undefined;
@@ -35,7 +37,7 @@ function declaredServers(document: Specification): string[] | undefined {
 export class OpenApiConnectorSetupState {
   #step = $state<1 | 2 | 3>(1);
   #servers = $state<string[]>([]);
-  #source: { kind: 'file'; file: File } | { kind: 'url'; document: string } | undefined;
+  #source: OpenApiSetupSource | undefined;
   #sourceAttempt = 0;
 
   get step(): 1 | 2 | 3 { return this.#step; }
@@ -200,22 +202,19 @@ export class OpenApiConnectorSetupState {
     const attempt = ++this.#sourceAttempt;
     this.beginSubmit();
     this.urlError = '';
+    const source = await this.reviewedSource(formData, attempt);
     let document: Specification | undefined;
-    if (this.importMode === 'url') {
-      if (await this.prepareSource(formData, () => attempt === this.#sourceAttempt)) {
-        document = objectRecord(JSON.parse(String(formData.get('document'))));
-      }
-    } else {
-      formData.set('importMode', 'file');
-      const file = formData.get('file');
-      if (file instanceof File && file.name.toLowerCase().endsWith('.json') && file.type === 'application/json' && file.size <= OPEN_API_CATALOG_FILE_MAX_BYTES) {
-        try { document = objectRecord(JSON.parse(await file.text())); } catch { document = undefined; }
+    if (source) {
+      try {
+        document = objectRecord(JSON.parse(source.kind === 'file' ? await source.file.text() : source.document));
+      } catch {
+        document = undefined;
       }
     }
     if (attempt !== this.#sourceAttempt) return;
     this.submitting = false;
     const info = objectRecord(document?.info);
-    if (!document || !info || !objectRecord(document.paths) || typeof document.openapi !== 'string' || !/^3\.[01]\./.test(document.openapi)) {
+    if (!source || !document || !info || !objectRecord(document.paths) || typeof document.openapi !== 'string' || !/^3\.[01]\./.test(document.openapi)) {
       this.urlError ||= 'Choose an OpenAPI 3.0 or 3.1 JSON specification with info and paths (up to 10 MB).';
       return;
     }
@@ -224,8 +223,7 @@ export class OpenApiConnectorSetupState {
       this.urlError = 'Use absolute HTTPS server URLs without credentials or variables in the specification.';
       return;
     }
-    const file = formData.get('file');
-    this.#source = file instanceof File ? { kind: 'file', file } : { kind: 'url', document: String(formData.get('document')) };
+    this.#source = source;
     this.#servers = servers;
     this.approvedHostname = servers.length === 1 ? new URL(servers[0]).hostname : '';
     if (!this.#displayNameEdited) {
@@ -256,6 +254,18 @@ export class OpenApiConnectorSetupState {
     formData.set('approvedHostname', this.approvedHostname);
     return true;
   };
+
+  private async reviewedSource(formData: FormData, attempt: number): Promise<OpenApiSetupSource | undefined> {
+    if (!await this.prepareSource(formData, () => attempt === this.#sourceAttempt)) return undefined;
+    if (formData.get('importMode') === 'url') {
+      const document = formText(formData, 'document');
+      return document ? { kind: 'url', document } : undefined;
+    }
+    const file = formData.get('file');
+    return file instanceof File && file.name.toLowerCase().endsWith('.json') && file.type === 'application/json' && file.size <= OPEN_API_CATALOG_FILE_MAX_BYTES
+      ? { kind: 'file', file }
+      : undefined;
+  }
 
   private async prepareSource(formData: FormData, active: () => boolean): Promise<boolean> {
     const fail = (message: string): false => {

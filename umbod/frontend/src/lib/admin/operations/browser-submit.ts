@@ -10,6 +10,7 @@ import { openApiConnectorsOperations } from './openapi-connectors';
 import { groupPermissionsOperations } from './group-permissions';
 import { OperationFailure, OperationRedirect, type BrowserOperations } from './contracts';
 import { operationState, type FeedbackOwner } from './operation-state.svelte';
+import { formText } from '../form-data-text';
 
 export type BrowserOperationResult =
   | { type: 'success' | 'failure'; status: number; data: Record<string, unknown> }
@@ -83,7 +84,7 @@ export function createBrowserSubmit(dependencies: BrowserSubmitDependencies): Br
       try {
         const submitter = event.submitter;
         const formData = new FormData(form, submitter);
-        owner.connectorId = String(formData.get('connectorId') ?? '') || undefined;
+        owner.connectorId = formText(formData, 'connectorId') || undefined;
         let cancelled = false;
         try {
           after = await currentCallback?.({ formData, formElement: form, submitter, cancel: () => { cancelled = true; }, onComplete: (cleanup) => cleanups.push(cleanup) });

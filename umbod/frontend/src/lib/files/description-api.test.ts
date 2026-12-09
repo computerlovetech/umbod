@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { parseJsonText } from '#lib/admin/infrastructure/fetch.test-support.js';
 import { browserTransport } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryPublicConfigurationProvider } from '#lib/admin/infrastructure/public-configuration.js';
 import { FilesApi } from './infrastructure/files-api';
@@ -26,7 +27,7 @@ describe('description API contract', (): void => {
     ]);
     expect(request.mock.calls[0][1]?.signal).toBe(signal);
     expect(new Headers(request.mock.calls[1][1]?.headers).get('If-Match')).toBe('"1"');
-    expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toEqual({ metadata: { attributes: { description: '' } } });
+    expect(parseJsonText(request.mock.calls[1][1]?.body)).toEqual({ metadata: { attributes: { description: '' } } });
   });
 
   test('validates outgoing descriptions and incoming authority and nodes', async (): Promise<void> => {
@@ -88,6 +89,6 @@ describe('description API contract', (): void => {
   test('HTTP upload forwards description in session metadata', async (): Promise<void> => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}, { status: 403 }));
     await expect(http(request).filesystem.uploadFile(rootId, { file: new File([], 'file'), name: 'file', description: 'Read me' })).rejects.toBeDefined();
-    expect(JSON.parse(String(request.mock.calls[0][1]?.body)).metadata.attributes).toEqual({ description: 'Read me' });
+    expect(parseJsonText(request.mock.calls[0][1]?.body)).toHaveProperty(['metadata', 'attributes'], { description: 'Read me' });
   });
 });

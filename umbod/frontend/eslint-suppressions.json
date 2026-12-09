@@ -45,9 +45,6 @@
     }
   },
   "src/lib/admin/connectors-api.spec.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 9
     }
@@ -68,9 +65,6 @@
     }
   },
   "src/lib/admin/group-permissions-api.spec.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 5
-    },
     "@typescript-eslint/require-await": {
       "count": 10
     }
@@ -101,9 +95,6 @@
     }
   },
   "src/lib/admin/openapi-connectors-api.spec.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 2
-    },
     "@typescript-eslint/require-await": {
       "count": 4
     }
@@ -116,26 +107,6 @@
   "src/lib/admin/operations/browser-submit.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 3
-    }
-  },
-  "src/lib/admin/operations/browser-submit.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    }
-  },
-  "src/lib/admin/operations/connectors.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 10
-    }
-  },
-  "src/lib/admin/operations/downstream-mcp-connectors.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 32
-    }
-  },
-  "src/lib/admin/operations/openapi-connectors.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 14
     }
   },
   "src/lib/admin/operations/operations.test.ts": {
@@ -154,9 +125,6 @@
     }
   },
   "src/lib/admin/personal-mcp-servers/http-route.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 6
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -248,11 +216,6 @@
     },
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 8
-    }
-  },
-  "src/lib/components/admin/agent-tokens/agent-tokens-state.svelte.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
     }
   },
   "src/lib/components/admin/agent-tokens/agent-tokens.dom.test.ts": {
@@ -466,17 +429,11 @@
     }
   },
   "src/lib/components/admin/openapi-connectors/openapi-connector-setup-state.svelte.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 2
-    },
     "svelte/prefer-svelte-reactivity": {
       "count": 3
     }
   },
   "src/lib/components/admin/openapi-connectors/openapi-connector-setup-state.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 5
     }
@@ -857,19 +814,6 @@
       "count": 1
     }
   },
-  "src/lib/files/description-api.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 1
-    }
-  },
-  "src/lib/files/files-api.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    }
-  },
   "src/lib/files/infrastructure/in-memory-api.test-support.ts": {
     "@typescript-eslint/require-await": {
       "count": 7
@@ -978,16 +922,6 @@
       "count": 1
     }
   },
-  "src/lib/files/update-node-api.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    }
-  },
-  "src/lib/files/upload-session.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    }
-  },
   "src/lib/identity-directory/api.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 2
@@ -1014,9 +948,6 @@
     }
   },
   "src/lib/insights/analytics/personal-analytics-state.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 2
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }
@@ -1073,9 +1004,6 @@
     }
   },
   "src/lib/workspace/infrastructure/profile-route.test.ts": {
-    "@typescript-eslint/no-base-to-string": {
-      "count": 1
-    },
     "@typescript-eslint/require-await": {
       "count": 1
     }

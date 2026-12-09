@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { parseJsonText } from '#lib/admin/infrastructure/fetch.test-support.js';
 import { browserTransport, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryPublicConfigurationProvider } from '#lib/admin/infrastructure/public-configuration.js';
 import { beginUploadSchema, rawUploadSchema, uploadSessionSchema, type SingleUploadTransfer, type UploadSession } from './domain/schemas';
@@ -64,7 +65,7 @@ describe('upload session contract', () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(Response.json(node, { status: 201 }));
     await client(request).filesystem.uploadFile(rootId, selected);
-    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({ name: 'empty', metadata: { content_type: 'application/octet-stream', attributes: {} }, size_bytes: 0 });
+    expect(parseJsonText(request.mock.calls[0][1]?.body)).toEqual({ name: 'empty', metadata: { content_type: 'application/octet-stream', attributes: {} }, size_bytes: 0 });
     expect(request.mock.calls[1][1]?.body).toBe(selected.file);
   });
 

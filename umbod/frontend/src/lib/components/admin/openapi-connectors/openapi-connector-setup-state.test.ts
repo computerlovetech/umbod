@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { parseJsonText } from '#lib/admin/infrastructure/fetch.test-support.js';
 import { OpenApiConnectorSetupState } from './openapi-connector-setup-state.svelte';
 
 vi.mock('#lib/admin/infrastructure/public-configuration.js', () => ({
@@ -57,7 +58,7 @@ describe('OpenApiConnectorSetupState', () => {
     expect(formData.get('approvedHostname')).toBe('api.example.net');
     expect(request).toHaveBeenCalledTimes(1);
     expect(formData.get('importMode')).toBe('url');
-    expect(JSON.parse(String(formData.get('document')))).toMatchObject({ openapi: '3.1.0' });
+    expect(parseJsonText(formData.get('document'))).toMatchObject({ openapi: '3.1.0' });
     expect(request).toHaveBeenCalledWith('https://example.com/openapi.json', {
       method: 'GET',
       credentials: 'omit',

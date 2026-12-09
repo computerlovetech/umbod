@@ -1,5 +1,6 @@
 import { InMemoryPublicConfigurationProvider } from './infrastructure/public-configuration';
 import { describe, expect, test, vi } from 'vitest';
+import { parseJsonText } from './infrastructure/fetch.test-support';
 import { browserTransport, type Transport, type TransportRequest } from './infrastructure/transport';
 import { connectorApiResponseSchema, connectorDetailApiResponseSchema } from './connectors';
 import {
@@ -168,7 +169,7 @@ describe('saveToolActivations', () => {
     expect(result).toEqual({ status: 'saved', connectorId: 'c1' });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][0]).toContain('/admin/connectors/catalog/c1/tools/activation');
-    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual({
+    expect(parseJsonText(fetch.mock.calls[0][1]?.body)).toEqual({
       tools: [
         { tool_id: 'first', activation_status: 'enabled' },
         { tool_id: 'second', activation_status: 'disabled' }

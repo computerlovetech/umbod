@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { parseJsonText } from '#lib/admin/infrastructure/fetch.test-support.js';
 import { z } from 'zod';
 import { browserTransport, AuthenticationRequiredError, HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryPublicConfigurationProvider } from '#lib/admin/infrastructure/public-configuration.js';
@@ -146,7 +147,7 @@ describe('filesystem upload HTTP boundary', () => {
       ['/api/me/filesystem/nodes/' + rootId + '/uploads', 'POST'],
       [session().transfer.url, 'PUT'], [session().complete_url, 'POST']
     ]);
-    expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({
+    expect(parseJsonText(request.mock.calls[0][1]?.body)).toEqual({
       name: 'Chosen.txt', metadata: { content_type: 'text/plain', attributes: {} }, size_bytes: 5
     });
     const init = request.mock.calls[1][1];

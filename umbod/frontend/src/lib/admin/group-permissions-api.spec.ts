@@ -1,5 +1,6 @@
 import { InMemoryPublicConfigurationProvider } from './infrastructure/public-configuration';
 import { describe, expect, test, vi } from 'vitest';
+import { fetchUrl, parseJsonText } from './infrastructure/fetch.test-support';
 import { browserTransport, type Transport, type TransportRequest } from './infrastructure/transport';
 import {
   GroupPermissionsApi,
@@ -86,7 +87,7 @@ describe('GroupPermissionsApi route contracts', () => {
 describe('loadGroupPermissions', () => {
   test('loads summaries before preloading the first group and targets', async () => {
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
+      const path = fetchUrl(input);
       if (path.endsWith('/groups')) return jsonResponse({ groups: [{ group_id: 'g1', label: 'g1', description: '', revision: 1 }, { group_id: 'g2', label: 'g2', description: '', revision: 1 }] });
       if (path.endsWith('/group-permissions?group_id=g1')) return jsonResponse({ group_id: 'g1', connector_ids: [], capabilities: [] });
       return jsonResponse({ connectors: [], capabilities: [] });
@@ -96,7 +97,7 @@ describe('loadGroupPermissions', () => {
 
     expect(data.groups).toEqual([{ groupId: 'g1', label: 'g1', description: '', revision: 1 }, { groupId: 'g2', label: 'g2', description: '', revision: 1 }]);
     expect(data.preloadedGroup).toEqual({ groupId: 'g1', connectorIds: [], capabilities: [] });
-    expect(fetch.mock.calls.map(([input]) => String(input))).toEqual([
+    expect(fetch.mock.calls.map(([input]) => fetchUrl(input))).toEqual([
       '/api/admin/groups',
       '/api/admin/permissions/group-permissions?group_id=g1',
       '/api/admin/permissions/assignable-targets'
@@ -107,7 +108,7 @@ describe('loadGroupPermissions', () => {
     const url = 'https://example.com/reports.svg';
     const dataUrl = 'data:image/svg+xml;base64,PHN2Zy8+';
     const fetch = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
-      if (String(input) === '/api/admin/permissions/assignable-targets') {
+      if (fetchUrl(input) === '/api/admin/permissions/assignable-targets') {
         return jsonResponse({
           connectors: [
             { connector_id: 'reports', display_name: 'Reports', icon_url: url },
@@ -137,7 +138,7 @@ describe('loadGroupPermissions', () => {
 
   test('keeps blank legacy catalogue identities out of connector selection', async (): Promise<void> => {
     const fetch = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
-      const path = String(input);
+      const path = fetchUrl(input);
       if (path.endsWith('/groups')) return jsonResponse({ groups: [{ group_id: '', label: 'Legacy group', description: '', revision: 1 }, { group_id: ' ', label: 'Legacy group', description: '', revision: 1 }, { group_id: 'valid', label: 'valid', description: '', revision: 1 }] });
       if (path.endsWith('?group_id=valid')) return jsonResponse({ group_id: 'valid', connector_ids: [], capabilities: [] });
       return jsonResponse({ connectors: [], capabilities: [] });
@@ -229,6 +230,6 @@ describe('partial group permission updates', () => {
 
     await expect(updateGroupPermissions(apiFromFetch(fetch), 'g1', changes)).resolves.toEqual({ status: 'saved', groupId: 'g1' });
     expect(fetch.mock.calls[0][0]).toBe('/api/admin/permissions/group-permissions?group_id=g1');
-    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body))).toEqual(changes);
+    expect(parseJsonText(fetch.mock.calls[0][1]?.body)).toEqual(changes);
   });
 });

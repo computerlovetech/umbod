@@ -1,4 +1,5 @@
 import { resolve } from '$app/paths';
+import { formText, hasFileInTextField } from '../form-data-text';
 import type { ResolvedPathname } from '$app/types';
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { openApiSetupRequestSchema, openApiSetupCleanupFailureSchema } from '../openapi-setup';
@@ -22,7 +23,7 @@ function listLocation(connectorId: string, query?: Record<string, string>): Reso
 }
 
 function connectorIdFromForm(data: FormData): string {
-  return String(data.get('connectorId') ?? '').trim();
+  return formText(data, 'connectorId').trim();
 }
 
 function parseApprovedHosts(data: FormData): string[] {
@@ -47,7 +48,8 @@ function setupValues(data: FormData): {
   document: Record<string, unknown> | null;
 } {
   const fileValue = data.get('file');
-  const documentValue = String(data.get('document') ?? '');
+  const authenticationType = formText(data, 'authenticationType');
+  const documentValue = formText(data, 'document');
   let document: Record<string, unknown> | null = null;
   if (documentValue) {
     try {
@@ -58,13 +60,13 @@ function setupValues(data: FormData): {
     }
   }
   return {
-    displayName: String(data.get('displayName') ?? '').trim(),
-    capabilityDescription: String(data.get('capabilityDescription') ?? '').trim(),
-    toolNamePrefix: String(data.get('toolNamePrefix') ?? '').trim(),
+    displayName: formText(data, 'displayName').trim(),
+    capabilityDescription: formText(data, 'capabilityDescription').trim(),
+    toolNamePrefix: formText(data, 'toolNamePrefix').trim(),
     connectorId: connectorIdFromForm(data),
-    authenticationType: ['none', 'bearer'].includes(String(data.get('authenticationType'))) ? String(data.get('authenticationType')) as 'none' | 'bearer' : '',
-    bearerToken: String(data.get('bearerToken') ?? ''),
-    approvedHostname: String(data.get('approvedHostname') ?? '').trim().toLowerCase(),
+    authenticationType: authenticationType === 'none' || authenticationType === 'bearer' ? authenticationType : '',
+    bearerToken: formText(data, 'bearerToken'),
+    approvedHostname: formText(data, 'approvedHostname').trim().toLowerCase(),
     importMode: data.get('importMode') === 'url' ? 'url' : 'file',
     file: fileValue instanceof File && fileValue.size > 0 ? fileValue : null,
     document
@@ -120,7 +122,7 @@ export const openApiConnectorsOperations: BrowserOperations = {
   setup: async (api, data) => {
     const values = setupValues(data);
     const hasSource = values.importMode === 'file' ? Boolean(values.file) : Boolean(values.document);
-    if (!values.displayName || !values.toolNamePrefix || !values.capabilityDescription || !hasSource || !approvedHostnameSchema.safeParse(values.approvedHostname).success || !values.authenticationType || (values.authenticationType === 'bearer' && !values.bearerToken.trim())) {
+    if (!values.displayName || !values.toolNamePrefix || !values.capabilityDescription || !hasSource || hasFileInTextField(data, 'importMode') || !approvedHostnameSchema.safeParse(values.approvedHostname).success || !values.authenticationType || (values.authenticationType === 'bearer' && !values.bearerToken.trim())) {
       return { status: 'invalid', displayName: values.displayName, message: 'Complete all required connector setup fields.' };
     }
     let document: Record<string, unknown> | null;
@@ -144,7 +146,7 @@ export const openApiConnectorsOperations: BrowserOperations = {
       catch { return { status: 'invalid', connectorId: values.connectorId, message: 'Choose a valid JSON object file with JSON content type, no larger than 10 MiB.' }; }
     }
     const replacingCatalog = Boolean(values.document);
-    if (!values.connectorId || !values.authenticationType || (replacingCatalog && !approvedHostnameSchema.safeParse(values.approvedHostname).success)) {
+    if (!values.connectorId || !values.authenticationType || hasFileInTextField(data, 'importMode') || hasFileInTextField(data, 'document') || hasFileInTextField(data, 'bearerToken') || (replacingCatalog && !approvedHostnameSchema.safeParse(values.approvedHostname).success)) {
       return { status: 'invalid', connectorId: values.connectorId, message: 'Configuration values are invalid.' };
     }
     try {
@@ -168,10 +170,14 @@ export const openApiConnectorsOperations: BrowserOperations = {
     const displayName = typeof displayNameValue === 'string' ? displayNameValue : '';
     const toolNamePrefix = typeof toolNamePrefixValue === 'string' ? toolNamePrefixValue : '';
     const capabilityDescription = typeof capabilityDescriptionValue === 'string' ? capabilityDescriptionValue : '';
+    const hasInitialOverride = data.get('initialCapabilityOverride') === 'on';
+    if (hasInitialOverride && hasFileInTextField(data, 'initialCapabilityOverrideDescription')) {
+      return { status: 'invalid', displayName, message: 'Enter a capability description override.' };
+    }
     const result = await createOpenApiConnector(api.openApiConnectors, displayName, toolNamePrefix, capabilityDescription);
     if ('connectorId' in result) {
-      if (data.get('initialCapabilityOverride') === 'on') {
-        const description = String(data.get('initialCapabilityOverrideDescription') ?? '');
+      if (hasInitialOverride) {
+        const description = formText(data, 'initialCapabilityOverrideDescription');
         await api.capabilityDescriptions.set('openapi', result.connectorId, description, 0);
       }
       return operationRedirect(listLocation(result.connectorId));
@@ -249,8 +255,8 @@ export const openApiConnectorsOperations: BrowserOperations = {
   importDocument: async (api, data) => {
     const connectorId = connectorIdFromForm(data);
     const approvedHosts = parseApprovedHosts(data);
-    const url = String(data.get('url') ?? '').trim();
-    const documentRaw = String(data.get('document') ?? '');
+    const url = formText(data, 'url').trim();
+    const documentRaw = formText(data, 'document');
     let document: unknown;
     if (!connectorId) {
       return {
@@ -261,6 +267,9 @@ export const openApiConnectorsOperations: BrowserOperations = {
         message: 'Choose a connector to import into.',
         retryable: false
       };
+    }
+    if (hasFileInTextField(data, 'url') || hasFileInTextField(data, 'document')) {
+      return { status: 'invalid', mode: 'url', connectorId, url, approvedHosts, message: 'Enter the URL and document as text.', retryable: false };
     }
     try {
       document = JSON.parse(documentRaw);
@@ -301,14 +310,14 @@ export const openApiConnectorsOperations: BrowserOperations = {
     const connectorId = connectorIdFromForm(data);
     let candidate: unknown;
     try {
-      candidate = JSON.parse(String(data.get('toolActivations') ?? ''));
+      candidate = JSON.parse(formText(data, 'toolActivations'));
     } catch {
       return operationFailure(422, { status: 'invalid', message: 'Tool activation changes are invalid.' });
     }
     const activationTools = typeof candidate === 'object' && candidate !== null && 'tools' in candidate && Array.isArray(candidate.tools) ? candidate.tools : [];
     const parsed = activationTools.length ? openApiToolActivationBatchRequestSchema.safeParse(candidate) : null;
     let policyCandidate: unknown;
-    try { policyCandidate = JSON.parse(String(data.get('invocationPolicies') ?? '')); } catch { return operationFailure(422, { status: 'invalid', message: 'Invocation policy changes are invalid.' }); }
+    try { policyCandidate = JSON.parse(formText(data, 'invocationPolicies')); } catch { return operationFailure(422, { status: 'invalid', message: 'Invocation policy changes are invalid.' }); }
     const policyTools = typeof policyCandidate === 'object' && policyCandidate !== null && 'tools' in policyCandidate && Array.isArray(policyCandidate.tools) ? policyCandidate.tools : [];
     const policies = policyTools.length ? invocationPolicyBatchUpdateRequestSchema.safeParse(policyCandidate) : null;
     if (!connectorId || (parsed && !parsed.success) || (policies && !policies.success) || (!parsed && !policies)) return operationFailure(422, { status: 'invalid', message: 'Tool changes are invalid.' });

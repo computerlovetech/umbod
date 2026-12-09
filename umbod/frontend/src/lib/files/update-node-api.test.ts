@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { parseJsonText } from '#lib/admin/infrastructure/fetch.test-support.js';
 import { browserTransport } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryPublicConfigurationProvider } from '#lib/admin/infrastructure/public-configuration.js';
 import { FilesApi } from './infrastructure/files-api';
@@ -23,7 +24,7 @@ describe('atomic node updates', (): void => {
     expect(path).toBe('/api/me/filesystem/nodes/' + fileId);
     expect(init?.method).toBe('PATCH');
     expect(new Headers(init?.headers).get('If-Match')).toBe('"1"');
-    expect(JSON.parse(String(init?.body))).toEqual(body);
+    expect(parseJsonText(init?.body)).toEqual(body);
     await expect(api.filesystem.updateNode(fileId, 1, { name: '' })).rejects.toMatchObject({ direction: 'outbound' });
     expect(request).toHaveBeenCalledTimes(1);
   });

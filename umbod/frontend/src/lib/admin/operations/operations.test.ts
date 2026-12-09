@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { AdminApi } from '../infrastructure/admin-api';
 import { AuthenticationRequiredError, HttpError, type Transport, type TransportRequest } from '../infrastructure/transport';
 import { connectorsOperations } from './connectors';
+import { downstreamMcpConnectorsOperations } from './downstream-mcp-connectors';
 import { groupPermissionsOperations } from './group-permissions';
 import { openApiConnectorsOperations } from './openapi-connectors';
 import { OperationFailure, OperationRedirect } from './contracts';
@@ -58,6 +59,27 @@ describe('typed browser administration operations', () => {
     expect(await openApiConnectorsOperations.setup(new AdminApi(transport), data)).toBeInstanceOf(OperationRedirect);
     expect(transport.requests[0].body).toMatchObject({ document: { openapi: '3.1.0', paths: {} } });
   });
+  test('rejects a file-valued OpenAPI authentication type before creating a connector', async (): Promise<void> => {
+    const transport = new InMemoryOperationTransport([]);
+    const data = setupForm();
+    data.set('authenticationType', new File(['http_bearer'], 'auth.txt'));
+    expect(await openApiConnectorsOperations.setup(new AdminApi(transport), data)).toMatchObject({ status: 'invalid' });
+    expect(transport.requests).toHaveLength(0);
+  });
+  test.each(['url', 'document'])('rejects a file-valued OpenAPI %s before importing a catalog', async (field): Promise<void> => {
+    const transport = new InMemoryOperationTransport([]);
+    const data = form({ connectorId: 'billing', url: 'https://api.example.test/openapi.json', document: '{"openapi":"3.1.0","paths":{}}', approved_hosts: 'api.example.test' });
+    data.set(field, new File(['not a form value'], 'catalog.json'));
+    expect(await openApiConnectorsOperations.importDocument(new AdminApi(transport), data)).toMatchObject({ status: 'invalid', message: 'Enter the URL and document as text.' });
+    expect(transport.requests).toHaveLength(0);
+  });
+  test.each(['authMode', 'bearerToken'])('rejects a file-valued downstream %s before saving configuration', async (field): Promise<void> => {
+    const transport = new InMemoryOperationTransport([]);
+    const data = form({ connectorId: 'billing', displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing', endpointUrl: 'https://api.example.test/mcp', publicPath: '/mcp/proxies/billing', authMode: 'static_bearer', bearerToken: 'replacement-token' });
+    data.set(field, new File(['not a form value'], 'auth.txt'));
+    expect(await downstreamMcpConnectorsOperations.configure(new AdminApi(transport), data)).toMatchObject({ status: 422, data: { status: 'invalid' } });
+    expect(transport.requests).toHaveLength(0);
+  });
   test('preserves safe configuration values without echoing secrets after failure', async () => {
     const transport = new InMemoryOperationTransport([new HttpError(422, 'Invalid', { detail: 'Rejected' })]);
     const data = form({ connectorId: 'billing', host: 'api.example.test', token: 'private-token', __secret_fields: 'token' });
@@ -113,6 +135,13 @@ describe('typed browser administration operations', () => {
       expect(result).toBeInstanceOf(OperationFailure);
       expect(result).toMatchObject({ status: 422, data: { status: 'invalid' } });
     }
+    expect(transport.requests).toHaveLength(0);
+  });
+  test.each([connectorsOperations.publish, downstreamMcpConnectorsOperations.publish])('rejects a file-valued connector identifier without making a request', async (publish): Promise<void> => {
+    const transport = new InMemoryOperationTransport([]);
+    const data = new FormData();
+    data.set('connectorId', new File(['billing'], 'id.txt'));
+    expect(await publish(new AdminApi(transport), data)).toMatchObject({ status: 422, data: { status: 'invalid' } });
     expect(transport.requests).toHaveLength(0);
   });
   test('does not turn expired mutations into retryable operational failures', async () => {
