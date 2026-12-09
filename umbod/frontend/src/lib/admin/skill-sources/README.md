@@ -9,7 +9,7 @@ description: GitHub skill-source configuration and manual snapshot sync.
 - [Schemas](./domain/schemas.ts) — Validated GitHub source definitions, saved records, and replacement commands.
 - [Port](./port.ts) — Source discovery, reads, and writes consumed by the configuration editor.
 - [HTTP adapter](./http-route.ts) — Admin REST routes for source discovery and revision-checked configuration.
-- [Editor state](./skill-sources-state.svelte.ts) — Configuration drafts, live repository checks, and the Configure → Review skills → Publish wizard.
+- [Screen state](./skill-sources-state.svelte.ts) — Configuration drafts, repository checks, setup, and selection of the standalone snapshot review.
 - [Editor errors](./skill-source-state-errors.ts) — Safe feedback for repository checks, validation, and uncertain save outcomes.
 - [Sync port](./sync-port.ts) — Read the last publication, prepare a review, and publish its candidate.
-- [Sync state](./skill-source-sync-state.svelte.ts) — Check status, stage commit-pinned previews, and publish only the approved candidate.
+- [Sync state](./skill-source-sync-state.svelte.ts) — Check status, stage commit-pinned previews, detect unchanged snapshots, and publish the approved candidate.

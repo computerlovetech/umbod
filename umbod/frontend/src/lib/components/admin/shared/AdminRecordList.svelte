@@ -55,7 +55,7 @@
     align-items: center;
     display: grid;
     gap: 1rem;
-    grid-template-columns: minmax(0, 1fr) minmax(8rem, 25%) 5.5rem;
+    grid-template-columns: minmax(0, 1fr) minmax(8rem, 25%) var(--record-actions-width, 5.5rem);
     padding: 0.9rem 1.15rem;
   }
 

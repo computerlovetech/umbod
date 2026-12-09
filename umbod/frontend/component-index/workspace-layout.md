@@ -16,7 +16,7 @@ description: Workspace frames, navigation, identity, dashboard layout, and share
 - [SubpageNavigation](../src/lib/components/shared/workspace/SubpageNavigation.svelte) — Horizontal links with current-page or parent-location semantics; parents supply routes, selection and eligibility.
 - [InsightsFrame](../src/lib/components/shared/workspace/InsightsFrame.svelte) — Shared Insights heading and subpage layout; personal and admin callers supply links and content.
 - [AdminSplitWorkspace](../src/lib/components/admin/shared/AdminSplitWorkspace.svelte) — Responsive master/detail surface with optional mobile sidebar drawer and flush detail padding.
-- [AdminRecordList](../src/lib/components/admin/shared/AdminRecordList.svelte) — Responsive record list with identity, detail, and action slots; use for administration inventories with feature-owned actions.
+- [AdminRecordList](../src/lib/components/admin/shared/AdminRecordList.svelte) — Responsive administration list with identity, detail, and action slots; set `--record-actions-width` when desktop rows need more action space.
 - [AdminPermissionRow](../src/lib/components/admin/shared/AdminPermissionRow.svelte) — Responsive permission-list row with shared identity layout and feature-owned controls or expanded details.
 - [CapabilityCatalogGrid](../src/lib/components/admin/shared/CapabilityCatalogGrid.svelte) — Responsive list grid; use to arrange capability cards consistently, supplying list items as content.
 - [ScrollableToolCatalog](../src/lib/components/admin/shared/ScrollableToolCatalog.svelte) — Height-bounded tool-list region; use for independently scrolling tool catalogues with a stable scrollbar gutter.

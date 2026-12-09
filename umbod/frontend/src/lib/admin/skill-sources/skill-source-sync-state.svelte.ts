@@ -18,6 +18,7 @@ type SyncView = Readonly<{
   lastConfirmed: boolean;
   configurationChanged: boolean;
   removesAll: boolean;
+  unchanged: boolean;
   previewAvailable: boolean;
   canPreview: boolean;
   canPublish: boolean;
@@ -55,6 +56,10 @@ export class SkillSourceSyncState {
     const active = this.#target !== null;
     const configurationChanged = this.#status !== null && this.#status.configuration_version !== this.#target?.revision;
     const published = this.#status?.published;
+    const candidate = this.#candidate;
+    const unchanged = published?.kind === 'published' && candidate !== null
+      && published.configuration_version === candidate.configuration_version && published.commit_id === candidate.commit_id
+      && Object.values(candidate.diff).every((changes) => changes.length === 0);
     const removesAll = published?.kind === 'published' && published.skill_count > 0
       && (this.#candidate?.skill_count === 0 || this.#candidate?.diff.removed.length === published.skill_count);
     const previewAvailable = active && this.#status !== null && !this.#needsStatus && !configurationChanged;
@@ -62,7 +67,7 @@ export class SkillSourceSyncState {
     const pending = mutation ?? (this.#statusPending ? 'status' : null);
     const canPreview = previewAvailable && pending === null;
     return {
-      active, configurationChanged, removesAll, previewAvailable, canPreview,
+      active, configurationChanged, removesAll, unchanged, previewAvailable, canPreview,
       status: this.#status, candidate: this.#candidate, pending,
       issue: this.#issue, uncertain: this.#uncertain, lastConfirmed: this.#needsStatus || this.#uncertain,
       canPublish: canPreview && this.#candidate !== null

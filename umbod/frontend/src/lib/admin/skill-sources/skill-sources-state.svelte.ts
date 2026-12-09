@@ -44,6 +44,7 @@ type Screen =
   | { readonly kind: 'provider' }
   | { readonly kind: 'opening' | 'read-failed' | 'missing'; readonly id: string }
   | { readonly kind: 'delete'; readonly target: SkillSourceRow; readonly uncertain: boolean }
+  | { readonly kind: 'sync'; readonly source: SkillSourceRow }
   | { readonly kind: 'setup'; readonly step: 'review' | 'publish' | 'published'; readonly source: SkillSourceRow }
   | Form;
 
@@ -62,12 +63,8 @@ function editorFrom(row: SkillSourceRow, feedback: Feedback, setup: boolean): Fo
   };
 }
 
-function syncTarget(screen: Screen): SkillSourceRow | null {
-  if (screen.kind === 'setup') return screen.source;
-  if (screen.kind !== 'form' || screen.setup || screen.target.kind !== 'edit' || screen.draft.access !== 'public') return null;
-  if (screen.feedback.kind !== 'none' && screen.feedback.kind !== 'saved') return null;
-  const { target, draft } = screen;
-  return (Object.keys(draft) as (keyof SkillSourceDraft)[]).every((field) => draft[field] === target.draft[field]) ? target : null;
+export function supportsSkillSync(row: SkillSourceRow): boolean {
+  return row.draft.access === 'public';
 }
 
 export class SkillSourcesState {
@@ -117,7 +114,7 @@ export class SkillSourcesState {
   }
   get canReload(): boolean {
     return this.#screen.kind === 'form' && this.#screen.target.kind === 'edit'
-      && (this.sync.view.configurationChanged || ['conflict', 'uncertain'].includes(this.#screen.feedback.kind));
+      && ['conflict', 'uncertain'].includes(this.#screen.feedback.kind);
   }
 
   refreshList = async (): Promise<void> => {
@@ -187,6 +184,24 @@ export class SkillSourcesState {
     if (this.#inventory.items.some((item) => item.id === id)) await this.#readSource(id);
   };
 
+  openSync = (id: string): void => {
+    if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
+    const source = this.#inventory.items.find((item) => item.id === id);
+    if (!source || !supportsSkillSync(source)) return;
+    this.#notice = '';
+    this.#setScreen({ kind: 'sync', source });
+  };
+
+  publishSync = async (mode: 'standard' | 'remove-all'): Promise<boolean> => {
+    const screen = this.#screen;
+    if (screen.kind !== 'sync' || this.#blocked() || this.sync.view.unchanged) return false;
+    const confirmed = await (mode === 'remove-all' ? this.sync.publishRemoval() : this.sync.publish());
+    if (!confirmed || this.#screen !== screen) return false;
+    this.#notice = `Published snapshot for ${screen.source.draft.name}.`;
+    this.#setScreen({ kind: 'list' });
+    return true;
+  };
+
   requestDelete = (id: string): void => {
     if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
     const target = this.#inventory.items.find((item) => item.id === id);
@@ -246,10 +261,11 @@ export class SkillSourcesState {
   back = async (): Promise<void> => {
     this.#cancelValidation();
     if (this.#blocked() || this.#screen.kind === 'list') return;
-    const missing = this.#screen.kind === 'missing' || (this.#screen.kind === 'form' && this.#screen.feedback.kind === 'missing')
-      || (this.#screen.kind === 'setup' && this.sync.view.issue === 'source_not_found');
+    const missing = this.#screen.kind === 'missing' || (this.#screen.kind === 'form' && this.#screen.feedback.kind === 'missing');
+    const syncMissing = (this.#screen.kind === 'setup' || this.#screen.kind === 'sync') && this.sync.view.issue === 'source_not_found';
+    const syncOutdated = this.#screen.kind === 'sync' && this.sync.view.configurationChanged;
     this.#setScreen({ kind: 'list' });
-    if (missing) await this.refreshList();
+    if (missing || syncMissing || syncOutdated) await this.refreshList();
   };
 
   change(field: EditableSkillSourceField, value: string): void {
@@ -347,8 +363,8 @@ export class SkillSourcesState {
 
   #setScreen(screen: Screen): void {
     this.#screen = screen;
-    const target = syncTarget(screen);
-    this.sync.select(target ? { id: target.id, revision: target.revision } : null, screen.kind === 'setup');
+    const source = screen.kind === 'setup' || screen.kind === 'sync' ? screen.source : null;
+    this.sync.select(source ? { id: source.id, revision: source.revision } : null, source !== null);
   }
 
   #startVerification(): boolean {

@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
   import type { SkillSourceType } from '#lib/admin/skill-sources/domain/schemas.js';
-  import type { SkillSourceRow, SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
+  import { supportsSkillSync, type SkillSourceRow, type SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
@@ -68,14 +68,43 @@
     }
   }
 
-  async function closeEditor(): Promise<void> {
+  function editButtonId(id: string): string {
+    return `${dialogTitleId}-edit-${id}`;
+  }
+
+  function syncButtonId(id: string): string {
+    return `${dialogTitleId}-sync-${id}`;
+  }
+
+  async function focusAfterSync(id: string): Promise<void> {
+    await tick();
+    const target = document.getElementById(syncButtonId(id)) ?? document.getElementById(pageTitleId);
+    target?.focus({ preventScroll: true });
+  }
+
+  async function closeSync(id: string): Promise<void> {
     if (!state.canDismiss) return;
     document.getElementById(dialogTitleId)?.closest('dialog')?.close();
     const back = state.back();
+    await focusAfterSync(id);
+    await back;
+  }
+
+  async function publishSync(id: string, mode: 'standard' | 'remove-all'): Promise<void> {
+    if (await state.publishSync(mode)) await focusAfterSync(id);
+  }
+
+  async function closeEditor(): Promise<void> {
+    if (!state.canDismiss) return;
+    const screen = state.screen;
+    const sourceId = screen.kind === 'form' && !screen.setup && screen.target.kind === 'edit' ? screen.target.id
+      : screen.kind === 'missing' || screen.kind === 'read-failed' ? screen.id : undefined;
+    document.getElementById(dialogTitleId)?.closest('dialog')?.close();
+    const back = state.back();
     await tick();
-    if (document.activeElement === document.body) {
-      document.getElementById(pageTitleId)?.focus({ preventScroll: true });
-    }
+    const opener = sourceId ? document.getElementById(editButtonId(sourceId)) : null;
+    const fallback = document.activeElement === document.body ? document.getElementById(pageTitleId) : null;
+    (opener ?? fallback)?.focus({ preventScroll: true });
     await back;
   }
 </script>
@@ -133,6 +162,15 @@
       </div>
     </div>
   </ModalShell>
+{:else if !state.access && state.screen.kind === 'sync'}
+  {@const source = state.screen.source}
+  {@const close = (): Promise<void> => closeSync(source.id)}
+  {@const publish = (mode: 'standard' | 'remove-all'): Promise<void> => publishSync(source.id, mode)}
+  <ModalShell title="Review snapshot" titleId={dialogTitleId} {close} closeLabel="Close snapshot review" closeDisabled={!state.canDismiss} initialFocus="[data-dialog-title]">
+    <div class="modal-content">
+      <SkillSourceSyncPanel name={source.draft.name} sync={state.sync} {close} {publish} />
+    </div>
+  </ModalShell>
 {:else if !state.access && state.screen.kind !== 'list'}
   <ModalShell
     title={state.screen.kind === 'provider' || state.screen.kind === 'setup' || (state.screen.kind === 'form' && state.screen.setup) ? 'New skill source' : 'Edit skill source'}
@@ -171,9 +209,6 @@
           {/if}
           <SkillSourceForm form={state.screen} {state} {dialogTitleId} close={closeEditor} {focusStep} />
         </div>
-        {#if state.sync.view.active}
-          <SkillSourceSyncPanel sync={state.sync} />
-        {/if}
         {#if state.screen.verifyList}
           <section class="verification" aria-labelledby={`${dialogTitleId}-verification`}>
             <h2 id={`${dialogTitleId}-verification`}>Saved skill sources</h2>
@@ -204,7 +239,7 @@
     {#if editable}<Button variant="secondary" onclick={state.refreshList}>Retry</Button>{/if}
   {:else if state.inventory.kind === 'ready'}
     {#if editable}
-      <AdminRecordList items={state.inventory.items} keyOf={(item: SkillSourceRow): string => item.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No skill sources configured.">
+      <AdminRecordList --record-actions-width="8.25rem" items={state.inventory.items} keyOf={(item: SkillSourceRow): string => item.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No skill sources configured.">
         {#snippet identity(item: SkillSourceRow)}
           {@const { Icon } = providers[item.type]}
           <div class="source-identity">
@@ -219,9 +254,14 @@
           <div class="metadata">{providers[item.type].label} · Revision {item.revision}</div>
         {/snippet}
         {#snippet actions(item: SkillSourceRow)}
-          <Button variant="secondary" iconOnly aria-label={`Edit ${item.draft.name}`} tooltip="Edit skill source" onclick={() => state.open(item.id)}>
+          <Button id={editButtonId(item.id)} variant="secondary" iconOnly aria-label={`Edit ${item.draft.name}`} tooltip="Edit skill source" aria-haspopup="dialog" onclick={() => state.open(item.id)}>
             <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14zM4 20h16" /></svg>
           </Button>
+          {#if supportsSkillSync(item)}
+            <Button id={syncButtonId(item.id)} variant="secondary" iconOnly aria-label={`Preview sync for ${item.draft.name}`} tooltip="Preview sync" aria-haspopup="dialog" onclick={() => state.openSync(item.id)}>
+              <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 13.2-3L20 10M4 14l2.2 4a8 8 0 0 0 13.2-3" /></svg>
+            </Button>
+          {/if}
           <Button id={deleteButtonId(item.id)} variant="danger" iconOnly aria-label={`Delete ${item.draft.name}`} tooltip="Delete skill source" onclick={() => state.requestDelete(item.id)}>
             <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
           </Button>

@@ -183,8 +183,12 @@ it('adds a second source through the modal and reopens its saved configuration f
     expect(field(editor, 'Name').value).toBe('Team skills');
     expect(document.activeElement).toBe(field(editor, 'Name'));
     expect(editor.textContent).not.toContain('GitHub App');
+    expect(editor.textContent).not.toContain('Published snapshot');
+    expect(findButton(editor, 'Preview sync')).toBeUndefined();
+    expect(preview).toHaveBeenCalledTimes(2);
     click(editor, 'Cancel');
     expect(target.querySelector('dialog')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(target, 'Edit Team skills')));
   } finally {
     state.dispose();
     await unmount(screen);
@@ -252,6 +256,7 @@ it('shows stored GitHub App access read-only and allows a Public replacement', a
   try {
     await state.refreshList();
     flushSync();
+    expect(findButton(target, 'Preview sync for Team skills')).toBeUndefined();
     click(target, 'Edit Team skills');
     const dialog = openDialog(target, 'Edit skill source');
     await vi.waitFor(() => expect(dialog.textContent).toContain('GitHub App (unsupported)'));
@@ -272,6 +277,8 @@ it('shows stored GitHub App access read-only and allows a Public replacement', a
       name: source.name, type: 'github', expected_configuration_version: 1, config: source.config
     });
     await expect(api.get(source.id)).resolves.toMatchObject({ configuration_version: 2, config: source.config });
+    click(dialog, 'Done');
+    expect(findButton(target, 'Preview sync for Team skills')).toBeDefined();
   } finally {
     state.dispose();
     await unmount(screen);
@@ -279,7 +286,38 @@ it('shows stored GitHub App access read-only and allows a Public replacement', a
   }
 });
 
-it('gates an empty preview behind explicit removal and retains the saved editor when publishing', async (): Promise<void> => {
+it('shows an unchanged snapshot without offering publication', async (): Promise<void> => {
+  const source = storedSkillSource();
+  const api = new InMemorySkillSources([source]);
+  const sync = new InMemorySkillSourceSync();
+  sync.status = {
+    configuration_version: 1,
+    published: { kind: 'published', configuration_version: 1, publication_version: 1, commit_id: previewCandidate.commit_id, skill_count: 1 }
+  };
+  sync.candidate = { ...previewCandidate, publication_version: 1, diff: { added: [], changed: [], removed: [] } };
+  const preview = vi.spyOn(sync, 'preview');
+  const publish = vi.spyOn(sync, 'publish');
+  const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
+  const target = document.createElement('div');
+  document.body.append(target);
+  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  try {
+    await state.refreshList();
+    flushSync();
+    click(target, 'Preview sync for Team skills');
+    const dialog = openDialog(target, 'Review snapshot');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('No changes since the published snapshot.'));
+    expect(preview).toHaveBeenCalledExactlyOnceWith(source.id, { expected_configuration_version: 1 });
+    expect(findButton(dialog, 'Publish snapshot')).toBeUndefined();
+    expect(publish).not.toHaveBeenCalled();
+  } finally {
+    state.dispose();
+    await unmount(screen);
+    target.remove();
+  }
+});
+
+it('reviews the saved source in a separate modal and requires explicit removal before publishing', async (): Promise<void> => {
   const source = { ...storedSkillSource(), configuration_version: 2 };
   const api = new InMemorySkillSources([source]);
   const sync = new InMemorySkillSourceSync();
@@ -299,33 +337,31 @@ it('gates an empty preview behind explicit removal and retains the saved editor 
   try {
     await state.refreshList();
     flushSync();
-    click(target, 'Edit Team skills');
-    await vi.waitFor(() => expect(target.textContent).toContain('from a previous configuration revision'));
-    click(target, 'Preview sync');
-    await vi.waitFor(() => expect(target.textContent).toContain('No skills were found in this source.'));
-    expect(target.textContent).toContain(previewCandidate.commit_id);
-    expect(target.querySelector('time')?.dateTime).toBe('2026-07-14T12:34:56.000Z');
-    expect(target.textContent).toContain('Added (0)');
-    expect(target.textContent).toContain('Changed (0)');
-    expect(target.textContent).toContain('Removed (1)');
-    expect(target.textContent).toContain('obsolete-skill');
-    expect(target.textContent).toContain('will remove all previously published skills');
-    expect(target.textContent).not.toContain('Publish snapshot');
+    const opener = findButton(target, 'Preview sync for Team skills');
+    expect(opener?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    click(target, 'Preview sync for Team skills');
+    let dialog = openDialog(target, 'Review snapshot');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('0 skills found'));
+    expect(dialog.querySelector('form')).toBeNull();
+    expect(dialog.textContent).toContain('from a previous configuration revision');
+    expect(dialog.textContent).toContain(previewCandidate.commit_id);
+    expect(dialog.querySelector('time')?.dateTime).toBe('2026-07-14T12:34:56.000Z');
+    expect(dialog.textContent).toContain('Removed (1)');
+    expect(dialog.textContent).toContain('obsolete-skill');
+    expect(dialog.textContent).toContain('will remove all previously published skills');
+    expect(findButton(dialog, 'Publish snapshot')).toBeUndefined();
+    click(dialog, 'Close');
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
     expect(publish).not.toHaveBeenCalled();
 
-    fill(target, 'Git ref', 'other');
-    expect(target.textContent).not.toContain('Manual sync');
-    fill(target, 'Git ref', 'main');
-    await vi.waitFor(() => expect(target.textContent).toContain('from a previous configuration revision'));
-    expect(target.textContent).not.toContain('obsolete-skill');
-
-    click(target, 'Preview sync');
-    await vi.waitFor(() => expect(target.textContent).toContain('Publish and remove all skills'));
-    click(target, 'Publish and remove all skills');
-    await vi.waitFor(() => expect(target.textContent).toContain('Published snapshot · Revision 2 · 0 skills'));
+    click(target, 'Preview sync for Team skills');
+    dialog = openDialog(target, 'Review snapshot');
+    await vi.waitFor(() => expect(findButton(dialog, 'Publish and remove all skills')).toBeDefined());
+    click(dialog, 'Publish and remove all skills');
+    await vi.waitFor(() => expect(target.textContent).toContain('Published snapshot for Team skills.'));
+    expect(target.querySelector('dialog')).toBeNull();
     expect(publish).toHaveBeenCalledExactlyOnceWith(source.id, previewCandidate.candidate_id);
-    expect(field(target, 'Name').value).toBe(source.name);
-    expect(target.textContent).not.toContain('Preview · Revision');
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
   } finally {
     state.dispose();
     await unmount(screen);

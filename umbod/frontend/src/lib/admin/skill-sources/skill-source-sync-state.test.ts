@@ -176,7 +176,7 @@ it('keeps the previous live snapshot when published for a different configuratio
   expect(state.view.status?.published).toEqual(api.status.published);
 });
 
-it('keeps the previous publication and reload warning when both configuration and status refresh fail', async (): Promise<void> => {
+it('keeps the last confirmed publication after a failed status refresh and refreshes the list on close', async (): Promise<void> => {
   const config = new InMemorySkillSources([source]);
   const api = new InMemorySkillSourceSync();
   api.status = {
@@ -185,15 +185,16 @@ it('keeps the previous publication and reload warning when both configuration an
   };
   const state = new SkillSourcesState(config, interpretSkillSourceError, api, interpretSkillSourceSyncError);
   await state.refreshList();
-  await state.open(source.id);
+  state.openSync(source.id);
   await vi.waitFor(() => expect(state.sync.view.configurationChanged).toBe(true));
-  vi.spyOn(config, 'get').mockRejectedValueOnce(new NetworkError('Lost response'));
   vi.spyOn(api, 'getSyncStatus').mockRejectedValueOnce(new NetworkError('Unavailable'));
+  const list = vi.spyOn(config, 'list');
 
-  await state.reload();
   await state.sync.checkStatus();
-  expect(state.canReload).toBe(true);
   expect(state.sync.view).toMatchObject({ status: api.status, lastConfirmed: true, configurationChanged: true, canPreview: false, canPublish: false });
+  await state.back();
+  expect(list).toHaveBeenCalledOnce();
+  expect(state.screen).toEqual({ kind: 'list' });
 });
 
 it('wipes workspace data on sync auth loss and fences protected results from an obsolete request', async (): Promise<void> => {
@@ -204,13 +205,11 @@ it('wipes workspace data on sync auth loss and fences protected results from an 
   vi.spyOn(api, 'preview').mockRejectedValueOnce(new AuthenticationRequiredError());
   const state = new SkillSourcesState(config, interpretSkillSourceError, api, interpretSkillSourceSyncError);
   await state.refreshList();
-  await state.open(source.id);
-  state.change('name', 'Unsaved name');
+  state.openSync(source.id);
+  await state.back();
   expect(state.sync.view.active).toBe(false);
-  state.change('name', source.name);
-  await vi.waitFor(() => expect(state.sync.view.canPreview).toBe(true));
-  await state.sync.preview();
-  expect(state.access).toBe('signin');
+  state.openSync(source.id);
+  await vi.waitFor(() => expect(state.access).toBe('signin'));
   expect(state.screen).toEqual({ kind: 'list' });
   expect(state.inventory).not.toHaveProperty('items');
   pending.resolve(api.status);
