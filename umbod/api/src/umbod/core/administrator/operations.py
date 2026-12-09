@@ -16,7 +16,6 @@ from umbod.core.permissions.domain import (
     PermissionChangeResult,
     UpdateGroupPermissionsRequest,
 )
-from umbod.core.permissions.ports import GroupPermissionLookup
 
 from .connector_configuration import (
     AdministratorConnectorConfiguration,
@@ -27,6 +26,7 @@ from .connector_configuration import (
     ReadConnectorConfiguration,
     UpsertConnectorConfiguration,
 )
+from .grant_assignments import GroupGrantAssignments, GrantSelection
 from .models import (
     ConnectorInventoryEntry,
     ObservedUserMatches,
@@ -35,6 +35,7 @@ from .models import (
     SearchObservedUsers,
 )
 from .ports import (
+    AdministratorGrantReader,
     AssignableTargetReader,
     ConnectorInventory,
     GroupPermissionPatcher,
@@ -136,7 +137,7 @@ class AdministratorInspection:
         self,
         access: AdministratorAccess,
         connectors: AdministratorConnectorConfiguration,
-        permissions: GroupPermissionLookup,
+        permissions: AdministratorGrantReader,
     ) -> None:
         self._access = access
         self._connectors = connectors
@@ -155,6 +156,12 @@ class AdministratorInspection:
     ) -> GroupPermissionSet:
         self._access.require(principal)
         return await self._permissions.list_group_permissions(group_id)
+
+    async def read_group_grants(
+        self, principal: AdministratorPrincipal, group_id: str, selection: GrantSelection
+    ) -> GroupGrantAssignments:
+        self._access.require(principal)
+        return await self._permissions.list_group_grants(group_id, selection)
 
 
 class AdministratorChanges:

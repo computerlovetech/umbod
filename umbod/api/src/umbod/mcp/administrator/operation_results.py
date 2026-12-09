@@ -5,6 +5,7 @@ from pydantic import ConfigDict
 from umbod.proxies import Model
 from umbod.core.administrator import ConnectorInventoryEntry, ObservedUserMatches
 from umbod.core.administrator.connector_configuration import ConnectorConfigurableState
+from umbod.core.administrator.grant_assignments import GroupGrantAssignments
 from umbod.core.filesystem.namespaces import SharedNamespaceView
 from umbod.core.groups.models import Group
 from umbod.core.permissions.domain import (
@@ -47,7 +48,7 @@ ConnectorConfiguration = OperationResult[
     Literal["read_connector_configuration"], ConnectorConfigurableState
 ]
 GroupPermissions = OperationResult[
-    Literal["read_group_permissions"], GroupPermissionSet
+    Literal["read_group_permissions"], GroupPermissionSet | GroupGrantAssignments
 ]
 ConnectorUpdated = OperationResult[
     Literal["update_connector_configuration"], ConnectorConfigurableState

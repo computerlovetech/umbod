@@ -31,8 +31,9 @@ def register_administrator_operation_tools(
         description=(
             "Inspect one administration target. Set request.operation to read_connector_configuration "
             "with a connector kind and ID, or read_group_permissions with an exact group ID. "
-            "Connector configuration includes capability keys and revisions. Group permissions are "
-            "direct stored grants, including stale grants, not effective access."
+            "Connector configuration includes capability keys and revisions. Omit resource_kind for "
+            "the connector and capability response, or pass 'all' or one resource kind for typed "
+            "assignments. These are stored grants, not effective access."
         ),
         auth=authorization,
         builtin_response=True,

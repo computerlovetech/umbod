@@ -16,6 +16,7 @@ from umbod.core.administrator.connector_configuration import AdministratorConnec
 from umbod.core.administrator.connector_configuration.mutation import CatalogAdministratorConfigurationMutation
 from umbod.core.administrator.connector_configuration.reader import CatalogAdministratorConnectorConfigurationReader
 from umbod.core.administrator.connector_inventory import CatalogConnectorInventory
+from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.configuration import (
     ConnectorConfigurationService,
@@ -164,7 +165,7 @@ async def register_configured_administrator_tools(
             issuer=settings.oidc.issuer_url,
             permission_group_claim=settings.mcp.permission_group_claim,
         ),
-        AdministratorInspection(access, configuration, group_permissions),
+        AdministratorInspection(access, configuration, DatabaseAdministratorGrantReader(database)),
         AdministratorChanges(access, configuration, permissions, namespaces),
         AdministratorGroupOperations(
             access, groups,

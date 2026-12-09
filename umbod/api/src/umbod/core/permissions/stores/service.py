@@ -14,11 +14,7 @@ from umbod.core.permissions.domain import (
     UpdateGroupPermissionsRequest,
     _capability_sort_key,
 )
-from umbod.core.permissions.grants import (
-    ConnectorCapabilityResource,
-    ConnectorGroupGrant,
-    ConnectorResource,
-)
+from umbod.core.permissions.grants import permission_set_from_grants
 from umbod.core.permissions.stores.grant_reader import resolve_connector_group_grant_reader
 from umbod.core.permissions.stores.reads import read_connector_capabilities, read_connector_ids
 from umbod.core.permissions.stores.schema import (
@@ -68,7 +64,7 @@ class GroupPermissionStoreService:
             if reader is None:
                 return GroupPermissionSet(group_id="", connector_ids=(), capabilities=())
             grants = await reader.list_for_group(group.instance_id)
-            return _permission_set_from_grants(group.group_id, grants)
+            return permission_set_from_grants(group.group_id, grants)
 
     async def list_group_permissions_in_session(
         self, session: ReadSession, group_id: str
@@ -190,28 +186,6 @@ class GroupPermissionStoreService:
                 )
             ),
         )
-
-
-def _permission_set_from_grants(
-    group_id: str, grants: tuple[ConnectorGroupGrant, ...]
-) -> GroupPermissionSet:
-    return GroupPermissionSet(
-        group_id=group_id,
-        connector_ids=tuple(
-            grant.resource.connector_id
-            for grant in grants
-            if isinstance(grant.resource, ConnectorResource)
-        ),
-        capabilities=tuple(
-            ConnectorCapabilityRef(
-                connector_id=grant.resource.connector_id,
-                capability_kind=grant.resource.capability_kind,
-                capability_key=grant.resource.capability_key,
-            )
-            for grant in grants
-            if isinstance(grant.resource, ConnectorCapabilityResource)
-        ),
-    )
 
 
 async def _append_permission_changes(session: DatabaseSession, previous: GroupPermissionSet, current: GroupPermissionSet) -> None:

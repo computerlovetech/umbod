@@ -182,9 +182,14 @@ class AdministratorOperationFacade:
                         operation=request.operation, result=state
                     )
                 case inputs.ReadGroupPermissions():
-                    grants = await self._inspection.read_group_permissions(
-                        principal, request.group_id
-                    )
+                    if request.resource_kind == "legacy":
+                        grants = await self._inspection.read_group_permissions(
+                            principal, request.group_id
+                        )
+                    else:
+                        grants = await self._inspection.read_group_grants(
+                            principal, request.group_id, request.resource_kind
+                        )
                     operation_completed()
                     return results.GroupPermissions(
                         operation=request.operation, result=grants

@@ -83,9 +83,12 @@ def telemetry() -> McpTelemetryDependencies:
 async def application(
     settings: AppConfig, telemetry: McpTelemetryDependencies, *,
     provision: Callable[[Database], Awaitable[None]] | None = None,
+    provision_before_readiness: Callable[[Database], Awaitable[None]] | None = None,
 ) -> AsyncIterator[Starlette]:
     persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
+        if provision_before_readiness is not None:
+            await provision_before_readiness(persistence.database)
         runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
         if provision is not None:
             await persistence.readiness.ensure_ready()

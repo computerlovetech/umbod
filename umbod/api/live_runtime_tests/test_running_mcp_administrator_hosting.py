@@ -1,6 +1,7 @@
 import os
 import ssl
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -58,6 +59,17 @@ async def test_verified_administrator_tools_remain_authorized_only_on_administra
             else:
                 assert payload["connector"] == CONNECTOR
             assert result.meta["computerlove.tech/umbod"]["guidance"]["outcome"] == "success"
+            if tool_name == "admin_inspect":
+                group_id = f"missing-{uuid4().hex}"
+                query = {"operation": "read_group_permissions", "group_id": group_id}
+                for selector, expected in (
+                    ({}, {"group_id": group_id, "connector_ids": [], "capabilities": []}),
+                    ({"resource_kind": "all"}, {"group_id": group_id, "resource_kind": "all", "grants": []}),
+                ):
+                    grants = await administrator.call_tool(tool_name, {"request": {**query, **selector}})
+                    assert grants.is_error is False
+                    Draft202012Validator(output_schema).validate(grants.structured_content)
+                    assert grants.structured_content["result"]["result"] == expected
 
         if runtime_endpoints.admin_mcp_url != runtime_endpoints.mcp_url:
             public_token = proxy_token(

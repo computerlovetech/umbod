@@ -123,6 +123,7 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
         discovery.list_namespaces(denied),
         inspection.read_connector_configuration(denied, connector),
         inspection.read_group_permissions(denied, "Team"),
+        inspection.read_group_grants(denied, "Team", "all"),
         changes.update_connector_configuration(
             denied, connector, ConnectorDesiredState()
         ),

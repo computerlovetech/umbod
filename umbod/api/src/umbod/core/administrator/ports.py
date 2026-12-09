@@ -7,8 +7,9 @@ from umbod.core.permissions.domain import (
     PermissionChangeResult,
     UpdateGroupPermissionsRequest,
 )
+from umbod.core.permissions.ports import GroupPermissionLookup
 
-
+from .grant_assignments import GroupGrantAssignments, GrantSelection
 from .models import ConnectorInventoryEntry
 
 
@@ -26,6 +27,10 @@ class AssignableTargetReader(Protocol):
 
 class ObservedUserSearch(Protocol):
     async def search_users(self, scope: DirectoryScope) -> UserPage: ...
+
+
+class AdministratorGrantReader(GroupPermissionLookup, Protocol):
+    async def list_group_grants(self, group_id: str, selection: GrantSelection) -> GroupGrantAssignments: ...
 
 
 class GroupPermissionPatcher(Protocol):

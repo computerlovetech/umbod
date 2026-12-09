@@ -1,10 +1,12 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, StringConstraints, WithJsonSchema
+from pydantic import ConfigDict, Field, StringConstraints, WithJsonSchema, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from umbod.proxies import Model
 from umbod.core.administrator import PatchGroupPermissions, SearchObservedUsers
+from umbod.core.administrator.grant_assignments import GrantSelection
 from umbod.core.administrator.connector_configuration import (
     ConnectorDesiredState,
     ConnectorReference,
@@ -96,14 +98,30 @@ class ReadConnector(_OperationInput):
     )
 
 
+def _legacy_grant_selection() -> Literal["legacy"]:
+    return "legacy"
+
+
 class ReadGroupPermissions(_OperationInput):
     operation: Literal["read_group_permissions"] = Field(
-        description="Read one group's connector and capability permissions."
+        description="Read stored assignments for one group, not effective access."
     )
     group_id: str = Field(
         strict=True,
         description="Exact group ID, without trimming; an empty string can identify a legacy group.",
     )
+    resource_kind: GrantSelection | SkipJsonSchema[Literal["legacy"]] = Field(
+        default_factory=_legacy_grant_selection,
+        description="Return typed assignments for this kind, or all supported kinds with 'all'. "
+        "Omit to keep the connector and capability response.",
+    )
+
+    @field_validator("resource_kind", mode="before")
+    @classmethod
+    def reject_explicit_legacy(cls, value: object) -> object:
+        if value == "legacy":
+            raise ValueError("Omit resource_kind to read legacy connector permissions")
+        return value
 
 
 class UpdateConnector(_OperationInput):

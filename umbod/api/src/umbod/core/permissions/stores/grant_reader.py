@@ -1,5 +1,5 @@
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
-from umbod.core.groups.stores.reads import read_group_instance
+from umbod.core.groups.stores.reads import RegisteredGroupRead, read_group_instance
 from umbod.core.permissions.grants import (
     CapabilityKey,
     ConnectorCapabilityResource,
@@ -13,11 +13,19 @@ from umbod.core.persistence.query import Table
 
 from .reads import read_connector_capabilities, read_connector_ids
 from .schema import (
+    CAPABILITY_PERMISSION_TABLE,
+    CONNECTOR_PERMISSION_TABLE,
     GroupCapabilityPermissionKey,
     GroupCapabilityPermissionRecord,
     GroupConnectorPermissionKey,
     GroupConnectorPermissionRecord,
 )
+
+
+def connector_grant_reader(group_read: RegisteredGroupRead) -> ConnectorGroupGrantReader:
+    return _LegacyConnectorGroupGrantReader(
+        group_read.session, group_read.group, CONNECTOR_PERMISSION_TABLE, CAPABILITY_PERMISSION_TABLE
+    )
 
 
 async def resolve_connector_group_grant_reader(

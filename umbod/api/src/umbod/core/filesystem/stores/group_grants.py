@@ -4,7 +4,7 @@ from typing import cast
 
 from umbod.core.group_grants import GrantResource, GroupGrant, GroupGrantReader
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
-from umbod.core.groups.stores.reads import read_group_by_instance_id, read_group_instance
+from umbod.core.groups.stores.reads import RegisteredGroupRead, bind_registered_group_read, read_group_by_instance_id
 from umbod.core.persistence import (
     AllFields,
     AllOf,
@@ -92,12 +92,6 @@ def _namespace_actions(
             resource=resource,
             action=cast(FilesystemGrantAction, permission.value),
         )
-
-
-async def _read_resolved_group(
-    group: GroupInstance, instance_id: GroupInstanceId
-) -> GroupInstance | None:
-    return group if group.instance_id == instance_id else None
 
 
 async def _list_node_grants(
@@ -191,15 +185,22 @@ def filesystem_namespace_grant_reader(
     )
 
 
+def bound_filesystem_node_grant_reader(group_read: RegisteredGroupRead) -> NodeGroupGrantReader:
+    return _FilesystemGrantReader(group_read.resolve_instance, partial(_list_node_grants, group_read.session))
+
+
+def bound_filesystem_namespace_grant_reader(group_read: RegisteredGroupRead) -> NamespaceGroupGrantReader:
+    return _FilesystemGrantReader(group_read.resolve_instance, partial(_list_namespace_grants, group_read.session))
+
+
 async def resolve_filesystem_grant_readers(
     session: ReadSession, group_id: str
 ) -> tuple[GroupInstanceId, NamespaceGroupGrantReader, NodeGroupGrantReader] | None:
-    group = await read_group_instance(session, group_id)
-    if group is None:
+    group_read = await bind_registered_group_read(session, group_id)
+    if group_read is None:
         return None
-    read_group = partial(_read_resolved_group, group)
     return (
-        group.instance_id,
-        _FilesystemGrantReader(read_group, partial(_list_namespace_grants, session)),
-        _FilesystemGrantReader(read_group, partial(_list_node_grants, session)),
+        group_read.group.instance_id,
+        bound_filesystem_namespace_grant_reader(group_read),
+        bound_filesystem_node_grant_reader(group_read),
     )

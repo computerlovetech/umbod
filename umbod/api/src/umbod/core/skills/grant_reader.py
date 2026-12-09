@@ -4,7 +4,7 @@ from uuid import UUID
 
 from umbod.core.group_grants import GroupGrant, GroupGrantReader
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
-from umbod.core.groups.stores.reads import group_instance_exists, read_group_instance
+from umbod.core.groups.stores.reads import RegisteredGroupRead, bind_registered_group_read, group_instance_exists
 from umbod.core.persistence import AllFields, Equals, Query, ReadSession, Unordered
 
 from .grant_schema import GRANT_GROUP_INSTANCE_ID, SKILL_GROUP_GRANT_TABLE
@@ -22,18 +22,17 @@ def create_skill_group_grant_reader(session: ReadSession) -> SkillGroupGrantRead
     )
 
 
+def skill_grant_reader(group_read: RegisteredGroupRead) -> SkillGroupGrantReader:
+    return _LegacySkillGroupGrantReader(group_read.session, group_read.contains_instance)
+
+
 async def resolve_skill_group_grant_reader(
     session: ReadSession, group_id: str
 ) -> tuple[GroupInstance, SkillGroupGrantReader] | None:
-    group = await read_group_instance(session, group_id)
-    if group is None:
+    group_read = await bind_registered_group_read(session, group_id)
+    if group_read is None:
         return None
-    resolved_instance_id = group.instance_id
-
-    async def matches_resolved_group(instance_id: GroupInstanceId) -> bool:
-        return instance_id == resolved_instance_id
-
-    return group, _LegacySkillGroupGrantReader(session, matches_resolved_group)
+    return group_read.group, skill_grant_reader(group_read)
 
 
 class _LegacySkillGroupGrantReader(GroupGrantReader[SkillResource, SkillAction]):

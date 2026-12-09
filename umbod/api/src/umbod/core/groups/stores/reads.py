@@ -1,3 +1,6 @@
+from dataclasses import dataclass
+from typing import Protocol
+
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
 from umbod.core.groups.ports import GroupInstanceLookup
 from umbod.core.persistence import Database, ReadSession
@@ -55,6 +58,37 @@ async def read_group_by_instance_id(
 
 async def group_instance_exists(session: ReadSession, instance_id: GroupInstanceId) -> bool:
     return await read_group_by_instance_id(session, instance_id) is not None
+
+
+class RegisteredGroupRead(Protocol):
+    @property
+    def session(self) -> ReadSession: ...
+
+    @property
+    def group(self) -> GroupInstance: ...
+
+    async def resolve_instance(self, instance_id: GroupInstanceId) -> GroupInstance | None: ...
+
+    async def contains_instance(self, instance_id: GroupInstanceId) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _RegisteredGroupRead:
+    session: ReadSession
+    group: GroupInstance
+
+    async def resolve_instance(self, instance_id: GroupInstanceId) -> GroupInstance | None:
+        return self.group if self.group.instance_id == instance_id else None
+
+    async def contains_instance(self, instance_id: GroupInstanceId) -> bool:
+        return self.group.instance_id == instance_id
+
+
+async def bind_registered_group_read(session: ReadSession, group_id: str) -> RegisteredGroupRead | None:
+    group = await read_group_instance(session, group_id)
+    if group is None:
+        return None
+    return _RegisteredGroupRead(session, group)
 
 
 class DatabaseGroupInstanceLookup(GroupInstanceLookup):
