@@ -79,7 +79,24 @@ describe('shared native dialog attachment', (): void => {
     if (typeof cleanup === 'function') cleanup();
   });
 
-  it('sets initial focus without scrolling the form', (): void => {
+  it('hands initial focus to the browser on open without leaving autofocus behind', (): void => {
+    const { document, dialog, cancel, picker } = dialogFixture();
+    const focused: EventTarget[] = [];
+    dialog.addEventListener('focusin', (event: FocusEvent): void => {
+      if (event.target) focused.push(event.target);
+    });
+    dialog.showModal = (): void => {
+      dialog.setAttribute('open', '');
+      (dialog.querySelector<HTMLElement>('[autofocus]') ?? cancel).focus();
+    };
+    const cleanup = nativeDialog(vi.fn(), () => true, 'input[type="file"]:not(:disabled)')(dialog);
+    expect(document.activeElement).toBe(picker);
+    expect(focused).toEqual([picker]);
+    expect(picker.hasAttribute('autofocus')).toBe(false);
+    if (typeof cleanup === 'function') cleanup();
+  });
+
+  it('sets fallback focus without scrolling the form when native opening did not focus it', (): void => {
     const { dialog, cancel } = dialogFixture();
     const focus = vi.spyOn(cancel, 'focus');
     const cleanup = nativeDialog(vi.fn())(dialog);

@@ -1,5 +1,5 @@
 import type { Attachment } from 'svelte/attachments';
-import { focusDialogControl } from '#lib/components/shared/dialogs/native-dialog.js';
+import { openNativeDialog } from '#lib/components/shared/dialogs/native-dialog.js';
 
 export function modalDialog(close: () => void, fallbackId: string): Attachment<HTMLDialogElement> {
   return (dialog: HTMLDialogElement): (() => void) => {
@@ -10,8 +10,7 @@ export function modalDialog(close: () => void, fallbackId: string): Attachment<H
       close();
     };
     dialog.addEventListener('cancel', cancel);
-    dialog.showModal();
-    focusDialogControl(dialog);
+    openNativeDialog(dialog);
     return (): void => {
       dialog.removeEventListener('cancel', cancel);
       if (dialog.open) dialog.close();

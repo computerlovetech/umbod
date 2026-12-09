@@ -13,7 +13,7 @@ description: Menus, dialogs, loading indicators, notifications, and copyable or 
 - [ActionMenu](../src/lib/components/shared/ActionMenu.svelte) — Keyboard-accessible popup with icon or full-width triggers and reduced-motion support; use for contextual links and actions.
 - [AdminSidebarActionMenu](../src/lib/components/admin/shared/AdminSidebarActionMenu.svelte) — Ellipsis-trigger wrapper around ActionMenu; use for compact contextual actions in lists and sidebars.
 - [ModalShell](../src/lib/components/shared/ModalShell.svelte) — Native centered modal or right-side drawer with guarded dismissal and caller-selected initial focus.
-- [Native dialog attachment](../src/lib/components/shared/dialogs/native-dialog.ts) — Native-dialog lifecycle and initial focus; defaults to Cancel or the heading, with an optional caller-selected target.
+- [Native dialog attachment](../src/lib/components/shared/dialogs/native-dialog.ts) — Native-dialog lifecycle and focus on open; defaults to Cancel or the heading, with an optional caller-selected target.
 
 ## Loading, notifications, and values
 
