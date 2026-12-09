@@ -11,8 +11,7 @@ from umbod.core.filesystem.sharing import InvalidSharingPolicy, ReplaceNodePolic
 from umbod.core.filesystem.sharing.ports import SharingSession, SharingTransactions
 from umbod.core.filesystem.stores.sharing import DatabaseSharingSession, DatabaseSharingTransactions
 from umbod.core.groups import GroupInUse, RegisterGroup
-from umbod.core.groups.stores.composition import shared_group_usage
-from umbod.core.groups.stores.service import DatabaseGroupCatalogue
+from umbod.core.groups.stores.composition import create_group_catalogue
 from tests.umbod.core.filesystem.test_authorized_content import caller
 from .conftest import SharingContext
 from .test_policy import group, replace
@@ -72,7 +71,7 @@ async def test_group_deletion_first_rejects_sharing_without_resurrection(context
     await context.groups.register_group(RegisterGroup(group_id="team"))
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     checked, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    catalogue = DatabaseGroupCatalogue(context.database, shared_group_usage)
+    catalogue = create_group_catalogue(context.database)
 
     async def delete() -> None:
         async with catalogue.write() as session:

@@ -28,13 +28,16 @@ class PortablePermissionCatalog:
         connectors: list[AssignableConnectorPermissionTarget] = []
         tools: list[AssignableCapabilityPermissionTarget] = []
         for target in await self._targets.list_permission_targets():
-            if not target.tool_keys:
+            if not target.tools:
                 continue
             connector_id = portable_permission_id(target.connector_id)
             connectors.append(AssignableConnectorPermissionTarget(connector_id, target.name))
             tools.extend(
-                AssignableCapabilityPermissionTarget(connector_id, "tool", key, key)
-                for key in target.tool_keys
+                AssignableCapabilityPermissionTarget(
+                    connector_id, "tool", tool.operation_name, tool.operation_name,
+                    description=tool.description,
+                )
+                for tool in target.tools
             )
         return AssignablePermissionTargets(tuple(connectors), tuple(tools))
 

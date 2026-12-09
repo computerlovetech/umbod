@@ -23,6 +23,7 @@ from .catalog_models import (
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
     ManagedPermissionTarget,
+    ManagedPermissionTool,
     ManagedToolInventory,
     ManagedToolInventoryAvailable,
     ManagedToolInventoryUnavailable,
@@ -68,6 +69,10 @@ class _InvalidManagedCatalogRow(ValueError):
     pass
 
 
+def _permission_tools(inventory: ManagedToolInventoryAvailable) -> tuple[ManagedPermissionTool, ...]:
+    return tuple(ManagedPermissionTool(tool.operation_name, tool.description) for tool in inventory.tools)
+
+
 class DatabaseManagedConnectorCatalogStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -111,8 +116,8 @@ class DatabaseManagedConnectorCatalogStore:
                 catalogs = await session.find_many(
                     MANAGED_TOOL_CATALOG_TABLE, Query(NoFilter(), AllFields(), Unordered()),
                 )
-            keys_by_id = {
-                catalog.connector_id: tuple(tool.operation_name for tool in inventory.tools)
+            tools_by_id = {
+                catalog.connector_id: _permission_tools(inventory)
                 for catalog in catalogs
                 if isinstance(inventory := interpret_tool_inventory(catalog.tool_keys), ManagedToolInventoryAvailable)
             }
@@ -120,10 +125,10 @@ class DatabaseManagedConnectorCatalogStore:
                 ManagedPermissionTarget(
                     _catalog_connector_id(connector.connector_id, connector.status),
                     connector.display_name,
-                    keys_by_id[connector.connector_id],
+                    tools_by_id[connector.connector_id],
                 )
                 for connector in connectors
-                if connector.draft_id in shared and connector.connector_id in keys_by_id
+                if connector.draft_id in shared and connector.connector_id in tools_by_id
             )
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, _InvalidManagedCatalogRow):
             raise ManagedCatalogUnavailable() from None
@@ -134,7 +139,7 @@ class DatabaseManagedConnectorCatalogStore:
             raise ManagedConnectorNotFound()
         connector, inventory = result
         if isinstance(inventory, ManagedToolInventoryAvailable):
-            return ManagedPermissionTarget(connector_id, connector.display_name, tuple(tool.operation_name for tool in inventory.tools))
+            return ManagedPermissionTarget(connector_id, connector.display_name, _permission_tools(inventory))
         raise ManagedConnectorNotFound()
 
     async def read_tool_inventory(self, connector_id: UUID) -> ManagedToolInventory:

@@ -1,65 +1,46 @@
 from collections.abc import Callable
 from typing import Literal
 
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import Field
 
-from umbod.proxies import Model
-from umbod.core.callers import CallerContext, CallerSnapshot
+from umbod.core.callers import CallerSnapshot
+from umbod.mcp.elicitation import ConfirmationDecision, ConfirmationOperation, ConfirmationUnavailable
+from umbod.mcp.elicitation.state import ConfirmationState, ConfirmationStateCodec
 
 from .models import DeleteFileCommand
 from .ports import FileDeletionApproval
 
 
-class FileDeletionApprovalUnavailable(Exception):
+FILE_DELETION_CONFIRMATION = ConfirmationOperation(
+    tool_name="filesystem_delete_file",
+    purpose="filesystem_delete_file:v1",
+    request_key="filesystem_delete_approval",
+    nonce_prefix="filesystem-delete",
+)
+
+
+class FileDeletionApprovalUnavailable(ConfirmationUnavailable):
     pass
 
 
-class FileDeletionApprovalState(Model):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
-
+class FileDeletionApprovalState(ConfirmationState[DeleteFileCommand]):
     purpose: Literal["filesystem_delete_file:v1"]
-    caller: CallerContext
-    client_id: str
-    command: DeleteFileCommand
-    expires_at: int
     nonce: str = Field(min_length=1, pattern=r"^filesystem-delete:.+")
 
 
 class FileDeletionApprovalStateCodec:
     def __init__(
-        self, clock: Callable[[], float], random_token: Callable[[], str]
+        self, clock: Callable[[], float], random_token: Callable[[], str],
     ) -> None:
-        self._clock = clock
-        self._random_token = random_token
+        self._codec = ConfirmationStateCodec(clock, random_token)
 
-    def mint(
-        self, caller: CallerSnapshot, command: DeleteFileCommand, client_id: str
-    ) -> str:
-        return FileDeletionApprovalState(
-            purpose="filesystem_delete_file:v1",
-            caller=caller.caller,
-            client_id=client_id,
-            command=command,
-            expires_at=int(self._clock()) + 300,
-            nonce=f"filesystem-delete:{self._random_token()}",
-        ).model_dump_json()
+    def mint(self, caller: CallerSnapshot, command: DeleteFileCommand, client_id: str) -> str:
+        return self._codec.mint(caller, command, client_id, FILE_DELETION_CONFIRMATION)
 
     def verify(
-        self,
-        token: str,
-        caller: CallerSnapshot,
-        command: DeleteFileCommand,
-        client_id: str,
+        self, token: str, caller: CallerSnapshot, command: DeleteFileCommand, client_id: str,
     ) -> FileDeletionApprovalState | Literal[FileDeletionApproval.DENIED]:
-        try:
-            state = FileDeletionApprovalState.model_validate_json(token)
-        except ValidationError:
-            return FileDeletionApproval.DENIED
-        if (
-            state.caller != caller.caller
-            or state.command != command
-            or state.client_id != client_id
-            or self._clock() >= state.expires_at
-        ):
-            return FileDeletionApproval.DENIED
-        return state
+        state = self._codec.verify(
+            token, caller, command, client_id, FILE_DELETION_CONFIRMATION, state_type=FileDeletionApprovalState,
+        )
+        return FileDeletionApproval.DENIED if state is ConfirmationDecision.DENIED else state

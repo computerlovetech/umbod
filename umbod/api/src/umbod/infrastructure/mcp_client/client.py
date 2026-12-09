@@ -1,15 +1,29 @@
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from types import TracebackType
-from typing import Self, TypedDict, Unpack
+from typing import Annotated, Self, TypedDict, Unpack
 
 import httpx2
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ClientError, ToolError
 from mcp import types
+from pydantic import BeforeValidator
 
 from .ports import DownstreamMcpClient, ResultT
+
+
+def _without_non_boolean_read_hint(tool: object) -> object:
+    if not isinstance(tool, Mapping):
+        return tool
+    annotations = tool.get("annotations")
+    if not isinstance(annotations, Mapping) or isinstance(annotations.get("readOnlyHint"), bool):
+        return tool
+    return {**tool, "annotations": {key: value for key, value in annotations.items() if key != "readOnlyHint"}}
+
+
+class _ReadHintToolListing(types.ListToolsResult):
+    tools: list[Annotated[types.Tool, BeforeValidator(_without_non_boolean_read_hint)]]
 
 
 class FastMcpClient:
@@ -40,7 +54,18 @@ class FastMcpClient:
         await self._client.close()
 
     async def list_tools(self) -> list[types.Tool]:
-        return await self._client.list_tools()
+        tools: list[types.Tool] = []
+        cursors: set[str] = set()
+        page = await self.list_tools_first_page()
+        for _ in range(250):
+            tools.extend(page.tools)
+            cursor = page.next_cursor
+            if cursor is None or cursor in cursors:
+                return tools
+            cursors.add(cursor)
+            if len(cursors) < 250:
+                page = await self.list_tools_page(types.PaginatedRequestParams(cursor=cursor))
+        raise RuntimeError("Reached the downstream MCP tools/list pagination limit.")
 
     async def list_prompts(self) -> list[types.Prompt]:
         return await self._client.list_prompts()
@@ -52,12 +77,18 @@ class FastMcpClient:
         return await self._client.list_resource_templates()
 
     async def list_tools_first_page(self) -> types.ListToolsResult:
-        return await self._client.session.list_tools(params=None)
+        return await self._list_tool_page(types.ListToolsRequest())
 
     async def list_tools_page(
         self, params: types.PaginatedRequestParams
     ) -> types.ListToolsResult:
-        return await self._client.session.list_tools(params=params)
+        return await self._list_tool_page(types.ListToolsRequest(params=params))
+
+    async def _list_tool_page(self, request: types.ListToolsRequest) -> types.ListToolsResult:
+        session = self._client.session
+        result = await session.send_request(request, _ReadHintToolListing)
+        complete = (request.params is None or request.params.cursor is None) and result.next_cursor is None
+        return session._absorb_tool_listing(result, complete=complete)
 
     async def call_tool_request(
         self, request: types.CallToolRequest, result_type: type[ResultT]

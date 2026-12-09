@@ -1,12 +1,19 @@
 from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
+from umbod.core.persistence import ReadSession
+
 from .models import (
     Group,
+    GroupAlreadyExists,
+    GroupDeletionAllowed,
+    GroupDeletionPolicyRejection,
     GroupInstance,
     GroupInUse,
     GroupNotFound,
+    GroupRevision,
     GroupRevisionConflict,
+    PreparedGroupDeletion,
     RegisterGroupMetadata,
     UpdateGroupMetadata,
 )
@@ -20,6 +27,12 @@ class GroupUsage(Protocol):
     async def is_in_use(self, group_id: str) -> bool: ...
 
 
+class GroupDeletionPolicy(Protocol):
+    async def check(
+        self, session: ReadSession, group_id: str
+    ) -> GroupDeletionAllowed | GroupDeletionPolicyRejection: ...
+
+
 class GroupCatalogueSession(Protocol):
     async def register(self, group_id: str) -> None: ...
 
@@ -28,6 +41,18 @@ class GroupCatalogueSession(Protocol):
     async def update_metadata(
         self, group_id: str, request: UpdateGroupMetadata
     ) -> Group | GroupNotFound | GroupRevisionConflict: ...
+
+    async def create(self, request: RegisterGroupMetadata) -> Group | GroupAlreadyExists: ...
+
+    async def find_deletion_target(
+        self, group_id: str, expected_revision: GroupRevision,
+    ) -> PreparedGroupDeletion | GroupNotFound | GroupRevisionConflict: ...
+
+    async def check_delete_policy(
+        self, group_id: str
+    ) -> GroupDeletionAllowed | GroupDeletionPolicyRejection: ...
+
+    async def is_in_use(self, group_id: str) -> bool: ...
 
     async def delete(self, group_id: str) -> GroupInUse | None: ...
 

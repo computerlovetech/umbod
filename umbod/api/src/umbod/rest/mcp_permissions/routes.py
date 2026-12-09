@@ -2,7 +2,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from umbod.rest.groups.deps import require_deletable_group_id
+from umbod.core.groups import GroupInUse, GroupManagementService
+from umbod.rest.groups.deletion import delete_group_with_policy
+from umbod.rest.groups.deps import get_group_management
 
 from umbod.rest.mcp_permissions.assignable_reads import (
     PreparedAssignableCatalogs,
@@ -90,17 +92,22 @@ async def register_permission_group(
 
 @router.delete("/groups/{group_id}", response_model_exclude_defaults=True)
 async def delete_permission_group(
-    group_id: Annotated[str, Depends(require_deletable_group_id)],
-    management: Annotated[
+    group_id: str,
+    groups: Annotated[GroupManagementService, Depends(get_group_management)],
+    permissions: Annotated[
         AdminGroupPermissionManagement, Depends(get_admin_group_permission_management)
     ],
 ) -> PermissionChangeResponse:
-    result = await management.delete_permission_group(group_id)
-    if result.status == "rejected":
-        raise HTTPException(
-            status_code=409, detail=result.message or "Permission group deletion was rejected"
+    result = await delete_group_with_policy(group_id, groups)
+    if isinstance(result, GroupInUse):
+        permission_set = await permissions.list_group_permissions(group_id)
+        detail = (
+            "Remove connector and capability permissions before deleting this group."
+            if permission_set.connector_ids or permission_set.capabilities
+            else result.message
         )
-    return permission_change_response(result)
+        raise HTTPException(status_code=409, detail=detail)
+    return PermissionChangeResponse(status="applied", group_id=group_id)
 
 
 @router.put("/group-permissions", response_model_exclude_defaults=True)

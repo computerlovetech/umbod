@@ -78,6 +78,7 @@ def _normalized_operation(
 ) -> NormalizedCapability:
     operation_id = operation.summary.operation_id
     endpoint = operation.capability
+    description = endpoint.description.strip() or endpoint.summary.strip()
     return NormalizedCapability(
         identity=CapabilityIdentity(
             connector_kind="openapi",
@@ -86,7 +87,8 @@ def _normalized_operation(
             capability_key=operation_id,
         ),
         title=operation.summary.summary.strip() or operation_id,
-        description=endpoint.description.strip() or endpoint.summary.strip() or operation_id,
+        description=description or operation_id,
+        description_is_fallback=not description,
         input_schema=input_schema,
         output_schema=_normalized_output_schema(operation),
     )

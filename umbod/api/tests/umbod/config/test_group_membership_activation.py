@@ -9,7 +9,7 @@ from umbod.config import AppConfig
 from umbod.config.app import McpConfig, OidcConfig
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.callers.membership import UNAVAILABLE_GROUP_MEMBERSHIP, GroupMembershipResolver
-from umbod.core.groups import RegisterGroup, RegisterGroupMetadata
+from umbod.core.groups import GroupDeletionCheckUnavailable, RegisterGroup, RegisterGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import (
     Database,
@@ -101,11 +101,9 @@ async def test_captures_only_saved_rules_until_reset(database: Database) -> None
     assert (await admin.get(_ADMINISTRATOR)).mappings == (_OVERRIDE,)
     assert _resolved_groups(await source.capture()) == {"another-team"}
     assert _resolved_groups(before_save) == set()
-    assert await source.target_group_ids() == frozenset({"another-team"})
 
     await admin.reset(_ADMINISTRATOR)
     assert _resolved_groups(await source.capture()) == set()
-    assert await source.target_group_ids() == frozenset()
 
 
 @pytest.mark.asyncio
@@ -160,14 +158,16 @@ async def test_deleted_target_does_not_remove_other_targets_for_same_value(datab
 async def test_unreadable_saved_rules_fail_closed_until_admin_reset(
     database: Database, payload: object,
 ) -> None:
+    groups = create_group_management(database)
+    await groups.register_group(RegisterGroup(group_id="team"))
     await _write_raw_row(database, payload)
     config = _oidc_config()
     source = ConfiguredGroupMembershipSource(config, database)
     admin = create_provider_group_mappings_service(database)
 
     assert await source.capture() is UNAVAILABLE_GROUP_MEMBERSHIP
-    with pytest.raises(SettingsStorageUnavailable):
-        await source.target_group_ids()
+    assert await groups.delete_group_with_policy("team") == GroupDeletionCheckUnavailable()
+    assert tuple(group.group_id for group in await groups.list_groups()) == ("team",)
     with pytest.raises(SettingsStorageUnavailable):
         await admin.get(_ADMINISTRATOR)
 

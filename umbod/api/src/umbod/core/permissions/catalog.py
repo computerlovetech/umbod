@@ -76,6 +76,8 @@ class CapabilityPermissionCatalog:
                         capability_kind=capability.identity.capability_kind,
                         capability_key=capability.identity.capability_key,
                         display_name=capability.title,
+                        description="" if capability.description_is_fallback else capability.description,
+                        read_only_hint=capability.read_only_hint,
                     )
                 )
             if await self._include_connector(capability.identity.connector_id, capability_targets):
@@ -184,6 +186,6 @@ def _merge_capabilities(
             capability.capability_key,
         )
         existing = result.get(identity)
-        if existing is not None and existing != capability:
+        if existing is not None and existing.display_name != capability.display_name:
             raise ValueError("Duplicate capability permission identity")
         result[identity] = capability

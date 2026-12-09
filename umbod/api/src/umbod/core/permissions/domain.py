@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from umbod.proxies import Model
-from umbod.core.capabilities.domain import CapabilityKind
+from umbod.core.capabilities.domain import CapabilityKind, ReadOnlyHint
 
 
 PermissionChangeStatus = Literal["applied", "rejected"]
@@ -47,6 +47,8 @@ class AssignableCapabilityPermissionTarget:
     capability_kind: CapabilityKind
     capability_key: str
     display_name: str
+    description: str = ""
+    read_only_hint: ReadOnlyHint = "unknown"
 
 
 @dataclass(frozen=True)

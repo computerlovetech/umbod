@@ -2,6 +2,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import assert_never
 
+from mcp.types import InputRequiredResult
+from pydantic.json_schema import SkipJsonSchema
+
 from umbod.core.administrator import (
     AdministratorAccessDenied,
     AdministratorChanges,
@@ -24,6 +27,7 @@ from umbod.core.filesystem.namespaces import (
     SharedNamespaceView,
     UnknownNamespaceGroup,
 )
+from umbod.core.groups.models import RegisterGroupMetadata, UpdateGroupMetadata
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.mcp.responses.progress import (
     operation_completed,
@@ -35,6 +39,7 @@ from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRe
 from . import operation_inputs as inputs
 from . import operation_results as results
 from .connector_configuration.errors import configuration_rejection_error
+from .group_operations import AdministratorGroupOperations
 from .principal import current_administrator_principal
 
 
@@ -83,11 +88,13 @@ class AdministratorOperationFacade:
         discovery: AdministratorDiscovery,
         inspection: AdministratorInspection,
         changes: AdministratorChanges,
+        group_operations: AdministratorGroupOperations,
         membership_claim: str,
     ) -> None:
         self._discovery = discovery
         self._inspection = inspection
         self._changes = changes
+        self._group_operations = group_operations
         self._membership_claim = membership_claim
 
     @contextmanager
@@ -184,7 +191,9 @@ class AdministratorOperationFacade:
                     )
             assert_never(request)
 
-    async def admin_apply(self, request: inputs.ApplyOperation) -> results.ApplyResult:
+    async def admin_apply(
+        self, request: inputs.ApplyOperation,
+    ) -> results.ApplyResult | SkipJsonSchema[InputRequiredResult]:
         with self._operation() as principal:
             match request:
                 case inputs.UpdateConnector():
@@ -213,6 +222,29 @@ class AdministratorOperationFacade:
                         result=results.AppliedGroupPermissions(
                             group_id=change.group_id
                         ),
+                    )
+                case inputs.CreateGroup():
+                    group = await self._group_operations.create(
+                        principal,
+                        RegisterGroupMetadata(group_id=request.group_id, label=request.label, description=request.description),
+                    )
+                    operation_completed()
+                    return results.GroupCreated(operation=request.operation, result=group)
+                case inputs.UpdateGroup():
+                    group = await self._group_operations.update(
+                        principal, request.group_id,
+                        UpdateGroupMetadata(label=request.label, description=request.description, expected_revision=request.expected_revision),
+                    )
+                    operation_completed()
+                    return results.GroupUpdated(operation=request.operation, result=group)
+                case inputs.DeleteGroup():
+                    deletion = await self._group_operations.delete(principal, request.group_id, request.expected_revision)
+                    if isinstance(deletion, InputRequiredResult):
+                        return deletion
+                    operation_completed()
+                    return results.GroupDeleted(
+                        operation=request.operation,
+                        result=results.DeletedGroup(group_id=request.group_id, deleted=True),
                     )
                 case inputs.CreateNamespace():
                     namespace = _namespace_written(

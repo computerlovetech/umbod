@@ -1,9 +1,18 @@
 from .models import (
     Group,
+    GroupAlreadyExists,
+    GroupDeleted,
+    GroupDeletionAllowed,
+    GroupDeletionCheckUnavailable,
+    GroupDeletionPolicyRejection,
+    GroupDeletionRejection,
+    GroupMapped,
     GroupIdentifier,
     GroupInUse,
     GroupInstance,
     GroupInstanceId,
+    GroupRevision,
+    PreparedGroupDeletion,
     RegisterGroup,
     RegisterGroupMetadata,
     UpdateGroupMetadata,
@@ -13,6 +22,7 @@ from .models import (
 from .ports import (
     GroupCatalogue,
     GroupCatalogueSession,
+    GroupDeletionPolicy,
     GroupInstanceLookup,
     GroupUsage,
 )
@@ -20,6 +30,16 @@ from .service import GroupManagementService
 
 __all__ = [
     "Group",
+    "GroupAlreadyExists",
+    "GroupDeleted",
+    "GroupDeletionAllowed",
+    "GroupDeletionCheckUnavailable",
+    "GroupDeletionPolicy",
+    "GroupDeletionPolicyRejection",
+    "GroupDeletionRejection",
+    "GroupMapped",
+    "GroupRevision",
+    "PreparedGroupDeletion",
     "GroupIdentifier",
     "GroupInstance",
     "GroupInstanceId",

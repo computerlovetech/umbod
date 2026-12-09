@@ -144,6 +144,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         Mock(spec=AdministratorDiscovery),
         AdministratorInspection(access, configuration, permissions),
         AdministratorChanges(access, configuration, Mock(), Mock()),
+        Mock(),
         "groups",
     )
     server = FastMCP("configuration-test")

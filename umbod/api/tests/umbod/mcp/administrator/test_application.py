@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 import json
 from typing import Any
@@ -17,6 +17,7 @@ from starlette.applications import Starlette
 from tests.mcp_telemetry_fixtures import RecordingApplicationMetricsRecorder, RecordingAuditSink, RecordingMetricsServerFactory
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
+from umbod.core.persistence import Database
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.administrator.application import build_administrator_app
@@ -79,10 +80,16 @@ def telemetry() -> McpTelemetryDependencies:
 
 
 @asynccontextmanager
-async def application(settings: AppConfig, telemetry: McpTelemetryDependencies) -> AsyncIterator[Starlette]:
+async def application(
+    settings: AppConfig, telemetry: McpTelemetryDependencies, *,
+    provision: Callable[[Database], Awaitable[None]] | None = None,
+) -> AsyncIterator[Starlette]:
     persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
         runtime = await resolve_connector_runtime(settings, ConnectorRuntimeOptions(connector_registrations=[]), persistence)
+        if provision is not None:
+            await persistence.readiness.ensure_ready()
+            await provision(persistence.database)
         app = await build_administrator_app(settings, runtime, persistence, telemetry=telemetry)
         async with app.router.lifespan_context(app):
             yield app
@@ -193,6 +200,9 @@ async def descriptors(telemetry: McpTelemetryDependencies) -> dict[str, Tool]:
             {"operation": "update_group_permissions", "group_id": "engineering", "connectors": [
                 {"connector_id": "existing", "permission_status": "enabled"},
             ]},
+            {"operation": "create_group", "group_id": "ops", "label": "Operations", "description": "Read-only operational insight"},
+            {"operation": "update_group", "group_id": "ops", "label": "Operations", "description": "", "expected_revision": 1},
+            {"operation": "delete_group", "group_id": "ops", "expected_revision": 1},
             {"operation": "create_namespace", "namespace": {"name": "Shared", "groups": []}},
             {"operation": "update_namespace", "namespace_id": NAMESPACE_ID,
              "namespace": {"name": "Shared", "groups": [], "expected_revision": 1}},
@@ -221,6 +231,30 @@ def test_tools_list_publishes_independently_usable_operation_branches(
         assert not validator.is_valid({"request": {**request, "operation": "unknown"}})
         for required in branch["required"]:
             assert not validator.is_valid({"request": {key: value for key, value in request.items() if key != required}})
+
+
+def test_permission_patch_schema_keeps_grant_fields_visible_to_clients(descriptors: dict[str, Tool]) -> None:
+    schema = descriptors["admin_apply"].input_schema
+    patch = next(
+        branch for branch in schema["properties"]["request"]["oneOf"]
+        if branch["properties"]["operation"]["const"] == "update_group_permissions"
+    )
+    assert "anyOf" not in patch
+    assert set(patch["properties"]["capabilities"]["items"]["properties"]) == {"capability", "permission_status"}
+    validator = Draft202012Validator(schema)
+    empty = {"operation": "update_group_permissions", "group_id": "ops"}
+    assert not validator.is_valid({"request": empty})
+    assert not validator.is_valid({"request": {**empty, "connectors": [], "capabilities": []}})
+
+
+def test_group_metadata_schema_describes_label_and_description_rules(descriptors: dict[str, Tool]) -> None:
+    schema = descriptors["admin_apply"].input_schema
+    for branch in schema["properties"]["request"]["oneOf"]:
+        properties = branch["properties"]
+        if properties["operation"]["const"] in {"create_group", "update_group"}:
+            assert properties["label"]["pattern"] == r"\S"
+            assert "trimming" in properties["label"]["description"]
+            assert "empty string" in properties["description"]["description"]
 
 
 @pytest.mark.parametrize("connector_id", [None, ""])

@@ -81,7 +81,10 @@ async def test_inactive_submission_is_an_admin_permission_target(portable_permis
     permission_id = portable_permissions.permission_id
     assert await portable_permissions.catalog.list_assignable_targets() == AssignablePermissionTargets(
         (AssignableConnectorPermissionTarget(permission_id, "Greeting"),),
-        (AssignableCapabilityPermissionTarget(permission_id, "tool", "hallo_world", "hallo_world"),),
+        (AssignableCapabilityPermissionTarget(
+            permission_id, "tool", "hallo_world", "hallo_world",
+            description="Greet", read_only_hint="unknown",
+        ),),
     )
 
 

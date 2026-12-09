@@ -27,6 +27,13 @@ class AppliedGroupPermissions(Model):
     status: Literal["applied"] = "applied"
 
 
+class DeletedGroup(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    group_id: str
+    deleted: Literal[True]
+
+
 ConnectorList = OperationResult[
     Literal["list_connectors"], tuple[ConnectorInventoryEntry, ...]
 ]
@@ -48,6 +55,9 @@ ConnectorUpdated = OperationResult[
 PermissionsUpdated = OperationResult[
     Literal["update_group_permissions"], AppliedGroupPermissions
 ]
+GroupCreated = OperationResult[Literal["create_group"], Group]
+GroupUpdated = OperationResult[Literal["update_group"], Group]
+GroupDeleted = OperationResult[Literal["delete_group"], DeletedGroup]
 NamespaceCreated = OperationResult[Literal["create_namespace"], SharedNamespaceView]
 NamespaceUpdated = OperationResult[Literal["update_namespace"], SharedNamespaceView]
 
@@ -56,5 +66,6 @@ DiscoverResult = (
 )
 InspectResult = ConnectorConfiguration | GroupPermissions
 ApplyResult = (
-    ConnectorUpdated | PermissionsUpdated | NamespaceCreated | NamespaceUpdated
+    ConnectorUpdated | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
+    | NamespaceCreated | NamespaceUpdated
 )

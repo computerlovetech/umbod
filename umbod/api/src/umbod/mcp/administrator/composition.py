@@ -1,5 +1,7 @@
 from collections.abc import Callable
 from functools import partial
+from secrets import token_urlsafe
+from time import time
 from uuid import UUID
 
 from umbod.config.identity_policy import filesystem_managed_issuer
@@ -42,7 +44,7 @@ from umbod.core.filesystem.namespaces import (
 )
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
-from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
+from umbod.core.invocation import DatabaseApprovalNonceStore, DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions import GroupPermissionManagementService, NoopPermissionChangeNotifier
 from umbod.core.permissions.composition import (
     compose_connector_permission_catalog,
@@ -53,10 +55,12 @@ from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.config.connector_encryption import ConnectorCiphers
+from umbod.mcp.elicitation import McpConfirmation
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.tools import McpObservedToolRegistrar
 
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
+from .group_operations import AdministratorGroupOperations
 from .operation_facade import AdministratorOperationFacade
 from .operation_registration import register_administrator_operation_tools
 
@@ -151,16 +155,22 @@ async def register_configured_administrator_tools(
     membership_claim = settings.admin_authentication.membership_claim
     required_membership = settings.admin_authentication.required_membership
     access = AdministratorAccess(required_membership)
+    groups = create_group_management(database)
     facade = AdministratorOperationFacade(
         AdministratorDiscovery(
             access, CatalogConnectorInventory(native, openapi, downstream.definitions, publishing),
-            create_group_management(database), permission_targets,
+            groups, permission_targets,
             DatabaseIdentityDirectory(database), namespaces,
             issuer=settings.oidc.issuer_url,
             permission_group_claim=settings.mcp.permission_group_claim,
         ),
         AdministratorInspection(access, configuration, group_permissions),
         AdministratorChanges(access, configuration, permissions, namespaces),
+        AdministratorGroupOperations(
+            access, groups,
+            McpConfirmation(DatabaseApprovalNonceStore(database), time, partial(token_urlsafe, 24)),
+            membership_claim,
+        ),
         membership_claim,
     )
     register_administrator_operation_tools(registrar, facade, membership_claim, required_membership)

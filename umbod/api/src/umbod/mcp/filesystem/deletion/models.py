@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field
 
+from umbod.mcp.elicitation.protocol import BooleanConfirmation
 from umbod.proxies import Model
 
 
@@ -16,9 +17,7 @@ class DeleteFileCommand(Model):
     )
 
 
-class FileDeletionConfirmation(Model):
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
-
+class FileDeletionConfirmation(BooleanConfirmation):
     value: bool = Field(title="Confirm file deletion")
 
 

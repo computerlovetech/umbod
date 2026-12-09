@@ -12,3 +12,4 @@ description: Provider value to Umbod group mappings and their independent settin
 - [service.py](./service.py) — Administrator operations and default precedence.
 - [schema.py](./schema.py) — Independent singleton and rule codec.
 - [store.py](./store.py) — Serialized writes and registered-target checks.
+- [group_deletion.py](./group_deletion.py) — Checks saved mapping targets in the group deletion transaction.

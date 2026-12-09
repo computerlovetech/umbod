@@ -4,6 +4,9 @@ from umbod.core.groups.service import GroupManagementService
 from umbod.core.filesystem.stores.group_usage import FilesystemGroupUsage
 from umbod.core.permissions.stores.group_usage import PermissionGroupUsage
 from umbod.core.skills.grant_usage import SkillGrantGroupUsage
+from umbod.core.system_settings.provider_group_mappings.group_deletion import (
+    ProviderMappingGroupDeletionPolicy,
+)
 from .service import DatabaseGroupCatalogue
 
 
@@ -28,5 +31,11 @@ def shared_group_usage(session: DatabaseSession) -> GroupUsage:
     )
 
 
+def create_group_catalogue(database: Database) -> DatabaseGroupCatalogue:
+    return DatabaseGroupCatalogue(
+        database, shared_group_usage, ProviderMappingGroupDeletionPolicy(),
+    )
+
+
 def create_group_management(database: Database) -> GroupManagementService:
-    return GroupManagementService(DatabaseGroupCatalogue(database, shared_group_usage))
+    return GroupManagementService(create_group_catalogue(database))

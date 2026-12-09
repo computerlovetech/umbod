@@ -16,10 +16,20 @@ class ManagedConnectorSummary:
 
 
 @dataclass(frozen=True, slots=True)
+class ManagedPermissionTool:
+    operation_name: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
 class ManagedPermissionTarget:
     connector_id: UUID
     name: str
-    tool_keys: tuple[str, ...]
+    tools: tuple[ManagedPermissionTool, ...]
+
+    @property
+    def tool_keys(self) -> tuple[str, ...]:
+        return tuple(tool.operation_name for tool in self.tools)
 
 
 @dataclass(frozen=True, slots=True)

@@ -16,7 +16,9 @@ def register_administrator_operation_tools(
         name="admin_discover",
         description=(
             "Discover administration targets. Set request.operation to list_connectors, list_groups, "
-            "list_permission_targets, search_users, or list_namespaces. Search users by a nonblank "
+            "list_permission_targets, search_users, or list_namespaces. Permission targets include "
+            "tool descriptions and advisory read-only hints when available. Skip tools whose read-only "
+            "behavior is unclear when granting read-only access. Search users by a nonblank "
             "name or email query; only users observed by Umbod are included. Use exact IDs from results. "
             "List namespaces returns shared namespace policies and current revisions."
         ),
@@ -40,7 +42,11 @@ def register_administrator_operation_tools(
         name="admin_apply",
         description=(
             "Apply one administration change. Set request.operation to update_connector_configuration, "
-            "update_group_permissions, create_namespace, or update_namespace. Connector and group changes "
+            "update_group_permissions, create_group, update_group, delete_group, create_namespace, or "
+            "update_namespace. Creating a group grants no permissions and changes no provider mappings. "
+            "Use the exact ID and current revision from list_groups for metadata updates and deletion. "
+            "Deletion always requires explicit human confirmation through MCP elicitation; if the client "
+            "cannot prompt, use the admin UI. Connector configuration and group permission changes "
             "are patches; omitted targets stay unchanged. Connector activation and policy changes may "
             "target the same tool, but do not repeat targets within an operation type, send multiple "
             "description operations, or repeat group IDs or capability targets within a group. Empty "

@@ -78,7 +78,12 @@ async def test_catalog_excludes_connectors_without_a_current_catalog() -> None:
     await _save(store, 'active', 'Active', (('current', 'Current'),))
     await store.save_connector(_connector('uncatalogued', 'Uncatalogued'))
     catalog = _permission_catalog(store)
-    assert await catalog.list_assignable_targets() == AssignablePermissionTargets(connectors=(AssignableConnectorPermissionTarget('active', 'Active'),), capabilities=(AssignableCapabilityPermissionTarget('active', 'tool', 'current', 'Current'),))
+    assert await catalog.list_assignable_targets() == AssignablePermissionTargets(
+        connectors=(AssignableConnectorPermissionTarget("active", "Active"),),
+        capabilities=(AssignableCapabilityPermissionTarget(
+            "active", "tool", "current", "Current", description="Current",
+        ),),
+    )
 
 @pytest.mark.asyncio
 async def test_catalog_returns_deterministic_labels_and_order_with_operation_id_fallback() -> None:
@@ -86,7 +91,22 @@ async def test_catalog_returns_deterministic_labels_and_order_with_operation_id_
     await _save(store, 'zeta', 'Zeta', (('beta', ''), ('alpha', ' Alpha summary ')))
     await _save(store, 'alpha', 'Alpha', (('same', 'Same summary'),))
     catalog = _permission_catalog(store)
-    assert await catalog.list_assignable_targets() == AssignablePermissionTargets(connectors=(AssignableConnectorPermissionTarget('alpha', 'Alpha'), AssignableConnectorPermissionTarget('zeta', 'Zeta')), capabilities=(AssignableCapabilityPermissionTarget('alpha', 'tool', 'same', 'Same summary'), AssignableCapabilityPermissionTarget('zeta', 'tool', 'alpha', 'Alpha summary'), AssignableCapabilityPermissionTarget('zeta', 'tool', 'beta', 'beta')))
+    assert await catalog.list_assignable_targets() == AssignablePermissionTargets(
+        connectors=(
+            AssignableConnectorPermissionTarget("alpha", "Alpha"),
+            AssignableConnectorPermissionTarget("zeta", "Zeta"),
+        ),
+        capabilities=(
+            AssignableCapabilityPermissionTarget(
+                "alpha", "tool", "same", "Same summary",
+                description="Same summary", read_only_hint="unknown",
+            ),
+            AssignableCapabilityPermissionTarget(
+                "zeta", "tool", "alpha", "Alpha summary", description="Alpha summary",
+            ),
+            AssignableCapabilityPermissionTarget("zeta", "tool", "beta", "beta", description=""),
+        ),
+    )
 
 @pytest.mark.asyncio
 async def test_composite_catalog_merges_non_conflicting_catalogs_in_deterministic_order() -> None:
@@ -95,6 +115,20 @@ async def test_composite_catalog_merges_non_conflicting_catalogs_in_deterministi
     targets = await CompositeConnectorToolPermissionCatalog((first, second)).list_assignable_targets()
     assert tuple((target.connector_id for target in targets.connectors)) == ('alpha', 'zeta')
     assert tuple(((target.connector_id, target.capability_key) for target in targets.tools)) == (('alpha', 'write'), ('zeta', 'read'))
+
+@pytest.mark.asyncio
+async def test_composite_catalog_keeps_merging_duplicate_capabilities_with_matching_labels() -> None:
+    first = AssignableCapabilityPermissionTarget("shared", "tool", "read", "Read")
+    second = AssignableCapabilityPermissionTarget(
+        "shared", "tool", "read", "Read", description="Read the record.", read_only_hint=True,
+    )
+    catalog = CompositeConnectorToolPermissionCatalog((
+        FixedCatalog(AssignablePermissionTargets((), (first,))),
+        FixedCatalog(AssignablePermissionTargets((), (second,))),
+    ))
+
+    assert (await catalog.list_assignable_targets()).capabilities == (second,)
+
 
 @pytest.mark.parametrize('identity', ['connector', 'tool'])
 @pytest.mark.asyncio

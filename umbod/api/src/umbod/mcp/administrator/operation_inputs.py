@@ -14,6 +14,7 @@ from umbod.core.filesystem.namespaces import (
     SaveSharedNamespace,
     SaveSharedNamespaceDescription,
 )
+from umbod.core.groups.models import GroupDescription, GroupLabel, GroupRevision, RegisterGroupMetadata, UpdateGroupMetadata
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorPermissionUpdate,
@@ -21,7 +22,9 @@ from umbod.core.permissions.domain import (
 
 __all__ = [
     "ApplyOperation",
+    "CreateGroup",
     "CreateNamespace",
+    "DeleteGroup",
     "DiscoverOperation",
     "InspectOperation",
     "ListConnectors",
@@ -32,6 +35,7 @@ __all__ = [
     "ReadGroupPermissions",
     "SearchUsers",
     "UpdateConnector",
+    "UpdateGroup",
     "UpdateGroupPermissions",
     "UpdateNamespace",
 ]
@@ -55,7 +59,8 @@ class ListGroups(_OperationInput):
 
 class ListPermissionTargets(_OperationInput):
     operation: Literal["list_permission_targets"] = Field(
-        description="List connectors and capabilities that can be assigned in group permissions."
+        description="List assignable connectors and capabilities. Tool read-only hints are advisory; "
+        "an unknown hint does not establish that a tool only reads."
     )
 
 
@@ -119,16 +124,12 @@ class UpdateConnector(_OperationInput):
 class UpdateGroupPermissions(PatchGroupPermissions):
     model_config = ConfigDict(
         json_schema_extra={
-            "anyOf": [
-                {
-                    "required": ["connectors"],
-                    "properties": {"connectors": {"minItems": 1}},
+            "not": {
+                "properties": {
+                    "connectors": {"maxItems": 0},
+                    "capabilities": {"maxItems": 0},
                 },
-                {
-                    "required": ["capabilities"],
-                    "properties": {"capabilities": {"minItems": 1}},
-                },
-            ]
+            }
         }
     )
 
@@ -144,6 +145,44 @@ class UpdateGroupPermissions(PatchGroupPermissions):
         default=(),
         description="Capability references and their requested permission statuses.",
     )
+
+
+DescribedGroupLabel = Annotated[
+    GroupLabel,
+    WithJsonSchema({"type": "string", "maxLength": 200, "pattern": r"\S"}),
+    Field(description="Nonblank display label, stored after trimming surrounding whitespace."),
+]
+DescribedGroupDescription = Annotated[
+    GroupDescription, Field(description="Group description. Supply an empty string for no description."),
+]
+
+
+class CreateGroup(RegisterGroupMetadata):
+    label: DescribedGroupLabel
+    description: DescribedGroupDescription
+    operation: Literal["create_group"] = Field(
+        description="Create a new Umbod group without granting tool access or changing provider mappings. "
+        "An existing exact group ID is rejected."
+    )
+    group_id: str = Field(pattern=r"\S", description="New nonblank group ID, stored without trimming.")
+
+
+class UpdateGroup(UpdateGroupMetadata):
+    label: DescribedGroupLabel
+    description: DescribedGroupDescription
+    operation: Literal["update_group"] = Field(
+        description="Replace a group's label and description without changing its ID, grants, or mappings."
+    )
+    group_id: str = Field(description="Exact group ID from list_groups, without trimming.")
+    expected_revision: GroupRevision = Field(description="Current revision from list_groups.")
+
+
+class DeleteGroup(_OperationInput):
+    operation: Literal["delete_group"] = Field(
+        description="Delete one unused, unmapped group. Requires explicit human approval through MCP elicitation."
+    )
+    group_id: str = Field(description="Exact group ID from list_groups, without trimming.")
+    expected_revision: GroupRevision = Field(description="Current revision from list_groups.")
 
 
 class CreateNamespace(_OperationInput):
@@ -181,6 +220,7 @@ InspectOperation = Annotated[
     Field(discriminator="operation"),
 ]
 ApplyOperation = Annotated[
-    UpdateConnector | UpdateGroupPermissions | CreateNamespace | UpdateNamespace,
+    UpdateConnector | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
+    | CreateNamespace | UpdateNamespace,
     Field(discriminator="operation"),
 ]

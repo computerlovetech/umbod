@@ -182,12 +182,15 @@ def _normalize_tool(tool: DiscoveredTool) -> NormalizedCapability:
         if isinstance(tool, DiscoveredToolWithOutputSchema)
         else AbsentCapabilityOutputSchema()
     )
+    read_only_hint = tool.annotations.get("readOnlyHint")
     return NormalizedCapability(
         identity=_identity(tool.identity.connector_id, "tool", tool.identity.downstream_name),
         title=tool.title,
         description=tool.description.strip() or tool.title,
+        description_is_fallback=not tool.description.strip(),
         input_schema=tool.input_schema,
         output_schema=output_schema,
+        read_only_hint=read_only_hint if isinstance(read_only_hint, bool) else "unknown",
     )
 
 
@@ -195,7 +198,8 @@ def _normalize_prompt(connector_id: str, prompt: DiscoveredPrompt) -> Normalized
     return NormalizedCapability(
         identity=_identity(connector_id, "prompt", prompt.name),
         title=prompt.title or prompt.name,
-        description=(prompt.description or "").strip() or prompt.name,
+        description=prompt.description.strip() or prompt.name,
+        description_is_fallback=not prompt.description.strip(),
         input_schema={"type": "object", "properties": {}},
         output_schema=AbsentCapabilityOutputSchema(),
     )
@@ -205,7 +209,8 @@ def _normalize_resource(connector_id: str, resource: DiscoveredResource) -> Norm
     return NormalizedCapability(
         identity=_identity(connector_id, "resource", resource.uri),
         title=resource.title or resource.name,
-        description=(resource.description or "").strip() or resource.name,
+        description=resource.description.strip() or resource.name,
+        description_is_fallback=not resource.description.strip(),
         input_schema={"type": "object", "properties": {}},
         output_schema=AbsentCapabilityOutputSchema(),
     )
@@ -217,7 +222,8 @@ def _normalize_resource_template(
     return NormalizedCapability(
         identity=_identity(connector_id, "resource_template", template.uri_template),
         title=template.title or template.name,
-        description=(template.description or "").strip() or template.name,
+        description=template.description.strip() or template.name,
+        description_is_fallback=not template.description.strip(),
         input_schema={"type": "object", "properties": {}},
         output_schema=AbsentCapabilityOutputSchema(),
     )

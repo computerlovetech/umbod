@@ -1,5 +1,4 @@
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
-from umbod.core.groups import GroupInUse
 from umbod.core.permissions.domain import (
     GroupPermissionSet,
     GroupPermissionSummary,
@@ -40,19 +39,6 @@ class GroupPermissionManagementService:
                 status="rejected", group_id=group_id, message="Group ID must not be empty"
             )
         await self._store.register_group(group_id)
-        return self._applied(group_id)
-
-    async def delete_permission_group(self, group_id: str) -> PermissionChangeResult:
-        permission_set = await self._store.list_group_permissions(group_id)
-        if permission_set.connector_ids or permission_set.capabilities:
-            return PermissionChangeResult(
-                status="rejected",
-                group_id=group_id,
-                message="Remove connector and capability permissions before deleting this group.",
-            )
-        result = await self._store.delete_group(group_id)
-        if isinstance(result, GroupInUse):
-            return PermissionChangeResult(status="rejected", group_id=group_id, message=result.message)
         return self._applied(group_id)
 
     async def save_group_permissions(

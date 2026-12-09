@@ -8,6 +8,7 @@ from umbod.core.invocation import ConnectorKind
 
 JsonObject: TypeAlias = dict[str, JsonValue]
 CapabilityKind = Literal["tool", "prompt", "resource", "resource_template"]
+ReadOnlyHint = bool | Literal["unknown"]
 
 
 class CapabilityModel(Model):
@@ -42,6 +43,8 @@ class NormalizedCapability(CapabilityModel):
     description: str = Field(min_length=1)
     input_schema: JsonObject
     output_schema: CapabilityOutputSchema
+    read_only_hint: ReadOnlyHint = "unknown"
+    description_is_fallback: bool = False
     connector_display_name: str = ""
     connector_icon_url: str = ""
     connector_capability_description: str = "Connector capabilities"

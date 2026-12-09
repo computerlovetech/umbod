@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, ClassVar
 
 from pydantic import (
@@ -82,3 +82,38 @@ class GroupNotFound:
 @dataclass(frozen=True, slots=True)
 class GroupRevisionConflict:
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class GroupAlreadyExists:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMapped:
+    message: ClassVar[str] = "Remove this group from the live provider group overrides before deleting it."
+
+
+@dataclass(frozen=True, slots=True)
+class GroupDeletionCheckUnavailable:
+    message: ClassVar[str] = "Could not check the provider group overrides."
+
+
+@dataclass(frozen=True, slots=True)
+class GroupDeletionAllowed:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class GroupDeleted:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedGroupDeletion:
+    group: Group
+    instance_id: GroupInstanceId = field(repr=False)
+
+
+GroupDeletionPolicyRejection = GroupMapped | GroupDeletionCheckUnavailable
+GroupDeletionRejection = GroupNotFound | GroupRevisionConflict | GroupInUse | GroupDeletionPolicyRejection

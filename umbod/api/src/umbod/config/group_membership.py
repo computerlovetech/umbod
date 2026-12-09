@@ -15,7 +15,7 @@ from umbod.core.persistence import (
     PersistenceOperationError,
     ReadSession,
 )
-from umbod.core.system_settings import SettingsNotConfigured, SettingsStorageUnavailable
+from umbod.core.system_settings import SettingsNotConfigured
 from umbod.core.system_settings.provider_group_mappings import read_saved_provider_group_mappings
 
 from .app import AppConfig
@@ -72,13 +72,3 @@ class ConfiguredGroupMembershipSource:
                 return await read_group_labels(session, group_ids)
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             return {}
-
-    async def target_group_ids(self) -> frozenset[str]:
-        try:
-            async with self._database.read_session() as session:
-                mappings = await read_saved_provider_group_mappings(session)
-                if mappings is SettingsNotConfigured.UNSET:
-                    return frozenset()
-                return frozenset(mapping.group_id for mapping in mappings)
-        except Exception:
-            raise SettingsStorageUnavailable() from None

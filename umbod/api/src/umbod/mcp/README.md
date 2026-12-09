@@ -19,6 +19,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [authorization.py](./authorization.py) — FastMCP permission bridge.
 - [connectors/](./connectors/README.md) — Connector-kind discovery, invocation, runtime and personal recovery adapters.
 - [context.py](./context.py) — Application configuration and runtime dependencies.
+- [elicitation/](./elicitation/README.md) — Shared human confirmation with modern continuations and legacy elicitation.
 - [filesystem/](./filesystem/README.md) — Personal/shared namespace browsing, content, updates, deletion and individual file/folder sharing.
 - [listeners/](./listeners/README.md) — Invocation observation adapters.
 - [live_permission_updates.py](./live_permission_updates.py) — Permission synchronization.

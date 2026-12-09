@@ -1,0 +1,440 @@
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastmcp import Client
+from fastmcp.client.elicitation import ElicitResult
+from mcp.shared.exceptions import MCPError
+from mcp.types import Tool, ToolAnnotations
+
+from umbod.core.activation import (
+    ActivationStatus,
+    CapabilityRef,
+    create_capability_activation_store,
+)
+from umbod.core.connectors.downstream_mcp.adapters.tool_mapping import (
+    bind_tool,
+    map_sdk_tool,
+)
+from umbod.core.connectors.downstream_mcp.models import (
+    NoAuthConnectorDefinition,
+    ToolCatalogSnapshot,
+)
+from umbod.core.connectors.downstream_mcp.stores import (
+    CONNECTOR_DEFINITION_TABLE,
+    TOOL_CATALOG_TABLE,
+    ConnectorDefinitionStoreService,
+    ReplaceToolCatalog,
+    SaveConnectorDefinition,
+    ToolCatalogStoreService,
+)
+from umbod.core.persistence import Database
+from umbod.core.publishing.factories import create_connector_publishing_store
+from umbod.mcp.telemetry import McpTelemetryDependencies
+
+from .test_application import application, application_settings, transport
+from .test_application import telemetry as telemetry
+
+
+GROUP_ID = " ops "
+CREATE = {
+    "operation": "create_group",
+    "group_id": GROUP_ID,
+    "label": "Operations",
+    "description": "Read-only tools",
+}
+UPDATE = {
+    "operation": "update_group",
+    "group_id": GROUP_ID,
+    "expected_revision": 1,
+    "label": "Updated",
+    "description": "",
+}
+DELETE = {"operation": "delete_group", "group_id": GROUP_ID, "expected_revision": 1}
+
+
+async def provision_operations_tools(database: Database) -> None:
+    connector_id = "operations"
+    catalog = (
+        Tool(
+            name="read_logs",
+            description="Query application logs.",
+            inputSchema={"type": "object"},
+            annotations=ToolAnnotations(readOnlyHint=True),
+        ),
+        Tool(
+            name="restart",
+            description="Restart the application.",
+            inputSchema={"type": "object"},
+            annotations=ToolAnnotations(readOnlyHint=False),
+        ),
+        Tool(
+            name="inspect",
+            inputSchema={"type": "object"},
+        ),
+    )
+    await ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE).save(
+        SaveConnectorDefinition(
+            definition=NoAuthConnectorDefinition(
+                connector_id=connector_id,
+                display_name="Operations",
+                endpoint_url="https://ops.example.test/mcp",
+            ),
+        )
+    )
+    await ToolCatalogStoreService(database, TOOL_CATALOG_TABLE).replace(
+        ReplaceToolCatalog(
+            snapshot=ToolCatalogSnapshot(
+                connector_id=connector_id,
+                discovered_at=datetime(2026, 1, 1, tzinfo=UTC),
+                tools=tuple(
+                    bind_tool(connector_id, map_sdk_tool(tool)) for tool in catalog
+                ),
+            )
+        )
+    )
+    await (await create_connector_publishing_store(database)).publish_connector(
+        connector_id
+    )
+    activations = await create_capability_activation_store(database)
+    for tool in catalog:
+        await activations.set_status(
+            CapabilityRef(
+                connector_kind="downstream_mcp",
+                connector_id=connector_id,
+                capability_kind="tool",
+                capability_key=tool.name,
+            ),
+            ActivationStatus.ENABLED,
+        )
+
+
+async def groups(client: Client[Any]) -> list[dict[str, Any]]:
+    response = await client.call_tool(
+        "admin_discover", {"request": {"operation": "list_groups"}}
+    )
+    assert response.structured_content is not None
+    return response.structured_content["result"]["result"]
+
+
+@pytest.mark.asyncio
+async def test_create_group_registers_exact_id_without_grants(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    async with (
+        application(settings, telemetry) as app,
+        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+    ):
+        created = await client.call_tool("admin_apply", {"request": CREATE})
+        grants = await client.call_tool(
+            "admin_inspect",
+            {"request": {"operation": "read_group_permissions", "group_id": GROUP_ID}},
+        )
+        assert await groups(client) == [
+            {
+                "group_id": GROUP_ID,
+                "label": "Operations",
+                "description": "Read-only tools",
+                "revision": 1,
+            }
+        ]
+    assert created.structured_content == {
+        "result": {
+            "operation": "create_group",
+            "result": {
+                "group_id": GROUP_ID,
+                "label": "Operations",
+                "description": "Read-only tools",
+                "revision": 1,
+            },
+        }
+    }
+    assert grants.structured_content == {
+        "result": {
+            "operation": "read_group_permissions",
+            "result": {"group_id": GROUP_ID, "connector_ids": [], "capabilities": []},
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_operations_group_receives_only_selected_read_tool_grants(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    async with (
+        application(settings, telemetry, provision=provision_operations_tools) as app,
+        Client(
+            transport(app, settings.mcp.test_bearer_token),
+        ) as client,
+    ):
+        targets = await client.call_tool(
+            "admin_discover", {"request": {"operation": "list_permission_targets"}}
+        )
+        assert targets.structured_content is not None
+        capabilities = targets.structured_content["result"]["result"]["capabilities"]
+        assert {
+            target["capability_key"]: target["read_only_hint"]
+            for target in capabilities
+        } == {
+            "read_logs": True,
+            "restart": False,
+            "inspect": "unknown",
+        }
+        assert {target["capability_key"]: target["description"] for target in capabilities} == {
+            "read_logs": "Query application logs.",
+            "restart": "Restart the application.",
+            "inspect": "",
+        }
+        await client.call_tool("admin_apply", {"request": CREATE})
+        await client.call_tool(
+            "admin_apply",
+            {
+                "request": {
+                    "operation": "update_group_permissions",
+                    "group_id": GROUP_ID,
+                    "capabilities": [
+                        {
+                            "capability": {
+                                "connector_id": target["connector_id"],
+                                "capability_kind": "tool",
+                                "capability_key": target["capability_key"],
+                            },
+                            "permission_status": "enabled",
+                        }
+                        for target in capabilities
+                        if target["read_only_hint"] is True
+                    ],
+                }
+            },
+        )
+        grants = await client.call_tool(
+            "admin_inspect",
+            {"request": {"operation": "read_group_permissions", "group_id": GROUP_ID}},
+        )
+    assert grants.structured_content == {
+        "result": {
+            "operation": "read_group_permissions",
+            "result": {
+                "group_id": GROUP_ID,
+                "connector_ids": [],
+                "capabilities": [
+                    {
+                        "connector_id": "operations",
+                        "capability_kind": "tool",
+                        "capability_key": "read_logs",
+                    },
+                ],
+            },
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_duplicate_group_creation_does_not_change_metadata(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    async with (
+        application(settings, telemetry) as app,
+        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+    ):
+        await client.call_tool("admin_apply", {"request": CREATE})
+        duplicate = await client.call_tool(
+            "admin_apply",
+            {"request": {**CREATE, "label": "Other"}},
+            raise_on_error=False,
+        )
+        assert await groups(client) == [
+            {
+                "group_id": GROUP_ID,
+                "label": "Operations",
+                "description": "Read-only tools",
+                "revision": 1,
+            }
+        ]
+    assert duplicate.is_error
+    assert (
+        duplicate.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"]
+        == "group_already_exists"
+    )
+
+
+@pytest.mark.asyncio
+async def test_update_group_uses_revision_and_preserves_exact_id(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    async with (
+        application(settings, telemetry) as app,
+        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+    ):
+        await client.call_tool("admin_apply", {"request": CREATE})
+        updated = await client.call_tool("admin_apply", {"request": UPDATE})
+        stale = await client.call_tool(
+            "admin_apply", {"request": UPDATE}, raise_on_error=False
+        )
+        assert await groups(client) == [
+            {"group_id": GROUP_ID, "label": "Updated", "description": "", "revision": 2}
+        ]
+    assert updated.structured_content == {
+        "result": {
+            "operation": "update_group",
+            "result": {
+                "group_id": GROUP_ID,
+                "label": "Updated",
+                "description": "",
+                "revision": 2,
+            },
+        }
+    }
+    assert stale.is_error
+    assert (
+        stale.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"]
+        == "group_revision_conflict"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "decision", ["accept", "decline", "cancel", "false", "no-handler"]
+)
+async def test_delete_group_requires_explicit_human_confirmation(
+    telemetry: McpTelemetryDependencies,
+    decision: str,
+) -> None:
+    settings = application_settings()
+    prompts: list[str] = []
+    async with application(settings, telemetry) as app:
+        async with Client(transport(app, settings.mcp.test_bearer_token)) as observer:
+            await observer.call_tool("admin_apply", {"request": CREATE})
+
+            async def elicit(
+                message: str, *args: object
+            ) -> dict[str, bool] | ElicitResult[dict[str, bool]]:
+                prompts.append(message)
+                assert [group["group_id"] for group in await groups(observer)] == [
+                    GROUP_ID
+                ]
+                if decision in {"accept", "false"}:
+                    return {"value": decision == "accept"}
+                return ElicitResult(action=decision)
+
+            async with Client(
+                transport(app, settings.mcp.test_bearer_token),
+                elicitation_handler=None if decision == "no-handler" else elicit,
+            ) as client:
+                if decision == "no-handler":
+                    with pytest.raises(MCPError, match="Elicitation not supported"):
+                        await client.call_tool(
+                            "admin_apply", {"request": DELETE}, raise_on_error=False
+                        )
+                else:
+                    result = await client.call_tool(
+                        "admin_apply", {"request": DELETE}, raise_on_error=False
+                    )
+                    assert result.is_error == (decision != "accept")
+                    if decision == "accept":
+                        assert result.structured_content == {
+                            "result": {
+                                "operation": "delete_group",
+                                "result": {"group_id": GROUP_ID, "deleted": True},
+                            }
+                        }
+                    else:
+                        assert (
+                            result.meta["computerlove.tech/umbod"]["guidance"][
+                                "operation_state"
+                            ]
+                            == "not_started"
+                        )
+            assert [group["group_id"] for group in await groups(observer)] == (
+                [] if decision == "accept" else [GROUP_ID]
+            )
+    assert len(prompts) == (0 if decision == "no-handler" else 1)
+    if prompts:
+        assert '"Operations"' in prompts[0]
+        assert '" ops "' in prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_group_in_use_is_rejected_without_prompting(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    settings = settings.model_copy(
+        update={
+            "oidc": settings.oidc.model_copy(
+                update={"issuer_url": "https://issuer.example.test"}
+            ),
+        }
+    )
+
+    async def unexpected_prompt(*args: object) -> dict[str, bool]:
+        pytest.fail("A group in use should not prompt for approval")
+
+    async with (
+        application(settings, telemetry) as app,
+        Client(
+            transport(app, settings.mcp.test_bearer_token),
+            elicitation_handler=unexpected_prompt,
+        ) as client,
+    ):
+        await client.call_tool("admin_apply", {"request": CREATE})
+        await client.call_tool(
+            "admin_apply",
+            {
+                "request": {
+                    "operation": "create_namespace",
+                    "namespace": {
+                        "name": "Ops",
+                        "groups": [{"group_id": GROUP_ID, "access": "read"}],
+                    },
+                }
+            },
+        )
+        rejected = await client.call_tool(
+            "admin_apply", {"request": DELETE}, raise_on_error=False
+        )
+        assert [group["group_id"] for group in await groups(client)] == [GROUP_ID]
+    assert rejected.is_error
+    assert (
+        rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"]
+        == "group_in_use"
+    )
+
+
+@pytest.mark.asyncio
+async def test_group_changed_during_elicitation_cannot_be_deleted(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    async with application(settings, telemetry) as app:
+        async with Client(transport(app, settings.mcp.test_bearer_token)) as observer:
+            await observer.call_tool("admin_apply", {"request": CREATE})
+
+            async def change_group(*args: object) -> dict[str, bool]:
+                await observer.call_tool("admin_apply", {"request": UPDATE})
+                return {"value": True}
+
+            async with Client(
+                transport(app, settings.mcp.test_bearer_token),
+                elicitation_handler=change_group,
+            ) as client:
+                result = await client.call_tool(
+                    "admin_apply", {"request": DELETE}, raise_on_error=False
+                )
+            assert await groups(observer) == [
+                {
+                    "group_id": GROUP_ID,
+                    "label": "Updated",
+                    "description": "",
+                    "revision": 2,
+                }
+            ]
+    assert result.is_error
+    assert (
+        result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"]
+        == "group_revision_conflict"
+    )

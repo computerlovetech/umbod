@@ -9,7 +9,8 @@ from umbod.core.groups import (
     RegisterGroupMetadata, UpdateGroupMetadata, GroupNotFound, GroupRevisionConflict,
 )
 from umbod.core.groups.models import GroupLabel, GroupDescription
-from .deps import get_group_management, require_deletable_group_id, require_deletable_group_request
+from .deletion import delete_group_with_policy
+from .deps import get_group_management
 
 
 class GroupListResponse(Model):
@@ -92,7 +93,7 @@ async def update_group(
 
 @router.delete("", status_code=204)
 async def delete_group_request(
-    request: Annotated[GroupIdentifier, Depends(require_deletable_group_request)],
+    request: GroupIdentifier,
     management: Annotated[GroupManagementService, Depends(get_group_management)],
 ) -> Response:
     return await _delete_group(request.group_id, management)
@@ -100,14 +101,14 @@ async def delete_group_request(
 
 @router.delete("/{group_id:path}", status_code=204)
 async def delete_group(
-    group_id: Annotated[str, Depends(require_deletable_group_id)],
+    group_id: str,
     management: Annotated[GroupManagementService, Depends(get_group_management)],
 ) -> Response:
     return await _delete_group(group_id, management)
 
 
 async def _delete_group(group_id: str, management: GroupManagementService) -> Response:
-    result = await management.delete_group(group_id)
+    result = await delete_group_with_policy(group_id, management)
     if isinstance(result, GroupInUse):
         raise HTTPException(status_code=409, detail=result.message)
     return Response(status_code=204)

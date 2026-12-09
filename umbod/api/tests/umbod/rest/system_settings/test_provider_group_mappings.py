@@ -239,6 +239,32 @@ def test_deletion_rejects_live_mapping_targets(
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
+@pytest.mark.parametrize("path", [
+    f"{_GROUPS}/mapping-target",
+    "/api/admin/mcp-permissions/groups/mapping-target",
+])
+def test_group_deletion_fails_closed_when_transaction_is_unavailable(
+    runtime_environment: None, monkeypatch: pytest.MonkeyPatch, path: str,
+) -> None:
+    runtime = create_inmemory_runtime()
+    factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
+    open_session = runtime.database.session
+
+    def fail_serialized_write(*, mode: TransactionMode) -> AbstractAsyncContextManager[DatabaseSession]:
+        if mode is TransactionMode.SERIALIZED_WRITE:
+            raise PersistenceBusyError("Private storage information")
+        return open_session(mode=mode)
+
+    with TestClient(create_app_with_dependency_factories(factories)) as client:
+        _register(client, "mapping-target")
+        monkeypatch.setattr(runtime.database, "session", fail_serialized_write)
+
+        response = client.delete(path, headers=_ADMIN)
+        assert response.status_code == 503
+        assert response.json() == {"detail": "Could not check the provider group overrides."}
+        assert client.get(_GROUPS, headers=_ADMIN).json()["groups"][0]["group_id"] == "mapping-target"
+
+
 def test_reset_releases_mapping_target_for_deletion(client: TestClient) -> None:
     _register(client, "mapping-target")
     _set(client, {**_RULE, "group_id": "mapping-target"})
