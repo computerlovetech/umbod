@@ -10,7 +10,6 @@ from umbod.core.permissions.domain import (
     ConnectorPermissionUpdate,
     GroupPermissionSet,
     GroupPermissionSummary,
-    SaveGroupPermissionsRequest,
     UpdateGroupPermissionsRequest,
     _capability_sort_key,
 )
@@ -105,25 +104,6 @@ class GroupPermissionStoreService:
             await self._update_connector_permission(session, request.group_id, connector)
         for capability in request.capabilities:
             await self._update_capability_permission(session, request.group_id, capability)
-
-    async def save_group_permissions(self, request: SaveGroupPermissionsRequest) -> None:
-        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            previous = await self.list_group_permissions_in_session(session, request.group_id)
-            await register_group_in_session(session, request.group_id)
-            await session.delete(
-                self._connector_permissions,
-                DeleteQuery(Equals(CONNECTOR_PERMISSION_GROUP_ID, request.group_id)),
-            )
-            await session.delete(
-                self._capability_permissions,
-                DeleteQuery(Equals(CAPABILITY_PERMISSION_GROUP_ID, request.group_id)),
-            )
-            for connector_id in sorted(request.connector_ids):
-                await self._insert_connector_permission(session, request.group_id, connector_id)
-            for capability in sorted(request.capabilities, key=_capability_sort_key):
-                await self._insert_capability_permission(session, request.group_id, capability)
-            current = await self.list_group_permissions_in_session(session, request.group_id)
-            await _append_permission_changes(session, previous, current)
 
     async def _update_connector_permission(
         self,

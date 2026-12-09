@@ -1,6 +1,7 @@
 from umbod.core.permissions.factories import create_group_permission_store
 from collections.abc import AsyncIterator
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from umbod.core.persistence import Database
 import pytest
 import pytest_asyncio
@@ -16,7 +17,6 @@ from umbod.core.permissions import (
     GroupPermissionSet,
     GroupPermissionSummary,
     GroupPermissionStore,
-    SaveGroupPermissionsRequest,
     UpdateGroupPermissionsRequest,
 )
 
@@ -32,9 +32,6 @@ class AssignablePermissionCatalogFake:
         if capability.capability_kind != "tool":
             return False
         return capability.capability_key in self._connector_tools.get(capability.connector_id, ())
-
-    async def has_tool(self, tool: ConnectorToolRef) -> bool:
-        return await self.has_capability(tool.as_capability())
 
     async def list_assignable_targets(self) -> AssignablePermissionTargets:
         return AssignablePermissionTargets(connectors=(), capabilities=())
@@ -87,9 +84,11 @@ async def store(database: Database) -> GroupPermissionStore:
 async def test_admin_grants_group_access_to_connector_tool(store: GroupPermissionStore) -> None:
     management = _management(store)
     tool = ConnectorToolRef("github", "list_repositories")
-    result = await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering", connector_ids=(), capabilities=(tool.as_capability(),)
+    result = await management.update_group_permissions(
+        UpdateGroupPermissionsRequest(
+            group_id="engineering",
+            connectors=(),
+            capabilities=(CapabilityPermissionUpdate(tool.as_capability(), "enabled"),),
         )
     )
     assert result.status == "applied"
@@ -100,10 +99,8 @@ async def test_admin_grants_group_access_to_connector_tool(store: GroupPermissio
 async def test_admin_lists_current_permissions_for_group(store: GroupPermissionStore) -> None:
     management = _management(store)
     tool = ConnectorToolRef("slack", "read_channel_messages")
-    await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="support", connector_ids=("slack",), capabilities=(tool.as_capability(),)
-        )
+    await management.update_group_permissions(
+        permission_grants("support", ("slack",), (tool.as_capability(),))
     )
     permissions = await management.list_group_permissions("support")
     assert permissions == GroupPermissionSet(
@@ -116,15 +113,9 @@ async def test_admin_lists_group_identifiers_without_permission_details(
     store: GroupPermissionStore,
 ) -> None:
     management = _management(store)
-    await management.save_group_permissions(
-        SaveGroupPermissionsRequest(group_id="z-Team", connector_ids=("github",), capabilities=())
-    )
-    await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="A-team",
-            connector_ids=(),
-            capabilities=(ConnectorToolRef("slack", "read_channel_messages").as_capability(),),
-        )
+    await management.update_group_permissions(permission_grants("z-Team", ("github",), ()))
+    await management.update_group_permissions(
+        permission_grants("A-team", (), (ConnectorToolRef("slack", "read_channel_messages").as_capability(),))
     )
     await management.register_permission_group("empty")
     assert await management.list_group_identifiers() == (
@@ -135,44 +126,12 @@ async def test_admin_lists_group_identifiers_without_permission_details(
 
 
 @pytest.mark.asyncio
-async def test_admin_saves_all_permissions_for_group(store: GroupPermissionStore) -> None:
-    management = _management(store)
-    await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering",
-            connector_ids=(),
-            capabilities=(
-                ConnectorToolRef("github", "list_repositories").as_capability(),
-                ConnectorToolRef("slack", "read_channel_messages").as_capability(),
-            ),
-        )
-    )
-    result = await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering",
-            connector_ids=(),
-            capabilities=(ConnectorToolRef("github", "create_issue").as_capability(),),
-        )
-    )
-    assert result.status == "applied"
-    assert await management.list_group_permissions("engineering") == GroupPermissionSet(
-        group_id="engineering",
-        connector_ids=(),
-        capabilities=(ConnectorToolRef("github", "create_issue").as_capability(),),
-    )
-
-
-@pytest.mark.asyncio
 async def test_partial_update_changes_only_named_permissions(store: GroupPermissionStore) -> None:
     management = _management(store)
     omitted_tool = ConnectorToolRef("github", "list_repositories")
     enabled_tool = ConnectorToolRef("github", "create_issue")
-    await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering",
-            connector_ids=("slack",),
-            capabilities=(omitted_tool.as_capability(),),
-        )
+    await management.update_group_permissions(
+        permission_grants("engineering", ("slack",), (omitted_tool.as_capability(),))
     )
     result = await management.update_group_permissions(
         UpdateGroupPermissionsRequest(
@@ -220,11 +179,9 @@ async def test_partial_update_allows_disabling_unknown_capability(
 ) -> None:
     management = _management(store)
     stale = ConnectorCapabilityRef("github", "tool", "retired_operation")
-    await store.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering",
-            connector_ids=(),
-            capabilities=(ConnectorToolRef("github", "create_issue").as_capability(), stale),
+    await store.update_group_permissions(
+        permission_grants(
+            "engineering", (), (ConnectorToolRef("github", "create_issue").as_capability(), stale)
         )
     )
     result = await management.update_group_permissions(
@@ -262,18 +219,16 @@ async def test_admin_cannot_grant_permission_for_unknown_connector_tool(
     store: GroupPermissionStore,
 ) -> None:
     management = _management(store)
-    result = await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
+    unknown_tool = ConnectorToolRef("github", "delete_repository")
+    result = await management.update_group_permissions(
+        UpdateGroupPermissionsRequest(
             group_id="engineering",
-            connector_ids=(),
-            capabilities=(ConnectorToolRef("github", "delete_repository").as_capability(),),
+            connectors=(),
+            capabilities=(CapabilityPermissionUpdate(unknown_tool.as_capability(), "enabled"),),
         )
     )
     assert result.status == "rejected"
-    assert (
-        ConnectorToolRef("github", "delete_repository")
-        not in (await management.list_group_permissions("engineering")).tools
-    )
+    assert unknown_tool not in (await management.list_group_permissions("engineering")).tools
 
 
 @pytest.mark.asyncio
@@ -281,9 +236,11 @@ async def test_admin_cannot_grant_permission_for_unknown_connector(
     store: GroupPermissionStore,
 ) -> None:
     management = _management(store)
-    result = await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering", connector_ids=("gitlab",), capabilities=()
+    result = await management.update_group_permissions(
+        UpdateGroupPermissionsRequest(
+            group_id="engineering",
+            connectors=(ConnectorPermissionUpdate("gitlab", "enabled"),),
+            capabilities=(),
         )
     )
     assert result.status == "rejected"
@@ -294,11 +251,10 @@ async def test_admin_cannot_grant_permission_for_unknown_connector(
 async def test_admin_revokes_previously_granted_tool(store: GroupPermissionStore) -> None:
     management = _management(store)
     tool = ConnectorToolRef("github", "create_issue")
-    await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering", connector_ids=(), capabilities=(tool.as_capability(),)
-        )
+    await management.update_group_permissions(
+        permission_grants("engineering", (), (tool.as_capability(),))
     )
+    assert tool in (await management.list_group_permissions("engineering")).tools
     result = await management.update_group_permissions(
         UpdateGroupPermissionsRequest(
             group_id="engineering",
@@ -319,10 +275,8 @@ async def test_applied_change_reports_clients_notified_from_notifier(
         store=store, catalog=_catalog(), notifier=notifier
     )
     tool = ConnectorToolRef("github", "create_issue")
-    await management.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering", connector_ids=(), capabilities=(tool.as_capability(),)
-        )
+    await management.update_group_permissions(
+        permission_grants("engineering", (), (tool.as_capability(),))
     )
     result = await management.update_group_permissions(
         UpdateGroupPermissionsRequest(
@@ -339,10 +293,8 @@ async def test_applied_change_reports_clients_notified_from_notifier(
 async def test_permissions_persist_across_store_recreation(database: Database) -> None:
     tool = ConnectorToolRef("github", "list_repositories")
     store = await create_group_permission_store(database)
-    await _management(store).save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="engineering", connector_ids=(), capabilities=(tool.as_capability(),)
-        )
+    await _management(store).update_group_permissions(
+        permission_grants("engineering", (), (tool.as_capability(),))
     )
     reopened_store = await create_group_permission_store(database)
     reopened = _management(reopened_store)

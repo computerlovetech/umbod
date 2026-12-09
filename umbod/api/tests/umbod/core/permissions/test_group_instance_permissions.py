@@ -1,13 +1,13 @@
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.permissions import (
     ConnectorCapabilityRef,
     GroupPermissionSet,
-    SaveGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import (
     create_group_instance_permission_reader,
@@ -37,8 +37,8 @@ async def test_instance_reader_does_not_follow_permissions_to_a_replacement_grou
         operation = ConnectorCapabilityRef(
             connector_id="workspace", capability_kind="tool", capability_key="build"
         )
-        await store.save_group_permissions(
-            SaveGroupPermissionsRequest(
+        await store.update_group_permissions(
+            permission_grants(
                 group_id=group_id,
                 connector_ids=("workspace",),
                 capabilities=(operation,),

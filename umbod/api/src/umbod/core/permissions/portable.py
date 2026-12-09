@@ -5,7 +5,6 @@ from umbod.core.permissions.domain import (
     AssignableConnectorPermissionTarget,
     AssignablePermissionTargets,
     ConnectorCapabilityRef,
-    ConnectorToolRef,
 )
 
 
@@ -20,9 +19,6 @@ class PortablePermissionCatalog:
         return capability.capability_kind == "tool" and capability.capability_key in await self._tool_keys(
             capability.connector_id
         )
-
-    async def has_tool(self, tool: ConnectorToolRef) -> bool:
-        return await self.has_capability(tool.as_capability())
 
     async def list_assignable_targets(self) -> AssignablePermissionTargets:
         connectors: list[AssignableConnectorPermissionTarget] = []

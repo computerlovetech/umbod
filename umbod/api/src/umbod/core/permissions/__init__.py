@@ -16,7 +16,6 @@ from umbod.core.permissions.domain import (
     GroupPermissionSummary,
     PermissionChangeResult,
     PermissionChangeStatus,
-    SaveGroupPermissionsRequest,
     ToolPermissionUpdate,
     UpdateGroupPermissionsRequest,
 )
@@ -28,10 +27,8 @@ from umbod.core.permissions.notifier import NoopPermissionChangeNotifier
 from umbod.core.permissions.ports import (
     AssignablePermissionCatalog,
     ConnectorCapabilityPermissionCatalog,
-    ConnectorToolPermissionCatalog,
     GroupPermissionReader,
     GroupPermissionRegistry,
-    GroupPermissionSnapshotWriter,
     GroupPermissionStore,
     PermissionChangeNotifier,
 )
@@ -80,7 +77,6 @@ __all__ = [
     "ConnectorCapabilityPermissionCatalog",
     "ConnectorCapabilityRef",
     "ConnectorToolPermission",
-    "ConnectorToolPermissionCatalog",
     "ConnectorPermissionUpdate",
     "ConnectorToolRef",
     "GroupConnectorToolPermissionState",
@@ -89,7 +85,6 @@ __all__ = [
     "GroupPermissionRegistry",
     "GroupPermissionSet",
     "GroupPermissionSummary",
-    "GroupPermissionSnapshotWriter",
     "GroupPermissionStore",
     "InMemoryGroupConnectorToolPermissions",
     "NoopPermissionChangeNotifier",
@@ -97,7 +92,6 @@ __all__ = [
     "PermissionChangeResult",
     "PermissionChangeStatus",
     "RuntimeGroupPermissions",
-    "SaveGroupPermissionsRequest",
     "ToolPermissionUpdate",
     "UpdateGroupPermissionsRequest",
 ]

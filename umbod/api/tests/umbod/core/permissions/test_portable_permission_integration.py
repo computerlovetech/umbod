@@ -7,6 +7,7 @@ import pytest_asyncio
 from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.native.models import ConnectorMetadata
@@ -23,7 +24,7 @@ from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
-    SaveGroupPermissionsRequest,
+    ConnectorPermissionUpdate,
     UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import create_group_permission_store
@@ -94,7 +95,11 @@ async def test_portable_grants_round_trip_without_publishing(portable_permission
     tool = ConnectorCapabilityRef(permission_id, "tool", "hallo_world")
     management = portable_permissions.management
 
-    result = await management.save_group_permissions(SaveGroupPermissionsRequest("greetings", (permission_id,), (tool,)))
+    result = await management.update_group_permissions(UpdateGroupPermissionsRequest(
+        group_id="greetings",
+        connectors=(ConnectorPermissionUpdate(permission_id, "enabled"),),
+        capabilities=(CapabilityPermissionUpdate(tool, "enabled"),),
+    ))
 
     assert result.status == "applied"
     grants = await management.list_group_permissions("greetings")
@@ -107,7 +112,8 @@ async def test_portable_grants_round_trip_without_publishing(portable_permission
 async def test_staged_portable_grant_can_be_revoked(portable_permissions: PortablePermissions) -> None:
     tool = ConnectorCapabilityRef(portable_permissions.permission_id, "tool", "hallo_world")
     management = portable_permissions.management
-    await management.save_group_permissions(SaveGroupPermissionsRequest("greetings", (), (tool,)))
+    await management.update_group_permissions(permission_grants("greetings", (), (tool,)))
+    assert (await management.list_group_permissions("greetings")).capabilities == (tool,)
 
     await management.update_group_permissions(UpdateGroupPermissionsRequest(
         "greetings", (), (CapabilityPermissionUpdate(tool, "disabled"),),

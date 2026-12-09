@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.infrastructure.portable_connectors.fixtures import configuration_probe
 from umbod.core.activation.factories import create_capability_activation_store
@@ -55,7 +56,7 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.messaging import DatabaseEventStream
-from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, PersistenceRuntime, TransactionMode
 from umbod.core.persistence.runtime import PersistenceStartupError
@@ -973,14 +974,14 @@ def test_delete_rejects_existing_grants_without_removing_them(portable_admin: Po
     client = portable_admin.client
     headers = _headers("umbod-admins")
     permission_id = portable_permission_id(portable_admin.connector_id)
-    grant = SaveGroupPermissionsRequest(
+    permissions = GroupPermissionSet(
         group_id="operators",
         connector_ids=(permission_id,) if grant_kind == "connector" else (),
         capabilities=(ConnectorCapabilityRef(permission_id, "tool", "probe"),) if grant_kind == "tool" else (),
     )
     assert client.portal is not None
     database = portable_admin.runtime.database
-    permissions = client.portal.call(_save_portable_grant, database, grant)
+    client.portal.call(_enable_portable_grants, database, permissions)
     saved = client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers)
     assert saved.status_code == 200
     events = DatabaseEventStream(database)
@@ -991,14 +992,15 @@ def test_delete_rejects_existing_grants_without_removing_them(portable_admin: Po
     assert refused.status_code == 409
     assert refused.json() == {"detail": {"code": "portable_connector_has_grants"}}
     assert client.get(portable_admin.url, headers=headers).json() == saved.json()
-    assert client.portal.call(_read_portable_grant, database, grant.group_id) == permissions
+    assert client.portal.call(_read_portable_grant, database, permissions.group_id) == permissions
     assert client.portal.call(events.list_after, 0, 100) == before
 
 
-async def _save_portable_grant(database: Database, grant: SaveGroupPermissionsRequest) -> GroupPermissionSet:
+async def _enable_portable_grants(database: Database, permissions: GroupPermissionSet) -> None:
     store = await create_group_permission_store(database)
-    await store.save_group_permissions(grant)
-    return GroupPermissionSet(grant.group_id, grant.connector_ids, grant.capabilities)
+    await store.update_group_permissions(permission_grants(
+        permissions.group_id, permissions.connector_ids, permissions.capabilities,
+    ))
 
 
 async def _read_portable_grant(database: Database, group_id: str) -> GroupPermissionSet:

@@ -8,6 +8,7 @@ import pytest_asyncio
 from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from umbod.core.groups import (
     Group,
     GroupAlreadyExists,
@@ -39,8 +40,10 @@ from umbod.core.filesystem.stores.access_control import (
     SessionAccessControl,
 )
 from umbod.core.permissions.domain import (
-    SaveGroupPermissionsRequest,
+    CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
+    ConnectorPermissionUpdate,
+    UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import create_group_permission_store
 
@@ -298,24 +301,16 @@ async def test_connector_permissions_guard_shared_deletion(
     database: Database, capability: bool
 ) -> None:
     store = await create_group_permission_store(database)
-    await store.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="connector",
-            connector_ids=() if capability else ("orphan",),
-            capabilities=(
-                ConnectorCapabilityRef(
-                    connector_id="orphan", capability_kind="tool", capability_key="tool"
-                ),
-            )
-            if capability
-            else (),
-        )
-    )
+    connector_ids = () if capability else ("orphan",)
+    capabilities = (ConnectorCapabilityRef("orphan", "tool", "tool"),) if capability else ()
+    await store.update_group_permissions(permission_grants("connector", connector_ids, capabilities))
     management = create_group_management(database)
     assert await management.delete_group_with_policy("connector") == GroupInUse()
-    await store.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id="connector", connector_ids=(), capabilities=()
+    await store.update_group_permissions(
+        UpdateGroupPermissionsRequest(
+            group_id="connector",
+            connectors=tuple(ConnectorPermissionUpdate(target, "disabled") for target in connector_ids),
+            capabilities=tuple(CapabilityPermissionUpdate(target, "disabled") for target in capabilities),
         )
     )
     await management.delete_group_with_policy("connector")

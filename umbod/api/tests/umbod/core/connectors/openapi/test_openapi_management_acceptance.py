@@ -1,6 +1,7 @@
 import pytest
 
 from tests.persistence_runtime import create_inmemory_runtime, prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from umbod.core.activation import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.connectors.openapi.errors import OpenApiPermissionGrantConflict
 from umbod.core.connectors.openapi.importing import InMemoryOpenApiCandidateImporter
@@ -21,7 +22,7 @@ from umbod.core.connectors.openapi.stores import (
     CURRENT_CATALOG_HEADER_TABLE,
     OpenApiConnectorStoreService,
 )
-from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE
 from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.core.persistence.ports import Database
@@ -117,7 +118,7 @@ async def test_granted_operation_removal_returns_conflict_without_replacing_cata
     original = await service.import_catalog(_import_request(connector_id, "listItems"))
     original_connector = await service.get_connector(connector_id)
     for group_id in ("writers", "readers"):
-        await permissions.save_group_permissions(SaveGroupPermissionsRequest(
+        await permissions.update_group_permissions(permission_grants(
             group_id=group_id, connector_ids=(),
             capabilities=(ConnectorCapabilityRef(connector_id, "tool", "listItems"),),
         ))

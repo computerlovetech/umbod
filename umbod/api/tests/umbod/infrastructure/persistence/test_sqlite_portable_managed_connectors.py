@@ -9,6 +9,7 @@ import pytest
 from pydantic import SecretStr
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from tests.support.connector_permissions import permission_grants
 from umbod.core.activation import ActivationStatus
 from umbod.core.capabilities.descriptions import CapabilityDescriptionTargetNotFoundError, ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
@@ -42,7 +43,7 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.tools.configuration_mutation import ConnectorToolActivationChange, ConnectorToolConfigurationMutation
 from umbod.core.invocation.tools.database_configuration_mutation import DatabaseConnectorToolConfigurationMutationAdapter
 from umbod.core.messaging import DatabaseEventStream
-from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import AllFields, Database, Equals, InsertCommand, NoFilter, Query, TransactionMode, Unordered
 
@@ -285,9 +286,9 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
         await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
 
         with pytest.raises(ManagedConnectorNotFound):
-            await grants.save_group_permissions(SaveGroupPermissionsRequest("group", (connector_id,), ()))
+            await grants.update_group_permissions(permission_grants("group", (connector_id,), ()))
         with pytest.raises(ManagedConnectorNotFound):
-            await grants.save_group_permissions(SaveGroupPermissionsRequest(
+            await grants.update_group_permissions(permission_grants(
                 "group", (), (ConnectorCapabilityRef(connector_id, "tool", "probe"),),
             ))
         with pytest.raises(ManagedConnectorNotFound):

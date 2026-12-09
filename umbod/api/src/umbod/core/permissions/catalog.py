@@ -3,7 +3,6 @@ from umbod.core.permissions.domain import (
     AssignableConnectorPermissionTarget,
     AssignablePermissionTargets,
     ConnectorCapabilityRef,
-    ConnectorToolRef,
 )
 from umbod.core.capabilities import (
     CapabilityActivation,
@@ -58,9 +57,6 @@ class CapabilityPermissionCatalog:
         if not self._validate_tool_availability:
             return True
         return await self._is_assignable(identity)
-
-    async def has_tool(self, tool: ConnectorToolRef) -> bool:
-        return await self.has_capability(tool.as_capability())
 
     async def list_assignable_targets(self) -> AssignablePermissionTargets:
         capabilities = await self._capabilities.list_capabilities()
@@ -130,9 +126,6 @@ class CompositeConnectorToolPermissionCatalog:
 
     async def has_capability(self, capability: ConnectorCapabilityRef) -> bool:
         return any([await catalog.has_capability(capability) for catalog in self._catalogs])
-
-    async def has_tool(self, tool: ConnectorToolRef) -> bool:
-        return await self.has_capability(tool.as_capability())
 
     async def list_assignable_targets(self) -> AssignablePermissionTargets:
         connectors: dict[str, AssignableConnectorPermissionTarget] = {}

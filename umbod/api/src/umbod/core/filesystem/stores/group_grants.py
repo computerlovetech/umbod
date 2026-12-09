@@ -4,7 +4,7 @@ from typing import cast
 
 from umbod.core.group_grants import GrantResource, GroupGrant, GroupGrantReader
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
-from umbod.core.groups.stores.reads import RegisteredGroupRead, bind_registered_group_read, read_group_by_instance_id
+from umbod.core.groups.stores.reads import RegisteredGroupRead, bind_registered_group_read
 from umbod.core.persistence import (
     AllFields,
     AllOf,
@@ -168,21 +168,6 @@ type NodeGroupGrantReader = GroupGrantReader[
 type NamespaceGroupGrantReader = GroupGrantReader[
     FilesystemNamespaceResource, FilesystemGrantAction
 ]
-
-
-def filesystem_node_grant_reader(session: ReadSession) -> NodeGroupGrantReader:
-    return _FilesystemGrantReader(
-        partial(read_group_by_instance_id, session), partial(_list_node_grants, session)
-    )
-
-
-def filesystem_namespace_grant_reader(
-    session: ReadSession,
-) -> NamespaceGroupGrantReader:
-    return _FilesystemGrantReader(
-        partial(read_group_by_instance_id, session),
-        partial(_list_namespace_grants, session),
-    )
 
 
 def bound_filesystem_node_grant_reader(group_read: RegisteredGroupRead) -> NodeGroupGrantReader:

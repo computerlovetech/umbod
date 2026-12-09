@@ -2,7 +2,7 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.infrastructure import AppPersistenceRuntime
@@ -29,6 +29,7 @@ from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
 from tests.umbod.mcp.filesystem.conftest import caller_snapshot
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
+from tests.support.connector_permissions import permission_grants
 from umbod.core.connectors.native.deployment.availability import DeploymentConnectorAvailability
 from umbod.core.connectors.native.runtime import assemble_connector_runtime
 from umbod.core.activation import (
@@ -88,7 +89,7 @@ async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Li
     activation_store = await create_capability_activation_store(persistence_runtime.database)
     await activation_store.set_status(CapabilityRef('native', 'echo', 'tool', 'echo_message'), ActivationStatus.ENABLED)
     permission_store = await create_group_permission_store(persistence_runtime.database)
-    await permission_store.save_group_permissions(SaveGroupPermissionsRequest(group_id='agents', connector_ids=('echo',), capabilities=(ConnectorCapabilityRef('echo', 'tool', 'echo_message'), ConnectorCapabilityRef('echo', 'prompt', 'repeat_message'), ConnectorCapabilityRef('echo', 'resource_template', 'echo://messages/{message}'))))
+    await permission_store.update_group_permissions(permission_grants(group_id='agents', connector_ids=('echo',), capabilities=(ConnectorCapabilityRef('echo', 'tool', 'echo_message'), ConnectorCapabilityRef('echo', 'prompt', 'repeat_message'), ConnectorCapabilityRef('echo', 'resource_template', 'echo://messages/{message}'))))
     await activation_store.set_status(
         CapabilityRef('native', 'echo', 'prompt', 'repeat_message'),
         ActivationStatus.ENABLED,

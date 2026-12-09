@@ -7,10 +7,7 @@ from tests.support.skill_snapshot_persistence import configure_skill_source
 from umbod.core.group_grants import GroupGrant
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import Database, TransactionMode, UpsertCommand
-from umbod.core.skills.grant_reader import (
-    create_skill_group_grant_reader,
-    resolve_skill_group_grant_reader,
-)
+from umbod.core.skills.grant_reader import resolve_skill_group_grant_reader
 from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE, SkillGroupGrantRow
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
 from umbod.core.skills.grants import SkillAction, SkillRef, SkillResource
@@ -39,9 +36,12 @@ async def test_legacy_reader_lists_ordered_grants_for_only_the_requested_group_i
     )
 
     async with database.read_session() as session:
-        grants = await create_skill_group_grant_reader(session).list_for_group(
-            group.instance_id
-        )
+        resolved = await resolve_skill_group_grant_reader(session, group.group_id)
+        assert resolved is not None
+        current_group, reader = resolved
+        assert current_group == group
+        grants = await reader.list_for_group(group.instance_id)
+        assert await reader.list_for_group(other.instance_id) == ()
 
     assert grants == tuple(
         GroupGrant[SkillResource, SkillAction](
@@ -78,12 +78,10 @@ async def test_legacy_reader_ignores_orphan_grants_for_unregistered_instances(
             )
 
     async with database.read_session() as session:
-        reader = create_skill_group_grant_reader(session)
         resolved = await resolve_skill_group_grant_reader(session, group.group_id)
         assert resolved is not None
         current_group, resolved_reader = resolved
         assert current_group == replacement
         for instance_id in unregistered_ids:
-            assert await reader.list_for_group(instance_id) == ()
             assert await resolved_reader.list_for_group(instance_id) == ()
         assert await resolved_reader.list_for_group(replacement.instance_id) == ()

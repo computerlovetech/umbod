@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from tests.umbod.rest.user_catalogue.query_budget_support import CountingRuntime, QueryCounts
 from umbod.config import AppConfig
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
@@ -27,7 +28,11 @@ from umbod.core.connectors.downstream_mcp.stores import (
     SaveConnectorDefinition,
     SaveCredential,
 )
-from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate,
+    ConnectorCapabilityRef,
+    UpdateGroupPermissionsRequest,
+)
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.user_catalogue import UserCatalogue
@@ -99,7 +104,7 @@ async def seed_shared_tools(factories: ConnectorApiDependencyFactories, tool_cou
         activation_status=ActivationStatus.ENABLED,
     ) for key in keys))
     permissions = await factories.group_permission_store.create()
-    await permissions.save_group_permissions(SaveGroupPermissionsRequest(
+    await permissions.update_group_permissions(permission_grants(
         group_id="readers", connector_ids=(),
         capabilities=tuple(ConnectorCapabilityRef(
             connector_id="shared", capability_kind="tool", capability_key=key,
@@ -150,8 +155,11 @@ def test_shared_catalogue_read_and_session_budgets_do_not_grow_per_tool(
 
 async def revoke_shared_grants(factories: ConnectorApiDependencyFactories) -> None:
     permissions = await factories.group_permission_store.create()
-    await permissions.save_group_permissions(SaveGroupPermissionsRequest(
-        group_id="readers", connector_ids=(), capabilities=(),
+    current = await permissions.list_group_permissions("readers")
+    await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
+        group_id="readers",
+        connectors=(),
+        capabilities=tuple(CapabilityPermissionUpdate(capability, "disabled") for capability in current.capabilities),
     ))
 
 

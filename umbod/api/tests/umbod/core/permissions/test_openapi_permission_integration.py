@@ -36,9 +36,6 @@ class FixedCatalog:
             for target in self._targets.capabilities
         )
 
-    async def has_tool(self, tool: ConnectorToolRef) -> bool:
-        return await self.has_capability(tool.as_capability())
-
     async def list_assignable_targets(self) -> AssignablePermissionTargets:
         return self._targets
 
@@ -68,8 +65,8 @@ async def test_catalog_scopes_overlapping_operation_ids_by_connector() -> None:
     await _save(store, 'alpha', 'Alpha', (('listItems', 'List alpha'),))
     await _save(store, 'beta', 'Beta', (('listItems', 'List beta'),))
     catalog = _permission_catalog(store)
-    assert await catalog.has_tool(ConnectorToolRef('alpha', 'listItems'))
-    assert await catalog.has_tool(ConnectorToolRef('beta', 'listItems'))
+    assert await catalog.has_capability(ConnectorToolRef('alpha', 'listItems').as_capability())
+    assert await catalog.has_capability(ConnectorToolRef('beta', 'listItems').as_capability())
     assert len((await catalog.list_assignable_targets()).tools) == 2
 
 @pytest.mark.asyncio

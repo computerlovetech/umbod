@@ -10,6 +10,7 @@ from messaging.in_memory import (
 from pydantic import SecretStr
 
 from tests.support.application_failures import CapturingApplicationFailures
+from tests.support.connector_permissions import permission_grants
 from tests.umbod.core.connectors.downstream_mcp.personal_caller_support import (
     captured_personal_caller,
 )
@@ -63,8 +64,9 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import InMem
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.permissions import (
+    ConnectorPermissionUpdate,
     InMemoryGroupConnectorToolPermissions,
-    SaveGroupPermissionsRequest,
+    UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.mcp.connectors.downstream_mcp import (
@@ -260,9 +262,9 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
     bob_inventory = (await bob.case.bundle.personal_tool_access.admit_discovery(bob.case.query)).inventory_revision
     list_requests = len(alice.transport.list_requests)
 
-    await store.save_group_permissions(
-        SaveGroupPermissionsRequest(group_id="team", connector_ids=(), capabilities=())
-    )
+    await store.update_group_permissions(UpdateGroupPermissionsRequest(
+        group_id="team", connectors=(ConnectorPermissionUpdate("personal", "disabled"),), capabilities=(),
+    ))
     assert isinstance(await alice_provider.get_tool("Personal_read"), AuthorizedPersonalTool)
     assert isinstance(await bob_provider.get_tool("Personal_read"), AuthorizedPersonalTool)
     for execution, tool in ((alice, alice_tool), (bob, bob_tool)):
@@ -276,9 +278,7 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
     assert await alice_provider.get_tool("Personal_read") is None
     assert await bob_provider.get_tool("Personal_read") is None
 
-    await store.save_group_permissions(
-        SaveGroupPermissionsRequest(group_id="team", connector_ids=("personal",), capabilities=())
-    )
+    await store.update_group_permissions(permission_grants("team", ("personal",), ()))
     if disable_alice:
         await runtime_case.bundle.personal_connections.set_enabled(
             SetPersonalConnectionEnabled(key=runtime_case.query.key, enabled=False)

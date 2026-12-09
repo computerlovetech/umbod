@@ -32,6 +32,7 @@ from starlette.types import Receive, Scope, Send
 from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, HttpTransport, RawHttpResponse
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.connector_permissions import permission_grants
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
 from umbod.core.activation.factories import create_capability_activation_store
@@ -112,8 +113,10 @@ from umbod.core.invocation.policy import (
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
-    SaveGroupPermissionsRequest,
+    ConnectorPermissionUpdate,
+    UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database
@@ -428,8 +431,8 @@ async def _session(
         connector_id = await _submitted_connector(database, guest)
         identity = portable_permission_id(connector_id)
         grants = await create_group_permission_store(database)
-        await grants.save_group_permissions(
-            SaveGroupPermissionsRequest(
+        await grants.update_group_permissions(
+            permission_grants(
                 _GROUP,
                 (identity,) if grant == "connector" else (),
                 (ConnectorCapabilityRef(identity, "tool", "hallo_world"),)
@@ -638,6 +641,17 @@ async def test_modern_portable_approval_does_not_authorize_a_withdrawn_invocatio
         assert not session.guest.invocations
 
 
+async def _revoke_exact_tool_grant(session: _Session, operation: str) -> None:
+    grants = await create_group_permission_store(session.database)
+    await grants.update_group_permissions(UpdateGroupPermissionsRequest(
+        group_id=_GROUP,
+        connectors=(),
+        capabilities=(CapabilityPermissionUpdate(
+            ConnectorCapabilityRef(session.permission_id, "tool", operation), "disabled",
+        ),),
+    ))
+
+
 async def _withdraw_invocation(session: _Session, operation: str, revision: int, withdrawal: str) -> None:
     if withdrawal == "disable":
         activation = await create_capability_activation_store(session.database)
@@ -652,8 +666,7 @@ async def _withdraw_invocation(session: _Session, operation: str, revision: int,
             session.connector_id, {},
         )
     elif withdrawal == "grant":
-        grants = await create_group_permission_store(session.database)
-        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+        await _revoke_exact_tool_grant(session, operation)
     else:
         await _set_policy(session, operation, "direct", revision)
 
@@ -1193,7 +1206,7 @@ async def test_code_mode_aliases_preserve_exact_operation_and_json_argument_keys
         other_id = await _submitted_connector(session.database, session.guest)
         other_permission = portable_permission_id(other_id)
         grants = await create_group_permission_store(session.database)
-        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (session.permission_id, other_permission), ()))
+        await grants.update_group_permissions(permission_grants(_GROUP, (other_permission,), ()))
         await session.refresh_permissions()
         await session.server.managed_portable_tool_provider.reconcile()
         response = await session.client.call_tool("search_tools", {"query": "read item", "connector_ids": [other_permission]})
@@ -1249,8 +1262,7 @@ async def test_reserved_alias_cannot_dispatch_to_a_competing_tool(monkeypatch: p
         assert result["outcome"] == "failure"
         assert not result["nested_calls"]
 
-        grants = await create_group_permission_store(session.database)
-        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+        await _revoke_exact_tool_grant(session, "hallo_world")
         await session.refresh_permissions()
         result = await session.execute_code(f"{alias}()")
         assert result["outcome"] == "failure"
@@ -1279,10 +1291,8 @@ async def test_anonymous_wrappers_do_not_expose_published_portable_tools(monkeyp
 @pytest.mark.asyncio
 async def test_code_mode_readmits_on_each_nested_call(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _session(monkeypatch, "exact", exposure="codemode") as session:
-        grants = await create_group_permission_store(session.database)
-
         async def revoke() -> None:
-            await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+            await _revoke_exact_tool_grant(session, "hallo_world")
 
         session.guest.after_invoke = revoke
         call = f"{session.code_name('hallo_world')}(arguments={{}})"
@@ -1298,8 +1308,7 @@ async def test_gateway_denies_known_name_before_cached_grant_refresh(monkeypatch
     async with _session(monkeypatch, "exact", exposure="gateway") as session:
         name = session.public_name("hallo_world")
         assert name in await _gateway_matches(session)
-        grants = await create_group_permission_store(session.database)
-        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+        await _revoke_exact_tool_grant(session, "hallo_world")
 
         assert name in await _gateway_matches(session)
         with pytest.raises(ToolError, match="Portable tool is not available"):
@@ -1315,8 +1324,7 @@ async def test_stale_discovery_cannot_admit_a_revoked_member(
 ) -> None:
     async with _session(monkeypatch, "exact") as session:
         name = session.public_name("hallo_world")
-        grants = await create_group_permission_store(session.database)
-        await grants.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, (), ()))
+        await _revoke_exact_tool_grant(session, "hallo_world")
 
         assert name in {tool.name for tool in await session.client.list_tools()}
         with pytest.raises(ToolError, match="Portable tool is not available"):
@@ -1420,9 +1428,10 @@ async def test_withdrawal_during_source_preparation_prevents_handler_execution(
         grants = await create_group_permission_store(session.database)
 
         async def revoke() -> None:
-            await grants.save_group_permissions(
-                SaveGroupPermissionsRequest(_GROUP, (), ())
-            )
+            await grants.update_group_permissions(UpdateGroupPermissionsRequest(
+                group_id=_GROUP, connectors=(ConnectorPermissionUpdate(session.permission_id, "disabled"),),
+                capabilities=(),
+            ))
 
         session.guest.before_prepare = revoke
         with pytest.raises(ToolError, match="Portable tool is not available"):

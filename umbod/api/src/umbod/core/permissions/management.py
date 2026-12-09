@@ -3,7 +3,6 @@ from umbod.core.permissions.domain import (
     GroupPermissionSet,
     GroupPermissionSummary,
     PermissionChangeResult,
-    SaveGroupPermissionsRequest,
     UpdateGroupPermissionsRequest,
 )
 from umbod.core.permissions.ports import (
@@ -30,9 +29,6 @@ class GroupPermissionManagementService:
     async def list_group_permissions(self, group_id: str) -> GroupPermissionSet:
         return await self._store.list_group_permissions(group_id)
 
-    async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]:
-        return await self._store.list_all_group_permissions()
-
     async def register_permission_group(self, group_id: str) -> PermissionChangeResult:
         if not group_id.strip():
             return PermissionChangeResult(
@@ -40,27 +36,6 @@ class GroupPermissionManagementService:
             )
         await self._store.register_group(group_id)
         return self._applied(group_id)
-
-    async def save_group_permissions(
-        self, request: SaveGroupPermissionsRequest
-    ) -> PermissionChangeResult:
-        for connector_id in request.connector_ids:
-            if not await self._catalog.has_connector(connector_id):
-                return PermissionChangeResult(
-                    status="rejected", group_id=request.group_id, message="Unknown connector"
-                )
-        for capability in request.capabilities:
-            if not await self._catalog.has_capability(capability):
-                return PermissionChangeResult(
-                    status="rejected",
-                    group_id=request.group_id,
-                    message="Unknown connector capability",
-                )
-        try:
-            await self._store.save_group_permissions(request)
-        except ManagedConnectorNotFound:
-            return PermissionChangeResult(status="rejected", group_id=request.group_id, message="Unknown connector")
-        return self._applied(request.group_id)
 
     async def update_group_permissions(
         self, request: UpdateGroupPermissionsRequest

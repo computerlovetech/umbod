@@ -7,58 +7,20 @@ from typing import Literal, Protocol
 import pytest
 from fastapi.testclient import TestClient
 
-from umbod.rest.main import create_app
-from umbod.rest.settings import APISettings
+from tests.support.connector_permissions import permission_grants
 from tests.support.connector_plugins import TestConnectorPlugin
+from umbod.core.permissions.domain import (
+    ConnectorCapabilityRef,
+    ConnectorToolRef,
+    GroupPermissionSet,
+    UpdateGroupPermissionsRequest,
+)
+from umbod.rest.main import create_app
+from umbod.rest.mcp_permissions.schemas import GroupPermissionResponse
+from umbod.rest.settings import APISettings
 
 
 PermissionGroupChangeStatus = Literal["applied", "rejected"]
-
-
-@dataclass(frozen=True)
-class ConnectorCapabilityRef:
-    connector_id: str
-    capability_kind: str
-    capability_key: str
-
-
-@dataclass(frozen=True)
-class ConnectorToolRef:
-    connector_id: str
-    operation_name: str
-
-    def as_capability(self) -> ConnectorCapabilityRef:
-        return ConnectorCapabilityRef(
-            connector_id=self.connector_id,
-            capability_kind="tool",
-            capability_key=self.operation_name,
-        )
-
-    @classmethod
-    def from_capability(cls, capability: ConnectorCapabilityRef) -> "ConnectorToolRef":
-        return cls(connector_id=capability.connector_id, operation_name=capability.capability_key)
-
-
-@dataclass(frozen=True)
-class GroupPermissionSet:
-    group_id: str
-    connector_ids: tuple[str, ...]
-    capabilities: tuple[ConnectorCapabilityRef, ...]
-
-    @property
-    def tools(self) -> tuple[ConnectorToolRef, ...]:
-        return tuple(
-            ConnectorToolRef.from_capability(capability)
-            for capability in self.capabilities
-            if capability.capability_kind == "tool"
-        )
-
-
-@dataclass(frozen=True)
-class SaveGroupPermissionsRequest:
-    group_id: str
-    connector_ids: tuple[str, ...]
-    capabilities: tuple[ConnectorCapabilityRef, ...]
 
 
 @dataclass(frozen=True)
@@ -93,7 +55,7 @@ class PermissionGroupAdminPorts:
 
 
 class ExistingGroupPermissionManagement(Protocol):
-    save_group_permissions: Callable[[SaveGroupPermissionsRequest], PermissionGroupChangeResult]
+    update_group_permissions: Callable[[UpdateGroupPermissionsRequest], PermissionGroupChangeResult]
 
 
 class McpPermissionRuntimeProbe(Protocol):
@@ -132,11 +94,9 @@ class ApplicationPermissionGroupsDsl:
         )
         assert group_id in _visible_group_ids(self.registry.listing)
 
-    def save_permission_for_new_group(self, group_id: str, tool: ConnectorToolRef) -> None:
-        result = self.permissions.save_group_permissions(
-            SaveGroupPermissionsRequest(
-                group_id=group_id, connector_ids=(tool.connector_id,), capabilities=(tool.as_capability(),)
-            )
+    def grant_permissions_to_new_group(self, group_id: str, tool: ConnectorToolRef) -> None:
+        result = self.permissions.update_group_permissions(
+            permission_grants(group_id, (tool.connector_id,), (tool.as_capability(),))
         )
 
         assert result.status == "applied"
@@ -186,9 +146,7 @@ class ApplicationPermissionGroupsDsl:
     def deletion_is_rejected_for_group_with_connector_permission(
         self, group_id: str, connector_id: str
     ) -> None:
-        self.permissions.save_group_permissions(
-            SaveGroupPermissionsRequest(group_id=group_id, connector_ids=(connector_id,), capabilities=())
-        )
+        self.permissions.update_group_permissions(permission_grants(group_id, (connector_id,), ()))
 
         result = self.registry.deletion.delete_permission_group(group_id)
 
@@ -201,9 +159,7 @@ class ApplicationPermissionGroupsDsl:
     def deletion_is_rejected_for_group_with_tool_permission(
         self, group_id: str, tool: ConnectorToolRef
     ) -> None:
-        self.permissions.save_group_permissions(
-            SaveGroupPermissionsRequest(group_id=group_id, connector_ids=(), capabilities=(tool.as_capability(),))
-        )
+        self.permissions.update_group_permissions(permission_grants(group_id, (), (tool.as_capability(),)))
 
         result = self.registry.deletion.delete_permission_group(group_id)
 
@@ -216,9 +172,7 @@ class ApplicationPermissionGroupsDsl:
     def mcp_runtime_reflects_permission_changes(
         self, group_id: str, tool: ConnectorToolRef, tool_name: str
     ) -> None:
-        self.permissions.save_group_permissions(
-            SaveGroupPermissionsRequest(group_id=group_id, connector_ids=(), capabilities=(tool.as_capability(),))
-        )
+        self.permissions.update_group_permissions(permission_grants(group_id, (), (tool.as_capability(),)))
         self.runtime.reload_permissions()
 
         assert tool_name in self.runtime.visible_tool_names_for_jwt_groups((group_id,))
@@ -227,10 +181,8 @@ class ApplicationPermissionGroupsDsl:
         self, empty_group_id: str, permission_group_id: str, tool: ConnectorToolRef
     ) -> None:
         self.register_empty_group(empty_group_id)
-        self.permissions.save_group_permissions(
-            SaveGroupPermissionsRequest(
-                group_id=permission_group_id, connector_ids=(), capabilities=(tool.as_capability(),)
-            )
+        self.permissions.update_group_permissions(
+            permission_grants(permission_group_id, (), (tool.as_capability(),))
         )
 
         result = self.registry.deletion.delete_permission_group(empty_group_id)
@@ -280,46 +232,22 @@ class FastApiPermissionGroupDriver:
             )
         return _permission_group_change_result(response.json())
 
-    def save_group_permissions(
-        self, request: SaveGroupPermissionsRequest
+    def update_group_permissions(
+        self, request: UpdateGroupPermissionsRequest
     ) -> PermissionGroupChangeResult:
-        current = self.get_permission_group(request.group_id)
-        desired_connectors = set(request.connector_ids)
-        current_connectors = set(current.connector_ids)
-        desired_capabilities = set(request.capabilities)
-        current_capabilities = set(current.capabilities)
         connectors = [
-            {"connector_id": connector_id, "permission_status": "enabled"}
-            for connector_id in sorted(desired_connectors - current_connectors)
-        ] + [
-            {"connector_id": connector_id, "permission_status": "disabled"}
-            for connector_id in sorted(current_connectors - desired_connectors)
+            {"connector_id": update.connector_id, "permission_status": update.permission_status}
+            for update in request.connectors
         ]
         capabilities = [
             {
-                "connector_id": capability.connector_id,
-                "capability_kind": capability.capability_kind,
-                "capability_key": capability.capability_key,
-                "permission_status": "enabled",
+                "connector_id": update.capability.connector_id,
+                "capability_kind": update.capability.capability_kind,
+                "capability_key": update.capability.capability_key,
+                "permission_status": update.permission_status,
             }
-            for capability in sorted(
-                desired_capabilities - current_capabilities,
-                key=lambda item: (item.connector_id, item.capability_kind, item.capability_key),
-            )
-        ] + [
-            {
-                "connector_id": capability.connector_id,
-                "capability_kind": capability.capability_kind,
-                "capability_key": capability.capability_key,
-                "permission_status": "disabled",
-            }
-            for capability in sorted(
-                current_capabilities - desired_capabilities,
-                key=lambda item: (item.connector_id, item.capability_kind, item.capability_key),
-            )
+            for update in request.capabilities
         ]
-        if not connectors and not capabilities:
-            return PermissionGroupChangeResult(status="applied", group_id=request.group_id)
         response = self.client.put(
             f"/api/admin/permissions/groups/{request.group_id}/permissions",
             json={"connectors": connectors, "capabilities": capabilities},
@@ -386,7 +314,7 @@ def dsl(
     "permission_group_scenario",
     [
         lambda dsl: dsl.register_empty_group("future-team"),
-        lambda dsl: dsl.save_permission_for_new_group(
+        lambda dsl: dsl.grant_permissions_to_new_group(
             "engineering", ConnectorToolRef("test", "echo")
         ),
         lambda dsl: dsl.delete_unused_group("future-team"),
@@ -396,7 +324,7 @@ def dsl(
     ],
     ids=[
         "register-empty-group",
-        "save-registers-group-record",
+        "grant-registers-group-record",
         "delete-unused-group",
         "register-existing-idempotently",
         "distinct-group-values",
@@ -526,16 +454,17 @@ def _provision_assignable_test_connector(client: TestClient) -> None:
 
 
 def _group_permission_set(value: dict[str, object]) -> GroupPermissionSet:
+    response = GroupPermissionResponse.model_validate(value)
     return GroupPermissionSet(
-        group_id=str(value["group_id"]),
-        connector_ids=tuple(value["connector_ids"]),
+        group_id=response.group_id,
+        connector_ids=tuple(response.connector_ids),
         capabilities=tuple(
             ConnectorCapabilityRef(
-                connector_id=str(capability["connector_id"]),
-                capability_kind=str(capability["capability_kind"]),
-                capability_key=str(capability["capability_key"]),
+                connector_id=capability.connector_id,
+                capability_kind=capability.capability_kind,
+                capability_key=capability.capability_key,
             )
-            for capability in value["capabilities"]
+            for capability in response.capabilities
         ),
     )
 

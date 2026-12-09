@@ -85,13 +85,6 @@ class GroupPermissionSet:
 
 
 @dataclass(frozen=True)
-class SaveGroupPermissionsRequest:
-    group_id: str
-    connector_ids: tuple[str, ...]
-    capabilities: tuple[ConnectorCapabilityRef, ...]
-
-
-@dataclass(frozen=True)
 class ConnectorPermissionUpdate:
     connector_id: str
     permission_status: PermissionStatus
@@ -132,7 +125,3 @@ class PermissionChangeResult:
 
 def _capability_sort_key(capability: ConnectorCapabilityRef) -> tuple[str, str, str]:
     return (capability.connector_id, capability.capability_kind, capability.capability_key)
-
-
-def _tool_sort_key(tool: ConnectorToolRef) -> tuple[str, str]:
-    return (tool.connector_id, tool.operation_name)

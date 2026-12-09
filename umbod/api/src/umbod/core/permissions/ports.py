@@ -4,10 +4,8 @@ from umbod.core.groups import GroupInstance
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
     ConnectorCapabilityRef,
-    ConnectorToolRef,
     GroupPermissionSet,
     GroupPermissionSummary,
-    SaveGroupPermissionsRequest,
     UpdateGroupPermissionsRequest,
 )
 
@@ -30,30 +28,14 @@ class GroupPermissionRegistry(Protocol):
     async def register_group(self, group_id: str) -> None: ...
 
 
-class GroupPermissionSnapshotWriter(Protocol):
-    async def save_group_permissions(self, request: SaveGroupPermissionsRequest) -> None: ...
-
+class GroupPermissionStore(GroupPermissionReader, GroupPermissionRegistry, Protocol):
     async def update_group_permissions(self, request: UpdateGroupPermissionsRequest) -> None: ...
-
-
-class GroupPermissionStore(
-    GroupPermissionReader,
-    GroupPermissionRegistry,
-    GroupPermissionSnapshotWriter,
-    Protocol,
-):
-    pass
 
 
 class ConnectorCapabilityPermissionCatalog(Protocol):
     async def has_connector(self, connector_id: str) -> bool: ...
 
     async def has_capability(self, capability: ConnectorCapabilityRef) -> bool: ...
-
-    async def has_tool(self, tool: ConnectorToolRef) -> bool: ...
-
-
-ConnectorToolPermissionCatalog = ConnectorCapabilityPermissionCatalog
 
 
 class AssignablePermissionCatalog(ConnectorCapabilityPermissionCatalog, Protocol):

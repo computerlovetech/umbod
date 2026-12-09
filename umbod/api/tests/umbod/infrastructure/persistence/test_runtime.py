@@ -80,14 +80,15 @@ async def test_sqlite_runtime_reports_inaccessible_database_as_startup_failure(t
 @pytest.mark.asyncio
 async def test_sqlite_runtime_readiness_owns_configuration_and_permissions(sqlite_runtime: PersistenceRuntime) -> None:
     from umbod.core.configuration import EncryptedConnectorConfiguration
-    from umbod.core.permissions import SaveGroupPermissionsRequest
+    from tests.support.connector_permissions import permission_grants
     runtime = sqlite_runtime
     await runtime.readiness.ensure_ready()
     configuration_store = await create_encrypted_connector_configuration_store(runtime.database)
     permission_store = await create_group_permission_store(runtime.database)
     await configuration_store.save_encrypted_configuration(EncryptedConnectorConfiguration(connector_id='slack', ciphertext='encrypted'))
-    await permission_store.save_group_permissions(SaveGroupPermissionsRequest(group_id='engineering', connector_ids=(), capabilities=()))
+    await permission_store.update_group_permissions(permission_grants('engineering', ('slack',), ()))
     assert await configuration_store.get_encrypted_configuration('slack') is not None
+    assert (await permission_store.list_group_permissions('engineering')).connector_ids == ('slack',)
     summaries = await permission_store.list_group_identifiers()
     assert any((summary.group_id == 'engineering' for summary in summaries))
 

@@ -29,9 +29,10 @@ from umbod.core.capabilities import (
 )
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.network.http import HttpRedirectPolicy, HttpRequest, NoHttpBody
-from umbod.core.permissions import CapabilityPermissionCatalog, ConnectorToolRef, SaveGroupPermissionsRequest
+from umbod.core.permissions import CapabilityPermissionCatalog, ConnectorToolRef
 from umbod.core.permissions.management import GroupPermissionManagementService
 from tests.mcp_fixtures import empty_connector_plugins
+from tests.support.connector_permissions import permission_grants
 from umbod.mcp import public_app
 from umbod.mcp.public_app import OpenApiRuntimeAdapters
 from umbod.rest.main import create_app_with_dependency_factories
@@ -89,7 +90,7 @@ def _http_transport(app: Starlette, token: str) -> StreamableHttpTransport:
 async def _grant_permission(database: Database, connector_id: str) -> None:
     permission_store = await create_group_permission_store(database)
     permissions = GroupPermissionManagementService(permission_store, CapabilityPermissionCatalog(StoreBackedOpenApiCapabilityCatalog(OpenApiConnectorStoreService(database, CONNECTOR_TABLE, CURRENT_CATALOG_HEADER_TABLE, CATALOG_SOURCE_TABLE, CATALOG_OPERATION_TABLE, CAPABILITY_ACTIVATION_STATE_TABLE)), 'openapi', UnrestrictedCapabilityPublication(), UnrestrictedCapabilityActivation(), UnrestrictedCapabilityReadiness(), validate_connector_availability=False, validate_tool_availability=False, include_connector_without_tools=False), NoopPermissionNotifier())
-    result = await permissions.save_group_permissions(SaveGroupPermissionsRequest(group_id='engineering', connector_ids=(), capabilities=(ConnectorToolRef(connector_id, 'getItem').as_capability(),)))
+    result = await permissions.update_group_permissions(permission_grants(group_id='engineering', connector_ids=(), capabilities=(ConnectorToolRef(connector_id, 'getItem').as_capability(),)))
     assert result.status == 'applied'
 
 @pytest.mark.asyncio

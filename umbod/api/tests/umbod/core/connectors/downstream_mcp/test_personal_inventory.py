@@ -28,10 +28,11 @@ from umbod.core.connectors.downstream_mcp.personal.connections import (
     SetPersonalConnectionEnabled,
     SetPersonalConnectorEnablement,
 )
+from tests.support.connector_permissions import permission_grants
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, SaveConnectorDefinition
 from umbod.core.permissions import GroupPermissionStore
-from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
 
 
@@ -61,7 +62,7 @@ async def inventory_fixture() -> InventoryFixture:
         )))
         await stores.publishing.publish_connector(connector_id)
     permissions = await create_group_permission_store(database)
-    await permissions.save_group_permissions(SaveGroupPermissionsRequest(
+    await permissions.update_group_permissions(permission_grants(
         group_id="team", connector_ids=("zeta", "alpha", "shared"),
         capabilities=(ConnectorCapabilityRef(connector_id="capability-only", capability_kind="tool", capability_key="lookup"),),
     ))

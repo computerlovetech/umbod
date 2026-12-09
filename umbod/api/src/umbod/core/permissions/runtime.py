@@ -33,20 +33,6 @@ class GroupConnectorToolPermissionState:
     connector_grants_by_group: dict[str, set[str]]
     capability_grants_by_group: dict[str, set[ConnectorCapabilityPermission]]
 
-    @property
-    def tool_grants_by_group(self) -> dict[str, set[ConnectorToolPermission]]:
-        return {
-            group: {
-                ConnectorToolPermission(
-                    connector_id=permission.connector_id,
-                    operation_name=permission.capability_key,
-                )
-                for permission in permissions
-                if permission.capability_kind == "tool"
-            }
-            for group, permissions in self.capability_grants_by_group.items()
-        }
-
 
 class RuntimeGroupPermissions(Protocol):
     explicitly_granted_connector_ids: Callable[[GroupMembership], set[str]]

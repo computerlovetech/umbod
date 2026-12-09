@@ -30,11 +30,12 @@ from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapping
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.network.http import HttpRedirectPolicy, HttpRequest, NoHttpBody
-from umbod.core.permissions import CapabilityPermissionCatalog, ConnectorPermissionUpdate, ConnectorToolRef, SaveGroupPermissionsRequest, ToolPermissionUpdate, UpdateGroupPermissionsRequest
+from umbod.core.permissions import CapabilityPermissionCatalog, ConnectorPermissionUpdate, ConnectorToolRef, ToolPermissionUpdate, UpdateGroupPermissionsRequest
 from umbod.core.permissions.management import GroupPermissionManagementService
 from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
 from tests.mcp_fixtures import empty_connector_plugins
+from tests.support.connector_permissions import permission_grants
 from umbod.mcp.connectors.native import create_default_mcp_connector_runtime, default_runtime
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.mcp.public_app import OpenApiRuntimeAdapters, build_mcp, build_mcp_with_openapi_adapters
@@ -146,7 +147,7 @@ async def test_admin_to_codemode_execution_enforces_live_state() -> None:
     permission_store = await create_group_permission_store(database)
     permissions = GroupPermissionManagementService(permission_store, CapabilityPermissionCatalog(StoreBackedOpenApiCapabilityCatalog(OpenApiConnectorStoreService(database, CONNECTOR_TABLE, CURRENT_CATALOG_HEADER_TABLE, CATALOG_SOURCE_TABLE, CATALOG_OPERATION_TABLE, CAPABILITY_ACTIVATION_STATE_TABLE)), 'openapi', UnrestrictedCapabilityPublication(), UnrestrictedCapabilityActivation(), UnrestrictedCapabilityReadiness(), validate_connector_availability=False, validate_tool_availability=False, include_connector_without_tools=False), NoopPermissionNotifier())
     operation = ConnectorToolRef(connector_id, 'getItem')
-    assert (await permissions.save_group_permissions(SaveGroupPermissionsRequest(group_id='engineering', connector_ids=(), capabilities=(operation.as_capability(),)))).status == 'applied'
+    assert (await permissions.update_group_permissions(permission_grants(group_id='engineering', connector_ids=(), capabilities=(operation.as_capability(),)))).status == 'applied'
     outbound_factory = RecordingOutboundHttpClientFactory()
     mcp = await _build(settings, outbound_factory, persistence_runtime)
     auth_context_var.set(AuthenticatedUser(_access_token(token)))

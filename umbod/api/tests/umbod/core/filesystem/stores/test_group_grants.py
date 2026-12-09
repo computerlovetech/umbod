@@ -3,7 +3,6 @@ from uuid import uuid4
 import pytest
 
 from umbod.core.filesystem.group_grants import (
-    FilesystemGrantAction,
     FilesystemNamespaceGroupGrant,
     FilesystemNamespaceResource,
     FilesystemNodeGroupGrant,
@@ -23,14 +22,13 @@ from umbod.core.filesystem.namespaces import (
 )
 from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
 from umbod.core.filesystem.stores.group_grants import (
-    filesystem_namespace_grant_reader,
-    filesystem_node_grant_reader,
+    bound_filesystem_namespace_grant_reader,
+    bound_filesystem_node_grant_reader,
 )
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
-from umbod.core.group_grants import GroupGrantReader
 from umbod.core.groups.models import GroupInstanceId, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.groups.stores.reads import read_group_instance
+from umbod.core.groups.stores.reads import bind_registered_group_read, read_group_instance
 from umbod.core.persistence import Database, PersistenceRuntime
 
 
@@ -76,13 +74,11 @@ async def test_node_assignments_preserve_issuer_recursion_and_exact_permissions(
             owner=Principal(type=PrincipalType.GROUP, issuer="first", id=target_group),
         )
     )
-    instance_id = await _instance_id(database, target_group)
-
     async with database.read_session() as session:
-        reader: GroupGrantReader[FilesystemNodeResource, FilesystemGrantAction] = (
-            filesystem_node_grant_reader(session)
-        )
-        grants = await reader.list_for_group(instance_id)
+        group_read = await bind_registered_group_read(session, target_group)
+        assert group_read is not None
+        instance_id = group_read.group.instance_id
+        grants = await bound_filesystem_node_grant_reader(group_read).list_for_group(instance_id)
 
     first = FilesystemNodeResource(
         kind="filesystem_node",
@@ -160,9 +156,9 @@ async def test_namespace_assignments_preserve_access_modes_and_issuer(
         )
 
     async with database.read_session() as session:
-        grants = await filesystem_namespace_grant_reader(session).list_for_group(
-            instance_id
-        )
+        group_read = await bind_registered_group_read(session, "team")
+        assert group_read is not None
+        grants = await bound_filesystem_namespace_grant_reader(group_read).list_for_group(instance_id)
 
     assert grants == tuple(
         sorted(expected, key=lambda grant: (grant.resource.namespace_id, grant.action))
@@ -197,7 +193,13 @@ async def test_retired_instance_cannot_read_assignments_for_recreated_group(
     )
 
     async with database.read_session() as session:
-        node_reader = filesystem_node_grant_reader(session)
-        namespace_reader = filesystem_namespace_grant_reader(session)
+        group_read = await bind_registered_group_read(session, "team")
+        assert group_read is not None
+        current_id = group_read.group.instance_id
+        assert current_id != retired_id
+        node_reader = bound_filesystem_node_grant_reader(group_read)
+        namespace_reader = bound_filesystem_namespace_grant_reader(group_read)
         assert await node_reader.list_for_group(retired_id) == ()
         assert await namespace_reader.list_for_group(retired_id) == ()
+        assert await node_reader.list_for_group(current_id)
+        assert await namespace_reader.list_for_group(current_id)

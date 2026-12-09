@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from tests.support.connector_permissions import permission_grants
 from tests.support.skill_grant_persistence import (
     preview_skills,
     publish_skills,
@@ -14,7 +15,6 @@ from tests.support.skill_grant_persistence import (
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from umbod.core.groups import GroupInstance
 from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.permissions.domain import SaveGroupPermissionsRequest
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import (
     Database,
@@ -122,11 +122,7 @@ async def test_revoking_twice_preserves_unrelated_skill_grants_and_connector_per
         DatabaseSkillSnapshotStore(database), source, "live", "triage", "review"
     )
     permissions = await create_group_permission_store(database)
-    await permissions.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id=group.group_id, connector_ids=("unrelated",), capabilities=()
-        )
-    )
+    await permissions.update_group_permissions(permission_grants(group.group_id, ("unrelated",), ()))
     previous = await permissions.list_group_permissions(group.group_id)
     assert previous.connector_ids == ("unrelated",)
     service = DatabaseSkillGrantService(database)

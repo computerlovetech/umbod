@@ -1,10 +1,9 @@
 from collections.abc import Awaitable, Callable
-from functools import partial
 from uuid import UUID
 
 from umbod.core.group_grants import GroupGrant, GroupGrantReader
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
-from umbod.core.groups.stores.reads import RegisteredGroupRead, bind_registered_group_read, group_instance_exists
+from umbod.core.groups.stores.reads import RegisteredGroupRead, bind_registered_group_read
 from umbod.core.persistence import AllFields, Equals, Query, ReadSession, Unordered
 
 from .grant_schema import GRANT_GROUP_INSTANCE_ID, SKILL_GROUP_GRANT_TABLE
@@ -14,12 +13,6 @@ from .grants import SkillAction, SkillResource
 SkillGroupGrant = GroupGrant[SkillResource, SkillAction]
 type SkillGroupGrantReader = GroupGrantReader[SkillResource, SkillAction]
 type GroupInstanceCheck = Callable[[GroupInstanceId], Awaitable[bool]]
-
-
-def create_skill_group_grant_reader(session: ReadSession) -> SkillGroupGrantReader:
-    return _LegacySkillGroupGrantReader(
-        session, partial(group_instance_exists, session)
-    )
 
 
 def skill_grant_reader(group_read: RegisteredGroupRead) -> SkillGroupGrantReader:

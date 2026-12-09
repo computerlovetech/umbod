@@ -23,8 +23,9 @@ from fastmcp.tools import ToolResult
 from starlette.applications import Starlette
 from umbod.config import AppConfig, McpConfig
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, ProbeCapabilities, ScriptedDownstreamMcpProbe
-from umbod.core.permissions import ConnectorToolRef, SaveGroupPermissionsRequest
+from umbod.core.permissions import ConnectorToolRef
 from tests.mcp_fixtures import empty_connector_plugins
+from tests.support.connector_permissions import permission_grants
 from umbod.mcp import public_app
 from umbod.mcp.context import PublicAppRuntimeContext
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
@@ -87,7 +88,7 @@ def _settings(token: str) -> AppConfig:
 
 async def _grant_permission(database: Database, connector_id: str) -> None:
     store = await create_group_permission_store(database)
-    await store.save_group_permissions(SaveGroupPermissionsRequest(group_id='engineering', connector_ids=(connector_id,), capabilities=(ConnectorToolRef(connector_id, TOOL_NAME).as_capability(),)))
+    await store.update_group_permissions(permission_grants(group_id='engineering', connector_ids=(connector_id,), capabilities=(ConnectorToolRef(connector_id, TOOL_NAME).as_capability(),)))
 
 async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime_resources: AsyncExitStack) -> DownstreamHttpJourney:
     availability_path = tmp_path / 'connector-availability.json'

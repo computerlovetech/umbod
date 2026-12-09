@@ -34,6 +34,7 @@ from umbod.mcp.logging import McpAuditRecorder
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from tests.support import InMemoryMcpMetricsRecorder
+from tests.support.connector_permissions import permission_grants
 from tests.umbod.core.connectors.openapi.test_openapi_http_adapters import (
     FakeStreamResponse,
     RaisingAsyncHttpClient,
@@ -49,16 +50,13 @@ from umbod.core.connectors.openapi.models import ImportedOpenApiCandidate
 from umbod.core.connectors.openapi.execution import AggregateOpenApiOperationResolver, AuthenticatedOutboundRequest, ExactGroupOpenApiCapabilityAuthorizer, MissingJsonBody, OpenApiCapabilityExecutionResult, OpenApiCapabilityExecutionService, OpenApiExecutionLimits, OpenApiExecutionResponse, OpenApiOperationArguments, OpenApiOperationInput, OutboundNetworkError, OutboundPolicyError, OutboundRedirectError, OutboundRequest, OutboundTimeoutError, OutboundTlsError, PresentJsonBody, TrustedBearerAuthorization, UnauthenticatedOpenApiRequestAuthenticator
 from umbod.core.connectors.openapi.management import OpenApiConnector, OpenApiConnectorCatalog
 from umbod.core.connectors.openapi.stores import OpenApiConnectorStore, PersistedOpenApiOperation
-from umbod.core.permissions.domain import ConnectorToolRef, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import ConnectorPermissionUpdate, ConnectorToolRef, UpdateGroupPermissionsRequest
 
 async def _grant_connector(permissions: GroupPermissionStoreService, group_id: str, connector_id: str) -> None:
-    current = await permissions.list_group_permissions(group_id)
-    await permissions.save_group_permissions(SaveGroupPermissionsRequest(group_id=group_id, connector_ids=tuple(sorted((*current.connector_ids, connector_id))), capabilities=current.capabilities))
+    await permissions.update_group_permissions(permission_grants(group_id, (connector_id,), ()))
 
 async def _grant_tool(permissions: GroupPermissionStoreService, group_id: str, tool: ConnectorToolRef) -> None:
-    current = await permissions.list_group_permissions(group_id)
-    capability = tool.as_capability()
-    await permissions.save_group_permissions(SaveGroupPermissionsRequest(group_id=group_id, connector_ids=current.connector_ids, capabilities=tuple(sorted((*current.capabilities, capability), key=lambda candidate: (candidate.connector_id, candidate.capability_kind, candidate.capability_key)))))
+    await permissions.update_group_permissions(permission_grants(group_id, (), (tool.as_capability(),)))
 
 class RecordingInvocationPolicy:
 
@@ -324,7 +322,9 @@ async def test_permission_and_catalog_changes_are_visible_on_next_call() -> None
     await _grant_connector(permissions, 'engineering', 'inventory')
     (service, _) = _service(store, permissions, events)
     assert (await service.execute(_input(), ('engineering',))).status == 'success'
-    await permissions.save_group_permissions(SaveGroupPermissionsRequest(group_id='engineering', connector_ids=(), capabilities=()))
+    await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
+        group_id='engineering', connectors=(ConnectorPermissionUpdate('inventory', 'disabled'),), capabilities=(),
+    ))
     assert await service.execute(_input(), ('engineering',)) == _safe_unavailable()
     await _grant_connector(permissions, 'engineering', 'inventory')
     assert (await service.execute(_input(), ('engineering',))).status == 'success'

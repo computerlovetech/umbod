@@ -7,13 +7,14 @@ from fastmcp import Client
 from jsonschema import Draft202012Validator, FormatChecker
 from mcp.types import Tool
 
+from tests.support.connector_permissions import permission_grants
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from umbod.core.filesystem.models import AccessGrant, Ownership, Permission, Principal, PrincipalType
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SharedNamespaceView
 from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
-from umbod.core.permissions.domain import ConnectorCapabilityRef, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, GroupConnectorPermissionRecord
 from umbod.core.persistence import Database, InsertCommand, PersistenceOperationError, TransactionMode
@@ -58,15 +59,15 @@ async def _seed_connector_and_skill_assignments(database: Database) -> UUID:
     group = await register_skill_group(database, GROUP_ID)
     other = await register_skill_group(database, GROUP_ID.strip())
     connector_permissions = await create_group_permission_store(database)
-    await connector_permissions.save_group_permissions(SaveGroupPermissionsRequest(
+    await connector_permissions.update_group_permissions(permission_grants(
         group_id=group.group_id,
-        connector_ids=frozenset({"stale-connector"}),
-        capabilities=frozenset({ConnectorCapabilityRef(
+        connector_ids=("stale-connector",),
+        capabilities=(ConnectorCapabilityRef(
             connector_id="stale-connector", capability_kind="resource_template", capability_key="details",
-        )}),
+        ),),
     ))
-    await connector_permissions.save_group_permissions(SaveGroupPermissionsRequest(
-        group_id=other.group_id, connector_ids=frozenset({"other-connector"}), capabilities=frozenset(),
+    await connector_permissions.update_group_permissions(permission_grants(
+        group_id=other.group_id, connector_ids=("other-connector",), capabilities=(),
     ))
     source = await configure_skill_source(database)
     await publish_skills(DatabaseSkillSnapshotStore(database), source, "private skill instructions", "review")

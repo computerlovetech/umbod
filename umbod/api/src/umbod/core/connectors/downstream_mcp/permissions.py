@@ -9,7 +9,6 @@ from umbod.core.permissions.domain import (
     AssignableConnectorPermissionTarget,
     AssignablePermissionTargets,
     ConnectorCapabilityRef,
-    ConnectorToolRef,
 )
 from umbod.core.publishing import ConnectorPublicationReader
 
@@ -33,9 +32,6 @@ class PersonalDownstreamPermissionCatalog:
 
     async def has_capability(self, capability: ConnectorCapabilityRef) -> bool:
         return await self._catalog.has_capability(capability)
-
-    async def has_tool(self, tool: ConnectorToolRef) -> bool:
-        return await self._catalog.has_tool(tool)
 
     async def list_assignable_targets(self) -> AssignablePermissionTargets:
         targets = await self._catalog.list_assignable_targets()

@@ -22,7 +22,12 @@ from umbod.core.filesystem.stores.schema import (
     GrantRecord,
     OwnershipRecord,
 )
-from umbod.core.permissions.domain import SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate,
+    ConnectorCapabilityRef,
+    ConnectorPermissionUpdate,
+    UpdateGroupPermissionsRequest,
+)
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
@@ -118,9 +123,11 @@ async def test_reconciliation_preserves_legacy_identities_and_all_policy_rows(
     updated = await management.update_group_metadata(" Mixed ", UpdateGroupMetadata(label="Edited", description="Preserved", expected_revision=1))
     await reconcile_group_catalogue(database)
     assert updated in await management.list_groups()
-    await store.save_group_permissions(
-        SaveGroupPermissionsRequest(
-            group_id=" Mixed ", connector_ids=("legacy",), capabilities=()
+    await store.update_group_permissions(
+        UpdateGroupPermissionsRequest(
+            group_id=" Mixed ",
+            connectors=(ConnectorPermissionUpdate("legacy", "enabled"),),
+            capabilities=(CapabilityPermissionUpdate(ConnectorCapabilityRef("legacy", "tool", "key"), "disabled"),),
         )
     )
     assert updated in await management.list_groups()

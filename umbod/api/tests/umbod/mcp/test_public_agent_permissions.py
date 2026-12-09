@@ -17,6 +17,7 @@ from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
+from tests.support.connector_permissions import permission_grants
 from tests.support.connector_plugins import SlackAdminConfiguration
 from tests.umbod.mcp.connectors.native.tools.test_connector_tool_exposure_mode_acceptance import (
     ConnectorToolMapping,
@@ -36,7 +37,13 @@ from umbod.core.groups import GroupInstance
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
-from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, SaveGroupPermissionsRequest
+from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate,
+    ConnectorCapabilityRef,
+    ConnectorPermissionUpdate,
+    GroupPermissionSet,
+    UpdateGroupPermissionsRequest,
+)
 from umbod.core.permissions.factories import create_group_instance_permission_reader, create_group_permission_store
 from umbod.core.permissions.ports import GroupInstancePermissionReader, GroupPermissionStore
 from umbod.core.persistence import Database
@@ -69,8 +76,8 @@ class _AgentSession:
     database: Database
 
 
-async def _set_permissions(permissions: GroupPermissionStore, *refs: ConnectorCapabilityRef) -> None:
-    await permissions.save_group_permissions(SaveGroupPermissionsRequest(_GROUP, ("slack",), refs))
+async def _grant_permissions(permissions: GroupPermissionStore, ref: ConnectorCapabilityRef) -> None:
+    await permissions.update_group_permissions(permission_grants(_GROUP, ("slack",), (ref,)))
 
 
 async def _connector_runtime(invocations: list[str]) -> ConnectorRuntime:
@@ -114,7 +121,7 @@ async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> 
     runtime = await prepared_inmemory_runtime()
     try:
         permissions = await create_group_permission_store(runtime.database)
-        await _set_permissions(permissions, _ALLOWED)
+        await _grant_permissions(permissions, _ALLOWED)
         credentials = create_agent_credential_service(runtime.database, AdministratorAccess("administrators"))
         issued = await credentials.create(_ADMIN, CreateAgent(
             display_name="Automation", group_id=_GROUP, expires_at=datetime.now(UTC) + timedelta(hours=1),
@@ -185,7 +192,9 @@ async def test_agent_http_discovers_and_invokes_only_current_exact_native_grants
                 await _invoke(session.client, mode, "slack_write")
         with pytest.raises(ToolError):
             await session.client.call_tool("unrelated_extension", {})
-        await _set_permissions(session.permissions)
+        await session.permissions.update_group_permissions(UpdateGroupPermissionsRequest(
+            group_id=_GROUP, connectors=(), capabilities=(CapabilityPermissionUpdate(_ALLOWED, "disabled"),),
+        ))
         assert await _discover(session.client, mode) == set()
         if mode == "codemode":
             assert not await _invoke(session.client, mode, "slack_read")
@@ -221,9 +230,13 @@ async def test_replaced_group_after_bearer_verification_cannot_authorize_stale_a
             async def read_for_group_instance(self, group: GroupInstance) -> GroupPermissionSet:
                 nonlocal replaced
                 permissions = await create_group_permission_store(database)
-                await permissions.save_group_permissions(SaveGroupPermissionsRequest(group.group_id, (), ()))
+                await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
+                    group_id=group.group_id,
+                    connectors=(ConnectorPermissionUpdate("slack", "disabled"),),
+                    capabilities=(CapabilityPermissionUpdate(_ALLOWED, "disabled"),),
+                ))
                 await create_group_management(database).delete_group(group.group_id)
-                await _set_permissions(permissions, _DENIED)
+                await _grant_permissions(permissions, _DENIED)
                 replaced = True
                 return await reader.read_for_group_instance(group)
 
