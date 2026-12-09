@@ -1,19 +1,19 @@
 from typing import Protocol
 
-from messaging.models import MessagingEvent, StreamEvent
-from umbod.core.messaging.recipients import (
-    RecipientAudience,
-    RecipientEventCaller,
-    RecipientEventRead,
-    RecipientEventReadResult,
+from umbod.core.messaging.routed_events import (
+    PublishRoutedEvent,
+    ReadRoutedEvents,
+    RoutedEventOccurrence,
+    RoutedEventReader,
+    RoutedEventReadResult,
 )
 
 
-class RecipientEventStream(Protocol):
-    async def append(
-        self, audience: RecipientAudience, event: MessagingEvent
-    ) -> StreamEvent: ...
+class RoutedEventStream(Protocol):
+    async def current_position(self) -> int: ...
+
+    async def publish(self, command: PublishRoutedEvent) -> RoutedEventOccurrence: ...
 
     async def read(
-        self, caller: RecipientEventCaller, request: RecipientEventRead
-    ) -> RecipientEventReadResult: ...
+        self, reader: RoutedEventReader, request: ReadRoutedEvents
+    ) -> RoutedEventReadResult: ...

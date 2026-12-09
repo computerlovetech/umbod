@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 
 import pytest
 from messaging.models import MessagingEvent
@@ -21,11 +22,15 @@ from umbod.core.callers import (
 )
 from umbod.core.messaging import (
     DatabaseEventStream,
-    DatabaseRecipientEventStream,
-    RecipientEventCaller,
-    RecipientEventPage,
-    RecipientEventRead,
-    UserAudience,
+    DatabaseRoutedEventStream,
+    EventUser,
+    PrivateInbox,
+    PublishRoutedEvent,
+    ReadRoutedEvents,
+    RoutedEvent,
+    RoutedEventPage,
+    RoutedEventReader,
+    UserEventOrigin,
 )
 from umbod.core.persistence import (
     AllFields,
@@ -63,43 +68,79 @@ async def test_fresh_application_schema_supports_messaging_without_sqlite_prepar
 
 
 @pytest.mark.asyncio
-async def test_recipient_events_survive_postgresql_reopen_and_filter_before_limit(
+async def test_routed_events_survive_postgresql_reopen_and_filter_before_limit(
     namespace: PostgreSQLNamespace,
 ) -> None:
     issuer = "https://identity.example"
-    audience = UserAudience(issuer=issuer, subject="r" * 4096)
-    caller = RecipientEventCaller(
-        caller=CallerContext(
-            authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
-            subject=SubjectIdentity(
-                issuer=DeclaredIssuer(value=issuer), subject=audience.subject
-            ),
+    user = EventUser(issuer=issuer, subject="r" * 4096)
+    inbox = PrivateInbox(user=user)
+    caller = CallerContext(
+        authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+        subject=SubjectIdentity(
+            issuer=DeclaredIssuer(value=issuer), subject=user.subject
         ),
-        authorized_group_instances=frozenset(),
+    )
+    event = RoutedEvent(
+        event_type="tool.completed",
+        occurred_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        origin=UserEventOrigin(user=user),
+        payload={"description": "visible"},
     )
     async with namespace.open_database() as first:
         await prepare_postgresql_application_schema(first, namespace.schema)
-        stream = DatabaseRecipientEventStream(first)
-        await stream.append(
-            UserAudience(issuer=issuer, subject="another-user"),
-            MessagingEvent(
-                event_type="filesystem.discovery_changed", subject="private"
-            ),
+        stream = DatabaseRoutedEventStream(first)
+        other_inbox = PrivateInbox(
+            user=EventUser(issuer=issuer, subject="another-user")
         )
-        expected = await stream.append(
-            audience,
-            MessagingEvent(
-                event_type="filesystem.discovery_changed", subject="visible"
-            ),
+        await stream.publish(
+            PublishRoutedEvent(event=event, destinations=frozenset({other_inbox}))
+        )
+        expected = await stream.publish(
+            PublishRoutedEvent(event=event, destinations=frozenset({inbox}))
         )
 
     async with namespace.open_database() as reopened:
         await prepare_postgresql_application_schema(reopened, namespace.schema)
-        result = await DatabaseRecipientEventStream(reopened).read(
-            caller, RecipientEventRead(audience=audience, after_sequence=0, limit=1)
+        stream = DatabaseRoutedEventStream(reopened)
+        result = await stream.read(
+            RoutedEventReader(
+                caller=caller,
+                authorized_group_instances=frozenset(),
+                grant_snapshot_position=await stream.current_position(),
+                active_channel_grants=frozenset(),
+                active_shared_feed_grants=frozenset(),
+            ),
+            ReadRoutedEvents(destination=inbox, after_position=0, limit=1),
         )
 
-    assert result == RecipientEventPage(events=(expected,))
+    assert result == RoutedEventPage(events=(expected,))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_exists", [False, True])
+async def test_postgresql_schema_leaves_retired_recipient_table_untouched(
+    namespace: PostgreSQLNamespace,
+    legacy_exists: bool,
+) -> None:
+    retired = sql.Identifier(namespace.schema, "messaging_recipient_events")
+    if legacy_exists:
+        await namespace.control.execute(
+            sql.SQL("CREATE TABLE {} (document TEXT)").format(retired)
+        )
+        await namespace.control.execute(
+            sql.SQL("INSERT INTO {} VALUES ('preserved')").format(retired)
+        )
+    async with namespace.open_database() as database:
+        await prepare_postgresql_application_schema(database, namespace.schema)
+    cursor = await namespace.control.execute(
+        "SELECT to_regclass(%s) IS NOT NULL", (retired.as_string(),)
+    )
+    assert await cursor.fetchone() == (legacy_exists,)
+    if legacy_exists:
+        cursor = await namespace.control.execute(
+            sql.SQL("SELECT document FROM {}").format(retired)
+        )
+        assert await cursor.fetchall() == [("preserved",)]
 
 
 @pytest.mark.asyncio

@@ -56,12 +56,6 @@ _INDEXES = (
         False,
     ),
     _Index(
-        "__umbod_recipient_event_audience_sequence",
-        "messaging_recipient_events",
-        ("audience_digest", "sequence"),
-        False,
-    ),
-    _Index(
         "__umbod_permission_group_instance",
         "mcp_permission_groups",
         ("instance_id",),
