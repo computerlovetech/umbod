@@ -67,5 +67,5 @@ export function renderMarkdownFragment(content: string): DocumentFragment {
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
     RETURN_DOM_FRAGMENT: true
-  });
+  }) ?? document.createDocumentFragment();
 }
