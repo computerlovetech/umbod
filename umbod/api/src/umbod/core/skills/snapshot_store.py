@@ -65,6 +65,14 @@ async def discard_pending_skill_snapshot(
     )
 
 
+async def discard_skill_snapshots(session: DatabaseSession, source_id: str) -> None:
+    await discard_pending_skill_snapshot(session, source_id)
+    await session.delete(
+        PUBLISHED_SKILL_SNAPSHOT_TABLE,
+        DeleteQuery(Equals(PUBLISHED_SKILL_SOURCE_ID, source_id)),
+    )
+
+
 async def _read_source(session: ReadSession, source_id: str) -> SkillSourceRow | None:
     return await session.find_one(
         SKILL_SOURCE_TABLE,

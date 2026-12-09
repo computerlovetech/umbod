@@ -106,6 +106,19 @@ describe('skill sources HTTP adapter', (): void => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes the expected revision with an empty conditional request and requires HTTP 204', async (): Promise<void> => {
+    const { api, fetch } = browserClient(new Response(null, { status: 204 }));
+    const command = { expected_configuration_version: 2 };
+    await expect(api.delete(id, command)).resolves.toBeUndefined();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(`/api${path}/${id}?expected_configuration_version=2`, expect.objectContaining({
+      method: 'DELETE', credentials: 'same-origin', headers: { 'X-Umbod-Web-Request': '1' }
+    }));
+    expect(fetch.mock.calls[0]?.[1]?.body).toBeUndefined();
+
+    const unexpected = browserClient(Response.json(saved));
+    await expect(unexpected.api.delete(id, command)).rejects.toThrow('Expected HTTP 204');
+  });
+
   it('uses the existing same-origin admin boundary for creation', async (): Promise<void> => {
     const { api, fetch } = browserClient(Response.json(saved, { status: 201 }));
     await expect(api.create(definition)).resolves.toEqual(saved);
@@ -116,6 +129,8 @@ describe('skill sources HTTP adapter', (): void => {
 
   it('rejects invalid IDs, GitHub URLs and unsafe revision numbers before reaching the network', async (): Promise<void> => {
     const { api, fetch } = browserClient(Response.json(saved));
+    await expect(api.delete('..', { expected_configuration_version: 1 })).rejects.toMatchObject({ direction: 'outbound' });
+    await expect(api.delete(id, { expected_configuration_version: 0 })).rejects.toMatchObject({ direction: 'outbound' });
     await expect(api.get('..')).rejects.toMatchObject({ direction: 'outbound' });
     await expect(api.create({ ...definition, config: { ...definition.config, repository_url: 'https://github.com/acme/skills.git' } }))
       .rejects.toMatchObject({ direction: 'outbound' });

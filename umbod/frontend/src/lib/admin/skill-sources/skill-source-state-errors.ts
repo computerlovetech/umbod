@@ -66,8 +66,8 @@ export function interpretSkillSourceError(error: unknown): SkillSourceFailure {
   if (!(error instanceof HttpError)) return { kind: 'unavailable' };
   if (error.status === 401) return { kind: 'signin' };
   if (error.status === 403) return { kind: 'forbidden' };
-  if (error.status === 404) return { kind: 'missing' };
   const detail = detailSchema.safeParse(error.body).data?.detail;
+  if (error.status === 404 && detail?.code === 'skill_source_not_found') return { kind: 'missing' };
   if (error.status === 409 && detail?.code === 'skill_source_version_conflict') return { kind: 'conflict' };
   if (error.status === 422 && detail?.code === 'validation_error') return invalid(detail.issues?.map((issue) => issue.path) ?? []);
   return (detail && repositoryFailure(error.status, detail.code)) ?? { kind: 'unavailable' };

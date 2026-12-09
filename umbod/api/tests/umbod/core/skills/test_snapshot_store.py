@@ -14,11 +14,15 @@ from tests.support.skill_snapshot_persistence import (
     skill_source_snapshot,
 )
 from umbod.core.persistence import (
+    AllFields,
     Database,
     DatabaseSession,
+    Equals,
     PersistenceOperationError,
+    Query,
     ReadSession,
     TransactionMode,
+    Unordered,
 )
 from umbod.core.skills import (
     GitSkillSource,
@@ -30,7 +34,18 @@ from umbod.core.skills import (
     SkillSync,
     UnpublishedSkillSource,
 )
-from umbod.core.skills.configuration import ConfiguredSkillSource
+from umbod.core.skills.configuration import (
+    ConfiguredSkillSource,
+    SkillSourceConfigurationFailure,
+    SkillSourceVersionConflict,
+)
+from umbod.core.skills.ports import SkillSourceConfigurationStore
+from umbod.core.skills.snapshot_schema import (
+    PENDING_SKILL_SNAPSHOT_TABLE,
+    PENDING_SKILL_SOURCE_ID,
+    PUBLISHED_SKILL_SNAPSHOT_TABLE,
+    PUBLISHED_SKILL_SOURCE_ID,
+)
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 
@@ -127,6 +142,103 @@ async def test_configuration_change_invalidates_pending_but_retains_publication(
     assert state.published == published
 
 
+async def _publish_initial_snapshot(
+    store: DatabaseSkillSnapshotStore, source: ConfiguredSkillSource
+) -> PublishedSkillSnapshot:
+    preview = await preview_skill_snapshot(store, source, "live")
+    publication = await store.approve_candidate(str(source.id), preview.candidate_id)
+    assert isinstance(publication, PublishedSkillSnapshot)
+    return publication
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_only_the_selected_source_and_its_snapshots(
+    database: Database,
+) -> None:
+    source = await configure_skill_source(database)
+    other = await configure_skill_source(database)
+    config: SkillSourceConfigurationStore = DatabaseSkillSourceConfigurationStore(
+        database
+    )
+    store = DatabaseSkillSnapshotStore(database)
+    await _publish_initial_snapshot(store, source)
+    pending = await preview_skill_snapshot(store, source, "pending")
+    other_publication = await _publish_initial_snapshot(store, other)
+    other_pending = await preview_skill_snapshot(store, other, "pending")
+    source_id = str(source.id)
+    other_id = str(other.id)
+
+    assert await config.delete(source.id, source.configuration_version) is True
+
+    assert await config.get(source.id) is SkillSourceConfigurationFailure.NOT_FOUND
+    async with database.read_session() as session:
+        assert (
+            await session.find_one(
+                PENDING_SKILL_SNAPSHOT_TABLE,
+                Query(
+                    Equals(PENDING_SKILL_SOURCE_ID, source_id), AllFields(), Unordered()
+                ),
+            )
+            is None
+        )
+        assert (
+            await session.find_one(
+                PUBLISHED_SKILL_SNAPSHOT_TABLE,
+                Query(
+                    Equals(PUBLISHED_SKILL_SOURCE_ID, source_id),
+                    AllFields(),
+                    Unordered(),
+                ),
+            )
+            is None
+        )
+    assert (
+        await store.approve_candidate(source_id, pending.candidate_id)
+        is SkillImportConflict.CANDIDATE_NOT_PENDING
+    )
+    assert await config.get(other.id) == other
+    state = await store.read_source_state(other_id)
+    assert isinstance(state, SkillSourceState)
+    assert state.published == other_publication
+    assert isinstance(
+        await store.approve_candidate(other_id, other_pending.candidate_id),
+        PublishedSkillSnapshot,
+    )
+
+
+@pytest.mark.asyncio
+async def test_stale_delete_preserves_the_configuration_and_both_snapshots(
+    database: Database,
+) -> None:
+    source = await configure_skill_source(database)
+    source_id = str(source.id)
+    config: SkillSourceConfigurationStore = DatabaseSkillSourceConfigurationStore(
+        database
+    )
+    updated = await config.replace(
+        source.id, source.configuration_version, skill_source_definition("next")
+    )
+    assert isinstance(updated, ConfiguredSkillSource)
+    store = DatabaseSkillSnapshotStore(database)
+    published = await _publish_initial_snapshot(store, updated)
+    pending = await preview_skill_snapshot(store, updated, "pending")
+
+    assert await config.delete(source.id, source.configuration_version) == (
+        SkillSourceVersionConflict(
+            current_configuration_version=updated.configuration_version
+        )
+    )
+
+    assert await config.get(source.id) == updated
+    state = await store.read_source_state(source_id)
+    assert isinstance(state, SkillSourceState)
+    assert state.published == published
+    assert isinstance(
+        await store.approve_candidate(source_id, pending.candidate_id),
+        PublishedSkillSnapshot,
+    )
+
+
 class PausedReader(RecordingReader):
     def __init__(
         self, snapshot: SkillSourceSnapshot, on_read: Callable[[], Awaitable[None]]
@@ -140,7 +252,7 @@ class PausedReader(RecordingReader):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["configuration", "publication"])
+@pytest.mark.parametrize("change", ["configuration", "publication", "deletion"])
 async def test_prepare_rejects_stale_baseline_when_state_changes_during_read(
     database: Database, change: str
 ) -> None:
@@ -155,6 +267,13 @@ async def test_prepare_rejects_stale_baseline_when_state_changes_during_read(
                 source.id, source.configuration_version, skill_source_definition("next")
             )
             assert isinstance(result, ConfiguredSkillSource)
+        elif change == "deletion":
+            assert (
+                await DatabaseSkillSourceConfigurationStore(database).delete(
+                    source.id, source.configuration_version
+                )
+                is True
+            )
         else:
             approved = await store.approve_candidate(source_id, pending.candidate_id)
             assert isinstance(approved, PublishedSkillSnapshot)
@@ -169,8 +288,9 @@ async def test_prepare_rejects_stale_baseline_when_state_changes_during_read(
 
 
 @pytest.mark.asyncio
-async def test_failed_approval_transaction_keeps_the_publication_and_pending_candidate(
-    database: Database, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("operation", ["approval", "deletion"])
+async def test_failed_transaction_keeps_the_configuration_and_both_snapshots(
+    database: Database, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     source = await configure_skill_source(database)
     source_id = str(source.id)
@@ -191,9 +311,18 @@ async def test_failed_approval_transaction_keeps_the_publication_and_pending_can
 
     with monkeypatch.context() as failed_commit:
         failed_commit.setattr(database, "session", failing_session)
-        result = await store.approve_candidate(source_id, pending.candidate_id)
+        if operation == "deletion":
+            config = DatabaseSkillSourceConfigurationStore(database)
+            assert (
+                await config.delete(source.id, source.configuration_version)
+                is SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
+            )
+        else:
+            assert (
+                await store.approve_candidate(source_id, pending.candidate_id)
+                is SkillImportConflict.STORAGE_UNAVAILABLE
+            )
 
-    assert result is SkillImportConflict.STORAGE_UNAVAILABLE
     state = await store.read_source_state(source_id)
     assert isinstance(state, SkillSourceState)
     assert state.published == published

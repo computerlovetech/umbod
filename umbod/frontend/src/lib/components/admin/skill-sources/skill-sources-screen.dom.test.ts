@@ -1,6 +1,6 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
-import { InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
+import { deferred, InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { interpretSkillSourceError } from '#lib/admin/skill-sources/skill-source-state-errors.js';
 import { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
@@ -38,6 +38,87 @@ function openDialog(target: HTMLElement, title: string): HTMLDialogElement {
   expect(heading?.textContent).toBe(title);
   return dialog;
 }
+
+it('shows accessible icon actions and removes only the confirmed source', async (): Promise<void> => {
+  const source = storedSkillSource();
+  const other = { ...source, id: '00000000-0000-4000-8000-000000000002', name: 'Other skills' };
+  const api = new InMemorySkillSources([source, other]);
+  const pending = deferred<void>();
+  const performDelete = api.delete.bind(api);
+  const remove = vi.spyOn(api, 'delete').mockImplementation(async (id, command): Promise<void> => {
+    await pending.promise;
+    await performDelete(id, command);
+  });
+  const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+  const target = document.createElement('div');
+  document.body.append(target);
+  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  try {
+    await state.refreshList();
+    flushSync();
+    const edit = findButton(target, 'Edit Team skills');
+    const opener = findButton(target, 'Delete Team skills');
+    expect(edit?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(opener?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    click(target, 'Delete Team skills');
+    let dialog = openDialog(target, 'Delete skill source?');
+    expect(dialog.textContent).toContain(source.config.repository_url);
+    expect(dialog.textContent).toContain('any skills published from it');
+    expect(document.activeElement).toBe(findButton(dialog, 'Cancel'));
+    click(dialog, 'Cancel');
+    expect(remove).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.activeElement).toBe(opener));
+
+    click(target, 'Delete Team skills');
+    dialog = openDialog(target, 'Delete skill source?');
+    click(dialog, 'Delete source');
+    expect(findButton(dialog, 'Cancel')?.disabled).toBe(true);
+    expect(findButton(dialog, 'Delete source')?.disabled).toBe(true);
+    expect(opener?.isConnected).toBe(true);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(source.id, { expected_configuration_version: 1 });
+    pending.resolve();
+
+    await vi.waitFor(() => expect(target.querySelector('[role="status"]')?.textContent).toBe('Deleted Team skills.'));
+    expect(target.querySelector('dialog')).toBeNull();
+    expect(findButton(target, 'Delete Team skills')).toBeUndefined();
+    expect(document.activeElement).toBe(findButton(target, 'Delete Other skills'));
+    await expect(api.list()).resolves.toEqual([other]);
+  } finally {
+    pending.resolve();
+    state.dispose();
+    await unmount(screen);
+    target.remove();
+  }
+});
+
+it('keeps the source and focuses the inventory check when deletion returns an unrecognized 404', async (): Promise<void> => {
+  const source = storedSkillSource();
+  const api = new InMemorySkillSources([source]);
+  vi.spyOn(api, 'delete').mockRejectedValueOnce(new HttpError(404, 'Not found', { detail: 'Not Found' }));
+  const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+  const target = document.createElement('div');
+  document.body.append(target);
+  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  try {
+    await state.refreshList();
+    flushSync();
+    click(target, 'Delete Team skills');
+    const dialog = openDialog(target, 'Delete skill source?');
+    click(dialog, 'Delete source');
+    await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm deletion'));
+    expect(document.activeElement).toBe(findButton(dialog, 'Refresh source list'));
+    expect(findButton(target, 'Delete Team skills')).toBeDefined();
+    expect(findButton(dialog, 'Delete source')).toBeUndefined();
+
+    click(dialog, 'Refresh source list');
+    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(target, 'Delete Team skills')));
+    expect(target.querySelector('dialog')).toBeNull();
+  } finally {
+    state.dispose();
+    await unmount(screen);
+    target.remove();
+  }
+});
 
 it('adds a second source through the modal and reopens its saved configuration for editing', async (): Promise<void> => {
   const api = new InMemorySkillSources([{ ...storedSkillSource(), name: 'Existing skills' }]);

@@ -42,10 +42,11 @@ type Form = Readonly<{
 type Screen =
   | { readonly kind: 'list' }
   | { readonly kind: 'opening' | 'read-failed' | 'missing'; readonly id: string }
+  | { readonly kind: 'delete'; readonly target: SkillSourceRow; readonly uncertain: boolean }
   | { readonly kind: 'setup'; readonly step: 'review' | 'publish' | 'published'; readonly source: SkillSourceRow }
   | Form;
 
-type Pending = 'list' | 'detail' | 'validate' | 'save';
+type Pending = 'list' | 'detail' | 'validate' | 'save' | 'delete';
 
 function rowFrom(source: SkillSource): SkillSourceRow {
   return {
@@ -74,6 +75,7 @@ export class SkillSourcesState {
   #screen = $state.raw<Screen>({ kind: 'list' });
   #pending = $state<Pending | null>(null);
   #access = $state<'signin' | 'forbidden' | null>(null);
+  #notice = $state('');
   #disposed = false;
   #validation: AbortController | undefined;
 
@@ -89,6 +91,7 @@ export class SkillSourcesState {
   get inventory(): Inventory { return this.#inventory; }
   get screen(): Screen { return this.#screen; }
   get access(): 'signin' | 'forbidden' | null { return this.#access; }
+  get notice(): string { return this.#notice; }
   get pending(): Pending | 'publish' | null { return this.sync.view.pending === 'publish' ? 'publish' : this.#pending; }
   get providers(): readonly SkillSourceType[] { return this.#inventory.kind === 'ready' ? this.#inventory.providers : []; }
   get canCreate(): boolean { return this.providers.length > 0; }
@@ -177,6 +180,45 @@ export class SkillSourcesState {
   open = async (id: string): Promise<void> => {
     if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
     if (this.#inventory.items.some((item) => item.id === id)) await this.#readSource(id);
+  };
+
+  requestDelete = (id: string): void => {
+    if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
+    const target = this.#inventory.items.find((item) => item.id === id);
+    if (!target) return;
+    this.#notice = '';
+    this.#setScreen({ kind: 'delete', target, uncertain: false });
+  };
+
+  cancelDelete = (): void => {
+    if (!this.#blocked() && this.#screen.kind === 'delete') this.#setScreen({ kind: 'list' });
+  };
+
+  verifyDeletion = async (): Promise<void> => {
+    if (this.#blocked() || this.#screen.kind !== 'delete' || !this.#screen.uncertain) return;
+    this.cancelDelete();
+    await this.refreshList();
+  };
+
+  confirmDelete = async (): Promise<void> => {
+    const screen = this.#screen;
+    if (this.#blocked() || screen.kind !== 'delete' || screen.uncertain) return;
+    const { id, revision, draft: { name } } = screen.target;
+    let changed = false;
+    await this.#run('delete', () => this.api.delete(id, { expected_configuration_version: revision }),
+      () => { this.#removeSource(id, `Deleted ${name}.`); },
+      (failure) => {
+        switch (failure.kind) {
+          case 'missing': this.#removeSource(id, `${name} no longer exists.`); break;
+          case 'conflict':
+            this.#notice = `${name} changed. Review the current source before deleting it.`;
+            this.#setScreen({ kind: 'list' });
+            changed = true;
+            break;
+          default: this.#screen = { ...screen, uncertain: true };
+        }
+      });
+    if (changed) await this.refreshList();
   };
 
   retryOpen = async (): Promise<void> => {
@@ -293,6 +335,7 @@ export class SkillSourcesState {
   }
 
   #clearData(): void {
+    this.#notice = '';
     this.#inventory = { kind: 'loading' };
     this.#setScreen({ kind: 'list' });
   }
@@ -325,6 +368,13 @@ export class SkillSourcesState {
         else if (failure.kind === 'missing') this.#setScreen({ ...form, feedback: { kind: 'missing' } });
         else this.#setScreen({ ...form, reloadFailed: true });
       });
+  }
+
+  #removeSource(id: string, notice: string): void {
+    const inventory = this.#inventory;
+    if (inventory.kind === 'ready') this.#inventory = { ...inventory, items: inventory.items.filter((item) => item.id !== id) };
+    this.#notice = notice;
+    this.#setScreen({ kind: 'list' });
   }
 
   #reconcile(source: SkillSource): void {

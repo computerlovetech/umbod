@@ -9,12 +9,21 @@ from tests.support.skill_snapshot_persistence import (
     preview_skill_snapshot,
     skill_source_snapshot,
 )
+from umbod.core.persistence import AllFields, Equals, Query, Unordered
 from umbod.core.skills import (
     PublishedSkillSnapshot,
     SkillImportConflict,
     SkillSourceState,
 )
+from umbod.core.skills.configuration import SkillSourceConfigurationFailure
+from umbod.core.skills.snapshot_schema import (
+    PENDING_SKILL_SNAPSHOT_TABLE,
+    PENDING_SKILL_SOURCE_ID,
+    PUBLISHED_SKILL_SNAPSHOT_TABLE,
+    PUBLISHED_SKILL_SOURCE_ID,
+)
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
+from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 
 
 @pytest.mark.asyncio
@@ -48,6 +57,69 @@ async def test_sqlite_reopen_preserves_pending_and_published_binary_snapshots(
         assert approved.publication_version == published.publication_version + 1
     finally:
         await second.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_delete_remains_durable_when_candidate_approval_races(
+    tmp_path: Path,
+) -> None:
+    database_path = tmp_path / "skills.sqlite3"
+    first = await prepared_sqlite_runtime(database_path)
+    second = await prepared_sqlite_runtime(database_path)
+    try:
+        source = await configure_skill_source(first.database)
+        source_id = str(source.id)
+        store = DatabaseSkillSnapshotStore(first.database)
+        initial = await preview_skill_snapshot(store, source, "live")
+        assert isinstance(
+            await store.approve_candidate(source_id, initial.candidate_id),
+            PublishedSkillSnapshot,
+        )
+        pending = await preview_skill_snapshot(store, source, "pending")
+        config = DatabaseSkillSourceConfigurationStore(first.database)
+        concurrent_store = DatabaseSkillSnapshotStore(second.database)
+
+        removed, approval = await gather(
+            config.delete(source.id, source.configuration_version),
+            concurrent_store.approve_candidate(source_id, pending.candidate_id),
+        )
+        assert removed is True
+        assert isinstance(approval, PublishedSkillSnapshot) or (
+            approval is SkillImportConflict.CANDIDATE_NOT_PENDING
+        )
+    finally:
+        await second.shutdown()
+        await first.shutdown()
+
+    reopened = await prepared_sqlite_runtime(database_path)
+    try:
+        config = DatabaseSkillSourceConfigurationStore(reopened.database)
+        assert await config.get(source.id) is SkillSourceConfigurationFailure.NOT_FOUND
+        async with reopened.database.read_session() as session:
+            assert (
+                await session.find_one(
+                    PENDING_SKILL_SNAPSHOT_TABLE,
+                    Query(
+                        Equals(PENDING_SKILL_SOURCE_ID, source_id),
+                        AllFields(),
+                        Unordered(),
+                    ),
+                )
+                is None
+            )
+            assert (
+                await session.find_one(
+                    PUBLISHED_SKILL_SNAPSHOT_TABLE,
+                    Query(
+                        Equals(PUBLISHED_SKILL_SOURCE_ID, source_id),
+                        AllFields(),
+                        Unordered(),
+                    ),
+                )
+                is None
+            )
+    finally:
+        await reopened.shutdown()
 
 
 @pytest.mark.asyncio

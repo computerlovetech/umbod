@@ -1,5 +1,5 @@
 import { HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
-import { skillSourceDefinitionSchema, type ReplaceSkillSource, type SkillSource, type SkillSourceDefinition } from './domain/schemas.js';
+import { skillSourceDefinitionSchema, type DeleteSkillSource, type ReplaceSkillSource, type SkillSource, type SkillSourceDefinition } from './domain/schemas.js';
 import type { SkillSources } from './port.js';
 
 export class InMemorySkillSources implements SkillSources {
@@ -21,7 +21,7 @@ export class InMemorySkillSources implements SkillSources {
 
   get(id: string): Promise<SkillSource> {
     const source = this.#sources.get(id);
-    if (!source) return Promise.reject(new HttpError(404, 'Not found', null));
+    if (!source) return Promise.reject(missingSource());
     return Promise.resolve(structuredClone(source));
   }
 
@@ -39,11 +39,25 @@ export class InMemorySkillSources implements SkillSources {
     return this.#store(id, same ? configuration_version : configuration_version + 1, definition);
   }
 
+  delete(id: string, command: DeleteSkillSource): Promise<void> {
+    const source = this.#sources.get(id);
+    if (!source) return Promise.reject(missingSource());
+    if (source.configuration_version !== command.expected_configuration_version) {
+      return Promise.reject(new HttpError(409, 'Conflict', { detail: { code: 'skill_source_version_conflict', current_configuration_version: source.configuration_version } }));
+    }
+    this.#sources.delete(id);
+    return Promise.resolve();
+  }
+
   #store(id: string, revision: number, definition: SkillSourceDefinition): SkillSource {
     const source = structuredClone({ ...definition, name: definition.name.trim(), id, configuration_version: revision });
     this.#sources.set(id, source);
     return structuredClone(source);
   }
+}
+
+function missingSource(): HttpError {
+  return new HttpError(404, 'Not found', { detail: { code: 'skill_source_not_found' } });
 }
 
 export function storedSkillSource(): SkillSource {

@@ -1,9 +1,10 @@
-from typing import cast
+from typing import Literal, cast
 from uuid import UUID, uuid4
 
 from umbod.core.persistence import (
     AllFields,
     Database,
+    DeleteQuery,
     Equals,
     Field,
     InsertCommand,
@@ -32,7 +33,10 @@ from .schema import (
     SkillSourceRow,
     StoredSkillSourceDefinition,
 )
-from .snapshot_store import discard_pending_skill_snapshot
+from .snapshot_store import (
+    discard_pending_skill_snapshot,
+    discard_skill_snapshots,
+)
 
 _STORAGE_ERRORS = (
     PersistenceBusyError,
@@ -146,3 +150,25 @@ class DatabaseSkillSourceConfigurationStore:
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
         return _configured(updated)
+
+    async def delete(
+        self, source_id: UUID, expected_version: int
+    ) -> Literal[True] | SkillSourceConfigurationFailure | SkillSourceVersionConflict:
+        try:
+            async with self._database.session(
+                mode=TransactionMode.SERIALIZED_WRITE
+            ) as session:
+                row = await _get_source(session, source_id)
+                if isinstance(row, SkillSourceConfigurationFailure):
+                    return row
+                if row.configuration_version != expected_version:
+                    return SkillSourceVersionConflict(
+                        current_configuration_version=row.configuration_version
+                    )
+                await discard_skill_snapshots(session, row.id)
+                await session.delete(
+                    SKILL_SOURCE_TABLE, DeleteQuery(Equals(SKILL_SOURCE_ID, row.id))
+                )
+        except _STORAGE_ERRORS:
+            return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
+        return True

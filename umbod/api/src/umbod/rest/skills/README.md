@@ -6,7 +6,7 @@ description: REST configuration and manual sync for externally authored skill so
 
 # Files
 
-- [Routes](./routes.py) — Discover source types and manage configurations; validation and saves verify repository access without importing content.
+- [Routes](./routes.py) — Discover and manage sources, verify repository access on validation and saves, and delete a saved revision without contacting GitHub.
 - [Models](./models.py) — Configuration responses and revision-checked replacement requests.
 - [Route policy](./route_policy.py) — Require administrator authentication and sanitize validation failures.
 - [Sync routes](./sync_routes.py) — Inspect publication, preview a saved revision, and publish an explicitly selected candidate.

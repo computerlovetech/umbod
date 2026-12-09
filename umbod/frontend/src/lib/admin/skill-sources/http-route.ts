@@ -1,5 +1,6 @@
 import { SchemaValidationError, type Transport } from '../infrastructure/transport';
 import {
+  deleteSkillSourceSchema,
   replaceSkillSourceSchema,
   skillSourceDefinitionSchema,
   skillSourceIdSchema,
@@ -7,6 +8,7 @@ import {
   skillSourceSchema,
   skillSourceTypesSchema,
   skillSourceValidationSchema,
+  type DeleteSkillSource,
   type SkillSourceType,
   type ReplaceSkillSource,
   type SkillSource,
@@ -86,6 +88,13 @@ export class SkillSourcesRoute implements SkillSources, SkillSourceSync {
       method: 'POST', path: `${sourcePath(id)}/sync/previews/${candidate.data}/publish`,
       requestBody: { kind: 'absent' }, outputSchema: publishedSkillSourceSchema, expectedStatus: 200
     });
+  }
+
+  async delete(id: string, command: DeleteSkillSource): Promise<void> {
+    const query = deleteSkillSourceSchema.safeParse(command);
+    if (!query.success) throw new SchemaValidationError('outbound', query.error.issues);
+    const params = new URLSearchParams({ expected_configuration_version: String(query.data.expected_configuration_version) });
+    await this.transport.request<void>({ method: 'DELETE', path: `${sourcePath(id)}?${params}`, expectedStatus: 204 });
   }
 
   async replace(id: string, command: ReplaceSkillSource): Promise<SkillSource> {

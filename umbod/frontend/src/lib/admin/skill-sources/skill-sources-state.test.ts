@@ -33,6 +33,60 @@ async function opened(): Promise<{ source: SkillSource; api: InMemorySkillSource
 }
 
 describe('Skill source administration state', (): void => {
+  it('refreshes a stale source and requires a new deletion confirmation', async (): Promise<void> => {
+    const source = storedSkillSource();
+    const { api, state } = workspace([source]);
+    const remove = vi.spyOn(api, 'delete');
+    await state.refreshList();
+    state.requestDelete(source.id);
+    await api.replace(source.id, {
+      type: source.type, name: 'Updated skills', config: source.config, expected_configuration_version: 1
+    });
+
+    await state.confirmDelete();
+    expect(state.notice).toContain('changed');
+    expect(state.screen.kind).toBe('list');
+    expect(state.inventory).toMatchObject({ items: [{ id: source.id, revision: 2, draft: { name: 'Updated skills' } }] });
+    await state.confirmDelete();
+    expect(remove).toHaveBeenCalledExactlyOnceWith(source.id, { expected_configuration_version: 1 });
+  });
+
+  it('keeps an unconfirmed deletion visible until the inventory can be verified', async (): Promise<void> => {
+    const source = storedSkillSource();
+    const { api, state } = workspace([source]);
+    const originalDelete = api.delete.bind(api);
+    const remove = vi.spyOn(api, 'delete').mockImplementationOnce(async (id, command): Promise<void> => {
+      await originalDelete(id, command);
+      throw new NetworkError(new Error('Connection closed'));
+    });
+    await state.refreshList();
+    state.requestDelete(source.id);
+
+    await state.confirmDelete();
+    expect(state.inventory).toMatchObject({ items: [{ id: source.id }] });
+    expect(state.screen).toMatchObject({ kind: 'delete', uncertain: true });
+    await state.confirmDelete();
+    expect(remove).toHaveBeenCalledTimes(1);
+
+    await state.verifyDeletion();
+    expect(state.screen.kind).toBe('list');
+    expect(state.inventory).toMatchObject({ items: [] });
+    expect(state.notice).toBe('');
+  });
+
+  it('reconciles an already deleted source without claiming successful deletion', async (): Promise<void> => {
+    const source = storedSkillSource();
+    const { api, state } = workspace([source]);
+    await state.refreshList();
+    await api.delete(source.id, { expected_configuration_version: 1 });
+    state.requestDelete(source.id);
+
+    await state.confirmDelete();
+    expect(state.notice).toContain('no longer exists');
+    expect(state.screen.kind).toBe('list');
+    expect(state.inventory).toMatchObject({ items: [] });
+  });
+
   it('distinguishes loading, failed, and confirmed empty inventory, and requires a supported type to create', async (): Promise<void> => {
     const { api, state } = workspace();
     const types = vi.spyOn(api, 'listTypes').mockRejectedValueOnce(new HttpError(503, 'Unavailable', null));
@@ -237,7 +291,7 @@ describe('Skill source administration state', (): void => {
     const source = storedSkillSource();
     const { api, state } = workspace([source]);
     await state.refreshList();
-    const missing = new HttpError(404, 'Not found', null);
+    const missing = new HttpError(404, 'Not found', { detail: { code: 'skill_source_not_found' } });
     vi.spyOn(api, 'get').mockRejectedValueOnce(new NetworkError('failure')).mockRejectedValueOnce(missing);
     await state.open(source.id);
     expect(state.screen).toMatchObject({ kind: 'read-failed' });
@@ -252,7 +306,7 @@ describe('Skill source administration state', (): void => {
 
   it('blocks further writes when replacement reports that the source no longer exists', async (): Promise<void> => {
     const { api, state } = await opened();
-    const replace = vi.spyOn(api, 'replace').mockRejectedValueOnce(new HttpError(404, 'Not found', null));
+    const replace = vi.spyOn(api, 'replace').mockRejectedValueOnce(new HttpError(404, 'Not found', { detail: { code: 'skill_source_not_found' } }));
     const create = vi.spyOn(api, 'create');
     await state.save();
     expect(editor(state).feedback.kind).toBe('missing');

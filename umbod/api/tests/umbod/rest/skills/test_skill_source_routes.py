@@ -231,16 +231,19 @@ def test_equivalent_repository_url_does_not_change_the_configuration_version(
     assert response.json()["config"] == _github_source()["config"]
 
 
-@pytest.mark.parametrize("method", ["GET", "PUT"])
+@pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
 def test_missing_source_is_not_implicitly_created(
     client: TestClient, method: str
 ) -> None:
-    data = (
-        {"json": {**_github_source(), "expected_configuration_version": 1}}
-        if method == "PUT"
-        else {}
-    )
-    response = client.request(method, f"{SOURCES}/{uuid4()}", **data)
+    location = f"{SOURCES}/{uuid4()}"
+    if method == "PUT":
+        response = client.put(
+            location, json={**_github_source(), "expected_configuration_version": 1}
+        )
+    elif method == "DELETE":
+        response = client.delete(location, params={"expected_configuration_version": 1})
+    else:
+        response = client.get(location)
 
     assert response.status_code == 404
     assert response.json()["detail"] == {"code": "skill_source_not_found"}
@@ -294,6 +297,66 @@ def test_replacement_requires_a_positive_integer_version(
     assert response.status_code == 422
 
 
+def test_delete_removes_the_source_without_checking_github(
+    client: TestClient, checker: InMemoryAccessChecker
+) -> None:
+    location = _create(client)
+    checker.checked.clear()
+    checker.outcome = SkillSourceReadFailure.SOURCE_UNAVAILABLE
+
+    response = client.delete(location, params={"expected_configuration_version": 1})
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert response.headers["Cache-Control"] == "no-store"
+    assert checker.checked == []
+    assert client.get(location).status_code == 404
+    assert client.get(SOURCES).json() == {"items": []}
+
+
+def test_delete_rejects_a_stale_version(client: TestClient) -> None:
+    location = _create(client)
+    command = {**_github_source(ref="release"), "expected_configuration_version": 1}
+    committed = client.put(location, json=command)
+    assert committed.status_code == 200
+
+    response = client.delete(location, params={"expected_configuration_version": 1})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "skill_source_version_conflict",
+        "current_configuration_version": 2,
+    }
+    assert client.get(location).json() == committed.json()
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"expected_configuration_version": "0"},
+        {"expected_configuration_version": "-1"},
+        {"expected_configuration_version": "1.0"},
+        {"expected_configuration_version": "true"},
+        {"expected_configuration_version": str(2**63)},
+    ],
+)
+def test_delete_requires_a_positive_integer_version(
+    client: TestClient, params: dict[str, str]
+) -> None:
+    location = _create(client)
+
+    response = client.delete(location, params=params)
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert detail["code"] == "validation_error"
+    assert [issue["path"] for issue in detail["issues"]] == [
+        "query.expected_configuration_version"
+    ]
+    assert client.get(location).status_code == 200
+
+
 @pytest.mark.parametrize(
     "authentication,status",
     [
@@ -313,6 +376,12 @@ def test_source_management_requires_an_administrator(
         assert client.get(SOURCES).status_code == status
         assert client.post(SOURCES, json=_github_source()).status_code == status
         assert client.post(VALIDATE, json=_github_source()).status_code == status
+        assert (
+            client.delete(
+                f"{SOURCES}/{uuid4()}", params={"expected_configuration_version": 1}
+            ).status_code
+            == status
+        )
 
 
 def test_cookie_csrf_prevents_creating_a_source(client: TestClient) -> None:
@@ -322,6 +391,20 @@ def test_cookie_csrf_prevents_creating_a_source(client: TestClient) -> None:
 
     assert response.status_code == 403
     assert client.get(SOURCES).json() == {"items": []}
+
+
+def test_cookie_csrf_prevents_deleting_a_source(client: TestClient) -> None:
+    location = _create(client)
+    original = client.get(location).json()
+
+    response = client.delete(
+        location,
+        params={"expected_configuration_version": 1},
+        headers={"Cookie": "gateway=yes"},
+    )
+
+    assert response.status_code == 403
+    assert client.get(location).json() == original
 
 
 def test_github_backed_sources_do_not_expose_a_skill_write_route(
@@ -385,3 +468,20 @@ def test_openapi_documents_source_headers_and_errors(client: TestClient) -> None
     assert put["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/ConflictResponse"
     )
+
+
+def test_openapi_documents_delete_query_and_empty_response(client: TestClient) -> None:
+    paths = client.get("/api/admin/openapi.json").json()["paths"]
+    delete = paths["/skill-sources/{source_id}"]["delete"]
+    version = next(
+        parameter
+        for parameter in delete["parameters"]
+        if parameter["name"] == "expected_configuration_version"
+    )
+
+    assert version["in"] == "query"
+    assert version["required"] is True
+    assert version["schema"]["type"] == "integer"
+    assert version["schema"]["minimum"] == 1
+    assert version["schema"]["maximum"] == 2**63 - 1
+    assert "content" not in delete["responses"]["204"]

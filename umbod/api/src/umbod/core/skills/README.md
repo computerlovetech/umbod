@@ -13,7 +13,7 @@ description: Transport-independent Agent Skills and their storage contracts.
 - [Sources](./sources.py) — Git selectors, snapshot revisions, import previews, and typed failures.
 - [Configuration](./configuration.py) — Typed source definitions, GitHub access references, and configuration revisions.
 - [Schema](./schema.py) — Backend-neutral storage for source definitions and their revisions.
-- [Configuration store](./store.py) — Persist source settings and reject stale edits without importing skill content.
+- [Configuration store](./store.py) — Persist revision-checked source settings and remove a deleted source’s pending and published snapshots atomically.
 - [Sync](./sync.py) — Read one revision and compute a review diff without changing the last publication.
 - [Snapshot schema](./snapshot_schema.py) — Store candidate and publication bytes independently from the source definition.
 - [Snapshot store](./snapshot_store.py) — Replace the pending preview or publish its exact bytes after checking both source and publication versions.

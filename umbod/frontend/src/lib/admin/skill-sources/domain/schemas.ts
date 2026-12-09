@@ -25,6 +25,7 @@ export const skillSourceDefinitionSchema = z.strictObject({
   type: z.literal('github'),
   config: githubConfiguration
 });
+export const deleteSkillSourceSchema = z.strictObject({ expected_configuration_version: version });
 export const replaceSkillSourceSchema = skillSourceDefinitionSchema.extend({
   expected_configuration_version: version
 });
@@ -42,5 +43,6 @@ export const skillSourceValidationSchema = z.literal(true);
 
 export type SkillSourceDefinition = z.infer<typeof skillSourceDefinitionSchema>;
 export type SkillSourceType = SkillSourceDefinition['type'];
+export type DeleteSkillSource = z.infer<typeof deleteSkillSourceSchema>;
 export type ReplaceSkillSource = z.infer<typeof replaceSkillSourceSchema>;
 export type SkillSource = z.infer<typeof skillSourceSchema>;

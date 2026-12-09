@@ -6,7 +6,9 @@
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
+  import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
   import SetupProgress from '#lib/components/admin/shared/SetupProgress.svelte';
+  import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import PageContainer from '#lib/components/shared/workspace/PageContainer.svelte';
@@ -20,7 +22,7 @@
   const dialogTitleId = $props.id();
   const pageTitleId = `${dialogTitleId}-page`;
   const steps = ['Configure', 'Review skills', 'Publish'];
-  const providerLabels: Readonly<Record<SkillSourceType, string>> = { github: 'GitHub' };
+  const providers = { github: { label: 'GitHub', Icon: GitHubIcon } } satisfies Record<SkillSourceType, { label: string; Icon: typeof GitHubIcon }>;
 
   async function focusEditorControl(selector: string): Promise<void> {
     await tick();
@@ -35,6 +37,27 @@
   function retryOpen(): void {
     document.getElementById(dialogTitleId)?.focus();
     void state.retryOpen();
+  }
+
+  function deleteButtonId(id: string): string {
+    return `${deleteTitleId}-${id}`;
+  }
+
+  async function focusAfterDelete(preferredId: string): Promise<void> {
+    await tick();
+    const first = state.inventory.kind === 'ready' ? state.inventory.items[0] : undefined;
+    const fallback = first && document.getElementById(deleteButtonId(first.id));
+    const button = document.getElementById(deleteButtonId(preferredId)) ?? fallback;
+    (button || document.getElementById(pageTitleId))?.focus({ preventScroll: true });
+  }
+
+  async function handleDeleteAction(id: string, action: () => void | Promise<void>): Promise<void> {
+    await action();
+    if (state.screen.kind === 'list') await focusAfterDelete(id);
+    else if (state.screen.kind === 'delete' && state.screen.uncertain) {
+      await tick();
+      document.getElementById(verifyDeleteId)?.focus({ preventScroll: true });
+    }
   }
 
   async function closeEditor(): Promise<void> {
@@ -74,11 +97,35 @@
       <Button onclick={navigateToSignIn}>Sign in again</Button>
     {/if}
   {:else}
+    {#if state.notice}<p class="admin-message" role="status">{state.notice}</p>{/if}
     {@render inventory(true)}
   {/if}
 </PageContainer>
 
-{#if !state.access && state.screen.kind !== 'list'}
+{#if !state.access && state.screen.kind === 'delete'}
+  {@const target = state.screen.target}
+  {@const deleting = state.pending === 'delete'}
+  {@const cancel = (): Promise<void> => handleDeleteAction(target.id, state.cancelDelete)}
+  <ModalShell title="Delete skill source?" titleId={deleteTitleId} descriptionId={deleteDescriptionId} close={cancel} closeDisabled={deleting} role="alertdialog">
+    <div class="modal-content">
+      <div id={deleteDescriptionId} class="delete-description">
+        <p><strong>{target.draft.name}</strong><br />{target.draft.repository_url}</p>
+        <p>This permanently removes the source and any skills published from it. The GitHub repository is not affected.</p>
+      </div>
+      {#if state.screen.uncertain}
+        <p class="admin-message admin-message-error" role="alert">Could not confirm deletion. Refresh the source list before trying again.</p>
+      {/if}
+      <div class="delete-actions">
+        <Button variant="secondary" data-dialog-cancel disabled={deleting} onclick={cancel}>Cancel</Button>
+        {#if state.screen.uncertain}
+          <Button id={verifyDeleteId} onclick={() => handleDeleteAction(target.id, state.verifyDeletion)}>Refresh source list</Button>
+        {:else}
+          <LoadingButton variant="danger" label="Delete source" loadingLabel="Deleting source" loading={deleting} onclick={() => handleDeleteAction(target.id, state.confirmDelete)} />
+        {/if}
+      </div>
+    </div>
+  </ModalShell>
+{:else if !state.access && state.screen.kind !== 'list'}
   <ModalShell
     title={state.screen.kind === 'setup' || (state.screen.kind === 'form' && state.screen.setup) ? 'New skill source' : 'Edit skill source'}
     titleId={dialogTitleId}
@@ -137,14 +184,25 @@
     {#if editable}
       <AdminRecordList items={state.inventory.items} keyOf={(item: SkillSourceRow): string => item.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No skill sources configured.">
         {#snippet identity(item: SkillSourceRow)}
-          <strong>{item.draft.name}</strong>
-          <div class="metadata">{item.draft.repository_url}</div>
+          {@const { Icon } = providers[item.type]}
+          <div class="source-identity">
+            <span class="source-icon"><Icon /></span>
+            <div class="source-text">
+              <strong>{item.draft.name}</strong>
+              <div class="metadata">{item.draft.repository_url}</div>
+            </div>
+          </div>
         {/snippet}
         {#snippet detail(item: SkillSourceRow)}
-          <div class="metadata">{providerLabels[item.type]} · Revision {item.revision}</div>
+          <div class="metadata">{providers[item.type].label} · Revision {item.revision}</div>
         {/snippet}
         {#snippet actions(item: SkillSourceRow)}
-          <Button variant="secondary" size="compact" aria-label={`Edit ${item.draft.name}`} onclick={() => state.open(item.id)}>Edit</Button>
+          <Button variant="secondary" iconOnly aria-label={`Edit ${item.draft.name}`} tooltip="Edit skill source" onclick={() => state.open(item.id)}>
+            <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14zM4 20h16" /></svg>
+          </Button>
+          <Button id={deleteButtonId(item.id)} variant="danger" iconOnly aria-label={`Delete ${item.draft.name}`} tooltip="Delete skill source" onclick={() => state.requestDelete(item.id)}>
+            <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
+          </Button>
         {/snippet}
       </AdminRecordList>
     {:else}
@@ -173,8 +231,15 @@
 {/snippet}
 
 <style>
+  .delete-description { overflow-wrap: anywhere; }
+  .delete-description p { margin: 0; }
+  .delete-description p + p { margin-top: .75rem; }
+  .delete-actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   .modal-content { display: grid; gap: 1.25rem; min-height: 0; overflow-y: auto; padding: 1rem .25rem .25rem; scroll-padding: .25rem; }
   h3 { font-size: 1.125rem; margin: 0 0 .75rem; }
+  .source-identity { align-items: center; display: flex; gap: .75rem; }
+  .source-icon { color: var(--admin-muted); font-size: 1.5rem; }
+  .source-text { min-width: 0; }
   .metadata { color: var(--admin-muted); font-size: .85rem; overflow-wrap: anywhere; }
   .verification { margin-top: 1.5rem; }
   .verification h2 { font-size: 1rem; }

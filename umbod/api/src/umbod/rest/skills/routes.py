@@ -1,9 +1,11 @@
 from typing import Annotated, Literal, Never
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from pydantic import BeforeValidator
 
 from umbod.core.skills.configuration import (
+    ConfigurationVersion,
     ConfiguredSkillSource,
     SkillSourceConfigurationFailure,
     SkillSourceDefinition,
@@ -206,3 +208,35 @@ async def replace_skill_source(
     if isinstance(outcome, SkillSourceVersionConflict):
         _raise_version_conflict(outcome.current_configuration_version)
     return _source_response(outcome)
+
+
+def _parse_revision(value: object) -> object:
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        return int(value)
+    return value
+
+
+@router.delete(
+    "/skill-sources/{source_id}",
+    status_code=204,
+    description="Permanently remove the source and its pending and published snapshots.",
+    responses={
+        404: _NOT_FOUND,
+        409: {"model": ConflictResponse, "description": "Stale version"},
+        422: _VALIDATION,
+        503: _UNAVAILABLE,
+    },
+)
+async def delete_skill_source(
+    source_id: UUID,
+    expected_configuration_version: Annotated[
+        ConfigurationVersion, BeforeValidator(_parse_revision), Query()
+    ],
+    store: Store,
+) -> Response:
+    outcome = await store.delete(source_id, expected_configuration_version)
+    if isinstance(outcome, SkillSourceConfigurationFailure):
+        _raise_failure(outcome)
+    if isinstance(outcome, SkillSourceVersionConflict):
+        _raise_version_conflict(outcome.current_configuration_version)
+    return Response(status_code=204)
