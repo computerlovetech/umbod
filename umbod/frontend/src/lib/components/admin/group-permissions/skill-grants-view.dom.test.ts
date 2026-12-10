@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { GroupSkillGrants } from '#lib/admin/skill-grants/port.js';
 import { InMemorySkillGrants } from '#lib/admin/skill-grants/in-memory-skill-grants.test-support.js';
+import { InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
 import SkillGrantsView from './SkillGrantsView.svelte';
 import { SkillGrantsState } from './skill-grants-state.svelte.js';
 
@@ -18,14 +19,22 @@ it('discloses only the selected source’s skills and stored grant statuses', as
     ]
   });
   const change = vi.fn<GroupSkillGrants['change']>();
-  const state = new SkillGrantsState({ listForGroup: grants, change });
+  const configured = storedSkillSource();
+  const state = new SkillGrantsState({ listForGroup: grants, change }, new InMemorySkillSources([
+    { ...configured, id: source1, configuration_version: 4 }
+  ]));
   const target = document.createElement('div');
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
   try {
     state.show('a');
     await vi.waitFor(() => {
       flushSync();
-      expect(target.querySelectorAll('li')).toHaveLength(2);
+      const rows = target.querySelectorAll('li');
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.textContent).toContain(configured.config.repository_url);
+      expect(rows[0]?.textContent).toContain('GitHub · Revision 4');
+      expect(rows[1]?.textContent).not.toContain('Revision');
+      expect(rows[1]?.textContent).toContain(source2);
     });
     const first = target.querySelector<HTMLButtonElement>(`button[aria-label="Skills for Team skills (${source1})"]`);
     const second = target.querySelector<HTMLButtonElement>(`button[aria-label="Skills for Team skills (${source2})"]`);
@@ -75,11 +84,11 @@ it('discloses only the selected source’s skills and stored grant statuses', as
   }
 });
 
-it('grants and revokes with the same labelled toggle and updates the open source', async (): Promise<void> => {
+it('grants and revokes in the open source even when source configuration is unavailable', async (): Promise<void> => {
   const state = new SkillGrantsState(new InMemorySkillGrants([{
     group_id: 'a', groupInstance: 'instance-a',
     items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Team skills', name: 'review', description: 'Review code.', granted: false }]
-  }]));
+  }]), { list: vi.fn<InMemorySkillSources['list']>().mockRejectedValue(new Error('Unavailable')) });
   const target = document.createElement('div');
   document.body.append(target);
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
@@ -117,7 +126,7 @@ it('grants and revokes with the same labelled toggle and updates the open source
 
 it.each([new AuthenticationRequiredError(), new HttpError(403, 'Forbidden', null)])('does not offer retry for authorization denial', async (error): Promise<void> => {
   const grants = vi.fn<GroupSkillGrants['listForGroup']>().mockRejectedValue(error);
-  const state = new SkillGrantsState({ listForGroup: grants, change: vi.fn<GroupSkillGrants['change']>() });
+  const state = new SkillGrantsState({ listForGroup: grants, change: vi.fn<GroupSkillGrants['change']>() }, new InMemorySkillSources());
   const target = document.createElement('div');
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
   try {
@@ -138,7 +147,7 @@ it('offers a retry instead of presenting a failed read as an empty catalogue', a
   const grants = vi.fn<GroupSkillGrants['listForGroup']>()
     .mockRejectedValueOnce(new Error('Unavailable'))
     .mockResolvedValueOnce({ group_id: 'a', groupInstance: null, items: [] });
-  const state = new SkillGrantsState({ listForGroup: grants, change: vi.fn<GroupSkillGrants['change']>() });
+  const state = new SkillGrantsState({ listForGroup: grants, change: vi.fn<GroupSkillGrants['change']>() }, new InMemorySkillSources());
   const target = document.createElement('div');
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
   try {

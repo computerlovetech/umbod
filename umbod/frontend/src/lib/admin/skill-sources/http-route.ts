@@ -40,9 +40,9 @@ export class SkillSourcesRoute implements SkillSources, SkillSourceSync {
     return response.items.map(({ type }) => type);
   }
 
-  async list(): Promise<readonly SkillSource[]> {
+  async list(signal?: AbortSignal): Promise<readonly SkillSource[]> {
     const response = await this.transport.request({
-      method: 'GET', path: sourcesPath, outputSchema: skillSourceListSchema
+      method: 'GET', path: sourcesPath, outputSchema: skillSourceListSchema, signal
     });
     return response.items;
   }

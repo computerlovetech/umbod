@@ -11,6 +11,7 @@
   import { GroupPermissionsRouteState } from '#lib/components/admin/group-permissions/group-permissions-route-state.svelte.js';
   import { GroupPermissionsWorkspaceState } from '#lib/components/admin/group-permissions/group-permissions-workspace-state.svelte.js';
   import { setGroupPermissionsWorkspace } from '#lib/components/admin/group-permissions/group-permissions-context.js';
+  import { SkillGrantsState } from '#lib/components/admin/group-permissions/skill-grants-state.svelte.js';
   import type { LayoutData } from './$types';
 
   let { data, children }: { data: LayoutData; children: Snippet } = $props();
@@ -22,7 +23,8 @@
   const api = adminApi();
   const state = new GroupPermissionsWorkspaceState(
     () => data.permissionGroups, new BrowserGroupPermissionsLoader(), new BrowserGroupPermissionsSaver(),
-    () => route.initialTarget, api.namespaces, api.skillGrants, untrack(() => route.requestedGroupId), updateGroupLink
+    () => route.initialTarget, api.namespaces, new SkillGrantsState(api.skillGrants, api.skillSources),
+    untrack(() => route.requestedGroupId), updateGroupLink
   );
   setGroupPermissionsWorkspace(state);
   $effect.pre(() => {

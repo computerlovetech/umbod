@@ -17,7 +17,7 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group, and validated operation deep links.
 - [group-permissions-workspace-state.svelte.ts](./group-permissions-workspace-state.svelte.ts) — Layout-owned permission state, lazy loading, shared selection and cross-tab discard guards.
 - [skill-grant-sources.ts](./skill-grant-sources.ts) — Group published skills by source identity and summarize stored grants.
-- [skill-grants-state.svelte.ts](./skill-grants-state.svelte.ts) — Cancellable skill catalogue, group-instance-scoped writes, reconciliation, and source disclosure.
+- [skill-grants-state.svelte.ts](./skill-grants-state.svelte.ts) — Cancellable skill catalogue and source metadata, group-instance-scoped writes, reconciliation, and disclosure.
 - [SkillGrantsView.svelte](./SkillGrantsView.svelte) — Expandable skill source list with stored grant status and eligible grant or revoke controls.
 - [skill-grants-state.test.ts](./skill-grants-state.test.ts) — Duplicate-write protection, fresh instance recovery, and cancellation tests.
 - [skill-grants-view.dom.test.ts](./skill-grants-view.dom.test.ts) — Source disclosure, grant and revoke controls, authorization, and read retry behavior.

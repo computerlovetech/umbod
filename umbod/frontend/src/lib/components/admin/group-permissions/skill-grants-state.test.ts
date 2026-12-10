@@ -2,6 +2,9 @@ import { expect, it, vi } from 'vitest';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { GroupSkill } from '#lib/admin/skill-grants/domain/schemas.js';
 import type { GroupSkillCatalogue, GroupSkillGrants, SkillGrantResult } from '#lib/admin/skill-grants/port.js';
+import type { SkillSource } from '#lib/admin/skill-sources/domain/schemas.js';
+import { InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
+import type { SkillSources } from '#lib/admin/skill-sources/port.js';
 import { deferred } from '#lib/files/fixtures.test-support.js';
 import { SkillGrantsState } from './skill-grants-state.svelte.js';
 
@@ -21,13 +24,35 @@ function visibleSkill(state: SkillGrantsState): Readonly<GroupSkill> {
   return skill;
 }
 
+it('ignores a source configuration response after switching groups', async (): Promise<void> => {
+  const previous = Promise.withResolvers<readonly SkillSource[]>();
+  const source = { ...storedSkillSource(), id: sourceId };
+  const list = vi.fn<SkillSources['list']>()
+    .mockReturnValueOnce(previous.promise)
+    .mockResolvedValueOnce([{ ...source, configuration_version: 2 }]);
+  const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>()
+    .mockResolvedValueOnce(catalogue('a', 'instance-a', false))
+    .mockResolvedValueOnce(catalogue('b', 'instance-b', false));
+  const state = new SkillGrantsState({ listForGroup, change: vi.fn<GroupSkillGrants['change']>() }, { list });
+
+  state.show('a');
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  state.show('b');
+  await vi.waitFor(() => expect(state.configurationFor(sourceId)?.revision).toBe(2));
+  expect(list.mock.calls[0]?.[0]?.aborted).toBe(true);
+  previous.resolve([source]);
+  await previous.promise;
+  expect(state.configurationFor(sourceId)?.revision).toBe(2);
+  state.hide();
+});
+
 it('prevents duplicate writes through the authoritative refresh', async (): Promise<void> => {
   const write = deferred<SkillGrantResult>();
   const refresh = deferred<GroupSkillCatalogue>();
   const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>()
     .mockResolvedValueOnce(catalogue('a', 'instance-a', false)).mockReturnValueOnce(refresh.promise);
   const change = vi.fn<GroupSkillGrants['change']>().mockReturnValue(write.promise);
-  const state = new SkillGrantsState({ listForGroup, change });
+  const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
   await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
   const skill = visibleSkill(state);
@@ -52,7 +77,7 @@ it('reloads a changed group instance without replaying and uses the new instance
     .mockResolvedValueOnce(catalogue('a', 'old-instance', false))
     .mockResolvedValue(catalogue('a', 'replacement-instance', true));
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValueOnce('group_instance_changed').mockResolvedValueOnce('applied');
-  const state = new SkillGrantsState({ listForGroup, change });
+  const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
   await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
   await state.change('a', visibleSkill(state));
@@ -69,7 +94,7 @@ it('refreshes the catalogue after a publication conflict without replaying the w
     .mockResolvedValueOnce(catalogue('a', 'instance-a', false))
     .mockResolvedValueOnce({ group_id: 'a', groupInstance: 'instance-a', items: [] });
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValue('publication_not_current');
-  const state = new SkillGrantsState({ listForGroup, change });
+  const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
   await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
   await state.change('a', visibleSkill(state));
@@ -84,7 +109,7 @@ it.each(['replacement-instance', null])('reports a changed group when a successf
     .mockResolvedValueOnce(catalogue('a', 'expected-instance', false))
     .mockResolvedValueOnce(catalogue('a', instance, false));
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValue('applied');
-  const state = new SkillGrantsState({ listForGroup, change });
+  const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
   await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
   await state.change('a', visibleSkill(state));
@@ -98,7 +123,7 @@ it.each(['applied', 'group_instance_changed'] as const)('ignores a previous grou
   const write = deferred<SkillGrantResult>();
   const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>((groupId) => Promise.resolve(catalogue(groupId, `instance-${groupId}`, false)));
   const change = vi.fn<GroupSkillGrants['change']>().mockReturnValue(write.promise);
-  const state = new SkillGrantsState({ listForGroup, change });
+  const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
   await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
   const saving = state.change('a', visibleSkill(state));
@@ -120,7 +145,7 @@ it('ignores a late refresh after the selection changes away and back', async ():
     .mockResolvedValueOnce(catalogue('b', 'instance-b', false))
     .mockResolvedValueOnce(catalogue('a', 'new-instance', false));
   const change = vi.fn<GroupSkillGrants['change']>().mockResolvedValue('applied');
-  const state = new SkillGrantsState({ listForGroup, change });
+  const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
   await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
   const oldSkill = visibleSkill(state);
@@ -140,7 +165,7 @@ it('ignores a late refresh after the selection changes away and back', async ():
 it.each([new AuthenticationRequiredError(), new HttpError(403, 'Forbidden', null)])('clears protected skill details when a write loses authorization', async (error): Promise<void> => {
   const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>().mockResolvedValue(catalogue('a', 'instance-a', false));
   const change = vi.fn<GroupSkillGrants['change']>().mockRejectedValue(error);
-  const state = new SkillGrantsState({ listForGroup, change });
+  const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
   state.show('a');
   await vi.waitFor(() => expect(state.view.kind).toBe('ready'));
   await state.change('a', visibleSkill(state));

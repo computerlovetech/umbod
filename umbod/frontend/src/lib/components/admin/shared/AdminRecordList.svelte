@@ -11,9 +11,11 @@
     identity: Snippet<[T]>;
     detail: Snippet<[T]>;
     actions: Snippet<[T]>;
+    expandedContent?: Snippet<[T]>;
+    busy?: boolean;
   }
 
-  let { items, keyOf, label, recordHeading, detailHeading, emptyMessage, identity, detail, actions }: Props = $props();
+  let { items, keyOf, label, recordHeading, detailHeading, emptyMessage, identity, detail, actions, expandedContent, busy }: Props = $props();
 </script>
 
 <div class="record-panel">
@@ -22,12 +24,15 @@
     <span class="detail-heading">{detailHeading}</span>
     <span class="actions-heading">Actions</span>
   </div>
-  <ul aria-label={label} role="list">
+  <ul aria-label={label} aria-busy={busy} role="list">
     {#each items as item (keyOf(item))}
-      <li class="record-row">
-        <div class="record-identity">{@render identity(item)}</div>
-        <div class="record-detail">{@render detail(item)}</div>
-        <div class="record-actions">{@render actions(item)}</div>
+      <li>
+        <div class="record-row">
+          <div class="record-identity">{@render identity(item)}</div>
+          <div class="record-detail">{@render detail(item)}</div>
+          <div class="record-actions">{@render actions(item)}</div>
+        </div>
+        {@render expandedContent?.(item)}
       </li>
     {:else}
       <li class="empty">{emptyMessage}</li>
@@ -68,8 +73,7 @@
     font-weight: 650;
   }
 
-  .record-row,
-  .empty {
+  li {
     border-top: 1px solid var(--admin-border);
   }
 

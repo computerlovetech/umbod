@@ -1,6 +1,8 @@
+import { SvelteMap } from 'svelte/reactivity';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { GroupSkill } from '#lib/admin/skill-grants/domain/schemas.js';
 import type { GroupSkillGrants } from '#lib/admin/skill-grants/port.js';
+import type { SkillSources } from '#lib/admin/skill-sources/port.js';
 import { skillGrantSources, type SkillGrantSource } from './skill-grant-sources.js';
 
 type SkillGrantsView =
@@ -16,7 +18,11 @@ function accessDenied(error: unknown): boolean {
 
 type SkillGrantNotice = 'group-changed' | 'publication-changed' | 'write-failed';
 
+type SourceConfiguration = Readonly<{ reference: string; revision: number }>;
+
 export class SkillGrantsState {
+  private readonly configurations = new SvelteMap<string, SourceConfiguration>();
+  private configurationRequest: AbortController | null = null;
   private current = $state.raw<Readonly<SkillGrantsView>>({ kind: 'idle' });
   private request: AbortController | null = null;
   private expandedId = $state<string | null>(null);
@@ -24,7 +30,9 @@ export class SkillGrantsState {
   private saving = $state(false);
   private notice = $state<SkillGrantNotice | null>(null);
 
-  constructor(private readonly grants: GroupSkillGrants) {}
+  constructor(private readonly grants: GroupSkillGrants, private readonly skillSources: Pick<SkillSources, 'list'>) {}
+
+  configurationFor(sourceId: string): SourceConfiguration | undefined { return this.configurations.get(sourceId); }
 
   get view(): Readonly<SkillGrantsView> { return this.current; }
   get expandedSourceId(): string | null { return this.expandedId; }
@@ -49,6 +57,7 @@ export class SkillGrantsState {
 
   hide(): void {
     this.request?.abort();
+    this.clearConfigurations();
     this.request = null;
     this.expandedId = null;
     this.instance = null;
@@ -101,6 +110,30 @@ export class SkillGrantsState {
     }
   }
 
+  private clearConfigurations(): void {
+    this.configurationRequest?.abort();
+    this.configurationRequest = null;
+    this.configurations.clear();
+  }
+
+  private async loadConfigurations(): Promise<void> {
+    this.configurationRequest?.abort();
+    const request = new AbortController();
+    this.configurationRequest = request;
+    try {
+      const sources = await this.skillSources.list(request.signal);
+      if (request.signal.aborted) return;
+      this.configurations.clear();
+      for (const source of sources) {
+        this.configurations.set(source.id, { reference: source.config.repository_url, revision: source.configuration_version });
+      }
+    } catch {
+      if (!request.signal.aborted) this.configurations.clear();
+    } finally {
+      if (this.configurationRequest === request) this.configurationRequest = null;
+    }
+  }
+
   private async read(groupId: string, signal: AbortSignal, previousInstance: string | null): Promise<void> {
     try {
       const result = await this.grants.listForGroup(groupId, signal);
@@ -114,6 +147,8 @@ export class SkillGrantsState {
       if (previousInstance !== null && result.groupInstance !== previousInstance) this.notice = 'group-changed';
       this.instance = result.groupInstance;
       this.current = { kind: 'ready', groupId, sources };
+      if (sources.length > 0) void this.loadConfigurations();
+      else this.clearConfigurations();
     } catch (error) {
       if (!signal.aborted) this.failRead(groupId, accessDenied(error) ? 'denied' : 'unavailable');
     }
@@ -122,6 +157,7 @@ export class SkillGrantsState {
   private failRead(groupId: string, kind: 'denied' | 'unavailable'): void {
     this.instance = null;
     if (kind === 'denied') {
+      this.clearConfigurations();
       this.notice = null;
       this.expandedId = null;
     }

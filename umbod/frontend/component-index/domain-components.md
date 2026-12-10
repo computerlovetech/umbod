@@ -65,6 +65,8 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 
 ## Scope and composition
 
+- [SkillSourceIdentity](../src/lib/components/admin/skill-sources/SkillSourceIdentity.svelte) — GitHub icon, name, and repository reference for skill source rows.
+- [SkillSourceRevision](../src/lib/components/admin/skill-sources/SkillSourceRevision.svelte) — GitHub provider and configuration revision for skill source rows.
 - [Skill source administration](../src/lib/admin/skill-sources/README.md) — Owns source setup, configuration editing, and standalone snapshot review; reuse the indexed dialog and controls.
 - [Namespace administration composition](../src/lib/components/admin/filesystem/README.md) — Feature-owned namespace inventory, metadata dialogs, and a separate group access editor; reuse the indexed controls, not the workflows.
 - [Group permissions composition](../src/lib/components/admin/group-permissions/README.md) — One group selection across permission types; each domain owns its grant view and rules.

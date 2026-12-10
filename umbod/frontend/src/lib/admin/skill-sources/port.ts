@@ -3,7 +3,7 @@ import type { DeleteSkillSource, ReplaceSkillSource, SkillSource, SkillSourceDef
 export interface SkillSources {
   listTypes(): Promise<readonly SkillSourceType[]>;
   validate(definition: SkillSourceDefinition, signal: AbortSignal): Promise<void>;
-  list(): Promise<readonly SkillSource[]>;
+  list(signal?: AbortSignal): Promise<readonly SkillSource[]>;
   get(id: string): Promise<SkillSource>;
   create(definition: SkillSourceDefinition): Promise<SkillSource>;
   replace(id: string, command: ReplaceSkillSource): Promise<SkillSource>;

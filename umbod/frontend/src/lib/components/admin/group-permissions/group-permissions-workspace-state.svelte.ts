@@ -7,14 +7,12 @@ import type { GroupPermissionsLoader } from './group-permissions-loader';
 import type { GroupPermissionsSaver } from './group-permissions-saver';
 import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
 import type { HeaderAccountIdentityState } from '#lib/header/accountIdentity.js';
-import type { GroupSkillGrants } from '#lib/admin/skill-grants/port.js';
-import { SkillGrantsState } from './skill-grants-state.svelte.js';
+import type { SkillGrantsState } from './skill-grants-state.svelte.js';
 
 type WorkspaceGroup = Readonly<CatalogueGroup & { id: string }>;
 
 export class GroupPermissionsWorkspaceState {
   readonly namespaces: NamespaceManagementState;
-  readonly skills: SkillGrantsState;
   private connectorState = $state.raw<GroupPermissionsState | null>(null);
   private selection = $state<string | null>(null);
   private pending = $state<string | null>(null);
@@ -30,13 +28,12 @@ export class GroupPermissionsWorkspaceState {
     private readonly saver: GroupPermissionsSaver,
     private readonly target: () => GroupPermissionsInitialTarget | null,
     namespaceAdministration: NamespaceAdministration,
-    skillGrants: GroupSkillGrants,
+    readonly skills: SkillGrantsState,
     initialGroupId: string | null = null,
     private readonly onSelection?: (id: string) => void
   ) {
     this.selection = this.resolveGroupId(initialGroupId);
     this.namespaces = new NamespaceManagementState(namespaceAdministration, () => this.selectedGroupId);
-    this.skills = new SkillGrantsState(skillGrants);
   }
 
   get connectors(): GroupPermissionsState | null { return this.connectorState; }

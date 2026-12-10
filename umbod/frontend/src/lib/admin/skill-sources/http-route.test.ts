@@ -48,7 +48,9 @@ describe('skill sources HTTP adapter', (): void => {
     const api = new AdminApi(transport).skillSources;
 
     await expect(api.listTypes()).resolves.toEqual(['github']);
-    await expect(api.list()).resolves.toEqual([saved]);
+    const { signal } = new AbortController();
+    await expect(api.list(signal)).resolves.toEqual([saved]);
+    expect(transport.requests[1]?.signal).toBe(signal);
     await expect(api.get(id)).resolves.toEqual(saved);
     await expect(api.create(definition)).resolves.toEqual(saved);
     await expect(api.replace(id, replacement)).resolves.toEqual(replaced);

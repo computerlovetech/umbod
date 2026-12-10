@@ -1,8 +1,10 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { accessPaths } from '#lib/workspace/access-navigation.js';
-  import ConnectorIcon from '../connectors/ConnectorIcon.svelte';
-  import AdminPermissionRow from '../shared/AdminPermissionRow.svelte';
+  import AdminRecordList from '../shared/AdminRecordList.svelte';
+  import SkillSourceIdentity from '../skill-sources/SkillSourceIdentity.svelte';
+  import SkillSourceRevision from '../skill-sources/SkillSourceRevision.svelte';
+  import type { SkillGrantSource } from './skill-grant-sources.js';
   import AdminToggle from '../shared/AdminToggle.svelte';
   import Button from '../shared/Button.svelte';
   import DelayedSpinner from '../shared/DelayedSpinner.svelte';
@@ -10,6 +12,10 @@
 
   let { state, groupId }: { state: SkillGrantsState; groupId: string | null } = $props();
   const id = $props.id();
+
+  function sourceName(source: SkillGrantSource): string {
+    return source.disambiguator ? `${source.label} (${source.disambiguator})` : source.label;
+  }
 </script>
 
 <section class="skill-sources" aria-labelledby={id + '-title'}>
@@ -42,60 +48,59 @@
     {#if state.pending}
       <p class="empty" role="status">Updating stored grants…</p>
     {/if}
-    {#if state.view.sources.length === 0}
-      <p class="empty">No published skills.</p>
-    {:else if !state.canEdit}
+    {#if state.view.sources.length > 0 && !state.canEdit}
       <p class="empty">Stored grants are read-only for this group.</p>
     {/if}
-    <ul class="source-list" aria-labelledby={id + '-title'} aria-busy={state.pending} role="list">
-      {#each state.view.sources as source (source.id)}
+    <AdminRecordList --record-actions-width="10rem" items={state.view.sources} keyOf={(source: SkillGrantSource): string => source.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No published skills." busy={state.pending}>
+      {#snippet identity(source: SkillGrantSource)}
+        <SkillSourceIdentity name={source.label} reference={state.configurationFor(source.id)?.reference ?? source.disambiguator} />
+      {/snippet}
+      {#snippet detail(source: SkillGrantSource)}
+        {@const configuration = state.configurationFor(source.id)}
+        {#if configuration}<SkillSourceRevision revision={configuration.revision} />{/if}
+      {/snippet}
+      {#snippet actions(source: SkillGrantSource)}
         {@const expanded = state.expandedSourceId === source.id}
         {@const detailsId = `${id}-skills-${source.id}`}
-        {@const sourceName = source.disambiguator ? `${source.label} (${source.disambiguator})` : source.label}
-        <AdminPermissionRow name={source.label} description={source.disambiguator}>
-          {#snippet icon()}
-            <ConnectorIcon label={source.label} />
-          {/snippet}
-          {#snippet actions()}
-            <div class="source-action">
-              <span id={`${detailsId}-status`} class={['status', { assigned: source.grantedCount === source.skills.length }]}>
-                {source.grantedCount} / {source.skills.length} stored grants
-              </span>
-              <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Skills for ${sourceName}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleSourceExpansion(source.id)}>Skills</Button>
-            </div>
-          {/snippet}
-          {#snippet details()}
-            <div class="skills-details" id={detailsId} hidden={!expanded}>
-              {#if expanded}
-                <ul class="skill-list" aria-label={`Last approved skills from ${sourceName}`} role="list">
-                  {#each source.skills as skill (skill.name)}
-                    <li class="skill">
-                      <div class="skill-copy">
-                        <code>{skill.name}</code>
-                        {#if skill.description}<p>{skill.description}</p>{/if}
-                      </div>
-                      {#if state.canEdit}
-                        <AdminToggle
-                          checked={skill.granted}
-                          disabled={state.pending}
-                          ariaLabel={`Stored grant for ${skill.name} from ${sourceName}`}
-                          onchange={(event: Event): void => {
-                            if (event.currentTarget instanceof HTMLInputElement) event.currentTarget.checked = skill.granted;
-                            void state.change(selectedGroupId, skill);
-                          }}
-                        />
-                      {:else}
-                        <span class={['status', { assigned: skill.granted }]}>{skill.granted ? 'Stored grant' : 'No stored grant'}</span>
-                      {/if}
-                    </li>
-                  {/each}
-                </ul>
-              {/if}
-            </div>
-          {/snippet}
-        </AdminPermissionRow>
-      {/each}
-    </ul>
+        <div class="source-action">
+          <span id={`${detailsId}-status`} class={['status', { assigned: source.grantedCount === source.skills.length }]}>
+            {source.grantedCount} / {source.skills.length} stored grants
+          </span>
+          <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Skills for ${sourceName(source)}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleSourceExpansion(source.id)}>Skills</Button>
+        </div>
+      {/snippet}
+      {#snippet expandedContent(source: SkillGrantSource)}
+        {@const expanded = state.expandedSourceId === source.id}
+        {@const detailsId = `${id}-skills-${source.id}`}
+        <div class="skills-details" id={detailsId} hidden={!expanded}>
+          {#if expanded}
+            <ul class="skill-list" aria-label={`Last approved skills from ${sourceName(source)}`} role="list">
+              {#each source.skills as skill (skill.name)}
+                <li class="skill">
+                  <div class="skill-copy">
+                    <code>{skill.name}</code>
+                    {#if skill.description}<p>{skill.description}</p>{/if}
+                  </div>
+                  {#if state.canEdit}
+                    <AdminToggle
+                      checked={skill.granted}
+                      disabled={state.pending}
+                      ariaLabel={`Stored grant for ${skill.name} from ${sourceName(source)}`}
+                      onchange={(event: Event): void => {
+                        if (event.currentTarget instanceof HTMLInputElement) event.currentTarget.checked = skill.granted;
+                        void state.change(selectedGroupId, skill);
+                      }}
+                    />
+                  {:else}
+                    <span class={['status', { assigned: skill.granted }]}>{skill.granted ? 'Stored grant' : 'No stored grant'}</span>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </div>
+      {/snippet}
+    </AdminRecordList>
   {/if}
 </section>
 
@@ -103,9 +108,8 @@
   .skill-sources { display: grid; gap: 1rem; }
   h3 { font-size: 0.9375rem; margin: 0; }
   ul { list-style: none; margin: 0; }
-  .source-list { padding: 0; }
-  .source-action { display: grid; gap: 0.25rem; justify-items: start; }
-  .skills-details { min-width: 0; padding: 2px 0 16px 39px; }
+  .source-action { display: grid; gap: 0.25rem; justify-items: end; text-align: end; }
+  .skills-details { min-width: 0; padding: 0 1.15rem 1rem; }
   .skill-list { background: var(--admin-soft); border: 1px solid var(--admin-border); border-radius: 9px; padding: 4px 14px; }
   .skill { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem 1rem; padding: 11px 0; }
   .skill + .skill { border-top: 1px solid var(--admin-border); }
@@ -117,7 +121,7 @@
   .assigned { background: var(--admin-success-bg); color: var(--admin-success-text); border-color: var(--admin-success-border); }
   .error { color: var(--admin-danger-text); }
 
-  @media (max-width: 820px) {
-    .skills-details { padding-left: 0; }
+  @container (max-width: 28.75rem) {
+    .skills-details { padding-inline: 0.7rem; }
   }
 </style>

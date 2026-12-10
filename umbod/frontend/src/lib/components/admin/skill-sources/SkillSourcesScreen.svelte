@@ -14,6 +14,8 @@
   import PageContainer from '#lib/components/shared/workspace/PageContainer.svelte';
   import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
   import SkillSourceForm from './SkillSourceForm.svelte';
+  import SkillSourceIdentity from './SkillSourceIdentity.svelte';
+  import SkillSourceRevision from './SkillSourceRevision.svelte';
   import SkillSourceSetup from './SkillSourceSetup.svelte';
   import SkillSourceSyncPanel from './SkillSourceSyncPanel.svelte';
 
@@ -241,17 +243,10 @@
     {#if editable}
       <AdminRecordList --record-actions-width="8.25rem" items={state.inventory.items} keyOf={(item: SkillSourceRow): string => item.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No skill sources configured.">
         {#snippet identity(item: SkillSourceRow)}
-          {@const { Icon } = providers[item.type]}
-          <div class="source-identity">
-            <span class="source-icon"><Icon /></span>
-            <div class="source-text">
-              <strong>{item.draft.name}</strong>
-              <div class="metadata">{item.draft.repository_url}</div>
-            </div>
-          </div>
+          <SkillSourceIdentity name={item.draft.name} reference={item.draft.repository_url} />
         {/snippet}
         {#snippet detail(item: SkillSourceRow)}
-          <div class="metadata">{providers[item.type].label} · Revision {item.revision}</div>
+          <SkillSourceRevision revision={item.revision} />
         {/snippet}
         {#snippet actions(item: SkillSourceRow)}
           <Button id={editButtonId(item.id)} variant="secondary" iconOnly aria-label={`Edit ${item.draft.name}`} tooltip="Edit skill source" aria-haspopup="dialog" onclick={() => state.open(item.id)}>
@@ -299,13 +294,10 @@
   .delete-actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   .modal-content { display: grid; gap: 1.25rem; min-height: 0; overflow-y: auto; padding: 1rem .25rem .25rem; scroll-padding: .25rem; }
   h3 { font-size: 1.125rem; margin: 0 0 .75rem; }
-  .source-identity { align-items: center; display: flex; gap: .75rem; }
-  .source-icon { color: var(--admin-muted); font-size: 1.5rem; }
   .provider-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .625rem; }
   .provider-options :global(.provider-card) { justify-content: flex-start; gap: .75rem; min-height: 3.75rem; padding: .75rem; border-radius: var(--admin-radius-panel); border-color: var(--admin-border-strong); background: var(--admin-soft); }
   .provider-options :global(.provider-card:hover) { background: var(--admin-accent-soft); border-color: var(--admin-accent); }
   .provider-icon { font-size: 1.5rem; }
-  .source-text { min-width: 0; }
   .metadata { color: var(--admin-muted); font-size: .85rem; overflow-wrap: anywhere; }
   .verification { margin-top: 1.5rem; }
   .verification h2 { font-size: 1rem; }

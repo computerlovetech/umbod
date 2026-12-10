@@ -8,6 +8,8 @@ import type { ConnectorPermissionWriteResult, GroupPermissionSnapshot } from '#l
 import { InMemoryGroupPermissionsLoader } from './group-permissions-loader';
 import type { GroupPermissionsSaver } from './group-permissions-saver';
 import { GroupPermissionsWorkspaceState } from './group-permissions-workspace-state.svelte';
+import { InMemorySkillSources } from '#lib/admin/skill-sources/in-memory.test-support.js';
+import { SkillGrantsState } from './skill-grants-state.svelte.js';
 
 interface WorkspaceFixture {
   state: GroupPermissionsWorkspaceState;
@@ -33,6 +35,6 @@ export const createWorkspace = (saver?: GroupPermissionsSaver, namespaces: Names
   const writeSelectedGroup = vi.fn<(groupId: string) => void>();
   const skills = new InMemorySkillGrants(catalogue.map(({ group_id }) => ({ group_id, items: [], groupInstance: null })));
   const listSkills = vi.spyOn(skills, 'listForGroup');
-  const state = new GroupPermissionsWorkspaceState(() => catalogue, loader, saver ?? { save }, () => null, namespaces, skills, null, writeSelectedGroup);
+  const state = new GroupPermissionsWorkspaceState(() => catalogue, loader, saver ?? { save }, () => null, namespaces, new SkillGrantsState(skills, new InMemorySkillSources()), null, writeSelectedGroup);
   return { state, catalogue, loader, detail, targets, save, writeSelectedGroup, listSkills };
 };

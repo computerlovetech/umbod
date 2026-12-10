@@ -23,6 +23,8 @@ description: Actor-owned administration views and shared administration controls
 # Shared controls
 
 - [Administration controls](./shared/README.md) — Reusable selection, form and layout controls.
+- [Skill source identity](./skill-sources/SkillSourceIdentity.svelte) — GitHub icon, name and repository reference shared by Skill Sources and Permissions.
+- [Skill source revision](./skill-sources/SkillSourceRevision.svelte) — Provider and configuration revision shared by Skill Sources and Permissions.
 - [Connector workspace frame](./connectors/ConnectorWorkspaceFrame.svelte) — Persistent connector sidebar and route-owned detail pane.
 - [Unified connector workspace](./connectors/UnifiedConnectorWorkspace.svelte) — Connects each connector kind's selection and actions to the shared workspace.
 - [Connector list empty state](./connectors/ConnectorListEmptyState.svelte) — Sidebar placeholder for an empty mixed connector inventory.
