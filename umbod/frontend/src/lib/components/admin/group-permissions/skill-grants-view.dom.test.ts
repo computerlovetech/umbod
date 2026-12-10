@@ -75,37 +75,43 @@ it('discloses only the selected source’s skills and stored grant statuses', as
   }
 });
 
-it('grants and revokes from accessible skill controls and updates the open source', async (): Promise<void> => {
+it('grants and revokes with the same labelled toggle and updates the open source', async (): Promise<void> => {
   const state = new SkillGrantsState(new InMemorySkillGrants([{
     group_id: 'a', groupInstance: 'instance-a',
     items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Team skills', name: 'review', description: 'Review code.', granted: false }]
   }]));
   const target = document.createElement('div');
+  document.body.append(target);
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
-  const button = (label: string): HTMLButtonElement => {
-    const control = target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
-    if (!control) throw new Error(`Missing button: ${label}`);
-    return control;
-  };
   try {
     state.show('a');
     await vi.waitFor(() => { flushSync(); expect(target.textContent).toContain('0 / 1 stored grants'); });
-    flushSync(() => button('Skills for Team skills').click());
-    flushSync(() => button('Grant use of review from Team skills').click());
+    const disclosure = target.querySelector<HTMLButtonElement>('button[aria-label="Skills for Team skills"]');
+    if (!disclosure) throw new Error('Missing source disclosure');
+    flushSync(() => disclosure.click());
+    const toggle = target.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Stored grant for review from Team skills"]');
+    if (!toggle) throw new Error('Missing stored grant toggle');
+    expect(toggle.checked).toBe(false);
+    flushSync(() => toggle.click());
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
     await vi.waitFor(() => {
       flushSync();
-      expect(button('Revoke use of review from Team skills').disabled).toBe(false);
+      expect(toggle.disabled).toBe(false);
+      expect(toggle.checked).toBe(true);
       expect(target.textContent).toContain('1 / 1 stored grants');
     });
-    flushSync(() => button('Revoke use of review from Team skills').click());
+    flushSync(() => toggle.click());
     await vi.waitFor(() => {
       flushSync();
-      expect(button('Grant use of review from Team skills').disabled).toBe(false);
+      expect(toggle.disabled).toBe(false);
+      expect(toggle.checked).toBe(false);
       expect(target.textContent).toContain('0 / 1 stored grants');
     });
   } finally {
     state.hide();
     await unmount(view);
+    target.remove();
   }
 });
 

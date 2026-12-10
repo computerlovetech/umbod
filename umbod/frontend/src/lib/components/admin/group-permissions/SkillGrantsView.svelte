@@ -3,6 +3,7 @@
   import { accessPaths } from '#lib/workspace/access-navigation.js';
   import ConnectorIcon from '../connectors/ConnectorIcon.svelte';
   import AdminPermissionRow from '../shared/AdminPermissionRow.svelte';
+  import AdminToggle from '../shared/AdminToggle.svelte';
   import Button from '../shared/Button.svelte';
   import DelayedSpinner from '../shared/DelayedSpinner.svelte';
   import type { SkillGrantsState } from './skill-grants-state.svelte.js';
@@ -73,13 +74,19 @@
                         <code>{skill.name}</code>
                         {#if skill.description}<p>{skill.description}</p>{/if}
                       </div>
-                      <div class="skill-action">
+                      {#if state.canEdit}
+                        <AdminToggle
+                          checked={skill.granted}
+                          disabled={state.pending}
+                          ariaLabel={`Stored grant for ${skill.name} from ${sourceName}`}
+                          onchange={(event: Event): void => {
+                            if (event.currentTarget instanceof HTMLInputElement) event.currentTarget.checked = skill.granted;
+                            void state.change(selectedGroupId, skill);
+                          }}
+                        />
+                      {:else}
                         <span class={['status', { assigned: skill.granted }]}>{skill.granted ? 'Stored grant' : 'No stored grant'}</span>
-                        {#if state.canEdit}
-                          {@const operation = skill.granted ? 'Revoke' : 'Grant'}
-                          <Button variant="secondary" size="compact" disabled={state.pending} aria-label={`${operation} use of ${skill.name} from ${sourceName}`} onclick={() => state.change(selectedGroupId, skill)}>{operation}</Button>
-                        {/if}
-                      </div>
+                      {/if}
                     </li>
                   {/each}
                 </ul>
@@ -103,7 +110,6 @@
   .skill { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem 1rem; padding: 11px 0; }
   .skill + .skill { border-top: 1px solid var(--admin-border); }
   .skill-copy { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
-  .skill-action { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .skill-copy code { font: 0.8125rem var(--admin-mono); }
   .skill-copy p { color: var(--admin-muted); font-size: 0.75rem; margin: 0.25rem 0 0; white-space: pre-wrap; }
   .empty { color: var(--admin-muted); font-size: 0.875rem; margin: 0; }
