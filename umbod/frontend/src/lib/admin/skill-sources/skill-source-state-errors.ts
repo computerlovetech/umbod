@@ -28,7 +28,7 @@ const messages: Readonly<Record<SkillSourceField, string>> = {
 export const repositoryAccessMessages = {
   access_denied: 'Could not access the GitHub repository. Verify the URL and confirm that the repository is public or that the configured GitHub App connection has access.',
   unsupported_access: 'This GitHub access mode is not available on this Umbod server. Check the source configuration or contact your administrator.',
-  connection_not_configured: 'This GitHub App connection is not configured. Choose a saved connection or create one in GitHub App connections.',
+  connection_not_configured: 'This GitHub App connection is not configured. Choose another connection or create a new one.',
   github_app_connection_not_found: 'This GitHub App connection no longer exists. Choose another connection.'
 } as const;
 

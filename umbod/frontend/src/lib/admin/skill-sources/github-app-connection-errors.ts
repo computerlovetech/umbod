@@ -14,6 +14,8 @@ const messages = {
   '504:upstream_timed_out': 'GitHub took too long to respond. Try again.'
 } as const;
 
+export const unconfirmedConnectionChange = 'Could not confirm the change. Check the connection inventory before trying again.';
+
 export function gitHubAppConnectionError(error: unknown): string {
   if (error instanceof AuthenticationRequiredError) return 'Sign in again to manage GitHub App connections.';
   if (error instanceof SchemaValidationError && error.direction === 'outbound') {
@@ -25,5 +27,5 @@ export function gitHubAppConnectionError(error: unknown): string {
     const key = `${error.status}:${code}`;
     if (Object.hasOwn(messages, key)) return messages[key as keyof typeof messages];
   }
-  return 'Could not confirm the change. Check the connection inventory before trying again.';
+  return unconfirmedConnectionChange;
 }

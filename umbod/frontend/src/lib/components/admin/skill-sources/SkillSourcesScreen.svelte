@@ -1,20 +1,23 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
   import type { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
-  import type { SkillSourceType } from '#lib/admin/skill-sources/domain/schemas.js';
+  import { gitHubRepositoryUrlSchema } from '#lib/admin/skill-sources/domain/schemas.js';
+  import type { SkillSourceAccess } from '#lib/admin/skill-sources/skill-source-state-model.js';
   import type { SkillSourceRow, SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
   import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
   import SetupProgress from '#lib/components/admin/shared/SetupProgress.svelte';
+  import { openNativeDialog } from '#lib/components/shared/dialogs/native-dialog.js';
   import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
   import ModalShell from '#lib/components/shared/ModalShell.svelte';
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import PageContainer from '#lib/components/shared/workspace/PageContainer.svelte';
   import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
-  import GitHubAppConnectionsDialog from './GitHubAppConnectionsDialog.svelte';
+  import GitHubAppConnectionsPanel from './GitHubAppConnectionsPanel.svelte';
   import SkillSourceForm from './SkillSourceForm.svelte';
   import SkillSourceIdentity from './SkillSourceIdentity.svelte';
   import SkillSourceRevision from './SkillSourceRevision.svelte';
@@ -25,16 +28,65 @@
   const session = useWorkspaceSession();
   const dialogTitleId = $props.id();
   const pageTitleId = `${dialogTitleId}-page`;
-  const connectionsButtonId = `${pageTitleId}-connections`;
+  const newSourceButtonId = `${dialogTitleId}-new`;
   const deleteTitleId = `${dialogTitleId}-delete`;
   const deleteDescriptionId = `${deleteTitleId}-description`;
   const verifyDeleteId = `${deleteTitleId}-verify`;
-  const steps = ['Provider', 'Configure', 'Review skills', 'Publish'];
-  const providers = { github: { label: 'GitHub', Icon: GitHubIcon } } satisfies Record<SkillSourceType, { label: string; Icon: typeof GitHubIcon }>;
+  const setupSteps = ['Configure source', 'Review skills', 'Publish'];
+  const publicSteps = ['Source type', ...setupSteps];
+  const appSteps = ['Source type', 'Connect GitHub App', ...setupSteps];
+  const sourceChoices = [
+    { access: 'public', label: 'GitHub Public', description: 'Public repository; no credentials needed.' },
+    { access: 'github_app', label: 'GitHub App', description: 'Use an installed GitHub App to access a repository, including private repositories.' }
+  ] as const;
 
-  async function chooseProvider(type: SkillSourceType): Promise<void> {
-    state.chooseProvider(type);
+  async function chooseSource(access: SkillSourceAccess): Promise<void> {
+    state.chooseSource(access);
+    if (state.screen.kind === 'connection') {
+      connections.open();
+      await focusStep();
+    } else await focusEditorControl('[data-skill-source-name]');
+  }
+
+  async function backInSetup(): Promise<void> {
+    const previous = state.screen;
+    state.backSetup();
+    if (state.screen.kind === 'connection') {
+      connections.open();
+      await focusStep();
+    } else if (state.screen.kind === 'source') {
+      connections.close();
+      const access = previous.kind === 'connection' ? 'github_app' : 'public';
+      await focusEditorControl(`[data-skill-source-choice="${access}"]`);
+    }
+  }
+
+  async function configureConnection(): Promise<void> {
+    const screen = state.screen;
+    if (screen.kind !== 'connection') return;
+    state.configureConnection(connections.connection(screen.form.draft.connection_id));
+    connections.close();
     await focusEditorControl('[data-skill-source-name]');
+  }
+
+  function changeAccess(access: string): void {
+    state.changeAccess(access);
+    if (access === 'public') connections.close();
+  }
+
+  async function manageConnections(): Promise<void> {
+    connections.open();
+    await focusStep();
+  }
+
+  async function backToEditor(): Promise<void> {
+    connections.close();
+    await focusEditorControl('[data-manage-skill-source-connections]');
+  }
+
+  async function completeConnectionEdit(): Promise<void> {
+    connections.finishEditing();
+    await focusEditorControl('[data-manage-skill-source-connections]');
   }
 
   async function focusEditorControl(selector: string): Promise<void> {
@@ -99,23 +151,37 @@
     if (await state.publishSync(mode)) await focusAfterSync(id);
   }
 
-  async function closeConnections(): Promise<void> {
-    connections.close();
-    await tick();
-    document.getElementById(connectionsButtonId)?.focus({ preventScroll: true });
-  }
+  const attachEditorDialog: Attachment<HTMLDialogElement> = (dialog) => {
+    const cancel = (event: Event): void => {
+      event.preventDefault();
+      void closeEditor();
+    };
+    dialog.addEventListener('cancel', cancel);
+    openNativeDialog(dialog, '[data-skill-source-choice], [data-skill-source-name]');
+    return () => {
+      dialog.removeEventListener('cancel', cancel);
+      if (dialog.open) dialog.close();
+    };
+  };
 
   async function closeEditor(): Promise<void> {
-    if (!state.canDismiss) return;
+    if (!state.canDismiss || connections.pending) return;
+    if (connections.view.kind === 'create' || connections.view.kind === 'rotate') {
+      connections.back();
+      await focusStep();
+      return;
+    }
+    connections.close();
     const screen = state.screen;
     const sourceId = screen.kind === 'form' && !screen.setup && screen.target.kind === 'edit' ? screen.target.id
       : screen.kind === 'missing' || screen.kind === 'read-failed' ? screen.id : undefined;
     document.getElementById(dialogTitleId)?.closest('dialog')?.close();
     const back = state.back();
     await tick();
-    const opener = sourceId ? document.getElementById(editButtonId(sourceId)) : null;
-    const fallback = document.activeElement === document.body ? document.getElementById(pageTitleId) : null;
-    (opener ?? fallback)?.focus({ preventScroll: true });
+    if (state.screen.kind === 'list') {
+      const opener = document.getElementById(sourceId ? editButtonId(sourceId) : newSourceButtonId);
+      (opener ?? document.getElementById(pageTitleId))?.focus({ preventScroll: true });
+    }
     await back;
   }
 </script>
@@ -125,11 +191,8 @@
     <h1 id={pageTitleId} tabindex="-1" class="admin-title">Skill Sources</h1>
   {/snippet}
   {#snippet actions()}
-    {#if !state.access}
-      <Button id={connectionsButtonId} variant="secondary" onclick={connections.open}>GitHub App connections</Button>
-    {/if}
     {#if state.canCreate}
-      <Button onclick={state.create}><PlusIcon />New skill source</Button>
+      <Button id={newSourceButtonId} aria-haspopup="dialog" onclick={state.create}><PlusIcon />New skill source</Button>
     {/if}
   {/snippet}
 
@@ -152,10 +215,6 @@
     {@render inventory(true)}
   {/if}
 </PageContainer>
-
-{#if !state.access && connections.view.kind !== 'closed'}
-  <GitHubAppConnectionsDialog state={connections} close={closeConnections} />
-{/if}
 
 {#if !state.access && state.screen.kind === 'delete'}
   {@const target = state.screen.target}
@@ -191,27 +250,35 @@
   </ModalShell>
 {:else if !state.access && state.screen.kind !== 'list'}
   <ModalShell
-    title={state.screen.kind === 'provider' || state.screen.kind === 'setup' || (state.screen.kind === 'form' && state.screen.setup) ? 'New skill source' : 'Edit skill source'}
+    title={state.screen.kind === 'source' || state.screen.kind === 'connection' || state.screen.kind === 'setup' || (state.screen.kind === 'form' && state.screen.setup) ? 'New skill source' : 'Edit skill source'}
     titleId={dialogTitleId}
     close={closeEditor}
-    closeDisabled={!state.canDismiss}
-    initialFocus="[data-skill-source-provider], [data-skill-source-name]"
+    closeDisabled={!state.canDismiss || connections.pending}
+    closeLabel={connections.view.kind === 'create' || connections.view.kind === 'rotate' ? 'Close connection form' : 'Close'}
+    dialogAttachment={attachEditorDialog}
   >
     <div class="modal-content">
-      {#if state.screen.kind === 'provider'}
-        <section aria-labelledby={`${dialogTitleId}-provider`}>
-          <SetupProgress {steps} current={1} />
-          <h3 id={`${dialogTitleId}-provider`}>Choose a provider</h3>
-          <div class="provider-options">
-            {#each state.providers as type (type)}
-              {@const { label, Icon } = providers[type]}
-              <Button variant="secondary" class="provider-card" data-skill-source-provider onclick={() => chooseProvider(type)}>
-                <span class="provider-icon"><Icon /></span>
-                {label}
+      {#if state.screen.kind === 'source'}
+        <section aria-labelledby={`${dialogTitleId}-source-type`}>
+          <SetupProgress steps={publicSteps} current={1} />
+          <h3 id={`${dialogTitleId}-source-type`}>Choose a source</h3>
+          <div class="source-options">
+            {#each sourceChoices as { access, label, description } (access)}
+              {@const labelId = `${dialogTitleId}-${access}-label`}
+              {@const descriptionId = `${dialogTitleId}-${access}-description`}
+              <Button variant="secondary" class="source-card" data-skill-source-choice={access} aria-labelledby={labelId} aria-describedby={descriptionId} onclick={() => chooseSource(access)}>
+                <span class="source-icon"><GitHubIcon /></span>
+                <span><strong id={labelId}>{label}</strong><span id={descriptionId} class="source-description">{description}</span></span>
               </Button>
             {/each}
           </div>
         </section>
+      {:else if state.screen.kind === 'connection'}
+        <div>
+          <SetupProgress steps={appSteps} current={2} />
+          <GitHubAppConnectionsPanel state={connections} back={backInSetup} {focusStep}
+            selection={{ id: state.screen.form.draft.connection_id, choose: state.chooseConnection, continueSetup: configureConnection }} />
+        </div>
       {:else if state.screen.kind === 'opening'}
         <DelayedSpinner active={true} label="Loading skill source" inline />
       {:else if state.screen.kind === 'missing'}
@@ -219,13 +286,17 @@
       {:else if state.screen.kind === 'read-failed'}
         <p class="admin-message admin-message-error" role="alert">Could not load this skill source.</p>
         <Button variant="secondary" onclick={retryOpen}>Retry</Button>
+      {:else if state.screen.kind === 'form' && connections.view.kind !== 'closed'}
+        {@const repository = gitHubRepositoryUrlSchema.safeParse(state.screen.draft.repository_url)}
+        <GitHubAppConnectionsPanel state={connections} back={backToEditor} done={completeConnectionEdit} {focusStep} repositoryUrl={repository.success ? repository.data : ''} />
       {:else if state.screen.kind === 'form'}
+        {@const app = state.screen.draft.access === 'github_app'}
         <div>
           {#if state.screen.setup}
-            <SetupProgress {steps} current={2} />
+            <SetupProgress steps={app ? appSteps : publicSteps} current={app ? 3 : 2} />
             <h3 tabindex="-1" data-skill-source-step>Configure source</h3>
           {/if}
-          <SkillSourceForm form={state.screen} {state} {connections} {dialogTitleId} close={closeEditor} {focusStep} />
+          <SkillSourceForm form={state.screen} {state} {connections} {dialogTitleId} close={closeEditor} {focusStep} {changeAccess} {manageConnections} {backInSetup} />
         </div>
         {#if state.screen.verifyList}
           <section class="verification" aria-labelledby={`${dialogTitleId}-verification`}>
@@ -240,8 +311,9 @@
           </section>
         {/if}
       {:else if state.screen.kind === 'setup'}
+        {@const app = state.screen.source.draft.access === 'github_app'}
         <div>
-          <SetupProgress {steps} current={state.screen.step === 'review' ? 3 : 4} />
+          <SetupProgress steps={app ? appSteps : publicSteps} current={(state.screen.step === 'review' ? 3 : 4) + (app ? 1 : 0)} />
           <SkillSourceSetup setup={state.screen} {state} close={closeEditor} {focusStep} />
         </div>
       {/if}
@@ -308,10 +380,11 @@
   .delete-actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   .modal-content { display: grid; gap: 1.25rem; min-height: 0; overflow-y: auto; padding: 1rem .25rem .25rem; scroll-padding: .25rem; }
   h3 { font-size: 1.125rem; margin: 0 0 .75rem; }
-  .provider-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .625rem; }
-  .provider-options :global(.provider-card) { justify-content: flex-start; gap: .75rem; min-height: 3.75rem; padding: .75rem; border-radius: var(--admin-radius-panel); border-color: var(--admin-border-strong); background: var(--admin-soft); }
-  .provider-options :global(.provider-card:hover) { background: var(--admin-accent-soft); border-color: var(--admin-accent); }
-  .provider-icon { font-size: 1.5rem; }
+  .source-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .625rem; }
+  .source-options :global(.source-card) { align-items: flex-start; justify-content: flex-start; gap: .75rem; min-height: 3.75rem; padding: .75rem; border-radius: var(--admin-radius-panel); border-color: var(--admin-border-strong); background: var(--admin-soft); text-align: start; white-space: normal; }
+  .source-options :global(.source-card:hover) { background: var(--admin-accent-soft); border-color: var(--admin-accent); }
+  .source-icon { font-size: 1.5rem; }
+  .source-description { color: var(--admin-muted); display: block; font-size: .8125rem; font-weight: normal; margin-top: .25rem; }
   .metadata { color: var(--admin-muted); font-size: .85rem; overflow-wrap: anywhere; }
   .verification { margin-top: 1.5rem; }
   .verification h2 { font-size: 1rem; }

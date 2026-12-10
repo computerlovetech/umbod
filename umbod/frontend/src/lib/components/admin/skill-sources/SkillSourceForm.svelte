@@ -9,13 +9,16 @@
   import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
 
-  let { form, state, connections, dialogTitleId, close, focusStep }: {
+  let { form, state, connections, dialogTitleId, close, focusStep, changeAccess, manageConnections, backInSetup }: {
     form: Extract<SkillSourcesState['screen'], { kind: 'form' }>;
     state: SkillSourcesState;
     connections: GitHubAppConnectionsState;
     dialogTitleId: string;
     close: () => void;
     focusStep: () => Promise<void>;
+    changeAccess: (access: string) => void;
+    manageConnections: () => void;
+    backInSetup: () => void;
   } = $props();
   const id = $props.id();
   const accessOptions = [
@@ -56,7 +59,10 @@
 </script>
 
 <div>
-  <p class="metadata"><GitHubIcon /> <span>GitHub{form.target.kind === 'edit' ? ` · Revision ${form.target.revision}` : ''}</span></p>
+  <p class="metadata"><GitHubIcon /> <span>{form.setup ? (form.draft.access === 'github_app' ? 'GitHub App' : 'GitHub Public') : 'GitHub'}{form.target.kind === 'edit' ? ` · Revision ${form.target.revision}` : ''}</span></p>
+  {#if !form.setup && form.draft.access === 'github_app' && connections.notice}
+    <p class="admin-message admin-message-success" role="status">{connections.notice}</p>
+  {/if}
   {#if form.feedback.kind === 'saved'}
     <p class="admin-message admin-message-success" role="status">Configuration saved</p>
   {:else if form.feedback.kind === 'conflict'}
@@ -74,6 +80,8 @@
   {#if state.issues?.unmapped}
     <p class="admin-message admin-message-error" role="alert">The server rejected part of the configuration. Review the fields and try again.</p>
   {/if}
+  {#if form.setup && state.issues?.fields.access}<p class="admin-message admin-message-error" role="alert">{state.issues.fields.access}</p>{/if}
+  {#if form.setup && state.issues?.fields.connection_id}<p class="admin-message admin-message-error" role="alert">{state.issues.fields.connection_id}</p>{/if}
   {#if form.target.kind === 'create'}
     {#if form.target.check.kind === 'unavailable'}
       <p class="admin-message admin-message-error" role="alert">Could not check the configuration. Try again.</p>
@@ -99,17 +107,19 @@
         {@render textField('repository_url', 'Repository URL', state.issues?.fields.repository_url, 'https://github.com/owner/repository')}
         {@render textField('ref', 'Git ref', state.issues?.fields.ref)}
         {@render textField('directory', 'Directory', state.issues?.fields.directory)}
-        <div>
-          <Select id={`${id}-access`} label="Access" options={accessOptions} value={form.draft.access} onchange={state.changeAccess}
-            disabled={state.pending !== null} invalid={Boolean(state.issues?.fields.access)} describedBy={state.issues?.fields.access ? `${id}-access-error` : undefined} />
-          {#if state.issues?.fields.access}
-            <p class="field-error" id={`${id}-access-error`} role="alert">{state.issues.fields.access}</p>
-          {/if}
-        </div>
-        {#if form.draft.access === 'github_app'}
+        {#if !form.setup}
+          <div>
+            <Select id={`${id}-access`} label="Access" options={accessOptions} value={form.draft.access} onchange={changeAccess}
+              disabled={state.pending !== null} invalid={Boolean(state.issues?.fields.access)} describedBy={state.issues?.fields.access ? `${id}-access-error` : undefined} />
+            {#if state.issues?.fields.access}
+              <p class="field-error" id={`${id}-access-error`} role="alert">{state.issues.fields.access}</p>
+            {/if}
+          </div>
+        {/if}
+        {#if !form.setup && form.draft.access === 'github_app'}
           {@const issue = state.issues?.fields.connection_id}
           {@const options = connections.options(form.draft.repository_url, form.draft.connection_id)}
-          <div>
+          <div {@attach connections.observeInventory}>
             <Select id={`${id}-connection`} label="Connection" {options}
               value={form.draft.connection_id} onchange={chooseConnection} disabled={state.pending !== null}
               invalid={Boolean(issue)} describedBy={`${id}-connection-message`} />
@@ -123,13 +133,15 @@
               {:else if form.draft.connection_id && options.some((option) => option.value === form.draft.connection_id && option.disabled)}
                 <p class="field-help">The saved connection is not in the inventory. Choose another connection to replace it.</p>
               {:else if !options.some((option) => !option.disabled)}
-                <p class="field-help">No matching connection. Create one in GitHub App connections.</p>
+                <p class="field-help">No matching connection.</p>
               {/if}
             </div>
           </div>
+          <div><Button variant="secondary" data-manage-skill-source-connections onclick={manageConnections}>Manage GitHub App connections</Button></div>
         {/if}
       </fieldset>
       <div class="actions">
+        {#if state.canGoBackInSetup}<Button type="button" variant="secondary" onclick={backInSetup}>Back</Button>{/if}
         <Button type="button" variant="secondary" disabled={!state.canDismiss} onclick={close}>{form.feedback.kind === 'saved' ? 'Done' : 'Cancel'}</Button>
         {#if form.setup && form.feedback.kind !== 'uncertain'}
           {#if form.target.kind === 'create'}
@@ -147,7 +159,7 @@
 {#snippet textField(field: Exclude<EditableSkillSourceField, 'connection_id'>, label: string, message: string | undefined, placeholder?: string)}
   {@const descriptionId = `${id}-${field}-description`}
   <div>
-    <TextField id={`${id}-${field}`} {label} {placeholder} value={form.draft[field]} data-skill-source-name={field === 'name' ? '' : undefined} aria-invalid={Boolean(message)} aria-describedby={message ? descriptionId : undefined}
+    <TextField id={`${id}-${field}`} {label} {placeholder} value={form.draft[field]} readonly={form.setup && form.draft.access === 'github_app' && field === 'repository_url'} data-skill-source-name={field === 'name' ? '' : undefined} aria-invalid={Boolean(message)} aria-describedby={message ? descriptionId : undefined}
       oninput={(event: Event & { currentTarget: HTMLInputElement }) => state.change(field, event.currentTarget.value)} />
     {#if message}
       <p class="field-error" id={descriptionId} role="alert">{message}</p>

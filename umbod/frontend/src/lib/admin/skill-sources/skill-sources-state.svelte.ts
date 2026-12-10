@@ -7,7 +7,7 @@ import type { SkillSourceSync } from './sync-port.js';
 import {
   definitionFrom, draftFrom, newSkillSourceDraft,
   type EditableSkillSourceField, type InterpretSkillSourceError, type RepositoryCheckFailure,
-  type SkillSourceDraft, type SkillSourceFailure, type SkillSourceIssues
+  type SkillSourceAccess, type SkillSourceDraft, type SkillSourceFailure, type SkillSourceIssues
 } from './skill-source-state-model.js';
 
 export type SkillSourceRow = Readonly<{
@@ -42,7 +42,8 @@ type Form = Readonly<{
 
 type Screen =
   | { readonly kind: 'list' }
-  | { readonly kind: 'provider' }
+  | { readonly kind: 'source' }
+  | { readonly kind: 'connection'; readonly form: Form }
   | { readonly kind: 'opening' | 'read-failed' | 'missing'; readonly id: string }
   | { readonly kind: 'delete'; readonly target: SkillSourceRow; readonly uncertain: boolean }
   | { readonly kind: 'sync'; readonly source: SkillSourceRow }
@@ -73,6 +74,7 @@ export class SkillSourcesState {
   #notice = $state('');
   #disposed = false;
   #validation: AbortController | undefined;
+  #setupDrafts: Partial<Record<SkillSourceAccess, SkillSourceDraft>> = {};
 
   constructor(
     private readonly api: SkillSources,
@@ -89,8 +91,13 @@ export class SkillSourcesState {
   get notice(): string { return this.#notice; }
   get pending(): Pending | 'publish' | null { return this.sync.view.pending === 'publish' ? 'publish' : this.#pending; }
   get providers(): readonly SkillSourceType[] { return this.#inventory.kind === 'ready' ? this.#inventory.providers : []; }
-  get canCreate(): boolean { return this.providers.length > 0; }
+  get canCreate(): boolean { return this.providers.includes('github'); }
   get canDismiss(): boolean { return this.pending === null || this.pending === 'validate'; }
+  get canGoBackInSetup(): boolean {
+    const screen = this.#screen;
+    return this.canDismiss && (screen.kind === 'connection' || (screen.kind === 'form'
+      && screen.setup && screen.target.kind === 'create' && screen.feedback.kind !== 'uncertain'));
+  }
   get issues(): SkillSourceIssues | undefined {
     const form = this.#screen;
     if (form.kind !== 'form') return undefined;
@@ -128,15 +135,34 @@ export class SkillSourcesState {
 
   create = (): void => {
     if (this.#blocked() || this.#screen.kind !== 'list' || !this.canCreate) return;
-    this.#screen = { kind: 'provider' };
+    this.#setupDrafts = {};
+    this.#screen = { kind: 'source' };
   };
 
-  chooseProvider = (type: SkillSourceType): void => {
-    if (this.#blocked() || this.#screen.kind !== 'provider' || !this.providers.includes(type)) return;
-    this.#screen = {
-      kind: 'form', setup: true, target: { kind: 'create', type, check: { kind: 'unchecked' } }, draft: newSkillSourceDraft(),
+  chooseSource = (access: SkillSourceAccess): void => {
+    if (this.#blocked() || this.#screen.kind !== 'source' || !this.canCreate) return;
+    const form: Form = {
+      kind: 'form', setup: true, target: { kind: 'create', type: 'github', check: { kind: 'unchecked' } },
+      draft: this.#setupDrafts[access] ?? newSkillSourceDraft(access),
       feedback: { kind: 'none' }, reloadFailed: false, verifyList: false
     };
+    this.#screen = access === 'github_app' ? { kind: 'connection', form } : form;
+  };
+
+  backSetup = (): void => {
+    if (!this.canGoBackInSetup) return;
+    this.#cancelValidation();
+    const screen = this.#screen;
+    if (screen.kind === 'connection') {
+      this.#setupDrafts.github_app = { ...screen.form.draft, connection_id: '', repository_url: '' };
+      this.#screen = { kind: 'source' };
+    } else if (screen.kind === 'form') {
+      if (screen.draft.access === 'github_app') this.#screen = { kind: 'connection', form: screen };
+      else {
+        this.#setupDrafts.public = screen.draft;
+        this.#screen = { kind: 'source' };
+      }
+    }
   };
 
   saveAndPreview = async (): Promise<void> => {
@@ -268,6 +294,7 @@ export class SkillSourcesState {
   change(field: EditableSkillSourceField, value: string): void {
     const form = this.#screen;
     if (this.#blocked() || form.kind !== 'form' || form.feedback.kind === 'missing') return;
+    if (form.setup && (field === 'connection_id' || (field === 'repository_url' && form.draft.access === 'github_app'))) return;
     const target = form.target.kind === 'create'
       ? { ...form.target, check: form.target.check.kind === 'invalid' ? this.#clearField(form.target.check, field) : { kind: 'unchecked' as const } }
       : form.target;
@@ -280,7 +307,12 @@ export class SkillSourcesState {
 
   chooseConnection = (connection: GitHubAppConnection): void => {
     const form = this.#screen;
-    if (form.kind !== 'form' || form.draft.access !== 'github_app') return;
+    if (this.#blocked()) return;
+    if (form.kind === 'connection') {
+      this.#screen = { ...form, form: this.#withSetupConnection(form.form, connection) };
+      return;
+    }
+    if (form.kind !== 'form' || form.setup || form.draft.access !== 'github_app') return;
     const repository = repositoryIdentity(form.draft.repository_url);
     if (repository && repository !== repositoryIdentity(connection.repository_url)) return;
     if (!repository) this.change('repository_url', connection.repository_url);
@@ -290,11 +322,27 @@ export class SkillSourcesState {
   changeAccess = (access: string): void => {
     if (access !== 'public' && access !== 'github_app') return;
     const form = this.#screen;
-    if (this.#blocked() || form.kind !== 'form' || form.draft.access === access || form.feedback.kind === 'missing') return;
-    const target = form.target.kind === 'create' ? { ...form.target, check: { kind: 'unchecked' as const } } : form.target;
+    if (this.#blocked() || form.kind !== 'form' || form.setup || form.draft.access === access || form.feedback.kind === 'missing') return;
     const feedback = form.feedback.kind === 'invalid' ? { kind: 'none' as const } : this.#feedbackAfterChange(form.feedback, 'access');
-    this.#setScreen({ ...form, target, draft: { ...form.draft, access }, feedback });
+    this.#setScreen({ ...form, draft: { ...form.draft, access }, feedback });
   };
+
+  configureConnection = (connection: GitHubAppConnection | undefined): void => {
+    const screen = this.#screen;
+    if (this.#blocked() || screen.kind !== 'connection' || !connection || screen.form.draft.connection_id !== connection.id) return;
+    this.#screen = this.#withSetupConnection(screen.form, connection);
+  };
+
+  #withSetupConnection(form: Form, connection: GitHubAppConnection): Form {
+    if (form.target.kind !== 'create') return form;
+    if (form.draft.connection_id === connection.id && form.draft.repository_url === connection.repository_url) return form;
+    return {
+      ...form,
+      target: { ...form.target, check: { kind: 'unchecked' } },
+      draft: { ...form.draft, repository_url: connection.repository_url, connection_id: connection.id },
+      feedback: { kind: 'none' }
+    };
+  }
 
   validate = async (): Promise<void> => {
     const form = this.#screen;

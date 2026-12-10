@@ -1,6 +1,7 @@
+import { untrack } from 'svelte';
 import type { CreateGitHubAppConnection, GitHubAppConnection } from './domain/github-app-connection-schemas.js';
 import { repositoryIdentity } from './domain/schemas.js';
-import { gitHubAppConnectionError } from './github-app-connection-errors.js';
+import { gitHubAppConnectionError, unconfirmedConnectionChange } from './github-app-connection-errors.js';
 import type { GitHubAppConnections } from './github-app-connections-port.js';
 
 type ConnectionOption = Readonly<{ value: string; label: string; disabled?: boolean }>;
@@ -13,6 +14,7 @@ export class GitHubAppConnectionsState {
   #listStatus = $state<'loading' | 'failed' | 'ready'>('loading');
   #view = $state.raw<View>({ kind: 'closed' });
   #pending = $state(false);
+  #createNeedsInventory = $state(false);
   #error = $state('');
   #notice = $state('');
   #listRequest: AbortController | undefined;
@@ -25,6 +27,8 @@ export class GitHubAppConnectionsState {
   get listStatus(): 'loading' | 'failed' | 'ready' { return this.#listStatus; }
   get view(): View { return this.#view; }
   get pending(): boolean { return this.#pending; }
+  get createNeedsInventory(): boolean { return this.#createNeedsInventory; }
+  get reviewingInventory(): boolean { return this.#view.kind === 'create' && this.#error === unconfirmedConnectionChange; }
   get error(): string { return this.#error; }
   get notice(): string { return this.#notice; }
 
@@ -40,31 +44,47 @@ export class GitHubAppConnectionsState {
       const created = this.#items.filter((item) => !previous.includes(item) && !items.some(({ id }) => id === item.id));
       this.#items = [...items, ...created];
       this.#listStatus = 'ready';
+      this.#createNeedsInventory = false;
     } catch {
       if (!request.signal.aborted) this.#listStatus = 'failed';
     } finally {
-      this.#listRequest = undefined;
+      if (this.#listRequest === request) this.#listRequest = undefined;
     }
+  };
+
+  observeInventory = (): (() => void) => {
+    untrack(() => { void this.refresh(); });
+    return this.#cancelInventory;
+  };
+
+  #cancelInventory = (): void => {
+    this.#listRequest?.abort();
+    this.#listRequest = undefined;
   };
 
   open = (): void => {
     if (this.#disposed || this.#view.kind !== 'closed') return;
     this.#show({ kind: 'inventory' });
-    void this.refresh();
   };
 
   close = (): void => {
-    if (!this.#pending) this.#show({ kind: 'closed' });
+    if (this.#pending) return;
+    this.#cancelInventory();
+    this.#show({ kind: 'closed' });
   };
 
   back = (): void => {
-    if (this.#pending) return;
+    if (this.#pending || (this.#view.kind !== 'create' && this.#view.kind !== 'rotate')) return;
     this.#show({ kind: 'inventory' });
-    void this.refresh();
+    if (this.#createNeedsInventory) void this.refresh();
+  };
+
+  finishEditing = (): void => {
+    if (!this.#pending) this.#view = { kind: 'closed' };
   };
 
   startCreate = (): void => {
-    if (this.#view.kind === 'inventory') this.#show({ kind: 'create' });
+    if (this.#view.kind === 'inventory' && !this.#createNeedsInventory) this.#show({ kind: 'create' });
   };
 
   startRotation = (id: string): void => {
@@ -86,13 +106,11 @@ export class GitHubAppConnectionsState {
     return this.#items.find((item) => item.id === id);
   }
 
-  create = async (command: CreateGitHubAppConnection): Promise<void> => {
-    if (this.#view.kind !== 'create') return;
-    await this.#run(async (signal): Promise<void> => {
-      const created = await this.api.create(command, signal);
-      if (signal.aborted) return;
+  create = (command: CreateGitHubAppConnection): Promise<GitHubAppConnection | undefined> => {
+    if (this.#view.kind !== 'create' || this.#createNeedsInventory) return Promise.resolve(undefined);
+    return this.#run((signal) => this.api.create(command, signal), 'GitHub App connection created.', (created) => {
       this.#items = [...this.#items.filter(({ id }) => id !== created.id), created];
-    }, 'GitHub App connection created.');
+    });
   };
 
   rotate = async (privateKey: string): Promise<void> => {
@@ -104,7 +122,7 @@ export class GitHubAppConnectionsState {
 
   dispose = (): void => {
     this.#disposed = true;
-    this.#listRequest?.abort();
+    this.#cancelInventory();
     this.#mutation?.abort();
     this.#items = [];
     this.#show({ kind: 'closed' });
@@ -116,19 +134,28 @@ export class GitHubAppConnectionsState {
     this.#notice = '';
   }
 
-  async #run(send: (signal: AbortSignal) => Promise<void>, notice: string): Promise<void> {
-    if (this.#disposed || this.#pending) return;
+  async #run<T>(send: (signal: AbortSignal) => Promise<T>, notice: string, apply?: (result: T) => void): Promise<T | undefined> {
+    if (this.#disposed || this.#pending) return undefined;
     const request = new AbortController();
     this.#mutation = request;
     this.#pending = true;
     this.#error = '';
     try {
-      await send(request.signal);
-      if (request.signal.aborted) return;
+      const result = await send(request.signal);
+      if (request.signal.aborted) return undefined;
+      apply?.(result);
       this.#show({ kind: 'inventory' });
       this.#notice = notice;
+      return result;
     } catch (error) {
-      if (!request.signal.aborted) this.#error = gitHubAppConnectionError(error);
+      if (!request.signal.aborted) {
+        this.#error = gitHubAppConnectionError(error);
+        if (this.reviewingInventory) {
+          this.#cancelInventory();
+          this.#createNeedsInventory = true;
+        }
+      }
+      return undefined;
     } finally {
       this.#pending = false;
       this.#mutation = undefined;

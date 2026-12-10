@@ -1,11 +1,13 @@
 import type { SkillSource, SkillSourceDefinition, SkillSourceType } from './domain/schemas.js';
 
+export type SkillSourceAccess = SkillSourceDefinition['config']['access']['type'];
+
 export type SkillSourceDraft = Readonly<{
   name: string;
   repository_url: string;
   ref: string;
   directory: string;
-  access: SkillSourceDefinition['config']['access']['type'];
+  access: SkillSourceAccess;
   connection_id: string;
 }>;
 
@@ -33,8 +35,8 @@ export type SkillSourceFailure =
 
 export type InterpretSkillSourceError = (error: unknown) => SkillSourceFailure;
 
-export function newSkillSourceDraft(): SkillSourceDraft {
-  return { name: '', repository_url: '', ref: 'main', directory: '.', access: 'public', connection_id: '' };
+export function newSkillSourceDraft(access: SkillSourceAccess): SkillSourceDraft {
+  return { name: '', repository_url: '', ref: 'main', directory: '.', access, connection_id: '' };
 }
 
 export function draftFrom(source: SkillSource): SkillSourceDraft {

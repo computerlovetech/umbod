@@ -97,12 +97,12 @@ Never add a public ingress for the private listener.
 
 ## GitHub App Skill Sources
 
-Public GitHub sources need no credentials. For a private repository, an Umbod administrator creates a GitHub App connection and selects it when setting up the source.
+Go to **Administration → Skill Sources → New skill source**. Choose **GitHub Public** for a public repository that needs no credentials, or **GitHub App** to use an app installation, including for private repositories.
 
 ### Set up and use a connection
 
 1. In GitHub, [register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with **Contents: Read-only** and **Metadata: Read-only** repository permissions. Leave webhooks inactive; no OAuth or user authorization is needed. Under **Only select repositories**, install the app on the one repository Umbod should import. Use a dedicated app to avoid giving its private key access to unrelated installations.
-2. In Umbod, go to **Administration → Skill Sources**, create a GitHub App connection, and save it with these details:
+2. In the **GitHub App** setup step, select a saved connection or create one with these details:
 
     | Field | Where to get it |
     | --- | --- |
@@ -115,11 +115,11 @@ Public GitHub sources need no credentials. For a private repository, an Umbod ad
 
     The private key is write-only: Umbod saves it in its existing secret store and never displays it after saving. No environment variable, Helm setting, injected secret, or deployment restart is needed.
 
-3. In the skill source form, choose **GitHub App** under **Access**, select the saved connection, and enter the Git ref and directory. Check the configuration and preview the import before publishing.
+3. Continue to the source details and enter the source name, Git ref, and directory. Check the configuration and review the preview before publishing.
 
 ### Rotate or revoke GitHub access
 
-To rotate a key, generate a new key in GitHub, then use **Rotate key** on the saved connection. Umbod verifies the replacement before saving it; Skill Sources keep the same connection. Remove the old key in GitHub after rotation. If the key is compromised, delete it immediately in GitHub.
+To rotate a key, generate a new key in GitHub, then open the connection step in the **GitHub App** setup and use **Rotate key** on the saved connection. Umbod verifies the replacement before saving it; Skill Sources keep the same connection. Remove the old key in GitHub after rotation. If the key is compromised, delete it immediately in GitHub.
 
 To stop future imports, remove the repository from the GitHub App installation's selected repositories or uninstall the app. Revocation does not retract published copies or staged previews. Review and remove retained content in Umbod separately if it must no longer be accessible.
 

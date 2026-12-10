@@ -146,7 +146,7 @@ it('returns setup to review when a publication needs explicit status recovery', 
   const publish = vi.spyOn(api, 'publish').mockRejectedValueOnce(new NetworkError('Lost response'));
   await state.refreshList();
   state.create();
-  state.chooseProvider('github');
+  state.chooseSource('public');
   state.change('name', 'Team skills');
   state.change('repository_url', 'https://github.com/team/skills');
   await state.saveAndPreview();

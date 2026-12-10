@@ -11,7 +11,11 @@ import { InMemorySkillSourceSync, previewCandidate } from '#lib/admin/skill-sour
 import SkillSourcesScreen from './SkillSourcesScreen.svelte';
 
 function findButton(target: HTMLElement, label: string): HTMLButtonElement | undefined {
-  return [...target.querySelectorAll('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === label);
+  return [...target.querySelectorAll('button')].find((item) => {
+    const labelledBy = item.getAttribute('aria-labelledby');
+    const labelledText = labelledBy ? document.getElementById(labelledBy)?.textContent?.trim() : undefined;
+    return (labelledText ?? item.getAttribute('aria-label') ?? item.textContent?.trim()) === label;
+  });
 }
 
 function click(target: HTMLElement, label: string): void {
@@ -157,36 +161,40 @@ it('adds a second source through the modal and reopens its saved configuration f
   const target = document.createElement('div');
   document.body.append(target);
   const connectionsApi = new InMemoryGitHubAppConnections([]);
-  vi.spyOn(connectionsApi, 'list').mockRejectedValueOnce(new Error('Inventory unavailable'));
+  const listConnections = vi.spyOn(connectionsApi, 'list').mockRejectedValue(new Error('Inventory unavailable'));
   const connections = new GitHubAppConnectionsState(connectionsApi);
-  await connections.refresh();
   const screen = mountScreen(target, state, connections);
   try {
     await state.refreshList();
     flushSync();
+    expect(findButton(target, 'GitHub App connections')).toBeUndefined();
     click(target, 'New skill source');
     const dialog = openDialog(target, 'New skill source');
     expect(target.querySelector('[aria-label="Skill sources"]')?.textContent).toContain('Existing skills');
-    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Provider');
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Source type');
     expect(dialog.querySelector('form')).toBeNull();
-    const provider = findButton(dialog, 'GitHub');
-    expect(provider?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
-    expect(document.activeElement).toBe(provider);
-    click(dialog, 'GitHub');
-    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Configure');
-    const providerLabel = [...dialog.querySelectorAll('p')].find((item) => item.textContent?.trim() === 'GitHub');
-    expect(providerLabel?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    const publicChoice = findButton(dialog, 'GitHub Public');
+    const appChoice = findButton(dialog, 'GitHub App');
+    expect(publicChoice?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(document.getElementById(publicChoice?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('no credentials needed');
+    expect(document.getElementById(appChoice?.getAttribute('aria-describedby') ?? '')?.textContent).toContain('private repositories');
+    expect(document.activeElement).toBe(publicChoice);
+    click(dialog, 'GitHub Public');
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Configure source');
+    expect(dialog.querySelector('[aria-label="Setup progress"]')?.textContent).not.toContain('Connect GitHub App');
     await vi.waitFor(() => expect(document.activeElement).toBe(field(dialog, 'Name')));
     click(dialog, 'Save source & preview');
     await vi.waitFor(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
     fill(dialog, 'Name', '  Team skills  ');
     fill(dialog, 'Repository URL', 'https://github.com/team/skills');
-    expect(labelledControl(dialog, 'Access')?.textContent).toContain('Public');
+    expect(labelledControl(dialog, 'Access')).toBeUndefined();
     expect(labelledControl(dialog, 'Connection')).toBeUndefined();
-    chooseAccess(dialog, 'GitHub App');
-    expect(dialog.textContent).toContain('Could not load GitHub App connections.');
-    chooseAccess(dialog, 'Public');
-    expect(labelledControl(dialog, 'Connection')).toBeUndefined();
+    click(dialog, 'Back');
+    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(dialog, 'GitHub Public')));
+    click(dialog, 'GitHub Public');
+    expect(field(dialog, 'Name').value).toBe('  Team skills  ');
+    expect(field(dialog, 'Repository URL').value).toBe('https://github.com/team/skills');
+    expect(listConnections).not.toHaveBeenCalled();
 
     click(dialog, 'Check configuration');
     await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Repository, ref, and directory access checked.'));
@@ -221,6 +229,10 @@ it('adds a second source through the modal and reopens its saved configuration f
     expect(editor.textContent).not.toContain('Published snapshot');
     expect(findButton(editor, 'Preview sync')).toBeUndefined();
     expect(preview).toHaveBeenCalledTimes(2);
+    expect(listConnections).not.toHaveBeenCalled();
+    expect(create).toHaveBeenLastCalledWith({ name: '  Team skills  ', type: 'github', config: {
+      repository_url: 'https://github.com/team/skills', ref: 'main', directory: '.', access: { type: 'public' }
+    } });
     click(editor, 'Cancel');
     expect(target.querySelector('dialog')).toBeNull();
     await vi.waitFor(() => expect(document.activeElement).toBe(findButton(target, 'Edit Team skills')));
@@ -231,7 +243,7 @@ it('adds a second source through the modal and reopens its saved configuration f
   }
 });
 
-it('creates a GitHub App connection before source setup and uses the selected connection to review and publish', async (): Promise<void> => {
+it('creates and preselects a GitHub App connection in the same wizard before review and explicit publication', async (): Promise<void> => {
   const api = new InMemorySkillSources();
   const create = vi.spyOn(api, 'create');
   const sync = new InMemorySkillSourceSync();
@@ -241,55 +253,76 @@ it('creates a GitHub App connection before source setup and uses the selected co
   const target = document.createElement('div');
   document.body.append(target);
   const connectionsApi = new InMemoryGitHubAppConnections([]);
-  const createConnection = vi.spyOn(connectionsApi, 'create').mockRejectedValueOnce(new HttpError(422, 'Untrusted key', { detail: { code: 'access_denied', issues: [{ message: 'test PEM' }] } }));
+  const listConnections = vi.spyOn(connectionsApi, 'list').mockRejectedValueOnce(new Error('Inventory unavailable'));
+  const createConnection = vi.spyOn(connectionsApi, 'create')
+    .mockRejectedValueOnce(new HttpError(422, 'Untrusted key', { detail: { code: 'access_denied', issues: [{ message: 'test PEM' }] } }))
+    .mockRejectedValueOnce(new Error('Lost response'));
   const connections = new GitHubAppConnectionsState(connectionsApi);
-  await connections.refresh();
   const screen = mountScreen(target, state, connections);
   try {
     await state.refreshList();
     flushSync();
-    click(target, 'GitHub App connections');
-    const manager = openDialog(target, 'GitHub App connections');
-    await vi.waitFor(() => expect(manager.textContent).toContain('No GitHub App connections yet.'));
-    click(manager, 'New connection');
-    fill(manager, 'Name', storedGitHubAppConnection.name);
-    fill(manager, 'Repository URL', storedGitHubAppConnection.repository_url);
-    fill(manager, 'Repository ID', '10');
-    fill(manager, 'App ID', '20');
-    fill(manager, 'Installation ID', '30');
-    fill(manager, 'Private key (PEM)', 'test PEM');
-    click(manager, 'Create connection');
-    await vi.waitFor(() => expect(manager.textContent).toContain('GitHub denied access.'));
-    expect(manager.textContent).not.toContain('test PEM');
-    expect(labelledControl(manager, 'Private key (PEM)')).toHaveProperty('value', '');
+    click(target, 'New skill source');
+    const dialog = openDialog(target, 'New skill source');
+    expect(listConnections).not.toHaveBeenCalled();
+    click(dialog, 'GitHub App');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Could not load GitHub App connections.'));
+    expect(document.activeElement?.textContent).toBe('Connect GitHub App');
+    expect(dialog.querySelector('[aria-current="step"]')?.textContent).toContain('Connect GitHub App');
+    expect(findButton(dialog, 'Continue')?.disabled).toBe(true);
+    click(dialog, 'Retry loading connections');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('No GitHub App connections yet.'));
+    click(dialog, 'New connection');
+    expect(target.querySelectorAll('dialog[open]')).toHaveLength(1);
+    fill(dialog, 'Name', storedGitHubAppConnection.name);
+    fill(dialog, 'Repository URL', storedGitHubAppConnection.repository_url);
+    fill(dialog, 'Repository ID', '10');
+    fill(dialog, 'App ID', '20');
+    fill(dialog, 'Installation ID', '30');
+    fill(dialog, 'Private key (PEM)', 'test PEM');
+    click(dialog, 'Create connection');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('GitHub denied access.'));
+    expect(dialog.textContent).not.toContain('test PEM');
+    expect(labelledControl(dialog, 'Private key (PEM)')).toHaveProperty('value', '');
+    expect(field(dialog, 'Repository URL').value).toBe(storedGitHubAppConnection.repository_url);
 
-    fill(manager, 'Private key (PEM)', 'test PEM');
-    click(manager, 'Create connection');
-    await vi.waitFor(() => expect(manager.textContent).toContain(storedGitHubAppConnection.name));
-    expect(labelledControl(manager, 'Private key (PEM)')).toBeUndefined();
+    fill(dialog, 'Private key (PEM)', 'test PEM');
+    click(dialog, 'Create connection');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Could not confirm the change.'));
+    expect(findButton(dialog, 'Create connection')?.disabled).toBe(true);
+    expect(labelledControl(dialog, 'Private key (PEM)')).toHaveProperty('value', '');
+    click(dialog, 'Check connection inventory');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('No saved connections.'));
+    expect(findButton(dialog, 'Create connection')?.disabled).toBe(false);
+    expect(field(dialog, 'Repository URL').value).toBe(storedGitHubAppConnection.repository_url);
+
+    fill(dialog, 'Private key (PEM)', 'test PEM');
+    click(dialog, 'Create connection');
+    await vi.waitFor(() => expect(labelledControl(dialog, storedGitHubAppConnection.name)).toHaveProperty('checked', true));
+    expect(labelledControl(dialog, 'Private key (PEM)')).toBeUndefined();
     expect(createConnection).toHaveBeenLastCalledWith({
       name: storedGitHubAppConnection.name, repository_url: storedGitHubAppConnection.repository_url,
       repository_id: 10, app_id: 20, installation_id: 30, private_key: 'test PEM'
     }, expect.any(AbortSignal));
-    click(manager, 'Close');
-    click(target, 'New skill source');
-    const dialog = openDialog(target, 'New skill source');
-    click(dialog, 'GitHub');
-    fill(dialog, 'Name', 'Team skills');
-    chooseAccess(dialog, 'GitHub App');
-    click(dialog, 'Save source & preview');
-    await vi.waitFor(() => expect(selector(dialog, 'Connection').getAttribute('aria-invalid')).toBe('true'));
     expect(create).not.toHaveBeenCalled();
     expect(preview).not.toHaveBeenCalled();
-    chooseOption(dialog, 'Connection', storedGitHubAppConnection.name);
+    click(dialog, 'Continue');
     expect(field(dialog, 'Repository URL').value).toBe(storedGitHubAppConnection.repository_url);
-    fill(dialog, 'Repository URL', `${storedGitHubAppConnection.repository_url.toUpperCase()}/`);
-    expect(selector(dialog, 'Connection').textContent).toContain(storedGitHubAppConnection.name);
-    fill(dialog, 'Repository URL', 'https://github.com/acme/another-repo');
-    expect(selector(dialog, 'Connection').textContent).not.toContain(storedGitHubAppConnection.name);
-    expect(dialog.textContent).toContain('No matching connection');
-    fill(dialog, 'Repository URL', '');
-    chooseOption(dialog, 'Connection', storedGitHubAppConnection.name);
+    expect(field(dialog, 'Repository URL').readOnly).toBe(true);
+    expect(labelledControl(dialog, 'Access')).toBeUndefined();
+    fill(dialog, 'Name', 'Team skills');
+    click(dialog, 'Back');
+    expect(labelledControl(dialog, storedGitHubAppConnection.name)).toHaveProperty('checked', true);
+    click(dialog, 'Back');
+    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(dialog, 'GitHub App')));
+    click(dialog, 'GitHub App');
+    expect(findButton(dialog, 'Continue')?.disabled).toBe(true);
+    const savedConnection = labelledControl(dialog, storedGitHubAppConnection.name);
+    if (!(savedConnection instanceof HTMLInputElement)) throw new Error('Missing saved connection choice');
+    flushSync(() => savedConnection.click());
+    click(dialog, 'Continue');
+    expect(field(dialog, 'Name').value).toBe('Team skills');
+    expect(create).not.toHaveBeenCalled();
     click(dialog, 'Save source & preview');
 
     await vi.waitFor(() => expect(findButton(dialog, 'Continue to publish')).toBeDefined());
@@ -319,7 +352,9 @@ it('creates a GitHub App connection before source setup and uses the selected co
     expect(publish).toHaveBeenCalledExactlyOnceWith(saved?.id, previewCandidate.candidate_id);
     click(dialog, 'Done');
     expect(target.querySelector('dialog')).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(target, 'New skill source')));
   } finally {
+    connections.dispose();
     state.dispose();
     await unmount(screen);
     target.remove();
@@ -334,7 +369,6 @@ it('preserves an unmatched saved alias until an administrator explicitly switche
   const target = document.createElement('div');
   document.body.append(target);
   const connections = new GitHubAppConnectionsState(new InMemoryGitHubAppConnections([storedGitHubAppConnection]));
-  await connections.refresh();
   const screen = mountScreen(target, state, connections);
   try {
     await state.refreshList();
@@ -343,7 +377,7 @@ it('preserves an unmatched saved alias until an administrator explicitly switche
     const dialog = openDialog(target, 'Edit skill source');
     await vi.waitFor(() => expect(labelledControl(dialog, 'Access')?.textContent).toContain('GitHub App'));
     expect(selector(dialog, 'Connection').value).toBe('team_app');
-    expect(dialog.textContent).toContain('The saved connection is not in the inventory.');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('The saved connection is not in the inventory.'));
     fill(dialog, 'Name', 'Renamed skills');
     click(dialog, 'Save configuration');
     await vi.waitFor(() => expect(dialog.textContent).toContain('Configuration saved'));
@@ -367,32 +401,49 @@ it('preserves an unmatched saved alias until an administrator explicitly switche
   }
 });
 
-it('rotates a saved connection without pre-filling or retaining either entered key', async (): Promise<void> => {
+it('manages connections in the App editor without retaining keys or saving the source draft', async (): Promise<void> => {
+  const source = storedSkillSource();
+  const sources = new InMemorySkillSources([{ ...source, config: { ...source.config, access: { type: 'github_app', connection_id: storedGitHubAppConnection.id } } }]);
+  const replace = vi.spyOn(sources, 'replace');
   const api = new InMemoryGitHubAppConnections([storedGitHubAppConnection]);
+  const list = vi.spyOn(api, 'list');
   const rotate = vi.spyOn(api, 'rotateKey');
   const connections = new GitHubAppConnectionsState(api);
-  const state = new SkillSourcesState(new InMemorySkillSources(), interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+  const state = new SkillSourcesState(sources, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
   const screen = mountScreen(target, state, connections);
   try {
-    await connections.refresh();
+    await state.refreshList();
     flushSync();
-    click(target, 'GitHub App connections');
-    const manager = openDialog(target, 'GitHub App connections');
-    click(manager, 'Rotate key for Team GitHub App');
-    expect(labelledControl(manager, 'Private key (PEM)')).toHaveProperty('value', '');
-    fill(manager, 'Private key (PEM)', 'discarded key');
-    click(manager, 'Cancel');
+    expect(list).not.toHaveBeenCalled();
+    click(target, 'Edit Team skills');
+    const dialog = openDialog(target, 'Edit skill source');
+    await vi.waitFor(() => expect(selector(dialog, 'Connection').textContent).toContain(storedGitHubAppConnection.name));
+    fill(dialog, 'Name', 'Uncommitted name');
+    click(dialog, 'Manage GitHub App connections');
+    click(dialog, 'New connection');
+    expect(field(dialog, 'Repository URL').value).toBe(source.config.repository_url);
+    expect(target.querySelectorAll('dialog[open]')).toHaveLength(1);
+    click(dialog, 'Back');
+    click(dialog, 'Rotate key for Team GitHub App');
+    expect(labelledControl(dialog, 'Private key (PEM)')).toHaveProperty('value', '');
+    fill(dialog, 'Private key (PEM)', 'discarded key');
+    flushSync(() => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+    expect(dialog.open).toBe(true);
     expect(rotate).not.toHaveBeenCalled();
-    click(manager, 'Rotate key for Team GitHub App');
-    expect(labelledControl(manager, 'Private key (PEM)')).toHaveProperty('value', '');
+    click(dialog, 'Rotate key for Team GitHub App');
+    expect(labelledControl(dialog, 'Private key (PEM)')).toHaveProperty('value', '');
 
-    fill(manager, 'Private key (PEM)', 'replacement key');
-    click(manager, 'Replace private key');
-    await vi.waitFor(() => expect(manager.textContent).toContain('GitHub App private key replaced.'));
+    fill(dialog, 'Private key (PEM)', 'replacement key');
+    click(dialog, 'Replace private key');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('GitHub App private key replaced.'));
     expect(rotate).toHaveBeenCalledExactlyOnceWith(storedGitHubAppConnection.id, { private_key: 'replacement key' }, expect.any(AbortSignal));
-    expect(labelledControl(manager, 'Private key (PEM)')).toBeUndefined();
+    expect(labelledControl(dialog, 'Private key (PEM)')).toBeUndefined();
+    expect(field(dialog, 'Name').value).toBe('Uncommitted name');
+    expect(selector(dialog, 'Connection').value).toBe(storedGitHubAppConnection.id);
+    expect(replace).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(document.activeElement).toBe(findButton(dialog, 'Manage GitHub App connections')));
   } finally {
     connections.dispose();
     state.dispose();

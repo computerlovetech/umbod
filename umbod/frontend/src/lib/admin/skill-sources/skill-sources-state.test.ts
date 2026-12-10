@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AuthenticationRequiredError, HttpError, NetworkError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import type { SkillSource } from './domain/schemas.js';
+import { storedGitHubAppConnection } from './github-app-connections.test-support.js';
 import { deferred, InMemorySkillSources, storedSkillSource } from './in-memory.test-support.js';
 import { interpretSkillSourceError } from './skill-source-state-errors.js';
 import { SkillSourcesState } from './skill-sources-state.svelte.js';
@@ -113,8 +114,8 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create');
     await state.refreshList();
     state.create();
-    expect(state.screen.kind).toBe('provider');
-    state.chooseProvider('github');
+    expect(state.screen.kind).toBe('source');
+    state.chooseSource('public');
     expect(state.screen.kind).toBe('form');
     state.change('name', '  Team skills  ');
     state.change('repository_url', 'https://github.com/team/skills');
@@ -144,38 +145,68 @@ describe('Skill source administration state', (): void => {
     expect(editor(reopened).draft).toEqual(setup.source.draft);
   });
 
-  it('requires a new check after changing access mode or the GitHub App connection ID', async (): Promise<void> => {
+  it('retains mode-specific drafts without saving or carrying connection choices and validation across source types', async (): Promise<void> => {
     const { api, state } = workspace();
     const create = vi.spyOn(api, 'create');
+    const replacement = { ...storedGitHubAppConnection, id: 'replacement_app', repository_url: 'https://github.com/team/private-skills' };
     await state.refreshList();
     state.create();
-    state.chooseProvider('github');
-    state.change('name', 'Team skills');
-    state.change('repository_url', 'https://github.com/team/skills');
+    state.chooseSource('public');
+    state.change('name', 'Public skills');
+    state.change('repository_url', storedGitHubAppConnection.repository_url);
+    state.changeAccess('github_app');
+    state.change('connection_id', storedGitHubAppConnection.id);
+    expect(editor(state).draft).toMatchObject({ access: 'public', connection_id: '' });
     await state.validate();
     expect(state.canSave).toBe(true);
 
-    state.changeAccess('github_app');
-    await state.save();
+    state.backSetup();
+    state.chooseSource('github_app');
+    state.configureConnection(storedGitHubAppConnection);
+    expect(state.screen.kind).toBe('connection');
+    state.chooseConnection(storedGitHubAppConnection);
+    state.configureConnection(storedGitHubAppConnection);
+    state.change('name', 'App skills');
+    state.change('ref', 'release');
+    await state.validate();
+    expect(state.canSave).toBe(true);
+    state.backSetup();
+    state.chooseConnection(replacement);
+    state.configureConnection(replacement);
+    expect(editor(state).draft).toMatchObject({ name: 'App skills', ref: 'release', repository_url: replacement.repository_url, connection_id: replacement.id });
+    expect(state.canSave).toBe(false);
+
+    state.backSetup();
+    state.backSetup();
+    state.chooseSource('public');
+    expect(editor(state).draft).toMatchObject({ name: 'Public skills', access: 'public', connection_id: '' });
+    expect(state.canSave).toBe(false);
+    state.backSetup();
+    state.chooseSource('github_app');
+    expect(state.screen).toMatchObject({ kind: 'connection', form: { draft: { name: 'App skills', ref: 'release', connection_id: '', repository_url: '' } } });
     expect(create).not.toHaveBeenCalled();
-    await state.validate();
-    expect(state.issues?.fields.connection_id).toBeDefined();
-    state.changeAccess('public');
-    expect(state.issues).toBeUndefined();
-    state.changeAccess('github_app');
-    state.change('connection_id', 'team_app');
-    await state.validate();
-    expect(state.canSave).toBe(true);
-    state.change('connection_id', 'replacement_app');
-    expect(state.canSave).toBe(false);
-    await state.validate();
-    expect(state.canSave).toBe(true);
-    state.changeAccess('public');
-    expect(state.canSave).toBe(false);
+  });
+
+  it('returns from review to the saved revision without creating a duplicate', async (): Promise<void> => {
+    const { api, state } = workspace();
+    const create = vi.spyOn(api, 'create');
+    const replace = vi.spyOn(api, 'replace');
+    await state.refreshList();
+    state.create();
+    state.chooseSource('public');
+    state.change('name', 'Public skills');
+    state.change('repository_url', 'https://github.com/team/skills');
     await state.saveAndPreview();
-    expect(create).toHaveBeenCalledExactlyOnceWith({
-      name: 'Team skills', type: 'github',
-      config: { repository_url: 'https://github.com/team/skills', ref: 'main', directory: '.', access: { type: 'public' } }
+    const [saved] = await api.list();
+    await state.configureSetup();
+    expect(editor(state).target).toMatchObject({ kind: 'edit', id: saved?.id, revision: 1 });
+    expect(state.canGoBackInSetup).toBe(false);
+    state.change('ref', 'release');
+    await state.saveAndPreview();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledExactlyOnceWith(saved?.id, {
+      name: 'Public skills', type: 'github', expected_configuration_version: 1,
+      config: { repository_url: 'https://github.com/team/skills', ref: 'release', directory: '.', access: { type: 'public' } }
     });
   });
 
@@ -189,7 +220,7 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create');
     await state.refreshList();
     state.create();
-    state.chooseProvider('github');
+    state.chooseSource('public');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
 
@@ -216,7 +247,7 @@ describe('Skill source administration state', (): void => {
     const create = vi.spyOn(api, 'create').mockRejectedValueOnce(new HttpError(422, 'Denied', { detail: { code: 'access_denied' } }));
     await state.refreshList();
     state.create();
-    state.chooseProvider('github');
+    state.chooseSource('public');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
     await state.validate();
@@ -360,7 +391,7 @@ describe('Skill source administration state', (): void => {
     const { api, state } = workspace();
     await state.refreshList();
     state.create();
-    state.chooseProvider('github');
+    state.chooseSource('public');
     state.change('name', 'Team skills');
     state.change('repository_url', 'https://github.com/team/skills');
     await state.validate();
@@ -372,6 +403,8 @@ describe('Skill source administration state', (): void => {
     await state.save();
     expect(state.inventory).toMatchObject({ items: [] });
     expect(editor(state)).toMatchObject({ target: { kind: 'create' }, draft: { name: 'Team skills' }, feedback: { kind: 'uncertain' } });
+    state.backSetup();
+    expect(state.screen.kind).toBe('form');
     const list = vi.spyOn(api, 'list').mockRejectedValueOnce(new HttpError(503, 'Unavailable', null));
     await state.refreshList();
     expect(state.inventory.kind).toBe('failed');
@@ -392,13 +425,13 @@ describe('Skill source administration state', (): void => {
     const validate = vi.spyOn(api, 'validate').mockReturnValueOnce(stale.promise).mockReturnValueOnce(current.promise);
     await state.refreshList();
     state.create();
-    state.chooseProvider('github');
+    state.chooseSource('public');
     const oldCheck = state.validate();
     await state.back();
     expect(validate.mock.calls[0]?.[1].aborted).toBe(true);
     expect(state.screen.kind).toBe('list');
     state.create();
-    state.chooseProvider('github');
+    state.chooseSource('public');
     const newCheck = state.validate();
     stale.resolve(undefined);
     await oldCheck;

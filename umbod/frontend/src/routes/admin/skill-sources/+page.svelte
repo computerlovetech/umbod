@@ -12,7 +12,6 @@
   const state = new SkillSourcesState(api.skillSources, interpretSkillSourceError, api.skillSources, interpretSkillSourceSyncError);
   onMount(() => {
     void state.refreshList();
-    void connections.refresh();
     return () => {
       state.dispose();
       connections.dispose();
