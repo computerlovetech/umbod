@@ -133,16 +133,41 @@ def fields_reason(fields: dict[str, ast.AST]) -> str:
     return ""
 
 
-def embedded_programs(tree: ast.Module, aliases: dict[str, str]) -> list[ast.AST]:
+_SCAN_NODE_TYPES = (
+    ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign, ast.Call, ast.Dict,
+    ast.Attribute, ast.FunctionDef, ast.AsyncFunctionDef,
+)
+
+
+class _ScanNodes(NamedTuple):
+    imports: list[ast.Import | ast.ImportFrom]
+    assignments: list[ast.Assign | ast.AnnAssign]
+    ordered: list[ast.AST]
+
+
+def _scan_nodes(tree: ast.Module) -> _ScanNodes:
+    nodes = _ScanNodes(imports=[], assignments=[], ordered=[])
+    for node in ast.walk(tree):
+        if not isinstance(node, _SCAN_NODE_TYPES):
+            continue
+        nodes.ordered.append(node)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            nodes.imports.append(node)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            nodes.assignments.append(node)
+    return nodes
+
+
+def embedded_programs(nodes: _ScanNodes, aliases: dict[str, str]) -> list[ast.AST]:
     programs: list[ast.AST] = []
     assigned = {
         target.id: node.value
-        for node in ast.walk(tree)
+        for node in nodes.assignments
         if isinstance(node, ast.Assign)
         for target in node.targets
         if isinstance(target, ast.Name)
     }
-    for node in ast.walk(tree):
+    for node in nodes.ordered:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             if any(isinstance(target, ast.Name) and target.id in {"program", "script", "code", "python_code"} for target in targets):
@@ -174,17 +199,17 @@ def source_text(node: ast.AST, aliases: dict[str, str]) -> str:
     return ""
 
 
-def import_aliases(tree: ast.Module) -> dict[str, str]:
+def import_aliases(nodes: _ScanNodes) -> dict[str, str]:
     aliases: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in nodes.imports:
         if isinstance(node, ast.Import):
             for item in node.names:
                 aliases[item.asname or item.name.split(".")[0]] = item.name if item.asname else item.name.split(".")[0]
-        if isinstance(node, ast.ImportFrom):
+        else:
             for item in node.names:
                 aliases[item.asname or item.name] = f"{node.module or ''}.{item.name}"
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
+    for node in nodes.assignments:
+        if node.value is None:
             continue
         name = _assignment_alias(node.value, aliases)
         if name:
@@ -296,16 +321,16 @@ def scan_sqlite_boundaries(source: str, relative_path: str) -> tuple[BoundaryVio
         path = path[len("tests/"):]
     if path in PHYSICAL_FILES or path.startswith("umbod/infrastructure/"):
         return ()
-    tree = ast.parse(source, filename=path)
-    aliases = import_aliases(tree)
+    nodes = _scan_nodes(ast.parse(source, filename=path))
+    aliases = import_aliases(nodes)
     config_allowed = path.startswith("umbod/config/")
     imports_allowed = path == IMPORT_ONLY_FILE
     violations = [
         BoundaryViolation(path, node.lineno, reason)
-        for node in ast.walk(tree)
+        for node in nodes.ordered
         for reason in node_reasons(node, aliases, config_allowed, imports_allowed)
     ]
-    for program in embedded_programs(tree, aliases):
+    for program in embedded_programs(nodes, aliases):
         text = source_text(program, aliases)
         if not text:
             continue
@@ -313,10 +338,11 @@ def scan_sqlite_boundaries(source: str, relative_path: str) -> tuple[BoundaryVio
             embedded = ast.parse(dedent(text))
         except (SyntaxError, ValueError):
             continue
-        embedded_aliases = import_aliases(embedded)
+        embedded_nodes = _scan_nodes(embedded)
+        embedded_aliases = import_aliases(embedded_nodes)
         violations.extend(
             BoundaryViolation(path, program.lineno + node.lineno - 1, f"embedded Python: {reason}")
-            for node in ast.walk(embedded)
+            for node in embedded_nodes.ordered
             for reason in node_reasons(node, embedded_aliases, config_allowed, imports_allowed)
         )
     return tuple(sorted(set(violations)))

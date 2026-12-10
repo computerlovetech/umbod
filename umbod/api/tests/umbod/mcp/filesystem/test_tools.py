@@ -12,7 +12,7 @@ from umbod.core.filesystem.namespace import valid_name
 
 from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.tools.registration import ObservedFunctionTool
-from .conftest import FilesystemMcp, caller_snapshot
+from .conftest import FilesystemMcp, FilesystemState, caller_snapshot, create_filesystem_server
 
 METADATA = {"content_type": {}, "attributes": {}}
 CREATE = "create_filesystem_file"
@@ -64,6 +64,31 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
         assert tool.annotations.idempotent_hint == (not mutation or name in {"filesystem_browse", "filesystem_share", "filesystem_complete_upload"})
     assert "content" not in descriptors[CREATE].output_schema["properties"]
     assert "owner" not in descriptors[CREATE].output_schema["properties"]
+
+
+@pytest.mark.asyncio
+async def test_registrations_own_their_nested_schema_data(filesystem_state: FilesystemState) -> None:
+    first = create_filesystem_server(filesystem_state, filtered=False).server
+    second = create_filesystem_server(filesystem_state, filtered=False).server
+    tools = {tool.name: tool for tool in await first.local_provider.list_tools()}
+    expected = {name: tool.to_mcp_tool().model_dump(mode="json") for name, tool in tools.items()}
+
+    browse = tools["filesystem_browse"]
+    browse_output = browse.output_schema
+    node_output = tools["get_filesystem_node"].output_schema
+    children_output = tools["list_filesystem_children"].output_schema
+    assert browse_output is not None and node_output is not None and children_output is not None
+    browse.parameters["properties"]["target"].clear()
+    browse_output["oneOf"][0].clear()
+    node_output["properties"]["id"].clear()
+    children_output["properties"]["nodes"].clear()
+
+    later = create_filesystem_server(filesystem_state, filtered=False).server
+    for server in (second, later):
+        assert {
+            tool.name: tool.to_mcp_tool().model_dump(mode="json")
+            for tool in await server.local_provider.list_tools()
+        } == expected
 
 
 @pytest.mark.asyncio

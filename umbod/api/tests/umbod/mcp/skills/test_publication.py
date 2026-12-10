@@ -34,6 +34,7 @@ from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
 )
+from umbod.core.usage.config import PersonalUsageConfig
 from umbod.mcp.agent_instructions import AGENT_INSTRUCTIONS_URI
 from umbod.mcp.auth.group_scope import OneMcpGroup
 from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
@@ -103,6 +104,7 @@ async def publication(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_Publica
     settings = MCPAppSettings(
         mcp=MCPSettings(auth_mode="oidc", permission_group_claim="groups"),
         oidc=OIDCSettings(issuer_url=_ISSUER),
+        personal_usage=PersonalUsageConfig(flush_interval_seconds=0.01),
     )
     server = await build_test_mcp(settings, provider, connector_registrations=[])
     runtime = server.persistence_runtime

@@ -321,13 +321,14 @@ async def test_validation_deadline_kills_manifest_worker(
     monkeypatch.setattr(draft_validator, "create_subprocess_exec", start_slow_worker)
     with portable_sdk_mount() as mount:
         async with AsyncMonty(max_processes=1) as pool:
-            validation = PortableDraftValidation(author_drafts, MontyDraftSourceValidator(pool, mount, 2), 1)
+            validation = PortableDraftValidation(author_drafts, MontyDraftSourceValidator(pool, mount, 0.5), 1)
             report = await _validate(author_drafts, validation, connector_source)
 
     assert report.outcome.status == "inconclusive"
     assert report.outcome.diagnostics[0].stage == "manifest"
+    assert report.outcome.diagnostics[0].code == "validation_limit"
     worker, = workers
-    assert worker.returncode is not None
+    assert worker.returncode not in (None, 0)
 
 
 async def test_worker_unavailability_is_not_reported_as_invalid_author_source(author_drafts: PortableConnectorDrafts) -> None:

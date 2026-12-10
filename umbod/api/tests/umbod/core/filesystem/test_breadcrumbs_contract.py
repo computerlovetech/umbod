@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from umbod.core.filesystem import (
-    AccessControlDriver, MissingNode, NamespaceDriver, Node, NodeKind, Ownership, PrincipalType,
+    AccessControlDriver, MissingNode, NamespaceDriver, Node, NodeId, NodeKind, Ownership, PrincipalType,
     RootParent, StorageFailure,
 )
 from umbod.core.filesystem.authorization import (
@@ -158,7 +158,12 @@ async def test_deep_valid_ancestry_has_no_silent_depth_limit(context: Breadcrumb
     nodes = [context.root]
     for index in range(1100):
         nodes.append(context.root.model_copy(update={"id": uuid4(), "parent_id": nodes[-1].id, "name": str(index)}))
-    context.namespace.get_node.side_effect = {ROOT_ID: initial_root(), **{node.id: node for node in nodes}}.__getitem__
+    nodes_by_id = {ROOT_ID: initial_root(), **{node.id: node for node in nodes}}
+
+    async def get_node(node_id: NodeId) -> Node:
+        return nodes_by_id[node_id]
+
+    context.namespace.get_node = get_node
     result = await context.service.get_breadcrumbs(caller("alice"), nodes[-1].id)
     assert result.complete is True
     assert [item.id for item in result.items] == [node.id for node in nodes]

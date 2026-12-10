@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.sqlite_boundaries import scan_sqlite_boundaries
+from tests.support.sqlite_boundaries import BoundaryViolation, scan_sqlite_boundaries
 
 
 BUSINESS_PATH = "umbod/core/test_service.py"
@@ -19,6 +19,25 @@ def test_api_business_tests_do_not_depend_on_sqlite() -> None:
     )
     assert not violations, "\n".join(
         f"{item.path}:{item.line}: {item.reason}" for item in violations
+    )
+
+
+def test_sqlite_boundary_preserves_alias_precedence_and_embedded_diagnostic_order() -> None:
+    source = (
+        'if True:\n'
+        '    launch: object = exec_python\n'
+        'launch = unrelated\n'
+        'launch(("python", "-c", payload))\n'
+        'from subprocess import run as exec_python\n'
+        'payload = "open_db(\'db\')\\nfrom sqlite3 import connect as open_db"\n'
+        'from sqlite3 import connect; connect("db")\n'
+    )
+
+    assert scan_sqlite_boundaries(source, f"tests/{BUSINESS_PATH}") == (
+        BoundaryViolation(BUSINESS_PATH, 6, "embedded Python: SQLite database factory or connection"),
+        BoundaryViolation(BUSINESS_PATH, 7, "SQLite backend import"),
+        BoundaryViolation(BUSINESS_PATH, 7, "SQLite database factory or connection"),
+        BoundaryViolation(BUSINESS_PATH, 7, "embedded Python: SQLite backend import"),
     )
 
 

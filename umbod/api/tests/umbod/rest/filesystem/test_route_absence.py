@@ -23,15 +23,15 @@ def forbid_database() -> NoReturn:
     ("OPTIONS", "/nodes/{id}/description", 404),
 ])
 def test_removed_routes_do_not_access_storage(
-    filesystem_http: FilesystemHttp, method: str, path: str, status: int,
+    filesystem_unseeded_http: FilesystemHttp, method: str, path: str, status: int,
 ) -> None:
-    filesystem_http.app.dependency_overrides[get_filesystem_database] = forbid_database
-    response = filesystem_http.client.request(method, BASE + path.format(id=uuid4()), follow_redirects=False)
+    filesystem_unseeded_http.app.dependency_overrides[get_filesystem_database] = forbid_database
+    response = filesystem_unseeded_http.client.request(method, BASE + path.format(id=uuid4()), follow_redirects=False)
     assert response.status_code == status
 
 
-def test_openapi_exposes_implemented_metadata_and_no_placeholders(filesystem_http: FilesystemHttp) -> None:
-    paths = filesystem_http.client.get("/api/me/openapi.json").json()["paths"]
+def test_openapi_exposes_implemented_metadata_and_no_placeholders(filesystem_unseeded_http: FilesystemHttp) -> None:
+    paths = filesystem_unseeded_http.client.get("/api/me/openapi.json").json()["paths"]
     assert "/filesystem/nodes" not in paths
     assert "/filesystem/nodes/{node_id}/description" not in paths
     content = paths["/filesystem/nodes/{node_id}/content"]

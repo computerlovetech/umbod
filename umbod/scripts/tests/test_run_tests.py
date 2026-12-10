@@ -34,11 +34,11 @@ class RecordingRunner:
     ("messaging", "tests/messaging"),
     ("deployment", "tests/deployment"),
 ])
-def test_module_selects_directory_with_automatic_workers(module: str, target: str) -> None:
+def test_module_selects_directory_with_four_workers(module: str, target: str) -> None:
     runner = RecordingRunner(0)
     assert main([module], runner) == 0
     assert runner.calls == [(
-        ("uv", "run", "--locked", "pytest", target, "-q", "-n", "auto", "--dist=worksteal"),
+        ("uv", "run", "--locked", "pytest", target, "-q", "-n", "4", "--dist=worksteal"),
         Path(__file__).resolve().parents[2] / "api",
         False,
         True,
@@ -100,7 +100,7 @@ def test_help_does_not_launch_a_process(capsys: pytest.CaptureFixture[str]) -> N
     help_text = capsys.readouterr().out
     assert "rest" in help_text
     assert "uv run --locked pytest" in help_text
-    assert "-n auto" in help_text
+    assert "-n 4" in help_text
     assert "--dist=worksteal" in help_text
     assert "Coverage is off unless --cov is supplied." in help_text
     assert "paths are relative to umbod/api" in help_text

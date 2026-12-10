@@ -19,10 +19,12 @@ POLICY = "/api/admin/filesystem/root-access"
 
 
 @pytest.fixture
-def local_filesystem_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
-    deployment = tmp_path / "deployment.json"
-    deployment.write_text('{"connectors": []}')
-    monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
+def local_filesystem_settings(
+    filesystem_deployment_configuration: Path, monkeypatch: pytest.MonkeyPatch,
+) -> AppConfig:
+    monkeypatch.setenv(
+        "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(filesystem_deployment_configuration),
+    )
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},

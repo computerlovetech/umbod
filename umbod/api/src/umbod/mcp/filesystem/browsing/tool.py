@@ -1,4 +1,6 @@
 import json
+from copy import deepcopy
+from functools import cache
 from typing import Any
 
 from fastmcp.tools.base import Tool, ToolResult
@@ -36,11 +38,17 @@ from .rendering import render_inspection, render_listing, render_tree
 from ..nodes.enrichment import enrich_nodes
 
 
+@cache
+def _browse_schema_templates() -> tuple[dict[str, Any], dict[str, Any]]:
+    return browse_input_schema(), {"type": "object", **BROWSE_RESPONSE.json_schema()}
+
+
 class FilesystemBrowseTool(Tool):
     _callers: FilesystemCallerCapture = PrivateAttr()
     _services: FilesystemServiceFactory = PrivateAttr()
 
     def __init__(self, callers: FilesystemCallerCapture, services: FilesystemServiceFactory) -> None:
+        parameters, output_schema = deepcopy(_browse_schema_templates())
         super().__init__(
             name="filesystem_browse",
             description=(
@@ -62,8 +70,8 @@ class FilesystemBrowseTool(Tool):
                 "Visibility identifies the containing namespace, not the complete audience. "
                 "Sharing metadata describes manageable direct group and user grants; inherited folder shares also apply."
             ),
-            parameters=browse_input_schema(),
-            output_schema={"type": "object", **BROWSE_RESPONSE.json_schema()},
+            parameters=parameters,
+            output_schema=output_schema,
             annotations=ToolAnnotations(
                 readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False,
             ),

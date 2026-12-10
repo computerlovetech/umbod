@@ -1,3 +1,6 @@
+from copy import deepcopy
+from functools import cache
+from typing import Any
 from uuid import UUID
 
 from fastmcp.tools import FunctionTool
@@ -7,6 +10,7 @@ from mcp.types import ToolAnnotations
 from umbod.core.filesystem.models import InputName
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import tool_result_is_error
+from umbod.proxies import Model
 
 from .argument_errors import FilesystemArgumentErrorsTool
 from .discovery.authorization import FilesystemToolVisibility
@@ -25,6 +29,11 @@ from .replace_content import FilesystemReplaceContentTool
 from .update import FilesystemUpdateNodeTool
 from .uploads.one_shot import FilesystemUploadTool
 from .uploads.sessions import FilesystemBeginUploadTool, FilesystemCompleteUploadTool
+
+
+@cache
+def _node_output_schema_template(model: type[Model]) -> dict[str, Any]:
+    return model.model_json_schema()
 
 
 def register_filesystem_tools(
@@ -96,7 +105,7 @@ def register_filesystem_tools(
             function, name=function.__name__, description=description + " view_url opens the authenticated Umbod browser view, not a public share, download, or MCP resource read.",
             auth=visibility.authorize, tags=set(), meta={},
         )
-        tool.output_schema = output_model.model_json_schema()
+        tool.output_schema = deepcopy(_node_output_schema_template(output_model))
         tool.annotations = ToolAnnotations(
             readOnlyHint=readonly,
             destructiveHint=False,

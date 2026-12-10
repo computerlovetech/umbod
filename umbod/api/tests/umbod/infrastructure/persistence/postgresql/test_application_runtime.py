@@ -1,8 +1,9 @@
 import asyncio
+import logging
 from uuid import uuid4
 
 import pytest
-from psycopg import sql
+from psycopg import AsyncConnection, OperationalError, sql
 from psycopg.errors import CheckViolation, UniqueViolation
 from psycopg_pool import AsyncConnectionPool, PoolClosed
 from pydantic import SecretStr
@@ -313,9 +314,22 @@ async def test_cancelled_shutdown_finishes_closing_the_pool(
 
 @pytest.mark.asyncio
 async def test_connection_failure_does_not_log_connection_secret(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     secret = "postgres-password-redaction-sentinel"
+    wait = AsyncConnectionPool.wait
+
+    async def refuse_connection(
+        _cls: type[AsyncConnection], _conninfo: str, **_kwargs: object
+    ) -> AsyncConnection:
+        raise OperationalError(f"Synthetic connection failure with password={secret}")
+
+    async def short_wait(pool: AsyncConnectionPool, timeout: float = 30.0) -> None:
+        await wait(pool, timeout=min(timeout, 0.1))
+
+    monkeypatch.setattr(AsyncConnection, "connect", classmethod(refuse_connection))
+    monkeypatch.setattr(AsyncConnectionPool, "wait", short_wait)
+    caplog.set_level(logging.WARNING, logger="psycopg.pool")
     runtime = _configured_runtime(
         f"host=127.0.0.1 port=1 user=umbod dbname=umbod password={secret}", "public"
     )
@@ -325,6 +339,19 @@ async def test_connection_failure_does_not_log_connection_secret(
         ) as failure:
             await runtime.readiness.ensure_ready()
         assert secret not in str(failure.value)
-        assert secret not in caplog.text
+        with pytest.raises(PoolClosed):
+            async with runtime.database.read_session():
+                pytest.fail("Expected a closed persistence pool")
     finally:
         await runtime.shutdown()
+
+    assert any(
+        record.name == "psycopg.pool"
+        and record.levelno == logging.WARNING
+        and record.getMessage().startswith("error connecting in ")
+        and record.getMessage().endswith(
+            "PostgreSQL connection failed; check the server and credentials"
+        )
+        for record in caplog.records
+    )
+    assert secret not in caplog.text

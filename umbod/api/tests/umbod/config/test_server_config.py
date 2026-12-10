@@ -19,9 +19,22 @@ def isolated_operator_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
     monkeypatch.chdir(tmp_path)
 
 
-@pytest.mark.parametrize("invalid_setting", [None, "UMBOD_REST_PORT", "UMBOD_MCP_PORT", "UMBOD_OTLP_ENABLED"])
-@pytest.mark.parametrize("secret", [None, "", " ", "\t\r\n"])
-@pytest.mark.parametrize("profile", ["local", "production"])
+@pytest.mark.parametrize(
+    "profile,secret,invalid_setting",
+    [
+        ("local", None, None),
+        ("local", "", "UMBOD_REST_PORT"),
+        ("local", " ", "UMBOD_MCP_PORT"),
+        ("local", "\t\r\n", "UMBOD_OTLP_ENABLED"),
+        ("production", None, "UMBOD_REST_PORT"),
+        ("production", "", None),
+        ("production", "", "UMBOD_MCP_PORT"),
+        ("production", " ", "UMBOD_REST_PORT"),
+        ("production", " ", "UMBOD_OTLP_ENABLED"),
+        ("production", "\t\r\n", None),
+        ("production", "\t\r\n", "UMBOD_MCP_PORT"),
+    ],
+)
 def test_server_loader_rejects_blank_root_before_profile_derivation(
     monkeypatch: pytest.MonkeyPatch, secret: Optional[str], profile: str, invalid_setting: Optional[str]
 ) -> None:

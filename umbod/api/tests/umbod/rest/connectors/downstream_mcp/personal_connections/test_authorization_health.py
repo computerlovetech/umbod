@@ -3,11 +3,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tests.support.connector_grant_http import patch_connector_grants
-from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api
+from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api, unseeded_personal_api
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import LocallyAuthorized, PersonalAuthorizationHealth, PersonalAuthorizationHealthQuery
 from umbod.rest.connectors.downstream_mcp.personal_connections.authorization import get_personal_authorization_health
 
-__all__ = ["personal_api"]
+__all__ = ["personal_api", "unseeded_personal_api"]
 
 
 def test_health_get_is_safe_no_store_and_does_not_change_selection(personal_api: PersonalApi) -> None:
@@ -21,8 +21,10 @@ def test_health_get_is_safe_no_store_and_does_not_change_selection(personal_api:
 
 
 @pytest.mark.parametrize("headers,expected", [({}, 401), ({"X-Access": "invalid"}, 401), ({"X-Access": "unmapped"}, 403)])
-def test_health_preserves_verified_identity_gate(personal_api: PersonalApi, headers: dict[str, str], expected: int) -> None:
-    assert personal_api.client.get(personal_api.url + "/authorization", headers=headers).status_code == expected
+def test_health_preserves_verified_identity_gate(
+    unseeded_personal_api: PersonalApi, headers: dict[str, str], expected: int,
+) -> None:
+    assert unseeded_personal_api.client.get(unseeded_personal_api.url + "/authorization", headers=headers).status_code == expected
 
 
 @pytest.mark.parametrize("withdrawal", ["publication", "grant"])

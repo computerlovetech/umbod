@@ -19,8 +19,9 @@ from umbod.rest.filesystem import deps
 from .conftest import FilesystemHttp
 from .test_http_contract import BASE, BODY, creation_payload
 
+BROWSE_NODE = ("GET", "/browse?node_id={id}", "browse_node")
 OPERATIONS = [
-    ("GET", "/browse?node_id={id}", "browse_node"),
+    BROWSE_NODE,
     ("GET", "/nodes/{id}", "get_node"),
     ("GET", "/nodes/{id}/children", "list_children"),
     ("GET", "/nodes/{id}/breadcrumbs", "get_breadcrumbs"),
@@ -29,13 +30,15 @@ OPERATIONS = [
 ]
 
 
-@pytest.mark.parametrize("method,path,operation", OPERATIONS)
-@pytest.mark.parametrize("error,status,code,message", [
-    (PermissionDenied, 403, "filesystem_permission_denied", "Filesystem access denied."),
-    (InvalidName, 422, "filesystem_invalid_name", "Invalid filesystem name."),
-    (NameCollision, 409, "filesystem_name_collision", "Filesystem name already exists."),
-    (WrongNodeKind, 409, "filesystem_wrong_node_kind", "Invalid filesystem node kind."),
-    (StorageFailure, 500, "filesystem_storage_failure", "Filesystem operation failed."),
+@pytest.mark.parametrize("method,path,operation,error,status,code,message", [
+    *[
+        (*operation, PermissionDenied, 403, "filesystem_permission_denied", "Filesystem access denied.")
+        for operation in OPERATIONS
+    ],
+    (*BROWSE_NODE, InvalidName, 422, "filesystem_invalid_name", "Invalid filesystem name."),
+    (*BROWSE_NODE, NameCollision, 409, "filesystem_name_collision", "Filesystem name already exists."),
+    (*BROWSE_NODE, WrongNodeKind, 409, "filesystem_wrong_node_kind", "Invalid filesystem node kind."),
+    (*BROWSE_NODE, StorageFailure, 500, "filesystem_storage_failure", "Filesystem operation failed."),
 ])
 def test_port_delegation_and_fixed_error_translation(
     filesystem_http: FilesystemHttp, method: str, path: str, operation: str,

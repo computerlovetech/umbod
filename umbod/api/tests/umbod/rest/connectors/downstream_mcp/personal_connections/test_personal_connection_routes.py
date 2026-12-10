@@ -1,8 +1,10 @@
 import json
 from collections.abc import Iterator
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -66,8 +68,8 @@ def _create_connector(client: TestClient, headers: dict[str, str], slug: str) ->
     return connector_id
 
 
-@pytest.fixture
-def personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[PersonalApi]:
+@contextmanager
+def _unseeded_personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[PersonalApi]:
     deployment = tmp_path / "deployment.json"
     deployment.write_text('{"connectors": []}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
@@ -89,13 +91,26 @@ def personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pe
         "signature": "trusted", "claims": {"sub": "admin", "groups": ["admins"]},
     })}
     with TestClient(app) as client:
-        connector_id = _create_connector(client, admin_headers, "personal")
-        client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=admin_headers).raise_for_status()
-        register_group(client, "team", headers=admin_headers)
+        yield PersonalApi(client, settings, admin_headers, str(uuid4()), personal_app)
+
+
+@pytest.fixture
+def unseeded_personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[PersonalApi]:
+    with _unseeded_personal_api(tmp_path, monkeypatch) as api:
+        yield api
+
+
+@pytest.fixture
+def personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[PersonalApi]:
+    with _unseeded_personal_api(tmp_path, monkeypatch) as api:
+        client, headers = api.client, api.admin_headers
+        connector_id = _create_connector(client, headers, "personal")
+        client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=headers).raise_for_status()
+        register_group(client, "team", headers=headers)
         patch_connector_grants(client, "team", {
             "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
-        }, headers=admin_headers)
-        yield PersonalApi(client, settings, admin_headers, connector_id, personal_app)
+        }, headers=headers)
+        yield replace(api, connector_id=connector_id)
 
 
 def test_non_admin_catalogue_contains_only_safe_eligible_projection(personal_api: PersonalApi) -> None:
@@ -158,13 +173,13 @@ def test_withdrawn_eligibility_hides_connection_but_preserves_owner_cleanup(
     ({"X-Access": "invalid", "Authorization": "Bearer alice"}, 401),
 ])
 def test_authentication_rejects_before_inventory_access(
-    personal_api: PersonalApi, headers: dict[str, str], expected: int,
+    unseeded_personal_api: PersonalApi, headers: dict[str, str], expected: int,
 ) -> None:
     def forbidden_stores() -> None:
         raise AssertionError("Rejected identity must not access personal state")
 
-    personal_api.personal_app.dependency_overrides[get_downstream_stores] = forbidden_stores
-    response = personal_api.client.get("/api/me/connectors/mcp", headers=headers)
+    unseeded_personal_api.personal_app.dependency_overrides[get_downstream_stores] = forbidden_stores
+    response = unseeded_personal_api.client.get("/api/me/connectors/mcp", headers=headers)
     assert response.status_code == expected
 
 
@@ -211,9 +226,9 @@ def test_unpublished_and_ungranted_definitions_are_not_visible(personal_api: Per
     assert [item["connector_id"] for item in items] == [personal_api.connector_id]
 
 
-def test_personal_openapi_is_authenticated_and_documents_only_personal_surface(personal_api: PersonalApi) -> None:
-    assert personal_api.client.get("/api/me/openapi.json").status_code == 401
-    schema = personal_api.client.get("/api/me/openapi.json", headers=personal_api.headers("alice")).json()
+def test_personal_openapi_is_authenticated_and_documents_only_personal_surface(unseeded_personal_api: PersonalApi) -> None:
+    assert unseeded_personal_api.client.get("/api/me/openapi.json").status_code == 401
+    schema = unseeded_personal_api.client.get("/api/me/openapi.json", headers=unseeded_personal_api.headers("alice")).json()
     assert schema["servers"] == [{"url": "/api/me"}]
     assert "/connectors/mcp/{connector_id}/enablement" in schema["paths"]
     assert "/connectors/mcp/personal-oauth" not in schema["paths"]

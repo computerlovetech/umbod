@@ -171,27 +171,34 @@ async def test_filesystem_failures_emit_classified_invocation_and_audit_records(
     assert any(sample.labels["outcome"] == "failure" for sample in filesystem_error_context.metrics.metric_samples())
 
 
-TOOL_OPERATIONS = [
+ALL_STAGE_TOOL_OPERATIONS = [
     ("filesystem_delete_file", "check_delete_eligibility", {
         "node_id": "00000000-0000-0000-0000-000000000001", "expected_revision": 1,
     }),
     ("get_filesystem_node", "get_node", {"node_id": "00000000-0000-0000-0000-000000000001"}),
-    ("list_filesystem_children", "list_children", {"parent_id": "00000000-0000-0000-0000-000000000001"}),
-    ("create_filesystem_file", "create_file", {
-        "parent_id": "00000000-0000-0000-0000-000000000001", "name": "empty",
-        "metadata": {"content_type": {}, "attributes": {}},
-    }),
-    ("create_filesystem_directory", "create_directory", {
-        "parent_id": "00000000-0000-0000-0000-000000000001", "name": "empty",
-        "metadata": {"content_type": {}, "attributes": {}},
-    }),
 ]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stage", ["capture", "factory", "service"])
-@pytest.mark.parametrize("error_type", [RuntimeError, ToolError])
-@pytest.mark.parametrize("tool,operation,arguments", TOOL_OPERATIONS)
+@pytest.mark.parametrize("tool,operation,arguments,error_type,stage", [
+    *[
+        (*tool_operation, error_type, stage)
+        for tool_operation in ALL_STAGE_TOOL_OPERATIONS
+        for error_type in (RuntimeError, ToolError)
+        for stage in ("capture", "factory", "service")
+    ],
+    ("list_filesystem_children", "list_children", {
+        "parent_id": "00000000-0000-0000-0000-000000000001",
+    }, RuntimeError, "service"),
+    ("create_filesystem_file", "create_file", {
+        "parent_id": "00000000-0000-0000-0000-000000000001", "name": "empty",
+        "metadata": {"content_type": {}, "attributes": {}},
+    }, RuntimeError, "service"),
+    ("create_filesystem_directory", "create_directory", {
+        "parent_id": "00000000-0000-0000-0000-000000000001", "name": "empty",
+        "metadata": {"content_type": {}, "attributes": {}},
+    }, RuntimeError, "service"),
+])
 async def test_unmasked_tools_sanitize_all_operation_stages(
     filesystem_error_context: FilesystemErrorContext, stage: str, error_type: type[Exception],
     tool: str, operation: str, arguments: dict[str, Any],

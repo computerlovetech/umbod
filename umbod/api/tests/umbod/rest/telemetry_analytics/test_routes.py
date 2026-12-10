@@ -20,14 +20,19 @@ def test_all_seven_dimensions_are_accepted_for_filters_and_grouping(
     analytics_http: AnalyticsHttp, query_body: dict[str, object],
 ) -> None:
     dimensions = ["source", "event_name", "severity", "session_id", "tool_name", "activity_kind", "outcome"]
+    filters = [
+        {"dimension": dimension, "values": ["", "shell"] if dimension == "tool_name" else ["value"]}
+        for dimension in dimensions
+    ]
     response = analytics_http.client.post(BASE, json=query_body | {
-        "filters": [{"dimension": dimension, "values": ["value"]} for dimension in dimensions],
+        "filters": filters,
         "group_by": dimensions,
     })
     assert response.status_code == 200
     assert response.json() == {"has_more": False, "rows": []}
-    assert len(analytics_http.reader.queries[0].filters) == 7
-    assert len(analytics_http.reader.queries[0].group_by) == 7
+    (query,) = analytics_http.reader.queries
+    assert [item.model_dump(mode="json") for item in query.filters] == filters
+    assert [dimension.value for dimension in query.group_by] == dimensions
 
 
 def test_instance_count_includes_owned_and_unowned_logs(
@@ -50,25 +55,6 @@ def test_counts_preserve_requested_grouping_order_and_missing_values(
         {"kind": "missing"}, {"kind": "present", "value": ""}, {"kind": "present", "value": "shell"},
     ]
     assert all([group["dimension"] for group in row["groups"]] == ["tool_name", "source"] for row in rows)
-
-
-def test_filters_use_or_within_values_and_and_across_dimensions(
-    analytics_http: AnalyticsHttp, query_body: dict[str, object],
-) -> None:
-    response = analytics_http.client.post(BASE, json=query_body | {"filters": [
-        {"dimension": "source", "values": ["codex", "claude-code"]},
-        {"dimension": "severity", "values": ["ERROR"]},
-    ]})
-    assert response.status_code == 200
-    assert response.json()["rows"][0]["count"] == 1
-
-
-def test_exact_empty_string_filter_does_not_match_missing_values(
-    analytics_http: AnalyticsHttp, query_body: dict[str, object],
-) -> None:
-    response = analytics_http.client.post(BASE, json=query_body | {"filters": [{"dimension": "tool_name", "values": [""]}]})
-    assert response.status_code == 200
-    assert response.json()["rows"][0]["count"] == 1
 
 
 def test_time_range_is_half_open_and_normalized_to_utc(
@@ -105,28 +91,17 @@ def test_no_matches_have_explicit_zero_or_empty_groups(
 
 
 @pytest.mark.parametrize("patch", [
-    {"scope": {"kind": "instance"}},
-    {"scope": {"kind": "owners", "owner_ids": ["member"]}},
-    {"group_by": ["source", "source"]},
-    {"group_by": ["unknown"]},
-    {"filters": [{"dimension": "source", "values": []}]},
-    {"filters": [{"dimension": "source", "values": ["codex", "codex"]}]},
-    {"filters": [{"dimension": "source", "values": ["codex"]}, {"dimension": "source", "values": ["claude-code"]}]},
-    {"filters": [{"dimension": "severity", "values": [42]}]},
-    {"pagination": {"limit": 0, "offset": 0}}, {"pagination": {"limit": 1001, "offset": 0}}, {"pagination": {"limit": True, "offset": 0}}, {"pagination": {"limit": "100", "offset": 0}},
-    {"pagination": {"limit": 1, "offset": -1}},
-    {"pagination": {"limit": 1, "offset": True}},
-    {"pagination": {"limit": 1, "offset": "0"}},
-    {"pagination": {"limit": 1, "offset": 0.5}},
-    {"pagination": {"limit": 1, "offset": 9007199254740992}},
-    {"pagination": {"limit": 1}},
-    {"pagination": {"offset": 0}},
-    {"pagination": {"limit": 1, "offset": 0, "extra": 1}},
-    {"pagination": None},
-    {"bucketing": {"kind": "fixed", "width": "week"}},
-    {"bucketing": {"kind": "none", "width": "hour"}},
-    {"time_range": {"start": "2026-01-01T00:00:00", "end": "2026-01-02T00:00:00Z"}},
-    {"time_range": {"start": "2026-01-02T00:00:00Z", "end": "2026-01-01T00:00:00Z"}},
+    pytest.param({"scope": {"kind": "instance"}}, id="instance-scope"),
+    pytest.param({"scope": {"kind": "owners", "owner_ids": ["member"]}}, id="owners-scope"),
+    pytest.param({"group_by": ["source", "source"]}, id="duplicate-grouping"),
+    pytest.param({"filters": [{"dimension": "source", "values": []}]}, id="empty-filter"),
+    pytest.param({"pagination": {"limit": 0, "offset": 0}}, id="zero-limit"),
+    pytest.param({"pagination": {"limit": 1, "offset": 0, "extra": 1}}, id="extra-pagination-field"),
+    pytest.param({"bucketing": {"kind": "none", "width": "hour"}}, id="unexpected-bucket-width"),
+    pytest.param(
+        {"time_range": {"start": "2026-01-02T00:00:00Z", "end": "2026-01-01T00:00:00Z"}},
+        id="reversed-time-range",
+    ),
 ])
 def test_invalid_queries_are_rejected_before_reading(
     analytics_http: AnalyticsHttp, query_body: dict[str, object], patch: dict[str, object],

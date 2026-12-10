@@ -391,8 +391,15 @@ async def test_post_is_not_retried_after_request_was_written(
 @pytest.mark.parametrize("phase", ["dns", "response"])
 @pytest.mark.asyncio
 async def test_deadline_covers_dns_and_response_reading(
-    phase: str, transport: HttpTransport, network: ControlledNetwork,
+    phase: str, transport: HttpTransport, network: ControlledNetwork, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    timeout_at = asyncio.timeout_at
+
+    def shortened_timeout(deadline: float | None) -> asyncio.Timeout:
+        assert deadline is not None
+        return timeout_at(min(deadline, asyncio.get_running_loop().time() + 0.2))
+
+    monkeypatch.setattr(asyncio, "timeout_at", shortened_timeout)
     network.stall_lookup = phase == "dns"
     network.stall_response = phase == "response"
 
@@ -400,9 +407,12 @@ async def test_deadline_covers_dns_and_response_reading(
         await transport.send(HttpRequest("api", "GET", (), (), "json"))
 
     if phase == "dns":
+        assert network.lookups
         assert not network.attempts
     else:
-        assert network.writers[0].aborted
+        assert network.request_sent.is_set()
+        [writer] = network.writers
+        assert writer.aborted
 
 
 @pytest.mark.asyncio

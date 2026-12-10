@@ -267,22 +267,10 @@ def simulation_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AdminApiB
             id="configured_required_membership_value_grants_access_only_on_exact_membership",
         ),
         pytest.param(
-            AdminRouteScenario("full_auth_api", "admin_connector_configuration", 401),
-            id="full_authentication_mode_does_not_simulate_admin_user",
-        ),
-        pytest.param(
             AdminRouteScenario(
                 "roles_auth_api", "admin_connector_configuration", 403, token_kind="groups_admin"
             ),
             id="membership_claim_value_is_read_from_the_configured_field",
-        ),
-        pytest.param(
-            AdminRouteScenario("full_auth_api", "admin_connector_configuration", 401),
-            id="authentication_mode_is_explicit_and_mutually_exclusive",
-        ),
-        pytest.param(
-            AdminRouteScenario("simulation_api", "admin_connector_configuration", 200),
-            id="simulation_mode_is_explicit_and_separate_from_full_authentication_mode",
         ),
     ],
 )

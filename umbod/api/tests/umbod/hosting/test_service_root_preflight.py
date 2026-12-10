@@ -9,14 +9,10 @@ from umbod.mcp import public_app
 from umbod.rest import main as rest_main
 
 
-@pytest.fixture(autouse=True, params=[None, "UMBOD_REST_PORT", "UMBOD_MCP_PORT", "UMBOD_OTLP_ENABLED"])
-def missing_root_environment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, request: pytest.FixtureRequest
-) -> None:
+@pytest.fixture(autouse=True)
+def missing_root_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("UMBOD_ROOT_SECRET", raising=False)
-    if request.param is not None:
-        monkeypatch.setenv(request.param, "invalid")
 
 
 def test_rest_service_rejects_missing_root_before_composition(

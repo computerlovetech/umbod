@@ -3,9 +3,11 @@ import hashlib
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlencode
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -94,12 +96,11 @@ class OAuthApi:
         })
 
 
-@pytest.fixture
-def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuthApi]:
+def _oauth_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     deployment = tmp_path / "deployment.json"
     deployment.write_text('{"connectors": []}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
-    settings = AppConfig(
+    return AppConfig(
         connector_store={"type": "inmemory"},
         connector_security={"configuration_secret": "test-personal-oauth-encryption-key"},
         rest={"metrics_enabled": False},
@@ -111,6 +112,10 @@ def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuth
         mcp={"permission_group_claim": "groups"},
         personal_connections={"enabled": True, "oauth_enabled": False, "identity_namespace": "test:oauth-api"},
     )
+
+
+@contextmanager
+def _unseeded_oauth_api(settings: AppConfig) -> Iterator[OAuthApi]:
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
     app = create_personal_oauth_app(factories, UserVerifier())
@@ -123,30 +128,43 @@ def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuth
     admin_app.dependency_overrides[get_downstream_connector_probe] = ForbiddenProbe
     admin_headers = {"X-Access": json.dumps({"signature": "trusted", "claims": {"sub": "admin", "groups": ["admins"]}})}
     with TestClient(app) as client:
-        connector_id = _create_connector(client, admin_headers, "oauth-personal")
-        client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=admin_headers).raise_for_status()
-        register_group(client, "team", headers=admin_headers)
+        yield OAuthApi(client, settings, provider, str(uuid4()), admin_headers, app, runtime)
+
+
+@pytest.fixture
+def unseeded_oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuthApi]:
+    with _unseeded_oauth_api(_oauth_settings(tmp_path, monkeypatch)) as api:
+        yield api
+
+
+@pytest.fixture
+def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuthApi]:
+    with _unseeded_oauth_api(_oauth_settings(tmp_path, monkeypatch)) as api:
+        client, headers = api.client, api.admin_headers
+        connector_id = _create_connector(client, headers, "oauth-personal")
+        client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=headers).raise_for_status()
+        register_group(client, "team", headers=headers)
         patch_connector_grants(client, "team", {
             "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
-        }, headers=admin_headers)
+        }, headers=headers)
         client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", headers={"X-Access": "alice"}, json={"enabled": True}).raise_for_status()
-        yield OAuthApi(client, settings, provider, connector_id, admin_headers, app, runtime)
+        yield replace(api, connector_id=connector_id)
 
 
 @pytest.mark.parametrize("body", [{"owner": "secret-canary"}, {"scope": "secret-canary"}, {"return_url": "secret-canary"}, [], None])
-def test_start_requires_strict_empty_object(oauth_api: OAuthApi, body: object) -> None:
-    response = oauth_api.client.post(oauth_api.url, headers={"X-Access": "alice"}, json=body)
+def test_start_requires_strict_empty_object(unseeded_oauth_api: OAuthApi, body: object) -> None:
+    response = unseeded_oauth_api.client.post(unseeded_oauth_api.url, headers={"X-Access": "alice"}, json=body)
     assert response.status_code == 422
     assert "secret-canary" not in response.text
-    assert not oauth_api.provider.preparations
+    assert not unseeded_oauth_api.provider.preparations
 
 
 @pytest.mark.parametrize("body,status", [(b"{" + b" " * 1024 + b"}", 413), (b"{\"secret-canary\":", 422), (b"", 422)])
-def test_start_bounds_and_sanitizes_raw_body(oauth_api: OAuthApi, body: bytes, status: int) -> None:
-    response = oauth_api.client.post(oauth_api.url, headers={"X-Access": "alice", "Content-Type": "application/json"}, content=body)
+def test_start_bounds_and_sanitizes_raw_body(unseeded_oauth_api: OAuthApi, body: bytes, status: int) -> None:
+    response = unseeded_oauth_api.client.post(unseeded_oauth_api.url, headers={"X-Access": "alice", "Content-Type": "application/json"}, content=body)
     assert response.status_code == status
     assert "secret-canary" not in response.text
-    assert not oauth_api.provider.preparations
+    assert not unseeded_oauth_api.provider.preparations
 
 
 @pytest.mark.parametrize("failure,status,code", [
@@ -171,20 +189,18 @@ def test_simultaneous_active_start_conflicts_without_second_registration(oauth_a
     assert len(oauth_api.provider.preparations) == 1
 
 
-def test_start_requires_authentication_and_cookie_csrf(oauth_api: OAuthApi) -> None:
-    assert oauth_api.client.post(oauth_api.url, json={}).status_code == 401
-    assert oauth_api.client.post(oauth_api.url, headers={"X-Access": "alice", "Cookie": "session=fixture"}, json={}).status_code == 403
-    assert not oauth_api.provider.preparations
+def test_start_requires_authentication_and_cookie_csrf(unseeded_oauth_api: OAuthApi) -> None:
+    client, url = unseeded_oauth_api.client, unseeded_oauth_api.url
+    assert client.post(url, json={}).status_code == 401
+    assert client.post(url, headers={"X-Access": "alice", "Cookie": "session=fixture"}, json={}).status_code == 403
+    assert not unseeded_oauth_api.provider.preparations
 
 
-def test_oauth_policy_disabled_hides_routes_and_callback(oauth_api: OAuthApi) -> None:
-    settings = AppConfig.model_validate({
-        **oauth_api.settings.model_dump(),
-        "personal_connections": {**oauth_api.settings.personal_connections.model_dump(), "oauth_enabled": False},
-    })
-    app = create_app(settings, [], user_verifier=UserVerifier())
+def test_oauth_policy_disabled_hides_routes_and_callback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_app(_oauth_settings(tmp_path, monkeypatch), [], user_verifier=UserVerifier())
     with TestClient(app) as client:
-        assert client.post(oauth_api.url, headers={"X-Access": "alice"}, json={}).status_code == 404
+        url = f"/api/me/connectors/mcp/{uuid4()}/oauth/attempts"
+        assert client.post(url, headers={"X-Access": "alice"}, json={}).status_code == 404
         assert client.get(CALLBACK_PATH + "?state=secret-state&error=denied").status_code == 404
 
 
@@ -395,9 +411,9 @@ def test_callback_after_new_application_uses_stored_context(oauth_api: OAuthApi)
 
 @pytest.mark.parametrize("suffix", ["/", "/../docs", "/../openapi.json", "/unknown"])
 def test_noncanonical_callbacks_do_not_redirect_or_expose_documentation(
-    oauth_api: OAuthApi, suffix: str,
+    unseeded_oauth_api: OAuthApi, suffix: str,
 ) -> None:
-    response = oauth_api.client.get(
+    response = unseeded_oauth_api.client.get(
         CALLBACK_PATH + suffix, params={"state": "secret-canary", "error": "secret-canary"},
         follow_redirects=False,
     )
@@ -412,15 +428,7 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-@pytest.mark.anyio
-@pytest.mark.parametrize(("query", "result_type"), [
-    (b"state=secret-state&code=secret-code&iss=https%3A%2F%2Fissuer.example", ParsedCallbackQuery),
-    (b"state=secret-state&code=secret-code&state=duplicate", InvalidCallbackQuery),
-    (b"unknown=secret-code", InvalidCallbackQuery),
-    (b"state=secret-state&code=secret-code&scope=%ZZ", InvalidCallbackQuery),
-    (b"state=secret-state&code=secret-code&scope=\xff", InvalidCallbackQuery),
-])
-@pytest.mark.parametrize("path,root_path", [
+CALLBACK_PATH_VARIANTS = (
     (CALLBACK_PATH, ""),
     (CALLBACK_PATH + "/", ""),
     (CALLBACK_PATH + "/issuer/" + "a" * 64, ""),
@@ -431,6 +439,20 @@ def anyio_backend() -> str:
     ("/embedded" + CALLBACK_PATH, "/embedded"),
     ("/embedded" + CALLBACK_PATH + "/", "/embedded"),
     (CALLBACK_PATH, "/embedded"),
+)
+INVALID_CALLBACK_QUERIES = (
+    b"state=secret-state&code=secret-code&state=duplicate",
+    b"unknown=secret-code",
+    b"state=secret-state&code=secret-code&scope=%ZZ",
+    b"state=secret-state&code=secret-code&scope=\xff",
+)
+VALID_CALLBACK_QUERY = b"state=secret-state&code=secret-code&iss=https%3A%2F%2Fissuer.example"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("path,root_path,query,result_type", [
+    *[(path, root_path, VALID_CALLBACK_QUERY, ParsedCallbackQuery) for path, root_path in CALLBACK_PATH_VARIANTS],
+    *[(CALLBACK_PATH, "", query, InvalidCallbackQuery) for query in INVALID_CALLBACK_QUERIES],
 ])
 async def test_redaction_changes_original_scope_before_downstream_errors(
     query: bytes, result_type: type[ParsedCallbackQuery] | type[InvalidCallbackQuery], path: str, root_path: str,

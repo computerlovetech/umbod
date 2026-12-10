@@ -149,6 +149,7 @@ def test_creation_domain_errors_and_cookie_csrf(filesystem_http: FilesystemHttp)
     assert invalid.json()["detail"]["code"] == "filesystem_invalid_name"
 
 
+@pytest.mark.parametrize("filesystem_personal_enabled", [False, True], indirect=True, ids=["personal-disabled", "personal-enabled"])
 def test_full_app_mounts_filesystem_with_authentication_csrf_and_openapi(
     filesystem_full_http: FilesystemHttp,
 ) -> None:

@@ -55,23 +55,39 @@ def revision_runtime() -> RevisionTestRuntime:
 def admin_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
 ) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
-    with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt") as scenario:
-        yield scenario
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt") as (client, scenario):
+        yield client, _seed_revision_scenario(client, scenario)
 
 
 @pytest.fixture
 def local_admin_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
 ) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
-    with _revision_client(tmp_path, monkeypatch, revision_runtime, "simulation") as scenario:
-        yield scenario
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "simulation") as (client, scenario):
+        yield client, _seed_revision_scenario(client, scenario)
+
+
+@pytest.fixture
+def unseeded_jwt_revision_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
+) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt") as (client, _):
+        yield client, ApplyPortableRevision(
+            connector_id=uuid4(), candidate_revision_id=uuid4(), expected_active_revision_id=uuid4(),
+        )
+
+
+def _seed_revision_scenario(client: TestClient, scenario: RevisionApplyScenario) -> ApplyPortableRevision:
+    assert client.portal is not None
+    _, _, command = client.portal.call(prepare_apply_scenario, scenario)
+    return command
 
 
 @contextmanager
 def _revision_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
     mode: Literal["jwt", "simulation"],
-) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
+) -> Iterator[tuple[TestClient, RevisionApplyScenario]]:
     deployment = tmp_path / "availability.json"
     deployment.write_text('{"connectors":[]}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
@@ -104,9 +120,7 @@ def _revision_client(
     monkeypatch.setattr(AdminPortableRuntime, "check_configuration", check_configuration)
     factories = ConnectorApiDependencyFactories.from_settings(settings, persistence, [])
     with TestClient(create_app_with_dependency_factories(factories)) as client:
-        assert client.portal is not None
-        _, _, command = client.portal.call(prepare_apply_scenario, RevisionApplyScenario(persistence.database, runtime))
-        yield client, command
+        yield client, RevisionApplyScenario(persistence.database, runtime)
 
 
 def _admin_app(client: TestClient) -> FastAPI:
@@ -143,9 +157,9 @@ def _body(command: ApplyPortableRevision) -> dict[str, str]:
     pytest.param({"iss": "https://example.test", "sub": " "}, id="blank-subject"),
 ])
 def test_revision_routes_reject_admin_without_stable_identity(
-    admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str, claims: dict[str, str],
+    unseeded_jwt_revision_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str, claims: dict[str, str],
 ) -> None:
-    client, command = admin_client
+    client, command = unseeded_jwt_revision_client
     token = json.dumps({"signature": "trusted", "claims": {**claims, "groups": ["umbod-admins"]}})
 
     denied = client.request(
@@ -159,9 +173,9 @@ def test_revision_routes_reject_admin_without_stable_identity(
 
 @pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
 def test_revision_routes_reject_nonadmin_with_stable_identity(
-    admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
+    unseeded_jwt_revision_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
 ) -> None:
-    client, command = admin_client
+    client, command = unseeded_jwt_revision_client
     token = json.dumps({"signature": "trusted", "claims": {
         "iss": "https://example.test", "sub": "member", "groups": ["other"],
     }})
@@ -177,9 +191,9 @@ def test_revision_routes_reject_nonadmin_with_stable_identity(
 
 @pytest.mark.parametrize("method,suffix", _REVISION_ROUTES)
 def test_revision_routes_reject_requests_without_authenticated_caller(
-    admin_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
+    unseeded_jwt_revision_client: tuple[TestClient, ApplyPortableRevision], method: str, suffix: str,
 ) -> None:
-    client, command = admin_client
+    client, command = unseeded_jwt_revision_client
 
     denied = client.request(
         method, f"{_revision_endpoint(command)}{suffix}", json=_body(command),

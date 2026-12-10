@@ -5,9 +5,8 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from starlette.routing import Mount
 
-from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.connector_permissions import permission_grants
 from tests.umbod.rest.user_catalogue.query_budget_support import CountingRuntime, QueryCounts
 from umbod.config import AppConfig
@@ -38,9 +37,8 @@ from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.user_catalogue import UserCatalogue
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
-from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.main import create_app
+from umbod.rest.main import create_app_with_dependency_factories
 
 
 class CatalogueVerifier:
@@ -61,23 +59,12 @@ def catalogue_http(
         admin_authentication={"mode": "simulation", "environment": "development"},
         personal_connections={"enabled": False},
     )
-    root = create_app(settings, [], user_verifier=CatalogueVerifier())
-    app = next(route.app for route in root.routes if isinstance(route, Mount) and route.path == "/api/me")
+    counts = QueryCounts()
+    runtime = CountingRuntime(create_inmemory_runtime(), counts)
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    root = create_app_with_dependency_factories(factories, user_verifier=CatalogueVerifier())
     with TestClient(root, headers={"Authorization": "Bearer reader"}) as client:
-        runtime = client.portal.call(prepared_inmemory_runtime)
-        counts = QueryCounts()
-        wrapped_runtime = CountingRuntime(runtime, counts)
-        factories = ConnectorApiDependencyFactories.from_settings(settings, wrapped_runtime, [])
-
-        def catalogue_factories() -> ConnectorApiDependencyFactories:
-            return factories
-
-        app.dependency_overrides[get_connector_api_dependency_factories] = catalogue_factories
-        try:
-            yield client, factories, counts
-        finally:
-            app.dependency_overrides.clear()
-            client.portal.call(wrapped_runtime.shutdown)
+        yield client, factories, counts
 
 
 async def seed_shared_tools(factories: ConnectorApiDependencyFactories, tool_count: int) -> None:

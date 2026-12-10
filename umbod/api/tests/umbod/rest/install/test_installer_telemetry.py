@@ -6,7 +6,7 @@ import stat
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -14,8 +14,9 @@ from threading import Thread
 import pytest
 from fastapi.testclient import TestClient
 
-from umbod.config import AppConfig
 from umbod.core.harness_plugins.rendering import Harness
+
+from .conftest import BashInstallerAssets
 
 
 LOGS_ENDPOINT = "https://telemetry.example.test/otlp/v1/logs"
@@ -45,10 +46,41 @@ CLAIM = "A" * 43
 
 
 FAKE_CLIENT = '''#!/usr/bin/env python3
-import json
 import os
-import shutil
 import sys
+
+
+assert "umbod_telemetry_payload" not in os.environ
+assert "UMBOD_INSTALL_CLAIM" not in os.environ
+assert not any("umbod_pat_v1_" in value for value in os.environ.values())
+assert not any("umbod_pat_v1_" in item for item in sys.argv)
+try:
+    os.fstat(3)
+except OSError:
+    pass
+else:
+    sys.exit(90)
+home = os.environ["HOME"]
+args = sys.argv[1:]
+program = os.path.basename(sys.argv[0])
+if program == "curl":
+    artifact = os.path.join(home, "artifacts", args[-1].rsplit("/", 1)[-1])
+    with open(artifact, "rb") as source, open(args[args.index("--output") + 1], "wb") as destination:
+        destination.write(source.read())
+    sys.exit(0)
+if program == "codex" and (not args or args[0] == "--config"):
+    from pathlib import Path
+
+    (Path(home) / "launch").touch()
+if "--help" in args:
+    sys.exit(0)
+if args[:2] == ["mcp", "get"]:
+    sys.exit('No MCP server named "umbod"')
+if args[:2] == ["mcp", "list"] or (program == "claude" and args[:3] == ["plugin", "marketplace", "list"]):
+    print("[]")
+    sys.exit(0)
+
+import json
 from pathlib import Path
 
 
@@ -106,36 +138,14 @@ def codex_config_rpc(home: Path) -> None:
         sys.stdout.flush()
 
 
-assert "umbod_telemetry_payload" not in os.environ
-assert "UMBOD_INSTALL_CLAIM" not in os.environ
-assert not any("umbod_pat_v1_" in value for value in os.environ.values())
-try:
-    os.fstat(3)
-except OSError:
-    pass
-else:
-    sys.exit(90)
-root = Path(os.environ["HOME"])
-args = sys.argv[1:]
-program = Path(sys.argv[0]).name
-if program == "codex" and (not args or args[0] == "--config"):
-    (root / "launch").touch()
-assert not any("umbod_pat_v1_" in item for item in sys.argv)
-if program == "curl":
-    shutil.copyfile(root / "artifacts" / args[-1].rsplit("/", 1)[-1], args[args.index("--output") + 1])
-elif "--help" in args:
-    sys.exit(0)
-elif args[:2] == ["mcp", "get"]:
-    sys.exit('No MCP server named "umbod"')
-elif args[:2] == ["mcp", "list"]:
-    print("[]")
-elif args[:3] == ["plugin", "marketplace", "list"]:
+root = Path(home)
+if args[:3] == ["plugin", "marketplace", "list"]:
     marketplaces = []
-    if program == "codex" and (root / "destination").exists():
+    if (root / "destination").exists():
         destination = Path((root / "destination").read_text())
         marketplaces.append({"name": destination.parent.parent.name, "root": str(destination),
                              "marketplaceSource": {"sourceType": "local", "source": str(destination)}})
-    print(json.dumps({"marketplaces": marketplaces} if program == "codex" else []))
+    print(json.dumps({"marketplaces": marketplaces}))
 elif args[:3] == ["plugin", "marketplace", "add"]:
     (root / "destination").write_text(args[3])
 elif args[:3] == ["plugin", "marketplace", "remove"]:
@@ -212,7 +222,7 @@ def claim_exchange(tmp_path: Path) -> Iterator[ClaimExchange]:
             pass
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = Thread(target=server.serve_forever, daemon=True)
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         try:
             yield ClaimExchange(f"http://127.0.0.1:{server.server_port}/api/install/v1", requests)
@@ -222,11 +232,10 @@ def claim_exchange(tmp_path: Path) -> Iterator[ClaimExchange]:
 
 
 class BashInstallation:
-    def __init__(self, client: TestClient, home: Path, env: dict[str, str], api_origin: str) -> None:
-        self.client = client
+    def __init__(self, installers: Mapping[Harness, BashInstallerAssets], home: Path, env: dict[str, str]) -> None:
+        self.installers = installers
         self.home = home
         self.env = env
-        self.api_origin = api_origin
         self.settings = home / ".claude" / "settings.json"
         self.codex_config = Path(env["CODEX_HOME"]) / "config.toml"
 
@@ -238,18 +247,17 @@ class BashInstallation:
         self, payload: str | None, harness: Harness = "claude-code", claim_exchange: ClaimExchange | None = None,
         choice: bytes = b"\n", interactive: bool = True,
     ) -> subprocess.CompletedProcess[str]:
-        if harness == "codex":
-            for name in ("package.zip", "package.sha256", "marketplace.txt", "endpoint.txt"):
-                (self.home / "artifacts" / name).write_bytes(self.client.get(f"/api/install/v1/codex/{name}").content)
-        response = self.client.get(f"/api/install/v1/{harness}/install.sh")
-        source = response.text
+        installer = self.installers[harness]
+        for name, content in installer.files:
+            (self.home / "artifacts" / name).write_bytes(content)
+        source = installer.source
         if payload is not None:
             shebang, body = source.split("\n", 1)
             source = f"{shebang}\numbod_telemetry_payload='{payload}'\n{body}"
         script = self.home / "install.sh"
         env = self.env.copy()
         if claim_exchange is not None:
-            source = source.replace(self.api_origin + "/api/install/v1", claim_exchange.url)
+            source = source.replace(installer.api_origin + "/api/install/v1", claim_exchange.url)
             shebang, arguments, body = source.split("\n", 2)
             source = f"{shebang}\n{arguments} --logs-endpoint {LOGS_ENDPOINT}\n{body}"
             env["UMBOD_INSTALL_CLAIM"] = CLAIM
@@ -292,9 +300,9 @@ class BashInstallation:
 
 
 @pytest.fixture
-def installation(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: AppConfig) -> BashInstallation:
-    if os.name != "posix" or not shutil.which("bash"):
-        pytest.skip("Bash installer requires a POSIX environment")
+def installation(
+    bash_installers: Mapping[Harness, BashInstallerAssets], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> BashInstallation:
     home = tmp_path.resolve()
     commands = home / "bin"
     commands.mkdir()
@@ -302,11 +310,7 @@ def installation(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyP
         executable = commands / name
         executable.write_text(FAKE_CLIENT)
         executable.chmod(0o700)
-    artifacts = home / "artifacts"
-    artifacts.mkdir()
-    for name in ("package.zip", "package.sha256", "marketplace.txt", "endpoint.txt"):
-        response = client.get(f"/api/install/v1/claude-code/{name}")
-        (artifacts / name).write_bytes(response.content)
+    (home / "artifacts").mkdir()
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.delenv("umbod_telemetry_payload", raising=False)
     monkeypatch.delenv("UMBOD_INSTALL_CLAIM", raising=False)
@@ -315,7 +319,7 @@ def installation(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyP
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(("CODEX_", "OTEL_"))}
     env.update(HOME=str(home), CODEX_HOME=str(codex_home), XDG_DATA_HOME=str(home / "data"),
                PATH=str(commands) + os.pathsep + os.environ["PATH"])
-    return BashInstallation(client, home, env, settings.endpoints.api_base_url.rstrip("/"))
+    return BashInstallation(bash_installers, home, env)
 
 
 @pytest.mark.parametrize("payload", [None, PAYLOAD], ids=["public", "private"])

@@ -109,9 +109,9 @@ def filesystem_settings(
     )
 
 
-@pytest.fixture(params=[False, True], ids=["personal-disabled", "personal-enabled"])
+@pytest.fixture
 def filesystem_personal_enabled(request: pytest.FixtureRequest) -> bool:
-    return request.param
+    return getattr(request, "param", False)
 
 
 def _create_filesystem_app(settings: AppConfig) -> FastAPI:
@@ -150,7 +150,7 @@ def _create_filesystem_app(settings: AppConfig) -> FastAPI:
 
 
 @contextmanager
-def _filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
+def _unseeded_filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
     parent = next(route.app for route in root.routes if isinstance(route, Mount) and route.path == "/api/me")
     app = next(route.app for route in parent.routes if isinstance(route, Mount) and route.path == "/filesystem")
     runtime = app.dependency_overrides[get_filesystem_runtime]()
@@ -162,21 +162,37 @@ def _filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
 
     app.dependency_overrides[get_caller_context] = trusted_test_caller
     with TestClient(root, headers={"Authorization": "Bearer alice"}) as client:
-        assert client.get("/api/me/filesystem/namespaces").status_code == 200
-        database = runtime.persistence_runtime.database
-        client.portal.call(create_group_management(database).register_group, RegisterGroup(group_id="team"))
-        client.portal.call(
-            create_provider_group_mappings_service(database).replace,
-            "administrator",
-            (ProviderGroupMapping(external_value="team", group_id="team"),),
-        )
         yield FilesystemHttp(client, app, root, runtime)
 
 
-@pytest.fixture
-def filesystem_http(filesystem_settings: AppConfig) -> Iterator[FilesystemHttp]:
-    with _filesystem_client(_create_filesystem_app(filesystem_settings)) as http:
+def _seed_filesystem(http: FilesystemHttp) -> None:
+    assert http.client.get("/api/me/filesystem/namespaces").status_code == 200
+    database = http.runtime.persistence_runtime.database
+    http.client.portal.call(create_group_management(database).register_group, RegisterGroup(group_id="team"))
+    http.client.portal.call(
+        create_provider_group_mappings_service(database).replace,
+        "administrator",
+        (ProviderGroupMapping(external_value="team", group_id="team"),),
+    )
+
+
+@contextmanager
+def _filesystem_client(root: FastAPI) -> Iterator[FilesystemHttp]:
+    with _unseeded_filesystem_client(root) as http:
+        _seed_filesystem(http)
         yield http
+
+
+@pytest.fixture
+def filesystem_unseeded_http(filesystem_settings: AppConfig) -> Iterator[FilesystemHttp]:
+    with _unseeded_filesystem_client(_create_filesystem_app(filesystem_settings)) as http:
+        yield http
+
+
+@pytest.fixture
+def filesystem_http(filesystem_unseeded_http: FilesystemHttp) -> FilesystemHttp:
+    _seed_filesystem(filesystem_unseeded_http)
+    return filesystem_unseeded_http
 
 
 @pytest.fixture

@@ -162,12 +162,22 @@ def test_group_grant_read_is_not_cacheable_under_an_upstream_prefix(
     assert response.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
-@pytest.mark.parametrize("origin,marker", [
-    (None, None), (None, "1"), ("https://site.example.com", None),
-    ("https://site.example.com", "0"), ("https://attacker.example.com", "1"),
-    ("null", "1"), ("*", "1"), ("https://site.example.com.attacker.example.com", "1"),
-])
+@pytest.mark.parametrize(
+    "origin,marker,method",
+    [
+        (None, None, "POST"),
+        (None, None, "PUT"),
+        (None, None, "PATCH"),
+        (None, None, "DELETE"),
+        (None, "1", "POST"),
+        ("https://site.example.com", None, "POST"),
+        ("https://site.example.com", "0", "POST"),
+        ("https://attacker.example.com", "1", "POST"),
+        ("null", "1", "POST"),
+        ("*", "1", "POST"),
+        ("https://site.example.com.attacker.example.com", "1", "POST"),
+    ],
+)
 def test_cookie_mutations_reject_untrusted_requests_before_execution(
     client: TestClient, bearer_headers: dict[str, str],
     method: str, origin: str | None, marker: str | None,

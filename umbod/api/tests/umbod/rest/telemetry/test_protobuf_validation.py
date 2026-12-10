@@ -148,9 +148,20 @@ def test_metric_exemplar_ids_and_signed_int64_convert_without_loss() -> None:
     }
 
 
-@pytest.mark.parametrize("location", ["log", "span", "parent", "link", "exemplar"])
-@pytest.mark.parametrize("width", [1, 7, 9, 15, 17])
-def test_incorrect_identifier_widths_are_rejected(location: str, width: int) -> None:
+@pytest.mark.parametrize(
+    ("width", "location"),
+    [
+        (1, "log"),
+        (7, "span"),
+        (7, "parent"),
+        (9, "span"),
+        (9, "exemplar"),
+        (15, "log"),
+        (15, "link"),
+        (17, "log"),
+    ],
+)
+def test_incorrect_identifier_widths_are_rejected(width: int, location: str) -> None:
     if location == "log":
         request = ExportLogsServiceRequest()
         request.resource_logs.add().scope_logs.add().log_records.add(
