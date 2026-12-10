@@ -37,6 +37,10 @@ class Repository(Model):
     private: StrictBool
 
 
+class RepositoryIdentity(Repository):
+    id: Annotated[StrictInt, Field(gt=0)]
+
+
 class TreeEntry(Model):
     path: RelativePath
     type: Literal["tree"]

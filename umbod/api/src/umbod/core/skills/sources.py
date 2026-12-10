@@ -48,6 +48,7 @@ class SkillSourceReadFailure(StrEnum):
     INVALID_SKILL = "invalid_skill"
     DUPLICATE_SKILL_NAME = "duplicate_skill_name"
     ACCESS_DENIED = "access_denied"
+    CONNECTION_NOT_CONFIGURED = "connection_not_configured"
     UNSUPPORTED_ACCESS = "unsupported_access"
     SOURCE_LIMIT_EXCEEDED = "source_limit_exceeded"
     UPSTREAM_RATE_LIMITED = "upstream_rate_limited"

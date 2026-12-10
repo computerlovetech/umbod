@@ -1,3 +1,3 @@
-from .github import PublicGitHubSkillSourceReader
+from .github import GitHubSkillSourceReader
 
-__all__ = ["PublicGitHubSkillSourceReader"]
+__all__ = ["GitHubSkillSourceReader"]

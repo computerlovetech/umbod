@@ -7,6 +7,7 @@ from umbod.core.skills.configuration import (
     GitHubSourceDefinition,
     SkillSourceConfigurationFailure,
 )
+from umbod.core.skills.github_app_connections import GitHubAppConnectionFailure
 from umbod.core.skills.sources import SkillSourceReadFailure
 from umbod.proxies import Model
 
@@ -76,7 +77,11 @@ class VersionConflictDetail(Model):
 
 
 class SourceFailureDetail(Model):
-    code: SkillSourceConfigurationFailure | Literal["internal_server_error"]
+    code: (
+        SkillSourceConfigurationFailure
+        | GitHubAppConnectionFailure
+        | Literal["internal_server_error"]
+    )
 
 
 class SourceFailureResponse(Model):

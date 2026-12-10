@@ -1,6 +1,8 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import { deferred, InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
+import { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
+import { InMemoryGitHubAppConnections, storedGitHubAppConnection } from '#lib/admin/skill-sources/github-app-connections.test-support.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { interpretSkillSourceError } from '#lib/admin/skill-sources/skill-source-state-errors.js';
 import { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
@@ -18,17 +20,42 @@ function click(target: HTMLElement, label: string): void {
   flushSync(() => button.click());
 }
 
+function labelledControl(target: HTMLElement, name: string): HTMLElement | null | undefined {
+  return [...target.querySelectorAll('label')].find((item) => item.textContent?.trim() === name)?.control;
+}
+
 function field(target: HTMLElement, name: string): HTMLInputElement {
-  const label = [...target.querySelectorAll('label')].find((item) => item.textContent?.trim() === name);
-  const input = label?.control;
+  const input = labelledControl(target, name);
   if (!(input instanceof HTMLInputElement)) throw new Error(`Missing input: ${name}`);
   return input;
 }
 
 function fill(target: HTMLElement, name: string, value: string): void {
-  const input = field(target, name);
+  const input = labelledControl(target, name);
+  if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) throw new Error(`Missing field: ${name}`);
   input.value = value;
   flushSync(() => input.dispatchEvent(new Event('input', { bubbles: true })));
+}
+
+function mountScreen(target: HTMLElement, state: SkillSourcesState, connections: GitHubAppConnectionsState = new GitHubAppConnectionsState(new InMemoryGitHubAppConnections([]))): ReturnType<typeof SkillSourcesScreen> {
+  return mount(SkillSourcesScreen, { target, props: { state, connections } });
+}
+
+function selector(dialog: HTMLDialogElement, name: string): HTMLButtonElement {
+  const control = labelledControl(dialog, name);
+  if (!(control instanceof HTMLButtonElement)) throw new Error(`Missing ${name} selector`);
+  return control;
+}
+
+function chooseOption(dialog: HTMLDialogElement, name: string, label: string): void {
+  flushSync(() => selector(dialog, name).click());
+  const option = [...dialog.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent?.trim().startsWith(label));
+  if (!option) throw new Error(`Missing ${name} option: ${label}`);
+  flushSync(() => option.click());
+}
+
+function chooseAccess(dialog: HTMLDialogElement, label: string): void {
+  chooseOption(dialog, 'Access', label);
 }
 
 function openDialog(target: HTMLElement, title: string): HTMLDialogElement {
@@ -52,7 +79,7 @@ it('shows accessible icon actions and removes only the confirmed source', async 
   const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
-  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  const screen = mountScreen(target, state);
   try {
     await state.refreshList();
     flushSync();
@@ -98,7 +125,7 @@ it('keeps the source and focuses the inventory check when deletion returns an un
   const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
-  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  const screen = mountScreen(target, state);
   try {
     await state.refreshList();
     flushSync();
@@ -129,7 +156,11 @@ it('adds a second source through the modal and reopens its saved configuration f
   const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
-  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  const connectionsApi = new InMemoryGitHubAppConnections([]);
+  vi.spyOn(connectionsApi, 'list').mockRejectedValueOnce(new Error('Inventory unavailable'));
+  const connections = new GitHubAppConnectionsState(connectionsApi);
+  await connections.refresh();
+  const screen = mountScreen(target, state, connections);
   try {
     await state.refreshList();
     flushSync();
@@ -150,8 +181,12 @@ it('adds a second source through the modal and reopens its saved configuration f
     await vi.waitFor(() => expect(field(dialog, 'Name').getAttribute('aria-invalid')).toBe('true'));
     fill(dialog, 'Name', '  Team skills  ');
     fill(dialog, 'Repository URL', 'https://github.com/team/skills');
-    expect(dialog.textContent).not.toContain('GitHub App');
-    expect(dialog.textContent).not.toContain('Connection ID');
+    expect(labelledControl(dialog, 'Access')?.textContent).toContain('Public');
+    expect(labelledControl(dialog, 'Connection')).toBeUndefined();
+    chooseAccess(dialog, 'GitHub App');
+    expect(dialog.textContent).toContain('Could not load GitHub App connections.');
+    chooseAccess(dialog, 'Public');
+    expect(labelledControl(dialog, 'Connection')).toBeUndefined();
 
     click(dialog, 'Check configuration');
     await vi.waitFor(() => expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Repository, ref, and directory access checked.'));
@@ -182,7 +217,7 @@ it('adds a second source through the modal and reopens its saved configuration f
     await vi.waitFor(() => expect(editor.textContent).toContain('Revision 1'));
     expect(field(editor, 'Name').value).toBe('Team skills');
     expect(document.activeElement).toBe(field(editor, 'Name'));
-    expect(editor.textContent).not.toContain('GitHub App');
+    expect(labelledControl(editor, 'Access')?.textContent).toContain('Public');
     expect(editor.textContent).not.toContain('Published snapshot');
     expect(findButton(editor, 'Preview sync')).toBeUndefined();
     expect(preview).toHaveBeenCalledTimes(2);
@@ -196,26 +231,72 @@ it('adds a second source through the modal and reopens its saved configuration f
   }
 });
 
-it('reviews the skill diff before confirming publication of the exact snapshot', async (): Promise<void> => {
+it('creates a GitHub App connection before source setup and uses the selected connection to review and publish', async (): Promise<void> => {
   const api = new InMemorySkillSources();
+  const create = vi.spyOn(api, 'create');
   const sync = new InMemorySkillSourceSync();
   const preview = vi.spyOn(sync, 'preview');
   const publish = vi.spyOn(sync, 'publish');
   const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
-  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  const connectionsApi = new InMemoryGitHubAppConnections([]);
+  const createConnection = vi.spyOn(connectionsApi, 'create').mockRejectedValueOnce(new HttpError(422, 'Untrusted key', { detail: { code: 'access_denied', issues: [{ message: 'test PEM' }] } }));
+  const connections = new GitHubAppConnectionsState(connectionsApi);
+  await connections.refresh();
+  const screen = mountScreen(target, state, connections);
   try {
     await state.refreshList();
     flushSync();
+    click(target, 'GitHub App connections');
+    const manager = openDialog(target, 'GitHub App connections');
+    await vi.waitFor(() => expect(manager.textContent).toContain('No GitHub App connections yet.'));
+    click(manager, 'New connection');
+    fill(manager, 'Name', storedGitHubAppConnection.name);
+    fill(manager, 'Repository URL', storedGitHubAppConnection.repository_url);
+    fill(manager, 'Repository ID', '10');
+    fill(manager, 'App ID', '20');
+    fill(manager, 'Installation ID', '30');
+    fill(manager, 'Private key (PEM)', 'test PEM');
+    click(manager, 'Create connection');
+    await vi.waitFor(() => expect(manager.textContent).toContain('GitHub denied access.'));
+    expect(manager.textContent).not.toContain('test PEM');
+    expect(labelledControl(manager, 'Private key (PEM)')).toHaveProperty('value', '');
+
+    fill(manager, 'Private key (PEM)', 'test PEM');
+    click(manager, 'Create connection');
+    await vi.waitFor(() => expect(manager.textContent).toContain(storedGitHubAppConnection.name));
+    expect(labelledControl(manager, 'Private key (PEM)')).toBeUndefined();
+    expect(createConnection).toHaveBeenLastCalledWith({
+      name: storedGitHubAppConnection.name, repository_url: storedGitHubAppConnection.repository_url,
+      repository_id: 10, app_id: 20, installation_id: 30, private_key: 'test PEM'
+    }, expect.any(AbortSignal));
+    click(manager, 'Close');
     click(target, 'New skill source');
     const dialog = openDialog(target, 'New skill source');
     click(dialog, 'GitHub');
     fill(dialog, 'Name', 'Team skills');
-    fill(dialog, 'Repository URL', 'https://github.com/team/skills');
+    chooseAccess(dialog, 'GitHub App');
+    click(dialog, 'Save source & preview');
+    await vi.waitFor(() => expect(selector(dialog, 'Connection').getAttribute('aria-invalid')).toBe('true'));
+    expect(create).not.toHaveBeenCalled();
+    expect(preview).not.toHaveBeenCalled();
+    chooseOption(dialog, 'Connection', storedGitHubAppConnection.name);
+    expect(field(dialog, 'Repository URL').value).toBe(storedGitHubAppConnection.repository_url);
+    fill(dialog, 'Repository URL', `${storedGitHubAppConnection.repository_url.toUpperCase()}/`);
+    expect(selector(dialog, 'Connection').textContent).toContain(storedGitHubAppConnection.name);
+    fill(dialog, 'Repository URL', 'https://github.com/acme/another-repo');
+    expect(selector(dialog, 'Connection').textContent).not.toContain(storedGitHubAppConnection.name);
+    expect(dialog.textContent).toContain('No matching connection');
+    fill(dialog, 'Repository URL', '');
+    chooseOption(dialog, 'Connection', storedGitHubAppConnection.name);
     click(dialog, 'Save source & preview');
 
     await vi.waitFor(() => expect(findButton(dialog, 'Continue to publish')).toBeDefined());
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      name: 'Team skills', type: 'github',
+      config: { repository_url: storedGitHubAppConnection.repository_url, ref: 'main', directory: '.', access: { type: 'github_app', connection_id: storedGitHubAppConnection.id } }
+    });
     expect(document.activeElement?.textContent).toBe('Review skills');
     expect(dialog.textContent).toContain('first');
     expect(dialog.textContent).not.toContain(previewCandidate.commit_id);
@@ -245,40 +326,40 @@ it('reviews the skill diff before confirming publication of the exact snapshot',
   }
 });
 
-it('shows stored GitHub App access read-only and allows a Public replacement', async (): Promise<void> => {
+it('preserves an unmatched saved alias until an administrator explicitly switches to Public access', async (): Promise<void> => {
   const source = storedSkillSource();
   const api = new InMemorySkillSources([{ ...source, config: { ...source.config, access: { type: 'github_app', connection_id: 'team_app' } } }]);
   const replace = vi.spyOn(api, 'replace');
   const state = new SkillSourcesState(api, interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
-  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  const connections = new GitHubAppConnectionsState(new InMemoryGitHubAppConnections([storedGitHubAppConnection]));
+  await connections.refresh();
+  const screen = mountScreen(target, state, connections);
   try {
     await state.refreshList();
     flushSync();
-    expect(findButton(target, 'Preview sync for Team skills')).toBeUndefined();
     click(target, 'Edit Team skills');
     const dialog = openDialog(target, 'Edit skill source');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('GitHub App (unsupported)'));
-    expect(dialog.textContent).toContain('team_app');
-    expect(dialog.querySelector('input[value="team_app"]')).toBeNull();
-    expect(findButton(dialog, 'Save configuration')).toBeUndefined();
-    expect(findButton(dialog, 'Preview sync')).toBeUndefined();
-    const form = dialog.querySelector('form');
-    if (!form) throw new Error('Missing configuration form');
-    flushSync(() => form.requestSubmit());
-    expect(replace).not.toHaveBeenCalled();
-
-    click(dialog, 'Use Public access');
-    expect(dialog.textContent).not.toContain('team_app');
+    await vi.waitFor(() => expect(labelledControl(dialog, 'Access')?.textContent).toContain('GitHub App'));
+    expect(selector(dialog, 'Connection').value).toBe('team_app');
+    expect(dialog.textContent).toContain('The saved connection is not in the inventory.');
+    fill(dialog, 'Name', 'Renamed skills');
     click(dialog, 'Save configuration');
     await vi.waitFor(() => expect(dialog.textContent).toContain('Configuration saved'));
     expect(replace).toHaveBeenCalledExactlyOnceWith(source.id, {
-      name: source.name, type: 'github', expected_configuration_version: 1, config: source.config
+      name: 'Renamed skills', type: 'github', expected_configuration_version: 1,
+      config: { ...source.config, access: { type: 'github_app', connection_id: 'team_app' } }
     });
-    await expect(api.get(source.id)).resolves.toMatchObject({ configuration_version: 2, config: source.config });
-    click(dialog, 'Done');
-    expect(findButton(target, 'Preview sync for Team skills')).toBeDefined();
+
+    chooseAccess(dialog, 'Public');
+    expect(labelledControl(dialog, 'Connection')).toBeUndefined();
+    click(dialog, 'Save configuration');
+    await vi.waitFor(() => expect(dialog.textContent).toContain('Configuration saved'));
+    expect(replace).toHaveBeenLastCalledWith(source.id, {
+      name: 'Renamed skills', type: 'github', expected_configuration_version: 2, config: source.config
+    });
+    await expect(api.get(source.id)).resolves.toMatchObject({ configuration_version: 3, config: source.config });
   } finally {
     state.dispose();
     await unmount(screen);
@@ -286,9 +367,43 @@ it('shows stored GitHub App access read-only and allows a Public replacement', a
   }
 });
 
-it('shows an unchanged snapshot without offering publication', async (): Promise<void> => {
+it('rotates a saved connection without pre-filling or retaining either entered key', async (): Promise<void> => {
+  const api = new InMemoryGitHubAppConnections([storedGitHubAppConnection]);
+  const rotate = vi.spyOn(api, 'rotateKey');
+  const connections = new GitHubAppConnectionsState(api);
+  const state = new SkillSourcesState(new InMemorySkillSources(), interpretSkillSourceError, new InMemorySkillSourceSync(), interpretSkillSourceSyncError);
+  const target = document.createElement('div');
+  document.body.append(target);
+  const screen = mountScreen(target, state, connections);
+  try {
+    await connections.refresh();
+    flushSync();
+    click(target, 'GitHub App connections');
+    const manager = openDialog(target, 'GitHub App connections');
+    click(manager, 'Rotate key for Team GitHub App');
+    expect(labelledControl(manager, 'Private key (PEM)')).toHaveProperty('value', '');
+    fill(manager, 'Private key (PEM)', 'discarded key');
+    click(manager, 'Cancel');
+    expect(rotate).not.toHaveBeenCalled();
+    click(manager, 'Rotate key for Team GitHub App');
+    expect(labelledControl(manager, 'Private key (PEM)')).toHaveProperty('value', '');
+
+    fill(manager, 'Private key (PEM)', 'replacement key');
+    click(manager, 'Replace private key');
+    await vi.waitFor(() => expect(manager.textContent).toContain('GitHub App private key replaced.'));
+    expect(rotate).toHaveBeenCalledExactlyOnceWith(storedGitHubAppConnection.id, { private_key: 'replacement key' }, expect.any(AbortSignal));
+    expect(labelledControl(manager, 'Private key (PEM)')).toBeUndefined();
+  } finally {
+    connections.dispose();
+    state.dispose();
+    await unmount(screen);
+    target.remove();
+  }
+});
+
+it('previews standalone sync for a GitHub App source without offering publication of an unchanged snapshot', async (): Promise<void> => {
   const source = storedSkillSource();
-  const api = new InMemorySkillSources([source]);
+  const api = new InMemorySkillSources([{ ...source, config: { ...source.config, access: { type: 'github_app', connection_id: 'team_app' } } }]);
   const sync = new InMemorySkillSourceSync();
   sync.status = {
     configuration_version: 1,
@@ -300,7 +415,7 @@ it('shows an unchanged snapshot without offering publication', async (): Promise
   const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
-  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  const screen = mountScreen(target, state);
   try {
     await state.refreshList();
     flushSync();
@@ -333,7 +448,7 @@ it('reviews the saved source in a separate modal and requires explicit removal b
   const state = new SkillSourcesState(api, interpretSkillSourceError, sync, interpretSkillSourceSyncError);
   const target = document.createElement('div');
   document.body.append(target);
-  const screen = mount(SkillSourcesScreen, { target, props: { state } });
+  const screen = mountScreen(target, state);
   try {
     await state.refreshList();
     flushSync();

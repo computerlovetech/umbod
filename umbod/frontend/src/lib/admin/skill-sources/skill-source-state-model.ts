@@ -10,14 +10,15 @@ export type SkillSourceDraft = Readonly<{
 }>;
 
 export type SkillSourceField = keyof SkillSourceDraft;
-export type EditableSkillSourceField = Exclude<SkillSourceField, 'access' | 'connection_id'>;
+export type EditableSkillSourceField = Exclude<SkillSourceField, 'access'>;
 export type FieldIssues = Readonly<Partial<Record<SkillSourceField, string>>>;
 
 export type SkillSourceIssues = { readonly kind: 'invalid'; readonly fields: FieldIssues; readonly unmapped: boolean };
 
 export type RepositoryCheckCode =
   | 'access_denied' | 'ref_not_found' | 'directory_not_found' | 'unsupported_access' | 'source_limit_exceeded'
-  | 'source_unavailable' | 'upstream_rate_limited' | 'upstream_timed_out';
+  | 'source_unavailable' | 'upstream_rate_limited' | 'upstream_timed_out'
+  | 'connection_not_configured' | 'github_app_connection_not_found';
 
 export type RepositoryCheckFailure = Readonly<{
   kind: 'repository';

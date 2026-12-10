@@ -1,20 +1,32 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import type { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
   import type { EditableSkillSourceField } from '#lib/admin/skill-sources/skill-source-state-model.js';
   import type { SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import LoadingButton from '#lib/components/admin/shared/LoadingButton.svelte';
+  import Select from '#lib/components/admin/shared/Select.svelte';
   import GitHubIcon from '#lib/components/shared/GitHubIcon.svelte';
   import TextField from '#lib/components/shared/TextField.svelte';
 
-  let { form, state, dialogTitleId, close, focusStep }: {
+  let { form, state, connections, dialogTitleId, close, focusStep }: {
     form: Extract<SkillSourcesState['screen'], { kind: 'form' }>;
     state: SkillSourcesState;
+    connections: GitHubAppConnectionsState;
     dialogTitleId: string;
     close: () => void;
     focusStep: () => Promise<void>;
   } = $props();
   const id = $props.id();
+  const accessOptions = [
+    { value: 'public', label: 'Public' },
+    { value: 'github_app', label: 'GitHub App' }
+  ] as const;
+
+  function chooseConnection(id: string): void {
+    const connection = connections.connection(id);
+    if (connection) state.chooseConnection(connection);
+  }
 
   function focusNameWhenReady(fields: HTMLFieldSetElement): void {
     const dialog = fields.closest('dialog[open]');
@@ -88,28 +100,43 @@
         {@render textField('ref', 'Git ref', state.issues?.fields.ref)}
         {@render textField('directory', 'Directory', state.issues?.fields.directory)}
         <div>
-          <dl class="access-details">
-            <div><dt>Access</dt><dd>{form.draft.access === 'github_app' ? 'GitHub App (unsupported)' : 'Public'}</dd></div>
-            {#if form.draft.access === 'github_app'}
-              <div><dt>Connection ID</dt><dd>{form.draft.connection_id}</dd></div>
-            {/if}
-          </dl>
-          {#if form.draft.access === 'github_app'}
-            <Button type="button" variant="secondary" onclick={state.usePublicAccess}>Use Public access</Button>
-          {/if}
-          {#if state.issues?.fields.access || state.issues?.fields.connection_id}
-            <p class="field-error" role="alert">{state.issues.fields.access ?? state.issues.fields.connection_id}</p>
+          <Select id={`${id}-access`} label="Access" options={accessOptions} value={form.draft.access} onchange={state.changeAccess}
+            disabled={state.pending !== null} invalid={Boolean(state.issues?.fields.access)} describedBy={state.issues?.fields.access ? `${id}-access-error` : undefined} />
+          {#if state.issues?.fields.access}
+            <p class="field-error" id={`${id}-access-error`} role="alert">{state.issues.fields.access}</p>
           {/if}
         </div>
+        {#if form.draft.access === 'github_app'}
+          {@const issue = state.issues?.fields.connection_id}
+          {@const options = connections.options(form.draft.repository_url, form.draft.connection_id)}
+          <div>
+            <Select id={`${id}-connection`} label="Connection" {options}
+              value={form.draft.connection_id} onchange={chooseConnection} disabled={state.pending !== null}
+              invalid={Boolean(issue)} describedBy={`${id}-connection-message`} />
+            <div id={`${id}-connection-message`}>
+              {#if issue}<p class="field-error" role="alert">{issue}</p>{/if}
+              {#if connections.listStatus === 'loading'}
+                <p class="field-help" role="status">Loading connections…</p>
+              {:else if connections.listStatus === 'failed'}
+                <p class="field-help" role="alert">Could not load GitHub App connections.</p>
+                <Button variant="secondary" onclick={connections.refresh}>Retry loading connections</Button>
+              {:else if form.draft.connection_id && options.some((option) => option.value === form.draft.connection_id && option.disabled)}
+                <p class="field-help">The saved connection is not in the inventory. Choose another connection to replace it.</p>
+              {:else if !options.some((option) => !option.disabled)}
+                <p class="field-help">No matching connection. Create one in GitHub App connections.</p>
+              {/if}
+            </div>
+          </div>
+        {/if}
       </fieldset>
       <div class="actions">
         <Button type="button" variant="secondary" disabled={!state.canDismiss} onclick={close}>{form.feedback.kind === 'saved' ? 'Done' : 'Cancel'}</Button>
-        {#if form.setup && form.feedback.kind !== 'uncertain' && form.draft.access === 'public'}
+        {#if form.setup && form.feedback.kind !== 'uncertain'}
           {#if form.target.kind === 'create'}
             <Button type="button" variant="secondary" disabled={!state.canCheck} onclick={state.validate}>Check configuration</Button>
           {/if}
           <LoadingButton type="submit" loading={state.pending === 'save' || state.pending === 'validate'} disabled={form.target.kind === 'create' ? !state.canCheck : !state.canSave} label="Save source & preview" loadingLabel={state.pending === 'validate' ? 'Checking configuration' : 'Saving configuration'} />
-        {:else if form.target.kind === 'edit' && form.draft.access === 'public'}
+        {:else if form.target.kind === 'edit'}
           <LoadingButton type="submit" loading={state.pending === 'save'} disabled={!state.canSave} label={form.setup ? 'Save source & preview' : 'Save configuration'} loadingLabel="Saving configuration" />
         {/if}
       </div>
@@ -117,12 +144,13 @@
   {/if}
 </div>
 
-{#snippet textField(field: EditableSkillSourceField, label: string, message: string | undefined, placeholder?: string)}
+{#snippet textField(field: Exclude<EditableSkillSourceField, 'connection_id'>, label: string, message: string | undefined, placeholder?: string)}
+  {@const descriptionId = `${id}-${field}-description`}
   <div>
-    <TextField id={`${id}-${field}`} {label} {placeholder} value={form.draft[field]} data-skill-source-name={field === 'name' ? '' : undefined} aria-invalid={Boolean(message)} aria-describedby={message ? `${id}-${field}-error` : undefined}
+    <TextField id={`${id}-${field}`} {label} {placeholder} value={form.draft[field]} data-skill-source-name={field === 'name' ? '' : undefined} aria-invalid={Boolean(message)} aria-describedby={message ? descriptionId : undefined}
       oninput={(event: Event & { currentTarget: HTMLInputElement }) => state.change(field, event.currentTarget.value)} />
     {#if message}
-      <p class="field-error" id={`${id}-${field}-error`} role="alert">{message}</p>
+      <p class="field-error" id={descriptionId} role="alert">{message}</p>
     {/if}
   </div>
 {/snippet}
@@ -132,9 +160,7 @@
   .actions { display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; }
   form { margin-top: 1rem; }
   fieldset { display: grid; gap: .875rem; border: 0; margin: 0 0 1rem; min-width: 0; padding: 0; }
-  .access-details { display: grid; gap: .375rem; margin: 0 0 .5rem; overflow-wrap: anywhere; }
-  .access-details div { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
-  .access-details dt { font-weight: 600; }
-  .access-details dd { margin: 0; }
-  .field-error { color: var(--admin-danger-text); font-size: .8125rem; margin: .3rem 0 0; }
+  .field-error, .field-help { font-size: .8125rem; margin: .3rem 0 0; }
+  .field-error { color: var(--admin-danger-text); }
+  .field-help { color: var(--admin-muted); }
 </style>

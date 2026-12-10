@@ -21,6 +21,8 @@ import { McpEndpointSetupRoute } from '../mcp-endpoint-setup-api';
 import type { McpEndpointSetup } from '../mcp-endpoint-setup';
 import { SkillGrantsRoute } from '../skill-grants/http-route.js';
 import type { GroupSkillGrants } from '../skill-grants/port.js';
+import { GitHubAppConnectionsRoute } from '../skill-sources/github-app-connections-route.js';
+import type { GitHubAppConnections } from '../skill-sources/github-app-connections-port.js';
 import { SkillSourcesRoute } from '../skill-sources/http-route';
 import type { SkillSources } from '../skill-sources/port';
 import type { SkillSourceSync } from '../skill-sources/sync-port.js';
@@ -46,6 +48,7 @@ export class AdminApi {
   readonly portableConnectors: PortableConnectors;
   readonly openApiConnectors: OpenApiConnectorsApi;
   readonly mcpEndpointSetup: McpEndpointSetup;
+  readonly gitHubAppConnections: GitHubAppConnections;
   readonly skillSources: SkillSources & SkillSourceSync;
   readonly skillGrants: GroupSkillGrants;
 
@@ -68,6 +71,7 @@ export class AdminApi {
     this.portableConnectors = new PortableConnectorsRoute(transport);
     this.openApiConnectors = new OpenApiConnectorsApi(transport);
     this.mcpEndpointSetup = new McpEndpointSetupRoute(transport);
+    this.gitHubAppConnections = new GitHubAppConnectionsRoute(transport);
     this.skillSources = new SkillSourcesRoute(transport);
     this.skillGrants = new SkillGrantsRoute(transport);
   }

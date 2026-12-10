@@ -104,6 +104,16 @@ def _create(client: TestClient) -> str:
     return response.headers["Location"]
 
 
+def test_skill_source_persists_its_github_app_connection_reference(client: TestClient) -> None:
+    access = {"type": "github_app", "connection_id": "team-skills"}
+    created = client.post(SOURCES, json=_github_source(access=access))
+
+    assert created.status_code == 201
+    source = client.get(created.headers["Location"])
+    assert source.status_code == 200
+    assert source.json()["config"]["access"] == access
+
+
 def test_discovery_only_advertises_github(client: TestClient) -> None:
     response = client.get(TYPES)
     assert response.status_code == 200

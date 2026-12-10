@@ -1,4 +1,5 @@
-import type { SkillSource, SkillSourceType } from './domain/schemas.js';
+import type { GitHubAppConnection } from './domain/github-app-connection-schemas.js';
+import { repositoryIdentity, type SkillSource, type SkillSourceType } from './domain/schemas.js';
 import type { SkillSources } from './port.js';
 import type { InterpretSkillSourceSyncError, SyncAccessLoss } from './skill-source-sync-errors.js';
 import { SkillSourceSyncState } from './skill-source-sync-state.svelte.js';
@@ -63,10 +64,6 @@ function editorFrom(row: SkillSourceRow, feedback: Feedback, setup: boolean): Fo
   };
 }
 
-export function supportsSkillSync(row: SkillSourceRow): boolean {
-  return row.draft.access === 'public';
-}
-
 export class SkillSourcesState {
   readonly sync: SkillSourceSyncState;
   #inventory = $state.raw<Inventory>({ kind: 'loading' });
@@ -102,12 +99,12 @@ export class SkillSourcesState {
   }
   get canCheck(): boolean {
     const form = this.#screen;
-    return form.kind === 'form' && form.target.kind === 'create' && form.draft.access === 'public'
+    return form.kind === 'form' && form.target.kind === 'create'
       && form.feedback.kind !== 'uncertain' && this.pending === null;
   }
   get canSave(): boolean {
     const form = this.#screen;
-    if (form.kind !== 'form' || form.draft.access !== 'public' || this.pending || ['conflict', 'missing'].includes(form.feedback.kind)) return false;
+    if (form.kind !== 'form' || this.pending || ['conflict', 'missing'].includes(form.feedback.kind)) return false;
     if (form.target.kind === 'create' && form.target.check.kind !== 'checked') return false;
     if (form.feedback.kind !== 'uncertain') return true;
     return form.target.kind === 'edit' && form.feedback.checked?.revision === form.target.revision;
@@ -187,7 +184,7 @@ export class SkillSourcesState {
   openSync = (id: string): void => {
     if (this.#blocked() || this.#screen.kind !== 'list' || this.#inventory.kind !== 'ready') return;
     const source = this.#inventory.items.find((item) => item.id === id);
-    if (!source || !supportsSkillSync(source)) return;
+    if (!source) return;
     this.#notice = '';
     this.#setScreen({ kind: 'sync', source });
   };
@@ -274,16 +271,29 @@ export class SkillSourcesState {
     const target = form.target.kind === 'create'
       ? { ...form.target, check: form.target.check.kind === 'invalid' ? this.#clearField(form.target.check, field) : { kind: 'unchecked' as const } }
       : form.target;
-    this.#setScreen({ ...form, target, draft: { ...form.draft, [field]: value }, feedback: this.#feedbackAfterChange(form.feedback, field) });
+    const draft = { ...form.draft, [field]: value };
+    if (field === 'repository_url' && repositoryIdentity(value) !== repositoryIdentity(form.draft.repository_url)) {
+      draft.connection_id = '';
+    }
+    this.#setScreen({ ...form, target, draft, feedback: this.#feedbackAfterChange(form.feedback, field) });
   }
 
-  usePublicAccess = (): void => {
+  chooseConnection = (connection: GitHubAppConnection): void => {
     const form = this.#screen;
-    if (this.#blocked() || form.kind !== 'form' || form.draft.access !== 'github_app' || form.feedback.kind === 'missing') return;
-    this.#setScreen({
-      ...form, draft: { ...form.draft, access: 'public', connection_id: '' },
-      feedback: this.#feedbackAfterChange(form.feedback, 'access')
-    });
+    if (form.kind !== 'form' || form.draft.access !== 'github_app') return;
+    const repository = repositoryIdentity(form.draft.repository_url);
+    if (repository && repository !== repositoryIdentity(connection.repository_url)) return;
+    if (!repository) this.change('repository_url', connection.repository_url);
+    this.change('connection_id', connection.id);
+  };
+
+  changeAccess = (access: string): void => {
+    if (access !== 'public' && access !== 'github_app') return;
+    const form = this.#screen;
+    if (this.#blocked() || form.kind !== 'form' || form.draft.access === access || form.feedback.kind === 'missing') return;
+    const target = form.target.kind === 'create' ? { ...form.target, check: { kind: 'unchecked' as const } } : form.target;
+    const feedback = form.feedback.kind === 'invalid' ? { kind: 'none' as const } : this.#feedbackAfterChange(form.feedback, 'access');
+    this.#setScreen({ ...form, target, draft: { ...form.draft, access }, feedback });
   };
 
   validate = async (): Promise<void> => {
@@ -417,7 +427,6 @@ export class SkillSourcesState {
   #clearField(issues: SkillSourceIssues, field: keyof SkillSourceDraft): SkillSourceIssues {
     const fields = { ...issues.fields };
     delete fields[field];
-    if (field === 'access') delete fields.connection_id;
     return { ...issues, fields };
   }
 

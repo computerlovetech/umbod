@@ -46,7 +46,9 @@ if TYPE_CHECKING:
     from umbod.infrastructure.mcp_client.client import is_mcp_client_error
     from umbod.infrastructure.mcp_endpoint_access import open_anonymous_mcp_initialization
     from umbod.infrastructure.mcp_registry import open_official_mcp_registry
-    from umbod.infrastructure.skills.composition import open_public_github_skill_reader
+    from umbod.infrastructure.key_value.encrypted_file import create_encrypted_file_key_value
+    from umbod.infrastructure.skills.composition import open_github_skill_reader
+    from umbod.infrastructure.skills.github_app_secrets import create_github_app_private_key_store
     from umbod.infrastructure.skills.extension_format import to_extension_skill
     from umbod.infrastructure.metrics.mcp.composition import create_mcp_metrics
     from umbod.infrastructure.metrics.rest.composition import (
@@ -126,7 +128,9 @@ __all__ = [
     "is_mcp_client_error",
     "open_anonymous_mcp_initialization",
     "open_official_mcp_registry",
-    "open_public_github_skill_reader",
+    "create_encrypted_file_key_value",
+    "create_github_app_private_key_store",
+    "open_github_skill_reader",
     "to_extension_skill",
     "create_mcp_metrics",
     "create_rest_metrics_recorder",
@@ -231,7 +235,9 @@ _EXPORTS: dict[str, str] = {
     "is_mcp_client_error": ".mcp_client.client",
     "open_anonymous_mcp_initialization": ".mcp_endpoint_access",
     "open_official_mcp_registry": ".mcp_registry",
-    "open_public_github_skill_reader": ".skills.composition",
+    "create_encrypted_file_key_value": ".key_value.encrypted_file",
+    "create_github_app_private_key_store": ".skills.github_app_secrets",
+    "open_github_skill_reader": ".skills.composition",
     "to_extension_skill": ".skills.extension_format",
     "create_mcp_metrics": ".metrics.mcp.composition",
     "create_rest_metrics_recorder": ".metrics.rest.composition",

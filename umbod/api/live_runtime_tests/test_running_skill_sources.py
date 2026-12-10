@@ -8,7 +8,7 @@ from conftest import RuntimeEndpoints
 
 
 @pytest.mark.asyncio
-async def test_running_skill_sources_reject_unsupported_access_before_persisting(
+async def test_running_skill_sources_reject_an_unconfigured_github_app_connection(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     path = "/api/admin/skill-sources"
@@ -35,12 +35,48 @@ async def test_running_skill_sources_reject_unsupported_access_before_persisting
             ).status_code == 403
             rejection = await api.post(url, json=command, headers=admin)
             assert rejection.status_code == 422
-            assert rejection.json() == {"detail": {"code": "unsupported_access"}}
+            assert rejection.json() == {"detail": {"code": "connection_not_configured"}}
 
         saved = await api.get(secondary_api + path, headers=admin)
 
     assert saved.status_code == 200
     assert all(item["name"] != name for item in saved.json()["items"])
+
+
+@pytest.mark.asyncio
+async def test_running_github_app_connection_routes_require_an_administrator(
+    runtime_endpoints: RuntimeEndpoints,
+) -> None:
+    endpoint = (
+        runtime_endpoints.api_base_url
+        + "/api/admin/skill-source-github-app-connections"
+    )
+    member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
+    admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
+    probe = "invalid-github-app-secret-probe"
+    command = {
+        "name": "Private skills",
+        "repository_url": "https://github.com/acme/private-skills",
+        "repository_id": 101,
+        "app_id": 202,
+        "installation_id": 303,
+        "private_key": probe,
+    }
+
+    async with httpx.AsyncClient(timeout=10) as api:
+        assert (await api.get(endpoint)).status_code == 401
+        assert (await api.get(endpoint, headers=member)).status_code == 403
+        assert (
+            await api.post(endpoint, headers=member, json=command)
+        ).status_code == 403
+        denied = await api.post(endpoint, headers=admin, json=command)
+        assert denied.status_code == 422
+        assert probe not in denied.text
+        listed = await api.get(endpoint, headers=admin)
+
+    assert listed.status_code == 200
+    assert listed.headers["Cache-Control"] == "no-store"
+    assert listed.json() == {"items": []}
 
 
 @pytest.mark.asyncio

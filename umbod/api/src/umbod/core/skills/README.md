@@ -14,6 +14,11 @@ description: Transport-independent Agent Skills, snapshot publication, and group
 - [Configuration](./configuration.py) — Typed source definitions, GitHub access references, and configuration revisions.
 - [Schema](./schema.py) — Backend-neutral storage for source definitions and their revisions.
 - [Configuration store](./store.py) — Persist revision-checked settings and clear grants when a source changes Git selector or is deleted.
+- [GitHub App connections](./github_app_connections.py) — Repository bindings, protected key values, and connection outcomes.
+- [GitHub App ports](./github_app_ports.py) — Manage connection metadata, read credentials, and verify an installation.
+- [Private-key port](./github_app_private_key_port.py) — Read and write a connection’s private key by its opaque ID.
+- [Connection schema](./github_app_schema.py) — Persist public connection metadata separately from its private key.
+- [Connection store](./github_app_store.py) — Keep connection references stable across key rotation.
 - [Sync](./sync.py) — Read one revision and compute a review diff without changing the last publication.
 - [Snapshot schema](./snapshot_schema.py) — Store candidate and publication bytes independently from the source definition.
 - [Snapshot store](./snapshot_store.py) — Stage previews and publish approved snapshots while pruning grants for removed skills.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { repositoryAccessMessages } from '#lib/admin/skill-sources/skill-source-state-errors.js';
   import type { SkillSourceSyncState } from '#lib/admin/skill-sources/skill-source-sync-state.svelte.js';
 
   let { view }: { view: SkillSourceSyncState['view'] } = $props();
@@ -9,8 +10,7 @@
     candidate_not_pending: 'This preview is no longer available. Check status and create a new preview.',
     storage_unavailable: 'Skill source storage is unavailable. Try again later.',
     source_unavailable: 'The GitHub repository could not be reached. Check the configuration or try again.',
-    access_denied: 'GitHub denied access to this repository. Check that the repository is public.',
-    unsupported_access: 'This source does not support public GitHub sync.',
+    ...repositoryAccessMessages,
     source_limit_exceeded: 'The repository or skill directory exceeds the sync limits.',
     ref_not_found: 'The saved Git ref was not found.',
     directory_not_found: 'The saved directory was not found at this Git ref.',

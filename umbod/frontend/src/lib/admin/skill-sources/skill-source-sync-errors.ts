@@ -6,7 +6,7 @@ const syncError = z.object({
     'source_not_found', 'stale_preview', 'candidate_not_pending', 'storage_unavailable',
     'source_unavailable', 'access_denied', 'unsupported_access', 'source_limit_exceeded',
     'ref_not_found', 'directory_not_found', 'invalid_skill', 'duplicate_skill_name',
-    'upstream_rate_limited', 'upstream_timed_out'
+    'upstream_rate_limited', 'upstream_timed_out', 'connection_not_configured', 'github_app_connection_not_found'
   ]) })
 });
 

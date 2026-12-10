@@ -1,16 +1,26 @@
 from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime, timedelta
 from hashlib import sha1
+from json import loads
 from typing import Literal
 from urllib.parse import quote
 
 import httpx
+import jwt
 import pytest
-from pydantic import JsonValue
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from pydantic import JsonValue, SecretStr
 
 from umbod.core.skills.configuration import (
     GitHubAppRepositoryAccess,
     GitHubSourceConfig,
     PublicRepositoryAccess,
+)
+from umbod.core.skills.github_app_connections import (
+    GitHubAppConnectionDefinition,
+    GitHubAppConnectionFailure,
+    GitHubAppCredentials,
 )
 from umbod.core.skills.ports import SkillSourceAccessChecker, SkillSourceReader
 from umbod.core.skills.sources import (
@@ -19,7 +29,7 @@ from umbod.core.skills.sources import (
     SkillSourceSnapshot,
 )
 from umbod.infrastructure.http.httpx_client import HttpxClientProxy
-from umbod.infrastructure.skills import PublicGitHubSkillSourceReader
+from umbod.infrastructure.skills import GitHubSkillSourceReader
 
 _REPO = "Owner/repo"
 _REF = "release/v1#canary"
@@ -33,6 +43,14 @@ _SKILL_MD = (
     b"\xef\xbb\xbf---\r\nname: build\r\ndescription: Build things\r\n---\r\nbody\r\n"
 )
 _UNTRUSTED_URL = "https://untrusted.invalid/ignored"
+_CONNECTION_ID = "private-repo"
+_REPOSITORY_ID = 101
+_APP_ID = 202
+_INSTALLATION_ID = 303
+_TOKEN_URL = (
+    f"https://api.github.com/app/installations/{_INSTALLATION_ID}/access_tokens"
+)
+_INSTALLATION_TOKEN = "synthetic-installation-token"
 
 
 def _source(directory: str = "skills") -> GitHubSourceConfig:
@@ -79,12 +97,18 @@ def _blob(path: str, content: bytes, mode: str = "100644") -> dict[str, JsonValu
 
 class FakeGitHub:
     def __init__(self) -> None:
+        self.connections: dict[str, GitHubAppCredentials] = {}
         self.requests: list[httpx.Request] = []
         self.routes: dict[
             str, httpx.Response | Callable[[httpx.Request], httpx.Response]
         ] = {
             _RESOLVE: _repo_commit(),
         }
+
+    async def credentials(
+        self, connection_id: str
+    ) -> GitHubAppCredentials | GitHubAppConnectionFailure:
+        return self.connections.get(connection_id, GitHubAppConnectionFailure.NOT_FOUND)
 
     def send(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -110,8 +134,8 @@ class FakeGitHub:
         self, source: GitSkillSource
     ) -> SkillSourceSnapshot | SkillSourceReadFailure:
         async with self.client() as client:
-            reader: SkillSourceReader = PublicGitHubSkillSourceReader(
-                HttpxClientProxy(client)
+            reader: SkillSourceReader = GitHubSkillSourceReader(
+                HttpxClientProxy(client), self
             )
             return await reader.read_snapshot(source)
 
@@ -119,8 +143,8 @@ class FakeGitHub:
         self, config: GitHubSourceConfig
     ) -> Literal[True] | SkillSourceReadFailure:
         async with self.client() as client:
-            checker: SkillSourceAccessChecker = PublicGitHubSkillSourceReader(
-                HttpxClientProxy(client)
+            checker: SkillSourceAccessChecker = GitHubSkillSourceReader(
+                HttpxClientProxy(client), self
             )
             return await checker.verify_access(config)
 
@@ -296,19 +320,272 @@ async def test_other_422_response_does_not_claim_ref_is_missing() -> None:
     assert len(github_api.requests) == 1
 
 
-@pytest.mark.asyncio
-async def test_github_app_access_is_rejected_without_a_request() -> None:
-    github_api = FakeGitHub()
-    config = _source().model_copy(
-        update={
-            "access": GitHubAppRepositoryAccess(
-                type="github_app", connection_id="example"
-            )
-        }
+def _private_source(
+    connection_id: str = _CONNECTION_ID, repository: str = _REPO
+) -> GitHubSourceConfig:
+    return GitHubSourceConfig(
+        repository_url=f"https://github.com/{repository}",
+        ref=_REF,
+        directory="skills",
+        access=GitHubAppRepositoryAccess(
+            type="github_app", connection_id=connection_id
+        ),
     )
 
-    assert await github_api.read(config) is SkillSourceReadFailure.UNSUPPORTED_ACCESS
-    assert not github_api.requests
+
+def _installation_token_response(**fields: JsonValue) -> httpx.Response:
+    return httpx.Response(
+        201,
+        json={
+            "token": _INSTALLATION_TOKEN,
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            "permissions": {"contents": "read", "metadata": "read"},
+            **fields,
+        },
+    )
+
+
+@pytest.fixture(scope="module")
+def app_signing_key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def private_github(app_signing_key: rsa.RSAPrivateKey) -> FakeGitHub:
+    github = FakeGitHub()
+    private_key = app_signing_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    github.connections[_CONNECTION_ID] = GitHubAppCredentials(
+        GitHubAppConnectionDefinition(
+            name="Internal skills",
+            repository_url=f"https://github.com/{_REPO}",
+            repository_id=_REPOSITORY_ID,
+            app_id=_APP_ID,
+            installation_id=_INSTALLATION_ID,
+        ),
+        SecretStr(private_key.decode()),
+    )
+    github.routes[_TOKEN_URL] = _installation_token_response()
+    github.routes[_API] = httpx.Response(
+        200, json={"id": _REPOSITORY_ID, "private": True}
+    )
+    return github
+
+
+@pytest.mark.asyncio
+async def test_github_app_verifies_private_directory_without_fetching_blobs(
+    private_github: FakeGitHub,
+) -> None:
+    private_github.routes[_TOKEN_URL] = _installation_token_response(
+        permissions={"contents": "read"}, repositories=[{"id": _REPOSITORY_ID}]
+    )
+    private_github.routes[_LIST] = _tree(
+        _directory("skills"), _blob("skills/SKILL.md", _SKILL_MD)
+    )
+
+    assert await private_github.verify_access(_private_source()) is True
+    assert [str(request.url) for request in private_github.requests] == [
+        _TOKEN_URL,
+        _API,
+        _RESOLVE,
+        _LIST,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_github_app_reads_private_snapshot_with_scoped_installation_token(
+    private_github: FakeGitHub, app_signing_key: rsa.RSAPrivateKey
+) -> None:
+    entrypoint = _blob("skills/SKILL.md", _SKILL_MD)
+    supporting_content = b"\x00\xff"
+    supporting_file = _blob("skills/data.bin", supporting_content)
+    private_github.routes[_LIST] = _tree(
+        _directory("skills"), entrypoint, supporting_file
+    )
+    entrypoint_url = f"{_API}/git/blobs/{entrypoint['sha']}"
+    supporting_url = f"{_API}/git/blobs/{supporting_file['sha']}"
+    private_github.routes[entrypoint_url] = httpx.Response(200, content=_SKILL_MD)
+    private_github.routes[supporting_url] = httpx.Response(
+        200, content=supporting_content
+    )
+
+    snapshot = await private_github.read(_private_source())
+
+    assert isinstance(snapshot, SkillSourceSnapshot)
+    assert snapshot.commit_id == _COMMIT
+    (skill,) = snapshot.skills
+    assert (skill.name, skill.skill_md) == ("build", _SKILL_MD)
+    (file,) = skill.files
+    assert (file.path, file.content) == ("data.bin", supporting_content)
+    assert [
+        (request.method, str(request.url)) for request in private_github.requests
+    ] == [
+        ("POST", _TOKEN_URL),
+        ("GET", _API),
+        ("GET", _RESOLVE),
+        ("GET", _LIST),
+        ("GET", entrypoint_url),
+        ("GET", supporting_url),
+    ]
+    token_request, *api_requests = private_github.requests
+    assert loads(token_request.content) == {
+        "repository_ids": [_REPOSITORY_ID],
+        "permissions": {"contents": "read"},
+    }
+    scheme, app_jwt = token_request.headers["authorization"].split(" ", 1)
+    assert scheme == "Bearer"
+    claims = jwt.decode(
+        app_jwt,
+        app_signing_key.public_key(),
+        algorithms=["RS256"],
+        issuer=str(_APP_ID),
+        options={"require": ["iss", "iat", "exp"]},
+    )
+    assert 0 < claims["exp"] - claims["iat"] <= 600
+    for request in api_requests:
+        assert request.headers["authorization"] == f"Bearer {_INSTALLATION_TOKEN}"
+    for request in api_requests[-2:]:
+        assert request.headers["accept"] == "application/vnd.github.raw+json"
+    for request in private_github.requests:
+        assert not {"cookie", "proxy-authorization"} & request.headers.keys()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "config,expected",
+    [
+        (
+            _private_source(connection_id="unknown"),
+            SkillSourceReadFailure.CONNECTION_NOT_CONFIGURED,
+        ),
+        (
+            _private_source(repository="Owner/other"),
+            SkillSourceReadFailure.ACCESS_DENIED,
+        ),
+    ],
+    ids=["unknown-alias", "repository-mismatch"],
+)
+async def test_github_app_rejects_unbound_sources_without_a_request(
+    private_github: FakeGitHub,
+    config: GitHubSourceConfig,
+    expected: SkillSourceReadFailure,
+) -> None:
+    assert await private_github.verify_access(config) is expected
+    assert await private_github.read(config) is expected
+    assert not private_github.requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 403, 404, 422])
+async def test_github_app_installation_denial_stops_before_repository_access(
+    private_github: FakeGitHub, status: int
+) -> None:
+    private_github.routes[_TOKEN_URL] = httpx.Response(status)
+
+    assert (
+        await private_github.verify_access(_private_source())
+        is SkillSourceReadFailure.ACCESS_DENIED
+    )
+    assert [str(request.url) for request in private_github.requests] == [_TOKEN_URL]
+
+
+@pytest.mark.asyncio
+async def test_github_app_wrong_repository_id_blocks_ref_lookup(
+    private_github: FakeGitHub,
+) -> None:
+    private_github.routes[_API] = httpx.Response(
+        200, json={"id": _REPOSITORY_ID + 1, "private": True}
+    )
+
+    assert (
+        await private_github.read(_private_source())
+        is SkillSourceReadFailure.ACCESS_DENIED
+    )
+    assert [str(request.url) for request in private_github.requests] == [
+        _TOKEN_URL,
+        _API,
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", [_TOKEN_URL, _API], ids=["token", "repository"])
+async def test_github_app_never_follows_credentialed_redirects(
+    private_github: FakeGitHub, stage: str
+) -> None:
+    private_github.routes[stage] = httpx.Response(
+        307, headers={"Location": _UNTRUSTED_URL}
+    )
+
+    assert (
+        await private_github.read(_private_source())
+        is SkillSourceReadFailure.SOURCE_UNAVAILABLE
+    )
+    expected_requests = [_TOKEN_URL] if stage == _TOKEN_URL else [_TOKEN_URL, _API]
+    assert [
+        str(request.url) for request in private_github.requests
+    ] == expected_requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fields,expected",
+    [
+        ({"token": "invalid token"}, SkillSourceReadFailure.SOURCE_UNAVAILABLE),
+        (
+            {"expires_at": "2099-01-01T00:00:00"},
+            SkillSourceReadFailure.SOURCE_UNAVAILABLE,
+        ),
+        ({"expires_at": "2000-01-01T00:00:00Z"}, SkillSourceReadFailure.ACCESS_DENIED),
+        ({"permissions": {"metadata": "read"}}, SkillSourceReadFailure.ACCESS_DENIED),
+        ({"permissions": {"contents": "write"}}, SkillSourceReadFailure.ACCESS_DENIED),
+        (
+            {"permissions": {"contents": "read", "issues": "read"}},
+            SkillSourceReadFailure.ACCESS_DENIED,
+        ),
+        (
+            {"repositories": [{"id": _REPOSITORY_ID + 1}]},
+            SkillSourceReadFailure.ACCESS_DENIED,
+        ),
+        (
+            {"repositories": [{"id": _REPOSITORY_ID}, {"id": _REPOSITORY_ID + 1}]},
+            SkillSourceReadFailure.ACCESS_DENIED,
+        ),
+    ],
+    ids=[
+        "malformed-token",
+        "naive-expiry",
+        "expired",
+        "no-contents",
+        "write",
+        "extra-permission",
+        "wrong-repository",
+        "extra-repository",
+    ],
+)
+async def test_github_app_rejects_unusable_tokens_before_repository_access(
+    private_github: FakeGitHub,
+    fields: dict[str, JsonValue],
+    expected: SkillSourceReadFailure,
+) -> None:
+    private_github.routes[_TOKEN_URL] = _installation_token_response(**fields)
+
+    assert await private_github.read(_private_source()) is expected
+    assert [str(request.url) for request in private_github.requests] == [_TOKEN_URL]
+
+
+@pytest.mark.asyncio
+async def test_github_app_missing_ref_is_not_an_access_denial(
+    private_github: FakeGitHub,
+) -> None:
+    private_github.routes[_RESOLVE] = httpx.Response(404)
+
+    assert (
+        await private_github.read(_private_source())
+        is SkillSourceReadFailure.REF_NOT_FOUND
+    )
 
 
 @pytest.mark.asyncio

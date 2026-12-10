@@ -144,6 +144,41 @@ describe('Skill source administration state', (): void => {
     expect(editor(reopened).draft).toEqual(setup.source.draft);
   });
 
+  it('requires a new check after changing access mode or the GitHub App connection ID', async (): Promise<void> => {
+    const { api, state } = workspace();
+    const create = vi.spyOn(api, 'create');
+    await state.refreshList();
+    state.create();
+    state.chooseProvider('github');
+    state.change('name', 'Team skills');
+    state.change('repository_url', 'https://github.com/team/skills');
+    await state.validate();
+    expect(state.canSave).toBe(true);
+
+    state.changeAccess('github_app');
+    await state.save();
+    expect(create).not.toHaveBeenCalled();
+    await state.validate();
+    expect(state.issues?.fields.connection_id).toBeDefined();
+    state.changeAccess('public');
+    expect(state.issues).toBeUndefined();
+    state.changeAccess('github_app');
+    state.change('connection_id', 'team_app');
+    await state.validate();
+    expect(state.canSave).toBe(true);
+    state.change('connection_id', 'replacement_app');
+    expect(state.canSave).toBe(false);
+    await state.validate();
+    expect(state.canSave).toBe(true);
+    state.changeAccess('public');
+    expect(state.canSave).toBe(false);
+    await state.saveAndPreview();
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      name: 'Team skills', type: 'github',
+      config: { repository_url: 'https://github.com/team/skills', ref: 'main', directory: '.', access: { type: 'public' } }
+    });
+  });
+
   it.each([
     [422, 'access_denied'], [422, 'ref_not_found'], [422, 'directory_not_found'],
     [422, 'unsupported_access'], [422, 'source_limit_exceeded'], [502, 'source_unavailable'],

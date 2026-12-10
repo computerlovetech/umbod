@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { navigateToSignIn } from '#lib/admin/infrastructure/transport.js';
+  import type { GitHubAppConnectionsState } from '#lib/admin/skill-sources/github-app-connections-state.svelte.js';
   import type { SkillSourceType } from '#lib/admin/skill-sources/domain/schemas.js';
-  import { supportsSkillSync, type SkillSourceRow, type SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
+  import type { SkillSourceRow, SkillSourcesState } from '#lib/admin/skill-sources/skill-sources-state.svelte.js';
   import AdminRecordList from '#lib/components/admin/shared/AdminRecordList.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
@@ -13,16 +14,18 @@
   import PlusIcon from '#lib/components/shared/PlusIcon.svelte';
   import PageContainer from '#lib/components/shared/workspace/PageContainer.svelte';
   import { useWorkspaceSession } from '#lib/workspace/workspace-session-context.js';
+  import GitHubAppConnectionsDialog from './GitHubAppConnectionsDialog.svelte';
   import SkillSourceForm from './SkillSourceForm.svelte';
   import SkillSourceIdentity from './SkillSourceIdentity.svelte';
   import SkillSourceRevision from './SkillSourceRevision.svelte';
   import SkillSourceSetup from './SkillSourceSetup.svelte';
   import SkillSourceSyncPanel from './SkillSourceSyncPanel.svelte';
 
-  let { state }: { state: SkillSourcesState } = $props();
+  let { state, connections }: { state: SkillSourcesState; connections: GitHubAppConnectionsState } = $props();
   const session = useWorkspaceSession();
   const dialogTitleId = $props.id();
   const pageTitleId = `${dialogTitleId}-page`;
+  const connectionsButtonId = `${pageTitleId}-connections`;
   const deleteTitleId = `${dialogTitleId}-delete`;
   const deleteDescriptionId = `${deleteTitleId}-description`;
   const verifyDeleteId = `${deleteTitleId}-verify`;
@@ -96,6 +99,12 @@
     if (await state.publishSync(mode)) await focusAfterSync(id);
   }
 
+  async function closeConnections(): Promise<void> {
+    connections.close();
+    await tick();
+    document.getElementById(connectionsButtonId)?.focus({ preventScroll: true });
+  }
+
   async function closeEditor(): Promise<void> {
     if (!state.canDismiss) return;
     const screen = state.screen;
@@ -116,6 +125,9 @@
     <h1 id={pageTitleId} tabindex="-1" class="admin-title">Skill Sources</h1>
   {/snippet}
   {#snippet actions()}
+    {#if !state.access}
+      <Button id={connectionsButtonId} variant="secondary" onclick={connections.open}>GitHub App connections</Button>
+    {/if}
     {#if state.canCreate}
       <Button onclick={state.create}><PlusIcon />New skill source</Button>
     {/if}
@@ -140,6 +152,10 @@
     {@render inventory(true)}
   {/if}
 </PageContainer>
+
+{#if !state.access && connections.view.kind !== 'closed'}
+  <GitHubAppConnectionsDialog state={connections} close={closeConnections} />
+{/if}
 
 {#if !state.access && state.screen.kind === 'delete'}
   {@const target = state.screen.target}
@@ -209,7 +225,7 @@
             <SetupProgress {steps} current={2} />
             <h3 tabindex="-1" data-skill-source-step>Configure source</h3>
           {/if}
-          <SkillSourceForm form={state.screen} {state} {dialogTitleId} close={closeEditor} {focusStep} />
+          <SkillSourceForm form={state.screen} {state} {connections} {dialogTitleId} close={closeEditor} {focusStep} />
         </div>
         {#if state.screen.verifyList}
           <section class="verification" aria-labelledby={`${dialogTitleId}-verification`}>
@@ -252,11 +268,9 @@
           <Button id={editButtonId(item.id)} variant="secondary" iconOnly aria-label={`Edit ${item.draft.name}`} tooltip="Edit skill source" aria-haspopup="dialog" onclick={() => state.open(item.id)}>
             <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m15 4 5 5M4 20l5-1L21 7a2.1 2.1 0 0 0-5-5L4 14zM4 20h16" /></svg>
           </Button>
-          {#if supportsSkillSync(item)}
-            <Button id={syncButtonId(item.id)} variant="secondary" iconOnly aria-label={`Preview sync for ${item.draft.name}`} tooltip="Preview sync" aria-haspopup="dialog" onclick={() => state.openSync(item.id)}>
-              <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 13.2-3L20 10M4 14l2.2 4a8 8 0 0 0 13.2-3" /></svg>
-            </Button>
-          {/if}
+          <Button id={syncButtonId(item.id)} variant="secondary" iconOnly aria-label={`Preview sync for ${item.draft.name}`} tooltip="Preview sync" aria-haspopup="dialog" onclick={() => state.openSync(item.id)}>
+            <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M4 19v-5h5M4.6 9a8 8 0 0 1 13.2-3L20 10M4 14l2.2 4a8 8 0 0 0 13.2-3" /></svg>
+          </Button>
           <Button id={deleteButtonId(item.id)} variant="danger" iconOnly aria-label={`Delete ${item.draft.name}`} tooltip="Delete skill source" onclick={() => state.requestDelete(item.id)}>
             <svg aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg>
           </Button>

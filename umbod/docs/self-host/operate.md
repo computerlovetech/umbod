@@ -95,6 +95,36 @@ Administrators can manage Umbod from an agent through three tools: `admin_discov
 
 Never add a public ingress for the private listener.
 
+## GitHub App Skill Sources
+
+Public GitHub sources need no credentials. For a private repository, an Umbod administrator creates a GitHub App connection and selects it when setting up the source.
+
+### Set up and use a connection
+
+1. In GitHub, [register a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with **Contents: Read-only** and **Metadata: Read-only** repository permissions. Leave webhooks inactive; no OAuth or user authorization is needed. Under **Only select repositories**, install the app on the one repository Umbod should import. Use a dedicated app to avoid giving its private key access to unrelated installations.
+2. In Umbod, go to **Administration → Skill Sources**, create a GitHub App connection, and save it with these details:
+
+    | Field | Where to get it |
+    | --- | --- |
+    | Name | The label administrators will see when choosing the connection. |
+    | Repository URL | The HTTPS GitHub repository URL with host `github.com` and path `owner/repo`, without the `.git` suffix. |
+    | Repository ID | The `id` field returned by GitHub's [Get a repository](https://docs.github.com/en/rest/repos/repos#get-a-repository) endpoint. Authenticate with access to the private repository. Use the numeric `id`, not `node_id`. |
+    | App ID | **App ID** on the GitHub App's settings page. Use the numeric App ID, not the client ID. |
+    | Installation ID | The number at the end of the app installation's settings URL. Open the installed app's configuration in the owning account or organization's settings. |
+    | Private key | Generate and download an RSA private key from the GitHub App's settings. Paste the complete PEM, including the header, footer, and line breaks. |
+
+    The private key is write-only: Umbod saves it in its existing secret store and never displays it after saving. No environment variable, Helm setting, injected secret, or deployment restart is needed.
+
+3. In the skill source form, choose **GitHub App** under **Access**, select the saved connection, and enter the Git ref and directory. Check the configuration and preview the import before publishing.
+
+### Rotate or revoke GitHub access
+
+To rotate a key, generate a new key in GitHub, then use **Rotate key** on the saved connection. Umbod verifies the replacement before saving it; Skill Sources keep the same connection. Remove the old key in GitHub after rotation. If the key is compromised, delete it immediately in GitHub.
+
+To stop future imports, remove the repository from the GitHub App installation's selected repositories or uninstall the app. Revocation does not retract published copies or staged previews. Review and remove retained content in Umbod separately if it must no longer be accessible.
+
+Back up the Umbod database and the existing OAuth storage directory together, and retain the Umbod root secret. Restore the directory to the same absolute path. Keep it on persistent storage shared by any API replicas that use the same database. If a crash or incomplete restore leaves a connection without its key, use **Rotate key** to enter a valid replacement.
+
 ## Portable connector HTTP credentials
 
 In the Portable Connector workspace, open **Configuration** and enter the HTTPS origin under **HTTP authentication**. Choose **No authentication** for a public API or **Bearer token** and enter the token. These settings are available automatically for each HTTP target declared by the connector. The origin must be a public HTTPS DNS name without a port, path, query, or fragment. Even when no token is needed, save the origin with **No authentication** before publishing.

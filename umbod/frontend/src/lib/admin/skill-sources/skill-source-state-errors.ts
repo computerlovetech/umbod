@@ -21,15 +21,24 @@ const messages: Readonly<Record<SkillSourceField, string>> = {
   repository_url: 'Enter an HTTPS GitHub repository URL without .git.',
   ref: 'Enter a valid Git branch, tag, or commit.',
   directory: 'Enter a repository-relative directory, or . for the root.',
-  access: 'Use Public repository access.',
-  connection_id: 'Enter a connection ID of up to 64 letters, numbers, underscores, or hyphens, starting with a letter or number.'
+  access: 'Choose Public or GitHub App access.',
+  connection_id: 'Choose a GitHub App connection.'
 };
 
+export const repositoryAccessMessages = {
+  access_denied: 'Could not access the GitHub repository. Verify the URL and confirm that the repository is public or that the configured GitHub App connection has access.',
+  unsupported_access: 'This GitHub access mode is not available on this Umbod server. Check the source configuration or contact your administrator.',
+  connection_not_configured: 'This GitHub App connection is not configured. Choose a saved connection or create one in GitHub App connections.',
+  github_app_connection_not_found: 'This GitHub App connection no longer exists. Choose another connection.'
+} as const;
+
 const repositoryChecks: Readonly<Record<RepositoryCheckCode, readonly [status: number, message: string]>> = {
-  access_denied: [422, 'GitHub denied repository access. Use a public repository and verify its URL.'],
+  access_denied: [422, repositoryAccessMessages.access_denied],
   ref_not_found: [422, 'Git ref not found. Enter an existing branch, tag, or commit.'],
   directory_not_found: [422, 'Directory not found at this ref. Enter an existing directory, or use . for the repository root.'],
-  unsupported_access: [422, 'This access mode is not supported. Use Public access.'],
+  unsupported_access: [422, repositoryAccessMessages.unsupported_access],
+  connection_not_configured: [422, repositoryAccessMessages.connection_not_configured],
+  github_app_connection_not_found: [404, repositoryAccessMessages.github_app_connection_not_found],
   source_limit_exceeded: [422, 'The repository exceeds the current sync limits. Use a smaller repository or a ref with fewer files.'],
   source_unavailable: [502, 'The repository could not be reached. Check the URL and try again.'],
   upstream_rate_limited: [503, 'GitHub rate limited the repository check. Wait a few minutes and try again.'],
