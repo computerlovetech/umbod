@@ -21,7 +21,7 @@ describe('unified Getting started page', () => {
   });
 
   test('renders the installer wizard without token management in the workspace', (): void => {
-    const body = renderWorkspace(GettingStarted, { props: { installerBaseUrl: 'https://site.test/api/install/v1' } }, '/getting-started').body;
+    const body = renderWorkspace(GettingStarted, { props: { installerBaseUrl: 'https://site.test/api/install/v1', mcpEndpointUrl: 'https://site.test/mcp' } }, '/getting-started').body;
     expect(body.match(/<h1[\s>]/g)).toHaveLength(1);
     expect(body).toContain('Getting started</h1>');
     expect(body.match(/aria-label="Workspace sidebar"/g)).toHaveLength(1);

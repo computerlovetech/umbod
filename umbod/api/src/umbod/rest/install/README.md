@@ -7,7 +7,7 @@ description: Public packages and installer scripts bound to the instance's API, 
 # Files
 
 - [__init__.py](./__init__.py) — Installation router export.
-- [routes.py](./routes.py) — Finite GET/HEAD package downloads and inline instance-bound installers with no-store and nosniff.
+- [routes.py](./routes.py) — Desktop and browser ZIP downloads and inline installers with no-store and nosniff.
 - [deps.py](./deps.py) — Per-request resource and service providers with sanitized configuration and installer failure responses.
 - [resources.py](./resources.py) — Bounded distribution resource reads for canonical package resources and installer sources.
 - [install.sh](./assets/install.sh) — Verifies Bash plugin installs and redeems optional telemetry setup claims.

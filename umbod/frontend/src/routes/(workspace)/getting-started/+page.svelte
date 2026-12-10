@@ -5,4 +5,4 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<GettingStarted installerBaseUrl={data.installerBaseUrl} />
+<GettingStarted installerBaseUrl={data.installerBaseUrl} mcpEndpointUrl={data.mcpEndpointUrl} />

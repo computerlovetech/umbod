@@ -2,14 +2,15 @@ import { describe, expect, test, vi } from 'vitest';
 import { load } from './+layout';
 
 vi.mock('#lib/admin/infrastructure/public-configuration.js', () => ({
-  publicConfigurationProvider: { get: async (): Promise<object> => ({ apiBaseUrl: '/deployment/api' }) }
+  publicConfigurationProvider: { get: async (): Promise<object> => ({ apiBaseUrl: '/deployment/api', mcpBaseUrl: 'https://mcp.site.test/team/' }) }
 }));
 
 describe('Getting started loader', () => {
   test('resolves the shared installer base URL without awaiting administration access', async (): Promise<void> => {
     const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise(() => {}));
     await expect(load({ fetch, url: new URL('https://site.test/getting-started') } as never)).resolves.toEqual({
-      installerBaseUrl: 'https://site.test/deployment/api/install/v1'
+      installerBaseUrl: 'https://site.test/deployment/api/install/v1',
+      mcpEndpointUrl: 'https://mcp.site.test/team/mcp'
     });
     expect(fetch).not.toHaveBeenCalled();
   });

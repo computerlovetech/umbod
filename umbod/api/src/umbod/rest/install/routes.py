@@ -23,8 +23,9 @@ def installer_download(
         content = service.render(harness, kind, telemetry.logs_endpoint if telemetry.status == "available" else "")
     except (OSError, ValueError, LookupError):
         raise installer_unavailable() from None
-    response = download(request, content, harness, "install." + kind, "text/plain")
-    response.headers["Content-Disposition"] = f'inline; filename="umbod-{harness}-install.{kind}"'
+    filename = f"umbod-{harness}-install.{kind}"
+    response = download(request, content, filename, "text/plain")
+    response.headers["Content-Disposition"] = f'inline; filename="{filename}"'
     return response
 
 
@@ -39,33 +40,43 @@ def powershell_installer(request: Request, harness: Harness, service: InstallerS
 
 
 def download(
-    request: Request, content: str | bytes, harness: Harness, filename: str, media_type: str,
+    request: Request, content: str | bytes, filename: str, media_type: str,
 ) -> Response:
     response = Response(content=content, media_type=media_type, headers={
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": f'attachment; filename="umbod-{harness}-{filename}"',
+        "Content-Disposition": f'attachment; filename="{filename}"',
     })
     if request.method == "HEAD":
         response.body = b""
     return response
 
 
+@router.api_route("/browser/claude/plugin.zip", methods=["GET", "HEAD"])
+def claude_browser_download(request: Request, service: PackageService) -> Response:
+    return download(request, service.claude_browser_plugin(), "umbod-claude-plugin.zip", "application/zip")
+
+
+@router.api_route("/browser/chatgpt/skill.zip", methods=["GET", "HEAD"])
+def chatgpt_browser_download(request: Request, service: PackageService) -> Response:
+    return download(request, service.chatgpt_browser_skill(), "umbod-chatgpt-skill.zip", "application/zip")
+
+
 @router.api_route("/{harness}/package.zip", methods=["GET", "HEAD"])
 def package_zip(request: Request, harness: Harness, service: PackageService) -> Response:
-    return download(request, service.package(harness), harness, "package.zip", "application/zip")
+    return download(request, service.package(harness), f"umbod-{harness}-package.zip", "application/zip")
 
 
 @router.api_route("/{harness}/package.sha256", methods=["GET", "HEAD"])
 def package_checksum(request: Request, harness: Harness, service: PackageService) -> Response:
-    return download(request, service.checksum(harness) + "\n", harness, "package.sha256", "text/plain")
+    return download(request, service.checksum(harness) + "\n", f"umbod-{harness}-package.sha256", "text/plain")
 
 
 @router.api_route("/{harness}/marketplace.txt", methods=["GET", "HEAD"])
 def package_marketplace(request: Request, harness: Harness, service: PackageService) -> Response:
-    return download(request, service.marketplace + "\n", harness, "marketplace.txt", "text/plain")
+    return download(request, service.marketplace + "\n", f"umbod-{harness}-marketplace.txt", "text/plain")
 
 
 @router.api_route("/{harness}/endpoint.txt", methods=["GET", "HEAD"])
 def package_endpoint(request: Request, harness: Harness, service: PackageService) -> Response:
-    return download(request, service.endpoint + "\n", harness, "endpoint.txt", "text/plain")
+    return download(request, service.endpoint + "\n", f"umbod-{harness}-endpoint.txt", "text/plain")

@@ -69,6 +69,37 @@ def render_package(
             }
         ],
     }
+    marketplace_path = ".agents/plugins/marketplace.json"
+    manifest_directory = ".codex-plugin"
+    if harness == "claude-code":
+        marketplace = {
+            "name": marketplace_name(selected_endpoint),
+            "owner": {"name": "Computerlove", "url": "https://computerlove.tech"},
+            "plugins": [{"name": "umbod", "source": "./plugins/umbod"}],
+        }
+        marketplace_path = ".claude-plugin/marketplace.json"
+        manifest_directory = ".claude-plugin"
+    plugin = _plugin_entries(selected_endpoint, manifest_directory, license_text, run_diagnostics_skill)
+    return {
+        marketplace_path: json.dumps(marketplace, indent=2) + "\n",
+        **{f"plugins/umbod/{path}": content for path, content in plugin.items()},
+    }
+
+
+def render_claude_browser_plugin(
+    endpoint: str,
+    license_text: str,
+    run_diagnostics_skill: str,
+) -> Mapping[str, str]:
+    return _plugin_entries(normalize_endpoint(endpoint), ".claude-plugin", license_text, run_diagnostics_skill)
+
+
+def _plugin_entries(
+    endpoint: str,
+    manifest_directory: str,
+    license_text: str,
+    run_diagnostics_skill: str,
+) -> Mapping[str, str]:
     manifest = {
         "name": "umbod",
         "version": PLUGIN_VERSION,
@@ -80,22 +111,10 @@ def render_package(
         "skills": "./skills/",
         "mcpServers": "./.mcp.json",
     }
-    marketplace_path = ".agents/plugins/marketplace.json"
-    manifest_path = "plugins/umbod/.codex-plugin/plugin.json"
-    if harness == "claude-code":
-        marketplace = {
-            "name": marketplace_name(selected_endpoint),
-            "owner": {"name": "Computerlove", "url": "https://computerlove.tech"},
-            "plugins": [{"name": "umbod", "source": "./plugins/umbod"}],
-        }
-        marketplace_path = ".claude-plugin/marketplace.json"
-        manifest_path = "plugins/umbod/.claude-plugin/plugin.json"
-    mcp = {"mcpServers": {"umbod": {"type": "http", "url": selected_endpoint}}}
+    mcp = {"mcpServers": {"umbod": {"type": "http", "url": endpoint}}}
     return {
-        marketplace_path: json.dumps(marketplace, indent=2) + "\n",
-        manifest_path: json.dumps(manifest, indent=2) + "\n",
-        "plugins/umbod/.mcp.json": json.dumps(mcp, indent=2) + "\n",
-        "plugins/umbod/skills/run-diagnostics/SKILL.md": run_diagnostics_skill,
-        "plugins/umbod/LICENSE": license_text,
+        f"{manifest_directory}/plugin.json": json.dumps(manifest, indent=2) + "\n",
+        ".mcp.json": json.dumps(mcp, indent=2) + "\n",
+        "skills/run-diagnostics/SKILL.md": run_diagnostics_skill,
+        "LICENSE": license_text,
     }
-

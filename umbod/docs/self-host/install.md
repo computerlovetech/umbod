@@ -103,6 +103,7 @@ Leave these routes open, without gateway sign-in. Umbod authenticates them itsel
 | --- | --- |
 | `/mcp`, `/.well-known/oauth-*`, `/authorize`, `/token`, `/register`, `/revoke` | Agent sign-in |
 | `GET /api/install/v1/codex/*` and `/api/install/v1/claude-code/*` | The agent installer |
+| `GET` and `HEAD` `/api/install/v1/browser/claude/plugin.zip` and `/api/install/v1/browser/chatgpt/skill.zip` | Browser plugin and skill downloads |
 | `POST /api/install/v1/*/telemetry/redeem` | Installer telemetry setup |
 | `/api/oauth/downstream-mcp/callback` and below | Personal connector sign-in |
 | `PUT /api/filesystem/uploads/{upload_id}/transfer` | File uploads from agents |

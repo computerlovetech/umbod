@@ -22,6 +22,16 @@ def install_claim_redemption_request(scope: Scope) -> bool:
     )
 
 
+def _public_installer_artifact(path: str) -> bool:
+    return path in {
+        "/api/install/v1/browser/claude/plugin.zip",
+        "/api/install/v1/browser/chatgpt/skill.zip",
+    } or re.fullmatch(
+        r"/api/install/v1/(?:codex|claude-code)/(?:package\.zip|package\.sha256|marketplace\.txt|endpoint\.txt|install\.sh|install\.ps1)",
+        path,
+    ) is not None
+
+
 def protected_rest_request(scope: Scope) -> bool:
     path = get_route_path(scope)
     return (
@@ -31,13 +41,7 @@ def protected_rest_request(scope: Scope) -> bool:
             "/api/oauth/downstream-mcp/docs",
             "/api/oauth/downstream-mcp/openapi.json",
         )
-        and not (
-            scope["method"] in {"GET", "HEAD"}
-            and re.fullmatch(
-                r"/api/install/v1/(?:codex|claude-code)/(?:package\.zip|package\.sha256|marketplace\.txt|endpoint\.txt|install\.sh|install\.ps1)",
-                path,
-            ) is not None
-        )
+        and not (scope["method"] in {"GET", "HEAD"} and _public_installer_artifact(path))
         and not install_claim_redemption_request(scope)
         and not within_namespace(path, "/api/oauth/downstream-mcp/callback")
     )

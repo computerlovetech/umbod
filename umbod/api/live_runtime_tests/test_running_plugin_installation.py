@@ -72,6 +72,22 @@ def test_running_public_plugin_artifacts_use_configured_endpoint(
             assert json.loads(package.read(catalog_path))["name"] == expected_marketplace
 
 
+@pytest.mark.parametrize(("artifact", "required_entry"), [
+    ("claude/plugin.zip", ".claude-plugin/plugin.json"),
+    ("chatgpt/skill.zip", "run-diagnostics/SKILL.md"),
+])
+def test_running_browser_download_serves_the_expected_archive_layout(
+    runtime_endpoints: RuntimeEndpoints, artifact: str, required_entry: str,
+) -> None:
+    with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=10, trust_env=False) as client:
+        response = client.get(f"/api/install/v1/browser/{artifact}")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    with ZipFile(BytesIO(response.content)) as archive:
+        assert archive.read(required_entry)
+        assert archive.testzip() is None
+
+
 @pytest.mark.parametrize("harness", ["codex", "claude-code"])
 @pytest.mark.parametrize("filename", ["install.sh", "install.ps1"])
 def test_running_public_installer_scripts_use_instance_configuration(

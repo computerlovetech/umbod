@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any, Optional
@@ -300,6 +301,18 @@ def test_browser_response_stripping_does_not_change_internal_forwardauth() -> No
     assert oauth_labels[
         "traefik.http.middlewares.umbod-auth.forwardauth.address"
     ].endswith("/oauth2/auth")
+
+
+def test_browser_zip_routes_match_only_named_archives_in_the_public_router() -> None:
+    labels = authentication_compose_configuration()["services"]["frontend"]["labels"]
+    for router in ("umbod-install", "umbod-install-secure"):
+        rule = labels[f"traefik.http.routers.{router}.rule"]
+        assert "(Method(`GET`) || Method(`HEAD`)) && PathRegexp" in rule
+        downloads = re.findall(r"PathRegexp\(`([^`]+)`\)", rule)[0]
+        assert re.search(downloads, "/api/install/v1/browser/claude/plugin.zip") is not None
+        assert re.search(downloads, "/api/install/v1/browser/chatgpt/skill.zip") is not None
+        assert re.search(downloads, "/api/install/v1/browser/claude/plugin.zip/other") is None
+        assert re.search(downloads, "/api/install/v1/browser/chatgpt/plugin.zip") is None
 
 
 def test_alpha_provider_fixes_audience_and_does_not_mix_legacy_flags() -> None:

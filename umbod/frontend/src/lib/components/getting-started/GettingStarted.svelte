@@ -3,14 +3,16 @@
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import { browserTelemetrySetupApi } from '#lib/telemetry-setup/infrastructure/api.js';
   import BrowserSetupGuide from './BrowserSetupGuide.svelte';
+  import { BrowserInstallationWizardState } from './browser-installation-wizard-state.svelte';
   import McpSetupGuide from './McpSetupGuide.svelte';
   import { InstallationWizardState } from './installation-wizard-state.svelte';
   import { SetupPathState } from './setup-path-state.svelte';
   import type { SetupPath } from './setup-path-state.svelte';
   import { TelemetryInstallerAvailability } from './telemetry-installer-availability.svelte';
 
-  let { installerBaseUrl }: { installerBaseUrl: string } = $props();
+  let { installerBaseUrl, mcpEndpointUrl }: { installerBaseUrl: string; mcpEndpointUrl: string } = $props();
   const path = new SetupPathState();
+  const browserWizard = new BrowserInstallationWizardState();
   const groupName = $props.id();
   const telemetry = browserTelemetrySetupApi();
   const availability = new TelemetryInstallerAvailability();
@@ -35,7 +37,7 @@
       <legend>Choose your setup</legend>
       <div class="choices">
         {@render choice('desktop', 'Desktop', 'Install script', 'Codex · Claude Code')}
-        {@render choice('browser', 'Browser', 'Manual download', 'Claude')}
+        {@render choice('browser', 'Browser', 'Manual download', 'Claude · ChatGPT')}
       </div>
     </fieldset>
 
@@ -44,7 +46,8 @@
         <h2>Install on your desktop</h2>
         <McpSetupGuide {wizard} />
       {:else}
-        <BrowserSetupGuide {installerBaseUrl} />
+        <h2>Set up in your browser</h2>
+        <BrowserSetupGuide {installerBaseUrl} {mcpEndpointUrl} wizard={browserWizard} />
       {/if}
     </div>
   </div>

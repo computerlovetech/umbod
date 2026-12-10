@@ -11,7 +11,7 @@ const installationSteps = [
 ] as const;
 
 type InstallationStepDefinition = typeof installationSteps[number];
-type InstallationStep = InstallationStepDefinition['id'];
+export type InstallationStep = InstallationStepDefinition['id'];
 type TelemetryChoice = 'skip' | 'logs';
 
 const stepsWithoutTelemetry = installationSteps.filter((step): boolean => step.id !== 'telemetry');
