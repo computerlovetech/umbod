@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminPermissionList from '../shared/AdminPermissionList.svelte';
   import AdminPermissionRow from '../shared/AdminPermissionRow.svelte';
   import AdminSaveAction from '../shared/AdminSaveAction.svelte';
   import Button from '../shared/Button.svelte';
@@ -21,20 +22,20 @@
     </div>
   {/if}
   {#if state.selectedGroupId === null}<p class="empty">Select a group to assign access.</p>{/if}
-  <ul aria-label="Shared namespaces" role="list" aria-busy={state.busy}>
+  <AdminPermissionList label="Shared namespaces" busy={state.busy} showAccessHeading={state.selectedGroupId !== null && state.namespaces.length > 0}>
     {#each state.namespaces as namespace (namespace.id)}
       <AdminPermissionRow name={namespace.name} description={namespace.description}>
         {#snippet icon()}<NamespaceIcon />{/snippet}
         {#snippet actions()}
           {#if state.selectedGroupId !== null}
-            <SegmentedRadio size="compact" label="Access" accessibleName={'Access to ' + namespace.name} options={state.accessOptions} value={state.access(namespace.id)} disabled={!state.canAssignAccess} onchange={(access) => state.stageAccess(namespace.id, access)} />
+            <SegmentedRadio size="compact" accessibleName={'Access to ' + namespace.name} options={state.accessOptions} value={state.access(namespace.id)} disabled={!state.canAssignAccess} onchange={(access) => state.stageAccess(namespace.id, access)} />
           {/if}
         {/snippet}
       </AdminPermissionRow>
     {:else}
       {#if !state.busy && !state.error && !state.needsReload}<li class="empty">No shared namespaces</li>{/if}
     {/each}
-  </ul>
+  </AdminPermissionList>
   {#if state.reloadConfirmation}
     <div class="reload-warning" role="alert">
       <p>You have unsaved permission changes. Discard them or cancel before reloading namespaces.</p>
@@ -52,8 +53,7 @@
 <style>
   .namespaces { display: grid; gap: 1rem; }
   h3 { font-size: 0.9375rem; margin: 0; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li.empty { border-top: 1px solid var(--admin-border); padding: 1rem 0; }
+  li.empty { border-top: 1px solid var(--admin-border); grid-column: 1 / -1; padding: 1rem 0; }
   .reload-warning { background: var(--admin-warning-bg); border: 1px solid var(--admin-warning-border); border-radius: var(--admin-radius); color: var(--admin-warning-text); padding: 1rem; }
   .empty { color: var(--admin-muted); font-size: 0.875rem; margin: 0; }
   p[role='alert'] { color: var(--admin-danger-text); }

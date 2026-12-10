@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminPermissionList from '#lib/components/admin/shared/AdminPermissionList.svelte';
   import AdminPermissionRow from '#lib/components/admin/shared/AdminPermissionRow.svelte';
   import SegmentedRadio from '#lib/components/shared/SegmentedRadio.svelte';
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
@@ -70,7 +71,7 @@
 
         <section class="connector-permissions" aria-labelledby={id + '-title'}>
           <h3 id={id + '-title'}>Connectors</h3>
-          <ul aria-labelledby={id + '-title'} role="list">
+          <AdminPermissionList label="Connectors" showAccessHeading={state.connectors.length > 0}>
             {#each state.connectors as connector (connector.id)}
               {@const expanded = state.expandedConnectorId === connector.id}
               {@const granted = state.connectorIsGranted(connector.id)}
@@ -84,7 +85,7 @@
                 {/snippet}
                 {#snippet actions()}
                   <div class="connector-actions">
-                    <SegmentedRadio size="compact" label="Access" accessibleName={'Access to ' + connector.displayName} options={accessOptions} value={granted ? 'granted' : 'none'} disabled={state.saving} onchange={(access) => state.setConnectorPermission(connector.id, access === 'granted')} />
+                    <SegmentedRadio size="compact" accessibleName={'Access to ' + connector.displayName} options={accessOptions} value={granted ? 'granted' : 'none'} disabled={state.saving} onchange={(access) => state.setConnectorPermission(connector.id, access === 'granted')} />
                     <div class="capability-action">
                       {#if granted}
                         <span id={`${detailsId}-status`} hidden>{grantedCount} of {totalCount} granted</span>
@@ -133,7 +134,7 @@
             {:else}
               <li class="empty connector-empty">No connectors available</li>
             {/each}
-          </ul>
+          </AdminPermissionList>
         </section>
 
         {@const currentSaveFeedback = saveFeedback()}
@@ -164,7 +165,6 @@
 
   .connector-permissions { display: grid; gap: 1rem; }
   .connector-permissions h3 { font-size: 0.9375rem; margin: 0; }
-  .connector-permissions ul { list-style: none; margin: 0; padding: 0; }
   .connector-actions { align-items: end; display: flex; flex-wrap: wrap; gap: 0.75rem; }
   .capability-action {
     display: grid;
@@ -174,7 +174,7 @@
   }
   .capability-count { font-variant-numeric: tabular-nums; }
   .empty { color: var(--admin-muted); font-size: 0.875rem; }
-  .connector-empty { border-top: 1px solid var(--admin-border); padding: 1rem 0; }
+  .connector-empty { border-top: 1px solid var(--admin-border); grid-column: 1 / -1; padding: 1rem 0; }
 
   .group-permissions__connector-name {
     overflow-wrap: anywhere;

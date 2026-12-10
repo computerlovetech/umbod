@@ -20,7 +20,7 @@ description: Buttons, fields, selection controls, form containers, and their sha
 - [AdminSaveAction](../src/lib/components/admin/shared/AdminSaveAction.svelte) — Save button with status feedback; use when a save action needs loading, success, or error presentation.
 - [AdminConfigurationField](../src/lib/components/admin/shared/AdminConfigurationField.svelte) — Labelled text, password, or URL field; use for configuration inputs with helper text, validation, or existing-secret handling.
 - [WriteOnlyBearerTokenField](../src/lib/components/admin/shared/WriteOnlyBearerTokenField.svelte) — Password entry with blank-retain or fresh-token guidance for connector auth; callers own draft handling, validation, and saves.
-- [SegmentedRadio](../src/lib/components/shared/SegmentedRadio.svelte) — Controlled native radios with normal or compact sizing; use for a short set of visible, mutually exclusive choices and parent-owned updates.
+- [SegmentedRadio](../src/lib/components/shared/SegmentedRadio.svelte) — Controlled native radios for mutually exclusive choices; pass an accessible name when the group has no visible legend.
 - [Select](../src/lib/components/admin/shared/Select.svelte) — Keyboard-accessible select, search, or multiline free text with suggestions; supports descriptions and invalid states for caller-managed validation.
 - [Checkbox](../src/lib/components/shared/Checkbox.svelte) — Controlled labelled native checkbox; use for selections and approvals with parent-owned updates and native input attributes.
 - [AdminToggle](../src/lib/components/admin/shared/AdminToggle.svelte) — Controlled switch or submit-button switch; use for activation settings and permission grants while the parent owns updates.

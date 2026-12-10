@@ -8,19 +8,17 @@
     size = 'normal',
     onchange
   }: {
-    label: string;
-    accessibleName?: string;
     options: readonly { value: string; label: string }[];
     value: string;
     disabled?: boolean;
     size?: 'normal' | 'compact';
     onchange: (value: string) => void;
-  } = $props();
+  } & ({ label: string; accessibleName?: string } | { label?: never; accessibleName: string }) = $props();
   const name = $props.id();
 </script>
 
 <fieldset aria-label={accessibleName} data-size={size} {disabled}>
-  <legend>{label}</legend>
+  {#if label}<legend>{label}</legend>{/if}
   <div class="segments">
     {#each options as option (option.value)}
       <label class="option">

@@ -101,6 +101,20 @@ describe('unavailable connector removal interactions', () => {
 });
 
 describe('inline connector access', () => {
+  it('shows one Access heading with a named radio group per connector', (): void => {
+    const initial = initialData();
+    initial.assignableTargets.push({ id: 'calendar', displayName: 'Shared Calendar', description: '', capabilities: [] });
+    const state = new GroupPermissionsState(initial, null, null);
+    component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
+    flushSync();
+
+    const list = document.querySelector('ul[aria-label="Connectors"]');
+    expect(list?.previousElementSibling?.textContent).toBe('Access');
+    expect([...document.querySelectorAll('fieldset')].map((group) => group.getAttribute('aria-label'))).toEqual(['Access to Reports', 'Access to Shared Calendar']);
+    expect(list?.querySelector('legend')).toBeNull();
+    state.dispose();
+  });
+
   it('shows decorative icons and falls back to initials without changing connector names', (): void => {
     const initial = initialData();
     const url = 'https://example.com/reports.svg';
