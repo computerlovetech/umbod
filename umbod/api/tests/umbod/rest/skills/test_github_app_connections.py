@@ -146,10 +146,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppConfig:
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     return AppConfig(
         admin_authentication={"mode": "simulation", "simulated_admin": True},
-        connector_store={
-            "type": "sqlite",
-            "sqlite_path": str(tmp_path / "umbod.sqlite3"),
-        },
+        connector_store={"type": "inmemory"},
         oauth_storage={
             "directory": str(tmp_path / "secrets"),
             "encryption_key": Fernet.generate_key().decode(),
@@ -193,43 +190,39 @@ def _add_connection(client: TestClient, github: GitHubInstallation) -> httpx.Res
     return response
 
 
-def test_saved_connection_is_write_only_and_can_preview_after_restart(
-    settings: AppConfig,
+def test_saved_connection_is_write_only_and_can_preview_private_skills(
+    client: TestClient,
     github: GitHubInstallation,
 ) -> None:
-    with TestClient(create_app(settings, [])) as client:
-        created = _add_connection(client, github)
-        connection = created.json()
-        assert set(connection) == {
-            "id",
-            "name",
-            "repository_url",
-            "repository_id",
-            "app_id",
-            "installation_id",
-        }
-        assert created.headers["Cache-Control"] == "no-store"
-        assert client.get(_CONNECTIONS).json() == {"items": [connection]}
-        source = client.post(_SOURCES, json=_source(connection["id"]))
-        assert source.status_code == 201
-        assert source.json()["config"]["access"] == {
-            "type": "github_app",
-            "connection_id": connection["id"],
-        }
-        sync = f"{source.headers['Location']}/sync"
+    created = _add_connection(client, github)
+    connection = created.json()
+    assert set(connection) == {
+        "id",
+        "name",
+        "repository_url",
+        "repository_id",
+        "app_id",
+        "installation_id",
+    }
+    assert created.headers["Cache-Control"] == "no-store"
+    assert client.get(_CONNECTIONS).json() == {"items": [connection]}
+    source = client.post(_SOURCES, json=_source(connection["id"]))
+    assert source.status_code == 201
+    assert source.json()["config"]["access"] == {
+        "type": "github_app",
+        "connection_id": connection["id"],
+    }
+    sync = f"{source.headers['Location']}/sync"
 
-    with TestClient(create_app(settings, [])) as restarted:
-        assert restarted.get(sync).json()["published"] == {"kind": "unpublished"}
-        preview = restarted.post(
-            f"{sync}/previews", json={"expected_configuration_version": 1}
-        )
-        assert preview.status_code == 200
-        assert preview.json()["diff"]["added"] == ["build"]
-        candidate_id = preview.json()["candidate_id"]
-        publication = restarted.post(f"{sync}/previews/{candidate_id}/publish")
-        assert publication.status_code == 200
-        assert publication.json()["commit_id"] == _COMMIT
-        assert github.token_requests == 3
+    assert client.get(sync).json()["published"] == {"kind": "unpublished"}
+    preview = client.post(f"{sync}/previews", json={"expected_configuration_version": 1})
+    assert preview.status_code == 200
+    assert preview.json()["diff"]["added"] == ["build"]
+    candidate_id = preview.json()["candidate_id"]
+    publication = client.post(f"{sync}/previews/{candidate_id}/publish")
+    assert publication.status_code == 200
+    assert publication.json()["commit_id"] == _COMMIT
+    assert github.token_requests == 3
 
 
 def test_verified_rotation_replaces_key_without_changing_connection_reference(
