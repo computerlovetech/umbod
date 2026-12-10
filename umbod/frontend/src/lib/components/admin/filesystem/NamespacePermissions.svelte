@@ -10,6 +10,7 @@
 
   let { state }: { state: NamespaceManagementState } = $props();
   const id = $props.id();
+  const showEmpty = $derived(state.namespaces.length === 0 && !state.busy && !state.error && !state.needsReload);
 </script>
 
 <section class="namespaces" aria-labelledby={id + '-title'}>
@@ -22,20 +23,18 @@
     </div>
   {/if}
   {#if state.selectedGroupId === null}<p class="empty">Select a group to assign access.</p>{/if}
-  <AdminPermissionList label="Shared namespaces" busy={state.busy} showAccessHeading={state.selectedGroupId !== null && state.namespaces.length > 0}>
-    {#each state.namespaces as namespace (namespace.id)}
-      <AdminPermissionRow name={namespace.name} description={namespace.description}>
-        {#snippet icon()}<NamespaceIcon />{/snippet}
-        {#snippet actions()}
-          {#if state.selectedGroupId !== null}
-            <SegmentedRadio size="compact" accessibleName={'Access to ' + namespace.name} options={state.accessOptions} value={state.access(namespace.id)} disabled={!state.canAssignAccess} onchange={(access) => state.stageAccess(namespace.id, access)} />
-          {/if}
+  {#if state.namespaces.length > 0 || showEmpty}
+    <AdminPermissionList label="Shared namespaces" identityHeading="Namespace" busy={state.busy} emptyMessage={showEmpty ? 'No shared namespaces' : undefined}>
+      {#each state.namespaces as namespace (namespace.id)}
+        {#snippet access()}
+          <SegmentedRadio size="compact" accessibleName={'Access to ' + namespace.name} options={state.accessOptions} value={state.access(namespace.id)} disabled={!state.canAssignAccess} onchange={(access) => state.stageAccess(namespace.id, access)} />
         {/snippet}
-      </AdminPermissionRow>
-    {:else}
-      {#if !state.busy && !state.error && !state.needsReload}<li class="empty">No shared namespaces</li>{/if}
-    {/each}
-  </AdminPermissionList>
+        <AdminPermissionRow name={namespace.name} description={namespace.description} access={state.selectedGroupId !== null ? access : undefined}>
+          {#snippet icon()}<NamespaceIcon />{/snippet}
+        </AdminPermissionRow>
+      {/each}
+    </AdminPermissionList>
+  {/if}
   {#if state.reloadConfirmation}
     <div class="reload-warning" role="alert">
       <p>You have unsaved permission changes. Discard them or cancel before reloading namespaces.</p>
@@ -53,7 +52,6 @@
 <style>
   .namespaces { display: grid; gap: 1rem; }
   h3 { font-size: 0.9375rem; margin: 0; }
-  li.empty { border-top: 1px solid var(--admin-border); grid-column: 1 / -1; padding: 1rem 0; }
   .reload-warning { background: var(--admin-warning-bg); border: 1px solid var(--admin-warning-border); border-radius: var(--admin-radius); color: var(--admin-warning-text); padding: 1rem; }
   .empty { color: var(--admin-muted); font-size: 0.875rem; margin: 0; }
   p[role='alert'] { color: var(--admin-danger-text); }

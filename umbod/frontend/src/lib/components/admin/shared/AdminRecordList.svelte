@@ -13,9 +13,10 @@
     actions: Snippet<[T]>;
     expandedContent?: Snippet<[T]>;
     busy?: boolean;
+    striped?: boolean;
   }
 
-  let { items, keyOf, label, recordHeading, detailHeading, emptyMessage, identity, detail, actions, expandedContent, busy }: Props = $props();
+  let { items, keyOf, label, recordHeading, detailHeading, emptyMessage, identity, detail, actions, expandedContent, busy, striped }: Props = $props();
 </script>
 
 <div class="record-panel">
@@ -24,7 +25,7 @@
     <span class="detail-heading">{detailHeading}</span>
     <span class="actions-heading">Actions</span>
   </div>
-  <ul aria-label={label} aria-busy={busy} role="list">
+  <ul class:striped aria-label={label} aria-busy={busy} role="list">
     {#each items as item (keyOf(item))}
       <li>
         <div class="record-row">
@@ -75,6 +76,15 @@
 
   li {
     border-top: 1px solid var(--admin-border);
+  }
+
+  .striped > li:nth-child(even) {
+    background: var(--admin-row-stripe);
+  }
+
+  .striped > li:last-child {
+    border-end-end-radius: calc(var(--admin-radius-panel) - 1px);
+    border-end-start-radius: calc(var(--admin-radius-panel) - 1px);
   }
 
   .record-header > span,

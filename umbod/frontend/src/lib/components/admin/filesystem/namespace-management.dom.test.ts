@@ -102,9 +102,13 @@ test('radio changes are local until the native save form submits and status refl
   await renderNamespaces(api);
   const update = vi.spyOn(api, 'update');
   expect(button('Save permissions').disabled).toBe(true);
-  const list = accessGroup('Research').closest('ul');
-  expect(list?.previousElementSibling?.textContent).toBe('Access');
+  const table = accessGroup('Research').closest('[role="table"][aria-label="Shared namespaces"]');
+  expect(table).not.toBeNull();
+  expect([...table!.querySelectorAll('[role="columnheader"]')].map((heading) => heading.textContent)).toEqual(['Namespace', 'Access']);
   for (const name of ['Research', 'Archives']) {
+    const row = accessGroup(name).closest('[role="row"]');
+    expect(row?.querySelector('[role="rowheader"]')?.textContent).toContain(name);
+    expect(row?.querySelector('[role="cell"] fieldset')).toBe(accessGroup(name));
     expect(accessGroup(name).querySelector('legend')).toBeNull();
     expect(accessGroup(name).dataset.size).toBe('compact');
     expect([...accessGroup(name).querySelectorAll('label')].map((label) => label.textContent?.trim())).toEqual(['No access', 'Read', 'Read and write']);

@@ -84,11 +84,13 @@ it('discloses only the selected source’s skills and stored grant statuses', as
   }
 });
 
-it('grants and revokes in the open source even when source configuration is unavailable', async (): Promise<void> => {
-  const state = new SkillGrantsState(new InMemorySkillGrants([{
+it('sends staged grants and revocations only on save even when source configuration is unavailable', async (): Promise<void> => {
+  const grants = new InMemorySkillGrants([{
     group_id: 'a', groupInstance: 'instance-a',
     items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Team skills', name: 'review', description: 'Review code.', granted: false }]
-  }]), { list: vi.fn<InMemorySkillSources['list']>().mockRejectedValue(new Error('Unavailable')) });
+  }]);
+  const change = vi.spyOn(grants, 'change');
+  const state = new SkillGrantsState(grants, { list: vi.fn<InMemorySkillSources['list']>().mockRejectedValue(new Error('Unavailable')) });
   const target = document.createElement('div');
   document.body.append(target);
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
@@ -99,24 +101,44 @@ it('grants and revokes in the open source even when source configuration is unav
     if (!disclosure) throw new Error('Missing source disclosure');
     flushSync(() => disclosure.click());
     const toggle = target.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Stored grant for review from Team skills"]');
-    if (!toggle) throw new Error('Missing stored grant toggle');
+    const save = target.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!toggle || !save) throw new Error('Missing permission controls');
     expect(toggle.checked).toBe(false);
+    expect(save.disabled).toBe(true);
     flushSync(() => toggle.click());
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.checked).toBe(true);
+    expect(save.disabled).toBe(false);
+    expect(target.querySelector('[aria-label="Unsaved changes"]')).not.toBeNull();
+    expect(target.textContent).toContain('0 / 1 stored grants');
+    expect(change).not.toHaveBeenCalled();
+    flushSync(() => toggle.click());
+    expect(save.disabled).toBe(true);
+    expect(change).not.toHaveBeenCalled();
+    flushSync(() => toggle.click());
+    flushSync(() => save.click());
     expect(toggle.disabled).toBe(true);
-    expect(toggle.checked).toBe(false);
+    expect(save.disabled).toBe(true);
     await vi.waitFor(() => {
       flushSync();
       expect(toggle.disabled).toBe(false);
       expect(toggle.checked).toBe(true);
       expect(target.textContent).toContain('1 / 1 stored grants');
     });
+    expect(save.disabled).toBe(true);
+    expect(change).toHaveBeenCalledTimes(1);
     flushSync(() => toggle.click());
+    expect(toggle.checked).toBe(false);
+    expect(change).toHaveBeenCalledTimes(1);
+    flushSync(() => save.click());
     await vi.waitFor(() => {
       flushSync();
       expect(toggle.disabled).toBe(false);
       expect(toggle.checked).toBe(false);
       expect(target.textContent).toContain('0 / 1 stored grants');
     });
+    expect(save.disabled).toBe(true);
+    expect(change).toHaveBeenCalledTimes(2);
   } finally {
     state.hide();
     await unmount(view);

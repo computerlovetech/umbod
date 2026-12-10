@@ -6,6 +6,7 @@
   --admin-sidebar: #f4f7f5;
   --admin-panel: #ffffff;
   --admin-soft: #f4f7f5;
+  --admin-row-stripe: color-mix(in srgb, var(--admin-soft) 65%, var(--admin-panel));
   --admin-hover: #eaf0ec;
   --admin-border: #dce4df;
   --admin-border-strong: #b6c5bd;

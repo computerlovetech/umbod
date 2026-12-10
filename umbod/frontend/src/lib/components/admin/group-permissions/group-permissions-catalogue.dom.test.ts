@@ -101,17 +101,21 @@ describe('unavailable connector removal interactions', () => {
 });
 
 describe('inline connector access', () => {
-  it('shows one Access heading with a named radio group per connector', (): void => {
+  it('shows named columns with a radio group and capability action per connector', (): void => {
     const initial = initialData();
     initial.assignableTargets.push({ id: 'calendar', displayName: 'Shared Calendar', description: '', capabilities: [] });
     const state = new GroupPermissionsState(initial, null, null);
     component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
     flushSync();
 
-    const list = document.querySelector('ul[aria-label="Connectors"]');
-    expect(list?.previousElementSibling?.textContent).toBe('Access');
-    expect([...document.querySelectorAll('fieldset')].map((group) => group.getAttribute('aria-label'))).toEqual(['Access to Reports', 'Access to Shared Calendar']);
-    expect(list?.querySelector('legend')).toBeNull();
+    const table = document.querySelector('[role="table"][aria-label="Connectors"]')!;
+    expect([...table.querySelectorAll('[role="columnheader"]')].map((heading) => heading.textContent)).toEqual(['Connector', 'Access', 'Actions']);
+    for (const name of ['Reports', 'Shared Calendar']) {
+      const row = table.querySelector(`fieldset[aria-label="Access to ${name}"]`)?.closest('[role="row"]');
+      expect(row?.querySelector('[role="rowheader"]')?.textContent).toContain(name);
+      expect(row?.querySelector('[role="cell"] fieldset legend')).toBeNull();
+      expect(row?.querySelector(`[role="cell"] button[aria-label="Capabilities for ${name}"]`)).not.toBeNull();
+    }
     state.dispose();
   });
 
@@ -126,14 +130,14 @@ describe('inline connector access', () => {
     component = mount(GroupPermissionsManager, { target, props: { state } });
     flushSync();
 
-    const reportsRow = target.querySelector('button[aria-label="Capabilities for Reports"]')?.closest('li');
+    const reportsRow = target.querySelector('button[aria-label="Capabilities for Reports"]')?.closest('[role="row"]');
     expect(reportsRow?.textContent).toContain('Reports');
     const image = reportsRow?.querySelector('img');
     expect(image?.getAttribute('src')).toBe(url);
     expect(image?.getAttribute('alt')).toBe('');
     expect(image?.closest('[aria-hidden="true"]')).not.toBeNull();
 
-    const calendarRow = target.querySelector('button[aria-label="Capabilities for Shared Calendar"]')?.closest('li');
+    const calendarRow = target.querySelector('button[aria-label="Capabilities for Shared Calendar"]')?.closest('[role="row"]');
     expect(calendarRow?.textContent).toContain('Shared Calendar');
     expect(calendarRow?.querySelector('[aria-hidden="true"]')?.textContent?.trim()).toBe('SC');
     expect(calendarRow?.querySelector('img')).toBeNull();
@@ -161,6 +165,7 @@ describe('inline connector access', () => {
     await tick();
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     const details = document.getElementById(disclosure.getAttribute('aria-controls')!)!;
+    expect(details.querySelector('[role="cell"][aria-colspan="3"]')).not.toBeNull();
     const [read, write] = details.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     expect(read.disabled).toBe(true);
 

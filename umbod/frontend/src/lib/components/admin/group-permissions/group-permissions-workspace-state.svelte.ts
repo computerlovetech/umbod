@@ -45,14 +45,14 @@ export class GroupPermissionsWorkspaceState {
     return this.groupEntries.find((group) => group.id === this.selectedGroupId) ?? null;
   }
   get pendingSelection(): string | null { return this.pending; }
-  get busy(): boolean { return this.connectorState?.saving === true || this.namespaces.writing || this.namespaces.editorOpen || this.namespaces.confirmingDelete; }
-  get dirty(): boolean { return this.connectorState?.hasUnsavedChanges === true || this.namespaces.hasUnsavedChanges; }
+  get busy(): boolean { return this.connectorState?.saving === true || this.skills.pending || this.namespaces.writing || this.namespaces.editorOpen || this.namespaces.confirmingDelete; }
+  get dirty(): boolean { return this.connectorState?.hasUnsavedChanges === true || this.skills.hasUnsavedChanges || this.namespaces.hasUnsavedChanges; }
 
   activate = (tab: GroupPermissionsTab, requestedGroupId?: string | null): void => {
     if (this.disposed) return;
     this.activeTab = tab;
     if (requestedGroupId !== undefined) this.restoreRouteSelection(requestedGroupId);
-    if (tab !== 'skills') this.skills.hide();
+    if (tab !== 'skills') this.skills.suspend();
     switch (tab) {
       case 'skills': this.skills.show(this.selectedGroupId); break;
       case 'filesystem': void this.namespaces.ensureLoaded(); break;
@@ -129,6 +129,7 @@ export class GroupPermissionsWorkspaceState {
     if (decision === 'discard' && id !== null && this.hasGroup(id)) {
       this.connectorState?.discardSelectedDraft();
       this.namespaces.discardSelectedDraft();
+      this.skills.discardDraft();
       this.commitSelection(id);
       this.completeUserSelection(id);
     }

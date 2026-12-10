@@ -30,6 +30,36 @@ describe('persistent group permissions state', (): void => {
     }
   });
 
+  it('keeps unsaved skills across tabs and discards them only after a confirmed group switch', async (): Promise<void> => {
+    const { state, listSkills } = createWorkspace();
+    listSkills.mockResolvedValueOnce({
+      group_id: 'a', groupInstance: 'instance-a',
+      items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Team skills', name: 'review', description: 'Review code.', granted: false }]
+    });
+    try {
+      state.activate('skills', 'a');
+      await vi.waitFor(() => expect(state.skills.view.kind).toBe('ready'));
+      const view = state.skills.view;
+      const skill = view.kind === 'ready' ? view.sources[0]?.skills[0] : undefined;
+      if (!skill) throw new Error('Expected a published skill');
+      state.skills.stageAccess('a', skill, true);
+      state.activate('filesystem', 'a');
+      state.requestSelection('b');
+      expect(state.pendingSelection).toBe('b');
+      state.resolveSelection('cancel');
+      state.activate('skills', 'a');
+      expect(listSkills).toHaveBeenCalledTimes(1);
+      expect(state.skills.accessFor(skill)).toBe(true);
+      state.requestSelection('b');
+      state.resolveSelection('discard');
+      expect(state.selectedGroupId).toBe('b');
+      expect(state.skills.hasUnsavedChanges).toBe(false);
+      expect(listSkills).toHaveBeenLastCalledWith('b', expect.any(AbortSignal));
+    } finally {
+      state.dispose();
+    }
+  });
+
   it('cannot show a late first-group response under the second group', async (): Promise<void> => {
     const { state, listSkills } = createWorkspace();
     const first = Promise.withResolvers<GroupSkillCatalogue>();

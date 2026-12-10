@@ -71,7 +71,7 @@
 
         <section class="connector-permissions" aria-labelledby={id + '-title'}>
           <h3 id={id + '-title'}>Connectors</h3>
-          <AdminPermissionList label="Connectors" showAccessHeading={state.connectors.length > 0}>
+          <AdminPermissionList label="Connectors" identityHeading="Connector" showActions emptyMessage={state.connectors.length === 0 ? 'No connectors available' : undefined}>
             {#each state.connectors as connector (connector.id)}
               {@const expanded = state.expandedConnectorId === connector.id}
               {@const granted = state.connectorIsGranted(connector.id)}
@@ -79,60 +79,54 @@
               {@const totalCount = connector.capabilities.length}
               {@const allGranted = grantedCount > 0 && grantedCount === totalCount}
               {@const detailsId = `${id}-capabilities-${connector.id}`}
-              <AdminPermissionRow name={connector.displayName} description={connector.description}>
+              {#snippet capabilities()}
+                <div class="group-permissions__operations">
+                  <div class="group-permissions__operations-heading">{granted ? `Capabilities this group's agents may use through ${connector.displayName}` : 'Grant connector access to assign capabilities.'}</div>
+                  {#each state.capabilitiesBySection(connector) as section (section.kind)}
+                    <div class="group-permissions__section-heading">{section.label}</div>
+                    {#each section.capabilities as capability (`${capability.kind}:${capability.key}`)}
+                      {@const selected = capability.kind === 'tool' && state.selectedOperationId === capability.key}
+                      <div class={['group-permissions__operation', selected && 'group-permissions__operation-selected']} aria-current={selected ? 'true' : undefined}>
+                        <span>
+                          <code>{capability.key}</code>
+                          <span>{capability.description}</span>
+                        </span>
+                        <AdminToggle
+                          checked={state.capabilityIsGranted({ connectorId: connector.id, kind: capability.kind, key: capability.key })}
+                          disabled={state.saving || !granted}
+                          ariaLabel={`${capability.label} permission`}
+                          onchange={(event) => state.setCapabilityPermission({ connectorId: connector.id, kind: capability.kind, key: capability.key }, inputChecked(event))}
+                        />
+                      </div>
+                    {/each}
+                  {:else}
+                    <p class="empty">No capabilities available</p>
+                  {/each}
+                </div>
+              {/snippet}
+              <AdminPermissionRow name={connector.displayName} description={connector.description} details={{ id: detailsId, expanded, content: capabilities }}>
                 {#snippet icon()}
                   <ConnectorIcon label={connector.displayName} dataUrl={connector.iconUrl} />
                 {/snippet}
-                {#snippet actions()}
-                  <div class="connector-actions">
-                    <SegmentedRadio size="compact" accessibleName={'Access to ' + connector.displayName} options={accessOptions} value={granted ? 'granted' : 'none'} disabled={state.saving} onchange={(access) => state.setConnectorPermission(connector.id, access === 'granted')} />
-                    <div class="capability-action">
-                      {#if granted}
-                        <span id={`${detailsId}-status`} hidden>{grantedCount} of {totalCount} granted</span>
-                      {:else}
-                        <span id={`${detailsId}-status`} class="group-permissions__tag group-permissions__tag-muted">Access required</span>
-                      {/if}
-                      <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Capabilities for ${connector.displayName}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleConnectorExpansion(connector.id)}>
-                        Capabilities
-                        {#if granted}
-                          <span class={['group-permissions__tag', 'capability-count', allGranted ? 'group-permissions__tag-green' : 'group-permissions__tag-orange']} aria-hidden="true">{allGranted ? grantedCount : `${grantedCount} / ${totalCount}`}</span>
-                        {/if}
-                      </Button>
-                    </div>
-                  </div>
+                {#snippet access()}
+                  <SegmentedRadio size="compact" accessibleName={'Access to ' + connector.displayName} options={accessOptions} value={granted ? 'granted' : 'none'} disabled={state.saving} onchange={(access) => state.setConnectorPermission(connector.id, access === 'granted')} />
                 {/snippet}
-                {#snippet details()}
-                  <div class="group-permissions__operations-wrap" id={detailsId} hidden={!expanded}>
-                    {#if expanded}
-                      <div class="group-permissions__operations">
-                        <div class="group-permissions__operations-heading">{granted ? `Capabilities this group's agents may use through ${connector.displayName}` : 'Grant connector access to assign capabilities.'}</div>
-                        {#each state.capabilitiesBySection(connector) as section (section.kind)}
-                          <div class="group-permissions__section-heading">{section.label}</div>
-                          {#each section.capabilities as capability (`${capability.kind}:${capability.key}`)}
-                            {@const selected = capability.kind === 'tool' && state.selectedOperationId === capability.key}
-                            <div class={['group-permissions__operation', selected && 'group-permissions__operation-selected']} aria-current={selected ? 'true' : undefined}>
-                              <span>
-                                <code>{capability.key}</code>
-                                <span>{capability.description}</span>
-                              </span>
-                              <AdminToggle
-                                checked={state.capabilityIsGranted({ connectorId: connector.id, kind: capability.kind, key: capability.key })}
-                                disabled={state.saving || !granted}
-                                ariaLabel={`${capability.label} permission`}
-                                onchange={(event) => state.setCapabilityPermission({ connectorId: connector.id, kind: capability.kind, key: capability.key }, inputChecked(event))}
-                              />
-                            </div>
-                          {/each}
-                        {:else}
-                          <p class="empty">No capabilities available</p>
-                        {/each}
-                      </div>
+                {#snippet actions()}
+                  <div class="capability-action">
+                    {#if granted}
+                      <span id={`${detailsId}-status`} hidden>{grantedCount} of {totalCount} granted</span>
+                    {:else}
+                      <span id={`${detailsId}-status`} class="group-permissions__tag group-permissions__tag-muted">Access required</span>
                     {/if}
+                    <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Capabilities for ${connector.displayName}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleConnectorExpansion(connector.id)}>
+                      Capabilities
+                      {#if granted}
+                        <span class={['group-permissions__tag', 'capability-count', allGranted ? 'group-permissions__tag-green' : 'group-permissions__tag-orange']} aria-hidden="true">{allGranted ? grantedCount : `${grantedCount} / ${totalCount}`}</span>
+                      {/if}
+                    </Button>
                   </div>
                 {/snippet}
               </AdminPermissionRow>
-            {:else}
-              <li class="empty connector-empty">No connectors available</li>
             {/each}
           </AdminPermissionList>
         </section>
@@ -165,16 +159,13 @@
 
   .connector-permissions { display: grid; gap: 1rem; }
   .connector-permissions h3 { font-size: 0.9375rem; margin: 0; }
-  .connector-actions { align-items: end; display: flex; flex-wrap: wrap; gap: 0.75rem; }
   .capability-action {
     display: grid;
     gap: 0.25rem;
-    justify-items: start;
-    min-inline-size: 9.5rem;
+    justify-items: var(--permission-actions-alignment);
   }
   .capability-count { font-variant-numeric: tabular-nums; }
   .empty { color: var(--admin-muted); font-size: 0.875rem; }
-  .connector-empty { border-top: 1px solid var(--admin-border); grid-column: 1 / -1; padding: 1rem 0; }
 
   .group-permissions__connector-name {
     overflow-wrap: anywhere;
@@ -219,11 +210,6 @@
     background: var(--admin-warning-bg);
     border: 1px solid var(--admin-warning-border);
     color: var(--admin-warning-text);
-  }
-
-  .group-permissions__operations-wrap {
-    min-width: 0;
-    padding: 2px 0 16px 39px;
   }
 
   .group-permissions__operations {
@@ -338,7 +324,4 @@
     margin: 0 0 12px;
   }
 
-  @media (max-width: 820px) {
-    .group-permissions__operations-wrap { padding-left: 0; }
-  }
 </style>

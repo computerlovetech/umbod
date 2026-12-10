@@ -2,6 +2,7 @@
   import { resolve } from '$app/paths';
   import { accessPaths } from '#lib/workspace/access-navigation.js';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
+  import AdminSaveAction from '../shared/AdminSaveAction.svelte';
   import SkillSourceIdentity from '../skill-sources/SkillSourceIdentity.svelte';
   import SkillSourceRevision from '../skill-sources/SkillSourceRevision.svelte';
   import type { SkillGrantSource } from './skill-grant-sources.js';
@@ -13,10 +14,27 @@
   let { state, groupId }: { state: SkillGrantsState; groupId: string | null } = $props();
   const id = $props.id();
 
+  function saveFeedback(): { message: string; tone: 'warning' | 'error' | 'muted' | 'saving'; icon: string } {
+    if (state.pending) return { message: 'Saving changes…', tone: 'saving', icon: '' };
+    if (state.changeNotice === 'write-failed') return { message: 'Couldn’t save all changes', tone: 'error', icon: '!' };
+    if (state.hasUnsavedChanges) return { message: 'Unsaved changes', tone: 'warning', icon: '•' };
+    return { message: 'All changes saved', tone: 'muted', icon: '✓' };
+  }
+
   function sourceName(source: SkillGrantSource): string {
     return source.disambiguator ? `${source.label} (${source.disambiguator})` : source.label;
   }
 </script>
+
+{#snippet saveNotice()}
+  {#if state.changeNotice === 'group-changed'}
+    <p class="error" role="alert">The selected group changed. Review its current stored grants.</p>
+  {:else if state.changeNotice === 'publication-changed'}
+    <p class="error" role="alert">The published skills changed. Review the current skills before editing grants.</p>
+  {:else if state.changeNotice === 'write-failed'}
+    <p class="error" role="alert">Couldn’t save all skill changes. Review the stored grants before retrying.</p>
+  {/if}
+{/snippet}
 
 <section class="skill-sources" aria-labelledby={id + '-title'}>
   <h3 id={id + '-title'}>Skill sources</h3>
@@ -30,28 +48,17 @@
     <p class="error" role="alert">Administrator access is required to view stored skill grants.</p>
   {:else if state.view.kind === 'unavailable'}
     <div>
-      {#if state.changeNotice === 'group-changed'}
-        <p class="error" role="alert">The selected group changed.</p>
-      {/if}
+      {@render saveNotice()}
       <p class="error" role="alert">Couldn’t load skills for this group.</p>
       <Button variant="secondary" onclick={state.retry}>Retry</Button>
     </div>
   {:else}
     {@const selectedGroupId = state.view.groupId}
-    {#if state.changeNotice === 'group-changed'}
-      <p class="error" role="alert">The selected group changed. Review its current stored grants.</p>
-    {:else if state.changeNotice === 'publication-changed'}
-      <p class="error" role="alert">The published skills changed. Review the current skills before editing grants.</p>
-    {:else if state.changeNotice === 'write-failed'}
-      <p class="error" role="alert">Couldn’t update the stored skill grant.</p>
-    {/if}
-    {#if state.pending}
-      <p class="empty" role="status">Updating stored grants…</p>
-    {/if}
+    {@render saveNotice()}
     {#if state.view.sources.length > 0 && !state.canEdit}
       <p class="empty">Stored grants are read-only for this group.</p>
     {/if}
-    <AdminRecordList --record-actions-width="10rem" items={state.view.sources} keyOf={(source: SkillGrantSource): string => source.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No published skills." busy={state.pending}>
+    <AdminRecordList --record-actions-width="10rem" items={state.view.sources} keyOf={(source: SkillGrantSource): string => source.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No published skills." busy={state.pending} striped>
       {#snippet identity(source: SkillGrantSource)}
         <SkillSourceIdentity name={source.label} reference={state.configurationFor(source.id)?.reference ?? source.disambiguator} />
       {/snippet}
@@ -83,12 +90,11 @@
                   </div>
                   {#if state.canEdit}
                     <AdminToggle
-                      checked={skill.granted}
+                      checked={state.accessFor(skill)}
                       disabled={state.pending}
                       ariaLabel={`Stored grant for ${skill.name} from ${sourceName(source)}`}
                       onchange={(event: Event): void => {
-                        if (event.currentTarget instanceof HTMLInputElement) event.currentTarget.checked = skill.granted;
-                        void state.change(selectedGroupId, skill);
+                        if (event.currentTarget instanceof HTMLInputElement) state.stageAccess(selectedGroupId, skill, event.currentTarget.checked);
                       }}
                     />
                   {:else}
@@ -103,6 +109,13 @@
     </AdminRecordList>
   {/if}
 </section>
+
+{#if state.view.kind === 'ready' && state.view.groupId === groupId && state.view.sources.length > 0 && state.canEdit}
+  {@const feedback = saveFeedback()}
+  <form class="permission-save" onsubmit={(event) => { event.preventDefault(); void state.save(); }}>
+    <AdminSaveAction label="Save permissions" loadingLabel="Saving permissions..." loading={state.pending} disabled={!state.canSave} {...feedback} />
+  </form>
+{/if}
 
 <style>
   .skill-sources { display: grid; gap: 1rem; }
