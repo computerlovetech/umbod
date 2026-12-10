@@ -128,7 +128,10 @@ describe('inline connector access', () => {
 
   it('requires an explicit capability selection after granting connector access', async (): Promise<void> => {
     const initial = initialData();
-    initial.assignableTargets[0].capabilities = [{ kind: 'tool', key: 'read', label: 'Read reports', description: '' }];
+    initial.assignableTargets[0].capabilities = [
+      { kind: 'tool', key: 'read', label: 'Read reports', description: '' },
+      { kind: 'tool', key: 'write', label: 'Write reports', description: '' }
+    ];
     const state = new GroupPermissionsState(initial, null, null);
     const target = document.createElement('div');
     document.body.append(target);
@@ -137,24 +140,32 @@ describe('inline connector access', () => {
 
     const disclosure = target.querySelector<HTMLButtonElement>('button[aria-label="Capabilities for Reports"]')!;
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(disclosure.textContent?.trim()).toBe('Capabilities');
+    const capabilityStatus = document.getElementById(disclosure.getAttribute('aria-describedby')!)!;
+    expect(capabilityStatus.textContent).toBe('Access required');
     disclosure.click();
     await tick();
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     const details = document.getElementById(disclosure.getAttribute('aria-controls')!)!;
-    const capability = details.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-    expect(capability.disabled).toBe(true);
+    const [read, write] = details.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    expect(read.disabled).toBe(true);
 
     const access = target.querySelector('fieldset[aria-label="Access to Reports"]')!;
     access.querySelector<HTMLInputElement>('input[value="granted"]')!.click();
     await tick();
-    expect(capability.disabled).toBe(false);
-    expect(capability.checked).toBe(false);
-    const capabilityStatus = document.getElementById(disclosure.getAttribute('aria-describedby')!)!;
-    expect(capabilityStatus.textContent).toBe('No capabilities granted');
+    expect(read.disabled).toBe(false);
+    expect(read.checked).toBe(false);
+    expect(disclosure.textContent?.replace(/\s+/g, ' ').trim()).toBe('Capabilities 0 / 2');
 
-    capability.click();
+    read.click();
     await tick();
-    expect(capabilityStatus.textContent).toBe('1 capability');
+    expect(disclosure.textContent?.replace(/\s+/g, ' ').trim()).toBe('Capabilities 1 / 2');
+
+    write.click();
+    await tick();
+    expect(disclosure.textContent?.replace(/\s+/g, ' ').trim()).toBe('Capabilities 2');
+    expect(document.getElementById(disclosure.getAttribute('aria-describedby')!)?.textContent).toBe('2 of 2 granted');
+
     access.querySelector<HTMLInputElement>('input[value="none"]')!.click();
     await tick();
     expect(details.hidden).toBe(true);

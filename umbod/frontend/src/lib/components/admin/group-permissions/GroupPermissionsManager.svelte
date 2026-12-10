@@ -6,7 +6,6 @@
   import Button from '#lib/components/admin/shared/Button.svelte';
   import DelayedSpinner from '#lib/components/admin/shared/DelayedSpinner.svelte';
   import ConnectorIcon from '#lib/components/admin/connectors/ConnectorIcon.svelte';
-  import type { ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
   import type { GroupPermissionsState } from './group-permissions-state.svelte';
 
   let { state }: { state: GroupPermissionsState } = $props();
@@ -17,35 +16,6 @@
   ] as const;
 
   const inputChecked = (event: Event): boolean => event.currentTarget instanceof HTMLInputElement && event.currentTarget.checked;
-
-  const connectorBadgeLabel = (connector: ConnectorPermissionTarget): string => {
-    if (!state.connectorIsGranted(connector.id)) {
-      return 'Access required';
-    }
-
-    const granted = state.grantedCapabilityCount(connector.id);
-
-    if (granted === 0) {
-      return 'No capabilities granted';
-    }
-
-    if (granted === connector.capabilities.length) {
-      return granted === 1 ? '1 capability' : `All ${granted} capabilities`;
-    }
-
-    return `${granted} / ${connector.capabilities.length} capabilities`;
-  };
-
-  const connectorBadgeClass = (connector: ConnectorPermissionTarget): string => {
-    if (!state.connectorIsGranted(connector.id)) {
-      return 'group-permissions__tag-muted';
-    }
-
-    const granted = state.grantedCapabilityCount(connector.id);
-    return granted > 0 && granted === connector.capabilities.length
-      ? 'group-permissions__tag-green'
-      : 'group-permissions__tag-orange';
-  };
 
   const saveFeedback = (): { message: string; tone: 'success' | 'warning' | 'error' | 'muted' | 'saving'; icon: string } => {
     if (state.saving) return { message: 'Saving changes…', tone: 'saving', icon: '' };
@@ -104,6 +74,9 @@
             {#each state.connectors as connector (connector.id)}
               {@const expanded = state.expandedConnectorId === connector.id}
               {@const granted = state.connectorIsGranted(connector.id)}
+              {@const grantedCount = state.grantedCapabilityCount(connector.id)}
+              {@const totalCount = connector.capabilities.length}
+              {@const allGranted = grantedCount > 0 && grantedCount === totalCount}
               {@const detailsId = `${id}-capabilities-${connector.id}`}
               <AdminPermissionRow name={connector.displayName} description={connector.description}>
                 {#snippet icon()}
@@ -113,8 +86,17 @@
                   <div class="connector-actions">
                     <SegmentedRadio size="compact" label="Access" accessibleName={'Access to ' + connector.displayName} options={accessOptions} value={granted ? 'granted' : 'none'} disabled={state.saving} onchange={(access) => state.setConnectorPermission(connector.id, access === 'granted')} />
                     <div class="capability-action">
-                      <span id={`${detailsId}-status`} class={`group-permissions__tag ${connectorBadgeClass(connector)}`}>{connectorBadgeLabel(connector)}</span>
-                      <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Capabilities for ${connector.displayName}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleConnectorExpansion(connector.id)}>Capabilities</Button>
+                      {#if granted}
+                        <span id={`${detailsId}-status`} hidden>{grantedCount} of {totalCount} granted</span>
+                      {:else}
+                        <span id={`${detailsId}-status`} class="group-permissions__tag group-permissions__tag-muted">Access required</span>
+                      {/if}
+                      <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Capabilities for ${connector.displayName}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleConnectorExpansion(connector.id)}>
+                        Capabilities
+                        {#if granted}
+                          <span class={['group-permissions__tag', 'capability-count', allGranted ? 'group-permissions__tag-green' : 'group-permissions__tag-orange']} aria-hidden="true">{allGranted ? grantedCount : `${grantedCount} / ${totalCount}`}</span>
+                        {/if}
+                      </Button>
                     </div>
                   </div>
                 {/snippet}
@@ -187,19 +169,10 @@
   .capability-action {
     display: grid;
     gap: 0.25rem;
-    grid-template-columns: minmax(0, 1fr);
-    inline-size: 9.5rem;
     justify-items: start;
-    max-inline-size: 100%;
+    min-inline-size: 9.5rem;
   }
-  .capability-action .group-permissions__tag {
-    box-sizing: border-box;
-    display: block;
-    max-inline-size: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-variant-numeric: tabular-nums;
-  }
+  .capability-count { font-variant-numeric: tabular-nums; }
   .empty { color: var(--admin-muted); font-size: 0.875rem; }
   .connector-empty { border-top: 1px solid var(--admin-border); padding: 1rem 0; }
 
