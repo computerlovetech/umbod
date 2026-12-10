@@ -3,7 +3,6 @@ import { afterEach, expect, test, vi } from 'vitest';
 import type { FilesystemSettings } from '#lib/admin/system-settings/domain/filesystem-settings.js';
 import type { FilesystemSettingsAdministration } from '#lib/admin/system-settings/filesystem-settings-port.js';
 import { AuthenticationRequiredError } from '#lib/admin/infrastructure/transport.js';
-import { deferred } from '#lib/files/fixtures.test-support.js';
 import SystemSettingsWorkspace from './SystemSettingsWorkspace.svelte';
 import { FilesystemSettingsState } from './filesystem-settings-state.svelte';
 import { PortableConnectorSettingsState } from './portable-connector-settings-state.svelte';
@@ -125,7 +124,7 @@ test('stages reset for a saved override and adopts the server default even when 
 });
 
 test('shows loading and offers a retry after a failed read', async (): Promise<void> => {
-  const pending = deferred<FilesystemSettings>();
+  const pending = Promise.withResolvers<FilesystemSettings>();
   const get = vi.fn<FilesystemSettingsAdministration['get']>()
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce(settings(true, 'built_in_default'));
@@ -144,7 +143,7 @@ test('shows loading and offers a retry after a failed read', async (): Promise<v
 });
 
 test('prevents duplicate saves in flight and preserves an unconfirmed draft for retry', async (): Promise<void> => {
-  const pending = deferred<FilesystemSettings>();
+  const pending = Promise.withResolvers<FilesystemSettings>();
   const update = vi.fn<FilesystemSettingsAdministration['update']>().mockReturnValue(pending.promise);
   await mountWith({ get: async () => settings(true, 'built_in_default'), update });
   await tick();

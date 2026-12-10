@@ -2,6 +2,7 @@ import type { beforeNavigate as registerBeforeNavigate } from '$app/navigation';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import { afterEach, expect, test, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import type { GroupCatalogue } from '#lib/admin/groups/port.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { FilesystemSettings } from '#lib/admin/system-settings/domain/filesystem-settings.js';
@@ -120,12 +121,12 @@ test('loads diagnostics once on first visit and preserves both drafts across sec
   const get = vi.spyOn(api.configuration, 'get');
   const navigate = mountSettings(api, settingsPath);
   const toggle = 'input[aria-label="Require approval for MCP file deletion"]';
-  await vi.waitFor(() => expect(element<HTMLInputElement>(toggle).checked).toBe(true));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>(toggle).checked).toBe(true));
   expect(get).not.toHaveBeenCalled();
   element<HTMLInputElement>(toggle).click();
 
   navigate(reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Collect facts'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Collect facts'));
   expect(document.querySelector(toggle)).toBeNull();
   expect(element('aside a[aria-current="location"]').textContent).toMatch(/Agent diagnostics\s*2 settings/);
   const selectedIcon = element('aside a[aria-current="location"] svg path');
@@ -158,7 +159,7 @@ test('loads the portable connectors section on demand and saves both on and off 
   expect(get).not.toHaveBeenCalled();
 
   navigate(link.getAttribute('href') ?? settingsPath);
-  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
+  const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   expect(link.getAttribute('aria-current')).toBe('location');
   expect(toggle.checked).toBe(false);
   expect(document.body.textContent).toContain('on the dedicated administrator MCP endpoint');
@@ -174,7 +175,7 @@ test('loads the portable connectors section on demand and saves both on and off 
     toggle.click();
     await tick();
     button('Save changes').click();
-    await vi.waitFor(() => expect(button('Save changes').disabled).toBe(true));
+    await afterPendingUpdates(() => expect(button('Save changes').disabled).toBe(true));
     expect(toggle.checked).toBe(enabled);
     expect(update).toHaveBeenLastCalledWith({ enabled }, expect.any(AbortSignal));
   }
@@ -189,11 +190,11 @@ test('does not show Off while loading portable connector settings has failed', a
     get, update: (body) => Promise.resolve(body)
   });
   const selector = 'input[aria-label="Enable portable connector authoring"]';
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Could not load portable connector settings.'));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Could not load portable connector settings.'));
   expect(document.querySelector(selector)).toBeNull();
 
   button('Try again').click();
-  await vi.waitFor(() => expect(element<HTMLInputElement>(selector).checked).toBe(true));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>(selector).checked).toBe(true));
 });
 
 test('retains the portable connector draft after a failed save so it can be retried or discarded', async (): Promise<void> => {
@@ -201,12 +202,12 @@ test('retains the portable connector draft after a failed save so it can be retr
   mountSettings(configuredDiagnostics(), portableConnectorsPath, undefined, undefined, {
     get: () => Promise.resolve({ enabled: false }), update
   });
-  const toggle = await vi.waitFor(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
+  const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   toggle.click();
   await tick();
   button('Save changes').click();
 
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Could not confirm that your changes were saved.'));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Could not confirm that your changes were saved.'));
   expect(toggle.checked).toBe(true);
   expect(button('Save changes').disabled).toBe(false);
   button('Discard changes').click();
@@ -218,7 +219,7 @@ test('opens instructions on demand and keeps the draft when the editor is closed
   const api = configuredDiagnostics();
   const publish = vi.spyOn(api.configuration, 'publish');
   mountSettings(api, reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Collect facts'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Collect facts'));
   expect(document.querySelector('textarea')).toBeNull();
   expect(button('Edit instructions').getAttribute('aria-expanded')).toBe('false');
   expect(button('Save changes').disabled).toBe(true);
@@ -248,7 +249,7 @@ test('opens instructions on demand and keeps the draft when the editor is closed
 
 test('directs administrators to pattern management when reporting has not been configured', async (): Promise<void> => {
   mountSettings(new InMemoryAgentBehaviourApi(), reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('No reporting settings configured.'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('No reporting settings configured.'));
   expect(element(`a[href="${patternsPath}"]`).textContent).toContain('Manage patterns');
   expect(document.querySelector('textarea')).toBeNull();
   expect(button('Save changes').disabled).toBe(true);
@@ -260,7 +261,7 @@ test('finishes saving from a direct Reporting settings URL while Filesystem is s
   const saved = deferred<Configuration>();
   const publish = vi.spyOn(api.configuration, 'publish').mockReturnValue(saved.promise);
   const navigate = mountSettings(api, reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Collect facts'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Collect facts'));
   expect(element('section[aria-label="Reporting settings"]').textContent).toContain('Enable diagnostic reporting');
   expect(document.querySelector('[aria-labelledby="diagnostic-patterns-title"]')).toBeNull();
   expect(document.body.textContent).not.toContain('Add pattern');
@@ -285,7 +286,7 @@ test('finishes saving from a direct Reporting settings URL while Filesystem is s
   expect(request?.aborted).toBe(false);
   saved.resolve({ ...api.current, revision: 2, playbooks: [{ ...api.current.playbooks[0], collection_instructions: 'Saved instructions' }] });
   navigate(reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Changes saved'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Changes saved'));
   expect(document.body.textContent).toContain('Saved instructions');
   expect(openInstructions().value).toBe('Saved instructions');
   expect(button('Save changes').disabled).toBe(true);
@@ -296,7 +297,7 @@ test('confirms departure to pattern management only when reporting changes are u
   const confirm = vi.fn<Window['confirm']>().mockReturnValue(false);
   vi.stubGlobal('confirm', confirm);
   mountSettings(configuredDiagnostics(), reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Collect facts'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Collect facts'));
   const guard = beforeNavigate.mock.lastCall?.[0];
   if (!guard) throw new Error('Missing navigation guard');
 
@@ -329,12 +330,12 @@ test('clears the diagnostics draft and hides its navigation after the diagnostic
   const api = configuredDiagnostics();
   vi.spyOn(api.configuration, 'publish').mockRejectedValue(new HttpError(403, 'Forbidden', null));
   const navigate = mountSettings(api, reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Collect facts'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Collect facts'));
   changeInstructions('Unsaved instructions');
   await tick();
   button('Save changes').click();
 
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Administration access is no longer available'));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Administration access is no longer available'));
   expect(document.querySelector(`textarea, a[href="${patternsPath}"], a[href="${reportingPath}"]`)).toBeNull();
   expect(document.body.textContent).not.toContain('Unsaved instructions');
   navigate(settingsPath);
@@ -346,11 +347,11 @@ test('still allows diagnostics configuration when the Filesystem API denies acce
   const navigate = mountSettings(configuredDiagnostics(), settingsPath, async (): Promise<FilesystemSettings> => {
     throw new HttpError(403, 'Forbidden', null);
   });
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('You do not have permission'));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('You do not have permission'));
   expect(document.querySelector('input[type="checkbox"]')).toBeNull();
 
   navigate(reportingPath);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Collect facts'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Collect facts'));
   expect(element(`a[href="${patternsPath}"]`).textContent).toContain('Manage patterns');
 });
 
@@ -410,7 +411,7 @@ async function openMappingDialog(opener: HTMLButtonElement, title: 'Add mapping'
 }
 
 async function openMappingEditor(mapping = 1): Promise<HTMLButtonElement> {
-  const opener = await vi.waitFor(() => {
+  const opener = await afterPendingUpdates(() => {
     const edit = editMappingButton(mapping);
     expect(edit.disabled).toBe(false);
     return edit;
@@ -491,7 +492,7 @@ test('opens and cancels adding a mapping without writing or creating a row', asy
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
   });
-  await vi.waitFor(() => expect(button('Add mapping').disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Add mapping').disabled).toBe(false));
   const add = button('Add mapping');
   const settings = element('section[aria-label="Group mapping settings"]');
   const dialog = await openMappingDialog(add, 'Add mapping');
@@ -515,7 +516,7 @@ test('opens and cancels adding a mapping without writing or creating a row', asy
   button('Cancel').click();
   await tick();
   expect(document.querySelector(mappingDialogSelector)).toBeNull();
-  await vi.waitFor(() => expect(document.activeElement).toBe(add));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(add));
   expect(settings.textContent).toContain('No mappings.');
   expect(settings.querySelector('ul[aria-label="Group mappings"]')?.textContent).toBe('No mappings.');
   expect(update).not.toHaveBeenCalled();
@@ -528,9 +529,9 @@ test('displays read-only mapping rows and cancels an edit without writing', asyn
     providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
   });
   const original = savedMappings.mappings[0].external_value;
-  const row = await vi.waitFor(() => mappingRow());
+  const row = await afterPendingUpdates(() => mappingRow());
   expect(row.textContent).toContain(original);
-  await vi.waitFor(() => expect(row.textContent).toContain('Registered Team (registered-team)'));
+  await afterPendingUpdates(() => expect(row.textContent).toContain('Registered Team (registered-team)'));
   const settings = element('section[aria-label="Group mapping settings"]');
   expect(settings.querySelector('input, textarea, select, [role="combobox"]')).toBeNull();
   expect(document.querySelector(mappingDialogSelector)).toBeNull();
@@ -549,7 +550,7 @@ test('displays read-only mapping rows and cancels an edit without writing', asyn
   element<HTMLDialogElement>(mappingDialogSelector).dispatchEvent(new Event('cancel', { cancelable: true }));
   await tick();
   expect(document.querySelector(mappingDialogSelector)).toBeNull();
-  await vi.waitFor(() => expect(document.activeElement).toBe(edit));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(edit));
   expect(row.textContent).toContain(original);
   expect(update).not.toHaveBeenCalled();
 });
@@ -568,13 +569,13 @@ test('saves the exact observed provider value and publishes only the edited row 
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     groupDirectory: directory, providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
   });
-  await vi.waitFor(() => expect(mappingRow(2).textContent).toContain(second.external_value));
+  await afterPendingUpdates(() => expect(mappingRow(2).textContent).toContain(second.external_value));
   expect(list).not.toHaveBeenCalled();
   const edit = await openMappingEditor(2);
   const dialog = element<HTMLDialogElement>(mappingDialogSelector);
   expect(dialog.textContent).toMatch(/changes who can access Umbod groups/i);
   providerValueField().focus();
-  const option = await vi.waitFor(() => observedOption(exactValue));
+  const option = await afterPendingUpdates(() => observedOption(exactValue));
   expect(observedList()?.textContent).toContain('Observed from logins');
   expect(option.textContent).toBe(exactValue);
   option.click();
@@ -585,7 +586,7 @@ test('saves the exact observed provider value and publishes only the edited row 
   expect(update).not.toHaveBeenCalled();
 
   await submitMapping();
-  await vi.waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: updatedMappings }, expect.any(AbortSignal)));
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: updatedMappings }, expect.any(AbortSignal)));
   expect(get).toHaveBeenCalledTimes(2);
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(document.querySelector('dialog[role="alertdialog"][open]')).toBeNull();
@@ -595,7 +596,7 @@ test('saves the exact observed provider value and publishes only the edited row 
   expect(element(mappingDialogSelector)).toBe(dialog);
 
   pending.resolve({ source: 'admin_override', mappings: updatedMappings });
-  await vi.waitFor(() => expect(document.activeElement).toBe(edit));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(edit));
   expect(document.querySelector('dialog[open]')).toBeNull();
   expect(mappingRow().textContent).toContain(first.external_value);
   expect(mappingRow(2).textContent).toContain(exactValue);
@@ -613,9 +614,9 @@ test('filters the observed list as the provider draft changes and ignores obsole
   await tick();
   expect(list).toHaveBeenNthCalledWith(1, { query: '', limit: 50 });
   changeProviderValue('New');
-  await vi.waitFor(() => expect(list).toHaveBeenNthCalledWith(2, { query: 'New', limit: 50 }));
+  await afterPendingUpdates(() => expect(list).toHaveBeenNthCalledWith(2, { query: 'New', limit: 50 }));
   latest.resolve(observedGroups(['New exact'], true));
-  await vi.waitFor(() => expect(observedOption('New exact')).toBeTruthy());
+  await afterPendingUpdates(() => expect(observedOption('New exact')).toBeTruthy());
   expect(observedList()?.textContent).toMatch(/narrow/i);
   initial.resolve(observedGroups(['Obsolete']));
   await tick();
@@ -634,7 +635,7 @@ test('ignores a dismissed lookup after opening the picker for another mapping', 
   });
   await openMappingEditor();
   providerValueField().focus();
-  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+  await afterPendingUpdates(() => expect(list).toHaveBeenCalledTimes(1));
   button('Cancel').click();
   await tick();
   expect(document.querySelector(mappingDialogSelector)).toBeNull();
@@ -642,7 +643,7 @@ test('ignores a dismissed lookup after opening the picker for another mapping', 
   await openMappingEditor(2);
   expect(providerValueField().value).toBe(second.external_value);
   providerValueField().focus();
-  await vi.waitFor(() => expect(observedOption('Current')).toBeTruthy());
+  await afterPendingUpdates(() => expect(observedOption('Current')).toBeTruthy());
   first.resolve(observedGroups(['Dismissed']));
   await tick();
   expect(observedList()?.textContent).not.toContain('Dismissed');
@@ -660,7 +661,7 @@ test.each([new AuthenticationRequiredError(), new HttpError(403, '', null)])('hi
   });
   await openMappingEditor();
   providerValueField().focus();
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toMatch(/sign in again|do not have permission/i));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toMatch(/sign in again|do not have permission/i));
   expect(document.querySelector(mappingDialogSelector)).toBeNull();
   expect(document.querySelector('[role="listbox"]')).toBeNull();
   expect(findButton('Add mapping')).toBeUndefined();
@@ -676,14 +677,14 @@ test('keeps manual provider entry and save available after a directory failure',
   });
   await openMappingEditor();
   providerValueField().focus();
-  await vi.waitFor(() => expect(observedList()?.textContent).toMatch(/could not load/i));
+  await afterPendingUpdates(() => expect(observedList()?.textContent).toMatch(/could not load/i));
   expect(providerValueField().disabled).toBe(false);
   changeProviderValue('Not observed');
   dismissObservedList();
   await tick();
   expect(observedList()).toBeNull();
   await submitMapping();
-  await vi.waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith({
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({
     operation: 'set', mappings: [{ ...savedMappings.mappings[0], external_value: 'Not observed' }]
   }, expect.any(AbortSignal)));
 });
@@ -696,12 +697,12 @@ test('warns before deleting and saves the confirmed deletion immediately', async
   const navigate = mountSettings(configuredDiagnostics(), settingsPath, undefined, {
     providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
   });
-  const link = await vi.waitFor(() => element<HTMLAnchorElement>(`a[href="${mappingsPath}"]`));
+  const link = await afterPendingUpdates(() => element<HTMLAnchorElement>(`a[href="${mappingsPath}"]`));
   expect(get).not.toHaveBeenCalled();
   navigate(link.getAttribute('href') ?? settingsPath);
 
   const original = savedMappings.mappings[0].external_value;
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain(original));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain(original));
   expect(link.getAttribute('aria-current')).toBe('location');
   const settings = element('section[aria-label="Group mapping settings"]');
   expect(settings.querySelector('header h2')?.textContent).toBe('Group mappings');
@@ -739,7 +740,7 @@ test('warns before deleting and saves the confirmed deletion immediately', async
   button('Cancel').click();
   await tick();
   expect(document.querySelector('dialog')).toBeNull();
-  await vi.waitFor(() => expect(document.activeElement).toBe(remove));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(remove));
   expect(mappingRow().textContent).toContain(original);
   expect(update).not.toHaveBeenCalled();
 
@@ -747,13 +748,13 @@ test('warns before deleting and saves the confirmed deletion immediately', async
   await tick();
   button('Delete mapping').click();
   await tick();
-  await vi.waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: [] }, expect.any(AbortSignal)));
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: [] }, expect.any(AbortSignal)));
   expect(get).toHaveBeenCalledTimes(2);
   expect(document.querySelector('dialog[open]')).not.toBeNull();
   expect(mappingRow().textContent).toContain(original);
 
   pending.resolve({ source: 'admin_override', mappings: [] });
-  await vi.waitFor(() => expect(document.activeElement).toBe(add));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(add));
   expect(document.querySelector('dialog[open]')).toBeNull();
   expect(settings.textContent).toContain('No mappings.');
   expectNoMappingFooter();
@@ -768,7 +769,7 @@ test('rejects an exact duplicate pair but saves the same provider value for anot
     providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup, secondGroup]) }
   });
 
-  const add = await vi.waitFor(() => {
+  const add = await afterPendingUpdates(() => {
     const control = button('Add mapping');
     expect(control.disabled).toBe(false);
     return control;
@@ -782,7 +783,7 @@ test('rejects an exact duplicate pair but saves the same provider value for anot
 
   await selectRegisteredGroup('Second Team (second-team)');
   await submitMapping();
-  await vi.waitFor(() => expect(mappingRow(2).textContent).toContain('Second Team (second-team)'));
+  await afterPendingUpdates(() => expect(mappingRow(2).textContent).toContain('Second Team (second-team)'));
   expect(update).toHaveBeenCalledExactlyOnceWith({
     operation: 'set', mappings: [original, { ...original, group_id: secondGroup.group_id }]
   }, expect.any(AbortSignal));
@@ -799,7 +800,7 @@ test('deletes only the selected group when mappings share a provider value', asy
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup, secondGroup]) }
   });
-  const remove = await vi.waitFor(() => {
+  const remove = await afterPendingUpdates(() => {
     const control = element<HTMLButtonElement>('button[aria-label="Remove mapping 2"]');
     expect(control.disabled).toBe(false);
     return control;
@@ -808,7 +809,7 @@ test('deletes only the selected group when mappings share a provider value', asy
   await tick();
   expect(element('dialog[open]').textContent).toContain('Second Team (second-team)');
   button('Delete mapping').click();
-  await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog[open]')).toBeNull());
   expect(update).toHaveBeenCalledExactlyOnceWith({ operation: 'set', mappings: [firstMapping] }, expect.any(AbortSignal));
   expect(mappingRow().textContent).toContain('Registered Team (registered-team)');
   expect(document.querySelector('ul[aria-label="Group mappings"]')?.textContent).not.toContain('Second Team');
@@ -826,12 +827,12 @@ test('keeps rules visible after a catalogue failure and lets an unavailable grou
     .mockResolvedValue([registeredGroup]);
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, { providerGroupMappings, groups: { list } });
 
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Could not load registered groups.'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Could not load registered groups.'));
   expect(mappingRow().textContent).toContain('removed-team');
   expect(editMappingButton().disabled).toBe(true);
 
   button('Retry loading groups').click();
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain('removed-team (unavailable)'));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('removed-team (unavailable)'));
   await openMappingEditor();
   expect(groupField().textContent).toContain('removed-team (unavailable)');
   const editedValue = ' Support\nTier 2\nEscalation ';
@@ -842,10 +843,10 @@ test('keeps rules visible after a catalogue failure and lets an unavailable grou
   await selectRegisteredGroup();
   expect(groupField().textContent).toContain('Registered Team (registered-team)');
   await submitMapping();
-  await vi.waitFor(() => expect(update).toHaveBeenCalledWith({
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledWith({
     operation: 'set', mappings: [{ external_value: editedValue, group_id: registeredGroup.group_id }]
   }, expect.any(AbortSignal)));
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain(editedValue));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain(editedValue));
 });
 
 test('recognizes a previously unavailable target when it is registered before returning to mappings', async (): Promise<void> => {
@@ -853,11 +854,11 @@ test('recognizes a previously unavailable target when it is registered before re
   const navigate = mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings: mappingsAdministration(savedMappings), groups: { list }
   });
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain('registered-team (unavailable)'));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('registered-team (unavailable)'));
   navigate(settingsPath);
   await tick();
   navigate(mappingsPath);
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain('Registered Team (registered-team)'));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('Registered Team (registered-team)'));
   expect(list).toHaveBeenCalledTimes(2);
 });
 
@@ -868,7 +869,7 @@ test('refreshes saved mappings when returning to the section', async (): Promise
     providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
   });
   const [original] = savedMappings.mappings;
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain(original.external_value));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain(original.external_value));
 
   navigate(settingsPath);
   await tick();
@@ -876,7 +877,7 @@ test('refreshes saved mappings when returning to the section', async (): Promise
     operation: 'set', mappings: [{ ...original, external_value: 'another admin’s provider value' }]
   }, new AbortController().signal);
   navigate(mappingsPath);
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain('another admin’s provider value'));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('another admin’s provider value'));
   expect(get).toHaveBeenCalledTimes(2);
 });
 
@@ -889,12 +890,12 @@ test('starts a new mappings read on return and ignores denial from the departed 
     providerGroupMappings: { ...mappingsAdministration(savedMappings), get },
     groups: { list: () => Promise.resolve([registeredGroup]) }
   });
-  await vi.waitFor(() => expect(get).toHaveBeenCalledOnce());
+  await afterPendingUpdates(() => expect(get).toHaveBeenCalledOnce());
   navigate(settingsPath);
   await tick();
   expect(get.mock.calls[0]?.[0].aborted).toBe(true);
   navigate(mappingsPath);
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain(savedMappings.mappings[0].external_value));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain(savedMappings.mappings[0].external_value));
   departed.reject(new HttpError(403, 'Forbidden', null));
   await tick();
   expect(document.querySelector('[role="alert"]')).toBeNull();
@@ -909,7 +910,7 @@ test('keeps the add dialog open while saving, then preserves the fields for retr
   mountSettings(configuredDiagnostics(), mappingsPath, undefined, {
     providerGroupMappings, groups: { list: () => Promise.resolve([registeredGroup]) }
   });
-  await vi.waitFor(() => expect(button('Add mapping').disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Add mapping').disabled).toBe(false));
   const settings = element('section[aria-label="Group mapping settings"]');
   expect(settings.textContent).toContain('No mappings.');
   expect(settings.textContent).not.toContain('Clear saved mappings');
@@ -932,14 +933,14 @@ test('keeps the add dialog open while saving, then preserves the fields for retr
   dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
   await tick();
   const patch = { operation: 'set', mappings: [{ external_value: ' Level 1 Support ', group_id: registeredGroup.group_id }] };
-  await vi.waitFor(() => expect(update).toHaveBeenCalledExactlyOnceWith(patch, expect.any(AbortSignal)));
+  await afterPendingUpdates(() => expect(update).toHaveBeenCalledExactlyOnceWith(patch, expect.any(AbortSignal)));
   expect(get).toHaveBeenCalledTimes(2);
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(document.querySelector('dialog[role="alertdialog"][open]')).toBeNull();
   expect(settings.textContent).toContain('No mappings.');
   pending.reject(new HttpError(503, 'Service unavailable', null));
 
-  await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Could not confirm that your changes were saved. Try again.'));
+  await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Could not confirm that your changes were saved. Try again.'));
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(providerValueField().value).toBe(' Level 1 Support ');
   expect(providerValueField().disabled).toBe(true);
@@ -949,7 +950,7 @@ test('keeps the add dialog open while saving, then preserves the fields for retr
   expect(settings.textContent).toContain('No mappings.');
 
   await submitMapping();
-  await vi.waitFor(() => expect(document.activeElement).toBe(add));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(add));
   expect(document.querySelector('dialog[open]')).toBeNull();
   expect(mappingRow().textContent).toContain(' Level 1 Support ');
   expect(update).toHaveBeenCalledTimes(2);
@@ -978,7 +979,7 @@ test('blocks a stale edit on preflight and publishes the latest mappings for rev
   changeProviderValue('Stale edit');
   await tick();
   await submitMapping();
-  await vi.waitFor(() => expect(get).toHaveBeenNthCalledWith(2, expect.any(AbortSignal)));
+  await afterPendingUpdates(() => expect(get).toHaveBeenNthCalledWith(2, expect.any(AbortSignal)));
   expect(update).not.toHaveBeenCalled();
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(mappingRow().textContent).toContain(original.external_value);
@@ -993,7 +994,7 @@ test('blocks a stale edit on preflight and publishes the latest mappings for rev
   expect(unload.cancel).toHaveBeenCalledOnce();
 
   preflight.resolve(server);
-  await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+  await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
     'Group mappings changed while this dialog was open. Close it and review the latest mappings.'
   ));
   expect(mappingRow().textContent).toContain(latest.external_value);
@@ -1009,7 +1010,7 @@ test('blocks a stale edit on preflight and publishes the latest mappings for rev
   changeProviderValue('Reviewed edit');
   await tick();
   await submitMapping();
-  await vi.waitFor(() => expect(mappingRow().textContent).toContain('Reviewed edit'));
+  await afterPendingUpdates(() => expect(mappingRow().textContent).toContain('Reviewed edit'));
   expect(update).toHaveBeenCalledExactlyOnceWith({
     operation: 'set', mappings: [{ ...latest, external_value: 'Reviewed edit' }]
   }, expect.any(AbortSignal));
@@ -1033,10 +1034,10 @@ test('completes a retry without a second write when preflight finds the requeste
   await tick();
   await submitMapping();
   const dialog = element<HTMLDialogElement>(mappingDialogSelector);
-  await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Could not confirm that your changes were saved. Try again.'));
+  await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Could not confirm that your changes were saved. Try again.'));
 
   await submitMapping();
-  await vi.waitFor(() => expect(document.activeElement).toBe(edit));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(edit));
   expect(document.querySelector('dialog[open]')).toBeNull();
   expect(mappingRow().textContent).toContain(value);
   expect(get).toHaveBeenCalledTimes(3);
@@ -1062,16 +1063,16 @@ test('reloads registered groups on 422 and retries the edit without changing its
   await tick();
   await submitMapping();
 
-  await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('The mappings were not saved. Check that each target group is registered.'));
+  await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('The mappings were not saved. Check that each target group is registered.'));
   expect(update).toHaveBeenCalledExactlyOnceWith({
     operation: 'set', mappings: [{ ...initial, external_value: value }, sibling]
   }, expect.any(AbortSignal));
   expect(element(mappingDialogSelector)).toBe(dialog);
   expect(providerValueField().value).toBe(value);
-  const retryGroups = await vi.waitFor(() => button('Retry loading groups'));
+  const retryGroups = await afterPendingUpdates(() => button('Retry loading groups'));
   expect(dialog.contains(retryGroups)).toBe(true);
   retryGroups.click();
-  await vi.waitFor(() => expect(groupField().textContent).toContain('removed-team (unavailable)'));
+  await afterPendingUpdates(() => expect(groupField().textContent).toContain('removed-team (unavailable)'));
   expect(list).toHaveBeenCalledTimes(3);
   expect(button('Save mapping').disabled).toBe(true);
   expect(mappingRow().textContent).toContain(initial.external_value);
@@ -1079,7 +1080,7 @@ test('reloads registered groups on 422 and retries the edit without changing its
 
   await selectRegisteredGroup();
   await submitMapping();
-  await vi.waitFor(() => expect(document.querySelector('dialog[open]')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog[open]')).toBeNull());
   expect(update).toHaveBeenCalledTimes(2);
   expect(update).toHaveBeenNthCalledWith(2, {
     operation: 'set', mappings: [{ external_value: value, group_id: registeredGroup.group_id }, sibling]

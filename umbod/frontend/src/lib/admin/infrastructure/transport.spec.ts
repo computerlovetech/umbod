@@ -49,7 +49,7 @@ describe('bounded text responses', () => {
   test('cancels malformed UTF-8 streams and releases the reader', async () => {
     const { response, cancel } = streamedResponse([new Uint8Array([0xff]), new Uint8Array([0x61])]);
     const request = vi.fn<typeof fetch>().mockResolvedValue(response);
-    await expect(configuredTransport(request).request({ method: 'GET', path: '/text', responseBody: { kind: 'text', maxBytes: 4 }, outputSchema: z.string() })).rejects.toBeInstanceOf(TypeError);
+    await expect(configuredTransport(request).request({ method: 'GET', path: '/text', responseBody: { kind: 'text', maxBytes: 4 }, outputSchema: z.string() })).rejects.toMatchObject({ name: 'TypeError', code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
     expect(cancel).toHaveBeenCalledOnce();
     expect(response.body?.locked).toBe(false);
   });
@@ -57,7 +57,7 @@ describe('bounded text responses', () => {
   test('rejects incomplete UTF-8 at the end of the stream', async () => {
     const { response } = streamedResponse([new Uint8Array([0xe2, 0x82])]);
     const request = vi.fn<typeof fetch>().mockResolvedValue(response);
-    await expect(configuredTransport(request).request({ method: 'GET', path: '/text', responseBody: { kind: 'text', maxBytes: 4 }, outputSchema: z.string() })).rejects.toBeInstanceOf(TypeError);
+    await expect(configuredTransport(request).request({ method: 'GET', path: '/text', responseBody: { kind: 'text', maxBytes: 4 }, outputSchema: z.string() })).rejects.toMatchObject({ name: 'TypeError', code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
     expect(response.body?.locked).toBe(false);
   });
 

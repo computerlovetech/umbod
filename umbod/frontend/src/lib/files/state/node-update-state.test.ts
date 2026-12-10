@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryFilesApi } from '../infrastructure/in-memory-api.test-support';
 import { deferred, fileId, filesystemFixture, folderId, rootId } from '../fixtures.test-support';
@@ -10,19 +11,19 @@ async function setup(id: string = fileId): Promise<{ api: InMemoryFilesApi; file
   const api = new InMemoryFilesApi(rootId, filesystemFixture);
   const files = new FilesState(api);
   await files.load(id);
-  await vi.waitFor(() => expect(files.update.canRename).toBe(true));
-  await vi.waitFor(() => expect(files.update.canMove).toBe(true));
+  await afterPendingUpdates(() => expect(files.update.canRename).toBe(true));
+  await afterPendingUpdates(() => expect(files.update.canMove).toBe(true));
   return { api, files };
 }
 
 async function selectDestination(state: NodeUpdateState, id: string): Promise<void> {
-  await vi.waitFor(() => expect(state.destinations.loading).toBe(false));
+  await afterPendingUpdates(() => expect(state.destinations.loading).toBe(false));
   await state.destinations.select(id);
 }
 
 async function confirmMove(state: NodeUpdateState, destination: NodeSummary): Promise<boolean | undefined> {
   const moving = state.moveTo(destination);
-  await vi.waitFor(() => expect(state.canSubmit || !state.open).toBe(true));
+  await afterPendingUpdates(() => expect(state.canSubmit || !state.open).toBe(true));
   if (state.canSubmit) await state.submit();
   return moving;
 }
@@ -32,7 +33,7 @@ describe('selected node updates', (): void => {
     const { api, files } = await setup(folderId);
     try {
       const source = files.rowEditing.controllers.get(fileId)!.update;
-      await vi.waitFor(() => expect(source.canMove).toBe(true));
+      await afterPendingUpdates(() => expect(source.canMove).toBe(true));
       const originalUpdate = api.filesystem.updateNode;
       vi.spyOn(api.filesystem, 'updateNode').mockImplementationOnce(async (id, revision, body): Promise<NodeSummary> => {
         const moved = await originalUpdate(id, revision, body);
@@ -91,7 +92,7 @@ describe('selected node updates', (): void => {
         breadcrumbs: { items: [{ id: fileId, name: moved.name, kind: 'file' }], complete: false },
         capabilities: [{ node_id: fileId, rename: false, move: false, edit_description: false, delete: false, share: false, upload: false, create_directory: false }]
       });
-      await vi.waitFor(() => expect(files.phase).toBe('ready'));
+      await afterPendingUpdates(() => expect(files.phase).toBe('ready'));
       expect(files.node).toEqual(moved);
       expect(files.update.canRename).toBe(false);
       expect(files.update.canMove).toBe(false);
@@ -110,7 +111,7 @@ describe('selected node updates', (): void => {
       await api.filesystem.updateNode(folderId, 1, { name: 'Renamed personal storage' });
       await state.select(await api.filesystem.getNode(fileId), { rename: true, move: true });
       state.showMove();
-      await vi.waitFor(() => expect(state.destinations.loading).toBe(false));
+      await afterPendingUpdates(() => expect(state.destinations.loading).toBe(false));
       expect(state.destinations.folders).toMatchObject([{ id: folderId, name: 'My files', current: true, selectable: false }]);
       expect(state.destinations.selected).toBeUndefined();
       await state.destinations.select(folderId);
@@ -124,7 +125,7 @@ describe('selected node updates', (): void => {
       vi.spyOn(api.filesystem, 'listChildren').mockResolvedValueOnce([...rootChildren, { ...child, parent_id: rootId }]);
       await state.select(await api.filesystem.getNode(folderId), { rename: true, move: true });
       state.showMove();
-      await vi.waitFor(() => expect(state.destinations.loading).toBe(false));
+      await afterPendingUpdates(() => expect(state.destinations.loading).toBe(false));
       expect(state.destinations.folders[0]).toMatchObject({ id: rootId, name: 'Files', children: [{ id: child.id, name: 'My files', selectable: true }] });
       await state.destinations.select(child.id);
       expect(state.destinations.selected).toBeUndefined();
@@ -140,7 +141,7 @@ describe('selected node updates', (): void => {
     const update = vi.spyOn(api.filesystem, 'updateNode');
     expect(await confirmMove(files.update, destination)).toBe(true);
     expect(update).toHaveBeenCalledWith(fileId, 1, { parent_id: rootId });
-    await vi.waitFor(() => expect(files.node).toMatchObject({ id: fileId, parent_id: rootId, revision: 2 }));
+    await afterPendingUpdates(() => expect(files.node).toMatchObject({ id: fileId, parent_id: rootId, revision: 2 }));
     expect(files.update.open).toBe(false);
     expect(files.update.pending).toBe(false);
     files.dispose();
@@ -168,7 +169,7 @@ describe('selected node updates', (): void => {
       const destination = await api.filesystem.getNode(rootId);
       const patch = vi.spyOn(api.filesystem, 'updateNode');
       const moving = files.update.moveTo(destination);
-      await vi.waitFor(() => expect(files.update.canSubmit).toBe(true));
+      await afterPendingUpdates(() => expect(files.update.canSubmit).toBe(true));
       expect(files.update.pending).toBe(false);
       expect(files.update.open).toBe(true);
       expect(files.update.moveWarning).toBe('Moving this item may change namespace access. Direct sharing remains unchanged.');
@@ -206,15 +207,15 @@ describe('selected node updates', (): void => {
     const response = deferred<NodeSummary>();
     const update = vi.spyOn(api.filesystem, 'updateNode').mockReturnValueOnce(response.promise);
     const moving = confirmMove(files.update, destination);
-    await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    await afterPendingUpdates(() => expect(update).toHaveBeenCalledTimes(1));
     await files.load(folderId);
     await files.load(fileId);
-    await vi.waitFor(() => expect(files.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files.update.canMove).toBe(true));
     expect(files.update.pending).toBe(true);
     expect(await files.update.moveTo(destination)).toBe(false);
     response.resolve({ ...original, parent_id: rootId, revision: 2 });
     expect(await moving).toBe(true);
-    await vi.waitFor(() => expect(files.node).toMatchObject({ id: fileId, parent_id: rootId, revision: 2 }));
+    await afterPendingUpdates(() => expect(files.node).toMatchObject({ id: fileId, parent_id: rootId, revision: 2 }));
     expect(files.update.pending).toBe(false);
     expect(update).toHaveBeenCalledTimes(1);
     files.dispose();
@@ -268,7 +269,7 @@ describe('selected node updates', (): void => {
     files.update.showMove();
     expect(await files.update.moveTo(destination)).toBe(false);
     await files.load(folderId);
-    await vi.waitFor(() => expect(files.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files.update.canMove).toBe(true));
     expect(await files.update.moveTo(destination)).toBe(false);
     expect(update).not.toHaveBeenCalled();
     files.dispose();
@@ -281,7 +282,7 @@ describe('selected node updates', (): void => {
     files.update.changeName('Renamed.txt');
     await files.update.submit();
     expect(files.node).toMatchObject({ id: fileId, name: 'Renamed.txt', revision: 2 });
-    await vi.waitFor(() => expect(files.navigation.path?.items.at(-1)?.name).toBe('Renamed.txt'));
+    await afterPendingUpdates(() => expect(files.navigation.path?.items.at(-1)?.name).toBe('Renamed.txt'));
     files.description.show();
     files.description.change('Description');
     const update = vi.spyOn(api.filesystem, 'updateDescription');
@@ -295,7 +296,7 @@ describe('selected node updates', (): void => {
   test('keeps picker selection separate, disables the current folder and excludes the source directory', async (): Promise<void> => {
     const { files } = await setup();
     files.update.showMove();
-    await vi.waitFor(() => expect(files.update.destinations.loading).toBe(false));
+    await afterPendingUpdates(() => expect(files.update.destinations.loading).toBe(false));
     expect(files.update.destinations.folders).toMatchObject([{ id: rootId, name: 'My files', children: [{ id: folderId, current: true, selectable: false }] }]);
     expect(files.update.destinations.selected).toBeUndefined();
     expect(files.update.canSubmit).toBe(false);
@@ -306,12 +307,12 @@ describe('selected node updates', (): void => {
     await selectDestination(files.update, rootId);
     expect(files.update.canSubmit).toBe(true);
     await files.update.submit();
-    await vi.waitFor(() => expect(files.node).toMatchObject({ id: fileId, parent_id: rootId, revision: 2 }));
-    await vi.waitFor(() => expect(files.navigation.parent?.id).toBe(rootId));
+    await afterPendingUpdates(() => expect(files.node).toMatchObject({ id: fileId, parent_id: rootId, revision: 2 }));
+    await afterPendingUpdates(() => expect(files.navigation.parent?.id).toBe(rootId));
     await files.load(folderId);
-    await vi.waitFor(() => expect(files.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files.update.canMove).toBe(true));
     files.update.showMove();
-    await vi.waitFor(() => expect(files.update.destinations.loading).toBe(false));
+    await afterPendingUpdates(() => expect(files.update.destinations.loading).toBe(false));
     expect(files.update.destinations.folders[0]).toMatchObject({ id: rootId, current: true, selectable: false, children: [] });
     await files.update.destinations.select(folderId);
     expect(files.update.destinations.selected).toBeUndefined();
@@ -323,7 +324,7 @@ describe('selected node updates', (): void => {
     const { api, files } = await setup(folderId);
     const child = await api.filesystem.createFolder(folderId, { name: 'Child', metadata: { attributes: {}, content_type: {} } });
     files.update.showMove();
-    await vi.waitFor(() => expect(files.update.destinations.loading).toBe(false));
+    await afterPendingUpdates(() => expect(files.update.destinations.loading).toBe(false));
     expect(files.update.destinations.folders[0].children).toEqual([]);
     await files.update.destinations.select(child.id);
     expect(files.update.destinations.selected).toBeUndefined();
@@ -332,8 +333,8 @@ describe('selected node updates', (): void => {
     const restricted = new InMemoryFilesApi(rootId, filesystemFixture, undefined, undefined, undefined, (node) => node.id !== folderId);
     const selected = new FilesState(restricted);
     await selected.load(fileId);
-    await vi.waitFor(() => expect(selected.update.canRename).toBe(true));
-    await vi.waitFor(() => expect(selected.update.canMove).toBe(false));
+    await afterPendingUpdates(() => expect(selected.update.canRename).toBe(true));
+    await afterPendingUpdates(() => expect(selected.update.canMove).toBe(false));
     selected.dispose();
   });
 
@@ -342,9 +343,9 @@ describe('selected node updates', (): void => {
     const files = new FilesState(api);
     const root = vi.spyOn(api.filesystem, 'browse');
     await files.load(fileId);
-    await vi.waitFor(() => expect(files.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files.update.canMove).toBe(true));
     files.update.showMove();
-    await vi.waitFor(() => expect(files.update.destinations.loading).toBe(false));
+    await afterPendingUpdates(() => expect(files.update.destinations.loading).toBe(false));
     expect(files.update.destinations.folders).toMatchObject([{ id: folderId, name: 'Projects', current: true, selectable: false }]);
     expect(files.update.destinations.selected).toBeUndefined();
     expect(files.update.canSubmit).toBe(false);
@@ -379,7 +380,7 @@ describe('selected node updates', (): void => {
     await files.update.submit();
     await files.load(folderId);
     await files.load(fileId);
-    await vi.waitFor(() => expect(files.update.canRename).toBe(true));
+    await afterPendingUpdates(() => expect(files.update.canRename).toBe(true));
     files.update.showRename();
     expect(files.update.open).toBe(false);
     response.resolve({ ...original, name: 'Authoritative', revision: 2 });
@@ -408,7 +409,7 @@ describe('selected node updates', (): void => {
       const pending = deferred<typeof snapshot>();
       const browse = vi.spyOn(api.filesystem, 'browse').mockReturnValueOnce(pending.promise);
       const loading = files.load(rootId);
-      await vi.waitFor(() => expect(browse).toHaveBeenCalledTimes(1));
+      await afterPendingUpdates(() => expect(browse).toHaveBeenCalledTimes(1));
       const version = files.navigationVersion;
       const signal = browse.mock.calls[0][1];
       expect(files.children.map((node) => node.id)).toEqual([fileId, sibling.id]);
@@ -442,7 +443,7 @@ describe('selected node updates', (): void => {
     const pending = deferred<typeof snapshot>();
     const browse = vi.spyOn(api.filesystem, 'browse').mockReturnValueOnce(pending.promise);
     const loading = files.load(rootId);
-    await vi.waitFor(() => expect(browse).toHaveBeenCalledTimes(1));
+    await afterPendingUpdates(() => expect(browse).toHaveBeenCalledTimes(1));
     const signal = browse.mock.calls[0][1];
     response.resolve({ ...original, revision: 2, parent_id: change === 'move' ? rootId : original.parent_id, permissions: { ...original.permissions, can_discover: change !== 'visibility' } });
     await saving;
@@ -470,7 +471,7 @@ describe('selected node updates', (): void => {
     const pending = deferred<typeof snapshot>();
     const browse = vi.spyOn(api.filesystem, 'browse').mockReturnValueOnce(pending.promise);
     const loading = files.reload();
-    await vi.waitFor(() => expect(browse).toHaveBeenCalledTimes(1));
+    await afterPendingUpdates(() => expect(browse).toHaveBeenCalledTimes(1));
     response.resolve({ ...original, revision: 2, permissions: { ...original.permissions, can_discover: false } });
     await saving;
     expect(browse.mock.calls[0][1]?.aborted).toBe(true);
@@ -495,7 +496,7 @@ describe('selected node updates', (): void => {
     const listing = deferred<NodeSummary[]>();
     const list = vi.spyOn(api.filesystem, 'listChildren').mockReturnValueOnce(listing.promise);
     const loading = files.load(rootId);
-    await vi.waitFor(() => expect(list).toHaveBeenCalledWith(rootId, expect.any(AbortSignal)));
+    await afterPendingUpdates(() => expect(list).toHaveBeenCalledWith(rootId, expect.any(AbortSignal)));
     if (order === 'listing-first') {
       listing.resolve([filesystemFixture[1]]);
       await loading;
@@ -511,7 +512,7 @@ describe('selected node updates', (): void => {
       await loading;
     }
     expect(files.children.find((child) => child.id === fileId)).toEqual(updated);
-    await vi.waitFor(() => expect(files.rowDeletion.controllers.get(fileId)?.available).toBe(true));
+    await afterPendingUpdates(() => expect(files.rowDeletion.controllers.get(fileId)?.available).toBe(true));
     files.rowDeletion.controllers.get(fileId)?.show();
     expect(files.rowDeletion.controllers.get(fileId)?.confirmation?.revision).toBe(2);
     list.mockResolvedValueOnce([original]);
@@ -533,7 +534,7 @@ describe('selected node updates', (): void => {
     const listing = deferred<NodeSummary[]>();
     const list = vi.spyOn(api.filesystem, 'listChildren').mockReturnValueOnce(listing.promise);
     const loading = files.load(rootId);
-    await vi.waitFor(() => expect(list).toHaveBeenCalledWith(rootId, expect.any(AbortSignal)));
+    await afterPendingUpdates(() => expect(list).toHaveBeenCalledWith(rootId, expect.any(AbortSignal)));
     if (order === 'listing-first') {
       listing.resolve([filesystemFixture[1], newer]);
       await loading;
@@ -557,7 +558,7 @@ describe('selected node updates', (): void => {
     files.update.showMove();
     await selectDestination(files.update, rootId);
     await files.update.submit();
-    await vi.waitFor(() => expect(files.node?.parent_id).toBe(rootId));
+    await afterPendingUpdates(() => expect(files.node?.parent_id).toBe(rootId));
     const list = vi.spyOn(api.filesystem, 'listChildren').mockResolvedValue([filesystemFixture[1]]);
     await files.load(rootId);
     expect(files.children.map((child) => child.id)).toEqual([folderId]);
@@ -576,7 +577,7 @@ describe('selected node updates', (): void => {
     await files.update.checkEligibility();
     expect(files.update.canMove).toBe(true);
     files.update.showMove();
-    await vi.waitFor(() => expect(files.update.destinations.loading).toBe(false));
+    await afterPendingUpdates(() => expect(files.update.destinations.loading).toBe(false));
     expect(files.update.destinations.selected).toBeUndefined();
     expect(files.update.canSubmit).toBe(false);
     vi.spyOn(api.filesystem, 'checkUpdateEligibility').mockRejectedValueOnce(new HttpError(403, 'Denied', {}));

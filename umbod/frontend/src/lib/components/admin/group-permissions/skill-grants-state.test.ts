@@ -5,7 +5,6 @@ import type { GroupSkillCatalogue, GroupSkillGrants, SkillGrantResult } from '#l
 import type { SkillSource } from '#lib/admin/skill-sources/domain/schemas.js';
 import { InMemorySkillSources, storedSkillSource } from '#lib/admin/skill-sources/in-memory.test-support.js';
 import type { SkillSources } from '#lib/admin/skill-sources/port.js';
-import { deferred } from '#lib/files/fixtures.test-support.js';
 import { SkillGrantsState } from './skill-grants-state.svelte.js';
 
 const sourceId = '28e5381a-5e82-4caa-a404-67139d683335';
@@ -47,8 +46,8 @@ it('ignores a source configuration response after switching groups', async (): P
 });
 
 it('prevents duplicate writes through the authoritative refresh', async (): Promise<void> => {
-  const write = deferred<SkillGrantResult>();
-  const refresh = deferred<GroupSkillCatalogue>();
+  const write = Promise.withResolvers<SkillGrantResult>();
+  const refresh = Promise.withResolvers<GroupSkillCatalogue>();
   const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>()
     .mockResolvedValueOnce(catalogue('a', 'instance-a', false)).mockReturnValueOnce(refresh.promise);
   const change = vi.fn<GroupSkillGrants['change']>().mockReturnValue(write.promise);
@@ -120,7 +119,7 @@ it.each(['replacement-instance', null])('reports a changed group when a successf
 });
 
 it.each(['applied', 'group_instance_changed'] as const)('ignores a previous group’s late %s result', async (outcome): Promise<void> => {
-  const write = deferred<SkillGrantResult>();
+  const write = Promise.withResolvers<SkillGrantResult>();
   const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>((groupId) => Promise.resolve(catalogue(groupId, `instance-${groupId}`, false)));
   const change = vi.fn<GroupSkillGrants['change']>().mockReturnValue(write.promise);
   const state = new SkillGrantsState({ listForGroup, change }, new InMemorySkillSources());
@@ -138,7 +137,7 @@ it.each(['applied', 'group_instance_changed'] as const)('ignores a previous grou
 });
 
 it('ignores a late refresh after the selection changes away and back', async (): Promise<void> => {
-  const refresh = deferred<GroupSkillCatalogue>();
+  const refresh = Promise.withResolvers<GroupSkillCatalogue>();
   const listForGroup = vi.fn<GroupSkillGrants['listForGroup']>()
     .mockResolvedValueOnce(catalogue('a', 'old-instance', false))
     .mockReturnValueOnce(refresh.promise)

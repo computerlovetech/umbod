@@ -12,6 +12,7 @@ import FilePreview from './FilePreview.svelte';
 import { textPreviewAdapter } from './text-adapter';
 import { markdownPreviewAdapter } from './markdown-adapter';
 import { pdfPreviewAdapter } from './pdf-adapter';
+import { imagePreviewAdapter } from './image-adapter';
 
 let component: ReturnType<typeof mount> | undefined;
 let state: FilePreviewState | undefined;
@@ -39,6 +40,21 @@ test('renders markdown and replaces the component using an injected filetype ada
   await tick();
   expect(document.querySelector('article')).toBeNull();
   expect(document.querySelector('pre[aria-label="Text content"]')?.textContent).toBe('# Heading');
+});
+
+test('switching from an image to Markdown replaces the renderer', async (): Promise<void> => {
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const file = filesystemNode({ name: 'photo.png', kind: 'file' });
+  const source = new InMemoryFileContent((id: string): Promise<string | Uint8Array> => Promise.resolve(id === file.id ? png : '# Notes'));
+  state = new FilePreviewState(source, new PreviewRegistry([imagePreviewAdapter, markdownPreviewAdapter]), new InMemoryPreviewConfiguration(257));
+  component = mount(FilePreview, { target: document.body, props: { state, signIn: vi.fn() } });
+  await state.select(file);
+  await tick();
+  expect(document.querySelector('img')).not.toBeNull();
+  await state.select({ ...file, id: '00000000-0000-4000-8000-000000000099', name: 'notes.md' });
+  await tick();
+  expect(document.querySelector('img')).toBeNull();
+  expect(document.querySelector('article h1')?.textContent).toBe('Notes');
 });
 
 test('embeds PDF bytes and removes the viewer when selection changes', async (): Promise<void> => {

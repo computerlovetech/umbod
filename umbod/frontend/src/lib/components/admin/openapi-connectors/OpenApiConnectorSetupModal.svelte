@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
+  import { fromAction } from 'svelte/attachments';
+  import { browserSubmit, type BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
   import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
   import WriteOnlyBearerTokenField from '#lib/components/admin/shared/WriteOnlyBearerTokenField.svelte';
   import AdminFileUpload from '#lib/components/admin/shared/AdminFileUpload.svelte';
@@ -60,6 +61,8 @@
       await update({ reset: false });
     };
   };
+
+  const enhance = fromAction(browserSubmit, () => submit);
 </script>
 
 <svelte:window onkeydown={state.handleKeydown} />
@@ -183,11 +186,11 @@
       {/if}
     {/if}
     {#if state.mode === 'configure'}
-      <Form method="POST" operation="configure" enctype="multipart/form-data" {submit} {fields} {actions} />
+      <Form method="POST" operation="configure" enctype="multipart/form-data" {enhance} {fields} {actions} />
     {:else if state.step >= 2}
       <div hidden={state.step !== 3} inert={state.step !== 3}>
         {#key state.approvedHostname}
-          <Form method="POST" operation="setup" enctype="multipart/form-data" {submit} {fields} {actions} />
+          <Form method="POST" operation="setup" enctype="multipart/form-data" {enhance} {fields} {actions} />
         {/key}
       </div>
     {/if}

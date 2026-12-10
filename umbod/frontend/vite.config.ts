@@ -3,7 +3,7 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
 
-const markdownDomTests = 'src/lib/components/files/preview/{file-preview,image-preview,markdown-preview,mermaid-renderer}.dom.test.ts';
+const markdownDomTests = 'src/lib/components/files/preview/{file-preview,markdown-preview,mermaid-renderer}.dom.test.ts';
 
 export default defineConfig({
   plugins: [sveltekit({
@@ -11,11 +11,14 @@ export default defineConfig({
     adapter: adapter({ fallback: '200.html' })
   })],
   test: {
+    pool: 'threads',
+    vmMemoryLimit: '256MB',
     projects: [
       {
         extends: true,
         test: {
           name: 'unit',
+          pool: 'vmThreads',
           include: ['src/**/*.{test,spec}.{js,ts}'],
           exclude: ['src/**/*.dom.test.ts']
         }

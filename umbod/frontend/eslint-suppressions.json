@@ -660,7 +660,7 @@
   },
   "src/lib/components/files/preview/csv-preview.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 5
+      "count": 4
     }
   },
   "src/lib/components/files/preview/file-preview.dom.test.ts": {
@@ -675,7 +675,7 @@
   },
   "src/lib/components/files/preview/image-preview.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 4
+      "count": 3
     }
   },
   "src/lib/components/files/preview/markdown-preview.dom.test.ts": {

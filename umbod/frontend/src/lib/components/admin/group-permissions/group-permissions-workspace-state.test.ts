@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InMemoryNamespaceAdministration } from '../../../../../tests/support/filesystem/in-memory-namespace-administration';
-import { deferred } from '#lib/files/fixtures.test-support.js';
 import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
 import type { GroupSkillCatalogue } from '#lib/admin/skill-grants/port.js';
 import { createWorkspace } from './workspace.test-support';
@@ -33,8 +32,8 @@ describe('persistent group permissions state', (): void => {
 
   it('cannot show a late first-group response under the second group', async (): Promise<void> => {
     const { state, listSkills } = createWorkspace();
-    const first = deferred<GroupSkillCatalogue>();
-    const second = deferred<GroupSkillCatalogue>();
+    const first = Promise.withResolvers<GroupSkillCatalogue>();
+    const second = Promise.withResolvers<GroupSkillCatalogue>();
     listSkills.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     try {
       state.activate('skills', 'a');
@@ -58,7 +57,7 @@ describe('persistent group permissions state', (): void => {
 
   it('aborts and replaces the same-group read when the account changes', async (): Promise<void> => {
     const { state, listSkills } = createWorkspace();
-    const previous = deferred<GroupSkillCatalogue>();
+    const previous = Promise.withResolvers<GroupSkillCatalogue>();
     listSkills.mockReturnValueOnce(previous.promise);
     try {
       state.observeAccountIdentity({ kind: 'hidden' });
@@ -235,7 +234,7 @@ describe('persistent group permissions state', (): void => {
     const entry = await api.create({ name: 'Research', groups: [] });
     const { state } = createWorkspace(undefined, api);
     await state.namespaces.ensureLoaded();
-    const pending = deferred<SharedNamespace>();
+    const pending = Promise.withResolvers<SharedNamespace>();
     vi.spyOn(api, 'update').mockReturnValueOnce(pending.promise);
     state.namespaces.stageAccess(entry.id, 'read');
     const saving = state.namespaces.savePermissions();
@@ -247,7 +246,7 @@ describe('persistent group permissions state', (): void => {
     state.namespaces.beginEdit(entry.id);
     state.requestSelection('b');
     expect(state.selectedGroupId).toBe('a');
-    const metadata = deferred<SharedNamespace>();
+    const metadata = Promise.withResolvers<SharedNamespace>();
     vi.spyOn(api, 'update').mockReturnValueOnce(metadata.promise);
     const writing = state.namespaces.save();
     state.requestSelection('b');

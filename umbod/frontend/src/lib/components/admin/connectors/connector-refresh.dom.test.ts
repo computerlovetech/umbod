@@ -1,10 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { goto, refreshAll } from '$app/navigation';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import type { BrowserSubmitFunction, BrowserSubmitUpdate } from '#lib/admin/operations/browser-submit.js';
 import { ConnectorDetailsBrowserRoute, type ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
 import { OpenApiConnectorDetailsBrowserRoute } from '#lib/admin/openapi-connector-details-browser-api.js';
 import { OpenApiConnectorToolsBrowserRoute } from '#lib/admin/openapi-connector-tools-browser-api.js';
+import { OpenApiConnectorsRoute } from '#lib/admin/openapi-connectors-api.js';
 import type { ConnectorListItem } from '#lib/admin/connectors.js';
 import type { OpenApiConnectorListItem } from '#lib/admin/openapi-connectors.js';
 import { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
@@ -13,8 +15,12 @@ import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { serverFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 import { AddConnectorState } from './add-connector-state.svelte.js';
 import DownstreamMcpPageContent from '../downstream-mcp-connectors/DownstreamMcpPageContent.svelte';
-import ConnectorList from './ConnectorList.svelte';
+import DownstreamMcpSetupModal from '../downstream-mcp-connectors/DownstreamMcpSetupModal.svelte';
+import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downstream-mcp-workspace-state.svelte';
 import OpenApiConnectorList from '../openapi-connectors/OpenApiConnectorList.svelte';
+import OpenApiConnectorSetupModal from '../openapi-connectors/OpenApiConnectorSetupModal.svelte';
+import { OpenApiConnectorSetupState } from '../openapi-connectors/openapi-connector-setup-state.svelte';
+import ConnectorList from './ConnectorList.svelte';
 
 const navigation = vi.hoisted(() => ({ path: '/admin/connectors', capability: 'tools', shallowSelection: 'b' }));
 const submission = vi.hoisted(() => ({ update: vi.fn<BrowserSubmitUpdate>().mockResolvedValue(undefined) }));
@@ -54,6 +60,36 @@ afterEach(async (): Promise<void> => {
   navigation.shallowSelection = 'b';
   vi.clearAllMocks();
   vi.restoreAllMocks();
+});
+
+function submitConfiguration(): void {
+  const form = document.querySelector<HTMLFormElement>('dialog form[data-operation="configure"]');
+  if (!form) throw new Error('Missing connector configuration form');
+  expect(form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))).toBe(false);
+}
+
+test('OpenAPI configuration submits through the browser operation and preserves the form', async (): Promise<void> => {
+  vi.spyOn(OpenApiConnectorsRoute.prototype, 'getConfiguration').mockResolvedValue({ configured: false, authentication_type: 'none', masked_token: null });
+  const state = new OpenApiConnectorSetupState();
+  await state.showConfigure(document.body, 'b', 'Billing', 'billing', 'Billing tools');
+  component = mount(OpenApiConnectorSetupModal, { target: document.body, props: { state } });
+  await tick();
+  submitConfiguration();
+  await afterPendingUpdates(() => expect(submission.update).toHaveBeenCalledExactlyOnceWith({ reset: false }));
+});
+
+test('MCP configuration submits through the browser operation', async (): Promise<void> => {
+  const connector = { ...serverFixture(), authorization_mode: 'shared' as const };
+  const state = new DownstreamMcpWorkspaceState();
+  try {
+    state.open('configure', document.body, connector);
+    component = mount(DownstreamMcpSetupModal, { target: document.body, props: { state, connector } });
+    await tick();
+    submitConfiguration();
+    await afterPendingUpdates(() => expect(submission.update).toHaveBeenCalledTimes(1));
+  } finally {
+    state.operations.dispose();
+  }
 });
 
 function connector(id: string): ConnectorListItem {

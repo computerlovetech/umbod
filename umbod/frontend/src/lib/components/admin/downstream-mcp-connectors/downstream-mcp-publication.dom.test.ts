@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { goto } from '$app/navigation';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import * as adminApiModule from '#lib/admin/infrastructure/admin-api.js';
 import { InMemoryPersonalOAuthSetup, setupFixture } from '#lib/admin/personal-mcp-servers/setup.test-support.js';
 import { InMemoryPersonalServers } from '#lib/admin/personal-mcp-servers/in-memory.js';
 import { policyFixture, serverFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 import { HttpError, NetworkError } from '#lib/admin/infrastructure/transport.js';
 import type { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
+import type { UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
 import DownstreamMcpWorkspace from './DownstreamMcpWorkspace.svelte';
 import { DownstreamMcpMutationState } from './downstream-mcp-mutation-state.svelte';
 import { DownstreamMcpWorkspaceState, type DownstreamMcpWorkspaceBundle } from './downstream-mcp-workspace-state.svelte';
@@ -87,6 +89,20 @@ function renderWorkspace(published: boolean): { api: ReturnType<typeof mutationA
   return { api, navigate };
 }
 
+test('links to an unconfigured Portable connector with its setup status in the sidebar', (): void => {
+  const portable: UnifiedConnectorRow = { kind: 'portable', id: 'portable', name: 'Portable connector', description: 'Looks up records', configured: false };
+  const state = new DownstreamMcpWorkspaceState();
+  ownedOperations = state.operations;
+  component = mount(DownstreamMcpWorkspace, {
+    target: document.body,
+    props: { connectors: [], state, unifiedRows: [portable] }
+  });
+  const link = document.querySelector<HTMLAnchorElement>('ul[aria-label="Connectors"] a');
+  expect(link?.getAttribute('href')).toBe('/admin/portable-connectors?connector=portable&capability=tools');
+  expect(link?.textContent?.replace(/\s+/g, ' ').trim()).toBe(`${portable.name} Portable · Not configured`);
+  expect(link?.querySelector('.connector-meta')?.textContent).toBe('Portable · Not configured');
+});
+
 test('shallow capability navigation uses the selected connector URL rather than the last loaded page URL', async (): Promise<void> => {
   navigationPage.shallow = { url: new URL('http://localhost/admin/downstream-mcp-connectors?connector=grafana&capability=prompts') };
   vi.mocked(goto).mockResolvedValue(undefined);
@@ -124,7 +140,7 @@ test('keeps the detail header mounted while a newly selected MCP connector loads
   expect(target.querySelector('nav[aria-label="Connector capabilities"]')).toBeNull();
 
   pending.resolve(next);
-  await vi.waitFor(() => expect(target.querySelector('nav[aria-label="Connector capabilities"]')).not.toBeNull());
+  await afterPendingUpdates(() => expect(target.querySelector('nav[aria-label="Connector capabilities"]')).not.toBeNull());
   expect(target.querySelector('h2')).toBe(heading);
   expect(heading?.textContent).toBe('Svelte MCP');
 });
@@ -171,7 +187,7 @@ async function renderPersonalWorkspace(validated: boolean = true, name: string =
     target, props: { connectors: [connector], selected: connector, state }
   });
   flushSync();
-  await vi.waitFor(() => expect(state.personalSetup.pending).toBeNull());
+  await afterPendingUpdates(() => expect(state.personalSetup.pending).toBeNull());
   return { composite, state, operations, api, navigate };
 }
 
@@ -179,7 +195,7 @@ async function beginPolicyReplacement(): Promise<HTMLDialogElement> {
   button('Open actions for Personal server').click();
   await tick();
   button('Edit', document.querySelector('[role="menu"]')!).click();
-  await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('#personal-name')?.value).toBe('Personal server'));
+  await afterPendingUpdates(() => expect(document.querySelector<HTMLInputElement>('#personal-name')?.value).toBe('Personal server'));
   const scopes = document.querySelector<HTMLInputElement>('#personal-edit-scopes');
   if (!scopes) throw new Error('Requested scopes input is missing');
   scopes.value = 'records:read';
@@ -309,7 +325,7 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(dialog.textContent).not.toContain('Discover settings');
     expect(dialog.textContent).not.toContain('Validate setup');
-    await vi.waitFor(() => expect(adminCard.textContent).toContain('Configuration ready'));
+    await afterPendingUpdates(() => expect(adminCard.textContent).toContain('Configuration ready'));
     expect(sidebarMetadata?.textContent).toBe('MCP · Unpublished');
     expect(dialog.textContent).toContain('Ready to publish');
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
@@ -337,7 +353,7 @@ describe('personal MCP editing from the action menu', (): void => {
     trigger.click();
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Ready to publish'));
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Ready to publish'));
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
     button('Publish', document.querySelector('dialog')!).click();
     await tick();
@@ -353,18 +369,18 @@ describe('personal MCP editing from the action menu', (): void => {
     trigger.click();
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Ready to publish'));
+    await afterPendingUpdates(() => expect(document.body.textContent).toContain('Ready to publish'));
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledTimes(2);
     button('Publish', document.querySelector('dialog')!).click();
     await tick();
     button('Publish connector', document.querySelector('dialog')!).click();
-    await vi.waitFor(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
-    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
+    await afterPendingUpdates(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
+    await afterPendingUpdates(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
     expect(document.querySelector('dialog')).toBeNull();
     trigger.click();
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Configuration ready'));
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')?.textContent).toContain('Configuration ready'));
     expect(button('Done', document.querySelector('dialog')!).disabled).toBe(false);
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledTimes(3);
     expect(composite.personalOAuthSetup.status).toHaveBeenCalledOnce();
@@ -379,7 +395,7 @@ describe('personal MCP editing from the action menu', (): void => {
     await tick();
     const dialog = document.querySelector('[role="dialog"]');
     if (!dialog) throw new Error('Configuration check dialog is missing');
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Check result unavailable'));
+    await afterPendingUpdates(() => expect(dialog.textContent).toContain('Check result unavailable'));
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
     expect(dialog.textContent).not.toContain('private-provider-response');
     expect(button('Refresh status', dialog).disabled).toBe(false);
@@ -399,7 +415,7 @@ describe('personal MCP editing from the action menu', (): void => {
     await tick();
     button('Check configuration', document.querySelector('[role="menu"]')!).click();
     await tick();
-    await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Changes required'));
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')?.textContent).toContain('Changes required'));
     button('Close', document.querySelector('dialog')!).click();
     await tick();
     const adminCard = document.querySelector('[aria-label="Managed by admins"]')!;
@@ -411,7 +427,7 @@ describe('personal MCP editing from the action menu', (): void => {
     const setupDialog = document.querySelector('dialog')!;
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
     button('Edit settings', setupDialog).click();
-    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('#personal-name')?.value).toBe('Personal server'));
+    await afterPendingUpdates(() => expect(document.querySelector<HTMLInputElement>('#personal-name')?.value).toBe('Personal server'));
     const editor = document.querySelector('[role="dialog"]');
     if (!editor) throw new Error('Personal editor is missing');
     expect(editor).not.toBe(setupDialog);
@@ -434,8 +450,8 @@ describe('personal MCP editing from the action menu', (): void => {
     const confirm = button('Publish connector', dialog);
     confirm.click();
     confirm.click();
-    await vi.waitFor(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
-    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
+    await afterPendingUpdates(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
+    await afterPendingUpdates(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
     expect(document.querySelector('[aria-label="Connectors workspace"]')).toBe(workspace);
     expect(document.querySelector('[aria-label="Personal authorization"]')).toBe(personalGuidance);
     expect(personalGuidance?.textContent).toContain('Configuration ready');
@@ -475,7 +491,7 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(api.delete).not.toHaveBeenCalled();
 
     complete({ ...policyFixture(), revision: 'r2', requested_scopes: ['records:read'] });
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect(state.modal).toBeNull();
     expect(operations.locked).toBe(false);
     expect(composite.personalServers.replacePolicy).toHaveBeenCalledOnce();
@@ -488,7 +504,7 @@ describe('personal MCP editing from the action menu', (): void => {
     const dialog = await beginPolicyReplacement();
 
     reject(new NetworkError(new Error('private replacement diagnostic')));
-    await vi.waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('The outcome is unknown'));
+    await afterPendingUpdates(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('The outcome is unknown'));
     const message = dialog.querySelector('[role="alert"]')!.textContent;
     expect(operations.locked).toBe(true);
     button('Open actions for Personal server').click();
@@ -540,7 +556,7 @@ describe('personal MCP editing from the action menu', (): void => {
     button('Edit', menu!).click();
     await tick();
 
-    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('#personal-name')?.value).toBe('Personal server'));
+    await afterPendingUpdates(() => expect(document.querySelector<HTMLInputElement>('#personal-name')?.value).toBe('Personal server'));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Edit MCP server with personal authorization');
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(get).toHaveBeenCalledExactlyOnceWith('personal');
@@ -599,7 +615,7 @@ describe('shared MCP publication from the action menu', (): void => {
     await tick();
 
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await vi.waitFor(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe(status === 'published' ? 'MCP · Published' : 'MCP · Unpublished'));
+    await afterPendingUpdates(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe(status === 'published' ? 'MCP · Published' : 'MCP · Unpublished'));
     expect(document.querySelector('[aria-label="Connectors workspace"]')).toBe(workspace);
     expect(document.querySelector('article')).toBe(detail);
     expect(document.querySelector('input[type="search"]')).toBe(search);
@@ -652,7 +668,7 @@ describe('shared MCP publication from the action menu', (): void => {
     expect(api.delete).not.toHaveBeenCalled();
 
     complete(grafanaBundle(true).connector);
-    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('[role="status"]')).some((status) => status.textContent?.includes('Updating MCP connector'))).toBe(false));
+    await afterPendingUpdates(() => expect(Array.from(document.querySelectorAll('[role="status"]')).some((status) => status.textContent?.includes('Updating MCP connector'))).toBe(false));
     expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published');
     expect(document.querySelector('article')?.textContent).toContain('Published');
     expect(button('Unpublish', document.querySelector('[role="menu"]')!).disabled).toBe(false);
@@ -672,7 +688,7 @@ describe('shared MCP publication from the action menu', (): void => {
     button('Publish', dialog).click();
     await tick();
 
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(message));
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(message));
     expect(document.body.textContent).not.toContain('private diagnostic');
     expect(api.publish).toHaveBeenCalledOnce();
     expect(api.list).not.toHaveBeenCalled();

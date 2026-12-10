@@ -3,6 +3,7 @@ import { mount, tick, unmount } from 'svelte';
 import { SvelteURL } from 'svelte/reactivity';
 import type { beforeNavigate } from '$app/navigation';
 import { afterEach, expect, test, vi } from 'vitest';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import type { ConnectorConfigurationCheckResult } from '#lib/admin/connectors.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableHttpAuthentication } from '#lib/admin/portable-connectors/domain/http-authentication.js';
@@ -12,8 +13,6 @@ import { appliedRevision, availableRevision, revisionPair, revisionReceipt, revi
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableRow, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
 import { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
-import DownstreamMcpWorkspace from '../downstream-mcp-connectors/DownstreamMcpWorkspace.svelte';
-import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downstream-mcp-workspace-state.svelte.js';
 import PortableConnectorWorkspace from './PortableConnectorWorkspace.svelte';
 import { PortableConnectorConfigurationSelection } from './portable-connector-workspace-state.svelte.js';
 
@@ -178,7 +177,7 @@ test('stages both steps and saves configuration and authentication together', as
     getRuntime, getHttpAuthentication, saveHttpAuthentication, replaceConfiguration, checkConfiguration
   });
 
-  await vi.waitFor(() => expect(document.body.textContent).toContain('HTTP authentication needs configuration'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('HTTP authentication needs configuration'));
   expect(document.body.textContent).not.toContain('Read tracker items.');
   expect(getHttpAuthentication).not.toHaveBeenCalled();
   const configuration = { workspace: 'A', mode: 'preview' };
@@ -192,11 +191,11 @@ test('stages both steps and saves configuration and authentication together', as
   expect(dialogButton('Check configuration')).toBeUndefined();
   fill('dialog input[name="workspace"]', '');
   press('Next');
-  await vi.waitFor(() => expect(document.activeElement).toBe(element('dialog input[name="workspace"]')));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(element('dialog input[name="workspace"]')));
   expect(dialog.textContent).toContain('Workspace must have at least 1 characters.');
   fill('dialog input[name="workspace"]', 'Changed workspace');
   press('Next');
-  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('HTTP authentication'));
+  await afterPendingUpdates(() => expect(document.activeElement?.textContent).toBe('HTTP authentication'));
   expect(dialog.querySelector('input[name="workspace"]')).toBeNull();
   expect(dialog.textContent).toContain('Read tracker items.');
 
@@ -219,14 +218,14 @@ test('stages both steps and saves configuration and authentication together', as
   expect(button('Save configuration')?.disabled).toBe(true);
   fill('dialog input[name="bearer_token"]', 'fresh-token');
   press('Back');
-  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe('Configuration'));
+  await afterPendingUpdates(() => expect(document.activeElement?.textContent).toBe('Configuration'));
   expect(element<HTMLInputElement>('dialog input[name="workspace"]').value).toBe('Changed workspace');
   press('Next');
-  await vi.waitFor(() => expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe('fresh-token'));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe('fresh-token'));
   expect(dialogButton('Check configuration')).toBeUndefined();
   expect(checkConfiguration).not.toHaveBeenCalled();
   press('Save configuration');
-  await vi.waitFor(() => expect(dialog.textContent).toContain('Nothing was saved. These settings cannot be used together.'));
+  await afterPendingUpdates(() => expect(dialog.textContent).toContain('Nothing was saved. These settings cannot be used together.'));
   const workspace = element<HTMLInputElement>('dialog input[name="workspace"]');
   const mode = element<HTMLButtonElement>('dialog [role="combobox"]');
   expect(document.activeElement).toBe(workspace);
@@ -245,9 +244,9 @@ test('stages both steps and saves configuration and authentication together', as
   expect(mode.hasAttribute('aria-describedby')).toBe(false);
   expect(dialog.textContent).not.toContain('Nothing was saved.');
   press('Next');
-  await vi.waitFor(() => expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe('fresh-token'));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe('fresh-token'));
   press('Save configuration');
-  await vi.waitFor(() => expect(saveHttpAuthentication).toHaveBeenCalledTimes(1));
+  await afterPendingUpdates(() => expect(saveHttpAuthentication).toHaveBeenCalledTimes(1));
   expect(button('Back')?.disabled).toBe(true);
   expect(button('Close')?.disabled).toBe(true);
   expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe('');
@@ -266,7 +265,7 @@ test('stages both steps and saves configuration and authentication together', as
   }, expect.any(AbortSignal));
   expect(replaceConfiguration.mock.invocationCallOrder[0]).toBeLessThan(saveHttpAuthentication.mock.invocationCallOrder[0]);
   pendingAuthentication.resolve();
-  await vi.waitFor(() => expect(dialog.textContent).toContain('HTTP authentication saved.'));
+  await afterPendingUpdates(() => expect(dialog.textContent).toContain('HTTP authentication saved.'));
   expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
     expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'bearer', bearer_token: 'fresh-token'
   }, expect.any(AbortSignal));
@@ -304,7 +303,7 @@ test('sets and removes explicit no authentication even without ordinary configur
   fill('dialog input[name="origin"]', httpOrigin);
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(dialog.textContent).toContain('HTTP authentication saved.'));
+  await afterPendingUpdates(() => expect(dialog.textContent).toContain('HTTP authentication saved.'));
   expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, { configuration: {} }, expect.any(AbortSignal));
   expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
     expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'none'
@@ -323,7 +322,7 @@ test('sets and removes explicit no authentication even without ordinary configur
   press('Remove');
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(dialog.textContent).toContain('Not configured'));
+  await afterPendingUpdates(() => expect(dialog.textContent).toContain('Not configured'));
   expect(replaceConfiguration).toHaveBeenCalledTimes(1);
   expect(removeHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', activeRevision, expect.any(AbortSignal));
   expect(dialog.textContent).toContain('Not configured');
@@ -347,16 +346,16 @@ test.each(['reload', 'reopen'] as const)('reconciles the configuration and targe
   fill('dialog input[name="bearer_token"]', 'replacement');
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(element('dialog [role="alert"]').textContent).toContain('The effective revision changed.'));
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('The effective revision changed.'));
   expect(document.querySelector('dialog input[type="password"]')).toBeNull();
   if (recovery === 'reload') {
     press('Reload HTTP authentication');
   } else {
     press('Close');
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     await openConfiguration();
   }
-  await vi.waitFor(() => expect(element<HTMLInputElement>('dialog input[name="workspace"]').value).toBe('New revision'));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="workspace"]').value).toBe('New revision'));
   expect(getConfiguration).toHaveBeenCalledTimes(2);
   expect(saveHttpAuthentication).toHaveBeenCalledTimes(1);
 });
@@ -382,16 +381,16 @@ test('reports partial authentication saves and reloads without replaying confirm
   fill('dialog input[id$="-reporting-origin"]', 'https://reporting.example');
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(element('dialog [role="alert"]').textContent).toContain('HTTP authentication saved for: tracker. Could not confirm the save of HTTP authentication for notifications.'));
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('HTTP authentication saved for: tracker. Could not confirm the save of HTTP authentication for notifications.'));
   expect(element('dialog').textContent).toContain('Configuration saved.');
   expect(dialogButton('Save configuration')?.disabled).toBe(true);
   expect(saveHttpAuthentication.mock.calls.map(([, target]) => target)).toEqual(['tracker', 'notifications']);
 
   press('Reload HTTP authentication');
-  await vi.waitFor(() => expect(element<HTMLInputElement>('dialog input[id$="-tracker-origin"]').value).toBe(httpOrigin));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[id$="-tracker-origin"]').value).toBe(httpOrigin));
   expect(element<HTMLInputElement>('dialog input[id$="-notifications-origin"]').value).toBe('');
   expect(element<HTMLInputElement>('dialog input[id$="-reporting-origin"]').value).toBe('https://reporting.example');
-  await vi.waitFor(() => expect(dialogButton('Save configuration')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(dialogButton('Save configuration')?.disabled).toBe(false));
   expect(replaceConfiguration).toHaveBeenCalledTimes(1);
   expect(saveHttpAuthentication).toHaveBeenCalledTimes(2);
 });
@@ -409,12 +408,12 @@ test('clears staged authentication when permission to write configuration is los
   fill('dialog input[name="bearer_token"]', 'unsubmitted-token');
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(dialogButton('Reload configuration')).toBeDefined());
+  await afterPendingUpdates(() => expect(dialogButton('Reload configuration')).toBeDefined());
   expect(saveHttpAuthentication).not.toHaveBeenCalled();
   press('Reload configuration');
-  await vi.waitFor(() => expect(dialogButton('Next')).toBeDefined());
+  await afterPendingUpdates(() => expect(dialogButton('Next')).toBeDefined());
   press('Next');
-  await vi.waitFor(() => expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe(''));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('dialog input[name="bearer_token"]').value).toBe(''));
   expect(dialogButton('Save configuration')?.disabled).toBe(true);
 });
 
@@ -429,11 +428,11 @@ test('does not bypass validation after the runtime lookup fails', async (): Prom
   fill('dialog input[name="workspace"]', 'Draft');
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(element('dialog [role="alert"]').textContent).toContain('Nothing was saved. Configuration check is unavailable.'));
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('Nothing was saved. Configuration check is unavailable.'));
   expect(replaceConfiguration).not.toHaveBeenCalled();
   expect(element<HTMLInputElement>('dialog input[name="workspace"]').value).toBe('Draft');
   press('Save configuration');
-  await vi.waitFor(() => expect(replaceConfiguration).toHaveBeenCalledOnce());
+  await afterPendingUpdates(() => expect(replaceConfiguration).toHaveBeenCalledOnce());
   expect(checkConfiguration).toHaveBeenCalledTimes(2);
 });
 
@@ -448,7 +447,7 @@ test('explains a rejected default configuration without adding an empty fields s
   fill('dialog input[name="origin"]', httpOrigin);
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(element('dialog [role="alert"]').textContent).toContain('The connector rejected its default configuration. Contact the connector author.'));
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toContain('The connector rejected its default configuration. Contact the connector author.'));
   expect(checkConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, { configuration: {} }, expect.any(AbortSignal));
   expect(saveHttpAuthentication).not.toHaveBeenCalled();
   expect(element('dialog h4').textContent).toBe('HTTP authentication');
@@ -466,10 +465,10 @@ test('retries a failed status refresh without resending the saved configuration'
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [] });
   await openConfiguration();
   press('Save configuration');
-  await vi.waitFor(() => expect(dialogButton('Reload workspace status')).toBeDefined());
+  await afterPendingUpdates(() => expect(dialogButton('Reload workspace status')).toBeDefined());
   expect(element('dialog').textContent).toContain('Configuration saved.');
   press('Reload workspace status');
-  await vi.waitFor(() => expect(dialogButton('Reload workspace status')).toBeUndefined());
+  await afterPendingUpdates(() => expect(dialogButton('Reload workspace status')).toBeUndefined());
   expect(getRuntime).toHaveBeenCalledTimes(3);
   expect(replaceConfiguration).toHaveBeenCalledTimes(1);
 });
@@ -485,7 +484,7 @@ test('clears unsaved tokens on closing and reopening Configuration', async (): P
   await tick();
   expect(button('Save configuration')?.disabled).toBe(false);
   press('Close');
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   await openConfiguration();
   expect(element('dialog h4').textContent).toBe('Configuration');
   press('Next');
@@ -502,7 +501,7 @@ test.each([
   show(async () => toolsResponse, 'tools', { getHttpAuthentication });
   await openActions();
   press('Configure');
-  await vi.waitFor(() => expect(element('dialog [role="alert"]').textContent).toBe(message));
+  await afterPendingUpdates(() => expect(element('dialog [role="alert"]').textContent).toBe(message));
   expect(dialogButton('Save configuration')).toBeUndefined();
   expect(dialogButton('Next')).toBeUndefined();
   expect(document.querySelector('dialog input[name="origin"]')).toBeNull();
@@ -515,7 +514,7 @@ test('cancels the HTTP authentication lookup when leaving the connector', async 
   show(async () => toolsResponse, 'tools', { getHttpAuthentication });
   await openActions();
   press('Configure');
-  await vi.waitFor(() => expect(element('dialog').textContent).toContain('Loading HTTP authentication'));
+  await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('Loading HTTP authentication'));
   if (!component) throw new Error('Expected mounted workspace');
   await unmount(component);
   component = undefined;
@@ -527,27 +526,14 @@ test('cancels the HTTP authentication lookup when leaving the connector', async 
   expect(getHttpAuthentication.mock.calls[0][1].aborted).toBe(true);
 });
 
-test('a Portable connector keeps its sidebar label when opened from the MCP workspace', async (): Promise<void> => {
-  navigation.url = new SvelteURL('https://umbod.test/admin/downstream-mcp-connectors');
-  const state = new DownstreamMcpWorkspaceState();
-  component = mount(DownstreamMcpWorkspace, {
-    target: document.body,
-    props: { connectors: [], state, unifiedRows: [selected] }
-  });
-  const peer = element<HTMLAnchorElement>('ul[aria-label="Connectors"] a');
-  expect(new URL(peer.href, navigation.url).searchParams.get('connector')).toBe(selected.id);
-  const peerLabel = peer.textContent?.replace(/\s+/g, ' ').trim();
-  expect(peer.querySelector('.connector-meta')?.textContent).toBe('Portable · Not configured');
-  await unmount(component);
-  component = undefined;
-  state.operations.dispose();
-
+test('runtime publication does not change the setup status in the sidebar', async (): Promise<void> => {
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValue({ ...stagedRuntime, published: true });
   show(async () => toolsResponse, 'tools', { getRuntime });
   const detail = element('article[aria-labelledby]');
-  await vi.waitFor(() => expect(detail.textContent).toContain('Published'));
+  await afterPendingUpdates(() => expect(detail.textContent).toContain('Published'));
   const local = element('ul[aria-label="Connectors"] [aria-pressed="true"]');
-  expect(local.textContent?.replace(/\s+/g, ' ').trim()).toBe(peerLabel);
+  expect(local.textContent?.replace(/\s+/g, ' ').trim()).toBe(`${selected.name} Portable · Not configured`);
+  expect(local.querySelector('.connector-meta')?.textContent).toBe('Portable · Not configured');
 });
 
 test('a Tools deep link loads declarations without configuration and keeps the tab when switching connectors', async (): Promise<void> => {
@@ -558,11 +544,11 @@ test('a Tools deep link loads declarations without configuration and keeps the t
   expect(getConfiguration).not.toHaveBeenCalled();
   expect(document.querySelector('article a[href*="access/permissions/connectors"]')).toBeNull();
   expect(element('a[href*="openapi-connectors"]').getAttribute('href')).toBe('/admin/openapi-connectors?connector=other&capability=tools');
-  await vi.waitFor(() => expect(getTools).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal)));
+  await afterPendingUpdates(() => expect(getTools).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal)));
   expect(getConfiguration).not.toHaveBeenCalled();
 
   pending.resolve(toolsResponse);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Find a record.'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Find a record.'));
   expect(element('h4').textContent).toBe('lookup_record');
   element<HTMLButtonElement>('button[aria-label="Toggle parameter schema details"]').click();
   await tick();
@@ -593,22 +579,22 @@ function capabilityLink(capability: 'tools' | 'prompts' | 'resources'): HTMLAnch
 test('empty capability tabs preserve the tool count, filters and staged settings without refetching', async (): Promise<void> => {
   const getTools = vi.fn<PortableConnectors['getTools']>().mockResolvedValue(toolsResponse);
   const { url, navigate } = show(getTools, 'prompts', { getRuntime: async () => stagedRuntime });
-  await vi.waitFor(() => expect(capabilityLink('tools').querySelector('strong')?.textContent).toBe('1'));
+  await afterPendingUpdates(() => expect(capabilityLink('tools').querySelector('strong')?.textContent).toBe('1'));
   expect(capabilityLink('prompts').getAttribute('aria-current')).toBe('page');
   expect(capabilityLink('prompts').querySelector('strong')?.textContent).toBe('0');
   expect(document.body.textContent).toContain('Portable connectors do not support prompts.');
   expect(button('Save tools')).toBeUndefined();
 
   capabilityLink('tools').click();
-  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
+  await afterPendingUpdates(() => expect(activationToggle()?.checked).toBe(false));
   const search = element<HTMLInputElement>('input[type="search"]');
   search.value = 'FIND A RECORD';
   search.dispatchEvent(new Event('input', { bubbles: true }));
   flipActivation();
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
 
   capabilityLink('resources').click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Portable connectors do not support resources.'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Portable connectors do not support resources.'));
   expect(capabilityLink('resources').querySelector('strong')?.textContent).toBe('0');
   expect(url.searchParams.get('capability')).toBe('resources');
   expect(button('Save tools')).toBeUndefined();
@@ -618,7 +604,7 @@ test('empty capability tabs preserve the tool count, filters and staged settings
   expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=resources');
 
   capabilityLink('tools').click();
-  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(true));
+  await afterPendingUpdates(() => expect(activationToggle()?.checked).toBe(true));
   expect(element<HTMLInputElement>('input[type="search"]').value).toBe('FIND A RECORD');
   expect(button('Save tools')?.disabled).toBe(false);
   expect(getTools).toHaveBeenCalledTimes(1);
@@ -629,16 +615,16 @@ test('paginates portable tools and resets the page when search changes', async (
     operation_name: `tool_${index + 1}`, description: `Description ${index + 1}`, input_schema: {}
   }));
   show(async () => ({ status: 'available', tools }));
-  await vi.waitFor(() => expect(document.querySelectorAll('h4')).toHaveLength(20));
+  await afterPendingUpdates(() => expect(document.querySelectorAll('h4')).toHaveLength(20));
   expect(document.body.textContent).toContain('Showing tools 1–20 of 21 matches');
   press('Next');
-  await vi.waitFor(() => expect(element('h4').textContent).toBe('tool_21'));
+  await afterPendingUpdates(() => expect(element('h4').textContent).toBe('tool_21'));
   expect(document.querySelectorAll('h4')).toHaveLength(1);
   expect(document.body.textContent).toContain('Showing tools 21 of 21 matches');
   const search = element<HTMLInputElement>('input[type="search"]');
   search.value = 'description 20';
   search.dispatchEvent(new Event('input', { bubbles: true }));
-  await vi.waitFor(() => expect(element('h4').textContent).toBe('tool_20'));
+  await afterPendingUpdates(() => expect(element('h4').textContent).toBe('tool_20'));
   expect(document.body.textContent).toContain('Showing 1 of 21 tools');
 });
 
@@ -652,13 +638,13 @@ async function openActions(connector = selected): Promise<void> {
 async function openConfiguration(connector = selected): Promise<void> {
   await openActions(connector);
   press('Configure');
-  await vi.waitFor(() => expect(document.querySelector('dialog[open] form')).not.toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog[open] form')).not.toBeNull());
 }
 
 test('the Configure action preserves the tools inventory and keeps the draft when the dialog is reopened', async (): Promise<void> => {
   const getTools = vi.fn<PortableConnectors['getTools']>().mockResolvedValue(toolsResponse);
   const { url, getConfiguration } = show(getTools, 'configuration');
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Find a record.'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Find a record.'));
   expect(getConfiguration).not.toHaveBeenCalled();
   expect(document.querySelector('form')).toBeNull();
 
@@ -671,7 +657,7 @@ test('the Configure action preserves the tools inventory and keeps the draft whe
   workspace.value = 'Unsaved workspace';
   workspace.dispatchEvent(new Event('input', { bubbles: true }));
   press('Close');
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`));
   expect(url.searchParams.has('capability')).toBe(false);
 
@@ -719,12 +705,12 @@ test('edits the selected Portable connector without leaving its Tools deep link'
   const { url, navigate, getConfiguration } = show(async () => toolsResponse, 'tools', {}, second);
   await openActions(second);
   press('Edit capability description');
-  await vi.waitFor(() => expect(element<HTMLTextAreaElement>('dialog textarea[readonly]').value).toBe('Submitted search description'));
+  await afterPendingUpdates(() => expect(element<HTMLTextAreaElement>('dialog textarea[readonly]').value).toBe('Submitted search description'));
 
   expect(overrideApi.get).toHaveBeenCalledExactlyOnceWith('portable', second.id);
   expect(element('dialog h2').textContent).toBe('Edit capability description');
   press('Close');
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(document.activeElement).toBe(button(`Open actions for ${second.name}`));
   expect(navigate).not.toHaveBeenCalled();
   expect(getConfiguration).not.toHaveBeenCalled();
@@ -747,7 +733,7 @@ test('waits for runtime support, validates once, and saves only after the check 
   expect(checkConfiguration).not.toHaveBeenCalled();
 
   runtime.resolve(stagedRuntime);
-  await vi.waitFor(() => expect(dialogButton('Save configuration')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(dialogButton('Save configuration')?.disabled).toBe(false));
   press('Save configuration');
   element('dialog form').dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
   await tick();
@@ -757,7 +743,7 @@ test('waits for runtime support, validates once, and saves only after the check 
   expect(checkConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, draft, expect.any(AbortSignal));
   expect(replaceConfiguration).not.toHaveBeenCalled();
   pending.resolve({ valid: true });
-  await vi.waitFor(() => expect(element('dialog form [role="status"]').textContent).toBe('Configuration saved.'));
+  await afterPendingUpdates(() => expect(element('dialog form [role="status"]').textContent).toBe('Configuration saved.'));
   expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(selected.id, draft, expect.any(AbortSignal));
 });
 
@@ -775,7 +761,7 @@ test('focuses an authored choice error and lets an unchanged draft be checked ag
   const mode = element<HTMLButtonElement>('dialog [role="combobox"]');
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(document.activeElement).toBe(mode));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(mode));
   expect(workspace.hasAttribute('aria-invalid')).toBe(false);
   expect(mode.getAttribute('aria-invalid')).toBe('true');
   expect(document.getElementById(mode.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Choose review mode.');
@@ -786,7 +772,7 @@ test('focuses an authored choice error and lets an unchanged draft be checked ag
   expect(replaceConfiguration).not.toHaveBeenCalled();
 
   press('Save configuration');
-  await vi.waitFor(() => expect(replaceConfiguration).toHaveBeenCalledOnce());
+  await afterPendingUpdates(() => expect(replaceConfiguration).toHaveBeenCalledOnce());
   expect(checkConfiguration.mock.calls.map(([, body]) => body.configuration)).toEqual([
     { workspace: 'Draft', mode: 'preview' }, { workspace: 'Draft', mode: 'preview' }
   ]);
@@ -806,7 +792,7 @@ test.each([
   fill('dialog input[name="workspace"]', 'Draft');
   await tick();
   press('Save configuration');
-  await vi.waitFor(() => expect(element('dialog[open] form [role="alert"]').textContent).toContain(message));
+  await afterPendingUpdates(() => expect(element('dialog[open] form [role="alert"]').textContent).toContain(message));
   expect(element('dialog form').textContent).not.toContain('Unsafe detail');
   expect(element('dialog form').textContent).not.toContain('Unsafe response body');
   expect(element<HTMLButtonElement>('dialog form button[type="submit"]').disabled).toBe(false);
@@ -826,18 +812,18 @@ test('a successful configuration save updates the configuration summary and refr
   expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { ...configuration, workspace: 'Stored' } });
   await openConfiguration();
-  await vi.waitFor(() => expect(element<HTMLInputElement>('form input[type="text"]').value).toBe('Stored'));
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>('form input[type="text"]').value).toBe('Stored'));
   expect(document.body.textContent).toContain('Runtime configuration has not passed a check yet');
   fill('dialog input[name="workspace"]', configuration.workspace);
   element('form').dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
-  await vi.waitFor(() => expect(replaceConfiguration).toHaveBeenCalledOnce());
+  await afterPendingUpdates(() => expect(replaceConfiguration).toHaveBeenCalledOnce());
   expect(checkConfiguration).toHaveBeenCalledOnce();
   pending.resolve(persisted);
-  await vi.waitFor(() => expect(element('dialog[open]').textContent).toContain('Configuration saved.'));
+  await afterPendingUpdates(() => expect(element('dialog[open]').textContent).toContain('Configuration saved.'));
   press('Close');
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`));
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Runtime ready'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Runtime ready'));
   expect(getRuntime).toHaveBeenCalledTimes(2);
   const detail = element('article[aria-labelledby]');
   expect(detail.textContent).toContain('Configured');
@@ -850,7 +836,7 @@ test.each([
   { response: { status: 'unavailable' }, message: 'Tool inventory is unavailable' }
 ] satisfies { response: PortableConnectorTools; message: string }[])('renders $response.status inventory without inventing metadata', async ({ response, message }): Promise<void> => {
   show(async () => response);
-  await vi.waitFor(() => expect(document.body.textContent).toContain(message));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain(message));
   expect(document.querySelector('textarea, [role="alert"]')).toBeNull();
   expect(document.body.textContent).not.toMatch(/No parameters|description provided|Could not load/);
 });
@@ -860,17 +846,17 @@ test('a read failure is distinct from unavailable inventory and can be retried',
     .mockRejectedValueOnce(new HttpError(503, 'Unavailable', null))
     .mockResolvedValue({ status: 'unavailable' });
   show(getTools);
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Could not load the portable connector tools.'));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Could not load the portable connector tools.'));
   const retry = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.trim() === 'Reload tools');
   if (!retry) throw new Error('Missing tools retry.');
   retry.click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Tool inventory is unavailable'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Tool inventory is unavailable'));
   expect(getTools).toHaveBeenCalledTimes(2);
 });
 
 test('a connector removed after the workspace loaded is not empty or unavailable inventory', async (): Promise<void> => {
   show(async () => { throw new HttpError(404, 'Not Found', null); });
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('This portable connector could not be found.'));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('This portable connector could not be found.'));
   expect(document.body.textContent).not.toMatch(/No tools|Tool inventory is unavailable|Reload tools/);
 });
 
@@ -928,7 +914,7 @@ test('only the selected row has a menu, with publication available once its runt
   expect(button('Publish')).toBeUndefined();
 
   runtime.resolve(stagedRuntime);
-  await vi.waitFor(() => expect(button('Publish')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Publish')).toBeDefined());
   press(`Open actions for ${selected.name}`);
   await tick();
   expect(getRuntime).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal));
@@ -936,7 +922,7 @@ test('only the selected row has a menu, with publication available once its runt
   await requestPublication('Publish');
   expect(setPublication).not.toHaveBeenCalled();
   press('Cancel');
-  await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(document.querySelector('dialog')).toBeNull();
   expect(setPublication).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
@@ -958,7 +944,7 @@ test('canceling portable connector deletion keeps the selected connector and res
   await requestDeletion();
   expect(document.activeElement).toBe(button('Cancel'));
   press('Cancel');
-  await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(remove).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
 });
@@ -975,7 +961,7 @@ test('confirmed deletion removes a configured portable connector and selects the
   expect(element('ul[aria-label="Connectors"] [aria-pressed="true"]').textContent).toContain('Portable · Configured');
   expect(remove).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal));
   deletion.resolve();
-  await vi.waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=tools', { invalidateAll: true, replaceState: true }));
+  await afterPendingUpdates(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/admin/portable-connectors?connector=second&capability=tools', { invalidateAll: true, replaceState: true }));
   expect(document.querySelector('dialog')).toBeNull();
   expect(document.querySelector('ul[aria-label="Connectors"]')?.textContent).not.toContain(selected.name);
 });
@@ -986,7 +972,7 @@ test('returns to the prefixed portable workspace after removing its last connect
   await requestDeletion();
   const resolve = vi.spyOn(paths, 'resolve').mockReturnValueOnce('/embedded/admin/portable-connectors');
   press('Delete connector');
-  await vi.waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/embedded/admin/portable-connectors', { invalidateAll: true, replaceState: true }));
+  await afterPendingUpdates(() => expect(navigate).toHaveBeenCalledExactlyOnceWith('/embedded/admin/portable-connectors', { invalidateAll: true, replaceState: true }));
   expect(resolve).toHaveBeenCalledWith('admin/portable-connectors');
   expect(remove).toHaveBeenCalledOnce();
 });
@@ -996,7 +982,7 @@ test('a connector with grants remains selected when deletion is rejected', async
   const { navigate } = show(async () => toolsResponse, 'tools', { delete: remove });
   await requestDeletion();
   press('Delete connector');
-  await vi.waitFor(() => expect(element('dialog[open] [role="alert"]').textContent).toContain('in Permissions'));
+  await afterPendingUpdates(() => expect(element('dialog[open] [role="alert"]').textContent).toContain('in Permissions'));
   expect(element('ul[aria-label="Connectors"] [aria-pressed="true"]').textContent).toContain(selected.name);
   expect(navigate).not.toHaveBeenCalled();
 });
@@ -1012,7 +998,7 @@ test('updates publication and activation from returned state without leaving Too
   const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, setPublication, saveToolSettings });
   const detail = element('article[aria-labelledby]');
   const sidebarMetadata = element('ul[aria-label="Connectors"] [aria-pressed="true"] .connector-meta');
-  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
+  await afterPendingUpdates(() => expect(activationToggle()?.checked).toBe(false));
   expect(detail.textContent).toContain('Unpublished');
   expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
   expect(button('Publish')).toBeUndefined();
@@ -1026,28 +1012,28 @@ test('updates publication and activation from returned state without leaving Too
   const publish = await requestPublication('Publish');
   expect(setPublication).not.toHaveBeenCalled();
   publish.click();
-  await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(detail.textContent).toContain('Published');
   expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
   expect(activationToggle()?.checked).toBe(false);
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, true, expect.any(AbortSignal));
 
   flipActivation();
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
   expect(activationToggle()?.checked).toBe(true);
   flipActivation();
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(true));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(true));
   expect(activationToggle()?.checked).toBe(false);
   flipActivation();
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
   expect(saveToolSettings).not.toHaveBeenCalled();
   press('Save tools');
-  await vi.waitFor(() => expect(detail.textContent).toContain('All tool changes saved'));
+  await afterPendingUpdates(() => expect(detail.textContent).toContain('All tool changes saved'));
   expect(activationToggle()?.checked).toBe(true);
   expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ tool_id: 'lookup_record', activation_status: 'enabled' }] }, expect.any(AbortSignal));
 
   (await requestPublication('Unpublish')).click();
-  await vi.waitFor(() => expect(detail.textContent).toContain('Runtime unsupported'));
+  await afterPendingUpdates(() => expect(detail.textContent).toContain('Runtime unsupported'));
   await openActions();
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
@@ -1055,10 +1041,10 @@ test('updates publication and activation from returned state without leaving Too
   press(`Open actions for ${selected.name}`);
   await tick();
   flipActivation();
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
   expect(activationToggle()?.checked).toBe(false);
   press('Save tools');
-  await vi.waitFor(() => expect(activationToggle()).toBeNull());
+  await afterPendingUpdates(() => expect(activationToggle()).toBeNull());
   expect(saveToolSettings).toHaveBeenLastCalledWith(selected.id, { tools: [{ tool_id: 'lookup_record', activation_status: 'disabled' }] }, expect.any(AbortSignal));
   expect(navigate).not.toHaveBeenCalled();
   expect(url.searchParams.get('capability')).toBe('tools');
@@ -1075,12 +1061,12 @@ test('does not confirm publication if authoritative runtime state changes the re
   show(async () => toolsResponse, 'tools', { getRuntime, setPublication, saveToolSettings });
   const confirm = await requestPublication('Publish');
   flipActivation();
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
   press('Save tools');
-  await vi.waitFor(() => expect(element('article[aria-labelledby]').textContent).toContain('Published'));
+  await afterPendingUpdates(() => expect(element('article[aria-labelledby]').textContent).toContain('Published'));
 
   confirm.click();
-  await vi.waitFor(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(setPublication).not.toHaveBeenCalled();
   expect(document.querySelector('dialog')).toBeNull();
   await openActions();
@@ -1092,13 +1078,13 @@ test('unavailable inventory offers withdrawal without exposing tool controls', a
   const unsupported = { ...inactiveRuntime, published: true, tools: [] };
   const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValue({ ...unsupported, published: false });
   show(async () => ({ status: 'unavailable' }), 'tools', { getRuntime: async () => unsupported, setPublication });
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Tool inventory is unavailable'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Tool inventory is unavailable'));
   expect(activationToggle()).toBeNull();
   expect(document.querySelector('input[type="search"]')).toBeNull();
   expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   (await requestPublication('Unpublish')).click();
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, false, expect.any(AbortSignal));
-  await vi.waitFor(() => expect(element('article[aria-labelledby]').textContent).toContain('Unpublished'));
+  await afterPendingUpdates(() => expect(element('article[aria-labelledby]').textContent).toContain('Unpublished'));
   await openActions();
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
@@ -1128,14 +1114,14 @@ test('stages policy on an unpublished disabled tool without enabling or publishi
   const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockResolvedValue(acknowledgment(saved));
   const setPublication = vi.fn<PortableConnectors['setPublication']>();
   show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings, setPublication });
-  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
+  await afterPendingUpdates(() => expect(invocationSelect().textContent).toContain('Direct'));
   expect(invocationSelect().disabled).toBe(false);
   expect(activationToggle()).toBeNull();
   await chooseInvocationMode('ask');
-  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
+  await afterPendingUpdates(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
   expect(saveToolSettings).not.toHaveBeenCalled();
   press('Save tools');
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(true));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(true));
   expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ tool_id: stagedTool.operation_name, invocation_mode: 'ask', expected_policy_revision: 0 }] }, expect.any(AbortSignal));
   expect(setPublication).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('Ask requires an approval-capable MCP client and cannot run through execute_code.');
@@ -1149,26 +1135,26 @@ test('saves a combined tool draft atomically and retries conflicts only on anoth
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockReturnValueOnce(refresh.promise).mockResolvedValueOnce(saved);
   const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockRejectedValueOnce(revisionConflict).mockResolvedValueOnce(acknowledgment(saved));
   show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings });
-  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
+  await afterPendingUpdates(() => expect(invocationSelect().textContent).toContain('Direct'));
   await chooseInvocationMode('ask');
   flipActivation();
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(false));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
   expect(saveToolSettings).not.toHaveBeenCalled();
   press('Save tools');
   element('section form').dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
   const change = { tool_id: stagedTool.operation_name, activation_status: 'enabled', invocation_mode: 'ask' };
   expect(saveToolSettings).toHaveBeenCalledExactlyOnceWith(selected.id, { tools: [{ ...change, expected_policy_revision: 0 }] }, expect.any(AbortSignal));
-  await vi.waitFor(() => expect(getRuntime).toHaveBeenCalledTimes(2));
+  await afterPendingUpdates(() => expect(getRuntime).toHaveBeenCalledTimes(2));
   expect(invocationSelect().disabled).toBe(true);
   expect(activationToggle()?.disabled).toBe(true);
   refresh.resolve({ ...stagedRuntime, tools: [{ ...stagedTool, policy_revision: 5 }] });
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Policy changed by another administrator'));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain('Policy changed by another administrator'));
   expect(invocationSelect().textContent).toContain('Ask for approval');
   expect(activationToggle()?.checked).toBe(true);
   expect(saveToolSettings).toHaveBeenCalledTimes(1);
 
   press('Save tools');
-  await vi.waitFor(() => expect(button('Save tools')?.disabled).toBe(true));
+  await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(true));
   expect(saveToolSettings).toHaveBeenNthCalledWith(2, selected.id, { tools: [{ ...change, expected_policy_revision: 5 }] }, expect.any(AbortSignal));
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
@@ -1178,16 +1164,16 @@ test('aborts policy conflict recovery when leaving the selected connector', asyn
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockReturnValueOnce(refresh.promise);
   const saveToolSettings = vi.fn<PortableConnectors['saveToolSettings']>().mockRejectedValueOnce(revisionConflict);
   show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings });
-  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
+  await afterPendingUpdates(() => expect(invocationSelect().textContent).toContain('Direct'));
   await chooseInvocationMode('ask');
   press('Save tools');
-  await vi.waitFor(() => expect(getRuntime).toHaveBeenCalledTimes(2));
+  await afterPendingUpdates(() => expect(getRuntime).toHaveBeenCalledTimes(2));
   if (!component) throw new Error('Missing portable workspace.');
   await unmount(component);
   show(async () => toolsResponse, 'tools', {}, second);
   expect(getRuntime.mock.calls[1][1].aborted).toBe(true);
   refresh.resolve(stagedRuntime);
-  await vi.waitFor(() => expect(element('h2').textContent).toBe(second.name));
+  await afterPendingUpdates(() => expect(element('h2').textContent).toBe(second.name));
   expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   expect(saveToolSettings).toHaveBeenCalledTimes(1);
 });
@@ -1201,11 +1187,11 @@ test.each([
   }));
   const runtime: PortableConnectorRuntime = { ...stagedRuntime, diagnostic: 'rejected' };
   show(async () => toolsResponse, 'tools', { getRuntime: async () => runtime, saveToolSettings });
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Runtime configuration was rejected'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Runtime configuration was rejected'));
   await chooseInvocationMode('ask');
   press('Save tools');
 
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain(message));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain(message));
   expect(document.body.textContent).not.toContain('Raw provider output');
   expect(document.body.textContent).not.toContain('arbitrary provider reason');
   expect(document.querySelector('#invocation-lookup_record')).toBeNull();
@@ -1229,13 +1215,13 @@ test.each([
   }
   getRuntime.mockResolvedValueOnce(saved);
   show(async () => toolsResponse, 'tools', { getRuntime, saveToolSettings });
-  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Direct'));
+  await afterPendingUpdates(() => expect(invocationSelect().textContent).toContain('Direct'));
   await chooseInvocationMode('ask');
   press('Save tools');
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain(message));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain(message));
   expect(button('Save tools')).toBeUndefined();
   press('Reload runtime');
-  await vi.waitFor(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
+  await afterPendingUpdates(() => expect(invocationSelect().textContent).toContain('Ask for approval'));
   expect(button('Save tools')?.disabled).toBe(true);
   expect(saveToolSettings).toHaveBeenCalledTimes(1);
 });
@@ -1245,7 +1231,7 @@ test('runtime failure leaves declarations and configuration available without of
     .mockRejectedValueOnce(new HttpError(503, 'Unavailable', null))
     .mockResolvedValueOnce(stagedRuntime);
   show(async () => toolsResponse, 'tools', { getRuntime });
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Find a record.'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Find a record.'));
   expect(element('[role="alert"]').textContent).toContain('Could not load the runtime state.');
   expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   await openActions();
@@ -1253,12 +1239,12 @@ test('runtime failure leaves declarations and configuration available without of
   expect(button('Unpublish')).toBeUndefined();
   expect(activationToggle()).toBeNull();
   press('Configure');
-  await vi.waitFor(() => expect(document.querySelector('dialog[open] form')).not.toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog[open] form')).not.toBeNull());
   press('Close');
-  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   press('Reload runtime');
   await openActions();
-  await vi.waitFor(() => expect(button('Publish')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Publish')).toBeDefined());
   expect(getRuntime).toHaveBeenCalledTimes(2);
 });
 
@@ -1279,7 +1265,7 @@ test.each([
   expect(element<HTMLButtonElement>('[role="menuitem"][aria-busy="true"]').disabled).toBe(true);
   expect(document.body.textContent).toContain('Unpublished');
   pending.reject(error);
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain(message));
+  await afterPendingUpdates(() => expect(element('[role="alert"]').textContent).toContain(message));
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
   expect(activationToggle()).toBeNull();
@@ -1299,9 +1285,9 @@ test('ignores a pending runtime write after changing selected connectors', async
   await unmount(component);
   show(async () => ({ status: 'unavailable' }), 'tools', {}, second);
   pending.resolve({ ...stagedRuntime, published: true });
-  await vi.waitFor(() => expect(element('h2').textContent).toBe(second.name));
+  await afterPendingUpdates(() => expect(element('h2').textContent).toBe(second.name));
   expect(signal.aborted).toBe(true);
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Unpublished'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Unpublished'));
   expect(button('Unpublish')).toBeUndefined();
 });
 
@@ -1316,7 +1302,7 @@ test.each([
   });
   show(async () => toolsResponse, 'tools', { getRevisionStatus, applyRevision });
 
-  await vi.waitFor(() => expect(element(`code[title="${activeRevision}"]`).textContent).toBe('ab131e80'));
+  await afterPendingUpdates(() => expect(element(`code[title="${activeRevision}"]`).textContent).toBe('ab131e80'));
   expect(document.body.textContent).not.toContain('New revision available');
   expect(button('Review update')).toBeUndefined();
   expect(button('Apply revision')).toBeUndefined();
@@ -1329,14 +1315,14 @@ test('status errors keep live capabilities usable and reload only revision reads
   const getTools = vi.fn<PortableConnectors['getTools']>().mockResolvedValue(toolsResponse);
   const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
   show(getTools, 'tools', { getRevisionStatus, applyRevision });
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Find a record.'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Find a record.'));
   expect(document.body.textContent).toContain('Loading revision status');
   expect(button('Review update')).toBeUndefined();
   pending.reject(new HttpError(503, 'Secret service diagnostic', {}));
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Revision information is unavailable'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Revision information is unavailable'));
   expect(document.body.textContent).not.toContain('Secret service diagnostic');
   press('Reload revision status');
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   expect(getTools).toHaveBeenCalledTimes(1);
   expect(applyRevision).not.toHaveBeenCalled();
 });
@@ -1347,9 +1333,9 @@ test('compares exact definitions in scoped tabs without changing the live capabi
   const { url } = show(async () => toolsResponse, 'prompts', {
     getRevisionStatus: async () => availableRevision, inspectRevision, applyRevision
   });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(element('[role="tablist"]').textContent).toContain('1 changed'));
+  await afterPendingUpdates(() => expect(element('[role="tablist"]').textContent).toContain('1 changed'));
 
   expect(inspectRevision).toHaveBeenCalledExactlyOnceWith(selected.id, revisionPair, expect.any(AbortSignal));
   const live = element('nav[aria-label="Connector capabilities"]');
@@ -1384,7 +1370,7 @@ test('compares exact definitions in scoped tabs without changing the live capabi
   expect(applyRevision).not.toHaveBeenCalled();
 
   press('Close review');
-  await vi.waitFor(() => expect(document.activeElement).toBe(button('Review update')));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(button('Review update')));
   expect(review.isConnected).toBe(false);
   expect(element('nav[aria-label="Connector capabilities"]')).toBe(live);
   expect(live.querySelector('[aria-current="page"]')?.textContent).toContain('Prompts');
@@ -1410,9 +1396,9 @@ test('preserves every schema key from revision decoding through the before and a
   show(async () => toolsResponse, 'tools', {
     getRevisionStatus: async () => availableRevision, inspectRevision: async () => report
   });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(button('Compare input schema for lookup_record')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Compare input schema for lookup_record')).toBeDefined());
   press('Compare input schema for lookup_record');
   await tick();
   const visibleSchemas = (): (string | null)[] => [...document.querySelectorAll('pre')]
@@ -1429,9 +1415,9 @@ test('explains why an unchanged configuration schema still blocks applying the c
     getRevisionStatus: async () => availableRevision,
     inspectRevision: async () => portableRevisionReportSchema.parse(unchangedRejectedRevisionReport)
   });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(document.body.textContent).toContain('This revision cannot be applied'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('This revision cannot be applied'));
   expect(document.body.textContent).toContain('The configuration schema is unchanged, but the saved values do not match it.');
   expect(document.body.textContent).not.toContain('The configuration schema changed');
   expect(button('Apply revision')).toBeUndefined();
@@ -1448,9 +1434,9 @@ test('shows blocker explanations in unsupported panes and never offers an apply 
       blockers: [{ code: 'operation_set_changed' }, { code: 'ask_policy', operation_name: 'lookup_record' }]
     })
   });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(document.body.textContent).toContain('This revision cannot be applied'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('This revision cannot be applied'));
   expect(document.body.textContent).toContain('replacement');
   expect(document.body.textContent).toContain('obsolete');
   press('Prompts');
@@ -1479,16 +1465,16 @@ test('cancels without writing, then upgrades once and rebases live data and stag
   await openConfiguration();
   press('Close');
   await tick();
-  await vi.waitFor(() => expect(activationToggle()?.checked).toBe(false));
+  await afterPendingUpdates(() => expect(activationToggle()?.checked).toBe(false));
   flipActivation();
   const search = element<HTMLInputElement>('input[type="search"]');
   search.value = 'lookup';
   search.dispatchEvent(new Event('input', { bubbles: true }));
 
   press('Review update');
-  await vi.waitFor(() => expect(button('Apply revision')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Apply revision')).toBeDefined());
   press('Apply revision');
-  await vi.waitFor(() => expect(document.activeElement).toBe(element('dialog [data-dialog-cancel]')));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(element('dialog [data-dialog-cancel]')));
   const confirmation = element('dialog[open][aria-labelledby$="-confirm"]');
   expect(confirmation.textContent).toContain(`Update ${selected.name}?`);
   expect(confirmation.textContent).toContain(`New revision ID: ${revisionPair.candidate_revision_id}`);
@@ -1497,7 +1483,7 @@ test('cancels without writing, then upgrades once and rebases live data and stag
   expect(applyRevision).not.toHaveBeenCalled();
 
   press('Cancel');
-  await vi.waitFor(() => expect(document.activeElement).toBe(button('Apply revision')));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(button('Apply revision')));
   expect(confirmation.isConnected).toBe(false);
   expect(element('dialog[open][aria-labelledby$="-review"]').contains(document.activeElement)).toBe(true);
   expect(applyRevision).not.toHaveBeenCalled();
@@ -1513,7 +1499,7 @@ test('cancels without writing, then upgrades once and rebases live data and stag
   expect(applyRevision).toHaveBeenCalledExactlyOnceWith(selected.id, revisionPair, expect.any(AbortSignal));
   pending.resolve(revisionReceipt);
 
-  await vi.waitFor(() => expect(document.activeElement?.textContent).toBe(updated.name));
+  await afterPendingUpdates(() => expect(document.activeElement?.textContent).toBe(updated.name));
   expect(document.querySelector('dialog')).toBeNull();
   expect(element(`code[title="${appliedRevision.active_revision_id}"]`).textContent).toBe('bb231e80');
   expect(document.body.textContent).toContain('Updated connector description.');
@@ -1540,14 +1526,14 @@ test('a local publication change invalidates a reviewed revision and reloads eli
     getRuntime: async () => published, getRevisionStatus, setPublication, applyRevision,
     inspectRevision: async () => revisionReport
   });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(button('Apply revision')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Apply revision')).toBeDefined());
   const unpublish = await requestPublication('Unpublish');
   expect(button('Apply revision')?.disabled).toBe(true);
   unpublish.click();
 
-  await vi.waitFor(() => expect(getRevisionStatus).toHaveBeenCalledTimes(2));
+  await afterPendingUpdates(() => expect(getRevisionStatus).toHaveBeenCalledTimes(2));
   expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, false, expect.any(AbortSignal));
   expect(button('Apply revision')).toBeUndefined();
   expect(button('Review update')).toBeUndefined();
@@ -1561,9 +1547,9 @@ test('an implementation-only revision still offers an explicit apply action', as
     inspectRevision: async () => ({ ...revisionReport, tools: { added: [], removed: [], changed: [] } }),
     applyRevision
   });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(button('Apply revision')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Apply revision')).toBeDefined());
   expect(document.body.textContent).toContain('Applying this revision still replaces the live code.');
   expect(document.body.textContent).not.toContain('Tool schemas changed.');
   expect(applyRevision).not.toHaveBeenCalled();
@@ -1573,12 +1559,12 @@ test('Escape dismisses a pending review, restores trigger focus and drops its la
   const pending = Promise.withResolvers<typeof revisionReport>();
   const inspectRevision = vi.fn<PortableConnectors['inspectRevision']>().mockReturnValue(pending.promise);
   show(async () => toolsResponse, 'tools', { getRevisionStatus: async () => availableRevision, inspectRevision });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Loading revision comparison'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Loading revision comparison'));
 
   element('dialog[open]').dispatchEvent(new Event('cancel', { cancelable: true }));
-  await vi.waitFor(() => expect(document.activeElement).toBe(button('Review update')));
+  await afterPendingUpdates(() => expect(document.activeElement).toBe(button('Review update')));
   expect(inspectRevision.mock.calls[0]?.[2].aborted).toBe(true);
   pending.resolve(revisionReport);
   await pending.promise;
@@ -1595,9 +1581,9 @@ test('selecting another connector closes pending review and cannot expose a late
   const { navigate } = show(async () => toolsResponse, 'tools', {
     getRevisionStatus: async () => availableRevision, inspectRevision, applyRevision
   });
-  await vi.waitFor(() => expect(button('Review update')).toBeDefined());
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
   press('Review update');
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Loading revision comparison'));
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Loading revision comparison'));
   const other = [...document.querySelectorAll('ul[aria-label="Connectors"] button')].find((item) => item.textContent?.includes(second.name));
   if (!other) throw new Error('Second Portable connector is not selectable.');
   (other as HTMLButtonElement).click();
@@ -1607,7 +1593,7 @@ test('selecting another connector closes pending review and cannot expose a late
   show(async () => ({ status: 'unavailable' }), 'tools', {}, second);
   pending.resolve(revisionReport);
 
-  await vi.waitFor(() => expect(element('h2').textContent).toBe(second.name));
+  await afterPendingUpdates(() => expect(element('h2').textContent).toBe(second.name));
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).not.toContain('Loading revision comparison');
   expect(button('Apply revision')).toBeUndefined();

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryFilesApi } from '#lib/files/infrastructure/in-memory-api.test-support.js';
 import { deferred, fileId, filesystemFixture, folderId, rootId } from '#lib/files/fixtures.test-support.js';
@@ -16,6 +17,7 @@ let component: ReturnType<typeof mount> | undefined;
 let files: FilesState | undefined;
 
 afterEach(async (): Promise<void> => {
+  vi.useRealTimers();
   files?.dispose();
   if (component) await unmount(component);
   component = undefined;
@@ -52,11 +54,11 @@ async function open(label = 'Share “Notes.txt”'): Promise<void> {
   const name = label.slice('Share '.length);
   button(`Actions for ${name}`).click();
   await tick();
-  await vi.waitFor(() => expect(document.querySelector(`button[role="menuitem"][aria-label="${label}"]`)).not.toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector(`button[role="menuitem"][aria-label="${label}"]`)).not.toBeNull());
   button(label).click();
   await tick();
   expect(document.querySelector('[role="menu"]')).toBeNull();
-  await vi.waitFor(() => expect(document.querySelector('input[role="combobox"]')).not.toBeNull());
+  await afterPendingUpdates(() => expect(document.querySelector('input[role="combobox"]')).not.toBeNull());
   await tick();
 }
 
@@ -72,14 +74,22 @@ async function select(label: string): Promise<void> {
   await tick();
 }
 
-async function search(query: string): Promise<HTMLInputElement> {
+function enterSearchQuery(query: string): HTMLInputElement {
   const picker = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   picker.focus();
   picker.value = query;
   picker.dispatchEvent(new Event('input', { bubbles: true }));
   flushSync();
+  return picker;
+}
+
+async function search(query: string): Promise<HTMLInputElement> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const picker = enterSearchQuery(query);
+  await vi.advanceTimersByTimeAsync(250);
+  vi.useRealTimers();
   await tick();
-  await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).not.toContain('Searching…'));
+  expect(document.querySelector('dialog')?.textContent).not.toContain('Searching…');
   return picker;
 }
 
@@ -129,7 +139,7 @@ describe('Files group sharing UI', (): void => {
       const share = button('Share “Files”');
       expect(share.getAttribute('role')).toBe('menuitem');
       share.click();
-      await vi.waitFor(() => expect(sharing.dialog.phase).toBe('ready'));
+      await afterPendingUpdates(() => expect(sharing.dialog.phase).toBe('ready'));
       await unmount(component);
       const onSaved = vi.fn();
       component = mount(NodeSharingDialog, { target, props: { state: sharing.dialog, signIn: vi.fn(), onSaved } });
@@ -137,7 +147,7 @@ describe('Files group sharing UI', (): void => {
       expect(document.querySelector('dialog h2')?.textContent).toBe('Share “Files”');
       expect(sharing.dialog.node?.name).toBe('Renamed home');
       button('Save group sharing').click();
-      await vi.waitFor(() => expect(sharing.dialog.open).toBe(false));
+      await afterPendingUpdates(() => expect(sharing.dialog.open).toBe(false));
       expect(onSaved).toHaveBeenCalledExactlyOnceWith('Sharing updated for “Files”.');
       expect(home.name).toBe('Renamed home');
     } finally {
@@ -206,7 +216,7 @@ describe('Files group sharing UI', (): void => {
     button(`Actions for “${name}”`).click();
     await tick();
     button(`Share “${name}”`).click();
-    await vi.waitFor(() => expect(state.sharing.dialog.phase).toBe('ready'));
+    await afterPendingUpdates(() => expect(state.sharing.dialog.phase).toBe('ready'));
     await tick();
     expect(document.querySelector('dialog form[aria-label="Manage sharing"]')).not.toBeNull();
     button('Close').click();
@@ -221,12 +231,12 @@ describe('Files group sharing UI', (): void => {
     const trigger = button('Actions for “Projects”');
     trigger.focus();
     await open('Share “Projects”');
-    await vi.waitFor(() => expect(document.querySelector('input[role="combobox"]')).not.toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('input[role="combobox"]')).not.toBeNull());
     await tick();
     expect(document.activeElement).toBe(button('Close'));
     button('Close').click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
-    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(trigger));
     expect(replace).not.toHaveBeenCalled();
   });
 
@@ -272,7 +282,7 @@ describe('Files group sharing UI', (): void => {
     button('Remove Design').click();
     await tick();
     submit();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect(replace).toHaveBeenCalledExactlyOnceWith(fileId, 'opaque', { grants: [{ recipient: { type: 'group', group_id: 'second' }, recursive: false, permissions: ['discover', 'read', 'delete'] }] }, 'group');
     expect((await api.sharing.inspectAccess(fileId, 'user')).grants).toEqual([view.grants[1]]);
     expect(document.querySelector('h1')).toBe(heading);
@@ -320,7 +330,7 @@ describe('Files group sharing UI', (): void => {
     await select('Design');
     expect(document.querySelector('section.recipient')?.textContent).toContain(' Provider Team ');
     submit();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect(replace).toHaveBeenCalledExactlyOnceWith(fileId, 'opaque', {
       grants: [{ recipient: { type: 'group', group_id: ' Provider Team ' }, recursive: false, permissions: ['discover', 'read'] }]
     }, 'group');
@@ -352,7 +362,7 @@ describe('Files group sharing UI', (): void => {
     expect(groupTab.closest('fieldset')?.disabled).toBe(true);
     expect(button('Save group sharing').disabled).toBe(true);
     response.resolve({ ...view, grants: [view.grants[1]], blocked_recipients: [view.blocked_recipients[1]] });
-    await vi.waitFor(() => expect(picker?.disabled).toBe(false));
+    await afterPendingUpdates(() => expect(picker?.disabled).toBe(false));
     expect(document.querySelector('input[role="combobox"]')).toBe(picker);
     expect(button('Users')).toBe(userTab);
     expect(userTab.getAttribute('aria-pressed')).toBe('true');
@@ -371,16 +381,15 @@ describe('Files group sharing UI', (): void => {
     expect(status?.textContent).toBe('');
     const response = deferred<SharingRecipientSearchResult>();
     const lookup = vi.spyOn(api.sharing, 'searchRecipients').mockReturnValueOnce(response.promise);
-    const picker = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
-    picker.focus();
-    picker.value = 'read';
-    picker.dispatchEvent(new Event('input', { bubbles: true }));
-    flushSync();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    enterSearchQuery('read');
     expect(document.querySelector('.search-status')).toBe(status);
     expect(status?.textContent).toBe('Searching…');
-    await vi.waitFor(() => expect(lookup).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(250);
+    vi.useRealTimers();
+    expect(lookup).toHaveBeenCalledOnce();
     response.resolve({ recipients: [{ type: 'group', group_id: 'second', label: 'Readers' }], has_more: true });
-    await vi.waitFor(() => expect(status?.textContent).toBe('Refine search for more matches.'));
+    await afterPendingUpdates(() => expect(status?.textContent).toBe('Refine search for more matches.'));
     expect(document.querySelector('.search-status')).toBe(status);
     expect(document.querySelectorAll('.recipient-picker > [role="status"]')).toHaveLength(1);
     await search('missing');
@@ -413,7 +422,7 @@ describe('Files group sharing UI', (): void => {
     else button(mechanism).click();
     await tick();
     expect(document.querySelector('dialog')).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(trigger));
     expect(replace).not.toHaveBeenCalled();
   });
 
@@ -442,7 +451,7 @@ describe('Files group sharing UI', (): void => {
     expect(document.querySelector('dialog')).toBe(dialog);
     expect(replace).toHaveBeenCalledOnce();
     response.resolve(view);
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   });
 
   test('conflict retains draft until explicit reload and does not retry automatically', async (): Promise<void> => {
@@ -451,12 +460,12 @@ describe('Files group sharing UI', (): void => {
     await select('Readers');
     const replace = vi.spyOn(api.sharing, 'replaceAccess').mockRejectedValueOnce(new HttpError(412, 'Conflict', {}));
     submit();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Access changed elsewhere'));
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Access changed elsewhere'));
     expect(document.querySelectorAll('section.recipient')).toHaveLength(2);
     expect(button('Save group sharing').disabled).toBe(true);
     expect(replace).toHaveBeenCalledOnce();
     button('Reload latest access').click();
-    await vi.waitFor(() => expect(document.querySelectorAll('section.recipient')).toHaveLength(1));
+    await afterPendingUpdates(() => expect(document.querySelectorAll('section.recipient')).toHaveLength(1));
     expect(button('Save group sharing').disabled).toBe(false);
   });
 
@@ -464,7 +473,7 @@ describe('Files group sharing UI', (): void => {
     const { api } = await setup();
     await open();
     button('Users').click();
-    await vi.waitFor(() => expect(document.querySelector('section.recipient')?.textContent).toContain('Hidden person'));
+    await afterPendingUpdates(() => expect(document.querySelector('section.recipient')?.textContent).toContain('Hidden person'));
     expect(button('Save user sharing')).toBeDefined();
     await select('New person');
     const added = document.querySelector('section[aria-label="New person"]')!;
@@ -475,7 +484,7 @@ describe('Files group sharing UI', (): void => {
     await tick();
     const replace = vi.spyOn(api.sharing, 'replaceAccess');
     button('Save user sharing').click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect(replace).toHaveBeenCalledExactlyOnceWith(fileId, 'opaque', { grants: [{ recipient: { type: 'user', user_id: 'person-b' }, recursive: false, permissions: ['discover', 'read', 'write'] }] }, 'user');
     expect((await api.sharing.inspectAccess(fileId, 'group')).grants).toEqual([view.grants[0]]);
   });
@@ -496,7 +505,7 @@ describe('Files group sharing UI', (): void => {
     button('Users').click();
     await tick();
     button('Discard changes').click();
-    await vi.waitFor(() => expect(document.querySelector('section.recipient')?.textContent).toContain('Hidden person'));
+    await afterPendingUpdates(() => expect(document.querySelector('section.recipient')?.textContent).toContain('Hidden person'));
     expect(button('Users').getAttribute('aria-pressed')).toBe('true');
     expect(button('Save user sharing').disabled).toBe(false);
   });
@@ -526,7 +535,7 @@ describe('Files group sharing UI', (): void => {
     expect(read.checked).toBe(true);
     expect(button('Save group sharing').disabled).toBe(false);
     button('Save group sharing').click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
   });
 
   test('restores the row menu trigger after sharing is revoked while other actions remain', async (): Promise<void> => {
@@ -536,7 +545,7 @@ describe('Files group sharing UI', (): void => {
     await tick();
     button('Cancel').click();
     await tick();
-    await vi.waitFor(() => expect(document.activeElement).toBe(button('Actions for “Notes.txt”')));
+    await afterPendingUpdates(() => expect(document.activeElement).toBe(button('Actions for “Notes.txt”')));
   });
 
   test('navigation during mutation fences obsolete result, announcement and focus', async (): Promise<void> => {

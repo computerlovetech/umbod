@@ -29,7 +29,7 @@ description: Buttons, fields, selection controls, form containers, and their sha
 - [AdminFileUpload](../src/lib/components/admin/shared/AdminFileUpload.svelte) — Single-file picker/drop field with size and type checks; use for file selection, noting its fixed JSON marker.
 - [Disclosure](../src/lib/components/shared/Disclosure.svelte) — Keyboard-accessible inline disclosure with retained content, reduced-motion-aware transitions, and local or caller-controlled expansion.
 - [QueryPanel](../src/lib/components/shared/workspace/QueryPanel.svelte) — Collapsible query editor; callers own parameters, reset, submission and loading.
-- [Form](../src/lib/components/admin/shared/Form.svelte) — Scrollable fields and optional action footer; use for forms compatible with its attached administration submission integration.
+- [Form](../src/lib/components/admin/shared/Form.svelte) — Scrollable fields and an optional action footer; use with a submit handler or a caller-provided form attachment.
 
 ## Shared form and button styles
 

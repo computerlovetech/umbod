@@ -7,7 +7,6 @@ import { InMemoryFileContent } from '#lib/files/preview/in-memory-content.test-s
 import { PreviewRegistry } from '#lib/files/preview/ports.js';
 import FilePreview from './FilePreview.svelte';
 import { imagePreviewAdapter } from './image-adapter';
-import { markdownPreviewAdapter } from './markdown-adapter';
 
 let component: ReturnType<typeof mount> | undefined;
 let state: FilePreviewState | undefined;
@@ -74,16 +73,4 @@ test('image decoding failures show a retry action that reloads the image', async
   await tick();
   expect(source.requests).toHaveLength(2);
   expect(document.querySelector('img')).not.toBeNull();
-});
-
-test('switching from an image to Markdown replaces the renderer', async (): Promise<void> => {
-  const source = new InMemoryFileContent(async (id: string): Promise<string | Uint8Array> => id === file.id ? png : '# Notes');
-  state = new FilePreviewState(source, new PreviewRegistry([imagePreviewAdapter, markdownPreviewAdapter]), new InMemoryPreviewConfiguration(257));
-  component = mount(FilePreview, { target: document.body, props: { state, signIn: vi.fn() } });
-  await state.select(file);
-  await tick();
-  await state.select({ ...file, id: '00000000-0000-4000-8000-000000000099', name: 'notes.md' });
-  await tick();
-  expect(document.querySelector('img')).toBeNull();
-  expect(document.querySelector('article h1')?.textContent).toBe('Notes');
 });

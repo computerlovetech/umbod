@@ -15,7 +15,7 @@ description: Reusable administration presentation and interaction controls.
 
 # Forms and layout
 
-- [Form](Form.svelte) — Shared form rendering and pending feedback.
+- [Form](Form.svelte) — Scrollable form fields, an optional action footer, and caller-supplied submission handling.
 - [Button](Button.svelte) — Native action button with shared sizing and variants, a caller-supplied tooltip, event forwarding, and DOM references.
 - [Button tooltip attachment](button-tooltip.ts) — Delayed hover, keyboard focus, dismissal, and viewport-aware placement for Button tooltips.
 - [Button link](ButtonLink.svelte) — Native action-like navigation using the same visual rules as Button.

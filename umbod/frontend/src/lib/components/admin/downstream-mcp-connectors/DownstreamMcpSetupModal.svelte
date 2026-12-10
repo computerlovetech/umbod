@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
+  import { fromAction } from 'svelte/attachments';
+  import { browserSubmit, type BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
   import type { DownstreamMcpConnector } from '#lib/admin/downstream-mcp-connectors.js';
   import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
   import SetupProgress from '../shared/SetupProgress.svelte';
@@ -61,12 +62,14 @@
       }
     };
   };
+
+  const enhance = fromAction(browserSubmit, () => submit);
 </script>
 
 <svelte:window onkeydown={state.handleKeydown} />
 {#if state.modal === 'create' || state.modal === 'configure'}
   <ModalShell title={configuring ? 'Configure MCP proxy connector' : 'Add MCP proxy connector'} titleId={`${fieldPrefix}-title`} close={state.close}>
-    <Form method="POST" operation={configuring ? 'configure' : 'create'} {submit}>
+    <Form method="POST" operation={configuring ? 'configure' : 'create'} {enhance}>
       {#snippet fields()}
         {#if guidedDraft}<SetupProgress {steps} current={steps.length} />{/if}
         {#if configuring}<input type="hidden" name="connectorId" value={connector?.connector_id ?? ''} />{/if}

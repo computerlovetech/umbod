@@ -5,7 +5,6 @@ import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { InMemoryNamespaceAdministration } from '../../../../../tests/support/filesystem/in-memory-namespace-administration';
 import type { NamespaceAdministration } from '#lib/admin/filesystem/namespaces-port.js';
 import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
-import { deferred } from '#lib/files/fixtures.test-support.js';
 import { NamespaceManagementState } from './namespace-management-state.svelte';
 
 type Fixture = {
@@ -194,7 +193,7 @@ describe('shared namespace name management', () => {
 
   test('pending name saves block duplicates, cancellation, replacement and access writes', async (): Promise<void> => {
     const { state, initial, api, memory } = await createFixture();
-    const pending = deferred<SharedNamespace>();
+    const pending = Promise.withResolvers<SharedNamespace>();
     const create = vi.fn(() => pending.promise);
     const update = vi.fn(memory.update);
     api.create = create;
@@ -284,7 +283,7 @@ describe('shared namespace name management', () => {
     expect(state.conflict).toBe(true);
     expect(state.name).toBe('Local draft');
     expect(state.error).toBe('Could not refresh shared namespaces.');
-    const pending = deferred<SharedNamespace[]>();
+    const pending = Promise.withResolvers<SharedNamespace[]>();
     api.list = () => pending.promise;
     const refreshing = state.refreshConflict();
     state.closeEditor();
@@ -385,7 +384,7 @@ describe('shared namespace access management', () => {
 
   test('pending access writes capture the original group and preserve later selection changes', async (): Promise<void> => {
     const { state, initial, api, selection } = await createFixture();
-    const pending = deferred<SharedNamespace>();
+    const pending = Promise.withResolvers<SharedNamespace>();
     const update = vi.fn(() => pending.promise);
     api.update = update;
     state.stageAccess(initial.id, 'none');
@@ -649,7 +648,7 @@ describe('drafted namespace permissions', () => {
     const second = await memory.create({ name: 'Queued', groups: [] });
     await state.load();
     state.observeAccountIdentity({ kind: 'hidden' });
-    const pending = deferred<SharedNamespace>();
+    const pending = Promise.withResolvers<SharedNamespace>();
     const update = vi.fn(() => pending.promise);
     api.update = update;
     state.stageAccess(initial.id, 'none');
@@ -675,7 +674,7 @@ describe('drafted namespace permissions', () => {
 describe('shared namespace operation lifetimes', () => {
   test('load closes the editor, blocks operations while pending and reports load failures outside it', async (): Promise<void> => {
     const { state, api, initial } = await createFixture();
-    const pending = deferred<SharedNamespace[]>();
+    const pending = Promise.withResolvers<SharedNamespace[]>();
     api.list = () => pending.promise;
     state.beginEdit(initial.id);
     state.changeName('Discarded');
@@ -700,7 +699,7 @@ describe('shared namespace operation lifetimes', () => {
 
   test('newer loads fence obsolete inventory and revision-refresh responses', async (): Promise<void> => {
     const { state, api, memory, initial } = await createFixture();
-    const stale = deferred<SharedNamespace[]>();
+    const stale = Promise.withResolvers<SharedNamespace[]>();
     api.list = () => stale.promise;
     const first = state.load();
     api.list = memory.list;
@@ -712,7 +711,7 @@ describe('shared namespace operation lifetimes', () => {
     state.changeName('Draft');
     const concurrent = await memory.update(initial.id, { name: 'Concurrent', expected_revision: 1, groups: [] });
     await state.save();
-    const refresh = deferred<SharedNamespace[]>();
+    const refresh = Promise.withResolvers<SharedNamespace[]>();
     api.list = () => refresh.promise;
     const refreshing = state.refreshConflict();
     api.list = memory.list;
@@ -732,7 +731,7 @@ describe('shared namespace operation lifetimes', () => {
     const accountA = await resolveWorkspaceAccess(new InMemoryWorkspaceApi({ identity_key: 'opaque-key-a', user, capabilities: { administration: true } }));
     const accountB = await resolveWorkspaceAccess(new InMemoryWorkspaceApi({ identity_key: 'opaque-key-b', user, capabilities: { administration: true } }));
     state.observeAccountIdentity(accountA.accountIdentity);
-    const pending = deferred<SharedNamespace>();
+    const pending = Promise.withResolvers<SharedNamespace>();
     api.update = () => pending.promise;
     if (operation === 'name') {
       state.beginEdit(initial.id);
@@ -761,7 +760,7 @@ describe('shared namespace operation lifetimes', () => {
 
   test.each(['name', 'access'] as const)('reload and disposal fence obsolete %s saves and prevent further work', async (operation): Promise<void> => {
     const { state, api, initial, memory } = await createFixture();
-    const pending = deferred<SharedNamespace>();
+    const pending = Promise.withResolvers<SharedNamespace>();
     api.update = () => pending.promise;
     if (operation === 'name') state.beginEdit(initial.id);
     if (operation === 'access') state.stageAccess(initial.id, 'none');
@@ -771,7 +770,7 @@ describe('shared namespace operation lifetimes', () => {
     await saving;
     expect(state.namespaces).toEqual([initial]);
     expect(state.editorOpen).toBe(false);
-    const disposedPending = deferred<SharedNamespace>();
+    const disposedPending = Promise.withResolvers<SharedNamespace>();
     api.update = () => disposedPending.promise;
     if (operation === 'name') state.beginEdit(initial.id);
     if (operation === 'access') state.stageAccess(initial.id, 'none');

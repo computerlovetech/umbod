@@ -59,20 +59,30 @@ test('falls back to literal text for malformed quotes and removes the fallback o
   expect(document.querySelector('pre, [role="status"]')).toBeNull();
 });
 
-test.each<[number, number, boolean]>([[200, 50, false], [201, 2, true], [2, 51, true]])('renders bounded CSV for %i rows and %i columns with truncation status %s', async (rows: number, columns: number, truncated: boolean): Promise<void> => {
-  const content = Array.from({ length: rows }, (_value: unknown, row: number): string => Array.from({ length: columns }, (_cell: unknown, column: number): string => `${row + 1}:${column + 1}`).join(',')).join('\n');
-  state = new FilePreviewState(new InMemoryFileContent(async (): Promise<string> => content), new PreviewRegistry([csvPreviewAdapter]), new InMemoryPreviewConfiguration(100000));
+async function renderCsv(content: string): Promise<void> {
+  state = new FilePreviewState(new InMemoryFileContent((): Promise<string> => Promise.resolve(content)), new PreviewRegistry([csvPreviewAdapter]), new InMemoryPreviewConfiguration(4096));
   component = mount(FilePreview, { target: document.body, props: { state, signIn: (): void => {} } });
-  await state.select(filesystemNode({ id: fileId, name: 'large.csv', kind: 'file' }));
+  await state.select(filesystemNode({ id: fileId, name: 'data.csv', kind: 'file' }));
   await tick();
-  expect(document.querySelectorAll('tbody tr')).toHaveLength(Math.min(rows, 200));
-  expect(document.querySelectorAll('th')).toHaveLength(Math.min(columns, 50));
-  expect(document.querySelector('tbody tr:last-child td:last-child')?.textContent).toBe(`${Math.min(rows, 200)}:${Math.min(columns, 50)}`);
-  if (truncated) {
-    expect(document.querySelector('[role="status"]')?.textContent).toBe('Preview limited to the first 200 rows and 50 columns.');
-  } else {
-    expect(document.querySelector('[role="status"]')).toBeNull();
-  }
+}
+
+const truncationNotice = 'Preview limited to the first 200 rows and 50 columns.';
+
+test.each<[number, string | undefined]>([[200, undefined], [201, truncationNotice]])('renders at most 200 rows from a CSV with %i rows', async (count: number, notice: string | undefined): Promise<void> => {
+  const rows = Array.from({ length: count }, (_value: unknown, index: number): string => `row-${index + 1}`).join('\n');
+  await renderCsv(rows);
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(200);
+  expect(document.querySelector('tbody tr:last-child td')?.textContent).toBe('row-200');
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(notice);
+});
+
+test('shows the truncation notice when the CSV preview omits columns', async (): Promise<void> => {
+  const row = Array.from({ length: 51 }, (_cell: unknown, column: number): string => `value-${column + 1}`).join(',');
+  await renderCsv(row);
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(1);
+  expect(document.querySelectorAll('th')).toHaveLength(50);
+  expect(document.querySelector('tbody td:last-child')?.textContent).toBe('value-50');
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(truncationNotice);
 });
 
 test('uses the existing empty-file state for empty CSV', async (): Promise<void> => {

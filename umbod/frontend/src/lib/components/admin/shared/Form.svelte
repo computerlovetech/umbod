@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
-  import type { BrowserSubmitFunction as SubmitFunction } from '#lib/admin/operations/browser-submit.js';
   import type { Snippet } from 'svelte';
+  import type { Attachment } from 'svelte/attachments';
 
   let {
     'aria-label': ariaLabel,
@@ -9,7 +8,7 @@
     operation,
     enctype,
     onsubmit,
-    submit,
+    enhance,
     fields,
     actions
   }: {
@@ -18,7 +17,7 @@
     operation?: string;
     enctype?: 'application/x-www-form-urlencoded' | 'multipart/form-data' | 'text/plain';
     onsubmit?: (event: SubmitEvent) => void;
-    submit?: SubmitFunction;
+    enhance?: Attachment<HTMLFormElement>;
     fields: Snippet;
     actions?: Snippet;
   } = $props();
@@ -35,7 +34,7 @@
   {/if}
 {/snippet}
 
-<form aria-label={ariaLabel} {method} data-operation={operation} {enctype} {onsubmit} use:browserSubmit={submit}>
+<form aria-label={ariaLabel} {method} data-operation={operation} {enctype} {onsubmit} {@attach enhance}>
   {@render content()}
 </form>
 

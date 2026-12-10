@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { NodeSummary } from '#lib/files/domain/schemas.js';
 import { deferred, fileId, filesystemFixture, filesystemNode, folderId, rootId } from '#lib/files/fixtures.test-support.js';
@@ -37,7 +38,7 @@ function namedButton(label: string): HTMLButtonElement {
 
 async function waitForFolders(): Promise<void> {
   await tick();
-  await vi.waitFor(() => expect(document.querySelector('[aria-label="Destination folders"]')?.getAttribute('aria-busy')).toBe('false'));
+  await afterPendingUpdates(() => expect(document.querySelector('[aria-label="Destination folders"]')?.getAttribute('aria-busy')).toBe('false'));
   await tick();
 }
 
@@ -55,7 +56,7 @@ async function setup(id: string | null, writable = true, api = new InMemoryFiles
   document.body.append(target);
   component = mount(FilesContent, { target, props: { state, folder: new NewFolderState(api, state), upload: new UploadState(api, state), signIn: vi.fn() } });
   await state.load(id);
-  await vi.waitFor(() => expect(state.phase).toBe('ready'));
+  await afterPendingUpdates(() => expect(state.phase).toBe('ready'));
   await tick();
   return api;
 }
@@ -68,7 +69,7 @@ describe('selected node update controls', (): void => {
       await api.filesystem.updateNode(folderId, 1, { name: 'Renamed home' });
       await state.select(await api.filesystem.getNode(fileId), { rename: true, move: true });
       state.showMove();
-      await vi.waitFor(() => expect(state.destinations.loading).toBe(false));
+      await afterPendingUpdates(() => expect(state.destinations.loading).toBe(false));
       const target = document.createElement('div');
       document.body.append(target);
       component = mount(NodeUpdateDialog, { target, props: { state } });
@@ -87,7 +88,7 @@ describe('selected node update controls', (): void => {
 
   test.each([[folderId, fileId, 'Renamed.txt'], [rootId, folderId, 'Renamed folder']])('renames the row child of %s without changing the parent', async (parentId, childId, name): Promise<void> => {
     const api = await setup(parentId);
-    await vi.waitFor(() => expect(files?.rowEditing.controllers.get(childId)?.update.canRename).toBe(true));
+    await afterPendingUpdates(() => expect(files?.rowEditing.controllers.get(childId)?.update.canRename).toBe(true));
     await tick();
     const heading = document.querySelector('h1');
     const trigger = document.querySelector<HTMLButtonElement>('tbody button[aria-haspopup="menu"]')!;
@@ -103,7 +104,7 @@ describe('selected node update controls', (): void => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     button('Rename', document.querySelector('dialog')!).click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect((await api.filesystem.getNode(childId)).name).toBe(name);
     expect(files?.node?.id).toBe(parentId);
     expect(document.querySelector('h1')).toBe(heading);
@@ -112,17 +113,17 @@ describe('selected node update controls', (): void => {
 
   test('moves a row to another folder and restores focus to the retained heading', async (): Promise<void> => {
     const api = await setup(folderId);
-    await vi.waitFor(() => expect(files?.rowEditing.controllers.get(fileId)?.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files?.rowEditing.controllers.get(fileId)?.update.canMove).toBe(true));
     await tick();
     document.querySelector<HTMLButtonElement>('tbody button[aria-haspopup="menu"]')!.click();
     await tick();
     button('Move').click();
     await waitForFolders();
     namedButton('Select My files').click();
-    await vi.waitFor(() => expect(files?.rowEditing.controllers.get(fileId)?.update.canSubmit).toBe(true));
+    await afterPendingUpdates(() => expect(files?.rowEditing.controllers.get(fileId)?.update.canSubmit).toBe(true));
     await tick();
     button('Move to “My files”').click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect((await api.filesystem.getNode(fileId)).parent_id).toBe(rootId);
     expect(document.querySelector('tbody')).toBeNull();
     expect(document.activeElement).toBe(document.querySelector('h1'));
@@ -130,22 +131,22 @@ describe('selected node update controls', (): void => {
 
   test('offers retry when the initial destination path cannot load', async (): Promise<void> => {
     const api = await setup(fileId);
-    await vi.waitFor(() => expect(files?.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.canMove).toBe(true));
     await tick();
     vi.spyOn(api.filesystem, 'getBreadcrumbs').mockRejectedValueOnce(new Error('Offline'));
     await openAction('Move');
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load folders.'));
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load folders.'));
     expect(button('Move', document.querySelector('dialog')!).disabled).toBe(true);
     button('Retry folders').click();
     await waitForFolders();
     expect(document.querySelector('[role="alert"]')).toBeNull();
     namedButton('Select My files').click();
-    await vi.waitFor(() => expect(button('Move to “My files”').disabled).toBe(false));
+    await afterPendingUpdates(() => expect(button('Move to “My files”').disabled).toBe(false));
   });
 
   test('retries a failed folder list in its branch without losing the current path', async (): Promise<void> => {
     const api = await setup(fileId);
-    await vi.waitFor(() => expect(files?.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.canMove).toBe(true));
     const listChildren = api.filesystem.listChildren;
     vi.spyOn(api.filesystem, 'listChildren').mockImplementation(async (id, signal): Promise<NodeSummary[]> => {
       if (id === rootId) throw new Error('Offline');
@@ -159,13 +160,13 @@ describe('selected node update controls', (): void => {
     expect(document.querySelector('dialog')?.textContent).not.toContain('Retry folders');
     vi.mocked(api.filesystem.listChildren).mockImplementation(listChildren);
     namedButton('Retry My files').click();
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')).toBeNull());
     expect(namedButton('Select Projects').disabled).toBe(true);
     expect(namedButton('Select Projects').textContent).toContain('Current');
     expect(document.querySelector('button[aria-label="Expand Projects"]')).toBeNull();
     expect(document.querySelector('button[aria-label="Collapse Projects"]')).toBeNull();
     namedButton('Select My files').click();
-    await vi.waitFor(() => expect(button('Move to “My files”').disabled).toBe(false));
+    await afterPendingUpdates(() => expect(button('Move to “My files”').disabled).toBe(false));
   });
 
   test.each([true, false])('expands a writable=%s folder independently of selection and selects its writable descendant', async (writable): Promise<void> => {
@@ -177,26 +178,26 @@ describe('selected node update controls', (): void => {
       filesystemNode({ id: reportsId, parent_id: archiveId, name: 'Reports' })
     ], undefined, undefined, undefined, (node): boolean => node.id !== archiveId || writable);
     await setup(fileId, true, api);
-    await vi.waitFor(() => expect(files?.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.canMove).toBe(true));
     await openAction('Move');
     await waitForFolders();
     expect(namedButton('Select Archive').disabled).toBe(!writable);
     if (!writable) expect(namedButton('Select Archive').querySelector('[aria-label="Read only"]')).not.toBeNull();
     expect(namedButton('Expand Archive').disabled).toBe(false);
     namedButton('Expand Archive').click();
-    await vi.waitFor(() => expect(document.querySelector('button[aria-label="Select Reports"]')).not.toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('button[aria-label="Select Reports"]')).not.toBeNull());
     expect(namedButton('Collapse Archive').getAttribute('aria-expanded')).toBe('true');
     expect(document.querySelector('[aria-pressed="true"]')).toBeNull();
     expect(button('Move', document.querySelector('dialog')!).disabled).toBe(true);
     if (writable) {
       namedButton('Select Archive').click();
-      await vi.waitFor(() => expect(button('Move to “Archive”').disabled).toBe(false));
+      await afterPendingUpdates(() => expect(button('Move to “Archive”').disabled).toBe(false));
       expect(namedButton('Select Archive').getAttribute('aria-pressed')).toBe('true');
       expect(namedButton('Select Archive').closest('.folder-row')?.classList.contains('selected')).toBe(true);
       expect(namedButton('Collapse Archive').getAttribute('aria-expanded')).toBe('true');
     }
     namedButton('Select Reports').click();
-    await vi.waitFor(() => expect(button('Move to “Reports”').disabled).toBe(false));
+    await afterPendingUpdates(() => expect(button('Move to “Reports”').disabled).toBe(false));
     expect(namedButton('Select Reports').getAttribute('aria-pressed')).toBe('true');
     expect(namedButton('Select Reports').closest('.folder-row')?.classList.contains('selected')).toBe(true);
     expect(namedButton('Select Archive').getAttribute('aria-pressed')).toBe('false');
@@ -215,7 +216,7 @@ describe('selected node update controls', (): void => {
       filesystemNode({ id: archiveId, parent_id: rootId, name: 'Archive' })
     ], undefined, undefined, undefined, (node): boolean => node.id !== archiveId || writable);
     await setup(fileId, true, api);
-    await vi.waitFor(() => expect(files?.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.canMove).toBe(true));
     await openAction('Move');
     await waitForFolders();
     const children = deferred<NodeSummary[]>();
@@ -226,7 +227,7 @@ describe('selected node update controls', (): void => {
     await tick();
     expect(document.activeElement).toBe(disclosure);
     children.resolve([]);
-    await vi.waitFor(() => expect(document.querySelector('button[aria-label="Collapse Archive"]')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('button[aria-label="Collapse Archive"]')).toBeNull());
     expect(document.activeElement).toBe(disclosure);
     expect(disclosure.getAttribute('aria-label')).toBe('No subfolders in Archive');
     expect(disclosure.getAttribute('aria-disabled')).toBe('true');
@@ -252,7 +253,7 @@ describe('selected node update controls', (): void => {
       expect(namedButton('Select Files').disabled).toBe(false);
       expect(namedButton('Select Projects').disabled).toBe(true);
       namedButton('Select Files').click();
-      await vi.waitFor(() => expect(button('Move to “Files”').disabled).toBe(false));
+      await afterPendingUpdates(() => expect(button('Move to “Files”').disabled).toBe(false));
     } finally {
       state.dispose();
     }
@@ -268,7 +269,7 @@ describe('selected node update controls', (): void => {
 
   test('opens prefilled rename, preserves collision draft and reconciles heading on submit', async (): Promise<void> => {
     const api = await setup(fileId);
-    await vi.waitFor(() => expect(files?.update.canRename).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.canRename).toBe(true));
     await tick();
     await openAction('Rename');
     const input = document.querySelector<HTMLInputElement>('#node-rename')!;
@@ -278,17 +279,17 @@ describe('selected node update controls', (): void => {
     await tick();
     vi.spyOn(api.filesystem, 'updateNode').mockRejectedValueOnce(new HttpError(409, 'Collision', {}));
     document.querySelector('form[aria-label="Rename item"]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(files?.update.error).toContain('conflicts'));
+    await afterPendingUpdates(() => expect(files?.update.error).toContain('conflicts'));
     expect(input.value).toBe('Renamed.txt');
     button('Rename', document.querySelector('dialog')!).click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect(document.querySelector('h1')?.textContent).toBe('Files');
     expect(files?.node?.id).toBe(fileId);
   });
 
   test('blocks pending submissions and requires explicit reload after an unknown mutation outcome', async (): Promise<void> => {
     const api = await setup(fileId);
-    await vi.waitFor(() => expect(files?.update.canRename).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.canRename).toBe(true));
     await tick();
     await openAction('Rename');
     const input = document.querySelector<HTMLInputElement>('#node-rename')!;
@@ -305,19 +306,19 @@ describe('selected node update controls', (): void => {
     expect(button('Cancel').disabled).toBe(true);
     expect(update).toHaveBeenCalledTimes(1);
     response.reject(new Error('Connection lost'));
-    await vi.waitFor(() => expect(files?.update.needsReload).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.needsReload).toBe(true));
     await tick();
     expect(input.value).toBe('Pending.txt');
     const reload = vi.spyOn(api.filesystem, 'getNode');
     button('Reload item').click();
-    await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull());
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
     expect(reload).toHaveBeenCalled();
     expect(files?.update.needsReload).toBe(false);
   });
 
   test('uses named folder navigation and cancellation without requiring IDs', async (): Promise<void> => {
     const api = await setup(fileId);
-    await vi.waitFor(() => expect(files?.update.canMove).toBe(true));
+    await afterPendingUpdates(() => expect(files?.update.canMove).toBe(true));
     await tick();
     const update = vi.spyOn(api.filesystem, 'updateNode');
     await openAction('Move');
@@ -336,7 +337,7 @@ describe('selected node update controls', (): void => {
     expect(document.querySelector('dialog input')).toBeNull();
     expect(document.querySelector('dialog')?.textContent).not.toContain('Retry folders');
     namedButton('Select My files').click();
-    await vi.waitFor(() => expect(button('Move to “My files”').disabled).toBe(false));
+    await afterPendingUpdates(() => expect(button('Move to “My files”').disabled).toBe(false));
     expect(namedButton('Select My files').getAttribute('aria-pressed')).toBe('true');
     button('Cancel').click();
     await tick();

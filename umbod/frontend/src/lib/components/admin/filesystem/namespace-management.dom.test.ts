@@ -5,7 +5,6 @@ import { NamespaceManagementState } from './namespace-management-state.svelte';
 import { InMemoryNamespaceAdministration } from '../../../../../tests/support/filesystem/in-memory-namespace-administration';
 import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
-import { deferred } from '#lib/files/fixtures.test-support.js';
 import { createWorkspace } from '../group-permissions/workspace.test-support';
 import type { GroupPermissionsWorkspaceState } from '../group-permissions/group-permissions-workspace-state.svelte';
 
@@ -128,7 +127,7 @@ test('radio changes are local until the native save form submits and status refl
   expect((await api.list()).map((namespace) => namespace.groups)).toEqual([[], []]);
   expect(button('Save permissions').disabled).toBe(false);
   expect(document.querySelector('[role="status"][aria-label="Unsaved changes"]')).not.toBeNull();
-  const pending = deferred<SharedNamespace>();
+  const pending = Promise.withResolvers<SharedNamespace>();
   update.mockReturnValueOnce(pending.promise);
   button('Save permissions').click();
   await tick();
@@ -315,7 +314,7 @@ test.each(['Cancel', 'Close', 'Escape', 'backdrop'])('dismisses creation through
 
 test('protects the name modal against dismissal and duplicate submission while saving', async (): Promise<void> => {
   const api = new InMemoryNamespaceAdministration([], ['readers']);
-  const pending = deferred<SharedNamespace>();
+  const pending = Promise.withResolvers<SharedNamespace>();
   const create = vi.spyOn(api, 'create').mockReturnValue(pending.promise);
   await renderNamespaces(api);
   button('Add Namespace').click();
@@ -414,7 +413,7 @@ test('requires confirmation and removes only the confirmed namespace after one p
   expect(document.querySelector('dialog')).toBeNull();
   expect(remove).not.toHaveBeenCalled();
 
-  const pending = deferred<void>();
+  const pending = Promise.withResolvers<void>();
   remove.mockReturnValueOnce(pending.promise);
   button('Delete namespace: Research').click();
   await tick();
@@ -448,7 +447,7 @@ test('blocks deletion while permission edits are unsaved or being saved', async 
   action.click();
   expect(document.querySelector('dialog')).toBeNull();
 
-  const pending = deferred<SharedNamespace>();
+  const pending = Promise.withResolvers<SharedNamespace>();
   const update = api.update;
   vi.spyOn(api, 'update').mockImplementationOnce(async (id, input) => {
     await pending.promise;
