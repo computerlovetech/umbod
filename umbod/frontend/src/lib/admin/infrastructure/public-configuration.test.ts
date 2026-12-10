@@ -13,6 +13,18 @@ describe('public browser configuration', () => {
   test.each(['//external.example.test', 'javascript:alert(1)', '/api?token=secret', '/api#fragment'])('rejects unsafe bases %s', (apiBaseUrl) => {
     expect(publicConfigurationSchema.safeParse({ apiBaseUrl, mcpBaseUrl: 'http://localhost:8011' }).success).toBe(false);
   });
+  test('preserves a public HTTPS ZIP download URL', (): void => {
+    const browserSkillZipUrl = 'https://downloads.example.test/umbod-skill.zip';
+    const configuration = publicConfigurationSchema.parse({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', browserSkillZipUrl });
+    expect(configuration.browserSkillZipUrl).toBe(browserSkillZipUrl);
+  });
+
+  test.each(['javascript:alert(1)', 'http://example.test/skill.zip', 'https://a:b@example.test/skill.zip', 'https://example.test/skill.zip?secret=x', 'https://example.test/skill.zip#fragment', 'https://example.test:bad/skill.zip', 'https://example.test/skill.zip\u0000', 'https://example.test/skill.html'])('ignores an invalid ZIP URL %j without affecting workspace configuration', (browserSkillZipUrl): void => {
+    const configuration = publicConfigurationSchema.parse({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp', browserSkillZipUrl });
+    expect(configuration.browserSkillZipUrl).toBeUndefined();
+    expect(configuration.apiBaseUrl).toBe('/api');
+  });
+
   test('loads Local mode only when the server declares it', async (): Promise<void> => {
     const bases = { apiBaseUrl: '/api', mcpBaseUrl: 'http://127.0.0.1:8011', logout: null };
     expect((await new InMemoryPublicConfigurationProvider(bases).get()).mode).toBeUndefined();

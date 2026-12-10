@@ -4,6 +4,8 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
+import pytest
+
 
 APP_ROOT = Path(__file__).parents[3]
 
@@ -175,11 +177,13 @@ def test_public_signed_out_and_favicon_routes_bypass_authentication() -> None:
 
 
 def test_static_frontend_receives_only_public_configuration_and_proxy_target() -> None:
+    browser_skill_zip_url = "https://downloads.example.test/umbod-skill.zip"
     frontend = authentication_compose_configuration(
         {
             "PUBLIC_AUTH0_DOMAIN": "login.example.test",
             "PUBLIC_AUTH0_CLIENT_ID": "test-client",
             "PUBLIC_LOGOUT_RETURN_URL": "https://umbod-admin.computerlove.tech/signed-out.html",
+            "PUBLIC_BROWSER_SKILL_ZIP_URL": browser_skill_zip_url,
         }
     )["services"]["frontend"]
     environment = frontend["environment"]
@@ -190,6 +194,7 @@ def test_static_frontend_receives_only_public_configuration_and_proxy_target() -
         == "https://umbod-admin.computerlove.tech/signed-out.html"
     )
     assert environment["PUBLIC_API_BASE_URL"] == "/api"
+    assert environment["PUBLIC_BROWSER_SKILL_ZIP_URL"] == browser_skill_zip_url
     assert set(environment).issubset(
         {
             "PUBLIC_API_BASE_URL",
@@ -199,9 +204,31 @@ def test_static_frontend_receives_only_public_configuration_and_proxy_target() -
             "PUBLIC_AUTH0_DOMAIN",
             "PUBLIC_AUTH0_CLIENT_ID",
             "PUBLIC_LOGOUT_RETURN_URL",
+            "PUBLIC_BROWSER_SKILL_ZIP_URL",
         }
     )
     assert "node" not in " ".join(frontend["healthcheck"]["test"])
+
+
+@pytest.mark.parametrize(
+    ("archive_url", "expected"),
+    [
+        ("", None),
+        ("https://downloads.example.test/umbod-skill.zip", "https://downloads.example.test/umbod-skill.zip"),
+        ("https://user:secret@downloads.example.test/umbod-skill.zip", None),
+        ("https://downloads.example.test/umbod-skill.zip?secret=token", None),
+        ("https://downloads.example.test/umbod-skill.zip#fragment", None),
+    ],
+)
+def test_only_public_browser_skill_zip_urls_are_published(archive_url: str, expected: str | None) -> None:
+    generated = subprocess.run(
+        ["sh", str(APP_ROOT / "frontend/deployment/generate-config.sh")],
+        env={**os.environ, "PUBLIC_BROWSER_SKILL_ZIP_URL": archive_url},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert json.loads(generated.stdout).get("browserSkillZipUrl") == expected
 
 
 def test_default_local_logout_configuration_is_null() -> None:

@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import McpSetupGuide from './McpSetupGuide.svelte';
+import { InstallationWizardState } from './installation-wizard-state.svelte';
 import { InMemoryTelemetryInstallClaims } from '#lib/telemetry-setup/in-memory-api.test-support.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -14,10 +15,10 @@ afterEach(async (): Promise<void> => {
 function render(installClaims?: InMemoryTelemetryInstallClaims): HTMLDivElement {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(McpSetupGuide, {
-    target,
-    props: { installerBaseUrl: 'https://site.test/api/install/v1', installClaims }
+  const wizard = new InstallationWizardState(() => 'https://site.test/api/install/v1', () => installClaims, {
+    writeText: (command: string): Promise<void> => navigator.clipboard.writeText(command)
   });
+  const component = mount(McpSetupGuide, { target, props: { wizard } });
   cleanups.push(async (): Promise<void> => { await unmount(component); target.remove(); });
   flushSync();
   return target;

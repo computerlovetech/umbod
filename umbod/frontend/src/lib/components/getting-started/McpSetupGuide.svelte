@@ -1,19 +1,10 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
-  import { InstallationWizardState } from './installation-wizard-state.svelte';
+  import type { InstallationWizardState } from './installation-wizard-state.svelte';
   import { installationPlatforms, installationHarnesses } from './plugin-installation-state.svelte';
-  import type { TelemetryInstallClaims } from '#lib/telemetry-setup/api.js';
 
-  let { installerBaseUrl, installClaims }: {
-    installerBaseUrl: string;
-    installClaims?: TelemetryInstallClaims;
-  } = $props();
-
-  const wizard = new InstallationWizardState(() => installerBaseUrl, () => installClaims, {
-    writeText: (command: string): Promise<void> => navigator.clipboard.writeText(command)
-  });
-  const installation = wizard.installation;
+  let { wizard }: { wizard: InstallationWizardState } = $props();
   const identifier = $props.id();
   const headingId = `${identifier}-step-title`;
 
@@ -46,21 +37,21 @@
       <fieldset class="choices" style:--columns={3}>
         <legend class="visually-hidden">Platform</legend>
         {#each installationPlatforms as platform (platform.id)}
-          {@render choice('platform', platform.id, platform.label, platform.shell, installation.platform === platform.id, () => wizard.selectPlatform(platform.id), platform.icon)}
+          {@render choice('platform', platform.id, platform.label, platform.shell, wizard.installation.platform === platform.id, () => wizard.selectPlatform(platform.id), platform.icon)}
         {/each}
       </fieldset>
     {:else if wizard.step.id === 'harness'}
       <fieldset class="choices">
         <legend class="visually-hidden">Harness</legend>
         {#each installationHarnesses as harness (harness.value)}
-          {@render choice('harness', harness.value, harness.label, undefined, installation.harness === harness.value, () => wizard.selectHarness(harness.value), harness.icon)}
+          {@render choice('harness', harness.value, harness.label, undefined, wizard.installation.harness === harness.value, () => wizard.selectHarness(harness.value), harness.icon)}
         {/each}
       </fieldset>
     {:else if wizard.step.id === 'telemetry'}
       <fieldset class="choices">
         <legend class="visually-hidden">Telemetry</legend>
         {@render choice('telemetry', 'skip', 'Without telemetry', 'Leave telemetry settings unchanged.', !wizard.includesLogs, () => wizard.selectTelemetry('skip'))}
-        {@render choice('telemetry', 'logs', 'With telemetry', installation.harness === 'codex' ? 'Review and optionally save Umbod as the default logs destination in Codex.' : 'Configure Claude Code to send logs to Umbod after restart.', wizard.includesLogs, () => wizard.selectTelemetry('logs'))}
+        {@render choice('telemetry', 'logs', 'With telemetry', wizard.installation.harness === 'codex' ? 'Review and optionally save Umbod as the default logs destination in Codex.' : 'Configure Claude Code to send logs to Umbod after restart.', wizard.includesLogs, () => wizard.selectTelemetry('logs'))}
       </fieldset>
     {:else}
       <dl class="summary">
@@ -83,7 +74,7 @@
           {/if}
         </div>
         <div class="command-instructions">
-          <p>Paste into {installation.platform === 'windows' ? 'PowerShell' : 'Terminal'}.{wizard.includesLogs ? ' Use once within 10 minutes.' : ''}</p>
+          <p>Paste into {wizard.installation.platform === 'windows' ? 'PowerShell' : 'Terminal'}.{wizard.includesLogs ? ' Use once within 10 minutes.' : ''}</p>
           <div role="status">{#if wizard.commandStatus}<p>{wizard.commandStatus}</p>{/if}</div>
         </div>
         {#if wizard.commandError}<p class="error" role="alert">Could not prepare your install command.</p>{/if}
