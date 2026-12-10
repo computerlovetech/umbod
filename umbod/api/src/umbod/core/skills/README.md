@@ -18,6 +18,7 @@ description: Transport-independent Agent Skills, snapshot publication, and group
 - [Snapshot schema](./snapshot_schema.py) — Store candidate and publication bytes independently from the source definition.
 - [Snapshot store](./snapshot_store.py) — Stage previews and publish approved snapshots while pruning grants for removed skills.
 - [Grant contract](./grants.py) — Published skill identities, the skill grant resource and action, and typed grant outcomes.
+- [Published skill reader](./publications.py) — Read approved skills allowed by current group-instance grants in one persistence snapshot.
 - [Grant reader](./grant_reader.py) — Adapt existing skill assignments to the shared group grant read port in the caller's session.
 - [Grant store](./grant_store.py) — Grant, revoke, and list published skill access for registered group instances.
 - [Grant catalogue contract](./grant_catalogue.py) — Read-only metadata and explicit assignment flags for published skills.

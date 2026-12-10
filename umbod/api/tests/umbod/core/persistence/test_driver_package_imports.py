@@ -135,6 +135,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'open_anonymous_mcp_initialization',
         'open_official_mcp_registry',
         'open_public_github_skill_reader',
+        'to_extension_skill',
         'migrate_local_content',
         'AppPersistenceRuntime',
         'ConfiguredPersistenceRuntimeProvider',

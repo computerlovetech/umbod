@@ -16,6 +16,7 @@ from umbod.core.skills.sources import (
     SkillSourceSnapshot,
 )
 
+from .extension_format import to_extension_skill
 from .github_http import GitHubHttp
 from .github_tree import (
     BlobEntry,
@@ -53,9 +54,11 @@ def _skill(
 ) -> Skill | SkillSourceReadFailure:
     try:
         name, description = read_skill_frontmatter(entrypoint)
-        return Skill(
+        skill = Skill(
             name=name, description=description, skill_md=entrypoint, files=files
         )
+        to_extension_skill(skill)
+        return skill
     except ValueError:
         return SkillSourceReadFailure.INVALID_SKILL
 

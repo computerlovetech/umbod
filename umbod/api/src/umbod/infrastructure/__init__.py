@@ -47,6 +47,7 @@ if TYPE_CHECKING:
     from umbod.infrastructure.mcp_endpoint_access import open_anonymous_mcp_initialization
     from umbod.infrastructure.mcp_registry import open_official_mcp_registry
     from umbod.infrastructure.skills.composition import open_public_github_skill_reader
+    from umbod.infrastructure.skills.extension_format import to_extension_skill
     from umbod.infrastructure.metrics.mcp.composition import create_mcp_metrics
     from umbod.infrastructure.metrics.rest.composition import (
         create_rest_metrics_recorder,
@@ -126,6 +127,7 @@ __all__ = [
     "open_official_mcp_registry",
     "open_public_github_skill_reader",
     "create_mcp_metrics",
+    "to_extension_skill",
     "create_rest_metrics_recorder",
     "create_rest_metrics_http_server",
     "create_telemetry_app",
@@ -230,6 +232,7 @@ _EXPORTS: dict[str, str] = {
     "create_mcp_metrics": ".metrics.mcp.composition",
     "create_rest_metrics_recorder": ".metrics.rest.composition",
     "create_rest_metrics_http_server": ".metrics.rest.composition",
+    "to_extension_skill": ".skills.extension_format",
     "create_telemetry_app": ".metrics.collector.composition",
     "create_receiver_app_with_registry": ".metrics.collector.composition",
     "install_telemetry_receiver": ".metrics.collector.composition",

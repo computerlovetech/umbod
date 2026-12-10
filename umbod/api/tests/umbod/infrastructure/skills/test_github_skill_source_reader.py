@@ -463,9 +463,15 @@ async def test_duplicate_valid_skill_names_have_a_distinct_failure() -> None:
 
 
 @pytest.mark.asyncio
-async def test_invalid_frontmatter_creates_no_skill_snapshot() -> None:
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"---\nname: not valid\ndescription: Build\n---\n",
+        b"---\nname: build\ndescription: Build\ncompatibility: 123\n---\n",
+    ],
+)
+async def test_invalid_frontmatter_creates_no_skill_snapshot(content: bytes) -> None:
     github_api = FakeGitHub()
-    content = b"---\nname: not valid\ndescription: Build\n---\n"
     path = "skills/SKILL.md"
     github_api.routes[_LIST] = _tree(_directory("skills"), _blob(path, content))
     github_api.raw(path, content)

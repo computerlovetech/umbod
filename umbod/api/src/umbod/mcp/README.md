@@ -21,6 +21,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [context.py](./context.py) — Application configuration and runtime dependencies.
 - [elicitation/](./elicitation/README.md) — Shared human confirmation with modern continuations and legacy elicitation.
 - [filesystem/](./filesystem/README.md) — Personal/shared namespace browsing, content, updates, deletion and individual file/folder sharing.
+- [skills/](./skills/README.md) — Publish authorized SkillSource snapshots through the standard MCP Skills extension.
 - [listeners/](./listeners/README.md) — Invocation observation adapters.
 - [live_permission_updates.py](./live_permission_updates.py) — Permission synchronization.
 - [logging/](./logging/) — Invocation and audit logging.

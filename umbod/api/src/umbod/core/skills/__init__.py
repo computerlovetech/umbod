@@ -1,6 +1,11 @@
 from .grants import SkillGrantFailure, SkillGrantService, SkillRef
 from .models import Skill, SkillFile, SkillName
 from .ports import SkillSnapshotStore, SkillSourceReader
+from .publications import (
+    AuthorizedPublishedSkill,
+    DatabasePublishedSkillReader,
+    PublishedSkillReader,
+)
 from .sources import (
     GitSkillSource,
     PublishedSkillSnapshot,
@@ -17,7 +22,10 @@ from .sources import (
 from .sync import SkillSync
 
 __all__ = [
+    "AuthorizedPublishedSkill",
+    "DatabasePublishedSkillReader",
     "GitSkillSource",
+    "PublishedSkillReader",
     "PublishedSkillSnapshot",
     "Skill",
     "SkillFile",

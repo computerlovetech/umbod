@@ -7,6 +7,7 @@ description: Contracts for the built-in Umbod MCP tools for files, sharing, agen
 Use this reference to choose an Umbod built-in tool and understand its behavior. For the exact contract on your deployment, call `tools/list` on the relevant MCP endpoint and read the tool’s `inputSchema` and, when advertised, its `outputSchema`. Discovery reflects the signed-in caller’s permissions and the server’s configuration. Tools supplied by connectors are not covered here. On a tool failure, follow the recovery guidance in the returned content rather than assuming the operation did not run. See [response diagnostics](#response-guidance) for request correlation and operation states.
 
 - [Filesystem tools](#filesystem-tools) and [sharing](#filesystem-sharing-tools) use the [ordinary MCP endpoint](../use/connect-agents.md#with-any-mcp-client).
+- [Skills](#skills) use the ordinary MCP endpoint and require a client that supports the MCP Skills extension.
 - [Agent diagnostics](#agent-diagnostics) uses the ordinary MCP endpoint and requires diagnostic reporting to be enabled.
 - [Administrator tools](#administrator-tools) use the private administrator endpoint by default, or the ordinary endpoint when shared hosting is configured.
 - [Connector discovery and execution](#connector-discovery-and-execution) depends on the configured connector tool exposure mode.
@@ -92,6 +93,12 @@ Legacy requests using top-level `group_id` instead of `recipient` remain support
 `filesystem_search_sharing_recipients` replaces `filesystem_list_sharing_groups` and `search_users`; the removed names have no aliases. Refresh cached discovery results rather than invoking those names.
 
 Search inputs and share inputs/outputs advertise alternative `anyOf` schema branches. Clients must resolve the advertised branches and references rather than assuming one flat object with every field. A canonical share returns a typed recipient; a legacy group share retains its legacy identity fields. Both include the containing namespace descriptor or restricted visibility. MCP's legacy compatibility does not apply to REST policy replacement.
+
+## Skills
+
+Umbod exposes approved SkillSource skills through the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) on `/mcp`. Sign in as a user in a group with a `use` grant for the skill. Agent credentials and connector-scoped endpoints do not expose these skills.
+
+Extension-aware clients discover skills with `skills/list`, fetch a manifest with `skills/get`, and read `SKILL.md` and supporting files through `resources/read`. Umbod checks access again on each server read. Unapproved source updates are not visible.
 
 ## Agent diagnostics
 

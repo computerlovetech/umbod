@@ -143,6 +143,8 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PostgreSQLConnectorStoreConfig, SQLiteConnectorStoreConfig, load_server_app_config
 from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
+from umbod.mcp.skills import PublishedSkillCatalogProvider
+from umbod.core.skills import DatabasePublishedSkillReader
 from umbod.mcp.usage import McpUsageRuntime, create_mcp_usage_runtime
 from umbod.mcp.messaging import McpHttpClientDisabled, McpMessagingAdapterFactory, RuntimeProjectionHealth, RuntimeProjectionSynchronizer
 _CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
@@ -246,6 +248,9 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     )
     filesystem_app.mount(mcp)
     mcp.filesystem_discovery_runtime = filesystem_app.discovery
+    mcp.add_provider(PublishedSkillCatalogProvider(
+        mcp, membership_source, DatabasePublishedSkillReader(persistence_runtime.database),
+    ))
     mcp.agent_behaviour_service = register_configured_agent_behaviour(
         mcp, McpObservedToolRegistrar(mcp, publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',
