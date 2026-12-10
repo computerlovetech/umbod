@@ -4,8 +4,6 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-import pytest
-
 
 APP_ROOT = Path(__file__).parents[3]
 
