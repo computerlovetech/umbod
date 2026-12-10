@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.support.connector_grant_http import patch_connector_grants
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import LocallyAuthorized, PersonalAuthorizationHealth, PersonalAuthorizationHealthQuery
 from umbod.rest.connectors.downstream_mcp.personal_connections.authorization import get_personal_authorization_health
@@ -31,7 +32,7 @@ def test_health_uses_same_non_enumerating_eligibility_as_detail(personal_api: Pe
     if withdrawal == "publication":
         personal_api.client.delete(f"/api/admin/connectors/mcp/{personal_api.connector_id}/publication", headers=personal_api.admin_headers).raise_for_status()
     else:
-        personal_api.client.put("/api/admin/mcp-permissions/groups/team/permissions", headers=personal_api.admin_headers, json={"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]}).raise_for_status()
+        patch_connector_grants(personal_api.client, "team", {"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]}, headers=personal_api.admin_headers)
     result = personal_api.client.get(personal_api.url + "/authorization", headers=headers)
     assert result.status_code == 404
     assert result.json() == personal_api.client.get(personal_api.url, headers=headers).json()

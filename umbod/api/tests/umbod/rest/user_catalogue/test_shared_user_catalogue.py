@@ -1,5 +1,6 @@
 import pytest
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
 from tests.umbod.rest.connectors.downstream_mcp.test_routes_acceptance import (
     _downstream_client_with_tool, connector_availability as connector_availability,
@@ -27,15 +28,15 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
         client.put(url + "/tools/activation", json={"tools": [{
             "tool_id": "echo", "activation_status": "enabled",
         }]}).raise_for_status()
-        permissions = "/api/admin/mcp-permissions/groups/umbod-admins/permissions"
-        client.put(permissions, json={"connectors": [{
+        register_group(client, "umbod-admins")
+        patch_connector_grants(client, "umbod-admins", {"connectors": [{
             "connector_id": connector_id, "permission_status": "enabled",
-        }]}).raise_for_status()
+        }]})
         assert client.get("/api/me/catalogue").json()["connectors"] == []
-        client.put(permissions, json={"capabilities": [{
+        patch_connector_grants(client, "umbod-admins", {"capabilities": [{
             "connector_id": connector_id, "capability_kind": "tool", "capability_key": "echo",
             "permission_status": "enabled",
-        }]}).raise_for_status()
+        }]})
         response = client.get("/api/me/catalogue")
         assert response.status_code == 200
         if expected_icon:

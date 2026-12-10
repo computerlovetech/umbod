@@ -87,10 +87,10 @@ describe('typed browser administration operations', () => {
     expect(result).toMatchObject({ status: 'failed', values: { host: 'api.example.test' } });
     expect(JSON.stringify(result)).not.toContain('private-token');
   });
-  test('preserves exact group identifiers while rejecting invalid permissions before transport', async () => {
+  test('preserves exact group identifiers on registration and rejects blank identifiers before transport', async () => {
     const transport = new InMemoryOperationTransport([]);
     const api = new AdminApi(transport);
-    expect(await groupPermissionsOperations.saveGroupPermissions(api, form({ groupId: 'Engineering', permissionSet: 'invalid' }))).toMatchObject({ status: 'rejected', groupId: 'Engineering' });
+    expect(await groupPermissionsOperations.registerPermissionGroup(api, form({ groupId: ' ' }))).toMatchObject({ status: 'rejected', groupId: '' });
     expect(transport.requests).toHaveLength(0);
     expect(await groupPermissionsOperations.registerPermissionGroup(api, form({ groupId: 'Engineering' }))).toMatchObject({ status: 'registered', groupId: 'Engineering' });
     expect(transport.requests[0]).toMatchObject({ method: 'POST', path: '/admin/groups', body: { group_id: 'Engineering' } });

@@ -10,6 +10,7 @@ from .operations import (
     AdministratorAccessDenied,
     AdministratorChanges,
     AdministratorDiscovery,
+    AdministratorGrantChanges,
     AdministratorInspection,
 )
 from .ports import ConnectorInventory
@@ -19,6 +20,7 @@ __all__ = [
     "AdministratorAccessDenied",
     "AdministratorChanges",
     "AdministratorDiscovery",
+    "AdministratorGrantChanges",
     "AdministratorInspection",
     "ConnectorInventory",
     "ConnectorInventoryEntry",

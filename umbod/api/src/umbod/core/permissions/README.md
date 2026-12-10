@@ -11,8 +11,8 @@ description: Group permission contracts, assignable target policies and persiste
 - [portable.py](./portable.py) — Staging grants for pinned portable tools independently of their availability.
 - [domain.py](./domain.py) — Permission targets, grants and change requests.
 - [grants.py](./grants.py) — Typed identities for connector-wide access and individual capability use.
-- [factories.py](./factories.py) — Persistent permission store and group-instance reader composition.
-- [management.py](./management.py) — Group permission registration and mutation.
+- [factories.py](./factories.py) — Persistent permission store and group-instance reader and patcher composition.
+- [management.py](./management.py) — Catalog eligibility, legacy registration and exact group-instance patching.
 - [notifier.py](./notifier.py) — No-op permission change notifications.
 - [ports.py](./ports.py) — Permission storage, catalogue and notification contracts.
 - [read_state.py](./read_state.py) — Deferred assignable publication and activation reads.

@@ -20,7 +20,7 @@ function initialData(): GroupPermissionsInitialData {
       { groupId: 'a', label: 'Operators', description: 'Original description', revision: 1 },
       { groupId: 'b', label: 'Readers', description: 'Reader description', revision: 1 }
     ],
-    preloadedGroup: { groupId: 'a', connectorIds: [], capabilities: [] },
+    preloadedGroup: { groupId: 'a', groupInstance: 'instance-a', connectorIds: [], capabilities: [] },
     assignableTargets: [{ id: 'reports', displayName: 'Reports', description: '', capabilities: [] }],
     exactMatchGuidance: '', initialTarget: null, originHref: null
   };
@@ -39,18 +39,18 @@ describe('unavailable connector removal interactions', () => {
         { connectorId: 'other', kind: 'resource', key: 'file' }
       ]
     };
-    initial.preloadedGroup = saved;
+    initial.preloadedGroup = { ...saved, groupInstance: 'instance-a' };
     const canonical: GroupPermissionSet = {
       ...saved,
       connectorIds: ['reports', 'other'],
       capabilities: saved.capabilities.filter((capability) => capability.connectorId !== 'retired')
     };
-    const loader = new InMemoryGroupPermissionsLoader(new Map([['a', saved]]), initial.assignableTargets, [
+    const loader = new InMemoryGroupPermissionsLoader(new Map([['a', { ...canonical, groupInstance: 'instance-a' }]]), initial.assignableTargets, [
       { id: 'retired', displayName: 'Retired search', publicationStatus: 'unpublished' }
     ]);
     const save = vi.fn<GroupPermissionsSaver['save']>(async () => {
       if (outcome === 'failure') throw new Error('Unavailable');
-      return canonical;
+      return 'saved';
     });
     const state = new GroupPermissionsState(initial, null, null, loader, { save });
     const target = document.createElement('div');
@@ -75,8 +75,9 @@ describe('unavailable connector removal interactions', () => {
     expect(submit.disabled).toBe(false);
     submit.click();
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(state.saving).toBe(false));
     await tick();
-    expect(save).toHaveBeenCalledWith('a', {
+    expect(save).toHaveBeenCalledWith('a', 'instance-a', {
       connectors: [{ connector_id: 'retired', permission_status: 'disabled' }],
       capabilities: [
         { connector_id: 'retired', capability_kind: 'prompt', capability_key: 'summarize', permission_status: 'disabled' },
@@ -86,7 +87,7 @@ describe('unavailable connector removal interactions', () => {
     expect(state.selectedPermissionSet).toEqual(canonical);
     expect(target.querySelector('button[aria-label="Remove saved grants for Retired search"]')).toBeNull();
     if (outcome === 'success') {
-      expect(submit.disabled).toBe(true);
+      expect(target.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
       expect(state.hasUnsavedChanges).toBe(false);
       expect(state.groups.find((group) => group.groupId === 'a')).toEqual(canonical);
     } else {

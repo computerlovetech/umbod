@@ -1,5 +1,6 @@
 import httpx
 
+from tests.support.connector_grant_http import patch_connector_grants
 from test_running_personal_oauth_policy import personal_policy_client as personal_policy_client
 
 
@@ -22,9 +23,8 @@ def test_running_user_catalogue_is_safe_and_tracks_current_personal_eligibility(
         "ownership": "personal", "capabilities": [],
     }
     assert client.get("/api/me/catalogue").json()["identity_key"] == body["identity_key"]
-    permissions = "/api/admin/mcp-permissions/groups/admin/permissions"
-    client.put(permissions, json={"connectors": [{
+    patch_connector_grants(client, "admin", {"connectors": [{
         "connector_id": connector_id, "permission_status": "disabled",
-    }]}).raise_for_status()
+    }]})
     refreshed = client.get("/api/me/catalogue").json()
     assert connector_id not in {item["connector_id"] for item in refreshed["connectors"]}

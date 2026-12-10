@@ -1,7 +1,12 @@
-from fastapi import HTTPException, Request
+from typing import Annotated
 
-from umbod.core.callers import CallerContext
+from fastapi import Depends, HTTPException, Request
+
+from umbod.config import AppConfig
+from umbod.core.administrator.connector_configuration import AdministratorPrincipal
+from umbod.core.callers import AuthenticationProvenance, CallerContext
 from umbod.rest.authentication.authorization import JwtClaims
+from umbod.rest.instance_configuration.dependencies import get_app_config
 
 ADMIN_AUTHORIZED_STATE_KEY = "admin_authorized"
 VERIFIED_ACCESS_CLAIMS_STATE_KEY = "verified_access_claims"
@@ -15,8 +20,27 @@ def get_caller_context(request: Request) -> CallerContext:
     return context
 
 
+def is_verified_caller(caller: CallerContext) -> bool:
+    return caller.authentication in {
+        AuthenticationProvenance.UPSTREAM_VERIFIED,
+        AuthenticationProvenance.DEPLOYMENT_AUTHENTICATED,
+    }
+
+
 def get_verified_access_claims(request: Request) -> JwtClaims:
     claims = getattr(request.state, VERIFIED_ACCESS_CLAIMS_STATE_KEY, None)
     if not isinstance(claims, JwtClaims):
         raise HTTPException(status_code=401, detail="Unauthorized")
     return claims
+
+
+def get_verified_administrator(
+    config: Annotated[AppConfig, Depends(get_app_config)],
+    verified_claims: Annotated[JwtClaims, Depends(get_verified_access_claims)],
+) -> AdministratorPrincipal:
+    claim = verified_claims.claims.get(config.admin_authentication.membership_claim)
+    if not isinstance(claim, list):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    return AdministratorPrincipal(
+        memberships=tuple(value for value in claim if isinstance(value, str))
+    )

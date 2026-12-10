@@ -12,6 +12,7 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.core.filesystem.models import AccessGrant, Principal, PrincipalType
 from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
+from tests.support.connector_grant_http import patch_connector_grants
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -90,15 +91,9 @@ def test_body_deletion_and_query_permissions_preserve_exact_identifiers(
         "resource_kind": "all",
         "grants": [],
     }
-    update = client.put(
-        "/api/admin/permissions/group-permissions",
-        params={"group_id": group_id},
-        json={
-            "connectors": [{"connector_id": "absent", "permission_status": "disabled"}]
-        },
-    )
-    assert update.status_code == 200
-    assert update.json()["group_id"] == group_id
+    patch_connector_grants(client, group_id, {
+        "connectors": [{"connector_id": "absent", "permission_status": "disabled"}],
+    })
     assert client.get("/api/admin/groups").json() == {
         "groups": [group_record(group_id)]
     }
@@ -286,7 +281,7 @@ def test_stale_namespace_save_does_not_register_rejected_group(client: TestClien
         ("put", "/api/admin/groups"),
         ("delete", "/api/admin/groups/team"),
         ("delete", "/api/admin/groups"),
-        ("put", "/api/admin/permissions/group-permissions?group_id=."),
+        ("patch", "/api/admin/permissions/group-grants?group_id=."),
     ],
 )
 def test_cookie_mutations_require_origin_and_marker(
@@ -336,10 +331,11 @@ def test_unauthenticated_group_routes_reject_requests() -> None:
             == 401
         )
         assert (
-            client.put(
-                "/api/admin/permissions/group-permissions",
+            client.patch(
+                "/api/admin/permissions/group-grants",
                 params={"group_id": "."},
                 json={
+                    "operation": "patch_connectors",
                     "connectors": [
                         {"connector_id": "absent", "permission_status": "disabled"}
                     ]

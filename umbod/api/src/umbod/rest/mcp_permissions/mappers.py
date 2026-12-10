@@ -1,7 +1,5 @@
 from collections.abc import Mapping
 
-from fastapi import HTTPException
-
 from umbod.rest.mcp_permissions.schemas import (
     AssignableCapabilityPermissionTargetResponse,
     AssignableConnectorPermissionTargetResponse,
@@ -11,6 +9,7 @@ from umbod.rest.mcp_permissions.schemas import (
     PermissionChangeResponse,
     UpdateGroupPermissionsApiRequest,
 )
+from umbod.core.permissions.domain import ConnectorPermissionPatch
 from umbod.core.permissions import (
     AssignablePermissionTargets,
     CapabilityPermissionUpdate,
@@ -18,7 +17,6 @@ from umbod.core.permissions import (
     ConnectorPermissionUpdate,
     GroupPermissionSet,
     PermissionChangeResult,
-    UpdateGroupPermissionsRequest,
 )
 
 
@@ -71,11 +69,10 @@ def permission_change_response(result: PermissionChangeResult) -> PermissionChan
     )
 
 
-def update_group_permissions_request(
-    group_id: str, request: UpdateGroupPermissionsApiRequest
-) -> UpdateGroupPermissionsRequest:
-    return UpdateGroupPermissionsRequest(
-        group_id=group_id,
+def connector_permission_patch(
+    request: UpdateGroupPermissionsApiRequest,
+) -> ConnectorPermissionPatch:
+    return ConnectorPermissionPatch(
         connectors=tuple(
             ConnectorPermissionUpdate(
                 connector_id=connector.connector_id,
@@ -95,11 +92,3 @@ def update_group_permissions_request(
             for item in request.capabilities
         ),
     )
-
-
-def permission_change_or_not_found(result: PermissionChangeResult) -> PermissionChangeResponse:
-    if result.status == "rejected":
-        raise HTTPException(
-            status_code=404, detail=result.message or "Permission target was not found"
-        )
-    return permission_change_response(result)

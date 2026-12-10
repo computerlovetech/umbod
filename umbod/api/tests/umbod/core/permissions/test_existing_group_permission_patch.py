@@ -1,0 +1,318 @@
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from uuid import UUID
+
+import pytest
+import pytest_asyncio
+
+from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.messaging import reject_database_event_appends
+from umbod.core.groups import GroupInstance, RegisterGroup
+from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
+from umbod.core.identity.portable import portable_permission_id
+from umbod.core.messaging.stores.event_stream import DatabaseEventStream
+from umbod.core.permissions import (
+    CapabilityPermissionUpdate,
+    ConnectorCapabilityRef,
+    ConnectorPermissionPatch,
+    ConnectorPermissionPatchFailure,
+    ConnectorPermissionUpdate,
+    GroupPermissionSet,
+    UpdateGroupPermissionsRequest,
+)
+from umbod.core.permissions.factories import (
+    create_existing_group_permission_patcher,
+    create_group_permission_store,
+)
+from umbod.core.persistence import (
+    Database,
+    DatabaseSession,
+    PersistenceOperationError,
+    TransactionMode,
+)
+
+pytestmark = pytest.mark.asyncio
+
+_GROUP = RegisterGroup(group_id="readers")
+_TOOL = ConnectorCapabilityRef("workspace", "tool", "search")
+_GRANT = ConnectorPermissionPatch(
+    (ConnectorPermissionUpdate(_TOOL.connector_id, "enabled"),),
+    (CapabilityPermissionUpdate(_TOOL, "enabled"),),
+)
+
+
+class _Catalog:
+    def __init__(
+        self,
+        connectors: tuple[str, ...],
+        capabilities: tuple[ConnectorCapabilityRef, ...],
+    ) -> None:
+        self._connectors = connectors
+        self._capabilities = capabilities
+
+    async def has_connector(self, connector_id: str) -> bool:
+        return connector_id in self._connectors
+
+    async def has_capability(self, capability: ConnectorCapabilityRef) -> bool:
+        return capability in self._capabilities
+
+
+class _CatalogWithCheck(_Catalog):
+    def __init__(self, check: Callable[[], Awaitable[None]]) -> None:
+        super().__init__((_TOOL.connector_id,), (_TOOL,))
+        self._check = check
+
+    async def has_capability(self, capability: ConnectorCapabilityRef) -> bool:
+        await self._check()
+        return await super().has_capability(capability)
+
+
+class _Notifier:
+    def __init__(self) -> None:
+        self.notifications = 0
+
+    def permissions_changed(self) -> bool:
+        self.notifications += 1
+        return True
+
+
+@pytest_asyncio.fixture
+async def database() -> AsyncIterator[Database]:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        yield runtime.database
+    finally:
+        await runtime.shutdown()
+
+
+@pytest_asyncio.fixture
+async def group(database: Database) -> GroupInstance:
+    await create_group_management(database).register_group(_GROUP)
+    instance = await DatabaseGroupInstanceLookup(database).find_group_instance(
+        _GROUP.group_id
+    )
+    assert instance is not None
+    return instance
+
+
+@pytest.mark.parametrize("recreate", (False, True), ids=("deleted", "recreated"))
+async def test_patch_rejects_group_changed_during_eligibility_check(
+    database: Database,
+    group: GroupInstance,
+    recreate: bool,
+) -> None:
+    groups = create_group_management(database)
+    lookup = DatabaseGroupInstanceLookup(database)
+    store = await create_group_permission_store(database)
+    events = DatabaseEventStream(database)
+    notifier = _Notifier()
+
+    async def change_group() -> None:
+        await groups.delete_group(group.group_id)
+        if recreate:
+            await groups.register_group(_GROUP)
+
+    patcher = create_existing_group_permission_patcher(
+        database, _CatalogWithCheck(change_group), notifier
+    )
+    assert (
+        await patcher.patch_existing_group(group, _GRANT)
+        == ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
+    )
+
+    current = await lookup.find_group_instance(group.group_id)
+    if recreate:
+        assert current is not None and current != group
+    else:
+        assert current is None
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, (), ()
+    )
+    assert (
+        await events.list_after_types(0, 100, ("mcp.group_permission.changed",)) == []
+    )
+    assert notifier.notifications == 0
+
+
+@pytest.mark.parametrize(
+    ("connectors", "capabilities", "expected"),
+    (
+        ((), (_TOOL,), ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND),
+        (
+            (_TOOL.connector_id,),
+            (),
+            ConnectorPermissionPatchFailure.CONNECTOR_CAPABILITY_NOT_FOUND,
+        ),
+    ),
+    ids=("ineligible-connector", "ineligible-capability"),
+)
+async def test_patch_rejects_entire_batch_if_an_enabled_target_is_ineligible(
+    database: Database,
+    group: GroupInstance,
+    connectors: tuple[str, ...],
+    capabilities: tuple[ConnectorCapabilityRef, ...],
+    expected: ConnectorPermissionPatchFailure,
+) -> None:
+    store = await create_group_permission_store(database)
+    notifier = _Notifier()
+    patcher = create_existing_group_permission_patcher(
+        database, _Catalog(connectors, capabilities), notifier
+    )
+
+    assert await patcher.patch_existing_group(group, _GRANT) == expected
+
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, (), ()
+    )
+    assert await DatabaseEventStream(database).list_after(0, 100) == []
+    assert notifier.notifications == 0
+
+
+async def test_patch_rolls_back_earlier_grants_if_managed_target_has_disappeared(
+    database: Database,
+    group: GroupInstance,
+) -> None:
+    removed_id = portable_permission_id(UUID(int=1))
+    patch = ConnectorPermissionPatch(
+        (*_GRANT.connectors, ConnectorPermissionUpdate(removed_id, "enabled")),
+        (),
+    )
+    store = await create_group_permission_store(database)
+    notifier = _Notifier()
+    patcher = create_existing_group_permission_patcher(
+        database,
+        _Catalog((_TOOL.connector_id, removed_id), ()),
+        notifier,
+    )
+
+    assert (
+        await patcher.patch_existing_group(group, patch)
+        == ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
+    )
+
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, (), ()
+    )
+    assert await DatabaseEventStream(database).list_after(0, 100) == []
+    assert notifier.notifications == 0
+
+
+async def test_patch_revokes_targets_no_longer_in_catalog(
+    database: Database,
+    group: GroupInstance,
+) -> None:
+    store = await create_group_permission_store(database)
+    await store.update_group_permissions(
+        UpdateGroupPermissionsRequest(
+            group.group_id, _GRANT.connectors, _GRANT.capabilities
+        )
+    )
+    patcher = create_existing_group_permission_patcher(
+        database, _Catalog((), ()), _Notifier()
+    )
+    revoke = ConnectorPermissionPatch(
+        (ConnectorPermissionUpdate(_TOOL.connector_id, "disabled"),),
+        (CapabilityPermissionUpdate(_TOOL, "disabled"),),
+    )
+
+    assert await patcher.patch_existing_group(group, revoke) == "applied"
+
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, (), ()
+    )
+    events = await DatabaseEventStream(database).list_after(0, 100)
+    assert [entry.event.metadata["action"] for entry in events] == [
+        "grant",
+        "grant",
+        "revoke",
+        "revoke",
+    ]
+
+
+async def test_repeated_patch_publishes_only_the_original_changes(
+    database: Database,
+    group: GroupInstance,
+) -> None:
+    store = await create_group_permission_store(database)
+    notifier = _Notifier()
+    patcher = create_existing_group_permission_patcher(
+        database,
+        _Catalog((_TOOL.connector_id,), (_TOOL,)),
+        notifier,
+    )
+
+    assert await patcher.patch_existing_group(group, _GRANT) == "applied"
+    assert await patcher.patch_existing_group(group, _GRANT) == "applied"
+
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id,
+        (_TOOL.connector_id,),
+        (_TOOL,),
+    )
+    events = await DatabaseEventStream(database).list_after(0, 100)
+    assert [
+        (entry.event.event_type, entry.event.metadata["target_kind"])
+        for entry in events
+    ] == [
+        ("mcp.group_permission.changed", "connector"),
+        ("mcp.group_permission.changed", "tool"),
+    ]
+    assert notifier.notifications == 1
+
+
+async def test_patch_does_not_notify_when_commit_fails(
+    database: Database, group: GroupInstance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_session = database.session
+
+    @asynccontextmanager
+    async def fail_before_commit(
+        *, mode: TransactionMode
+    ) -> AsyncIterator[DatabaseSession]:
+        async with original_session(mode=mode) as session:
+            yield session
+            if mode == TransactionMode.SERIALIZED_WRITE:
+                raise PersistenceOperationError("commit failed")
+
+    store = await create_group_permission_store(database)
+    notifier = _Notifier()
+    patcher = create_existing_group_permission_patcher(
+        database, _Catalog((_TOOL.connector_id,), (_TOOL,)), notifier
+    )
+    monkeypatch.setattr(database, "session", fail_before_commit)
+
+    assert (
+        await patcher.patch_existing_group(group, _GRANT)
+        == ConnectorPermissionPatchFailure.STORAGE_UNAVAILABLE
+    )
+
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, (), ()
+    )
+    assert await DatabaseEventStream(database).list_after(0, 100) == []
+    assert notifier.notifications == 0
+
+
+async def test_patch_propagates_unexpected_event_error_and_rolls_back(
+    database: Database,
+    group: GroupInstance,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = await create_group_permission_store(database)
+    notifier = _Notifier()
+    patcher = create_existing_group_permission_patcher(
+        database,
+        _Catalog((_TOOL.connector_id,), (_TOOL,)),
+        notifier,
+    )
+    reject_database_event_appends(database, monkeypatch)
+
+    with pytest.raises(RuntimeError, match="event append failed"):
+        await patcher.patch_existing_group(group, _GRANT)
+
+    assert await store.list_group_permissions(group.group_id) == GroupPermissionSet(
+        group.group_id, (), ()
+    )
+    assert await DatabaseEventStream(database).list_after(0, 100) == []
+    assert notifier.notifications == 0

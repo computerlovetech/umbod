@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.config import AppConfig
 from tests.support.personal_oauth_setup import install_api_setup_validation
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
@@ -90,9 +91,10 @@ def personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pe
     with TestClient(app) as client:
         connector_id = _create_connector(client, admin_headers, "personal")
         client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=admin_headers).raise_for_status()
-        client.put("/api/admin/mcp-permissions/groups/team/permissions", headers=admin_headers, json={
+        register_group(client, "team", headers=admin_headers)
+        patch_connector_grants(client, "team", {
             "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
-        }).raise_for_status()
+        }, headers=admin_headers)
         yield PersonalApi(client, settings, admin_headers, connector_id, personal_app)
 
 
@@ -140,10 +142,7 @@ def test_withdrawn_eligibility_hides_connection_but_preserves_owner_cleanup(
             headers=personal_api.admin_headers,
         ).raise_for_status()
     else:
-        personal_api.client.put(
-            "/api/admin/mcp-permissions/groups/team/permissions", headers=personal_api.admin_headers,
-            json={"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]},
-        ).raise_for_status()
+        patch_connector_grants(personal_api.client, "team", {"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]}, headers=personal_api.admin_headers)
     assert personal_api.client.get("/api/me/connectors/mcp", headers=alice).json() == {"connectors": []}
     assert personal_api.client.get(personal_api.url, headers=alice).status_code == 404
     assert personal_api.client.put(personal_api.url + "/enablement", headers=alice, json={"enabled": True}).status_code == 404

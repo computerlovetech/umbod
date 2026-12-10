@@ -6,10 +6,9 @@ import {
   GroupPermissionsApi,
   deletePermissionGroup,
   loadGroupPermissions,
-  registerPermissionGroup,
-  updateGroupPermissions
+  registerPermissionGroup
 } from './group-permissions-api';
-import { apiGroupGrantAssignmentsSchema, permissionSetDifference, updateGroupPermissionsRequestSchema } from './group-permissions';
+import { groupGrantSnapshotResponseSchema, patchConnectorPermissionsRequestSchema, permissionSetDifference } from './group-permissions';
 
 function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
   const calls: TransportRequest<unknown>[] = [];
@@ -19,8 +18,7 @@ function recordingTransport(): { transport: Transport; calls: TransportRequest<u
       if (opts.outputSchema === undefined) return undefined as never;
       if (opts.path.endsWith('/assignable-targets')) return opts.outputSchema.parse({ connectors: [], capabilities: [] });
       if (opts.path === '/admin/groups') return opts.outputSchema.parse({ groups: [] });
-      if (opts.method === 'GET') return opts.outputSchema.parse({ group_id: 'team a', resource_kind: 'all', grants: [] });
-      return opts.outputSchema.parse({ status: 'applied' });
+      return opts.outputSchema.parse({ body: { group_id: 'team a', resource_kind: 'all', grants: [] }, headers: { 'Group-Instance': 'instance-A' } });
     }
   };
   return { transport, calls };
@@ -48,7 +46,7 @@ describe('GroupPermissionsApi route contracts', () => {
 
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/groups' });
     expect(calls[1]).toMatchObject({ method: 'GET', path: '/admin/permissions/group-grants?group_id=team%20a' });
-    expect(calls[1].outputSchema).toBe(apiGroupGrantAssignmentsSchema);
+    expect(calls[1].outputSchema).toBe(groupGrantSnapshotResponseSchema);
     expect(calls[2]).toMatchObject({ method: 'GET', path: '/admin/permissions/assignable-targets' });
   });
 
@@ -56,10 +54,10 @@ describe('GroupPermissionsApi route contracts', () => {
     const { transport, calls } = recordingTransport();
     const api = new GroupPermissionsApi(transport);
     await api.permissions.get(groupId);
-    await api.permissions.update(groupId, { connectors: [{ connector_id: 'c1', permission_status: 'enabled' }], capabilities: [] });
+    await api.permissions.patchConnectors(groupId, 'instance-A', { connectors: [{ connector_id: 'c1', permission_status: 'enabled' }], capabilities: [] });
     expect(calls.map(({ method, path }) => [method, path])).toEqual([
       ['GET', `/admin/permissions/group-grants?group_id=${encodeURIComponent(groupId)}`],
-      ['PUT', `/admin/permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`]
+      ['PATCH', `/admin/permissions/group-grants?group_id=${encodeURIComponent(groupId)}`]
     ]);
   });
 
@@ -78,10 +76,11 @@ describe('GroupPermissionsApi route contracts', () => {
         { resource: { kind: 'connector_capability', connector_id: 'capability-only', capability_kind: 'resource_template', capability_key: capabilityKey }, action: 'use' },
         { resource: { kind: 'filesystem_namespace', namespace_id: id, root_node_id: id, issuer: 'owner', scope: 'recursive' }, action: 'discover' }
       ]
-    }));
+    }, { headers: { 'gRoUp-InStAnCe': 'opaque-INSTANCE:A' } }));
 
     await expect(apiFromFetch(fetch).permissions.get(groupId)).resolves.toEqual({
       groupId,
+      groupInstance: 'opaque-INSTANCE:A',
       connectorIds: [connectorId],
       capabilities: [{ connectorId: 'capability-only', kind: 'resource_template', key: capabilityKey }]
     });
@@ -114,17 +113,23 @@ describe('GroupPermissionsApi route contracts', () => {
     expect(calls[1]).toMatchObject({ method: 'DELETE', path: '/admin/groups', body: { group_id: 'team a' } });
   });
 
-  test('update PUTs only changed permissions to the partial endpoint', async (): Promise<void> => {
+  test('patch sends a single atomic connector and capability update with the snapshot token', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
-    const changes = { connectors: [{ connector_id: 'c1', permission_status: 'disabled' as const }], capabilities: [] };
-    await new GroupPermissionsApi(transport).permissions.update('g1', changes);
+    const changes = {
+      connectors: [{ connector_id: 'c1', permission_status: 'disabled' as const }],
+      capabilities: [{ connector_id: 'c1', capability_kind: 'tool' as const, capability_key: 'read', permission_status: 'disabled' as const }]
+    };
+    await new GroupPermissionsApi(transport).permissions.patchConnectors('g1', 'instance-A', changes);
 
+    expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
-      method: 'PUT',
-      path: '/admin/permissions/group-permissions?group_id=g1',
-      body: changes
+      method: 'PATCH',
+      path: '/admin/permissions/group-grants?group_id=g1',
+      conditionalHeaders: { 'Group-Instance': 'instance-A' },
+      expectedStatus: 204,
+      body: { operation: 'patch_connectors', ...changes }
     });
-    expect(calls[0].inputSchema).toBe(updateGroupPermissionsRequestSchema);
+    expect(calls[0].inputSchema).toBe(patchConnectorPermissionsRequestSchema);
   });
 });
 
@@ -261,22 +266,39 @@ describe('partial group permission updates', () => {
     });
   });
 
-  test('update returns saved after sending the changed-only payload', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({
-      status: 'applied',
-      group_id: 'g1',
-      clients_notified: true
-    }));
+  test('recognizes the stale instance code and sends no retry', async (): Promise<void> => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      jsonResponse({ detail: { code: 'group_instance_changed' } }, { status: 409 })
+    );
+    await expect(apiFromFetch(fetch).permissions.patchConnectors('g1', 'old-instance', {
+      connectors: [{ connector_id: 'c1', permission_status: 'enabled' }],
+      capabilities: []
+    })).resolves.toBe('group_instance_changed');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not send a patch with a missing group identity', async (): Promise<void> => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    await expect(apiFromFetch(fetch).permissions.patchConnectors('g1', '', {
+      connectors: [{ connector_id: 'c1', permission_status: 'enabled' }],
+      capabilities: []
+    })).rejects.toMatchObject({ direction: 'outbound' });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test('patch returns saved after a bodyless 204 response', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 204 }));
     const changes = {
       connectors: [],
       capabilities: [{ connector_id: 'c1', capability_kind: 'tool' as const, capability_key: 'op', permission_status: 'enabled' as const }]
     };
 
-    await expect(updateGroupPermissions(apiFromFetch(fetch), 'g1', changes)).resolves.toEqual({ status: 'saved', groupId: 'g1' });
+    await expect(apiFromFetch(fetch).permissions.patchConnectors('g1', 'instance-A', changes)).resolves.toBe('saved');
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      '/api/admin/permissions/group-permissions?group_id=g1',
-      expect.objectContaining({ method: 'PUT' })
+      '/api/admin/permissions/group-grants?group_id=g1',
+      expect.objectContaining({ method: 'PATCH', redirect: 'error' })
     );
-    expect(parseJsonText(fetch.mock.calls[0][1]?.body)).toEqual(changes);
+    expect(new Headers(fetch.mock.calls[0][1]?.headers).get('Group-Instance')).toBe('instance-A');
+    expect(parseJsonText(fetch.mock.calls[0][1]?.body)).toEqual({ operation: 'patch_connectors', ...changes });
   });
 });

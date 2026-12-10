@@ -9,7 +9,12 @@ export type TransportRequestBody =
   | { kind: 'raw'; value: File; schema: z.ZodType<File>; headers: Record<string, string> }
   | { kind: 'multipart'; form: FormData; metadata: unknown; metadataSchema: z.ZodType<unknown> };
 
-const conditionalHeadersSchema = z.strictObject({ 'If-Match': z.string().regex(/^"[\x21\x23-\x2b\x2d-\x7e]+"$/) });
+export const groupInstanceHeaderSchema = z.string().regex(/^[\x21-\x2b\x2d-\x7e]+$/);
+
+const conditionalHeadersSchema = z.strictObject({
+  'If-Match': z.string().regex(/^"[\x21\x23-\x2b\x2d-\x7e]+"$/).optional(),
+  'Group-Instance': groupInstanceHeaderSchema.optional()
+});
 
 export interface TransportRequest<TOut> {
   method: HttpMethod;
@@ -21,7 +26,7 @@ export interface TransportRequest<TOut> {
   signal?: AbortSignal;
   redirect?: 'error';
   expectedStatus?: number;
-  responseBody?: 'headers' | { kind: 'text' | 'bytes'; maxBytes: number };
+  responseBody?: 'headers' | { kind: 'text' | 'bytes'; maxBytes: number } | { kind: 'json-with-headers'; headers: readonly string[] };
   conditionalHeaders?: z.infer<typeof conditionalHeadersSchema>;
   apiEndpoint?: { method: HttpMethod; path: string };
 }
@@ -89,7 +94,8 @@ class HttpTransport implements Transport {
   constructor(private readonly config: BrowserTransportConfig) {}
 
   async request<TOut>(opts: TransportRequest<TOut>): Promise<TOut> {
-    if (typeof opts.responseBody === 'object' && (!Number.isInteger(opts.responseBody.maxBytes) || opts.responseBody.maxBytes <= 0)) {
+    if (typeof opts.responseBody === 'object' && 'maxBytes' in opts.responseBody &&
+      (!Number.isInteger(opts.responseBody.maxBytes) || opts.responseBody.maxBytes <= 0)) {
       throw new RangeError('Response maxBytes must be a positive integer');
     }
     const init = this.buildRequestInit(opts);
@@ -121,19 +127,26 @@ class HttpTransport implements Transport {
       return undefined as TOut;
     }
 
-    const payload: unknown = opts.responseBody === 'headers'
-      ? { allow: response.headers.get('Allow') }
-      : typeof opts.responseBody === 'object'
-        ? opts.responseBody.kind === 'bytes'
-          ? await this.readBytes(response, opts.responseBody.maxBytes)
-          : await this.readText(response, opts.responseBody.maxBytes)
-        : await response.json();
+    const payload = await this.readPayload(response, opts.responseBody);
     const parsed = opts.outputSchema.safeParse(payload);
     if (!parsed.success) {
       throw new SchemaValidationError('inbound', parsed.error.issues);
     }
 
     return parsed.data;
+  }
+
+  private async readPayload(response: Response, mode: TransportRequest<unknown>['responseBody']): Promise<unknown> {
+    if (mode === 'headers') return { allow: response.headers.get('Allow') };
+    switch (mode?.kind) {
+      case 'bytes': return this.readBytes(response, mode.maxBytes);
+      case 'text': return this.readText(response, mode.maxBytes);
+      case 'json-with-headers': {
+        const body: unknown = await response.json();
+        return { body, headers: Object.fromEntries(mode.headers.map((name) => [name, response.headers.get(name)])) };
+      }
+      default: return response.json();
+    }
   }
 
   private async readText(response: Response, maxBytes: number): Promise<string> {

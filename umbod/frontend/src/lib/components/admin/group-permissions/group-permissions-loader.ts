@@ -1,4 +1,4 @@
-import { type ConnectorPermissionTarget, type GroupPermissionSet } from '#lib/admin/group-permissions.js';
+import { type ConnectorPermissionTarget, type GroupPermissionSnapshot } from '#lib/admin/group-permissions.js';
 import { browserRequest } from '#lib/admin/infrastructure/browser-request.js';
 import { AdminApi } from '#lib/admin/infrastructure/admin-api.js';
 import { browserTransport } from '#lib/admin/infrastructure/transport.js';
@@ -11,7 +11,7 @@ export type ConnectorPresentationSummary = {
 
 export interface GroupPermissionsLoader {
   loadConnectorSummaries(signal?: AbortSignal): Promise<ConnectorPresentationSummary[]>;
-  loadGroup(groupId: string, signal?: AbortSignal): Promise<GroupPermissionSet>;
+  loadGroup(groupId: string, signal?: AbortSignal): Promise<GroupPermissionSnapshot>;
   loadAssignableTargets(signal?: AbortSignal): Promise<ConnectorPermissionTarget[]>;
 }
 
@@ -25,7 +25,7 @@ export class BrowserGroupPermissionsLoader implements GroupPermissionsLoader {
     }));
   }
 
-  async loadGroup(groupId: string, signal?: AbortSignal): Promise<GroupPermissionSet> {
+  async loadGroup(groupId: string, signal?: AbortSignal): Promise<GroupPermissionSnapshot> {
     return browserRequest(() => this.api(signal).groupPermissions.permissions.get(groupId));
   }
 
@@ -41,7 +41,7 @@ export class BrowserGroupPermissionsLoader implements GroupPermissionsLoader {
 
 export class InMemoryGroupPermissionsLoader implements GroupPermissionsLoader {
   constructor(
-    private readonly groups: Map<string, GroupPermissionSet>,
+    private readonly groups: Map<string, GroupPermissionSnapshot>,
     private readonly targets: ConnectorPermissionTarget[],
     private readonly summaries: ConnectorPresentationSummary[] = []
   ) {}
@@ -50,7 +50,7 @@ export class InMemoryGroupPermissionsLoader implements GroupPermissionsLoader {
     return structuredClone(this.summaries);
   }
 
-  async loadGroup(groupId: string): Promise<GroupPermissionSet> {
+  async loadGroup(groupId: string): Promise<GroupPermissionSnapshot> {
     const group = this.groups.get(groupId);
     if (group === undefined) throw new Error(`Unknown group ${groupId}`);
     return structuredClone(group);

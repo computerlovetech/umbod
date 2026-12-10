@@ -1,5 +1,6 @@
 import pytest
 
+from tests.support.connector_grant_http import patch_connector_grants
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api
 from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.models import PersonalRefreshChanged, PersonalRefreshConflict, PersonalRefreshReconnectRequired, PersonalRefreshUnsupported
 from umbod.rest.connectors.downstream_mcp.personal_connections.refresh_dependencies import get_personal_refresh_service
@@ -61,7 +62,7 @@ def test_refresh_preserves_hidden_eligibility_before_any_provider_contact(person
     if withdrawal == "publication":
         personal_api.client.delete(f"/api/admin/connectors/mcp/{personal_api.connector_id}/publication", headers=personal_api.admin_headers).raise_for_status()
     else:
-        personal_api.client.put("/api/admin/mcp-permissions/groups/team/permissions", headers=personal_api.admin_headers, json={"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]}).raise_for_status()
+        patch_connector_grants(personal_api.client, "team", {"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]}, headers=personal_api.admin_headers)
     response = personal_api.client.post(personal_api.url + "/authorization/refresh", headers=personal_api.headers("alice"), json={})
     assert response.status_code == 404
     assert response.json() == {"detail": {"code": "personal_connector_not_found"}}

@@ -1,3 +1,4 @@
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.support.native_tool_states import enabled_native_tool_states
 import json
 from datetime import datetime, timezone
@@ -76,10 +77,11 @@ def _prepare_http(client: TestClient, publish_alpha: bool) -> None:
     client.put("/api/admin/connectors/catalog/healthy/prompts/activation", json={"prompts": [{
         "prompt_id": "test_prompt", "activation_status": "enabled",
     }]}).raise_for_status()
-    client.put("/api/admin/mcp-permissions/groups/umbod-admins/permissions", json={"capabilities": [
+    register_group(client, "umbod-admins")
+    patch_connector_grants(client, "umbod-admins", {"capabilities": [
         {"connector_id": connector_id, "capability_kind": "tool", "capability_key": "echo", "permission_status": "enabled"}
         for connector_id in ("beta", "healthy")
-    ] + [{"connector_id": "healthy", "capability_kind": "prompt", "capability_key": "test_prompt", "permission_status": "enabled"}]}).raise_for_status()
+    ] + [{"connector_id": "healthy", "capability_kind": "prompt", "capability_key": "test_prompt", "permission_status": "enabled"}]})
 
 
 @pytest.mark.asyncio

@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
 from umbod.rest.user_catalogue.dependencies import get_personal_catalogue_store_supplier
 from umbod.rest.user_catalogue.ports import PersonalCatalogueStoreSupplier
@@ -44,18 +45,18 @@ def test_personal_disabled_local_catalogue_uses_explicit_current_capability_gran
     ))
     _set_activation(client, connector_id, "listItems", True)
     _set_publication(client, connector_id, True)
-    permissions = "/api/admin/mcp-permissions/groups/umbod-admins/permissions"
-    client.put(permissions, json={"connectors": [
+    register_group(client, "umbod-admins")
+    patch_connector_grants(client, "umbod-admins", {"connectors": [
         {"connector_id": connector_id, "permission_status": "enabled"},
-    ]}).raise_for_status()
+    ]})
     response = client.get("/api/me/catalogue")
     assert response.status_code == 200
     assert response.json()["personal_enabled"] is False
     assert response.json()["connectors"] == []
-    client.put(permissions, json={"capabilities": [{
+    patch_connector_grants(client, "umbod-admins", {"capabilities": [{
         "connector_id": connector_id, "capability_kind": "tool",
         "capability_key": "listItems", "permission_status": "enabled",
-    }]}).raise_for_status()
+    }]})
     response = client.get("/api/me/catalogue")
     assert response.headers["cache-control"] == "no-store"
     assert response.json()["connectors"] == [{

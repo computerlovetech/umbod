@@ -11,8 +11,9 @@ from umbod.core.agent_tokens import (
     RotateAgentCredential,
 )
 from umbod.core.agent_tokens.models import UuidHex
+from umbod.rest.authentication.deps import get_verified_administrator
 
-from .dependencies import get_agent_token_administrator, get_agent_token_service
+from .dependencies import get_agent_token_service
 from .models import (
     AgentTokenMetadataResponse,
     IssuedAgentTokenResponse,
@@ -28,7 +29,7 @@ AgentTokenServiceDependency = Annotated[
     AgentCredentialService, Depends(get_agent_token_service)
 ]
 AgentTokenAdministratorDependency = Annotated[
-    AdministratorPrincipal, Depends(get_agent_token_administrator)
+    AdministratorPrincipal, Depends(get_verified_administrator)
 ]
 
 

@@ -1,5 +1,6 @@
 import httpx
 
+from tests.support.connector_grant_http import patch_connector_grants
 from test_running_personal_oauth_policy import personal_policy_client as personal_policy_client
 
 
@@ -18,8 +19,7 @@ def test_personal_tool_metadata_change_preserves_activation_and_capability_grant
     saved = client.put(url, json={"expected_revision": initial.json()["revision"], "tools": [approved]})
     assert saved.status_code == 200
     assert client.put(admin_url + "/tools/activation", json={"tools": [{"tool_id": "lookup", "activation_status": "enabled"}]}).status_code == 200
-    permissions_url = "/api/admin/mcp-permissions/groups/admin/permissions"
-    assert client.put(permissions_url, json={"capabilities": [{"connector_id": connector_id, "capability_kind": "tool", "capability_key": "lookup", "permission_status": "enabled"}]}).status_code == 200
+    patch_connector_grants(client, "admin", {"capabilities": [{"connector_id": connector_id, "capability_kind": "tool", "capability_key": "lookup", "permission_status": "enabled"}]})
     assert client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}).status_code == 200
     approved["input_schema"] = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
     changed = client.put(url, json={"expected_revision": saved.json()["revision"], "tools": [approved]})

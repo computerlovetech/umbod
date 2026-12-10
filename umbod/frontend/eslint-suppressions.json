@@ -359,9 +359,6 @@
   "src/lib/components/admin/group-permissions/group-permissions-save.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 3
-    },
-    "@typescript-eslint/unbound-method": {
-      "count": 5
     }
   },
   "src/lib/components/admin/group-permissions/group-permissions-state.svelte.ts": {

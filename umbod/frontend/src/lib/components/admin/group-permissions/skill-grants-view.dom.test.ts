@@ -2,20 +2,23 @@ import { flushSync, mount, unmount } from 'svelte';
 import { expect, it, vi } from 'vitest';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { GroupSkillGrants } from '#lib/admin/skill-grants/port.js';
+import { InMemorySkillGrants } from '#lib/admin/skill-grants/in-memory-skill-grants.test-support.js';
 import SkillGrantsView from './SkillGrantsView.svelte';
 import { SkillGrantsState } from './skill-grants-state.svelte.js';
 
-it('renders plain metadata and distinct saved statuses for same-name skills, with no editing controls', async (): Promise<void> => {
+it('discloses only the selected source’s skills and stored grant statuses', async (): Promise<void> => {
   const source1 = '28e5381a-5e82-4caa-a404-67139d683335';
   const source2 = '70cb85e9-b187-4a1f-9014-3c0e67c04bd1';
   const grants = vi.fn<GroupSkillGrants['listForGroup']>().mockResolvedValue({
-    group_id: 'a',
+    group_id: 'a', groupInstance: null,
     items: [
       { source_id: source1, source_label: 'Team skills', name: 'review', description: '<b>Review code.</b>', granted: true },
-      { source_id: source2, source_label: 'Team skills', name: 'review', description: 'Review proposals.', granted: false }
+      { source_id: source2, source_label: 'Team  skills', name: 'review', description: 'Review proposals.', granted: false },
+      { source_id: source1, source_label: 'Team skills', name: 'triage', description: 'Triage issues.', granted: false }
     ]
   });
-  const state = new SkillGrantsState({ listForGroup: grants });
+  const change = vi.fn<GroupSkillGrants['change']>();
+  const state = new SkillGrantsState({ listForGroup: grants, change });
   const target = document.createElement('div');
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
   try {
@@ -24,15 +27,82 @@ it('renders plain metadata and distinct saved statuses for same-name skills, wit
       flushSync();
       expect(target.querySelectorAll('li')).toHaveLength(2);
     });
-    const [assigned, unassigned] = [...target.querySelectorAll('li')];
-    expect(assigned?.textContent).toContain(source1);
-    expect(assigned?.textContent).toContain('Stored grant');
-    expect(assigned?.textContent).toContain('<b>Review code.</b>');
-    expect(assigned?.querySelector('b')).toBeNull();
-    expect(unassigned?.textContent).toContain(source2);
-    expect(unassigned?.textContent).toContain('No stored grant');
-    expect(target.textContent).toContain('don’t deliver skills through Umbod yet');
-    expect(target.querySelector('button, input, a')).toBeNull();
+    const first = target.querySelector<HTMLButtonElement>(`button[aria-label="Skills for Team skills (${source1})"]`);
+    const second = target.querySelector<HTMLButtonElement>(`button[aria-label="Skills for Team skills (${source2})"]`);
+    if (!first || !second) throw new Error('Missing source disclosure');
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(second.getAttribute('aria-expanded')).toBe('false');
+    expect(target.textContent).toContain('1 / 2 stored grants');
+    expect(target.textContent).toContain('0 / 1 stored grants');
+    expect(target.textContent).not.toContain('Review code.');
+
+    flushSync(() => first.click());
+    const panelId = first.getAttribute('aria-controls');
+    const panel = target.querySelector<HTMLElement>(`[id="${panelId}"]`);
+    expect(first.getAttribute('aria-expanded')).toBe('true');
+    expect(panel?.hidden).toBe(false);
+    const rows = [...(panel?.querySelectorAll('li') ?? [])];
+    const review = rows.find((row) => row.querySelector('code')?.textContent === 'review');
+    const triage = rows.find((row) => row.querySelector('code')?.textContent === 'triage');
+    expect(review?.textContent).toContain('Stored grant');
+    expect(triage?.textContent).toContain('No stored grant');
+    expect(panel?.querySelector('button')).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+    expect(panel?.textContent).toContain('<b>Review code.</b>');
+    expect(panel?.querySelector('b')).toBeNull();
+    expect(target.textContent).not.toContain('Review proposals.');
+
+    flushSync(() => second.click());
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(panel?.hidden).toBe(true);
+    expect(second.getAttribute('aria-expanded')).toBe('true');
+    expect(target.textContent).toContain('Review proposals.');
+    expect(target.textContent).not.toContain('Review code.');
+    const secondPanel = target.querySelector(`[id="${second.getAttribute('aria-controls')}"]`);
+    expect(secondPanel?.textContent).not.toContain('Stored grant');
+    expect(secondPanel?.textContent).toContain('No stored grant');
+    flushSync(() => second.click());
+    expect(second.getAttribute('aria-expanded')).toBe('false');
+    expect(target.textContent).not.toContain('Review proposals.');
+    expect(target.textContent).toContain('A grant does not confirm runtime access.');
+    expect(target.textContent).toContain('Stored grants are read-only');
+    expect(target.querySelectorAll('button')).toHaveLength(2);
+    expect(target.querySelector('input, form')).toBeNull();
+    expect(grants).toHaveBeenCalledTimes(1);
+  } finally {
+    state.hide();
+    await unmount(view);
+  }
+});
+
+it('grants and revokes from accessible skill controls and updates the open source', async (): Promise<void> => {
+  const state = new SkillGrantsState(new InMemorySkillGrants([{
+    group_id: 'a', groupInstance: 'instance-a',
+    items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Team skills', name: 'review', description: 'Review code.', granted: false }]
+  }]));
+  const target = document.createElement('div');
+  const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
+  const button = (label: string): HTMLButtonElement => {
+    const control = target.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (!control) throw new Error(`Missing button: ${label}`);
+    return control;
+  };
+  try {
+    state.show('a');
+    await vi.waitFor(() => { flushSync(); expect(target.textContent).toContain('0 / 1 stored grants'); });
+    flushSync(() => button('Skills for Team skills').click());
+    flushSync(() => button('Grant use of review from Team skills').click());
+    await vi.waitFor(() => {
+      flushSync();
+      expect(button('Revoke use of review from Team skills').disabled).toBe(false);
+      expect(target.textContent).toContain('1 / 1 stored grants');
+    });
+    flushSync(() => button('Revoke use of review from Team skills').click());
+    await vi.waitFor(() => {
+      flushSync();
+      expect(button('Grant use of review from Team skills').disabled).toBe(false);
+      expect(target.textContent).toContain('0 / 1 stored grants');
+    });
   } finally {
     state.hide();
     await unmount(view);
@@ -41,7 +111,7 @@ it('renders plain metadata and distinct saved statuses for same-name skills, wit
 
 it.each([new AuthenticationRequiredError(), new HttpError(403, 'Forbidden', null)])('does not offer retry for authorization denial', async (error): Promise<void> => {
   const grants = vi.fn<GroupSkillGrants['listForGroup']>().mockRejectedValue(error);
-  const state = new SkillGrantsState({ listForGroup: grants });
+  const state = new SkillGrantsState({ listForGroup: grants, change: vi.fn<GroupSkillGrants['change']>() });
   const target = document.createElement('div');
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
   try {
@@ -61,8 +131,8 @@ it.each([new AuthenticationRequiredError(), new HttpError(403, 'Forbidden', null
 it('offers a retry instead of presenting a failed read as an empty catalogue', async (): Promise<void> => {
   const grants = vi.fn<GroupSkillGrants['listForGroup']>()
     .mockRejectedValueOnce(new Error('Unavailable'))
-    .mockResolvedValueOnce({ group_id: 'a', items: [] });
-  const state = new SkillGrantsState({ listForGroup: grants });
+    .mockResolvedValueOnce({ group_id: 'a', groupInstance: null, items: [] });
+  const state = new SkillGrantsState({ listForGroup: grants, change: vi.fn<GroupSkillGrants['change']>() });
   const target = document.createElement('div');
   const view = mount(SkillGrantsView, { target, props: { state, groupId: 'a' } });
   try {

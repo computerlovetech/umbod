@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient, Response
 from pydantic import SecretStr
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.config import AppConfig
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.personal_oauth import create_personal_oauth_app
@@ -124,9 +125,10 @@ def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuth
     with TestClient(app) as client:
         connector_id = _create_connector(client, admin_headers, "oauth-personal")
         client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=admin_headers).raise_for_status()
-        client.put("/api/admin/mcp-permissions/groups/team/permissions", headers=admin_headers, json={
+        register_group(client, "team", headers=admin_headers)
+        patch_connector_grants(client, "team", {
             "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
-        }).raise_for_status()
+        }, headers=admin_headers)
         client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", headers={"X-Access": "alice"}, json={"enabled": True}).raise_for_status()
         yield OAuthApi(client, settings, provider, connector_id, admin_headers, app, runtime)
 

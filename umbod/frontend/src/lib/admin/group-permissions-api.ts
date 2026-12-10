@@ -1,28 +1,27 @@
 import { GroupsRoute } from './groups/http-route';
 import type { GroupCatalogue } from './groups/port';
-import { HttpError, type Transport } from './infrastructure/transport';
+import { groupInstanceHeaderSchema, HttpError, type Transport } from './infrastructure/transport';
 import {
   apiAssignableTargetsResponseSchema,
-  apiGroupGrantAssignmentsSchema,
   exactMatchGuidance,
+  groupGrantSnapshotResponseSchema,
+  groupInstanceChangedErrorSchema,
   mapAssignableTargets,
   mapGroupPermissionSet,
   mapGroupPermissionSummary,
-  updateGroupPermissionsRequestSchema,
-  updateGroupPermissionsResponseSchema,
-  type GroupPermissionSet,
+  patchConnectorPermissionsRequestSchema,
+  type ConnectorPermissionWriteResult,
+  type GroupPermissionSnapshot,
   type GroupPermissionsActionResult,
   type GroupPermissionsPageData,
-  type SaveGroupPermissionsResult,
   type UpdateGroupPermissionsRequest
 } from './group-permissions';
 
-const groupPermissionsPath = '/admin/permissions/group-permissions';
 const groupGrantsPath = '/admin/permissions/group-grants';
 const assignableTargetsPath = '/admin/permissions/assignable-targets';
 
 function groupPath(groupId: string): string {
-  return `${groupPermissionsPath}?group_id=${encodeURIComponent(groupId)}`;
+  return `${groupGrantsPath}?group_id=${encodeURIComponent(groupId)}`;
 }
 
 export class GroupPermissionsRoute {
@@ -32,13 +31,16 @@ export class GroupPermissionsRoute {
     return (await this.groups.list()).filter((group) => group.group_id.trim().length > 0).map(mapGroupPermissionSummary);
   }
 
-  async get(groupId: string): Promise<GroupPermissionSet> {
+  async get(groupId: string): Promise<GroupPermissionSnapshot> {
     const response = await this.transport.request({
       method: 'GET',
-      path: `${groupGrantsPath}?group_id=${encodeURIComponent(groupId)}`,
-      outputSchema: apiGroupGrantAssignmentsSchema
+      path: groupPath(groupId),
+      responseBody: { kind: 'json-with-headers', headers: ['Group-Instance'] },
+      outputSchema: groupGrantSnapshotResponseSchema
     });
-    return mapGroupPermissionSet(response);
+    const permissions = mapGroupPermissionSet(response.body);
+    const groupInstance = groupInstanceHeaderSchema.safeParse(response.headers['Group-Instance']);
+    return groupInstance.success ? { ...permissions, groupInstance: groupInstance.data } : permissions;
   }
 
   async listAssignableTargets() {
@@ -54,14 +56,24 @@ export class GroupPermissionsRoute {
     return this.groups.delete(groupId);
   }
 
-  update(groupId: string, payload: UpdateGroupPermissionsRequest) {
-    return this.transport.request({
-      method: 'PUT',
-      path: groupPath(groupId),
-      body: payload,
-      inputSchema: updateGroupPermissionsRequestSchema,
-      outputSchema: updateGroupPermissionsResponseSchema
-    });
+  async patchConnectors(groupId: string, groupInstance: string, changes: UpdateGroupPermissionsRequest): Promise<ConnectorPermissionWriteResult> {
+    try {
+      await this.transport.request<void>({
+        method: 'PATCH',
+        path: groupPath(groupId),
+        conditionalHeaders: { 'Group-Instance': groupInstance },
+        body: { ...changes, operation: 'patch_connectors' },
+        inputSchema: patchConnectorPermissionsRequestSchema,
+        expectedStatus: 204,
+        redirect: 'error'
+      });
+      return 'saved';
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 409 && groupInstanceChangedErrorSchema.safeParse(error.body).success) {
+        return 'group_instance_changed';
+      }
+      throw error;
+    }
   }
 }
 
@@ -123,19 +135,6 @@ export async function deletePermissionGroup(api: GroupPermissionsApi, groupId: s
     return { status: 'deleted', groupId };
   } catch (error) {
     return rejectableActionResult(error, groupId, [400, 409], 'Permission group could not be deleted');
-  }
-}
-
-export async function updateGroupPermissions(
-  api: GroupPermissionsApi,
-  groupId: string,
-  changes: UpdateGroupPermissionsRequest
-): Promise<SaveGroupPermissionsResult> {
-  try {
-    await api.permissions.update(groupId, changes);
-    return { status: 'saved', groupId };
-  } catch (error) {
-    return rejectableActionResult(error, groupId, [400, 404, 422], 'Permissions could not be saved');
   }
 }
 

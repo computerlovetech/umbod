@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 from pydantic import SecretStr
 
+from tests.support.connector_grant_http import patch_connector_grants
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import (
     PersonalApi,
     personal_api as personal_api,
@@ -132,10 +133,7 @@ def test_resolved_requests_create_fresh_stores_and_recheck_current_groups_and_gr
     assert response.status_code == 200
     assert response.json()["connectors"] == []
     assert len(recorded_stores) == 3
-    api.client.put(
-        "/api/admin/mcp-permissions/groups/team/permissions", headers=api.admin_headers,
-        json={"connectors": [{"connector_id": api.connector_id, "permission_status": "disabled"}]},
-    ).raise_for_status()
+    patch_connector_grants(api.client, "team", {"connectors": [{"connector_id": api.connector_id, "permission_status": "disabled"}]}, headers=api.admin_headers)
     response = api.client.get("/api/me/catalogue", headers=api.headers("alice"))
     assert response.status_code == 200
     assert response.json()["connectors"] == []

@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Skill Source Administration
-description: REST source configuration, manual sync, and read-only group skill assignments.
+description: REST source configuration, manual sync, and exact group skill assignments.
 ---
 
 # Files
@@ -11,5 +11,6 @@ description: REST source configuration, manual sync, and read-only group skill a
 - [Route policy](./route_policy.py) — Require administrator authentication and sanitize validation failures.
 - [Sync routes](./sync_routes.py) — Inspect publication, preview a saved revision, and publish an explicitly selected candidate.
 - [Sync models](./sync_models.py) — Review and publication summaries without repository file contents.
-- [Grant routes](./grant_routes.py) — List approved skill metadata and saved assignments for an exact registered group without evaluating runtime access.
-- [Dependencies](./dependencies.py) — Compose request-scoped stores and hardened GitHub access-check and preview dependencies.
+- [Grant routes](./grant_routes.py) — Read approved skill assignments and the group instance token.
+- [Group grant PATCH](../mcp_permissions/grant_patch_routes.py) — Grant or revoke skill use through the shared administration endpoint.
+- [Dependencies](./dependencies.py) — Compose request-scoped source, sync, and grant services.

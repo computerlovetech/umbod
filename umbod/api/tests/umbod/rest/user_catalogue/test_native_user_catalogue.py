@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.support.connector_plugins import TestConnectorPlugin
 from umbod.config import AppConfig
 from umbod.rest.main import create_app
@@ -31,10 +32,11 @@ def test_native_catalogue_requires_configuration_publication_activation_and_expl
             "tool_id": "echo", "activation_status": "enabled",
         }]}).raise_for_status()
         assert client.get("/api/me/catalogue").json()["connectors"] == []
-        client.put("/api/admin/mcp-permissions/groups/umbod-admins/permissions", json={"capabilities": [{
+        register_group(client, "umbod-admins")
+        patch_connector_grants(client, "umbod-admins", {"capabilities": [{
             "connector_id": "test", "capability_kind": "tool", "capability_key": "echo",
             "permission_status": "enabled",
-        }]}).raise_for_status()
+        }]})
         response = client.get("/api/me/catalogue")
         assert response.status_code == 200
         connector = response.json()["connectors"][0]

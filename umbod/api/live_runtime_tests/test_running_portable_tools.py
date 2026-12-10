@@ -14,8 +14,9 @@ from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.types import TextContent, ToolListChangedNotification
 
+from tests.support.connector_grant_http import patch_connector_grants
 from conftest import RuntimeEndpoints
-from test_running_personal_mcp_execution import PERMISSIONS, checked, mcp_client, proxy_token
+from test_running_personal_mcp_execution import checked, mcp_client, proxy_token
 from test_running_portable_connector_drafts import (
     _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SETTINGS, _SUBMIT, _VALIDATE, failure_code,
 )
@@ -122,16 +123,16 @@ class PortableToolAccess:
 
 
 def set_grant(client: httpx.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
-    checked(client.put(PERMISSIONS, json={"capabilities": [{
+    patch_connector_grants(client, "admin", {"capabilities": [{
         "connector_id": f"portable:{connector_id}", "capability_kind": "tool",
         "capability_key": _OPERATION, "permission_status": status,
-    }]}))
+    }]})
 
 
 def set_connector_grant(client: httpx.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
-    checked(client.put(PERMISSIONS, json={"connectors": [{
+    patch_connector_grants(client, "admin", {"connectors": [{
         "connector_id": f"portable:{connector_id}", "permission_status": status,
-    }]}))
+    }]})
 
 
 class PortableToolChangeNotification(MessageHandler):

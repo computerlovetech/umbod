@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import httpx
 
+from tests.support.connector_grant_http import patch_connector_grants, request_connector_grant_patch
 from conftest import RuntimeEndpoints
 
 
@@ -21,7 +22,6 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
         connector_id = created.json()["connector_id"]
         admin_url = f"/api/admin/connectors/mcp/{connector_id}"
         personal_url = f"/api/me/connectors/mcp/{connector_id}"
-        permissions_url = "/api/admin/mcp-permissions/groups/admin/permissions"
         try:
             assert created.json()["credential_configured"] is False
             assert created.json()["health"]["status"] == "unknown"
@@ -29,14 +29,16 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
             publication = client.put(admin_url + "/publication")
             assert publication.status_code == 409
             assert publication.json()["detail"]["code"] == "personal_oauth_setup_required"
-            assert client.put(permissions_url, json={"connectors": [{
+            rejected = request_connector_grant_patch(client, "admin", {"connectors": [{
                 "connector_id": connector_id, "permission_status": "enabled",
-            }]}).status_code == 404
+            }]})
+            assert rejected.status_code == 404
+            assert rejected.json() == {"detail": {"code": "connector_not_found"}}
             assert client.get(personal_url).status_code == 404
             assert client.put(personal_url + "/enablement", json={"enabled": True}).status_code == 404
             assert client.get(admin_url).json()["publication_status"] == "unpublished"
         finally:
-            client.put(permissions_url, json={"connectors": [{
+            patch_connector_grants(client, "admin", {"connectors": [{
                 "connector_id": connector_id, "permission_status": "disabled",
             }]})
             client.delete(admin_url + "/publication")

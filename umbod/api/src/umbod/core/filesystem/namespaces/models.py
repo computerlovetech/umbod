@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 from typing import Literal, Self
 from uuid import UUID
 
@@ -39,6 +39,23 @@ class NamespaceGroupAccess(NamespaceModel):
         if not value.strip():
             raise ValueError("Group ID must not be blank")
         return value
+
+
+class NamespaceGroupAccessChange(NamespaceModel):
+    namespace_id: UUID
+    expected_revision: int = Field(strict=True, ge=1)
+    access: Literal["read", "read_write", "none"]
+
+
+class NamespaceGroupAccessFailure(StrEnum):
+    GROUP_INSTANCE_CHANGED = "group_instance_changed"
+    FILESYSTEM_POLICY_STALE = "filesystem_policy_stale"
+    FILESYSTEM_POLICY_CONFLICT = "filesystem_policy_conflict"
+    FILESYSTEM_POLICY_UNAVAILABLE = "filesystem_policy_unavailable"
+    STORAGE_UNAVAILABLE = "storage_unavailable"
+
+
+type NamespaceGroupAccessResult = Literal["applied"] | NamespaceGroupAccessFailure
 
 
 class SharedNamespaceDefinition(NamespaceModel):
@@ -107,6 +124,19 @@ class NamespaceGrant(NamespaceModel):
     recursive: Literal[True]
 
 
+_READ_PERMISSIONS = frozenset({Permission.DISCOVER, Permission.READ})
+_READ_WRITE_PERMISSIONS = _READ_PERMISSIONS | {Permission.WRITE, Permission.DELETE}
+
+
+def namespace_group_grant(
+    node_id: NodeId, principal: Principal, access: Literal["read", "read_write"],
+) -> NamespaceGrant:
+    return NamespaceGrant(
+        node_id=node_id, principal=principal, recursive=True,
+        permissions=_READ_WRITE_PERMISSIONS if access == "read_write" else _READ_PERMISSIONS,
+    )
+
+
 class NamespacePolicy(NamespaceModel):
     id: UUID
     root_node_id: NodeId
@@ -134,7 +164,7 @@ class NamespacePolicy(NamespaceModel):
         for grant in self.grants:
             if grant.node_id != self.root_node_id or grant.principal.type != PrincipalType.GROUP or grant.principal.issuer != self.issuer or not grant.principal.id.strip() or grant.recursive is not True:
                 raise ValueError("Invalid namespace grant")
-            if grant.permissions not in ({Permission.DISCOVER, Permission.READ}, {Permission.DISCOVER, Permission.READ, Permission.WRITE, Permission.DELETE}):
+            if grant.permissions not in (_READ_PERMISSIONS, _READ_WRITE_PERMISSIONS):
                 raise ValueError("Invalid namespace permissions")
         return self
 

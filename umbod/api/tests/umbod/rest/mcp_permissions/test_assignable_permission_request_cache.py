@@ -2,6 +2,7 @@ from collections import Counter
 
 import pytest
 
+from tests.support.connector_grant_http import patch_connector_grants
 from tests.umbod.rest.mcp_permissions.assignable_support import (
     AdminPermissionHttp,
     assert_shared_targets,
@@ -126,15 +127,13 @@ def test_permission_mutation_does_not_use_assignable_targets_cached_provider(
     app.dependency_overrides[get_assignable_permission_catalog] = reject_cached_catalog
     app.dependency_overrides[get_prepared_assignable_catalogs] = reject_prepared_reads
     app.dependency_overrides[get_assignable_read_state] = reject_prepared_reads
-    response = client.put("/api/admin/permissions/groups/readers/permissions", json={
+    patch_connector_grants(client, "readers", {
         "connectors": [],
         "capabilities": [{
             "connector_id": "shared", "capability_kind": "tool",
             "capability_key": "read_0", "permission_status": "disabled",
         }],
     })
-    assert response.status_code == 200, response.text
-    assert response.json() == {"status": "applied", "group_id": "readers"}
 
     counts.reset()
     group = client.get(

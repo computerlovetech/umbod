@@ -2,7 +2,7 @@ import { InMemoryNamespaceAdministration } from '../../../../../tests/support/fi
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import type { GroupPermissionSet } from '#lib/admin/group-permissions.js';
+import type { ConnectorPermissionWriteResult } from '#lib/admin/group-permissions.js';
 import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
 import WorkspaceTestHarness from './WorkspaceTestHarness.test-support.svelte';
 import { createWorkspace } from './workspace.test-support';
@@ -69,6 +69,31 @@ describe('persistent group permissions composition', () => {
   });
 
 
+  it('clears open skill details when the selected group changes', async (): Promise<void> => {
+    const { state, listSkills } = createWorkspace();
+    const skill = { source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Team skills', name: 'review', description: 'Review code.' };
+    listSkills.mockResolvedValueOnce({ group_id: 'a', groupInstance: null, items: [{ ...skill, granted: true }] });
+    listSkills.mockResolvedValueOnce({ group_id: 'b', groupInstance: null, items: [{ ...skill, granted: false }] });
+    try {
+      state.activate('skills', 'a');
+      component = mount(WorkspaceTestHarness, { target: document.body, props: { state, tab: 'skills' } });
+      const disclosure = (): HTMLButtonElement | null => document.querySelector('button[aria-label="Skills for Team skills"]');
+      await vi.waitFor(() => expect(disclosure()?.getAttribute('aria-expanded')).toBe('false'));
+      const openSkills = disclosure();
+      if (!openSkills) throw new Error('Missing Skills disclosure');
+      flushSync(() => openSkills.click());
+      expect(document.body.textContent).toContain('Review code.');
+      const readers = [...document.querySelectorAll<HTMLButtonElement>('aside[aria-label="Groups"] button')].find((button) => button.textContent?.includes('Readers'));
+      if (!readers) throw new Error('Missing Readers group');
+      flushSync(() => readers.click());
+      expect(document.body.textContent).not.toContain('Review code.');
+      await vi.waitFor(() => expect(disclosure()?.getAttribute('aria-expanded')).toBe('false'));
+      expect(document.body.textContent).toContain('0 / 1 stored grants');
+    } finally {
+      state.dispose();
+    }
+  });
+
   it('retains local namespace access across tab remounts and guards hidden drafts through the real sidebar', async (): Promise<void> => {
     const api = new InMemoryNamespaceAdministration([], ['a', 'b']);
     await api.create({ name: 'Research', groups: [] });
@@ -119,9 +144,9 @@ describe('persistent group permissions composition', () => {
   });
 
   it('reconciles a save after its form unmounts on a tab change', async (): Promise<void> => {
-    let complete!: (value: GroupPermissionSet) => void;
-    const save = vi.fn((): Promise<GroupPermissionSet> => new Promise((resolve) => { complete = resolve; }));
-    const { state } = createWorkspace({ save });
+    let complete!: (value: ConnectorPermissionWriteResult) => void;
+    const save = vi.fn((): Promise<ConnectorPermissionWriteResult> => new Promise((resolve) => { complete = resolve; }));
+    const { state, detail } = createWorkspace({ save });
     const inputs = new SvelteMap<string, GroupPermissionsTab>([['tab', 'connectors']]);
     state.activate('connectors');
     await vi.waitFor(() => expect(state.connectors?.editorStatus).toBe('ready'));
@@ -135,7 +160,8 @@ describe('persistent group permissions composition', () => {
     state.activate('filesystem');
     inputs.set('tab', 'filesystem');
     await settle();
-    complete({ groupId: 'a', connectorIds: ['reports'], capabilities: [] });
+    detail.mockResolvedValueOnce({ groupId: 'a', groupInstance: 'instance-a', connectorIds: ['reports'], capabilities: [] });
+    complete('saved');
     await settle();
     state.activate('connectors');
     inputs.set('tab', 'connectors');

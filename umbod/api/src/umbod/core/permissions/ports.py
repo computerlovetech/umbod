@@ -1,9 +1,12 @@
-from typing import Protocol
+from typing import Literal, Protocol
 
 from umbod.core.groups import GroupInstance
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
     ConnectorCapabilityRef,
+    ConnectorPermissionPatch,
+    ConnectorPermissionPatchFailure,
+    ConnectorPermissionPatchResult,
     GroupPermissionSet,
     GroupPermissionSummary,
     UpdateGroupPermissionsRequest,
@@ -16,6 +19,23 @@ class GroupPermissionLookup(Protocol):
 
 class GroupInstancePermissionReader(Protocol):
     async def read_for_group_instance(self, group: GroupInstance) -> GroupPermissionSet: ...
+
+
+class ExistingGroupPermissionPatcher(Protocol):
+    async def patch_existing_group(
+        self, group: GroupInstance, patch: ConnectorPermissionPatch
+    ) -> ConnectorPermissionPatchResult: ...
+
+
+type ConnectorPermissionPatchWriteResult = Literal[
+    "changed", "unchanged", ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
+]
+
+
+class ExistingGroupPermissionPatchStore(Protocol):
+    async def write_existing_group_permissions(
+        self, group: GroupInstance, patch: ConnectorPermissionPatch
+    ) -> ConnectorPermissionPatchWriteResult: ...
 
 
 class GroupPermissionReader(GroupPermissionLookup, Protocol):

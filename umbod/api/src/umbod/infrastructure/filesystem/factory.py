@@ -1,5 +1,7 @@
-from umbod.core.filesystem.namespaces import NamespaceService, NamespaceManagement, NamespaceManagementService
-from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
+from umbod.core.filesystem.namespaces import (
+    NamespaceGroupAccessPatcher, NamespaceManagement, NamespaceManagementService, NamespaceService,
+)
+from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceGroupAccessPatcher, DatabaseNamespaceRegistry
 
 from datetime import timedelta
 from typing import assert_never
@@ -43,6 +45,10 @@ def create_filesystem_namespaces(*, database: Database, resolver: FilesystemIden
 
 def create_filesystem_namespace_management(*, database: Database, issuer: str) -> NamespaceManagement:
     return NamespaceManagementService(DatabaseNamespaceRegistry(database), issuer)
+
+
+def create_namespace_group_access_patcher(*, database: Database, issuer: str) -> NamespaceGroupAccessPatcher:
+    return DatabaseNamespaceGroupAccessPatcher(database, issuer)
 
 
 def create_filesystem_homes(*, database: Database, resolver: FilesystemIdentityResolver) -> HomeService:

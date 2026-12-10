@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import type { ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
+import type { ConnectorPermissionTarget, GroupPermissionSnapshot } from '#lib/admin/group-permissions.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import type { GroupPermissionsLoader } from './group-permissions-loader';
 import {
@@ -21,7 +21,7 @@ const detail = (groupId: string, connectorIds: string[] = []): GroupPermissionSe
 const targets = (id: string): ConnectorPermissionTarget[] => [{ id, displayName: id, description: '', capabilities: [] }];
 
 class ControllableLoader implements GroupPermissionsLoader {
-  groups = new Map<string, GroupPermissionSet>();
+  groups = new Map<string, GroupPermissionSnapshot>();
   targetValue = targets('target');
   groupCalls: string[] = [];
   targetCalls = 0;
@@ -96,7 +96,7 @@ describe('unavailable saved connector grants', () => {
 
   test('lazily loads metadata after selection and tolerates lookup failure', async (): Promise<void> => {
     const loader = new ControllableLoader();
-    loader.groups.set('a', detail('a', ['unknown']));
+    loader.groups.set('a', { ...detail('a', ['unknown']), groupInstance: 'instance-a' });
     const summaries = vi.spyOn(loader, 'loadConnectorSummaries').mockRejectedValue(new Error('Unavailable'));
     const state = new GroupPermissionsState(data(['a']), null, null, loader);
     expect(summaries).not.toHaveBeenCalled();

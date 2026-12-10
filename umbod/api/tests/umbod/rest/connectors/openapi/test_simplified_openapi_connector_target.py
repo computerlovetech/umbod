@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -166,14 +167,11 @@ def test_reimport_with_connector_permission_reconciles_catalog_and_preserves_gra
     )
     _import(client, connector_id, first)
     _enable_operations(client, connector_id, ("stable", "removed"))
-    grant = client.put(
-        "/api/admin/permissions/groups/engineering/permissions",
-        json={
-            "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
-            "capabilities": [],
-        },
-    )
-    assert grant.status_code == 200
+    register_group(client, "engineering")
+    patch_connector_grants(client, "engineering", {
+        "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
+        "capabilities": [],
+    })
     replacement = _document(
         ("stable", "get", "/stable", "Updated stable", "Updated description"),
         ("new", "post", "/new", "New", "New operation"),
@@ -224,21 +222,18 @@ def test_permission_conflict_rejects_removal_without_changing_current_catalog(
     connector_id = _create_connector(client)
     original = _document(("readItems", "get", "/items", "Read", "Reads items"))
     _import(client, connector_id, original)
-    grant = client.put(
-        "/api/admin/permissions/groups/engineering/permissions",
-        json={
-            "connectors": [],
-            "capabilities": [
-                {
-                    "connector_id": connector_id,
-                    "capability_kind": "tool",
-                    "capability_key": "readItems",
-                    "permission_status": "enabled",
-                }
-            ],
-        },
-    )
-    assert grant.status_code == 200
+    register_group(client, "engineering")
+    patch_connector_grants(client, "engineering", {
+        "connectors": [],
+        "capabilities": [
+            {
+                "connector_id": connector_id,
+                "capability_kind": "tool",
+                "capability_key": "readItems",
+                "permission_status": "enabled",
+            }
+        ],
+    })
 
     conflict = client.post(
         f"/api/admin/connectors/openapi/{connector_id}/imports",
@@ -297,21 +292,18 @@ def test_permission_availability_requires_publication_activation_and_grant(
     if case.published:
         _set_publication(client, connector_id, True)
     if case.permitted:
-        response = client.put(
-            "/api/admin/permissions/groups/engineering/permissions",
-            json={
-                "connectors": [],
-                "capabilities": [
-                    {
-                        "connector_id": connector_id,
-                        "capability_kind": "tool",
-                        "capability_key": "readItems",
-                        "permission_status": "enabled",
-                    }
-                ],
-            },
-        )
-        assert response.status_code == 200
+        register_group(client, "engineering")
+        patch_connector_grants(client, "engineering", {
+            "connectors": [],
+            "capabilities": [
+                {
+                    "connector_id": connector_id,
+                    "capability_kind": "tool",
+                    "capability_key": "readItems",
+                    "permission_status": "enabled",
+                }
+            ],
+        })
 
     targets = client.get(
         "/api/admin/permissions/assignable-targets",

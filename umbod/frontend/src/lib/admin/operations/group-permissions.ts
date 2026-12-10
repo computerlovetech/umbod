@@ -1,8 +1,8 @@
 import { type BrowserOperations } from './contracts';
 
-import { deletePermissionGroup, registerPermissionGroup, updateGroupPermissions } from '#lib/admin/group-permissions-api.js';
+import { deletePermissionGroup, registerPermissionGroup } from '#lib/admin/group-permissions-api.js';
 
-import { parseGroupIdFormValue, parsePermissionSetFormValue } from '#lib/admin/group-permissions-forms.js';
+import { parseGroupIdFormValue } from '#lib/admin/group-permissions-forms.js';
 export type {
   ConnectorCapability,
   ConnectorPermissionTarget,
@@ -11,8 +11,7 @@ export type {
   GroupPermissionSet,
   GroupPermissionToolRef,
   GroupPermissionsActionResult,
-  GroupPermissionsPageData,
-  SaveGroupPermissionsResult
+  GroupPermissionsPageData
 } from '#lib/admin/group-permissions.js';
 
 export const groupPermissionsOperations: BrowserOperations = {
@@ -34,20 +33,5 @@ export const groupPermissionsOperations: BrowserOperations = {
     }
 
     return deletePermissionGroup(api.groupPermissions, groupId);
-  },
-
-  saveGroupPermissions: async (api, data) => {
-    const groupId = parseGroupIdFormValue(data.get('groupId'));
-
-    if (groupId === null) {
-      return { status: 'rejected', groupId: '', message: 'Group value is required' };
-    }
-
-    try {
-      const permissionSet = parsePermissionSetFormValue(data.get('permissionSet'), groupId);
-      return updateGroupPermissions(api.groupPermissions, groupId, permissionSet);
-    } catch {
-      return { status: 'rejected', groupId, message: 'Permission changes are invalid' };
-    }
   }
 };

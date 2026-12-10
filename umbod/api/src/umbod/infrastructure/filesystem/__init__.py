@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from .factory import (
         create_filesystem_namespaces,
         create_filesystem_namespace_management,
+        create_namespace_group_access_patcher,
         create_filesystem_homes,
         create_filesystem_access,
         create_filesystem_browsing,
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 __all__ = [
     "create_filesystem_namespaces",
     "create_filesystem_namespace_management",
+    "create_namespace_group_access_patcher",
     "create_filesystem_homes",
     "create_filesystem_access",
     "create_filesystem_browsing",
@@ -56,6 +58,7 @@ _EXPORTS: dict[str, str] = {
     "FilesystemConfig": ".config",
     "create_filesystem_namespaces": ".factory",
     "create_filesystem_namespace_management": ".factory",
+    "create_namespace_group_access_patcher": ".factory",
     "create_filesystem_homes": ".factory",
     "create_filesystem_access": ".factory",
     "create_filesystem_browsing": ".factory",

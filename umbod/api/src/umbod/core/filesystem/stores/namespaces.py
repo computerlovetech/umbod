@@ -1,21 +1,40 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Self, cast
+from typing import Literal, Self, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import ConfigDict, model_validator
 
 from umbod.proxies import Model
+from umbod.core.groups.models import GroupInstance
+from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.groups.stores.schema import GROUP_ID, GROUP_TABLE
 from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQuery, Equals, Field, KeyCodec, NoFilter, PersistenceDecodingError, PydanticJsonCodec, Query, ReadSession, RowCodec, Table, TableIdentity, TextCodec, TransactionMode, Unordered, UpsertCommand
 
-from ..errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
+from ..errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable, StorageFailure
 from ..authorization import PermissionDenied
 from ..errors import MissingNode, NameCollision
 from ..homes.models import HomeBinding
-from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, NoOwnership, Ownership, Permission, Principal, PrincipalType, RootParent, SYSTEM_ROOT_OWNER, UnspecifiedContentType
+from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, NoOwnership, Ownership, Principal, PrincipalType, RootParent, SYSTEM_ROOT_OWNER, UnspecifiedContentType
 from ..namespace import ROOT_ID, updated_details
-from ..namespaces.models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDeletionResult, NamespaceDetails, NamespaceGrant, NamespaceGroupAccess, NamespacePolicy, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView, UnknownNamespaceGroup
+from ..namespaces.models import (
+    CreateSharedNamespace,
+    DeleteSharedNamespace,
+    NamespaceDeletionResult,
+    NamespaceDetails,
+    NamespaceGrant,
+    NamespaceGroupAccess,
+    NamespaceGroupAccessChange,
+    NamespaceGroupAccessFailure,
+    NamespaceGroupAccessResult,
+    NamespacePolicy,
+    NamespaceWriteResult,
+    SaveSharedNamespace,
+    SaveSharedNamespaceDescription,
+    SharedNamespaceView,
+    UnknownNamespaceGroup,
+    namespace_group_grant,
+)
 from .access_control import SessionAccessControl
 from .discovery_events import append_discovery_changed
 from .homes import HOME_TABLE, SessionHomes
@@ -159,6 +178,56 @@ def _updated_namespace_metadata(
     return NodeMetadata(content_type=node.metadata.content_type, attributes=attributes)
 
 
+def _replace_group_grant(
+    policy: NamespacePolicy, group_id: str, access: Literal["read", "read_write", "none"],
+) -> tuple[NamespaceGrant, ...]:
+    principal = Principal(type=PrincipalType.GROUP, issuer=policy.issuer, id=group_id)
+    replacement = () if access == "none" else (namespace_group_grant(policy.root_node_id, principal, access),)
+    for index, grant in enumerate(policy.grants):
+        if grant.principal == principal:
+            return policy.grants[:index] + replacement + policy.grants[index + 1:]
+    return policy.grants + replacement
+
+
+class DatabaseNamespaceGroupAccessPatcher:
+    def __init__(self, database: Database, issuer: str) -> None:
+        self._database = database
+        self._issuer = issuer
+
+    async def patch_group_access(
+        self, group: GroupInstance, command: NamespaceGroupAccessChange,
+    ) -> NamespaceGroupAccessResult:
+        try:
+            async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
+                if await read_group_instance(session, group.group_id) != group:
+                    return NamespaceGroupAccessFailure.GROUP_INSTANCE_CHANGED
+                return await self._patch_policy(session, group.group_id, command)
+        except PolicyRevisionConflict:
+            return NamespaceGroupAccessFailure.FILESYSTEM_POLICY_STALE
+        except PolicyUnavailable:
+            return NamespaceGroupAccessFailure.FILESYSTEM_POLICY_UNAVAILABLE
+        except StorageFailure:
+            return NamespaceGroupAccessFailure.STORAGE_UNAVAILABLE
+
+    async def _patch_policy(
+        self, session: DatabaseSession, group_id: str, command: NamespaceGroupAccessChange,
+    ) -> NamespaceGroupAccessResult:
+        if not self._issuer.strip():
+            return NamespaceGroupAccessFailure.FILESYSTEM_POLICY_UNAVAILABLE
+        try:
+            policies = await namespace_policies(session)
+        except PersistenceDecodingError:
+            raise PolicyUnavailable() from None
+        policy = _find_shared_policy(policies, command.namespace_id, self._issuer, command.expected_revision)
+        if isinstance(policy, _SharedNamespaceMissing):
+            return NamespaceGroupAccessFailure.FILESYSTEM_POLICY_CONFLICT
+        await verified_shared_root(SessionNamespace(session), policy, policies)
+        grants = _replace_group_grant(policy, group_id, command.access)
+        if grants != policy.grants:
+            await persist_policy(session, policy.model_copy(update={"grants": grants, "revision": policy.revision + 1}))
+        return "applied"
+
+
 class DatabaseNamespaceRegistry:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -203,7 +272,10 @@ class DatabaseNamespaceRegistry:
     def _policy(self, view: SharedNamespaceView, issuer: str) -> NamespacePolicy:
         return NamespacePolicy(
             id=view.id, root_node_id=view.root_node_id, name=view.name, kind="shared", issuer=issuer, revision=view.revision, owners=frozenset(),
-            grants=tuple(NamespaceGrant(node_id=view.root_node_id, principal=Principal(type=PrincipalType.GROUP, issuer=issuer, id=group.group_id), permissions={Permission.DISCOVER, Permission.READ, *({Permission.WRITE, Permission.DELETE} if group.access == "read_write" else set())}, recursive=True) for group in view.groups),
+            grants=tuple(
+                namespace_group_grant(view.root_node_id, Principal(type=PrincipalType.GROUP, issuer=issuer, id=group.group_id), group.access)
+                for group in view.groups
+            ),
         )
 
     async def _create_container(self, session: DatabaseSession) -> NodeId:

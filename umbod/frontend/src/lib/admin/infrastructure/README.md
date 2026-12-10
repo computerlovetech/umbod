@@ -13,5 +13,5 @@ description: "Browser transport, public runtime configuration and administration
 - [public-configuration.ts](./public-configuration.ts) — Validated public runtime configuration, including shared filesystem preview limits.
 - [public-configuration.test.ts](./public-configuration.test.ts) — Configuration validation tests.
 - [schema.ts](./schema.ts) — Shared validation helpers.
-- [transport.ts](./transport.ts) — Authenticated JSON, multipart and raw-File transport, validated strong opaque conditional headers and header responses.
+- [transport.ts](./transport.ts) — Authenticated JSON, multipart and raw-File transport with validated conditional headers and response header extraction.
 - [transport.spec.ts](./transport.spec.ts) — Transport tests.

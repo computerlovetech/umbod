@@ -4,6 +4,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from tests.support.connector_grant_http import patch_connector_grants
 from conftest import RuntimeEndpoints
 
 
@@ -46,7 +47,6 @@ def personal_policy_client(
         assert created.json()["credential_configured"] is False
         connector_id = created.json()["connector_id"]
         admin_url = f"/api/admin/connectors/mcp/{connector_id}"
-        permissions_url = "/api/admin/mcp-permissions/groups/admin/permissions"
         try:
             setup_url = admin_url + "/personal-oauth/setup"
             setup = client.get(setup_url).json()
@@ -55,9 +55,9 @@ def personal_policy_client(
             assert validated.json()["state"]["status"] == "validated"
             assert CLIENT_SECRET not in validated.text
             assert client.put(admin_url + "/publication").status_code == 200
-            assert client.put(permissions_url, json={"connectors": [{
+            patch_connector_grants(client, "admin", {"connectors": [{
                 "connector_id": connector_id, "permission_status": "enabled",
-            }]}).status_code == 200
+            }]})
             yield client, connector_id
         finally:
             permissions = client.get(
@@ -72,11 +72,10 @@ def personal_policy_client(
                 "permission_status": "disabled",
             } for grant in permissions.json()["grants"]
                 if (resource := grant["resource"])["connector_id"] == connector_id]
-            if retained:
-                assert client.put(permissions_url, json={"capabilities": retained}).status_code == 200
-            assert client.put(permissions_url, json={"connectors": [{
-                "connector_id": connector_id, "permission_status": "disabled",
-            }]}).status_code == 200
+            patch_connector_grants(client, "admin", {
+                "capabilities": retained,
+                "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
+            })
             assert client.delete(admin_url + "/publication").status_code == 200
             assert client.delete(admin_url).status_code == 204
 

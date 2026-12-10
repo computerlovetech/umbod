@@ -2,11 +2,14 @@ from messaging.events import McpGroupPermissionChanged
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.groups import GroupInstance, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.groups.stores.registration import register_group_in_session
 from umbod.core.connectors.portable.managed.pinned_source import require_managed_permission_target
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
+    ConnectorPermissionPatch,
+    ConnectorPermissionPatchFailure,
     ConnectorPermissionUpdate,
     GroupPermissionSet,
     GroupPermissionSummary,
@@ -14,6 +17,7 @@ from umbod.core.permissions.domain import (
     _capability_sort_key,
 )
 from umbod.core.permissions.grants import permission_set_from_grants
+from umbod.core.permissions.ports import ConnectorPermissionPatchWriteResult
 from umbod.core.permissions.stores.grant_reader import resolve_connector_group_grant_reader
 from umbod.core.permissions.stores.reads import read_connector_capabilities, read_connector_ids
 from umbod.core.permissions.stores.schema import (
@@ -100,10 +104,31 @@ class GroupPermissionStoreService:
         request: UpdateGroupPermissionsRequest,
     ) -> None:
         await register_group_in_session(session, request.group_id)
-        for connector in request.connectors:
-            await self._update_connector_permission(session, request.group_id, connector)
-        for capability in request.capabilities:
-            await self._update_capability_permission(session, request.group_id, capability)
+        await self._apply_patch(
+            session, request.group_id, ConnectorPermissionPatch(request.connectors, request.capabilities)
+        )
+
+    async def write_existing_group_permissions(
+        self, group: GroupInstance, patch: ConnectorPermissionPatch
+    ) -> ConnectorPermissionPatchWriteResult:
+        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            if await read_group_instance(session, group.group_id) != group:
+                return ConnectorPermissionPatchFailure.GROUP_INSTANCE_CHANGED
+            previous = await self.list_group_permissions_in_session(session, group.group_id)
+            await self._apply_patch(session, group.group_id, patch)
+            current = await self.list_group_permissions_in_session(session, group.group_id)
+            if previous == current:
+                return "unchanged"
+            await _append_permission_changes(session, previous, current)
+            return "changed"
+
+    async def _apply_patch(
+        self, session: DatabaseSession, group_id: str, patch: ConnectorPermissionPatch
+    ) -> None:
+        for connector in patch.connectors:
+            await self._update_connector_permission(session, group_id, connector)
+        for capability in patch.capabilities:
+            await self._update_capability_permission(session, group_id, capability)
 
     async def _update_connector_permission(
         self,

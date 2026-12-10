@@ -44,7 +44,7 @@ async def test_running_skill_sources_reject_unsupported_access_before_persisting
 
 
 @pytest.mark.asyncio
-async def test_running_skill_grants_require_admin_and_read_a_shared_registered_group(
+async def test_running_skill_grant_token_can_be_used_by_admin_across_workers(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = f" Kind/skill-grants/{uuid4().hex} "
@@ -53,19 +53,134 @@ async def test_running_skill_grants_require_admin_and_read_a_shared_registered_g
     admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
     secondary = os.environ["UMBOD_TEST_API_B_BASE_URL"]
-    endpoint = secondary + "/api/admin/permissions/skill-grants"
-    async with httpx.AsyncClient(base_url=runtime_endpoints.api_base_url, timeout=10) as api:
+    catalogue = secondary + "/api/admin/permissions/skill-grants"
+    grants = "/api/admin/permissions/group-grants"
+    command = {
+        "operation": "revoke",
+        "resource": {"kind": "skill", "source_id": str(uuid4()), "name": "unpublished"},
+        "action": "use",
+    }
+    async with httpx.AsyncClient(
+        base_url=runtime_endpoints.api_base_url, timeout=10
+    ) as api:
         registered = await api.post(groups, json=group, headers=admin)
         assert registered.status_code == 204
         try:
-            visible = await api.get(endpoint, params=group, headers=admin)
+            visible = await api.get(catalogue, params=group, headers=admin)
             assert visible.status_code == 200
             assert visible.headers["Cache-Control"] == "no-store"
             assert visible.json() == {"group_id": group_id, "items": []}
-            assert (await api.get(endpoint, params=group)).status_code == 401
+            instance = {"Group-Instance": visible.headers["Group-Instance"]}
+            assert (await api.get(catalogue, params=group)).status_code == 401
             assert (
-                await api.get(endpoint, params=group, headers=member)
+                await api.get(catalogue, params=group, headers=member)
             ).status_code == 403
+
+            applied = await api.patch(
+                grants, params=group, json=command, headers={**admin, **instance}
+            )
+            assert applied.status_code == 204
+            assert applied.headers["Cache-Control"] == "no-store"
+            denied = await api.patch(
+                grants, params=group, json=command, headers={**member, **instance}
+            )
+            assert denied.status_code == 403
+            assert denied.headers["Cache-Control"] == "no-store"
         finally:
             removed = await api.request("DELETE", groups, json=group, headers=admin)
             assert removed.status_code == 204
+
+        stale = await api.patch(
+            secondary + grants,
+            params=group,
+            json=command,
+            headers={**admin, **instance},
+        )
+        assert stale.status_code == 409
+        assert stale.json() == {"detail": {"code": "group_instance_changed"}}
+
+
+@pytest.mark.asyncio
+async def test_running_group_patch_updates_shared_namespace_through_another_worker(
+    runtime_endpoints: RuntimeEndpoints,
+) -> None:
+    group_id = f"Kind namespace group {uuid4().hex}"
+    namespace_name = f"Kind shared namespace {uuid4().hex}"
+    group = {"group_id": group_id}
+    groups = "/api/admin/groups"
+    namespaces = "/api/admin/filesystem/namespaces"
+    grants = "/api/admin/permissions/group-grants"
+    secondary = os.environ["UMBOD_TEST_API_B_BASE_URL"]
+    admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
+    async with httpx.AsyncClient(
+        base_url=runtime_endpoints.api_base_url, headers=admin, timeout=10
+    ) as api:
+        assert (await api.post(groups, json=group)).status_code == 204
+        try:
+            created = await api.post(
+                namespaces, json={"name": namespace_name, "groups": []}
+            )
+            assert created.status_code == 201
+            namespace = created.json()
+            try:
+                catalogue = await api.get(secondary + grants, params=group)
+                assert catalogue.status_code == 200
+                assert catalogue.json()["grants"] == []
+                instance = {"Group-Instance": catalogue.headers["Group-Instance"]}
+                access = {
+                    "operation": "set_namespace_access",
+                    "resource": {
+                        "kind": "filesystem_namespace",
+                        "namespace_id": namespace["id"],
+                    },
+                    "access": "read_write",
+                    "expected_revision": namespace["revision"],
+                }
+                changed = await api.patch(
+                    grants, params=group, json=access, headers=instance
+                )
+                assert changed.status_code == 204, changed.text
+                saved = await api.get(
+                    secondary + grants,
+                    params={**group, "resource_kind": "filesystem_namespace"},
+                )
+                assert saved.status_code == 200
+                assert {
+                    assignment["action"] for assignment in saved.json()["grants"]
+                } == {
+                    "discover",
+                    "read",
+                    "write",
+                    "delete",
+                }
+                cleared = await api.patch(
+                    secondary + grants,
+                    params=group,
+                    json={
+                        **access,
+                        "access": "none",
+                        "expected_revision": namespace["revision"] + 1,
+                    },
+                    headers=instance,
+                )
+                assert cleared.status_code == 204, cleared.text
+                assert (await api.get(grants, params=group)).json()["grants"] == []
+            finally:
+                details = await api.get(namespaces)
+                assert details.status_code == 200
+                (current,) = (
+                    item
+                    for item in details.json()["namespaces"]
+                    if item["id"] == namespace["id"]
+                )
+                deleted = await api.request(
+                    "DELETE",
+                    f"{namespaces}/{namespace['id']}",
+                    json={
+                        "expected_revision": current["revision"],
+                        "expected_root_revision": current["root_revision"],
+                    },
+                )
+                assert deleted.status_code == 204
+        finally:
+            assert (await api.request("DELETE", groups, json=group)).status_code == 204

@@ -4,6 +4,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from tests.support.connector_grant_http import patch_connector_grants
 from conftest import RuntimeEndpoints
 
 
@@ -24,12 +25,7 @@ def test_shared_group_dot_segment_ids_use_body_and_query_operations(
             )
             assert permissions.status_code == 200, permissions.text
             assert permissions.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
-            updated = client.put(
-                "/api/admin/permissions/group-permissions",
-                params={"group_id": group_id},
-                json={"connectors": [{"connector_id": "unused", "permission_status": "disabled"}]},
-            )
-            assert updated.status_code == 200, updated.text
+            patch_connector_grants(client, group_id, {"connectors": [{"connector_id": "unused", "permission_status": "disabled"}]})
         finally:
             removed = client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
             assert removed.status_code == 204, removed.text
@@ -88,21 +84,19 @@ def test_legacy_group_registration_uses_shared_catalogue_with_independent_connec
             catalogue = client.get(groups_path)
             assert catalogue.status_code == 200, catalogue.text
             assert registered_group(group_id) in catalogue.json()["groups"]
-            assigned = client.put(connector_group_path + "/permissions", json={
+            patch_connector_grants(client, group_id, {
                 "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
             })
-            assert assigned.status_code == 200, assigned.text
             blocked = client.delete(groups_path + "/" + group_id)
             assert blocked.status_code == 409, blocked.text
             policy = client.get("/api/admin/filesystem/namespaces")
             assert policy.status_code == 200, policy.text
             assert policy.json() == original_policy.json()
         finally:
-            cleared = client.put(connector_group_path + "/permissions", json={
+            patch_connector_grants(client, group_id, {
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             })
             removed = client.delete(groups_path + "/" + group_id)
-            assert cleared.status_code == 200, cleared.text
             assert removed.status_code == 204, removed.text
 
 

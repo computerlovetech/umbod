@@ -8,9 +8,9 @@ description: Personal and shared namespace contracts and caller or administrator
 
 - [__init__.py](./__init__.py) — Public namespace contracts and services.
 - [models.py](./models.py) — Namespace authority, shared namespace management commands, and write and deletion outcomes.
-- [ports.py](./ports.py) — Registry persistence and namespace management boundaries.
+- [ports.py](./ports.py) — Registry persistence, whole-namespace management, and single-group bundle patching.
 - [service.py](./service.py) — Caller discovery and issuer-bound management using coherent policy and root metadata projections.
 
 # Related links
 
-- [Namespace store](../stores/namespaces.py) — Serialized shared-database registry, empty namespace deletion, and home adoption.
+- [Namespace store](../stores/namespaces.py) — Serialized namespace writes, exact group-instance guards, and home adoption.

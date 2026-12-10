@@ -1,3 +1,4 @@
+from tests.support.connector_grant_http import patch_connector_grants_async
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
@@ -234,9 +235,7 @@ async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
     )
     assert description.status_code == 200
     assert (await admin.post("/api/admin/mcp-permissions/groups/engineering")).status_code == 200
-    permissions = await admin.put(
-        "/api/admin/mcp-permissions/groups/engineering/permissions",
-        json={
+    await patch_connector_grants_async(admin, "engineering", {
             "connectors": [
                 {"connector_id": connector.connector_id, "permission_status": "enabled"}
             ],
@@ -248,9 +247,7 @@ async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
                     "permission_status": "enabled",
                 }
             ],
-        },
-    )
-    assert permissions.status_code == 200
+        })
     return connector
 
 

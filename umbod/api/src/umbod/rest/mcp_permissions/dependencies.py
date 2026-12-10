@@ -4,7 +4,7 @@ from fastapi import Depends, HTTPException
 
 from umbod.core.activation import ActivationStore
 from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
-from umbod.core.administrator.ports import AdministratorGrantReader
+from umbod.core.administrator.ports import AdministratorGrantSnapshotReader
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
@@ -47,7 +47,7 @@ async def get_administrator_grant_reader(
     factories: Annotated[
         ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
     ],
-) -> AdministratorGrantReader:
+) -> AdministratorGrantSnapshotReader:
     runtime = factories.persistence_runtime
     try:
         await runtime.readiness.ensure_ready()

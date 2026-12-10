@@ -108,7 +108,7 @@ def test_openapi_and_docs_use_canonical_mount_prefix(
     ("GET", ""), ("GET", "/"),
     ("GET", "/users"), ("GET", "/docs"), ("GET", "/openapi.json"),
     ("POST", "/mcp-permissions/groups/legacy"),
-    ("PUT", "/mcp-permissions/groups/legacy/permissions"),
+    ("PATCH", "/permissions/group-grants?group_id=legacy"),
     ("PATCH", "/connectors/openapi/legacy"),
     ("DELETE", "/mcp-permissions/groups/legacy"),
 ])

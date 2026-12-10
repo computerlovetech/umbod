@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.connector_permissions import connector_permissions_from_assignments, permission_grants
 from tests.support.connector_plugins import TestConnectorPlugin
 from umbod.core.permissions.domain import (
@@ -93,6 +94,7 @@ class ApplicationPermissionGroupsDsl:
         assert group_id in _visible_group_ids(self.registry.listing)
 
     def grant_permissions_to_new_group(self, group_id: str, tool: ConnectorToolRef) -> None:
+        self.register_empty_group(group_id)
         result = self.permissions.update_group_permissions(
             permission_grants(group_id, (tool.connector_id,), (tool.as_capability(),))
         )
@@ -144,6 +146,7 @@ class ApplicationPermissionGroupsDsl:
     def deletion_is_rejected_for_group_with_connector_permission(
         self, group_id: str, connector_id: str
     ) -> None:
+        self.register_empty_group(group_id)
         self.permissions.update_group_permissions(permission_grants(group_id, (connector_id,), ()))
 
         result = self.registry.deletion.delete_permission_group(group_id)
@@ -157,6 +160,7 @@ class ApplicationPermissionGroupsDsl:
     def deletion_is_rejected_for_group_with_tool_permission(
         self, group_id: str, tool: ConnectorToolRef
     ) -> None:
+        self.register_empty_group(group_id)
         self.permissions.update_group_permissions(permission_grants(group_id, (), (tool.as_capability(),)))
 
         result = self.registry.deletion.delete_permission_group(group_id)
@@ -170,6 +174,7 @@ class ApplicationPermissionGroupsDsl:
     def mcp_runtime_reflects_permission_changes(
         self, group_id: str, tool: ConnectorToolRef, tool_name: str
     ) -> None:
+        self.register_empty_group(group_id)
         self.permissions.update_group_permissions(permission_grants(group_id, (), (tool.as_capability(),)))
         self.runtime.reload_permissions()
 
@@ -179,6 +184,7 @@ class ApplicationPermissionGroupsDsl:
         self, empty_group_id: str, permission_group_id: str, tool: ConnectorToolRef
     ) -> None:
         self.register_empty_group(empty_group_id)
+        self.register_empty_group(permission_group_id)
         self.permissions.update_group_permissions(
             permission_grants(permission_group_id, (), (tool.as_capability(),))
         )
@@ -247,15 +253,10 @@ class FastApiPermissionGroupDriver:
             }
             for update in request.capabilities
         ]
-        response = self.client.put(
-            f"/api/admin/permissions/groups/{request.group_id}/permissions",
-            json={"connectors": connectors, "capabilities": capabilities},
+        patch_connector_grants(
+            self.client, request.group_id, {"connectors": connectors, "capabilities": capabilities},
         )
-        if response.status_code >= 400:
-            return PermissionGroupChangeResult(
-                status="rejected", group_id=request.group_id, message=response.json().get("detail")
-            )
-        return _permission_group_change_result(response.json())
+        return PermissionGroupChangeResult(status="applied", group_id=request.group_id, message=None)
 
 
 class FastApiPermissionGroupAuthorizationDriver:
@@ -323,7 +324,7 @@ def dsl(
     ],
     ids=[
         "register-empty-group",
-        "grant-registers-group-record",
+        "grant-to-registered-group",
         "delete-unused-group",
         "register-existing-idempotently",
         "distinct-group-values",

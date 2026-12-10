@@ -166,6 +166,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'create_filesystem_homes',
         'create_filesystem_namespaces',
         'create_filesystem_namespace_management',
+        'create_namespace_group_access_patcher',
         'create_filesystem_access',
         'create_filesystem_explorer',
         'create_filesystem_transactions',

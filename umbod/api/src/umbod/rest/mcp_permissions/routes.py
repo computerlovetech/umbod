@@ -16,16 +16,13 @@ from umbod.rest.mcp_permissions.dependencies import (
 )
 from umbod.rest.mcp_permissions.mappers import (
     assignable_permission_targets_response,
-    permission_change_or_not_found,
     permission_change_response,
-    update_group_permissions_request,
 )
 from umbod.rest.mcp_permissions.schemas import (
     AssignablePermissionTargetsResponse,
     GroupPermissionListResponse,
     GroupPermissionSummaryResponse,
     PermissionChangeResponse,
-    UpdateGroupPermissionsApiRequest,
 )
 from umbod.core.permissions import (
     AdminGroupPermissionManagement,
@@ -95,18 +92,3 @@ async def delete_permission_group(
         )
         raise HTTPException(status_code=409, detail=detail)
     return PermissionChangeResponse(status="applied", group_id=group_id)
-
-
-@router.put("/group-permissions", response_model_exclude_defaults=True)
-@router.put("/groups/{group_id}/permissions", response_model_exclude_defaults=True)
-async def update_group_permissions(
-    group_id: str,
-    request: UpdateGroupPermissionsApiRequest,
-    management: Annotated[
-        AdminGroupPermissionManagement, Depends(get_admin_group_permission_management)
-    ],
-) -> PermissionChangeResponse:
-    result = await management.update_group_permissions(
-        update_group_permissions_request(group_id, request)
-    )
-    return permission_change_or_not_found(result)

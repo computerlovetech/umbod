@@ -8,7 +8,7 @@ from umbod.core.filesystem.namespaces import (
     SaveSharedNamespaceDescription,
     SharedNamespaceView,
 )
-from umbod.core.groups.models import Group
+from umbod.core.groups.models import Group, GroupInstance
 from umbod.core.identity_directory.models import DirectoryScope
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
@@ -26,7 +26,12 @@ from .connector_configuration import (
     ReadConnectorConfiguration,
     UpsertConnectorConfiguration,
 )
-from .grant_assignments import GroupGrantAssignments, GrantSelection
+from .grant_assignments import (
+    AdministratorGrantWriteResult,
+    ExplicitGroupGrantAssignment,
+    GroupGrantAssignments,
+    GrantSelection,
+)
 from .models import (
     ConnectorInventoryEntry,
     ObservedUserMatches,
@@ -36,6 +41,7 @@ from .models import (
 )
 from .ports import (
     AdministratorGrantReader,
+    AdministratorGrantWriter,
     AssignableTargetReader,
     ConnectorInventory,
     GroupPermissionPatcher,
@@ -162,6 +168,32 @@ class AdministratorInspection:
     ) -> GroupGrantAssignments:
         self._access.require(principal)
         return await self._permissions.list_group_grants(group_id, selection)
+
+
+class AdministratorGrantChanges:
+    def __init__(
+        self, access: AdministratorAccess, writer: AdministratorGrantWriter
+    ) -> None:
+        self._access = access
+        self._writer = writer
+
+    async def grant(
+        self,
+        principal: AdministratorPrincipal,
+        group: GroupInstance,
+        assignment: ExplicitGroupGrantAssignment,
+    ) -> AdministratorGrantWriteResult:
+        self._access.require(principal)
+        return await self._writer.grant(group, assignment)
+
+    async def revoke(
+        self,
+        principal: AdministratorPrincipal,
+        group: GroupInstance,
+        assignment: ExplicitGroupGrantAssignment,
+    ) -> AdministratorGrantWriteResult:
+        self._access.require(principal)
+        return await self._writer.revoke(group, assignment)
 
 
 class AdministratorChanges:

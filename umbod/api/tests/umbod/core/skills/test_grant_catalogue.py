@@ -139,6 +139,7 @@ async def test_catalogue_keeps_last_approval_after_edits_without_showing_preview
     assert isinstance(result, SkillGrantCatalogue)
     assert result.model_dump(mode="json") == {
         "group_id": group.group_id,
+        "group_instance_id": group.instance_id,
         "items": [
             {
                 "source_id": str(source.id),

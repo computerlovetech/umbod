@@ -1,5 +1,5 @@
-from .models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDeletionResult, NamespaceDetails, NamespaceGroupAccess, NamespacePolicy, NamespaceSummary, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView, UnknownNamespaceGroup
-from .ports import NamespaceManagement, NamespaceRegistry
+from .models import CreateSharedNamespace, DeleteSharedNamespace, NamespaceDeletionResult, NamespaceDetails, NamespaceGroupAccess, NamespaceGroupAccessChange, NamespaceGroupAccessFailure, NamespaceGroupAccessResult, NamespacePolicy, NamespaceSummary, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView, UnknownNamespaceGroup
+from .ports import NamespaceGroupAccessPatcher, NamespaceManagement, NamespaceRegistry
 from .service import NamespaceManagementService, NamespaceService
 
-__all__ = ["CreateSharedNamespace", "DeleteSharedNamespace", "NamespaceDeletionResult", "NamespaceDetails", "NamespaceGroupAccess", "NamespacePolicy", "NamespaceSummary", "NamespaceWriteResult", "SaveSharedNamespace", "SaveSharedNamespaceDescription", "SharedNamespaceView", "UnknownNamespaceGroup", "NamespaceManagement", "NamespaceRegistry", "NamespaceManagementService", "NamespaceService"]
+__all__ = ["CreateSharedNamespace", "DeleteSharedNamespace", "NamespaceDeletionResult", "NamespaceDetails", "NamespaceGroupAccess", "NamespaceGroupAccessChange", "NamespaceGroupAccessFailure", "NamespaceGroupAccessPatcher", "NamespaceGroupAccessResult", "NamespacePolicy", "NamespaceSummary", "NamespaceWriteResult", "SaveSharedNamespace", "SaveSharedNamespaceDescription", "SharedNamespaceView", "UnknownNamespaceGroup", "NamespaceManagement", "NamespaceRegistry", "NamespaceManagementService", "NamespaceService"]

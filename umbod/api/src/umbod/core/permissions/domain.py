@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Literal
 
 from umbod.proxies import Model
@@ -94,6 +95,22 @@ class ConnectorPermissionUpdate:
 class CapabilityPermissionUpdate:
     capability: ConnectorCapabilityRef
     permission_status: PermissionStatus
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorPermissionPatch:
+    connectors: tuple[ConnectorPermissionUpdate, ...]
+    capabilities: tuple[CapabilityPermissionUpdate, ...]
+
+
+class ConnectorPermissionPatchFailure(StrEnum):
+    GROUP_INSTANCE_CHANGED = "group_instance_changed"
+    CONNECTOR_NOT_FOUND = "connector_not_found"
+    CONNECTOR_CAPABILITY_NOT_FOUND = "connector_capability_not_found"
+    STORAGE_UNAVAILABLE = "storage_unavailable"
+
+
+type ConnectorPermissionPatchResult = Literal["applied"] | ConnectorPermissionPatchFailure
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
+from re import fullmatch
 from uuid import uuid4
 
 import pytest
@@ -113,6 +114,7 @@ def test_group_grant_reads_return_only_selected_assignments_for_exact_id(
     assert response.status_code == 200
     assert response.json() == {"group_id": _GROUP, "resource_kind": selection or "all", "grants": expected}
     assert response.headers["cache-control"] == "no-store"
+    assert fullmatch(r"[0-9a-f]{32}", response.headers["Group-Instance"])
 
 
 @pytest.mark.parametrize("query", [{}, {"group_id": "team", "resource_kind": "invalid"}, {"group_id": "team", "resource_kind": ""}])
@@ -135,6 +137,7 @@ def test_group_grant_read_does_not_require_csrf_or_register_unknown_group(
 
     assert response.status_code == 200
     assert response.json() == {"group_id": "unknown", "resource_kind": "all", "grants": []}
+    assert "Group-Instance" not in response.headers
     assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
@@ -183,12 +186,21 @@ def test_group_grant_read_sanitizes_invalid_stored_capability_kind(
 
 
 @pytest.mark.parametrize("prefix", ["permissions", "mcp-permissions"])
-@pytest.mark.parametrize("suffix", ["group-permissions?group_id=team", "groups/team"])
-def test_legacy_group_permission_detail_reads_are_not_available(
-    grant_api: tuple[TestClient, Database], prefix: str, suffix: str,
+@pytest.mark.parametrize(
+    "method,suffix,expected",
+    [
+        ("GET", "group-permissions?group_id=team", 404),
+        ("GET", "groups/team", 405),
+        ("PUT", "group-permissions?group_id=team", 404),
+        ("PUT", "groups/team/permissions", 404),
+    ],
+)
+def test_retired_group_permission_routes_are_not_available(
+    grant_api: tuple[TestClient, Database], prefix: str, method: str, suffix: str,
+    expected: int,
 ) -> None:
     client, _ = grant_api
 
-    response = client.get(f"/api/admin/{prefix}/{suffix}", follow_redirects=False)
+    response = client.request(method, f"/api/admin/{prefix}/{suffix}", follow_redirects=False)
 
-    assert response.status_code == 405
+    assert response.status_code == expected

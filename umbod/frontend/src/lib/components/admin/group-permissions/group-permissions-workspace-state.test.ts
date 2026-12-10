@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { InMemoryNamespaceAdministration } from '../../../../../tests/support/filesystem/in-memory-namespace-administration';
 import { deferred } from '#lib/files/fixtures.test-support.js';
 import type { SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
-import type { GroupSkills } from '#lib/admin/skill-grants/domain/schemas.js';
+import type { GroupSkillCatalogue } from '#lib/admin/skill-grants/port.js';
 import { createWorkspace } from './workspace.test-support';
 
 describe('persistent group permissions state', (): void => {
@@ -33,8 +33,8 @@ describe('persistent group permissions state', (): void => {
 
   it('cannot show a late first-group response under the second group', async (): Promise<void> => {
     const { state, listSkills } = createWorkspace();
-    const first = deferred<GroupSkills>();
-    const second = deferred<GroupSkills>();
+    const first = deferred<GroupSkillCatalogue>();
+    const second = deferred<GroupSkillCatalogue>();
     listSkills.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     try {
       state.activate('skills', 'a');
@@ -42,11 +42,11 @@ describe('persistent group permissions state', (): void => {
       state.requestSelection('b');
       expect(firstSignal?.aborted).toBe(true);
       expect(state.skills.view).toEqual({ kind: 'loading', groupId: 'b' });
-      second.resolve({ group_id: 'b', items: [] });
+      second.resolve({ group_id: 'b', groupInstance: null, items: [] });
       await second.promise;
-      first.resolve({ group_id: 'a', items: [] });
+      first.resolve({ group_id: 'a', groupInstance: null, items: [] });
       await first.promise;
-      expect(state.skills.view).toEqual({ kind: 'ready', groupId: 'b', items: [] });
+      expect(state.skills.view).toEqual({ kind: 'ready', groupId: 'b', sources: [] });
       state.activate('connectors', 'b');
       expect(state.skills.view).toEqual({ kind: 'idle' });
       state.activate('skills', 'b');
@@ -58,7 +58,7 @@ describe('persistent group permissions state', (): void => {
 
   it('aborts and replaces the same-group read when the account changes', async (): Promise<void> => {
     const { state, listSkills } = createWorkspace();
-    const previous = deferred<GroupSkills>();
+    const previous = deferred<GroupSkillCatalogue>();
     listSkills.mockReturnValueOnce(previous.promise);
     try {
       state.observeAccountIdentity({ kind: 'hidden' });
@@ -68,10 +68,10 @@ describe('persistent group permissions state', (): void => {
       expect(oldSignal?.aborted).toBe(true);
       expect(listSkills).toHaveBeenCalledTimes(2);
       previous.resolve({
-        group_id: 'a', items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Old', name: 'old', description: 'Old session', granted: true }]
+        group_id: 'a', groupInstance: null, items: [{ source_id: '28e5381a-5e82-4caa-a404-67139d683335', source_label: 'Old', name: 'old', description: 'Old session', granted: true }]
       });
       await previous.promise;
-      expect(state.skills.view).toEqual({ kind: 'ready', groupId: 'a', items: [] });
+      expect(state.skills.view).toEqual({ kind: 'ready', groupId: 'a', sources: [] });
       state.activate('filesystem', 'a');
       state.observeAccountIdentity({ kind: 'hidden' });
       expect(listSkills).toHaveBeenCalledTimes(2);

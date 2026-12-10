@@ -113,11 +113,17 @@ export const updateGroupPermissionsRequestSchema = z.strictObject({
   }
 });
 
-export const updateGroupPermissionsResponseSchema = z.object({
-  status: z.string(),
-  group_id: nullishOptional(z.string()),
-  message: nullishOptional(z.string()),
-  clients_notified: z.boolean().optional()
+export const patchConnectorPermissionsRequestSchema = updateGroupPermissionsRequestSchema.safeExtend({
+  operation: z.literal('patch_connectors')
+});
+
+export const groupGrantSnapshotResponseSchema = z.object({
+  body: apiGroupGrantAssignmentsSchema,
+  headers: z.object({ 'Group-Instance': z.string().nullable() })
+});
+
+export const groupInstanceChangedErrorSchema = z.object({
+  detail: z.object({ code: z.literal('group_instance_changed') })
 });
 
 type ApiGroupGrantAssignments = z.infer<typeof apiGroupGrantAssignmentsSchema>;
@@ -125,7 +131,6 @@ export type ApiGroupPermissionSummary = z.infer<typeof apiGroupPermissionSummary
 export type ApiGroupPermissionsResponse = z.infer<typeof apiGroupPermissionsResponseSchema>;
 export type ApiAssignableTargetsResponse = z.infer<typeof apiAssignableTargetsResponseSchema>;
 export type UpdateGroupPermissionsRequest = z.infer<typeof updateGroupPermissionsRequestSchema>;
-export type UpdateGroupPermissionsResponse = z.infer<typeof updateGroupPermissionsResponseSchema>;
 
 export const groupPermissionCapabilityRefSchema = z.object({
   connectorId: z.string(),
@@ -165,6 +170,8 @@ export type GroupPermissionCapabilityRef = z.infer<typeof groupPermissionCapabil
 export type GroupPermissionToolRef = { connectorId: string; operationName: string };
 export type GroupPermissionSummary = z.infer<typeof groupPermissionSummarySchema>;
 export type GroupPermissionSet = z.infer<typeof groupPermissionSetSchema>;
+export type GroupPermissionSnapshot = GroupPermissionSet & { groupInstance?: string };
+export type ConnectorPermissionWriteResult = 'saved' | 'group_instance_changed';
 export type ConnectorCapability = z.infer<typeof connectorCapabilitySchema>;
 export type ConnectorTool = { operationName: string; label: string; description: string };
 export type ConnectorPermissionTarget = z.infer<typeof connectorPermissionTargetSchema>;
@@ -177,7 +184,7 @@ export type GroupPermissionsInitialTarget = {
 export type GroupPermissionsPageData = {
   status: 'ready';
   groups: GroupPermissionSummary[];
-  preloadedGroup: GroupPermissionSet | null;
+  preloadedGroup: GroupPermissionSnapshot | null;
   assignableTargets: ConnectorPermissionTarget[];
   exactMatchGuidance: string;
   initialTarget: GroupPermissionsInitialTarget | null;
@@ -185,13 +192,10 @@ export type GroupPermissionsPageData = {
 };
 
 export type GroupPermissionsActionResult =
-  | { status: 'saved'; groupId: string }
   | { status: 'registered'; groupId: string }
   | { status: 'deleted'; groupId: string }
   | { status: 'rejected'; groupId: string; message: string }
   | { status: 'failed'; groupId: string; message: string };
-
-export type SaveGroupPermissionsResult = GroupPermissionsActionResult;
 
 export const exactMatchGuidance =
   'JWT group values must exactly match the configured group value, including case and punctuation.';

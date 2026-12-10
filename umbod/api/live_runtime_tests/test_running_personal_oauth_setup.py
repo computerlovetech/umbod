@@ -5,6 +5,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from tests.support.connector_grant_http import patch_connector_grants
 from conftest import RuntimeEndpoints
 
 
@@ -98,7 +99,6 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
         policy_url = admin + "/personal-oauth"
         setup = policy_url + "/setup"
         personal = f"/api/me/connectors/mcp/{connector_id}"
-        permissions = "/api/admin/mcp-permissions/groups/admin/permissions"
         try:
             before = provider.get("/control").json()
             policy = client.get(policy_url).json()
@@ -129,7 +129,7 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
             assert validated.json()["state"]["result"]["scope_source"] == "not_checked"
             assert validated.json()["state"]["result"]["returned_scopes"] == []
             assert client.put(admin + "/publication").status_code == 200
-            assert client.put(permissions, json={"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]}).status_code == 200
+            patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
             selected = client.get(personal)
             assert selected.status_code == 200
             assert selected.json()["enabled"] is False
@@ -148,6 +148,6 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
             assert client.get(personal).status_code == 404
             assert client.put(admin + "/publication").status_code == 409
         finally:
-            assert client.put(permissions, json={"connectors": [{"connector_id": connector_id, "permission_status": "disabled"}]}).status_code == 200
+            patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "disabled"}]})
             assert client.delete(admin + "/publication").status_code == 200
             assert client.delete(admin).status_code == 204

@@ -1,4 +1,5 @@
 from pathlib import Path
+from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.personal_oauth_setup import install_api_setup_validation
 from typing import Any, cast
 
@@ -101,10 +102,9 @@ def test_publication_allows_group_connector_assignment_without_capabilities(clie
         "capabilities": [],
     }
     assert client.post("/api/admin/permissions/groups/team").status_code == 200
-    assigned = client.put("/api/admin/permissions/groups/team/permissions", json={
+    patch_connector_grants(client, "team", {
         "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
     })
-    assert assigned.status_code == 200
     grants = client.get(
         "/api/admin/permissions/group-grants",
         params={"group_id": "team", "resource_kind": "connector"},

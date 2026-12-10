@@ -1,5 +1,5 @@
 ---
-description: Umbod REST endpoints for personal access tokens and files, and where to find the full OpenAPI contract.
+description: Umbod REST endpoints for personal access tokens, group grants, and files, and where to find the full OpenAPI contract.
 ---
 
 # REST API
@@ -41,6 +41,14 @@ The response is `201` with `metadata` and the `token`. The token is shown once, 
 | `422` | Invalid request. Nothing is granted by default |
 | `404` | The token does not exist or belongs to someone else |
 | `503` | Storage failed. The change was not made |
+
+## Group grants
+
+Use `GET /api/admin/permissions/group-grants?group_id=…` to read stored grants for an exact, registered group. Use the same URL with `PATCH` and send the `Group-Instance` header from that response. On `409 group_instance_changed`, read the group again and review the change before submitting it. A successful PATCH returns `204 No Content`.
+
+To migrate from the old connector permission PUTs, register missing groups through `POST /api/admin/groups`. Send the same `connectors` and `capabilities` lists together with `operation: "patch_connectors"`. The batch saves as one transaction. Read the updated grants with GET instead of expecting a response body from the write.
+
+Skill changes and shared namespace group access require verified administrator sign-in. For one group’s namespace access, use `set_namespace_access` with the current namespace policy revision and `read`, `read_write`, or `none`. To save the whole namespace policy or edit a personal file’s shares, use the routes below.
 
 ## Files
 

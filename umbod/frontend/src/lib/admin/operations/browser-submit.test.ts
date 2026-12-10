@@ -135,8 +135,7 @@ describe('browser submissions', () => {
   });
   test.each([
     ['registerPermissionGroup', 'registered'],
-    ['deletePermissionGroup', 'deleted'],
-    ['saveGroupPermissions', 'saved']
+    ['deletePermissionGroup', 'deleted']
   ])('dispatches %s from nested connector permissions with route-owned feedback', async (name, status): Promise<void> => {
     const setup = fixture();
     const operation = vi.fn<BrowserOperation>().mockResolvedValue({ status, groupId: 'team' });

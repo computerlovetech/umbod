@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.umbod.core.connectors.downstream_mcp.personal_discovery_support import read_available
 import json
 from collections.abc import Iterator
@@ -52,7 +53,8 @@ def discovery_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[D
     with TestClient(app) as client:
         connector_id = _create_connector(client, admin_headers, "discovery")
         client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=admin_headers).raise_for_status()
-        client.put("/api/admin/mcp-permissions/groups/team/permissions", headers=admin_headers, json={"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]}).raise_for_status()
+        register_group(client, "team", headers=admin_headers)
+        patch_connector_grants(client, "team", {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]}, headers=admin_headers)
         for subject in ("alice", "bob"):
             client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", headers={"X-Access": subject}, json={"enabled": True}).raise_for_status()
         yield DiscoveryApi(client, settings, admin_headers, connector_id, personal_app, factories)
@@ -108,6 +110,6 @@ def test_verified_discovery_is_private_and_does_not_approve_or_execute(discovery
         selections = api.client.get("/api/me/connectors/mcp", headers=api.headers(subject)).json()["connectors"]
         assert next(item for item in selections if item["connector_id"] == api.connector_id)["runtime_available"] is available
     assert len(transport.list_requests) == list_count
-    api.client.put("/api/admin/mcp-permissions/groups/team/permissions", headers=api.admin_headers, json={"connectors": [{"connector_id": api.connector_id, "permission_status": "disabled"}]}).raise_for_status()
+    patch_connector_grants(api.client, "team", {"connectors": [{"connector_id": api.connector_id, "permission_status": "disabled"}]}, headers=api.admin_headers)
     assert len(api.client.portal.call(read_available, stores, query(api, "alice"))) == 1
     assert api.client.get(api.url, headers=api.headers("alice")).status_code == 404

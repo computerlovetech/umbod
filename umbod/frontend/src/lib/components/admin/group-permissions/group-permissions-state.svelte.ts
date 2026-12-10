@@ -1,5 +1,6 @@
-import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
+import { capabilityKindSections, capabilityPermissionId, permissionSetDifference, type CapabilityKind, type ConnectorCapability, type ConnectorPermissionTarget, type GroupPermissionSnapshot, type GroupPermissionSummary } from '#lib/admin/group-permissions.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
+import { AuthenticationRequiredError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { BrowserGroupPermissionsLoader, type GroupPermissionsLoader, type ConnectorPresentationSummary } from './group-permissions-loader';
 import { BrowserGroupPermissionsSaver, type GroupPermissionsSaver } from './group-permissions-saver';
 
@@ -28,7 +29,7 @@ export type ConnectorTool = {
 
 export type GroupPermissionsInitialData = {
   groups: GroupPermissionSummary[];
-  preloadedGroup: GroupPermissionSet | null;
+  preloadedGroup: GroupPermissionSnapshot | null;
   assignableTargets: ConnectorPermissionTarget[];
   exactMatchGuidance: string;
   initialTarget: { connectorId: string; operationId: string } | null;
@@ -42,8 +43,8 @@ type ResolveUnsavedChangesResult = {
   selectedGroupId: string | null;
 };
 
-const groupsFromState = (pageData: Record<string, unknown>): GroupPermissionSet[] => {
-  return Array.isArray(pageData.groups) ? (pageData.groups as GroupPermissionSet[]) : [];
+const groupsFromState = (pageData: Record<string, unknown>): GroupPermissionSnapshot[] => {
+  return Array.isArray(pageData.groups) ? (pageData.groups as GroupPermissionSnapshot[]) : [];
 };
 
 const stagedFromState = (pageData: Record<string, unknown>): Record<string, GroupPermissionSet> => {
@@ -173,12 +174,14 @@ export const stagedPermissionSetFromState = (pageData: Record<string, unknown>, 
   return permissionSet === undefined ? null : clonePermissionSet(permissionSet);
 };
 
+const persistedSnapshotFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSnapshot | undefined => {
+  const snapshot = groupsFromState(pageData).find((group) => group.groupId === groupId);
+  return Array.isArray(snapshot?.connectorIds) && Array.isArray(snapshot.capabilities) ? snapshot : undefined;
+};
+
 export const persistedPermissionSetFromState = (pageData: Record<string, unknown>, groupId: string): GroupPermissionSet | null => {
-  const permissionSet = groupsFromState(pageData).find((group) => group.groupId === groupId);
-  if (permissionSet === undefined || !Array.isArray(permissionSet.connectorIds) || !Array.isArray(permissionSet.capabilities)) {
-    return null;
-  }
-  return clonePermissionSet(permissionSet);
+  const snapshot = persistedSnapshotFromState(pageData, groupId);
+  return snapshot === undefined ? null : clonePermissionSet(snapshot);
 };
 
 export const hasUnsavedChangesInState = (pageData: Record<string, unknown>, groupId: string): boolean => {
@@ -228,7 +231,7 @@ export const resolveUnsavedChangesInState = (pageData: Record<string, unknown>, 
 
 export class GroupPermissionsState {
   pageData = $state.raw<Record<string, unknown>>({});
-  saveMessage = $state<string | null>(null);
+  private saveFeedback = $state<string | null>(null);
   expandedConnectorId = $state<string | null>(null);
   selectedOperationId = $state<string | null>(null);
   connectors = $state.raw<ConnectorPermissionTarget[]>([]);
@@ -245,7 +248,7 @@ export class GroupPermissionsState {
   private disposed = false;
   private serverData: GroupPermissionsInitialData;
   private readonly loader: GroupPermissionsLoader;
-  private readonly groupCache = new Map<string, GroupPermissionSet>();
+  private readonly groupCache = new Map<string, GroupPermissionSnapshot>();
   private targetsCache: ConnectorPermissionTarget[] | null = null;
   private requestGeneration = 0;
   private abortController: AbortController | null = null;
@@ -261,7 +264,7 @@ export class GroupPermissionsState {
     this.catalogue = data.groups;
     const requestedGroup = data.groups.some((group) => group.groupId === selectedGroupId) ? selectedGroupId : null;
     const selectedGroup = requestedGroup ?? data.preloadedGroup?.groupId ?? null;
-    if (data.preloadedGroup !== null) this.groupCache.set(data.preloadedGroup.groupId, clonePermissionSet(data.preloadedGroup));
+    if (data.preloadedGroup !== null) this.groupCache.set(data.preloadedGroup.groupId, structuredClone(data.preloadedGroup));
     if (data.preloadedGroup !== null) this.targetsCache = data.assignableTargets;
     this.pageData = {
       ...data,
@@ -276,7 +279,7 @@ export class GroupPermissionsState {
     this.originHref = data.originHref;
     this.applyInitialTarget(this.connectors);
     this.editorStatus = selectedGroup === null ? 'unselected' : selectedGroup === data.preloadedGroup?.groupId ? 'ready' : 'loading';
-    this.saveMessage = saveMessage;
+    this.saveFeedback = saveMessage;
     if (this.editorStatus === 'ready') void this.loadConnectorSummaries();
     if (selectedGroup !== null && selectedGroup !== data.preloadedGroup?.groupId) void this.loadSelection(selectedGroup);
   }
@@ -298,6 +301,7 @@ export class GroupPermissionsState {
       unsavedChangesWarning: pending === null ? null : this.pageData.unsavedChangesWarning
     };
     if (selected !== retainedSelection) {
+      this.saveFeedback = null;
       ++this.requestGeneration;
       this.abortController?.abort();
       this.connectors = [];
@@ -321,7 +325,7 @@ export class GroupPermissionsState {
   groupMetadata = (groupId: string): GroupPermissionSummary | undefined => this.catalogue.find((group) => group.groupId === groupId);
 
   selectedGroupId = $derived(typeof this.pageData.currentGroupId === 'string' && this.groupMetadata(this.pageData.currentGroupId) ? this.pageData.currentGroupId : null);
-  groups = $derived(this.catalogue.map((group) => groupsFromState(this.pageData).find((permissionSet) => permissionSet.groupId === group.groupId) ?? emptyPermissionSet(group.groupId)));
+  groups = $derived(this.catalogue.map((group) => persistedPermissionSetFromState(this.pageData, group.groupId) ?? emptyPermissionSet(group.groupId)));
   unsavedChangesWarning = $derived(typeof this.pageData.unsavedChangesWarning === 'string' ? this.pageData.unsavedChangesWarning : null);
   selectedPermissionSet = $derived.by(() => {
     if (this.selectedGroupId === null) {
@@ -346,7 +350,6 @@ export class GroupPermissionsState {
       status: summary?.publicationStatus === 'unpublished' ? 'Unpublished' : 'Unavailable'
     };
   }));
-  selectedPermissionSetJson = $derived(JSON.stringify(this.selectedPermissionSet ?? { groupId: '', connectorIds: [], capabilities: [] }));
   selectedPermissionChangesJson = $derived.by(() => {
     if (this.selectedGroupId === null || this.selectedPermissionSet === null) {
       return JSON.stringify({ connectors: [], capabilities: [] });
@@ -379,7 +382,7 @@ export class GroupPermissionsState {
         this.pageData = { ...this.pageData, currentGroupId: selectedGroupId };
         void this.loadSelection(selectedGroupId);
       }
-      this.saveMessage = saveMessage;
+      this.saveFeedback = saveMessage;
       return;
     }
 
@@ -390,7 +393,7 @@ export class GroupPermissionsState {
         : data.preloadedGroup?.groupId ?? null;
 
     if (data.preloadedGroup !== null) {
-      this.groupCache.set(data.preloadedGroup.groupId, clonePermissionSet(data.preloadedGroup));
+      this.groupCache.set(data.preloadedGroup.groupId, structuredClone(data.preloadedGroup));
       this.targetsCache = data.assignableTargets;
       this.connectors = data.assignableTargets;
     }
@@ -401,7 +404,7 @@ export class GroupPermissionsState {
       currentGroupId: selectedGroup,
       stagedPermissions: {}
     };
-    this.saveMessage = saveMessage;
+    this.saveFeedback = saveMessage;
     if (selectedGroup !== null) void this.loadSelection(selectedGroup);
   };
 
@@ -411,8 +414,18 @@ export class GroupPermissionsState {
 
   get saving(): boolean { return this.savingInProgress; }
 
+  private selectedSnapshot = $derived(this.selectedGroupId === null ? undefined : persistedSnapshotFromState(this.pageData, this.selectedGroupId));
+
+  get saveMessage(): string | null {
+    if (this.hasUnsavedChanges && this.selectedSnapshot?.groupInstance === undefined) {
+      return 'Group identity is unavailable. Reload the page before editing permissions.';
+    }
+    return this.saveFeedback;
+  }
+
   get canSave(): boolean {
-    return !this.disposed && !this.saving && this.editorStatus === 'ready' && this.hasUnsavedChanges;
+    return !this.disposed && !this.saving && this.editorStatus === 'ready' && this.hasUnsavedChanges &&
+      this.selectedSnapshot?.groupInstance !== undefined;
   }
 
   ensureSelection = (groupId: string): void => {
@@ -438,12 +451,13 @@ export class GroupPermissionsState {
     this.expandedConnectorId = null;
     this.selectedOperationId = null;
     this.appliedTarget = undefined;
+    this.saveFeedback = null;
     this.pageData = { ...this.pageData, currentGroupId: groupId };
     void this.loadSelection(groupId);
   };
 
   retrySelection = (): void => {
-    if (this.selectedGroupId !== null) void this.loadSelection(this.selectedGroupId);
+    if (!this.saving && this.selectedGroupId !== null) void this.loadSelection(this.selectedGroupId);
   };
 
   private loadConnectorSummaries = async (): Promise<void> => {
@@ -462,8 +476,8 @@ export class GroupPermissionsState {
     }
   };
 
-  private loadSelection = async (groupId: string): Promise<void> => {
-    if (this.disposed || !this.groupMetadata(groupId)) return;
+  private loadSelection = async (groupId: string): Promise<boolean> => {
+    if (this.disposed || !this.groupMetadata(groupId)) return false;
     const generation = ++this.requestGeneration;
     this.abortController?.abort();
     this.abortController = new AbortController();
@@ -471,8 +485,9 @@ export class GroupPermissionsState {
     this.editorError = null;
 
     try {
-      const detailPromise = this.groupCache.has(groupId)
-        ? Promise.resolve(this.groupCache.get(groupId) as GroupPermissionSet)
+      const cachedGroup = this.groupCache.get(groupId);
+      const detailPromise = cachedGroup !== undefined
+        ? Promise.resolve(cachedGroup)
         : this.loader.loadGroup(groupId, this.abortController.signal).then((detail) => {
             if (!this.disposed && generation === this.requestGeneration && this.groupMetadata(groupId)) this.groupCache.set(groupId, detail);
             return detail;
@@ -486,24 +501,32 @@ export class GroupPermissionsState {
             return targets;
           });
       const [detail, targets] = await Promise.all([detailPromise, targetsPromise]);
-      if (generation !== this.requestGeneration || this.selectedGroupId !== groupId) return;
+      if (!this.isCurrentSelection(groupId, generation)) return false;
       this.connectors = targets;
       const groups = groupsFromState(this.pageData);
       this.pageData = {
         ...this.pageData,
-        groups: groups.map((group) => group.groupId === groupId ? clonePermissionSet(detail) : group)
+        groups: groups.map((group) => group.groupId === groupId ? structuredClone(detail) : group)
       };
       this.editorStatus = 'ready';
       void this.loadConnectorSummaries();
       this.applyInitialTarget(targets);
+      return true;
     } catch (error) {
-      if (generation !== this.requestGeneration || this.selectedGroupId !== groupId) return;
-      if (error instanceof DOMException && error.name === 'AbortError') return;
-      if (!(error instanceof BrowserRequestError)) throw error;
+      if (!this.isCurrentSelection(groupId, generation)) return false;
+      if (error instanceof DOMException && error.name === 'AbortError') return false;
+      if (!(error instanceof AuthenticationRequiredError || error instanceof BrowserRequestError || error instanceof SchemaValidationError)) throw error;
       this.editorStatus = 'failed';
-      this.editorError = 'Permission data could not be loaded. Try again.';
+      this.editorError = error instanceof AuthenticationRequiredError
+        ? 'Sign in again to load permissions.'
+        : 'Permission data could not be loaded. Try again.';
+      return false;
     }
   };
+
+  private isCurrentSelection(groupId: string, generation: number): boolean {
+    return !this.disposed && generation === this.requestGeneration && this.selectedGroupId === groupId;
+  }
 
   refreshRouteTarget = (): void => {
     if (!this.disposed && this.appliedTarget !== JSON.stringify(this.initialTarget)) this.applyInitialTarget(this.connectors);
@@ -542,31 +565,55 @@ export class GroupPermissionsState {
   };
 
   save = async (): Promise<boolean> => {
-    const groupId = this.selectedGroupId;
-    if (!this.canSave || groupId === null || this.selectedPermissionSet === null) return false;
-    const persisted = persistedPermissionSetFromState(this.pageData, groupId) ?? emptyPermissionSet(groupId);
-    const changes = permissionSetDifference(persisted, this.selectedPermissionSet);
+    const persisted = this.selectedSnapshot;
+    const draft = this.selectedPermissionSet;
+    if (!this.canSave || persisted?.groupInstance === undefined || draft === null) return false;
+    const { groupId, groupInstance } = persisted;
+    const generation = this.requestGeneration;
     this.savingInProgress = true;
-    this.saveMessage = null;
+    this.saveFeedback = null;
     try {
-      const canonical = await this.saver.save(groupId, changes);
-      if (this.disposed || !this.groupMetadata(groupId)) return false;
-      this.groupCache.set(groupId, clonePermissionSet(canonical));
-      const stagedPermissions = { ...stagedFromState(this.pageData) };
-      delete stagedPermissions[groupId];
-      this.pageData = {
-        ...this.pageData,
-        groups: groupsFromState(this.pageData).map((group) => group.groupId === groupId ? clonePermissionSet(canonical) : group),
-        stagedPermissions
-      };
-      return true;
+      const result = await this.saver.save(groupId, groupInstance, permissionSetDifference(persisted, draft));
+      if (!this.isCurrentSelection(groupId, generation)) return false;
+      return await this.refreshAfterWrite(groupId, groupInstance, result === 'group_instance_changed');
     } catch {
-      if (!this.disposed) this.saveMessage = 'Permissions could not be saved. Try again.';
+      if (this.isCurrentSelection(groupId, generation)) this.saveFeedback = 'Permissions could not be saved. Try again.';
       return false;
     } finally {
       if (!this.disposed) this.savingInProgress = false;
     }
   };
+
+  private async refreshAfterWrite(groupId: string, previousInstance: string, instanceChanged: boolean): Promise<boolean> {
+    this.groupCache.delete(groupId);
+    const stagedPermissions = { ...stagedFromState(this.pageData) };
+    delete stagedPermissions[groupId];
+    this.pageData = {
+      ...this.pageData,
+      groups: groupsFromState(this.pageData).map((group) => group.groupId === groupId ? emptyPermissionSet(groupId) : group),
+      stagedPermissions,
+      pendingGroupId: null,
+      unsavedChangesWarning: null
+    };
+    const refreshing = this.loadSelection(groupId);
+    const generation = this.requestGeneration;
+    const refreshed = await refreshing;
+    if (!this.isCurrentSelection(groupId, generation)) return false;
+    if (!refreshed) {
+      if (!instanceChanged && this.editorError !== null) this.editorError = `Permissions were saved. ${this.editorError}`;
+      return false;
+    }
+    const currentInstance = this.selectedSnapshot?.groupInstance;
+    if (instanceChanged || (currentInstance !== undefined && currentInstance !== previousInstance)) {
+      this.saveFeedback = 'The group changed. Review its current permissions before editing again.';
+      return false;
+    }
+    if (currentInstance === undefined) {
+      this.saveFeedback = 'Group identity is unavailable. Reload the page before editing permissions.';
+      return false;
+    }
+    return true;
+  }
 
   resolveUnsavedChanges = (decision: UnsavedChangesDecision): void => {
     if (this.disposed || this.saving) return;
@@ -589,7 +636,7 @@ export class GroupPermissionsState {
   };
 
   markGroupSaveRejected = (groupId: string, message: string): void => {
-    this.saveMessage = message;
+    this.saveFeedback = message;
     this.targetsCache = null;
     if (this.selectedGroupId === groupId) void this.loadSelection(groupId);
   };

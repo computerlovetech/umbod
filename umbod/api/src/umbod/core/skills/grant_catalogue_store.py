@@ -126,4 +126,6 @@ class DatabaseSkillGrantCatalogueReader(SkillGrantCatalogueReader):
         items = _catalogue_items(sources, snapshots, granted)
         if sum(item.granted for item in items) != len(granted):
             return SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
-        return SkillGrantCatalogue(group_id=group.group_id, items=items)
+        return SkillGrantCatalogue(
+            group_id=group.group_id, group_instance_id=group.instance_id, items=items
+        )

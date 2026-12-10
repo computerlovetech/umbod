@@ -19,10 +19,10 @@ import pytest
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
+from tests.support.connector_grant_http import patch_connector_grants
 from conftest import RuntimeEndpoints
 
 ISSUER = "https://personal-runtime.kind.invalid"
-PERMISSIONS = "/api/admin/mcp-permissions/groups/admin/permissions"
 
 
 def checked(response: httpx.Response, status: int = 200) -> dict[str, Any]:
@@ -69,7 +69,7 @@ def validate_setup(client: httpx.Client, connector_id: str) -> None:
 
 def grant(client: httpx.Client, connector_id: str, status: str, connector: bool = False) -> None:
     body = {"connectors": [{"connector_id": connector_id, "permission_status": status}]} if connector else {"capabilities": [{"connector_id": connector_id, "capability_kind": "tool", "capability_key": name, "permission_status": status} for name in ("echo_owner", "exclusive_alice")]}
-    checked(client.put(PERMISSIONS, json=body))
+    patch_connector_grants(client, "admin", body)
 
 
 def authorize(

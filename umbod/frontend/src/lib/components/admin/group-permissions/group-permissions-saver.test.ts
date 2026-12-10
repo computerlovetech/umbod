@@ -1,26 +1,56 @@
 import { expect, test, vi } from 'vitest';
-import { BrowserGroupPermissionsSaver } from './group-permissions-saver';
+import { parseJsonText } from '#lib/admin/infrastructure/fetch.test-support.js';
+import { GroupPermissionsState } from './group-permissions-state.svelte';
 
-
-test('reloads connector grants from the canonical endpoint after saving', async (): Promise<void> => {
+test('writes one atomic patch with the token from the original read, then reloads canonical grants', async (): Promise<void> => {
+  const groupId = ' team/a +?& ';
+  const path = '/api/admin/permissions/group-grants?group_id=%20team%2Fa%20%2B%3F%26%20';
   const fetch = vi.spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(Response.json({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011' }))
-    .mockResolvedValueOnce(Response.json({ status: 'applied' }))
+    .mockResolvedValueOnce(Response.json({ group_id: groupId, resource_kind: 'all', grants: [] }, { headers: { 'Group-Instance': 'opaque:INSTANCE-a' } }))
     .mockResolvedValueOnce(Response.json({
-      group_id: 'team/a',
+      connectors: [{ connector_id: 'target', display_name: 'Target' }],
+      capabilities: [{ connector_id: 'target', capability_kind: 'tool', capability_key: 'read', display_name: 'Read' }]
+    }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({
+      group_id: groupId,
       resource_kind: 'all',
-      grants: [{ resource: { kind: 'connector', connector_id: 'target' }, action: 'access' }]
-    }));
+      grants: [
+        { resource: { kind: 'connector', connector_id: 'target' }, action: 'access' },
+        { resource: { kind: 'connector_capability', connector_id: 'target', capability_kind: 'tool', capability_key: 'read' }, action: 'use' }
+      ]
+    }, { headers: { 'Group-Instance': 'opaque:INSTANCE-a' } }));
 
+  const state = new GroupPermissionsState({
+    groups: [{ groupId, label: 'Team', description: '', revision: 1 }],
+    preloadedGroup: null,
+    assignableTargets: [],
+    exactMatchGuidance: '',
+    initialTarget: null,
+    originHref: null
+  }, null, groupId);
   try {
-    await expect(new BrowserGroupPermissionsSaver().save('team/a', {
-      connectors: [{ connector_id: 'target', permission_status: 'enabled' }], capabilities: []
-    })).resolves.toEqual({ groupId: 'team/a', connectorIds: ['target'], capabilities: [] });
+    await vi.waitFor(() => expect(state.editorStatus).toBe('ready'));
+    state.setCapabilityPermission({ connectorId: 'target', kind: 'tool', key: 'read' }, true);
+    await expect(state.save()).resolves.toBe(true);
     expect(fetch.mock.calls.slice(1).map(([url, request]) => [url, request?.method])).toEqual([
-      ['/api/admin/permissions/group-permissions?group_id=team%2Fa', 'PUT'],
-      ['/api/admin/permissions/group-grants?group_id=team%2Fa', 'GET']
+      [path, 'GET'],
+      ['/api/admin/permissions/assignable-targets', 'GET'],
+      [path, 'PATCH'],
+      [path, 'GET']
     ]);
+    const patch = fetch.mock.calls[3][1];
+    expect(new Headers(patch?.headers).get('Group-Instance')).toBe('opaque:INSTANCE-a');
+    expect(parseJsonText(patch?.body)).toEqual({
+      operation: 'patch_connectors',
+      connectors: [{ connector_id: 'target', permission_status: 'enabled' }],
+      capabilities: [{ connector_id: 'target', capability_kind: 'tool', capability_key: 'read', permission_status: 'enabled' }]
+    });
+    expect(state.hasUnsavedChanges).toBe(false);
+    expect(state.toolIsGranted({ connectorId: 'target', operationName: 'read' })).toBe(true);
   } finally {
+    state.dispose();
     fetch.mockRestore();
   }
 });

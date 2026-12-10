@@ -2,6 +2,7 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
+from umbod.core.groups.models import GroupInstanceId
 from umbod.proxies import Model
 
 from .configuration import SourceName
@@ -18,6 +19,7 @@ class SkillGrantCatalogueItem(Model):
 
 class SkillGrantCatalogue(Model):
     group_id: str
+    group_instance_id: GroupInstanceId
     items: tuple[SkillGrantCatalogueItem, ...]
 
 

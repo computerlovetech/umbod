@@ -38,7 +38,7 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 ## Connector and catalogue presentation
 
 - [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Persistent setup picker; routes supply creation actions for other kinds, while Portable lists only unconfigured submissions.
-- [ConnectorIcon](../src/lib/components/admin/connectors/ConnectorIcon.svelte) — Decorative image or initials in standard sizes; use for connector identity, with accessible naming supplied elsewhere.
+- [ConnectorIcon](../src/lib/components/admin/connectors/ConnectorIcon.svelte) — Decorative image or initials for connector and permission source rows; the caller provides the accessible name.
 - [ConnectorSidebarList](../src/lib/components/admin/connectors/ConnectorSidebarList.svelte) — Controlled connector rows with stable icons; use to combine local selection and peer navigation in one sidebar.
 - [ConnectorWorkspaceFrame](../src/lib/components/admin/connectors/ConnectorWorkspaceFrame.svelte) — Persistent split workspace for mixed admin connector inventory; shows actions on the selected row only, with actions supplied by the owning route.
 - [ConnectorDetailSummary](../src/lib/components/admin/connectors/ConnectorDetailSummary.svelte) — Connector header with focusable heading and optional technical-details disclosure; compose the reference list with connector-owned groups.

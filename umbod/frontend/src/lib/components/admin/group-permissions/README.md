@@ -8,7 +8,7 @@ description: "Persistent group permissions workspace, tab editors and permission
 
 - [group-permissions-components.test.ts](./group-permissions-components.test.ts) — Permission workspace presentation tests.
 - [group-permissions-catalogue.dom.test.ts](./group-permissions-catalogue.dom.test.ts) — Mounted catalogue updates and named unavailable-grant removal, save and failure interactions.
-- [group-permissions-loader.ts](./group-permissions-loader.ts) — Selected group reads, assignable targets and display-only connector inventory.
+- [group-permissions-loader.ts](./group-permissions-loader.ts) — Selected group grant snapshots, assignable targets and display-only connector inventory.
 - [group-permissions-state.svelte.ts](./group-permissions-state.svelte.ts) — Connector grant drafts, eligibility and named unavailable-grant projections.
 - [group-permissions-state.test.ts](./group-permissions-state.test.ts) — Group selection, exact grant eligibility, metadata fallback and disposal fencing tests.
 - [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Connector permission detail and state-owned save controls.
@@ -16,14 +16,15 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [group-permissions-context.ts](./group-permissions-context.ts) — Layout-scoped workspace context.
 - [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group, and validated operation deep links.
 - [group-permissions-workspace-state.svelte.ts](./group-permissions-workspace-state.svelte.ts) — Layout-owned permission state, lazy loading, shared selection and cross-tab discard guards.
-- [skill-grant-rows.ts](./skill-grant-rows.ts) — Distinguish published skills whose sources share a display label.
-- [skill-grants-state.svelte.ts](./skill-grants-state.svelte.ts) — Cancellable, group-scoped reads of published skills and stored grant status.
-- [SkillGrantsView.svelte](./SkillGrantsView.svelte) — Read-only metadata and stored assignments for the active group.
-- [skill-grants-view.dom.test.ts](./skill-grants-view.dom.test.ts) — Read-only metadata presentation, disambiguation, and retry behavior.
+- [skill-grant-sources.ts](./skill-grant-sources.ts) — Group published skills by source identity and summarize stored grants.
+- [skill-grants-state.svelte.ts](./skill-grants-state.svelte.ts) — Cancellable skill catalogue, group-instance-scoped writes, reconciliation, and source disclosure.
+- [SkillGrantsView.svelte](./SkillGrantsView.svelte) — Expandable skill source list with stored grant status and eligible grant or revoke controls.
+- [skill-grants-state.test.ts](./skill-grants-state.test.ts) — Duplicate-write protection, fresh instance recovery, and cancellation tests.
+- [skill-grants-view.dom.test.ts](./skill-grants-view.dom.test.ts) — Source disclosure, grant and revoke controls, authorization, and read retry behavior.
 - [group-permissions-workspace-state.test.ts](./group-permissions-workspace-state.test.ts) — Lazy loading, draft retention, shared selection and disposal tests.
 - [group-permissions-workspace.dom.test.ts](./group-permissions-workspace.dom.test.ts) — Stable chrome, editor replacement and save-after-unmount tests.
-- [group-permissions-saver.ts](./group-permissions-saver.ts) — Connector save port and validated browser adapter.
-- [group-permissions-save.test.ts](./group-permissions-save.test.ts) — State-owned save reconciliation and failure tests.
+- [group-permissions-saver.ts](./group-permissions-saver.ts) — Atomic connector permission save port and validated browser adapter.
+- [group-permissions-save.test.ts](./group-permissions-save.test.ts) — Connector save reconciliation, group replacement and missing identity tests.
 - [workspace.test-support.ts](./workspace.test-support.ts) — In-memory workspace dependencies and request tracking.
 - [WorkspaceTestHarness.test-support.svelte](./WorkspaceTestHarness.test-support.svelte) — Mounted tab-editor composition for lifecycle tests.
 - [GroupPermissionsPage.svelte](./GroupPermissionsPage.svelte) — Shared page heading, tabs and editor spacing.
