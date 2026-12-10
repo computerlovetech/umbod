@@ -127,6 +127,7 @@ describe('OpenApiConnectorsApi connector-list contract', () => {
       { id: 'published', name: 'Published API', publicationStatus: 'Published', canPublish: false, canUnpublish: true, canImport: true, tools: [] },
       { id: 'unpublished', name: 'Unpublished API', publicationStatus: 'Unpublished', canPublish: true, canUnpublish: false, canImport: true, tools: [] }
     ] });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   test('does not fetch tools while mapping list items', async () => {
@@ -216,10 +217,10 @@ describe('OpenApiConnectorsApi connector-list contract', () => {
     expect(calls.every((call) => call.outputSchema)).toBe(true);
   });
 
-  test('saves ordered batch activations through encoded validated contracts', async () => {
+  test('saves ordered batch activations through encoded validated contracts', async (): Promise<void> => {
     const { transport, calls } = recordingTransport();
     const route = new OpenApiConnectorsApi(transport).connectors;
-    void route.saveActivations('billing/id', [
+    await route.saveActivations('billing/id', [
       { toolId: 'createInvoice', activationStatus: 'disabled', invocationMode: 'ask', expectedPolicyRevision: 2 },
       { toolId: 'listInvoices', invocationMode: 'direct', expectedPolicyRevision: 0 }
     ]);
@@ -234,18 +235,6 @@ describe('OpenApiConnectorsApi connector-list contract', () => {
     expect(calls[0].inputSchema).toBeDefined();
     expect(calls[0].outputSchema).toBeDefined();
     expect(calls[0].path).not.toContain('invocation-policy');
-
-    const memory = new InMemoryOpenApiConnectorApi(connectorFixture(), { tools: [
-      { operation_id: 'first', method: 'GET', path: '/first', summary: 'First', description: 'First', activation_status: 'disabled', parameters: {}, output_schema_status: 'absent' },
-      { operation_id: 'second', method: 'GET', path: '/second', summary: 'Second', description: 'Second', activation_status: 'enabled', parameters: {}, output_schema_status: 'absent' }
-    ] });
-    await expect(memory.saveActivations('billing', [
-      { toolId: 'second', activationStatus: 'disabled' },
-      { toolId: 'first', activationStatus: 'enabled' }
-    ])).resolves.toEqual({ connector_id: 'billing', tools: [
-      { tool_id: 'second', activation_status: 'disabled', invocation_mode: 'direct', policy_revision: 0 },
-      { tool_id: 'first', activation_status: 'enabled', invocation_mode: 'direct', policy_revision: 0 }
-    ] });
   });
 
   test('rejects malformed batch activation requests and responses at transport boundaries', async () => {
@@ -316,10 +305,10 @@ describe('InMemoryOpenApiConnectorApi activation capability', () => {
       { toolId: 'second', activationStatus: 'disabled', invocationMode: 'ask', expectedPolicyRevision: 0 },
       { toolId: 'first', activationStatus: 'enabled' }
     ]);
-    expect(result.tools).toEqual([
+    expect(result).toEqual({ connector_id: 'connector-1', tools: [
       { tool_id: 'second', activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 1 },
       { tool_id: 'first', activation_status: 'enabled', invocation_mode: 'direct', policy_revision: 0 }
-    ]);
+    ] });
     expect((await api.listTools('connector-1')).tools[0].activation_status).toBe('enabled');
     expect((await api.listActivations('connector-1')).tools[1]).toEqual(result.tools[0]);
   });

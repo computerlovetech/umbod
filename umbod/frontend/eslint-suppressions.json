@@ -4,11 +4,6 @@
       "count": 1
     }
   },
-  "src/lib/acceptance/admin-openapi-connector-milestone-3.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 4
-    }
-  },
   "src/lib/admin/agent-tokens/http-route.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
