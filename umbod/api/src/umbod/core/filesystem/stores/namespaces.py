@@ -57,7 +57,9 @@ async def namespace_policies(session: ReadSession) -> list[NamespacePolicy]:
     policies = [record.payload for record in records]
     roots = {policy.root_node_id for policy in policies}
     if len(roots) != len(policies):
-        raise ValueError("Duplicate namespace roots")
+        raise PersistenceDecodingError(
+            NAMESPACE_TABLE.name, NAMESPACE_ROOT.name, ValueError("Duplicate namespace roots")
+        )
     return policies
 
 

@@ -208,9 +208,14 @@ def test_reimport_with_connector_permission_reconciles_catalog_and_preserves_gra
         "stable": "enabled",
         "removed": "disabled",
     }
-    group = client.get("/api/admin/permissions/groups/engineering")
+    group = client.get(
+        "/api/admin/permissions/group-grants",
+        params={"group_id": "engineering", "resource_kind": "connector"},
+    )
     assert group.status_code == 200
-    assert group.json()["connector_ids"] == [connector_id]
+    assert group.json()["grants"] == [{
+        "resource": {"kind": "connector", "connector_id": connector_id}, "action": "access",
+    }]
 
 
 def test_permission_conflict_rejects_removal_without_changing_current_catalog(

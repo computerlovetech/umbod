@@ -16,10 +16,11 @@ def test_group_metadata_roundtrip_preserves_identity_permissions_and_registratio
         })
         assert registered.status_code == 204, registered.text
         try:
-            permissions = client.get(
-                "/api/admin/mcp-permissions/group-permissions", params={"group_id": group_id},
-            )
+            grants_path = "/api/admin/permissions/group-grants"
+            query = {"group_id": group_id}
+            permissions = client.get(grants_path, params=query)
             assert permissions.status_code == 200, permissions.text
+            assert permissions.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
             updated = client.put(groups_path, json={
                 "group_id": group_id, "label": "Engineering team", "description": "Builds Umbod",
                 "expected_revision": 1,
@@ -40,9 +41,7 @@ def test_group_metadata_roundtrip_preserves_identity_permissions_and_registratio
             catalogue = client.get(groups_path)
             assert catalogue.status_code == 200, catalogue.text
             assert expected in catalogue.json()["groups"]
-            unchanged_permissions = client.get(
-                "/api/admin/mcp-permissions/group-permissions", params={"group_id": group_id},
-            )
+            unchanged_permissions = client.get(grants_path, params=query)
             assert unchanged_permissions.status_code == 200, unchanged_permissions.text
             assert unchanged_permissions.json() == permissions.json()
         finally:

@@ -20,7 +20,7 @@ from umbod.core.permissions.stores.schema import (
 )
 from umbod.core.persistence.plan import ManyRead, ReadPlanOperations
 from umbod.core.persistence.ports import ReadSession
-from umbod.core.persistence.query import AllFields, Equals, OneOf, OrderBy, Query, Table, Unordered
+from umbod.core.persistence.query import AllFields, Equals, OneOf, OrderBy, PersistenceDecodingError, Query, Table, Unordered
 
 PERMISSION_READ_BATCH_SIZE = 200
 
@@ -133,5 +133,9 @@ class PermissionReadState:
 
 def _capability_kind(value: str) -> CapabilityKind:
     if value not in {"tool", "prompt", "resource", "resource_template"}:
-        raise ValueError(f"Unsupported capability kind: {value}")
+        raise PersistenceDecodingError(
+            CAPABILITY_PERMISSION_TABLE.name,
+            CAPABILITY_PERMISSION_KIND.name,
+            ValueError(f"Unsupported capability kind: {value}"),
+        )
     return cast(CapabilityKind, value)

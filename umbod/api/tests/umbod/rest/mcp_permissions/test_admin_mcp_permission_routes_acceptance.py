@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 
 import json
 from pathlib import Path
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.connector_permissions import connector_permissions_from_assignments
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -29,7 +31,14 @@ class FastApiAdminMcpPermissionApi:
         return self.client.get('/api/admin/permissions/groups').json()
 
     def get_group(self, group_id: str) -> dict[str, object]:
-        return self.client.get(f'/api/admin/permissions/groups/{group_id}').json()
+        response = self.client.get('/api/admin/permissions/group-grants', params={'group_id': group_id})
+        response.raise_for_status()
+        permissions = connector_permissions_from_assignments(response.json())
+        return {
+            'group_id': permissions.group_id,
+            'connector_ids': list(permissions.connector_ids),
+            'capabilities': [asdict(capability) for capability in permissions.capabilities],
+        }
 
     def grant_connector(self, group_id: str, connector_id: str) -> tuple[int, dict[str, object]]:
         return self.update_group(group_id, {'connectors': [{'connector_id': connector_id, 'permission_status': 'enabled'}], 'capabilities': []})
@@ -75,10 +84,11 @@ def test_openapi_exposes_only_aggregate_group_permission_mutations(api: FastApiA
     assert response.status_code == 200
     paths = response.json()['paths']
     assert set(paths['/permissions/assignable-targets']) == {'get'}
-    assert set(paths['/permissions/group-permissions']) == {'get', 'put'}
+    assert set(paths['/permissions/group-permissions']) == {'put'}
+    assert 'get' in paths['/permissions/group-grants']
     assert set(paths['/permissions/groups']) == {'get'}
     assert not any(path.startswith('/mcp-permissions/') for path in paths)
-    assert set(paths['/permissions/groups/{group_id}']) == {'get', 'post', 'delete'}
+    assert set(paths['/permissions/groups/{group_id}']) == {'post', 'delete'}
     assert set(paths['/permissions/groups/{group_id}/permissions']) == {'put'}
     assert '/permissions/groups/{group_id}/connectors/{connector_id}' not in paths
     assert '/permissions/groups/{group_id}/tools' not in paths
@@ -253,9 +263,17 @@ def test_permissions_remain_visible_through_recreated_app(tmp_path: Path, monkey
             async with second_app.router.lifespan_context(second_app), AsyncClient(
                 transport=ASGITransport(app=second_app), base_url="http://testserver",
             ) as second_client:
-                response = await second_client.get('/api/admin/permissions/groups/engineering')
+                response = await second_client.get(
+                    '/api/admin/permissions/group-grants', params={'group_id': 'engineering'},
+                )
                 assert response.status_code == 200
-                assert response.json() == {'group_id': 'engineering', 'connector_ids': [], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo'}]}
+                assert response.json() == {
+                    'group_id': 'engineering', 'resource_kind': 'all',
+                    'grants': [{'resource': {
+                        'kind': 'connector_capability', 'connector_id': 'test',
+                        'capability_kind': 'tool', 'capability_key': 'echo',
+                    }, 'action': 'use'}],
+                }
 
         first_api.client.portal.call(read_recreated_group)
 

@@ -43,7 +43,10 @@ def test_native_bearer_client_can_register_permission_group(
         try:
             response = client.post(path)
             assert response.status_code == 200
-            assert client.get(path).status_code == 200
+            grants = client.get("/api/admin/permissions/group-grants", params={"group_id": group_id})
+            assert grants.status_code == 200
+            assert grants.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
+            assert {"group_id": group_id} in client.get("/api/admin/permissions/groups").json()["groups"]
         finally:
             client.delete(path)
 

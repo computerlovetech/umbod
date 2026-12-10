@@ -6,6 +6,7 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime, prepared_sqlite_runtime
+from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.core.groups import UpdateGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
@@ -119,6 +120,23 @@ async def test_reconciliation_preserves_legacy_identities_and_all_policy_rows(
     store = await create_group_permission_store(database)
     assert (await store.list_group_permissions("")).connector_ids == ("legacy",)
     assert len((await store.list_group_permissions(" Mixed ")).capabilities) == 1
+    reader = DatabaseAdministratorGrantReader(database)
+    connector_assignments = await reader.list_group_grants("", "all")
+    assert connector_assignments.model_dump(mode="json")["grants"] == [
+        {"resource": {"kind": "connector", "connector_id": "legacy"}, "action": "access"}
+    ]
+    capability_assignments = await reader.list_group_grants(" Mixed ", "all")
+    assert capability_assignments.model_dump(mode="json")["grants"] == [
+        {
+            "resource": {
+                "kind": "connector_capability",
+                "connector_id": "legacy",
+                "capability_kind": "tool",
+                "capability_key": "key",
+            },
+            "action": "use",
+        }
+    ]
     management = create_group_management(database)
     updated = await management.update_group_metadata(" Mixed ", UpdateGroupMetadata(label="Edited", description="Preserved", expected_revision=1))
     await reconcile_group_catalogue(database)

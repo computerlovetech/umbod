@@ -53,7 +53,10 @@ def test_canonical_api_returns_authenticated_identity(
     assert response.json()["capabilities"] == {"administration": True}
 
 
-@pytest.mark.parametrize("route", ["/permissions/groups", "/mcp-permissions/groups", "/overview", "/docs", "/openapi.json"])
+@pytest.mark.parametrize("route", [
+    "/permissions/groups", "/mcp-permissions/groups", "/permissions/group-grants?group_id=team",
+    "/overview", "/docs", "/openapi.json",
+])
 @pytest.mark.parametrize("membership,status", [(None, 401), ("umbod-users", 403)])
 def test_canonical_api_requires_admin_authentication(
     client: TestClient, route: str, membership: str | None, status: int
@@ -74,6 +77,17 @@ def test_canonical_api_persists_authenticated_mutations(
     response = client.get("/api/admin/permissions/groups", headers=bearer_headers)
     assert response.status_code == 200
     assert response.json() == {"groups": [{"group_id": "test-group"}]}
+
+
+def test_authenticated_admin_can_read_group_grants(
+    client: TestClient, bearer_headers: dict[str, str],
+) -> None:
+    response = client.get(
+        "/api/admin/permissions/group-grants", params={"group_id": "team"}, headers=bearer_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"group_id": "team", "resource_kind": "all", "grants": []}
 
 
 def test_openapi_and_docs_use_canonical_mount_prefix(
@@ -132,6 +146,20 @@ def test_openapi_respects_upstream_asgi_root_prefix(client: TestClient, bearer_h
         assert response.json()["servers"] == [{"url": "/gateway/api/admin"}]
         docs = prefixed.get("/gateway/api/admin/docs", headers=bearer_headers)
         assert "/gateway/api/admin/openapi.json" in docs.text
+
+
+def test_group_grant_read_is_not_cacheable_under_an_upstream_prefix(
+    client: TestClient, bearer_headers: dict[str, str],
+) -> None:
+    with closing(TestClient(client.app, root_path="/gateway")) as prefixed:
+        response = prefixed.get(
+            "/gateway/api/admin/permissions/group-grants",
+            params={"group_id": "team"},
+            headers=bearer_headers,
+        )
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])

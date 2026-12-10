@@ -1,7 +1,7 @@
 import { InMemoryPublicConfigurationProvider } from './infrastructure/public-configuration';
 import { describe, expect, test, vi } from 'vitest';
 import { fetchUrl, parseJsonText } from './infrastructure/fetch.test-support';
-import { browserTransport, type Transport, type TransportRequest } from './infrastructure/transport';
+import { browserTransport, SchemaValidationError, type Transport, type TransportRequest } from './infrastructure/transport';
 import {
   GroupPermissionsApi,
   deletePermissionGroup,
@@ -9,17 +9,18 @@ import {
   registerPermissionGroup,
   updateGroupPermissions
 } from './group-permissions-api';
-import { permissionSetDifference, updateGroupPermissionsRequestSchema } from './group-permissions';
+import { apiGroupGrantAssignmentsSchema, permissionSetDifference, updateGroupPermissionsRequestSchema } from './group-permissions';
 
 function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
   const calls: TransportRequest<unknown>[] = [];
   const transport: Transport = {
     async request(opts) {
       calls.push(opts);
-      if (opts.path.endsWith('/assignable-targets')) return { connectors: [], capabilities: [] } as never;
-      if (opts.path === '/admin/groups') return { groups: [] } as never;
-      if (opts.method === 'GET') return { group_id: 'team a', connector_ids: [], capabilities: [] } as never;
-      return undefined as never;
+      if (opts.outputSchema === undefined) return undefined as never;
+      if (opts.path.endsWith('/assignable-targets')) return opts.outputSchema.parse({ connectors: [], capabilities: [] });
+      if (opts.path === '/admin/groups') return opts.outputSchema.parse({ groups: [] });
+      if (opts.method === 'GET') return opts.outputSchema.parse({ group_id: 'team a', resource_kind: 'all', grants: [] });
+      return opts.outputSchema.parse({ status: 'applied' });
     }
   };
   return { transport, calls };
@@ -46,19 +47,62 @@ describe('GroupPermissionsApi route contracts', () => {
     await api.permissions.listAssignableTargets();
 
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/groups' });
-    expect(calls[1]).toMatchObject({ method: 'GET', path: '/admin/permissions/group-permissions?group_id=team%20a' });
+    expect(calls[1]).toMatchObject({ method: 'GET', path: '/admin/permissions/group-grants?group_id=team%20a' });
+    expect(calls[1].outputSchema).toBe(apiGroupGrantAssignmentsSchema);
     expect(calls[2]).toMatchObject({ method: 'GET', path: '/admin/permissions/assignable-targets' });
   });
 
-  test.each(['.', '..', ' group / value '])('addresses exact group %s through query parameters', (groupId): void => {
+  test.each(['.', '..', ' Group / value +?& '])('addresses exact group %s through query parameters', async (groupId): Promise<void> => {
     const { transport, calls } = recordingTransport();
     const api = new GroupPermissionsApi(transport);
-    void api.permissions.get(groupId);
-    void api.permissions.update(groupId, { connectors: [{ connector_id: 'c1', permission_status: 'enabled' }], capabilities: [] });
-    expect(calls.map((call) => call.path)).toEqual([
-      `/admin/permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`,
-      `/admin/permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`
+    await api.permissions.get(groupId);
+    await api.permissions.update(groupId, { connectors: [{ connector_id: 'c1', permission_status: 'enabled' }], capabilities: [] });
+    expect(calls.map(({ method, path }) => [method, path])).toEqual([
+      ['GET', `/admin/permissions/group-grants?group_id=${encodeURIComponent(groupId)}`],
+      ['PUT', `/admin/permissions/group-permissions?group_id=${encodeURIComponent(groupId)}`]
     ]);
+  });
+
+  test('reads all grants in one request and projects only connector permissions without changing identifiers', async (): Promise<void> => {
+    const groupId = ' Team / A ';
+    const connectorId = ' Connector : A ';
+    const capabilityKey = ' URI://Reports/{ID} ';
+    const id = 'a65a7c40-6b59-43bb-8c68-4b225f3392af';
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(jsonResponse({
+      group_id: groupId,
+      resource_kind: 'all',
+      grants: [
+        { resource: { kind: 'skill', source_id: id, name: 'write-report' }, action: 'use' },
+        { resource: { kind: 'connector', connector_id: connectorId }, action: 'access' },
+        { resource: { kind: 'filesystem_node', node_id: id, issuer: 'owner', scope: 'node_only' }, action: 'read' },
+        { resource: { kind: 'connector_capability', connector_id: 'capability-only', capability_kind: 'resource_template', capability_key: capabilityKey }, action: 'use' },
+        { resource: { kind: 'filesystem_namespace', namespace_id: id, root_node_id: id, issuer: 'owner', scope: 'recursive' }, action: 'discover' }
+      ]
+    }));
+
+    await expect(apiFromFetch(fetch).permissions.get(groupId)).resolves.toEqual({
+      groupId,
+      connectorIds: [connectorId],
+      capabilities: [{ connectorId: 'capability-only', kind: 'resource_template', key: capabilityKey }]
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/admin/permissions/group-grants?group_id=%20Team%20%2F%20A%20',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  test.each([
+    { resource: { kind: 'connector', connector_id: 'c1' }, action: 'use' },
+    { resource: { kind: 'connector_capability', connector_id: 'c1', capability_kind: 'tool' }, action: 'use' },
+    { resource: { kind: 'filesystem_node', node_id: 'a65a7c40-6b59-43bb-8c68-4b225f3392af', scope: 'node_only' }, action: 'read' }
+  ])('rejects malformed $resource.kind grants as inbound validation errors', async (grant): Promise<void> => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(jsonResponse({
+      group_id: 'g1', resource_kind: 'all', grants: [grant]
+    }));
+
+    const result = apiFromFetch(fetch).permissions.get('g1');
+    await expect(result).rejects.toBeInstanceOf(SchemaValidationError);
+    await expect(result).rejects.toMatchObject({ direction: 'inbound' });
   });
 
   test('register and delete carry the exact group id in JSON', async (): Promise<void> => {
@@ -89,7 +133,7 @@ describe('loadGroupPermissions', () => {
     const fetch = vi.fn(async (input: RequestInfo | URL) => {
       const path = fetchUrl(input);
       if (path.endsWith('/groups')) return jsonResponse({ groups: [{ group_id: 'g1', label: 'g1', description: '', revision: 1 }, { group_id: 'g2', label: 'g2', description: '', revision: 1 }] });
-      if (path.endsWith('/group-permissions?group_id=g1')) return jsonResponse({ group_id: 'g1', connector_ids: [], capabilities: [] });
+      if (path.endsWith('/group-grants?group_id=g1')) return jsonResponse({ group_id: 'g1', resource_kind: 'all', grants: [] });
       return jsonResponse({ connectors: [], capabilities: [] });
     });
 
@@ -99,7 +143,7 @@ describe('loadGroupPermissions', () => {
     expect(data.preloadedGroup).toEqual({ groupId: 'g1', connectorIds: [], capabilities: [] });
     expect(fetch.mock.calls.map(([input]) => fetchUrl(input))).toEqual([
       '/api/admin/groups',
-      '/api/admin/permissions/group-permissions?group_id=g1',
+      '/api/admin/permissions/group-grants?group_id=g1',
       '/api/admin/permissions/assignable-targets'
     ]);
   });
@@ -140,7 +184,7 @@ describe('loadGroupPermissions', () => {
     const fetch = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
       const path = fetchUrl(input);
       if (path.endsWith('/groups')) return jsonResponse({ groups: [{ group_id: '', label: 'Legacy group', description: '', revision: 1 }, { group_id: ' ', label: 'Legacy group', description: '', revision: 1 }, { group_id: 'valid', label: 'valid', description: '', revision: 1 }] });
-      if (path.endsWith('?group_id=valid')) return jsonResponse({ group_id: 'valid', connector_ids: [], capabilities: [] });
+      if (path.endsWith('/group-grants?group_id=valid')) return jsonResponse({ group_id: 'valid', resource_kind: 'all', grants: [] });
       return jsonResponse({ connectors: [], capabilities: [] });
     });
     const data = await loadGroupPermissions(apiFromFetch(fetch));
@@ -229,7 +273,10 @@ describe('partial group permission updates', () => {
     };
 
     await expect(updateGroupPermissions(apiFromFetch(fetch), 'g1', changes)).resolves.toEqual({ status: 'saved', groupId: 'g1' });
-    expect(fetch.mock.calls[0][0]).toBe('/api/admin/permissions/group-permissions?group_id=g1');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/admin/permissions/group-permissions?group_id=g1',
+      expect.objectContaining({ method: 'PUT' })
+    );
     expect(parseJsonText(fetch.mock.calls[0][1]?.body)).toEqual(changes);
   });
 });

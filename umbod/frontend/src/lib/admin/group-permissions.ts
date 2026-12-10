@@ -4,16 +4,54 @@ import { nullishOptional } from './infrastructure/schema';
 export const capabilityKindSchema = z.enum(['tool', 'prompt', 'resource', 'resource_template']);
 export type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
-export const apiGroupPermissionCapabilitySchema = z.object({
-  connector_id: z.string(),
-  capability_kind: capabilityKindSchema,
-  capability_key: z.string()
-});
+const filesystemGrantActionSchema = z.enum(['discover', 'read', 'write', 'delete', 'share']);
+const apiGroupGrantSchema = z.union([
+  z.strictObject({
+    resource: z.strictObject({ kind: z.literal('connector'), connector_id: z.string() }),
+    action: z.literal('access')
+  }),
+  z.strictObject({
+    resource: z.strictObject({
+      kind: z.literal('connector_capability'),
+      connector_id: z.string(),
+      capability_kind: capabilityKindSchema,
+      capability_key: z.string()
+    }),
+    action: z.literal('use')
+  }),
+  z.strictObject({
+    resource: z.strictObject({
+      kind: z.literal('skill'),
+      source_id: z.guid(),
+      name: z.string().max(64).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/)
+    }),
+    action: z.literal('use')
+  }),
+  z.strictObject({
+    resource: z.strictObject({
+      kind: z.literal('filesystem_node'),
+      node_id: z.guid(),
+      issuer: z.string(),
+      scope: z.enum(['node_only', 'recursive'])
+    }),
+    action: filesystemGrantActionSchema
+  }),
+  z.strictObject({
+    resource: z.strictObject({
+      kind: z.literal('filesystem_namespace'),
+      namespace_id: z.guid(),
+      root_node_id: z.guid(),
+      issuer: z.string(),
+      scope: z.literal('recursive')
+    }),
+    action: filesystemGrantActionSchema
+  })
+]);
 
-export const apiGroupPermissionSetSchema = z.object({
+export const apiGroupGrantAssignmentsSchema = z.strictObject({
   group_id: z.string(),
-  connector_ids: z.array(z.string()),
-  capabilities: z.array(apiGroupPermissionCapabilitySchema)
+  resource_kind: z.literal('all'),
+  grants: z.array(apiGroupGrantSchema)
 });
 
 export const apiGroupPermissionSummarySchema = z.object({
@@ -82,7 +120,7 @@ export const updateGroupPermissionsResponseSchema = z.object({
   clients_notified: z.boolean().optional()
 });
 
-export type ApiGroupPermissionSet = z.infer<typeof apiGroupPermissionSetSchema>;
+type ApiGroupGrantAssignments = z.infer<typeof apiGroupGrantAssignmentsSchema>;
 export type ApiGroupPermissionSummary = z.infer<typeof apiGroupPermissionSummarySchema>;
 export type ApiGroupPermissionsResponse = z.infer<typeof apiGroupPermissionsResponseSchema>;
 export type ApiAssignableTargetsResponse = z.infer<typeof apiAssignableTargetsResponseSchema>;
@@ -173,16 +211,26 @@ export function mapGroupPermissionSummary(group: import('./groups/domain/schemas
   return { groupId: group.group_id, label: group.label, description: group.description, revision: group.revision };
 }
 
-export function mapGroupPermissionSet(group: ApiGroupPermissionSet): GroupPermissionSet {
-  return {
-    groupId: group.group_id,
-    connectorIds: group.connector_ids,
-    capabilities: group.capabilities.map((capability) => ({
-      connectorId: capability.connector_id,
-      kind: capability.capability_kind,
-      key: capability.capability_key
-    }))
-  };
+export function mapGroupPermissionSet(assignments: ApiGroupGrantAssignments): GroupPermissionSet {
+  const connectorIds: string[] = [];
+  const capabilities: GroupPermissionCapabilityRef[] = [];
+
+  for (const { resource } of assignments.grants) {
+    switch (resource.kind) {
+      case 'connector':
+        connectorIds.push(resource.connector_id);
+        break;
+      case 'connector_capability':
+        capabilities.push({
+          connectorId: resource.connector_id,
+          kind: resource.capability_kind,
+          key: resource.capability_key
+        });
+        break;
+    }
+  }
+
+  return { groupId: assignments.group_id, connectorIds, capabilities };
 }
 
 export function mapAssignableTargets(targets: ApiAssignableTargetsResponse): ConnectorPermissionTarget[] {

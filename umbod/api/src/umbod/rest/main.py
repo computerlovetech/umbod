@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from time import monotonic
 from fastapi import APIRouter, FastAPI, Request, Response
+from starlette._utils import get_route_path
 from starlette.middleware import Middleware
 from starlette.routing import BaseRoute
 from umbod.core.connectors.native.registry import ConnectorRegistration
@@ -53,6 +54,7 @@ from umbod.rest.factories import (
 from umbod.rest.instance_configuration import router as instance_configuration_router
 from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.rest.mcp_permissions import router as mcp_permission_router
+from umbod.rest.mcp_permissions.grant_routes import router as group_grant_router
 from umbod.rest.groups import router as groups_router
 from umbod.rest.agent_tokens import router as agent_tokens_router
 from umbod.rest.skills import router as skill_sources_router
@@ -197,6 +199,7 @@ def _mount_admin_app(
     admin_router.include_router(capability_description_router)
     admin_router.include_router(mcp_permission_router, prefix="/permissions")
     admin_router.include_router(mcp_permission_router, prefix="/mcp-permissions", include_in_schema=False)
+    admin_router.include_router(group_grant_router)
     admin_router.include_router(groups_router)
     admin_router.include_router(agent_tokens_router)
     admin_router.include_router(skill_sources_router)
@@ -236,6 +239,7 @@ def _mount_admin_app(
         portable_path = f"/api/admin{PORTABLE_CONNECTORS_PREFIX}"
         if (
             request.url.path.startswith("/api/admin/telemetry/")
+            or get_route_path(request.scope) == "/permissions/group-grants"
             or request.url.path == portable_path
             or request.url.path.startswith(f"{portable_path}/")
             or "/agent-behaviour" in request.url.path

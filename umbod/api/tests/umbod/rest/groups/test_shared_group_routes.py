@@ -55,10 +55,9 @@ def test_shared_registration_is_exact_idempotent_and_legacy_visible(
     assert client.get("/api/admin/permissions/groups").json() == {
         "groups": [{"group_id": value} for value in (" Team ", "Team", "team")]
     }
-    assert (
-        client.get("/api/admin/permissions/groups/team").json()["connector_ids"]
-        == []
-    )
+    grants = client.get("/api/admin/permissions/group-grants", params={"group_id": "team"})
+    assert grants.status_code == 200
+    assert grants.json() == {"group_id": "team", "resource_kind": "all", "grants": []}
 
 
 def test_legacy_registration_and_deletion_use_shared_catalogue(
@@ -83,13 +82,13 @@ def test_body_deletion_and_query_permissions_preserve_exact_identifiers(
         client.post("/api/admin/groups", json={"group_id": group_id}).status_code == 204
     )
     detail = client.get(
-        "/api/admin/permissions/group-permissions", params={"group_id": group_id}
+        "/api/admin/permissions/group-grants", params={"group_id": group_id}
     )
     assert detail.status_code == 200
     assert detail.json() == {
         "group_id": group_id,
-        "connector_ids": [],
-        "capabilities": [],
+        "resource_kind": "all",
+        "grants": [],
     }
     update = client.put(
         "/api/admin/permissions/group-permissions",
@@ -141,13 +140,13 @@ def test_observed_empty_identifier_supports_query_reads_and_body_deletion(
     client.portal.call(policies.add_grant, grant)
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("")]}
     detail = client.get(
-        "/api/admin/permissions/group-permissions", params={"group_id": ""}
+        "/api/admin/permissions/group-grants", params={"group_id": ""}
     )
     assert detail.status_code == 200
     assert detail.json() == {
         "group_id": "",
-        "connector_ids": [],
-        "capabilities": [],
+        "resource_kind": "all",
+        "grants": [],
     }
     assert (
         client.request(
@@ -212,10 +211,9 @@ def test_registration_rejects_invalid_metadata(client: TestClient, payload: dict
 
 
 def test_unknown_permission_reads_do_not_register_groups(client: TestClient) -> None:
-    response = client.get("/api/admin/permissions/groups/unknown")
+    response = client.get("/api/admin/permissions/group-grants", params={"group_id": "unknown"})
     assert response.status_code == 200
-    assert response.json()["connector_ids"] == []
-    assert response.json()["capabilities"] == []
+    assert response.json() == {"group_id": "unknown", "resource_kind": "all", "grants": []}
     assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
@@ -333,7 +331,7 @@ def test_unauthenticated_group_routes_reject_requests() -> None:
         )
         assert (
             client.get(
-                "/api/admin/permissions/group-permissions", params={"group_id": "."}
+                "/api/admin/permissions/group-grants", params={"group_id": "."}
             ).status_code
             == 401
         )

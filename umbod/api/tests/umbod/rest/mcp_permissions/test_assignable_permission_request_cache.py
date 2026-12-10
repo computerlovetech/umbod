@@ -13,6 +13,7 @@ from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABL
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, TOOL_CATALOG_TABLE
 from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE
+from umbod.core.groups.stores.schema import GROUP_TABLE
 from umbod.core.permissions import AssignablePermissionCatalog
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -136,9 +137,13 @@ def test_permission_mutation_does_not_use_assignable_targets_cached_provider(
     assert response.json() == {"status": "applied", "group_id": "readers"}
 
     counts.reset()
-    group = client.get("/api/admin/permissions/groups/readers")
+    group = client.get(
+        "/api/admin/permissions/group-grants",
+        params={"group_id": "readers", "resource_kind": "connector_capability"},
+    )
     assert group.status_code == 200, group.text
     assert counts.reads == Counter({
+        GROUP_TABLE.name: 1,
         CONNECTOR_PERMISSION_TABLE.name: 1,
         CAPABILITY_PERMISSION_TABLE.name: 1,
     })
@@ -146,8 +151,9 @@ def test_permission_mutation_does_not_use_assignable_targets_cached_provider(
     assert not counts.writes
     assert counts.schema_calls == 0
     assert group.json() == {
-        "group_id": "readers", "connector_ids": [],
-        "capabilities": [{
-            "connector_id": "shared", "capability_kind": "tool", "capability_key": "read_1",
-        }],
+        "group_id": "readers", "resource_kind": "connector_capability",
+        "grants": [{"resource": {
+            "kind": "connector_capability", "connector_id": "shared",
+            "capability_kind": "tool", "capability_key": "read_1",
+        }, "action": "use"}],
     }

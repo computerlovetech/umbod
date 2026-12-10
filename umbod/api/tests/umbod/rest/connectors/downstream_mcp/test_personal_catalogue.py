@@ -105,7 +105,14 @@ def test_publication_allows_group_connector_assignment_without_capabilities(clie
         "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
     })
     assert assigned.status_code == 200
-    assert client.get("/api/admin/permissions/groups/team").json()["connector_ids"] == [connector_id]
+    grants = client.get(
+        "/api/admin/permissions/group-grants",
+        params={"group_id": "team", "resource_kind": "connector"},
+    )
+    assert grants.status_code == 200
+    assert grants.json()["grants"] == [{
+        "resource": {"kind": "connector", "connector_id": connector_id}, "action": "access",
+    }]
     assert client.delete(f"/api/admin/connectors/mcp/{connector_id}/publication").status_code == 200
     assert client.get(target_url).json() == {"connectors": [], "capabilities": []}
 

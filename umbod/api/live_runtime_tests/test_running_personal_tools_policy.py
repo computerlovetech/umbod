@@ -28,10 +28,14 @@ def test_personal_tool_metadata_change_preserves_activation_and_capability_grant
     activations = client.get(admin_url + "/tools/activation")
     assert activations.status_code == 200
     assert activations.json()["tools"][0]["activation_status"] == "enabled"
-    permissions = client.get("/api/admin/mcp-permissions/groups/admin")
+    permissions = client.get("/api/admin/permissions/group-grants", params={"group_id": "admin"})
     assert permissions.status_code == 200
-    assert connector_id in permissions.json()["connector_ids"]
-    assert any(item["connector_id"] == connector_id and item["capability_key"] == "lookup" for item in permissions.json()["capabilities"])
+    grants = permissions.json()["grants"]
+    assert {"resource": {"kind": "connector", "connector_id": connector_id}, "action": "access"} in grants
+    assert {"resource": {
+        "kind": "connector_capability", "connector_id": connector_id,
+        "capability_kind": "tool", "capability_key": "lookup",
+    }, "action": "use"} in grants
     selection = client.get(f"/api/me/connectors/mcp/{connector_id}").json()
     assert selection["enabled"] is True
     assert selection["runtime_available"] is False

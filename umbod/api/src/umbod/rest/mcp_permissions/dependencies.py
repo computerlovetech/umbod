@@ -1,8 +1,10 @@
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 
 from umbod.core.activation import ActivationStore
+from umbod.core.administrator.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.administrator.ports import AdministratorGrantReader
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
@@ -22,6 +24,7 @@ from umbod.core.permissions.composition import (
     compose_native_permission_catalog,
 )
 from umbod.core.permissions.read_state import AssignableReadState
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.rest.connectors.dependencies import (
     get_capability_activation_store,
@@ -38,6 +41,19 @@ from umbod.rest.mcp_permissions.assignable_reads import (
     get_assignable_read_state,
     get_prepared_assignable_catalogs,
 )
+
+
+async def get_administrator_grant_reader(
+    factories: Annotated[
+        ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
+    ],
+) -> AdministratorGrantReader:
+    runtime = factories.persistence_runtime
+    try:
+        await runtime.readiness.ensure_ready()
+    except (OSError, PersistenceStartupError):
+        raise HTTPException(status_code=503, detail={"code": "storage_unavailable"}) from None
+    return DatabaseAdministratorGrantReader(runtime.database)
 
 
 async def get_group_permission_store(

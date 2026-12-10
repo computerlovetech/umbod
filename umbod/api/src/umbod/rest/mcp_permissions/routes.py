@@ -16,7 +16,6 @@ from umbod.rest.mcp_permissions.dependencies import (
 )
 from umbod.rest.mcp_permissions.mappers import (
     assignable_permission_targets_response,
-    group_permission_response,
     permission_change_or_not_found,
     permission_change_response,
     update_group_permissions_request,
@@ -24,7 +23,6 @@ from umbod.rest.mcp_permissions.mappers import (
 from umbod.rest.mcp_permissions.schemas import (
     AssignablePermissionTargetsResponse,
     GroupPermissionListResponse,
-    GroupPermissionResponse,
     GroupPermissionSummaryResponse,
     PermissionChangeResponse,
     UpdateGroupPermissionsApiRequest,
@@ -62,17 +60,6 @@ async def list_group_permissions(
             for summary in await management.list_group_identifiers()
         ]
     )
-
-
-@router.get("/group-permissions")
-@router.get("/groups/{group_id}")
-async def get_group_permissions(
-    group_id: str,
-    management: Annotated[
-        AdminGroupPermissionManagement, Depends(get_admin_group_permission_management)
-    ],
-) -> GroupPermissionResponse:
-    return group_permission_response(await management.list_group_permissions(group_id))
 
 
 @router.post("/groups/{group_id}", response_model_exclude_defaults=True)

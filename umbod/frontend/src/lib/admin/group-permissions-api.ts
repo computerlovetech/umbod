@@ -3,7 +3,7 @@ import type { GroupCatalogue } from './groups/port';
 import { HttpError, type Transport } from './infrastructure/transport';
 import {
   apiAssignableTargetsResponseSchema,
-  apiGroupPermissionSetSchema,
+  apiGroupGrantAssignmentsSchema,
   exactMatchGuidance,
   mapAssignableTargets,
   mapGroupPermissionSet,
@@ -18,6 +18,7 @@ import {
 } from './group-permissions';
 
 const groupPermissionsPath = '/admin/permissions/group-permissions';
+const groupGrantsPath = '/admin/permissions/group-grants';
 const assignableTargetsPath = '/admin/permissions/assignable-targets';
 
 function groupPath(groupId: string): string {
@@ -32,7 +33,11 @@ export class GroupPermissionsRoute {
   }
 
   async get(groupId: string): Promise<GroupPermissionSet> {
-    const response = await this.transport.request({ method: 'GET', path: groupPath(groupId), outputSchema: apiGroupPermissionSetSchema });
+    const response = await this.transport.request({
+      method: 'GET',
+      path: `${groupGrantsPath}?group_id=${encodeURIComponent(groupId)}`,
+      outputSchema: apiGroupGrantAssignmentsSchema
+    });
     return mapGroupPermissionSet(response);
   }
 

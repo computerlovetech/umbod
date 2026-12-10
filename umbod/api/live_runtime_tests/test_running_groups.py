@@ -20,10 +20,10 @@ def test_shared_group_dot_segment_ids_use_body_and_query_operations(
         assert registered.status_code == 204, registered.text
         try:
             permissions = client.get(
-                "/api/admin/permissions/group-permissions", params={"group_id": group_id},
+                "/api/admin/permissions/group-grants", params={"group_id": group_id},
             )
             assert permissions.status_code == 200, permissions.text
-            assert permissions.json() == {"group_id": group_id, "connector_ids": [], "capabilities": []}
+            assert permissions.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
             updated = client.put(
                 "/api/admin/permissions/group-permissions",
                 params={"group_id": group_id},
@@ -121,10 +121,13 @@ def test_shared_group_registration_and_independent_filesystem_usage(
             assert client.post(groups_path, json={"group_id": group_id}).status_code == 204
             assert client.get(groups_path).json()["groups"].count(registered_group(group_id)) == 1
             assert {"group_id": group_id} in client.get("/api/admin/permissions/groups").json()["groups"]
-            connector_permissions = client.get(connector_group_path)
-            assert connector_permissions.status_code == 200
-            assert connector_permissions.json()["connector_ids"] == []
-            assert connector_permissions.json()["capabilities"] == []
+            grants_path = "/api/admin/permissions/group-grants"
+            connector_query = {"group_id": group_id, "resource_kind": "connector"}
+            capability_query = {"group_id": group_id, "resource_kind": "connector_capability"}
+            for query in (connector_query, capability_query):
+                assignments = client.get(grants_path, params=query)
+                assert assignments.status_code == 200
+                assert assignments.json() == {**query, "grants": []}
             created = client.post(namespace_path, json={
                 "name": "group-lifecycle-" + uuid4().hex, "groups": [{"group_id": group_id, "access": "read_write"}],
             })
@@ -139,7 +142,10 @@ def test_shared_group_registration_and_independent_filesystem_usage(
             assert reduced.status_code == 200, reduced.text
             namespace = reduced.json()
             assert client.request("DELETE", groups_path, json={"group_id": group_id}).status_code == 409
-            assert client.get(connector_group_path).json() == connector_permissions.json()
+            for query in (connector_query, capability_query):
+                assignments = client.get(grants_path, params=query)
+                assert assignments.status_code == 200
+                assert assignments.json() == {**query, "grants": []}
         finally:
             if namespace is not None:
                 current = next(item for item in client.get(namespace_path).json()["namespaces"] if item["id"] == namespace["id"])

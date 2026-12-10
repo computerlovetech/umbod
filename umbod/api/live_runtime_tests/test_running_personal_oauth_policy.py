@@ -60,14 +60,18 @@ def personal_policy_client(
             }]}).status_code == 200
             yield client, connector_id
         finally:
-            permissions = client.get("/api/admin/mcp-permissions/groups/admin")
+            permissions = client.get(
+                "/api/admin/permissions/group-grants",
+                params={"group_id": "admin", "resource_kind": "connector_capability"},
+            )
             assert permissions.status_code == 200
             retained = [{
                 "connector_id": connector_id,
-                "capability_kind": capability["capability_kind"],
-                "capability_key": capability["capability_key"],
+                "capability_kind": resource["capability_kind"],
+                "capability_key": resource["capability_key"],
                 "permission_status": "disabled",
-            } for capability in permissions.json()["capabilities"] if capability["connector_id"] == connector_id]
+            } for grant in permissions.json()["grants"]
+                if (resource := grant["resource"])["connector_id"] == connector_id]
             if retained:
                 assert client.put(permissions_url, json={"capabilities": retained}).status_code == 200
             assert client.put(permissions_url, json={"connectors": [{

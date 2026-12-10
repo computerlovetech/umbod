@@ -7,16 +7,14 @@ from typing import Literal, Protocol
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import connector_permissions_from_assignments, permission_grants
 from tests.support.connector_plugins import TestConnectorPlugin
 from umbod.core.permissions.domain import (
-    ConnectorCapabilityRef,
     ConnectorToolRef,
     GroupPermissionSet,
     UpdateGroupPermissionsRequest,
 )
 from umbod.rest.main import create_app
-from umbod.rest.mcp_permissions.schemas import GroupPermissionResponse
 from umbod.rest.settings import APISettings
 
 
@@ -213,8 +211,9 @@ class FastApiPermissionGroupDriver:
         )
 
     def get_permission_group(self, group_id: str) -> GroupPermissionSet:
-        response = self.client.get(f"/api/admin/permissions/groups/{group_id}")
-        return _group_permission_set(response.json())
+        response = self.client.get("/api/admin/permissions/group-grants", params={"group_id": group_id})
+        response.raise_for_status()
+        return connector_permissions_from_assignments(response.json())
 
     def register_permission_group(self, group_id: str) -> PermissionGroupChangeResult:
         response = self.client.post(f"/api/admin/permissions/groups/{group_id}")
@@ -450,22 +449,6 @@ def _provision_assignable_test_connector(client: TestClient) -> None:
     client.put(
         "/api/admin/connectors/catalog/test/tools/activation",
         json={"tools": [{"tool_id": "echo", "activation_status": "enabled"}]},
-    )
-
-
-def _group_permission_set(value: dict[str, object]) -> GroupPermissionSet:
-    response = GroupPermissionResponse.model_validate(value)
-    return GroupPermissionSet(
-        group_id=response.group_id,
-        connector_ids=tuple(response.connector_ids),
-        capabilities=tuple(
-            ConnectorCapabilityRef(
-                connector_id=capability.connector_id,
-                capability_kind=capability.capability_kind,
-                capability_key=capability.capability_key,
-            )
-            for capability in response.capabilities
-        ),
     )
 
 
