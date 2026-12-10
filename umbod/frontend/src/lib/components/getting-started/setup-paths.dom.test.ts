@@ -13,12 +13,12 @@ afterEach(async (): Promise<void> => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-function render(browserSkillZipUrl?: string): HTMLDivElement {
+function render(installerBaseUrl: string): HTMLDivElement {
   const target = document.createElement('div');
   document.body.append(target);
   const component = mount(GettingStarted, {
     target,
-    props: { installerBaseUrl: 'https://site.test/api/install/v1', browserSkillZipUrl }
+    props: { installerBaseUrl }
   });
   cleanups.push(async (): Promise<void> => { await unmount(component); target.remove(); });
   flushSync();
@@ -33,8 +33,8 @@ function choose(target: ParentNode, path: 'desktop' | 'browser'): void {
   expect(input.checked).toBe(true);
 }
 
-test('switches between browser guides and desktop setup without losing desktop progress', (): void => {
-  const target = render();
+test('switches between the browser guide and desktop setup without losing desktop progress', (): void => {
+  const target = render('https://site.test/api/install/v1');
   expect(target.querySelector<HTMLInputElement>('input[value="desktop"]')?.checked).toBe(true);
   expect(target.textContent).toContain('Choose your platform');
   expect(target.textContent).not.toContain('Set up in your browser');
@@ -50,9 +50,7 @@ test('switches between browser guides and desktop setup without losing desktop p
   choose(target, 'browser');
   expect(target.querySelector('[aria-label="Installer steps"]')).toBeNull();
   expect(target.textContent).toContain('Upload the Umbod ZIP');
-  expect(target.textContent).toContain('Add → Upload from your computer');
   expect(target.querySelector('a[href="https://claude.ai/plugins/new/upload"]')?.textContent).toContain('Upload in Claude');
-  expect(target.querySelector('a[href="https://help.openai.com/en/articles/20001066-skills-in-chatgpt"]')?.textContent).toContain('ChatGPT upload guide');
 
   choose(target, 'desktop');
   expect(target.textContent).toContain('Choose your harness');
@@ -60,16 +58,12 @@ test('switches between browser guides and desktop setup without losing desktop p
   expect(target.textContent).not.toContain('Set up in your browser');
 });
 
-test('offers a ZIP download only when the workspace has a configured archive', (): void => {
-  const archive = 'https://downloads.example.test/umbod-skill.zip';
-  const configured = render(archive);
-  choose(configured, 'browser');
-  const link = configured.querySelector('a[download]');
-  expect(link?.getAttribute('href')).toBe(archive);
-  expect(link?.textContent).toContain('Download ZIP');
+test('downloads the existing Claude package from the workspace installer base', (): void => {
+  const target = render('https://api.site.test/deployment/api/install/v1');
+  choose(target, 'browser');
 
-  const unconfigured = render();
-  choose(unconfigured, 'browser');
-  expect(unconfigured.querySelector('a[download]')).toBeNull();
-  expect(unconfigured.textContent).toContain('No ZIP download is available for this workspace.');
+  const link = target.querySelector('a[download]');
+  expect(link?.getAttribute('href')).toBe('https://api.site.test/deployment/api/install/v1/claude-code/package.zip');
+  expect(link?.textContent).toContain('Download ZIP');
+  expect(target.textContent).toContain('Umbod Claude plugin');
 });

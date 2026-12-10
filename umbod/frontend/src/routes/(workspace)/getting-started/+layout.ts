@@ -5,7 +5,6 @@ import type { LayoutLoad } from './$types';
 export const load: LayoutLoad = async ({ url }) => {
   const configuration = await publicConfigurationProvider.get();
   return {
-    installerBaseUrl: resolveInstallerBaseUrl(configuration.apiBaseUrl, url),
-    browserSkillZipUrl: configuration.browserSkillZipUrl
+    installerBaseUrl: resolveInstallerBaseUrl(configuration.apiBaseUrl, url)
   };
 };

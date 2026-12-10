@@ -9,7 +9,7 @@
   import type { SetupPath } from './setup-path-state.svelte';
   import { TelemetryInstallerAvailability } from './telemetry-installer-availability.svelte';
 
-  let { installerBaseUrl, browserSkillZipUrl }: { installerBaseUrl: string; browserSkillZipUrl?: string } = $props();
+  let { installerBaseUrl }: { installerBaseUrl: string } = $props();
   const path = new SetupPathState();
   const groupName = $props.id();
   const telemetry = browserTelemetrySetupApi();
@@ -35,7 +35,7 @@
       <legend>Choose your setup</legend>
       <div class="choices">
         {@render choice('desktop', 'Desktop', 'Install script', 'Codex · Claude Code')}
-        {@render choice('browser', 'Browser', 'Manual download', 'Claude · ChatGPT')}
+        {@render choice('browser', 'Browser', 'Manual download', 'Claude')}
       </div>
     </fieldset>
 
@@ -44,7 +44,7 @@
         <h2>Install on your desktop</h2>
         <McpSetupGuide {wizard} />
       {:else}
-        <BrowserSetupGuide {browserSkillZipUrl} />
+        <BrowserSetupGuide {installerBaseUrl} />
       {/if}
     </div>
   </div>

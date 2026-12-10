@@ -292,7 +292,6 @@ services:
       - *filesystem-preview-limit
       - PUBLIC_API_BASE_URL=${PUBLIC_API_BASE_URL:-/api}
       - PUBLIC_MCP_BASE_URL=${UMBOD_PUBLIC_MCP_ORIGIN:-http://localhost:8011}
-      - PUBLIC_BROWSER_SKILL_ZIP_URL=${PUBLIC_BROWSER_SKILL_ZIP_URL:-}
       - API_PROXY_ORIGIN=http://api:8000
     depends_on:
       - api

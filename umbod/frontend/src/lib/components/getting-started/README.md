@@ -7,9 +7,9 @@ description: Feature-owned MCP harness connection and installation guidance.
 # Files
 
 - [GettingStarted.svelte](./GettingStarted.svelte) — Desktop and Browser setup paths under the persistent workspace frame.
-- [BrowserSetupGuide.svelte](./BrowserSetupGuide.svelte) — Browser skill download availability and import steps for Claude and ChatGPT.
+- [BrowserSetupGuide.svelte](./BrowserSetupGuide.svelte) — Claude plugin ZIP download and browser import steps.
 - [setup-path-state.svelte.ts](./setup-path-state.svelte.ts) — Desktop and Browser path selection.
-- [setup-paths.dom.test.ts](./setup-paths.dom.test.ts) — Path switching, browser import instructions, and download eligibility.
+- [setup-paths.dom.test.ts](./setup-paths.dom.test.ts) — Path switching, Claude browser import instructions, and the plugin download link.
 - [McpSetupGuide.svelte](./McpSetupGuide.svelte) — Harness installer wizard and command review.
 - [installation-wizard-state.svelte.ts](./installation-wizard-state.svelte.ts) — Step transitions, telemetry selection, and expiring install command lifecycle.
 - [telemetry-installer-availability.svelte.ts](./telemetry-installer-availability.svelte.ts) — Client-only telemetry eligibility for the wizard.

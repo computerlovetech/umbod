@@ -23,15 +23,11 @@ export const logoutConfigurationSchema = z.object({
 }).strict();
 export type LogoutConfiguration = z.infer<typeof logoutConfigurationSchema>;
 
-const browserSkillZipUrl = z.url().regex(/^https:\/\/[^@/?#\s\\]+\/[^?#\s\\]+\.zip$/iu)
-  .refine((value): boolean => !hasAsciiControlCharacters(value));
-
 export const publicConfigurationSchema = z.object({
   mode: z.enum(['local', 'configured']).optional(),
   filesystemPreviewMaxBytes: previewConfigurationSchema.shape.filesystemPreviewMaxBytes.default(1048576),
   apiBaseUrl: publicBaseSchema,
   mcpBaseUrl: publicBaseSchema,
-  browserSkillZipUrl: browserSkillZipUrl.optional().catch(undefined),
   logout: logoutConfigurationSchema.nullable().optional()
 });
 export type PublicConfiguration = z.infer<typeof publicConfigurationSchema>;

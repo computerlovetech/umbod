@@ -5,4 +5,4 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<GettingStarted installerBaseUrl={data.installerBaseUrl} browserSkillZipUrl={data.browserSkillZipUrl} />
+<GettingStarted installerBaseUrl={data.installerBaseUrl} />

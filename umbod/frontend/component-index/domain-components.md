@@ -72,7 +72,7 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 - [Group permissions composition](../src/lib/components/admin/group-permissions/README.md) — One group selection across permission types; each domain owns its grant view and rules.
 - [Agent behaviour composition](../src/lib/components/admin/agent-behaviour/README.md) — Feature-owned pattern editing, global reporting switch, and report inspection; reuse the indexed controls, not the administrator workflows.
 - [Dashboard composition](../src/lib/components/dashboard/README.md) — Feature-owned personal activity and connector pages plus a design preview; reuse the indexed presenters, not the page workflows.
-- [Getting started composition](../src/lib/components/getting-started/README.md) — Feature-owned Desktop installer wizard and Browser skill import guidance.
+- [Getting started composition](../src/lib/components/getting-started/README.md) — Feature-owned desktop installer wizard and Claude browser plugin download guide.
 - [Account settings composition](../src/lib/components/settings/README.md) — Feature-owned profile and personal access navigation, token management, and telemetry setup.
 - [Files compositions](../src/lib/components/files/README.md) — Feature-owned Locations navigation, details, sharing and mutation workflows; reuse neutral layouts and controls, not these compositions.
 - [Portable connector composition](../src/lib/components/admin/portable-connectors/README.md) — Owns the Portable setup wizard, publication, tool settings, revision upgrades, and deletion; reuse the shared controls, not this workflow.
