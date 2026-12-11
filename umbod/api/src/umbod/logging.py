@@ -6,8 +6,7 @@ import math
 import re
 import sys
 import time
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Mapping
 from copy import copy
 from dataclasses import dataclass
 from enum import Enum, StrEnum
@@ -227,33 +226,6 @@ def configure_logging(service_name: str, level: str) -> None:
 
 def configure_server_logging(service_name: str, level: str) -> None:
     _configure_logging(service_name, level, access_logger_propagates=False)
-
-
-class _FrameworkStartupOutput(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not (
-            record.levelno == logging.INFO
-            and (record.name, record.msg) in (
-                ("uvicorn.error", "Started server process [%d]"),
-                ("mcp.server.streamable_http_manager", "StreamableHTTP session manager started"),
-            )
-        )
-
-
-@contextmanager
-def suppress_framework_startup_output(*, enabled: bool) -> Iterator[None]:
-    handlers = tuple(
-        handler for handler in logging.getLogger().handlers
-        if enabled and getattr(handler, _HANDLER_MARKER, False)
-    )
-    startup_filter = _FrameworkStartupOutput()
-    for handler in handlers:
-        handler.addFilter(startup_filter)
-    try:
-        yield
-    finally:
-        for handler in handlers:
-            handler.removeFilter(startup_filter)
 
 
 def _configure_logging(service_name: str, level: str, *, access_logger_propagates: bool) -> None:

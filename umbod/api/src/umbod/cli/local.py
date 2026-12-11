@@ -20,7 +20,7 @@ def run_local_server(
 ) -> None:
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
     from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
-    from umbod.logging import configure_server_logging, suppress_framework_startup_output
+    from umbod.logging import configure_server_logging
 
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()
@@ -43,8 +43,7 @@ def run_local_server(
             mcp_origin=settings.endpoints.mcp_base_url,
         )
         screen.starting()
-        with suppress_framework_startup_output(enabled=screen.styled):
-            asyncio.run(serve_local_runtime(settings, sockets, configure_frontend, partial(screen.ready, addresses)))
+        asyncio.run(serve_local_runtime(settings, sockets, configure_frontend, partial(screen.ready, addresses)))
 
 
 class ServeCommand:

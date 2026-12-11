@@ -91,12 +91,8 @@ class LocalBootScreen:
         self._styled = styled
         self._palette = _NEON if truecolor else _ANSI
 
-    @property
-    def styled(self) -> bool:
-        return self._styled
-
     def starting(self) -> None:
-        if not self.styled:
+        if not self._styled:
             self._line("Starting Umbod in Local mode...")
             return
         badge = " ✦  Welcome to Umbod   /   LOCAL MODE "
@@ -109,7 +105,7 @@ class LocalBootScreen:
             self._line(f"  {row}")
 
     def ready(self, addresses: LocalAddresses) -> None:
-        if not self.styled:
+        if not self._styled:
             self._line(f"Umbod is ready at {addresses.workspace}")
             self._line(f"Local MCP endpoint: {addresses.mcp}")
             for label, url in addresses.routes()[1:]:
@@ -144,7 +140,7 @@ class LocalBootScreen:
         self._line(f"  {typer.style(star, fg=self._palette.accent, bold=True)}{gap}{stop}")
 
     def _line(self, text: str) -> None:
-        typer.echo(text, file=self._output, color=self.styled)
+        typer.echo(text, file=self._output, color=self._styled)
 
 
 def _fits_terminal(output: TextIO) -> bool:
