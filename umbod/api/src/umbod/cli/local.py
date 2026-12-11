@@ -7,22 +7,12 @@ from typing import Annotated, Any
 
 import typer
 
+from umbod.cli.local_boot import LocalAddresses, terminal_boot_screen
 from umbod.config import defaults
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.local_sockets import LocalBinding, LocalPort, reserve_local_sockets
 
 app = typer.Typer(help="Run Umbod in Local mode without team sign-in.", no_args_is_help=True)
-
-_UMBOD_BANNER = (
-    "      |\n"
-    "      |\n"
-    "     /|\\\n"
-    "    / | \\\n"
-    "   |  |  |\n"
-    "   |     |\n"
-    "\n"
-    "   Umbod"
-)
 
 
 def run_local_server(
@@ -30,7 +20,7 @@ def run_local_server(
 ) -> None:
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
     from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
-    from umbod.logging import configure_server_logging
+    from umbod.logging import configure_server_logging, suppress_framework_startup_output
 
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()
@@ -46,13 +36,15 @@ def run_local_server(
             filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
         )
 
-        def announce_ready() -> None:
-            typer.echo(f"\n{_UMBOD_BANNER}\n")
-            typer.echo(f"Umbod is ready at {settings.endpoints.site_base_url}")
-            typer.echo(f"Local MCP endpoint: {settings.endpoints.mcp_base_url}/mcp")
-
-        typer.echo("Starting Umbod in Local mode…")
-        asyncio.run(serve_local_runtime(settings, sockets, configure_frontend, announce_ready))
+        screen = terminal_boot_screen(container=binding is LocalBinding.CONTAINER)
+        addresses = LocalAddresses(
+            workspace=settings.endpoints.site_base_url,
+            api_origin=settings.endpoints.api_base_url,
+            mcp_origin=settings.endpoints.mcp_base_url,
+        )
+        screen.starting()
+        with suppress_framework_startup_output(enabled=screen.styled):
+            asyncio.run(serve_local_runtime(settings, sockets, configure_frontend, partial(screen.ready, addresses)))
 
 
 class ServeCommand:

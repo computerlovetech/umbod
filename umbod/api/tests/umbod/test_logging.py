@@ -19,7 +19,41 @@ from umbod.core.diagnostics import (
     SignalFailureContext,
     report_application_failure,
 )
-from umbod.logging import OpenTelemetryJsonFormatter, ServerLogJsonFormatter, configure_logging, create_application_failure_signal
+from umbod.logging import (
+    OpenTelemetryJsonFormatter, ServerLogJsonFormatter, configure_logging, configure_server_logging,
+    create_application_failure_signal, suppress_framework_startup_output,
+)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_local_boot_filter_preserves_other_logs_and_restores_startup_output(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], enabled: bool,
+) -> None:
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "fastmcp", "mcp"):
+        logger = logging.getLogger(name)
+        monkeypatch.setattr(logger, "handlers", [])
+        monkeypatch.setattr(logger, "propagate", logger.propagate)
+    configure_server_logging("umbod", "INFO")
+    server = logging.getLogger("uvicorn.error")
+    manager = logging.getLogger("mcp.server.streamable_http_manager")
+    access = logging.getLogger("umbod.http.access")
+
+    with suppress_framework_startup_output(enabled=enabled):
+        server.info("Started server process [%d]", 1)
+        manager.info("StreamableHTTP session manager started")
+        server.warning("Started server process [%d]", 1)
+        manager.error("Startup failed")
+        access.info("Request served")
+    server.info("Started server process [%d]", 1)
+
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    actual = [(record["attributes"]["logger.name"], record["severity_text"]) for record in records]
+    startup = [(server.name, "INFO"), (manager.name, "INFO")]
+    remaining = [(server.name, "WARNING"), (manager.name, "ERROR"), (access.name, "INFO"), (server.name, "INFO")]
+    assert actual == (remaining if enabled else startup + remaining)
 
 
 def _payload(record: logging.LogRecord, service_name: str) -> dict[str, Any]:
