@@ -1,6 +1,7 @@
 core:
   api:
     env:
+      UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED: "true"
       UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE: "test:kind-personal-catalogue"
   mcp:
     administrator:
@@ -9,6 +10,7 @@ core:
       baseUrl: http://127.0.0.1:28017
     env:
       UMBOD_MCP_TOOL_EXPOSURE: flat
+      UMBOD_MCP_STATELESS_HTTP: "false"
       UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE: "test:kind-personal-catalogue"
 telemetry:
   enabled: true

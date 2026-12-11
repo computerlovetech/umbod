@@ -23,8 +23,28 @@ helm lint --strict "${chart_directory}" -f "${chart_directory}/ci/ci-values.yaml
 helm template umbod "${chart_directory}" -f "${chart_directory}/ci/ci-values.yaml" > "${rendered_chart}"
 kubeconform -strict -summary "${rendered_chart}"
 python3 "${chart_directory}/scripts/validate-rendered.py" "${rendered_chart}"
+helm template umbod "${chart_directory}" -f "${chart_directory}/ci/ci-values.yaml" \
+  --set readinessProbe.initialDelaySeconds=0,readinessProbe.periodSeconds=2 > "${workspace_directory}/fast-readiness.yaml"
+kubeconform -strict -summary "${workspace_directory}/fast-readiness.yaml"
+python3 "${chart_directory}/scripts/validate-rendered.py" "${workspace_directory}/fast-readiness.yaml" "${rendered_chart}"
+for setting in initialDelaySeconds=-1 periodSeconds=0 periodSeconds=1.5; do
+  if helm template umbod "${chart_directory}" --set "readinessProbe.${setting}" > /dev/null 2> "${workspace_directory}/readiness-error"; then
+    printf 'Invalid readiness setting accepted: %s\n' "${setting}" >&2
+    exit 1
+  fi
+  grep -q "readinessProbe.${setting%%=*}" "${workspace_directory}/readiness-error"
+done
+if helm template umbod "${chart_directory}" --set readinessProbe=null > /dev/null 2> "${workspace_directory}/readiness-error"; then
+  printf '%s\n' 'Readiness settings must not be null' >&2
+  exit 1
+fi
+grep -q readinessProbe "${workspace_directory}/readiness-error"
 python3 "${chart_directory}/scripts/validate-analytics.py" "${rendered_chart}" false /app/data/analytics.sqlite3
 helm template umbod "${chart_directory}" > "${plugin_free_chart}"
+if [[ "$(grep -c 'initialDelaySeconds: 10$' "${plugin_free_chart}")" != 3 || "$(grep -c 'periodSeconds: 10$' "${plugin_free_chart}")" != 3 ]]; then
+  printf '%s\n' 'Default API, MCP, and frontend readiness probes must retain their 10s delay and interval' >&2
+  exit 1
+fi
 if grep -q "connector-plugins" "${plugin_free_chart}"; then
   echo "plugin resources must not render without a plugin image" >&2
   exit 1

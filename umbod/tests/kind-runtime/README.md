@@ -12,13 +12,16 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [check_analytics.py](./check_analytics.py) — In-cluster analytical read-after-export and application database isolation checks.
 - [personal_fixture.py](./personal_fixture.py) — Personal authentication fixture with controlled public/basic/post registration modes.
 - [test_personal_fixture.py](./test_personal_fixture.py) — Local registration, credential authentication and refresh contract checks.
-- [run.sh](./run.sh) — Disposable Kind runner; local/S3 checks with a shared nondefault preview limit from UMBOD_TEST_FILESYSTEM_PREVIEW_MAX_BYTES.
+- [run.sh](./run.sh) — Disposable Kind runner; builds images by default or reuses tagged local images by full ID with `--prebuilt-images`.
+- [test_run.py](./test_run.py) — Runner checks for image selection, readiness profiles, and failure timing through cleanup.
 - [setup_s3_runtime.py](./setup_s3_runtime.py) — Test-only MinIO S3 storage, Secret, SDK bucket provisioning and in-cluster object inspection.
 - [setup_personal_runtime.py](./setup_personal_runtime.py) — Verified-user runtime setup.
-- [values.yaml](./values.yaml) — Test-only deployment values; separate administrator MCP on pod port 8017 avoids secondary-worker ports.
+- [values.yaml](./values.yaml) — Deploys the test suite with stateful MCP, raw analytics archiving, and a separate administrator endpoint.
 - [connector](./connector/) — Runtime connector fixture.
 
 # Verification boundaries
+
+- [Wall-time profiling](./run.sh) — Each run reports phase wall time and slow pytest cases; `--fast-readiness` compares shorter test-only readiness intervals.
 
 - [Repository runtime verification instructions](../../../AGENTS.md#apimcp-runtime) — Kind is required for API and MCP application changes.
 - [Test-only values](./values.yaml) — Fixtures, SDK credentials and bootstrap scripts stay outside published charts and application images.

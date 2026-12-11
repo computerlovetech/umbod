@@ -74,6 +74,8 @@ def filters() -> dict[str, list[str]]:
         ("umbod/scripts/tests/test_release_versions.py", {"scripts", "website", "semgrep"}),
         ("umbod/scripts/repository_check.py", {"scripts", "semgrep"}),
         ("umbod/tests/kind-runtime/fixtures/connector.py", {"semgrep"}),
+        ("umbod/tests/kind-runtime/run.sh", {"scripts", "semgrep"}),
+        ("umbod/tests/kind-runtime/test_run.py", {"scripts", "semgrep"}),
         ("skills/development/write-module-readme/scripts/check_module_readmes.py", {"scripts", "semgrep"}),
         ("connectors/slack_channel/connector.py", {"semgrep"}),
         ("umbod/deploy/helm/umbod/values.yaml", {"helm", "kind", "website", "semgrep"}),
@@ -360,7 +362,7 @@ def test_semgrep_wrapper_uses_mode_specific_rules_and_preserves_requested_scope(
     expected_targets = [str(REPOSITORY / target) for target in targets] or [default_target]
     assert lines[-len(expected_targets):] == expected_targets
     options = lines[7:-len(expected_targets)]
-    assert {value for option, value in zip(options, options[1:]) if option == "--config"} == configs
+    assert {value for option, value in zip(options, options[1:], strict=False) if option == "--config"} == configs
     assert {option for option in options if option.startswith("--") and option != "--config"} == {
         "--no-rewrite-rule-ids",
         "--metrics=off",

@@ -8,6 +8,13 @@ def require(condition: bool, message: str) -> None:
         raise SystemExit(message)
 
 
+def validate_readiness(deployment: str, delay: int, period: int, containers: int) -> None:
+    timing = f"initialDelaySeconds: {delay}\n            periodSeconds: {period}\n            timeoutSeconds: 3\n            failureThreshold: 6"
+    require(deployment.count(timing) == containers, "every container must render the requested readiness cadence")
+    startup_budget = "periodSeconds: 5\n            timeoutSeconds: 3\n            failureThreshold: 12"
+    require(deployment.count(startup_budget) == containers, "every container must keep the startup probe budget")
+
+
 def validate_core(core: str) -> None:
     require("replicas: 1" in core and "type: Recreate" in core, "core must be one replica with Recreate strategy")
     require(core.count("mountPath: /app/data") == 2, "API and MCP must both mount /app/data")
@@ -37,6 +44,8 @@ def validate_core(core: str) -> None:
     require(core.count("name: UMBOD_INTERNAL_API_ORIGIN\n              value: http://127.0.0.1:8000") == 2, "core containers must reach their colocated API without requiring Pod readiness")
     require("name: UMBOD_REST_METRICS_PORT\n              value: \"8001\"" in core, "API metrics environment is required")
     require("name: UMBOD_MCP_METRICS_PORT\n              value: \"8012\"" in core, "MCP metrics environment is required")
+    require(core.count("name: UMBOD_MCP_STATELESS_HTTP\n") == 1, "MCP transport mode must be configured exactly once")
+    require('name: UMBOD_MCP_STATELESS_HTTP\n              value: "true"' in core, "MCP must default to stateless HTTP")
 
 
 def validate_frontend(frontend: str) -> None:
@@ -103,9 +112,17 @@ def main() -> None:
     require("/api/admin/connectors/catalog" in "\n".join(helm_tests), "Helm tests must verify selected installed plugins")
     require("envFrom:" in core, "existing Secret must be consumed only by backend containers")
     require(":latest" not in rendered, "rendered images must not use the latest tag")
+    fast_readiness = len(sys.argv) == 3
+    delay, period = (0, 2) if fast_readiness else (10, 10)
+    if fast_readiness:
+        standard = Path(sys.argv[2]).read_text()
+        normalized = rendered.replace("initialDelaySeconds: 0\n            periodSeconds: 2", "initialDelaySeconds: 10\n            periodSeconds: 10")
+        require(normalized == standard, "fast readiness may only change readiness delay and interval")
     validate_core(core)
     validate_frontend(frontend)
     validate_ingress(ingress)
+    validate_readiness(core, delay, period, containers=2)
+    validate_readiness(frontend, delay, period, containers=1)
 
 
 if __name__ == "__main__":

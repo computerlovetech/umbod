@@ -59,6 +59,8 @@ scripts:
   - '.github/actions/**'
   - '.github/ci-paths.yml'
   - 'umbod/scripts/**'
+  - 'umbod/tests/kind-runtime/run.sh'
+  - 'umbod/tests/kind-runtime/test_run.py'
   - 'skills/**'
   - 'umbod/api/src/umbod/core/harness_plugins/**'
   - 'umbod/api/pyproject.toml'
