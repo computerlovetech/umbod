@@ -1,5 +1,6 @@
 import asyncio
 import os
+from enum import StrEnum
 from functools import partial
 from inspect import Parameter, Signature
 from pathlib import Path
@@ -7,38 +8,39 @@ from typing import Annotated, Any
 
 import typer
 
+from umbod.cli.local_boot import LocalAddresses, terminal_boot_screen
 from umbod.config import defaults
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.local_sockets import LocalBinding, LocalPort, reserve_local_sockets
 
 app = typer.Typer(help="Run Umbod in Local mode without team sign-in.", no_args_is_help=True)
 
-_UMBOD_BANNER = (
-    "      |\n"
-    "      |\n"
-    "     /|\\\n"
-    "    / | \\\n"
-    "   |  |  |\n"
-    "   |     |\n"
-    "\n"
-    "   Umbod"
-)
+
+class _LogLevel(StrEnum):
+    DEBUG = "debug"
+    INFO = "info"
+    WARNING = defaults.LOCAL_LOG_LEVEL
+    ERROR = "error"
+    CRITICAL = "critical"
 
 
 def run_local_server(
     data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+    *, log_level: str,
 ) -> None:
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
     from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
-    from umbod.logging import configure_server_logging
+    from umbod.logging import configure_local_server_logging
 
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()
     with reserve_local_sockets(ui_port, mcp_port, binding) as sockets:
-        settings = configure_local_runtime(data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled)
+        settings = configure_local_runtime(
+            data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled, log_level=log_level,
+        )
         deployment = prepare_local_connectors(data_dir)
         os.environ["UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH"] = str(deployment)
-        configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
+        configure_local_server_logging(settings.runtime.app_name, settings.runtime.log_level)
         configure_frontend = partial(
             mount_frontend,
             assets_directory=assets_directory,
@@ -46,13 +48,14 @@ def run_local_server(
             filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
         )
 
-        def announce_ready() -> None:
-            typer.echo(f"\n{_UMBOD_BANNER}\n")
-            typer.echo(f"Umbod is ready at {settings.endpoints.site_base_url}")
-            typer.echo(f"Local MCP endpoint: {settings.endpoints.mcp_base_url}/mcp")
-
-        typer.echo("Starting Umbod in Local mode…")
-        asyncio.run(serve_local_runtime(settings, sockets, configure_frontend, announce_ready))
+        screen = terminal_boot_screen(container=binding is LocalBinding.CONTAINER)
+        addresses = LocalAddresses(
+            workspace=settings.endpoints.site_base_url,
+            api_origin=settings.endpoints.api_base_url,
+            mcp_origin=settings.endpoints.mcp_base_url,
+        )
+        screen.starting()
+        asyncio.run(serve_local_runtime(settings, sockets, configure_frontend, partial(screen.ready, addresses)))
 
 
 class ServeCommand:
@@ -85,9 +88,13 @@ class ServeCommand:
                 )],
             ),
             Parameter(
+                "log_level", Parameter.KEYWORD_ONLY, default=_LogLevel.WARNING,
+                annotation=Annotated[_LogLevel, typer.Option(help="Minimum severity for Local mode logs.")],
+            ),
+            Parameter(
                 "access_log", Parameter.KEYWORD_ONLY, default=defaults.ACCESS_LOG_ENABLED,
                 annotation=Annotated[bool, typer.Option(
-                    "--access-log/--no-access-log", help="Log HTTP method, route template, status, and response-start timing.",
+                    "--access-log/--no-access-log", help="Log HTTP requests at INFO. Use --log-level info or debug.",
                 )],
             ),
         ],
@@ -101,7 +108,10 @@ class ServeCommand:
             for port, preferred in ((options["ui_port"], defaults.REST_PORT), (options["mcp_port"], defaults.MCP_PORT))
         )
         try:
-            run_local_server(options["data_dir"], ui_port, mcp_port, options["access_log"], binding)
+            run_local_server(
+                options["data_dir"], ui_port, mcp_port, options["access_log"], binding,
+                log_level=options["log_level"].value,
+            )
         except ListenerBindError as error:
             typer.echo(format_listener_bind_error(error), err=True)
             raise typer.Exit(code=1) from None

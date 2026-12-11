@@ -19,6 +19,8 @@ Open the workspace URL printed at startup. The **Local mode** workspace is for o
 
 Umbod tries port `8000` for the workspace and API and `8011` for MCP. If either default is already in use, Umbod picks a free port for that listener and prints the actual URLs once both are ready. Use `--ui-port` or `--mcp-port` to require a specific port; Umbod reports an error if that port is unavailable.
 
+Local mode shows warnings and errors by default. Use `--log-level info` for routine logs or `--log-level error` for errors only. The startup screen and ready URLs stay visible at every level.
+
 To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the MCP endpoint printed at startup and authorize the connection when your client asks. Use `--mcp-port` if your client needs the same URL on every restart. You do not need an Umbod account. The same endpoint serves regular and administrator tools.
 
 ## Run one Docker container

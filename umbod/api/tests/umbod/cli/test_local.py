@@ -18,16 +18,21 @@ def test_local_help_describes_local_mode_without_team_sign_in() -> None:
     assert "Run Umbod in Local mode without team sign-in." in result.output
 
 
-@pytest.mark.parametrize(("options", "enabled"), [([], False), (["--access-log"], True), (["--no-access-log"], False)])
+@pytest.mark.parametrize(("options", "enabled", "log_level"), [
+    ([], False, "warning"),
+    (["--access-log", "--log-level", "info"], True, "info"),
+    (["--no-access-log", "--log-level", "error"], False, "error"),
+])
 def test_local_serve_uses_options_from_main_cli(
-    tmp_path: Path, monkeypatch: MonkeyPatch, options: list[str], enabled: bool,
+    tmp_path: Path, monkeypatch: MonkeyPatch, options: list[str], enabled: bool, log_level: str,
 ) -> None:
-    invocations: list[tuple[Path, LocalPort, LocalPort, bool, LocalBinding]] = []
+    invocations: list[tuple[Path, LocalPort, LocalPort, bool, LocalBinding, str]] = []
 
     def record_start(
         data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+        *, log_level: str,
     ) -> None:
-        invocations.append((data_dir, ui_port, mcp_port, access_log_enabled, binding))
+        invocations.append((data_dir, ui_port, mcp_port, access_log_enabled, binding, log_level))
 
     monkeypatch.setattr(local, "run_local_server", record_start)
 
@@ -36,7 +41,16 @@ def test_local_serve_uses_options_from_main_cli(
     ])
 
     assert result.exit_code == 0, result.output
-    assert invocations == [(tmp_path, LocalPort(18000, False), LocalPort(18011, False), enabled, LocalBinding.LOOPBACK)]
+    assert invocations == [
+        (tmp_path, LocalPort(18000, False), LocalPort(18011, False), enabled, LocalBinding.LOOPBACK, log_level),
+    ]
+
+
+def test_local_serve_rejects_an_unknown_log_level() -> None:
+    result = CliRunner().invoke(app, ["local", "serve", "--log-level", "verbose"])
+
+    assert result.exit_code == 2
+    assert "Invalid value for '--log-level'" in result.output
 
 
 def test_container_serve_requires_stable_ports(monkeypatch: MonkeyPatch) -> None:
@@ -44,6 +58,7 @@ def test_container_serve_requires_stable_ports(monkeypatch: MonkeyPatch) -> None
 
     def record_start(
         data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+        *, log_level: str,
     ) -> None:
         invocations.append((ui_port, mcp_port, binding))
 
@@ -58,6 +73,7 @@ def test_container_serve_requires_stable_ports(monkeypatch: MonkeyPatch) -> None
 def test_local_serve_reports_missing_frontend_assets(monkeypatch: MonkeyPatch) -> None:
     def fail_start(
         data_dir: Path, ui_port: LocalPort, mcp_port: LocalPort, access_log_enabled: bool, binding: LocalBinding,
+        *, log_level: str,
     ) -> None:
         raise ValueError("Umbod frontend build is missing")
 

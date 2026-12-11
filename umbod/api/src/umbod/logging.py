@@ -221,14 +221,20 @@ class ServerLogJsonFormatter(OpenTelemetryJsonFormatter):
 
 
 def configure_logging(service_name: str, level: str) -> None:
-    _configure_logging(service_name, level, access_logger_propagates=True)
+    _configure_logging(service_name, level, access_logger_propagates=True, output_level=logging.NOTSET)
 
 
 def configure_server_logging(service_name: str, level: str) -> None:
-    _configure_logging(service_name, level, access_logger_propagates=False)
+    _configure_logging(service_name, level, access_logger_propagates=False, output_level=logging.NOTSET)
 
 
-def _configure_logging(service_name: str, level: str, *, access_logger_propagates: bool) -> None:
+def configure_local_server_logging(service_name: str, level: str) -> None:
+    _configure_logging(service_name, level, access_logger_propagates=False, output_level=level.upper())
+
+
+def _configure_logging(
+    service_name: str, level: str, *, access_logger_propagates: bool, output_level: int | str,
+) -> None:
     detail_profile = _configured_detail_profile()
     formatter = ServerLogJsonFormatter(
         service_name,
@@ -247,6 +253,7 @@ def _configure_logging(service_name: str, level: str, *, access_logger_propagate
         setattr(handler, _HANDLER_MARKER, True)
         handler.setFormatter(formatter)
         root.addHandler(handler)
+    handler.setLevel(output_level)
     _configure_output_projection(handler, detail_profile)
     root.setLevel(level.upper())
     for logger_name in _FRAMEWORK_LOGGERS:
