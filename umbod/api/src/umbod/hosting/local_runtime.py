@@ -42,7 +42,9 @@ def _initialize_file(path: Path, content: str) -> None:
         os.link(pending.name, path)
 
 
-def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int, access_log_enabled: bool) -> AppConfig:
+def configure_local_runtime(
+    data_dir: Path, ui_port: int, mcp_port: int, access_log_enabled: bool, *, log_level: str,
+) -> AppConfig:
     data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     secret_path = data_dir / "root-secret"
     _initialize_file(secret_path, token_urlsafe(48))
@@ -54,6 +56,7 @@ def configure_local_runtime(data_dir: Path, ui_port: int, mcp_port: int, access_
         _env_file=None,
         profile="local",
         auth="dev",
+        log_level=log_level,
         access_log_enabled=access_log_enabled,
         admin_simulated_admin=True,
         admin_simulated_user_email="local@umbod.invalid",

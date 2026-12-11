@@ -19,7 +19,43 @@ from umbod.core.diagnostics import (
     SignalFailureContext,
     report_application_failure,
 )
-from umbod.logging import OpenTelemetryJsonFormatter, ServerLogJsonFormatter, configure_logging, create_application_failure_signal
+from umbod.logging import (
+    OpenTelemetryJsonFormatter,
+    ServerLogJsonFormatter,
+    configure_local_server_logging,
+    configure_logging,
+    create_application_failure_signal,
+)
+
+
+@pytest.mark.parametrize(("level", "expected"), [
+    ("warning", ["WARNING", "ERROR"]),
+    ("info", ["INFO", "WARNING", "ERROR"]),
+    ("error", ["ERROR"]),
+])
+def test_local_log_output_respects_threshold_for_framework_loggers_with_explicit_levels(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, level: str, expected: list[str],
+) -> None:
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", root.level)
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "fastmcp", "mcp"):
+        logger = logging.getLogger(name)
+        monkeypatch.setattr(logger, "handlers", [])
+        monkeypatch.setattr(logger, "propagate", logger.propagate)
+    framework = logging.getLogger("fastmcp.testing")
+    monkeypatch.setattr(framework, "handlers", [])
+    monkeypatch.setattr(framework, "propagate", True)
+    monkeypatch.setattr(framework, "disabled", False)
+    monkeypatch.setattr(framework, "level", logging.INFO)
+
+    configure_local_server_logging("umbod", level)
+    framework.info("Startup complete")
+    framework.warning("Service degraded")
+    framework.error("Operation failed")
+
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [record["severity_text"] for record in records] == expected
 
 
 def _payload(record: logging.LogRecord, service_name: str) -> dict[str, Any]:
