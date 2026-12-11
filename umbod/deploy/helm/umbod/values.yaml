@@ -10,6 +10,10 @@ serviceAccount:
 
 existingSecret: ""
 
+readinessProbe:
+  initialDelaySeconds: 10
+  periodSeconds: 10
+
 config:
   profile: production
   logLevel: info

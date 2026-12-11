@@ -199,8 +199,10 @@ spec:
             {{- else }}
             - name: UMBOD_MCP_METRICS_PORT
               value: "8012"
+            {{- if not (hasKey $container.env "UMBOD_MCP_STATELESS_HTTP") }}
             - name: UMBOD_MCP_STATELESS_HTTP
               value: "true"
+            {{- end }}
             - name: UMBOD_MCP_AUTH_DEBUG_ENABLED
               value: "false"
             {{- end }}
@@ -226,8 +228,8 @@ spec:
             httpGet:
               path: /system/health
               port: http-{{ $name }}
-            initialDelaySeconds: 10
-            periodSeconds: 10
+            initialDelaySeconds: {{ $.Values.readinessProbe.initialDelaySeconds }}
+            periodSeconds: {{ $.Values.readinessProbe.periodSeconds }}
             timeoutSeconds: 3
             failureThreshold: 6
           livenessProbe:

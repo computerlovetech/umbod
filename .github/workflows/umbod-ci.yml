@@ -280,7 +280,7 @@ jobs:
         env:
           PYTHONPATH: ..
         run: >-
-          uv run --locked pytest ../scripts/tests -q
+          uv run --locked pytest ../scripts/tests ../tests/kind-runtime/test_run.py -q
           --ignore=../scripts/tests/test_plugin_installers.py
           --ignore=../scripts/tests/test_plugin_installers_windows.py
           --ignore=../scripts/tests/test_release_versions.py
