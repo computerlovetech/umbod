@@ -218,7 +218,7 @@ async def test_admin_to_codemode_execution_enforces_live_state() -> None:
         assert admin.put(activation_path, json=direct_policy).status_code == 200
         assert admin.put(activation_path, json=disabled_activation).status_code == 200
         await reconcile_openapi_discovery(mcp)
-        targets = admin.get('/api/admin/mcp-permissions/assignable-targets').json()
+        targets = admin.get('/api/admin/permissions/assignable-targets').json()
         assert (connector_id, 'getItem') not in {(item['connector_id'], item['capability_key']) for item in targets['capabilities']}
         unavailable_tools = await client.list_tools()
         unavailable_description = next((tool.description for tool in unavailable_tools if tool.name == 'search_tools'))
@@ -228,7 +228,7 @@ async def test_admin_to_codemode_execution_enforces_live_state() -> None:
         unavailable_execution = await client.call_tool('execute_code', {'code': code})
         assert unavailable_execution.structured_content['final_value']['code'] == 'capability_unavailable'
         assert len(outbound_factory.client.requests) == 1
-        assert (await permissions.list_group_permissions('engineering')).tools == (operation,)
+        assert (await permission_store.list_group_permissions('engineering')).tools == (operation,)
         assert admin.put(activation_path, json=enabled_activation).status_code == 200
         await reconcile_openapi_discovery(mcp)
         await permissions.update_group_permissions(UpdateGroupPermissionsRequest(group_id='engineering', connectors=(), capabilities=(ToolPermissionUpdate(operation, 'disabled').as_capability_update(),)))

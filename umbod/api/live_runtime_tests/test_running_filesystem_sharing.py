@@ -59,7 +59,8 @@ async def sharing_runtime(home_runtime: HomeRuntime) -> AsyncIterator[SharingRun
                 cleared = replace_access(runtime.api, node_id, recipient_type, [])
                 assert cleared.status_code == 200, cleared.text
         if not group_existed:
-            assert runtime.api.delete("/api/admin/groups/admin").status_code == 204
+            removed = runtime.api.request("DELETE", "/api/admin/groups", json={"group_id": "admin"})
+            assert removed.status_code == 204
 
 
 @pytest.mark.asyncio

@@ -22,17 +22,13 @@ from umbod.core.permissions.domain import (
     ToolPermissionUpdate,
     UpdateGroupPermissionsRequest,
 )
-from umbod.core.permissions.management import (
-    AdminGroupPermissionManagement,
-    GroupPermissionManagementService,
-)
+from umbod.core.permissions.management import GroupPermissionManagementService
 from umbod.core.permissions.notifier import NoopPermissionChangeNotifier
 from umbod.core.permissions.ports import (
     AssignablePermissionCatalog,
     ConnectorCapabilityPermissionCatalog,
     ExistingGroupPermissionPatcher,
     GroupPermissionReader,
-    GroupPermissionRegistry,
     GroupPermissionStore,
     PermissionChangeNotifier,
 )
@@ -69,7 +65,6 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
-    "AdminGroupPermissionManagement",
     "AssignablePermissionCatalog",
     "AssignableCapabilityPermissionTarget",
     "AssignableConnectorPermissionTarget",
@@ -90,7 +85,6 @@ __all__ = [
     "GroupConnectorToolPermissionState",
     "GroupPermissionManagementService",
     "GroupPermissionReader",
-    "GroupPermissionRegistry",
     "GroupPermissionSet",
     "GroupPermissionSummary",
     "GroupPermissionStore",

@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
@@ -41,7 +40,7 @@ def client() -> Iterator[TestClient]:
         yield client
 
 
-def test_shared_registration_is_exact_idempotent_and_legacy_visible(
+def test_shared_registration_is_exact_and_idempotent(
     client: TestClient,
 ) -> None:
     assert client.get("/api/admin/groups").json() == {"groups": []}
@@ -53,26 +52,16 @@ def test_shared_registration_is_exact_idempotent_and_legacy_visible(
         "groups": [group_record(value) for value in (" Team ", "Team", "team")]
     }
     assert client.get("/api/admin/groups").json() == expected
-    assert client.get("/api/admin/permissions/groups").json() == {
-        "groups": [{"group_id": value} for value in (" Team ", "Team", "team")]
-    }
     grants = client.get("/api/admin/permissions/group-grants", params={"group_id": "team"})
     assert grants.status_code == 200
     assert grants.json() == {"group_id": "team", "resource_kind": "all", "grants": []}
 
 
-def test_legacy_registration_and_deletion_use_shared_catalogue(
-    client: TestClient,
-) -> None:
-    response = client.post("/api/admin/mcp-permissions/groups/legacy", follow_redirects=False)
-    assert response.status_code == 200
-    assert response.json()["status"] == "applied"
-    assert client.get("/api/admin/groups").json() == {
-        "groups": [group_record("legacy")]
-    }
-    assert client.delete("/api/admin/mcp-permissions/groups/legacy", follow_redirects=False).status_code == 200
+def test_deleting_an_unknown_group_is_idempotent(client: TestClient) -> None:
+    response = client.request("DELETE", "/api/admin/groups", json={"group_id": "unknown"})
+    assert response.status_code == 204
+    assert response.content == b""
     assert client.get("/api/admin/groups").json() == {"groups": []}
-    assert client.delete("/api/admin/groups/unknown").status_code == 204
 
 
 @pytest.mark.parametrize("group_id", [".", "..", "a/../b", " spaced/group "])
@@ -159,15 +148,11 @@ def test_observed_empty_identifier_supports_query_reads_and_body_deletion(
     assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
-@pytest.mark.parametrize("body_route", [False, True])
-def test_metadata_roundtrip_conflict_and_missing(client: TestClient, body_route: bool) -> None:
-    group_id = "provider/a/../team" if body_route else "provider/team"
+def test_metadata_roundtrip_conflict_and_missing(client: TestClient) -> None:
+    group_id = "provider/a/../team"
     assert client.post("/api/admin/groups", json={"group_id": group_id, "label": "Team", "description": "Original"}).status_code == 204
-    payload = {"label": "Edited", "description": "Saved", "expected_revision": 1}
-    path = f"/api/admin/groups/{group_id}"
-    if body_route:
-        path = "/api/admin/groups"
-        payload["group_id"] = group_id
+    payload = {"group_id": group_id, "label": "Edited", "description": "Saved", "expected_revision": 1}
+    path = "/api/admin/groups"
     response = client.put(path, json=payload)
     assert response.status_code == 200
     expected = {"group_id": group_id, "label": "Edited", "description": "Saved", "revision": 2}
@@ -177,10 +162,7 @@ def test_metadata_roundtrip_conflict_and_missing(client: TestClient, body_route:
     assert conflict.status_code == 409
     assert conflict.json() == {"detail": "Group metadata revision is stale"}
     client.post("/api/admin/groups", json={"group_id": group_id})
-    missing_path = path if body_route else "/api/admin/groups/missing"
-    if body_route:
-        payload["group_id"] = "missing"
-    missing = client.put(missing_path, json=payload)
+    missing = client.put(path, json={**payload, "group_id": "missing"})
     assert missing.status_code == 404
     assert missing.json() == {"detail": "Group not found"}
     assert client.get("/api/admin/groups").json() == {"groups": [expected]}
@@ -190,11 +172,11 @@ def test_metadata_roundtrip_conflict_and_missing(client: TestClient, body_route:
     {"label": ""}, {"label": "  "}, {"label": "x" * 201},
     {"description": "x" * 2001}, {"expected_revision": 0},
     {"expected_revision": True}, {"expected_revision": "1"},
-    {"group_id": "renamed"}, {"issuer": "authority"}, {"permissions": []},
+    {"group_id": 12}, {"issuer": "authority"}, {"permissions": []},
 ])
 def test_metadata_update_rejects_invalid_or_authority_fields(client: TestClient, payload: dict[str, object]) -> None:
-    request = {"label": "Team", "description": "", "expected_revision": 1, **payload}
-    assert client.put("/api/admin/groups/team", json=request).status_code == 422
+    request = {"group_id": "team", "label": "Team", "description": "", "expected_revision": 1, **payload}
+    assert client.put("/api/admin/groups", json=request).status_code == 422
 
 
 @pytest.mark.parametrize("payload", [
@@ -209,18 +191,6 @@ def test_unknown_permission_reads_do_not_register_groups(client: TestClient) -> 
     response = client.get("/api/admin/permissions/group-grants", params={"group_id": "unknown"})
     assert response.status_code == 200
     assert response.json() == {"group_id": "unknown", "resource_kind": "all", "grants": []}
-    assert client.get("/api/admin/groups").json() == {"groups": []}
-
-
-def test_path_group_identifier_can_contain_slashes(client: TestClient) -> None:
-    group_id = " provider/team "
-    assert (
-        client.post("/api/admin/groups", json={"group_id": group_id}).status_code == 204
-    )
-    assert (
-        client.delete(f"/api/admin/groups/{quote(group_id, safe='/')}").status_code
-        == 204
-    )
     assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
@@ -241,7 +211,7 @@ def test_registration_validates_json_body(
     assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
-def test_filesystem_reference_blocks_both_delete_routes(client: TestClient) -> None:
+def test_filesystem_reference_blocks_group_deletion(client: TestClient) -> None:
     assert client.post("/api/admin/groups", json={"group_id": "filesystem-only"}).status_code == 204
     response = client.post(
         "/api/admin/filesystem/namespaces",
@@ -249,15 +219,11 @@ def test_filesystem_reference_blocks_both_delete_routes(client: TestClient) -> N
     )
     assert response.status_code == 201
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("filesystem-only")]}
-    for rejected in (
-        client.request("DELETE", "/api/admin/groups", json={"group_id": "filesystem-only"}),
-        client.delete("/api/admin/groups/filesystem-only"),
-        client.delete("/api/admin/permissions/groups/filesystem-only"),
-    ):
-        assert rejected.status_code == 409
-        assert rejected.json() == {
-            "detail": "Remove group permissions and ownership before deleting this group."
-        }
+    rejected = client.request("DELETE", "/api/admin/groups", json={"group_id": "filesystem-only"})
+    assert rejected.status_code == 409
+    assert rejected.json() == {
+        "detail": "Remove group permissions and ownership before deleting this group."
+    }
     assert client.get("/api/admin/groups").json() == {"groups": [group_record("filesystem-only")]}
 
 
@@ -277,9 +243,7 @@ def test_stale_namespace_save_does_not_register_rejected_group(client: TestClien
     "method,path",
     [
         ("post", "/api/admin/groups"),
-        ("put", "/api/admin/groups/team"),
         ("put", "/api/admin/groups"),
-        ("delete", "/api/admin/groups/team"),
         ("delete", "/api/admin/groups"),
         ("patch", "/api/admin/permissions/group-grants?group_id=."),
     ],
@@ -315,8 +279,6 @@ def test_unauthenticated_group_routes_reject_requests() -> None:
             client.post("/api/admin/groups", json={"group_id": "team"}).status_code
             == 401
         )
-        assert client.delete("/api/admin/groups/team").status_code == 401
-        assert client.put("/api/admin/groups/team", json={}).status_code == 401
         assert client.put("/api/admin/groups", json={}).status_code == 401
         assert (
             client.request(

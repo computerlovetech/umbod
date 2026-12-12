@@ -175,4 +175,6 @@ def test_rest_agent_token_rotation_and_revocation_reach_public_mcp_workers(
             finally:
                 client.delete(secondary_api + agent_path, headers=admin)
         finally:
-            client.delete(primary_api + _GROUPS + "/" + group_id, headers=admin)
+            client.request(
+                "DELETE", primary_api + _GROUPS, headers=admin, json={"group_id": group_id}
+            )

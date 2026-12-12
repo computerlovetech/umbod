@@ -6,7 +6,6 @@ from umbod.rest.mcp_permissions.schemas import (
     AssignablePermissionTargetsResponse,
     ConnectorCapabilityPermissionResponse,
     GroupPermissionResponse,
-    PermissionChangeResponse,
     UpdateGroupPermissionsApiRequest,
 )
 from umbod.core.permissions.domain import ConnectorPermissionPatch
@@ -16,7 +15,6 @@ from umbod.core.permissions import (
     ConnectorCapabilityRef,
     ConnectorPermissionUpdate,
     GroupPermissionSet,
-    PermissionChangeResult,
 )
 
 
@@ -57,15 +55,6 @@ def group_permission_response(permission_set: GroupPermissionSet) -> GroupPermis
             )
             for capability in permission_set.capabilities
         ],
-    )
-
-
-def permission_change_response(result: PermissionChangeResult) -> PermissionChangeResponse:
-    return PermissionChangeResponse(
-        status=result.status,
-        group_id=result.group_id,
-        message=result.message,
-        clients_notified=result.clients_notified,
     )
 
 

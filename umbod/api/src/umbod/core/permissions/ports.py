@@ -44,11 +44,7 @@ class GroupPermissionReader(GroupPermissionLookup, Protocol):
     async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]: ...
 
 
-class GroupPermissionRegistry(Protocol):
-    async def register_group(self, group_id: str) -> None: ...
-
-
-class GroupPermissionStore(GroupPermissionReader, GroupPermissionRegistry, Protocol):
+class GroupPermissionStore(GroupPermissionReader, Protocol):
     async def update_group_permissions(self, request: UpdateGroupPermissionsRequest) -> None: ...
 
 

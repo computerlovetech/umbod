@@ -1,6 +1,6 @@
 from messaging.events import McpGroupPermissionChanged
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.groups import GroupInstance, RegisterGroup
+from umbod.core.groups import GroupInstance
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.groups.stores.registration import register_group_in_session
@@ -87,9 +87,6 @@ class GroupPermissionStoreService:
         for summary in await self.list_group_identifiers():
             permission_sets.append(await self.list_group_permissions(summary.group_id))
         return tuple(permission_sets)
-
-    async def register_group(self, group_id: str) -> None:
-        await create_group_management(self._database).register_group(RegisterGroup(group_id=group_id))
 
     async def update_group_permissions(self, request: UpdateGroupPermissionsRequest) -> None:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

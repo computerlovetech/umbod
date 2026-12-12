@@ -10,6 +10,11 @@ Use Vercel's [skills.sh](https://skills.sh/) to install agent skills. Repository
 
 For Umbod release work, follow the manual [release-umbod skill](skills/development/release-umbod/SKILL.md).
 
+## Versioning
+
+- The frontend is the only REST API caller. We do not guarantee compatibility for external REST clients.
+- MCP contracts may change without preserving backward compatibility.
+
 ## UI Components
 
 Read the [component index](umbod/frontend/COMPONENT_INDEX.md) when working with UI Svelte components.

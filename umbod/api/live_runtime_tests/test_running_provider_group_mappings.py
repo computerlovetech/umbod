@@ -26,7 +26,7 @@ def caller_api(resources: ExitStack, url: str, bearer: str) -> httpx.Client:
 
 
 def delete_group(admin: httpx.Client, group_id: str) -> None:
-    checked(admin.delete(f"{GROUPS}/{group_id}"), 204)
+    checked(admin.request("DELETE", GROUPS, json={"group_id": group_id}), 204)
 
 
 def delete_namespace(admin: httpx.Client, namespace: dict[str, Any]) -> None:

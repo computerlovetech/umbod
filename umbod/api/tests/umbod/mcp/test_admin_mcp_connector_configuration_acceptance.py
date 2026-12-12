@@ -234,7 +234,7 @@ async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
         json={"action": "set", "description": "Custom inventory", "expected_revision": 0},
     )
     assert description.status_code == 200
-    assert (await admin.post("/api/admin/mcp-permissions/groups/engineering")).status_code == 200
+    assert (await admin.post("/api/admin/groups", json={"group_id": "engineering"})).status_code == 204
     await patch_connector_grants_async(admin, "engineering", {
             "connectors": [
                 {"connector_id": connector.connector_id, "permission_status": "enabled"}

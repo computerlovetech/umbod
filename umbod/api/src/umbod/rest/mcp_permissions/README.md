@@ -14,7 +14,7 @@ description: HTTP routes and request-scoped composition for group permission rea
 - [grant_patch_models.py](./grant_patch_models.py) — Exact assignment, connector batch, and revision-checked namespace commands.
 - [grant_patch_dependencies.py](./grant_patch_dependencies.py) — Group grant authorization and request-scoped domain composition.
 - [grant_headers.py](./grant_headers.py) — Opaque group instance token used to reject writes to replaced groups.
-- [routes.py](./routes.py) — Assignable targets and compatibility routes for group registration, listing, and deletion.
+- [routes.py](./routes.py) — Assignable connector and capability targets.
 - [schemas.py](./schemas.py) — Grant request and response validation, and assignable targets with connector icon metadata.
 - [mappers.py](./mappers.py) — HTTP and domain permission conversion.
 

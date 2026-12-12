@@ -200,7 +200,6 @@ def _mount_admin_app(
     admin_router.include_router(connector_router)
     admin_router.include_router(capability_description_router)
     admin_router.include_router(mcp_permission_router, prefix="/permissions")
-    admin_router.include_router(mcp_permission_router, prefix="/mcp-permissions", include_in_schema=False)
     admin_router.include_router(group_grant_router)
     admin_router.include_router(groups_router)
     admin_router.include_router(agent_tokens_router)

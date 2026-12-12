@@ -35,9 +35,6 @@ def test_ordinary_user_observation_and_admin_only_scoped_search(
     namespaces = client.get(
         "/api/admin/filesystem/namespaces", headers=admin_headers
     ).json()
-    permission_groups = client.get(
-        "/api/admin/mcp-permissions/groups", headers=admin_headers
-    ).json()
     user_headers = headers(signing_key, admins=[])
     assert (
         client.post("/api/me/identity-observations", headers=user_headers).status_code
@@ -64,10 +61,6 @@ def test_ordinary_user_observation_and_admin_only_scoped_search(
     assert (
         client.get("/api/admin/filesystem/namespaces", headers=admin_headers).json()
         == namespaces
-    )
-    assert (
-        client.get("/api/admin/mcp-permissions/groups", headers=admin_headers).json()
-        == permission_groups
     )
     users = client.get(
         "/api/admin/identity-directory/users", headers=admin_headers

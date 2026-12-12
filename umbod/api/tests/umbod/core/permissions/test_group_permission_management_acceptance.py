@@ -6,7 +6,6 @@ from umbod.core.persistence import Database
 import pytest
 import pytest_asyncio
 from umbod.core.permissions import (
-    AdminGroupPermissionManagement,
     AssignablePermissionCatalog,
     AssignablePermissionTargets,
     CapabilityPermissionUpdate,
@@ -15,7 +14,6 @@ from umbod.core.permissions import (
     ConnectorToolRef,
     GroupPermissionManagementService,
     GroupPermissionSet,
-    GroupPermissionSummary,
     GroupPermissionStore,
     UpdateGroupPermissionsRequest,
 )
@@ -58,7 +56,7 @@ def _catalog() -> AssignablePermissionCatalog:
 
 def _management(
     store: GroupPermissionStore, notify_result: bool = True
-) -> AdminGroupPermissionManagement:
+) -> GroupPermissionManagementService:
     return GroupPermissionManagementService(
         store=store,
         catalog=_catalog(),
@@ -92,7 +90,7 @@ async def test_admin_grants_group_access_to_connector_tool(store: GroupPermissio
         )
     )
     assert result.status == "applied"
-    assert tool in (await management.list_group_permissions("engineering")).tools
+    assert tool in (await store.list_group_permissions("engineering")).tools
 
 
 @pytest.mark.asyncio
@@ -102,26 +100,9 @@ async def test_admin_lists_current_permissions_for_group(store: GroupPermissionS
     await management.update_group_permissions(
         permission_grants("support", ("slack",), (tool.as_capability(),))
     )
-    permissions = await management.list_group_permissions("support")
+    permissions = await store.list_group_permissions("support")
     assert permissions == GroupPermissionSet(
         group_id="support", connector_ids=("slack",), capabilities=(tool.as_capability(),)
-    )
-
-
-@pytest.mark.asyncio
-async def test_admin_lists_group_identifiers_without_permission_details(
-    store: GroupPermissionStore,
-) -> None:
-    management = _management(store)
-    await management.update_group_permissions(permission_grants("z-Team", ("github",), ()))
-    await management.update_group_permissions(
-        permission_grants("A-team", (), (ConnectorToolRef("slack", "read_channel_messages").as_capability(),))
-    )
-    await management.register_permission_group("empty")
-    assert await management.list_group_identifiers() == (
-        GroupPermissionSummary(group_id="A-team"),
-        GroupPermissionSummary(group_id="empty"),
-        GroupPermissionSummary(group_id="z-Team"),
     )
 
 
@@ -143,7 +124,7 @@ async def test_partial_update_changes_only_named_permissions(store: GroupPermiss
         )
     )
     assert result.status == "applied"
-    assert await management.list_group_permissions("engineering") == GroupPermissionSet(
+    assert await store.list_group_permissions("engineering") == GroupPermissionSet(
         group_id="engineering",
         connector_ids=(),
         capabilities=(enabled_tool.as_capability(), omitted_tool.as_capability()),
@@ -168,7 +149,7 @@ async def test_partial_update_with_unknown_target_does_not_mutate_valid_target(
         )
     )
     assert result.status == "rejected"
-    assert await management.list_group_permissions("engineering") == GroupPermissionSet(
+    assert await store.list_group_permissions("engineering") == GroupPermissionSet(
         group_id="engineering", connector_ids=(), capabilities=()
     )
 
@@ -192,7 +173,7 @@ async def test_partial_update_allows_disabling_unknown_capability(
         )
     )
     assert result.status == "applied"
-    assert await management.list_group_permissions("engineering") == GroupPermissionSet(
+    assert await store.list_group_permissions("engineering") == GroupPermissionSet(
         group_id="engineering",
         connector_ids=(),
         capabilities=(ConnectorToolRef("github", "create_issue").as_capability(),),
@@ -209,7 +190,7 @@ async def test_repeated_partial_update_is_idempotent(store: GroupPermissionStore
     )
     await management.update_group_permissions(request)
     await management.update_group_permissions(request)
-    assert await management.list_group_permissions("engineering") == GroupPermissionSet(
+    assert await store.list_group_permissions("engineering") == GroupPermissionSet(
         group_id="engineering", connector_ids=("github",), capabilities=()
     )
 
@@ -228,7 +209,7 @@ async def test_admin_cannot_grant_permission_for_unknown_connector_tool(
         )
     )
     assert result.status == "rejected"
-    assert unknown_tool not in (await management.list_group_permissions("engineering")).tools
+    assert unknown_tool not in (await store.list_group_permissions("engineering")).tools
 
 
 @pytest.mark.asyncio
@@ -244,7 +225,7 @@ async def test_admin_cannot_grant_permission_for_unknown_connector(
         )
     )
     assert result.status == "rejected"
-    assert (await management.list_group_permissions("engineering")).connector_ids == ()
+    assert (await store.list_group_permissions("engineering")).connector_ids == ()
 
 
 @pytest.mark.asyncio
@@ -254,7 +235,7 @@ async def test_admin_revokes_previously_granted_tool(store: GroupPermissionStore
     await management.update_group_permissions(
         permission_grants("engineering", (), (tool.as_capability(),))
     )
-    assert tool in (await management.list_group_permissions("engineering")).tools
+    assert tool in (await store.list_group_permissions("engineering")).tools
     result = await management.update_group_permissions(
         UpdateGroupPermissionsRequest(
             group_id="engineering",
@@ -263,7 +244,7 @@ async def test_admin_revokes_previously_granted_tool(store: GroupPermissionStore
         )
     )
     assert result.status == "applied"
-    assert tool not in (await management.list_group_permissions("engineering")).tools
+    assert tool not in (await store.list_group_permissions("engineering")).tools
 
 
 @pytest.mark.asyncio
@@ -297,5 +278,4 @@ async def test_permissions_persist_across_store_recreation(database: Database) -
         permission_grants("engineering", (), (tool.as_capability(),))
     )
     reopened_store = await create_group_permission_store(database)
-    reopened = _management(reopened_store)
-    assert tool in (await reopened.list_group_permissions("engineering")).tools
+    assert tool in (await reopened_store.list_group_permissions("engineering")).tools

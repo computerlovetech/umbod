@@ -12,13 +12,7 @@ from umbod.core.connectors.native.registry import ConnectorRegistry
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.ports import ManagedPermissionTargetReader
-from umbod.core.permissions import (
-    AdminGroupPermissionManagement,
-    AssignablePermissionCatalog,
-    GroupPermissionManagementService,
-    GroupPermissionStore,
-    NoopPermissionChangeNotifier,
-)
+from umbod.core.permissions import AssignablePermissionCatalog, GroupPermissionStore
 from umbod.core.permissions.composition import (
     compose_connector_permission_catalog,
     compose_native_permission_catalog,
@@ -127,15 +121,4 @@ def get_assignable_permission_catalog(
     return compose_connector_permission_catalog(
         native_catalog, prepared.openapi, prepared.downstream, prepared.definitions,
         state.publishing, state.activations, portable_targets,
-    )
-
-
-def get_admin_group_permission_management(
-    store: Annotated[GroupPermissionStore, Depends(get_group_permission_store)],
-    catalog: Annotated[AssignablePermissionCatalog, Depends(get_connector_permission_catalog)],
-) -> AdminGroupPermissionManagement:
-    return GroupPermissionManagementService(
-        store=store,
-        catalog=catalog,
-        notifier=NoopPermissionChangeNotifier(),
     )

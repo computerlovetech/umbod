@@ -34,14 +34,6 @@ class GroupPermissionResponse(Model):
     capabilities: list[ConnectorCapabilityPermissionResponse]
 
 
-class GroupPermissionSummaryResponse(Model):
-    group_id: str
-
-
-class GroupPermissionListResponse(Model):
-    groups: list[GroupPermissionSummaryResponse]
-
-
 class GroupPermissionDetailListResponse(Model):
     groups: list[GroupPermissionResponse]
 
@@ -82,10 +74,3 @@ class UpdateGroupPermissionsApiRequest(Model):
         if len(capability_ids) != len(set(capability_ids)):
             raise ValueError("Duplicate capability permission target")
         return self
-
-
-class PermissionChangeResponse(Model):
-    status: str
-    group_id: str | None = None
-    message: str | None = None
-    clients_notified: bool = False

@@ -221,30 +221,19 @@ def test_invalid_patches_are_sanitized_and_preserve_override(
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
-@pytest.mark.parametrize(("path", "body"), [
-    (f"{_GROUPS}/mapping-target", None),
-    (_GROUPS, {"group_id": "mapping-target"}),
-    ("/api/admin/mcp-permissions/groups/mapping-target", None),
-])
-def test_deletion_rejects_live_mapping_targets(
-    client: TestClient, path: str, body: dict[str, str] | None,
-) -> None:
+def test_deletion_rejects_live_mapping_targets(client: TestClient) -> None:
     _register(client, "mapping-target")
     saved = _set(client, {**_RULE, "group_id": "mapping-target"})
 
-    response = client.request("DELETE", path, json=body, headers=_ADMIN)
+    response = client.request("DELETE", _GROUPS, json={"group_id": "mapping-target"}, headers=_ADMIN)
 
     assert response.status_code == 409
     assert "live provider group overrides" in response.json()["detail"]
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
-@pytest.mark.parametrize("path", [
-    f"{_GROUPS}/mapping-target",
-    "/api/admin/mcp-permissions/groups/mapping-target",
-])
 def test_group_deletion_fails_closed_when_transaction_is_unavailable(
-    runtime_environment: None, monkeypatch: pytest.MonkeyPatch, path: str,
+    runtime_environment: None, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
@@ -259,7 +248,7 @@ def test_group_deletion_fails_closed_when_transaction_is_unavailable(
         _register(client, "mapping-target")
         monkeypatch.setattr(runtime.database, "session", fail_serialized_write)
 
-        response = client.delete(path, headers=_ADMIN)
+        response = client.request("DELETE", _GROUPS, json={"group_id": "mapping-target"}, headers=_ADMIN)
         assert response.status_code == 503
         assert response.json() == {"detail": "Could not check the provider group overrides."}
         assert client.get(_GROUPS, headers=_ADMIN).json()["groups"][0]["group_id"] == "mapping-target"
@@ -270,7 +259,8 @@ def test_reset_releases_mapping_target_for_deletion(client: TestClient) -> None:
     _set(client, {**_RULE, "group_id": "mapping-target"})
     assert client.patch(_PATH, json=_RESET, headers=_ADMIN).status_code == 200
 
-    assert client.delete(f"{_GROUPS}/mapping-target", headers=_ADMIN).status_code == 204
+    response = client.request("DELETE", _GROUPS, json={"group_id": "mapping-target"}, headers=_ADMIN)
+    assert response.status_code == 204
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH"])

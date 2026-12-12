@@ -37,18 +37,21 @@ def test_native_bearer_client_can_register_permission_group(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = f"native-runtime-{uuid4()}"
-    path = f"/api/admin/mcp-permissions/groups/{group_id}"
+    path = "/api/admin/groups"
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
         try:
-            response = client.post(path)
-            assert response.status_code == 200
+            response = client.post(path, json={"group_id": group_id})
+            assert response.status_code == 204
             grants = client.get("/api/admin/permissions/group-grants", params={"group_id": group_id})
             assert grants.status_code == 200
             assert grants.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
-            assert {"group_id": group_id} in client.get("/api/admin/permissions/groups").json()["groups"]
+            groups = client.get(path)
+            assert groups.status_code == 200
+            assert group_id in [group["group_id"] for group in groups.json()["groups"]]
         finally:
-            client.delete(path)
+            removed = client.request("DELETE", path, json={"group_id": group_id})
+            assert removed.status_code == 204, removed.text
 
 
 def test_native_client_can_complete_openapi_setup_in_one_request(
@@ -99,5 +102,5 @@ def test_cookie_mutation_without_browser_csrf_header_is_rejected(
         "Origin": "https://untrusted.invalid",
     }
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
-        response = client.post(f"/api/admin/mcp-permissions/groups/{group_id}")
+        response = client.post("/api/admin/groups", json={"group_id": group_id})
     assert response.status_code == 403

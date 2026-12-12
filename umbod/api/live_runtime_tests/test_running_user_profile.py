@@ -29,7 +29,7 @@ def test_running_profile_returns_identity_and_effective_capabilities_for_both_ro
         assert profile.user.email == subject + "@example.invalid"
         assert profile.user.picture == "https://images.example.invalid/" + subject + ".png"
         assert profile.capabilities.administration is administration
-        protected = client.get("/api/admin/mcp-permissions/groups")
+        protected = client.get("/api/admin/groups")
         assert protected.status_code == (200 if administration else 403), protected.text
 
 

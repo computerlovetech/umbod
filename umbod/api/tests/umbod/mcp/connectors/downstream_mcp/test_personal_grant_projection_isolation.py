@@ -61,6 +61,8 @@ from umbod.core.connectors.downstream_mcp.personal.tools.service import (
     PersonalToolDiscoveryService,
 )
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import InMemoryPersonalMcpTransport
+from umbod.core.groups import RegisterGroup
+from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.permissions import (
@@ -240,7 +242,7 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
     alice = await execution_case(runtime_case)
     bob = await install_bob(alice, bob_principal)
     store = await create_group_permission_store(runtime_case.database)
-    await store.register_group("team")
+    await create_group_management(runtime_case.database).register_group(RegisterGroup(group_id="team"))
     alice_permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     bob_permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     alice_projection = projection_consumer(runtime_case, alice_permissions)

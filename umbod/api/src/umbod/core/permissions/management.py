@@ -9,8 +9,6 @@ from umbod.core.permissions.domain import (
     ConnectorPermissionPatch,
     ConnectorPermissionPatchFailure,
     ConnectorPermissionPatchResult,
-    GroupPermissionSet,
-    GroupPermissionSummary,
     PermissionChangeResult,
     UpdateGroupPermissionsRequest,
 )
@@ -37,20 +35,6 @@ class GroupPermissionManagementService:
         self._store = store
         self._catalog = catalog
         self._notifier = notifier
-
-    async def list_group_identifiers(self) -> tuple[GroupPermissionSummary, ...]:
-        return await self._store.list_group_identifiers()
-
-    async def list_group_permissions(self, group_id: str) -> GroupPermissionSet:
-        return await self._store.list_group_permissions(group_id)
-
-    async def register_permission_group(self, group_id: str) -> PermissionChangeResult:
-        if not group_id.strip():
-            return PermissionChangeResult(
-                status="rejected", group_id=group_id, message="Group ID must not be empty"
-            )
-        await self._store.register_group(group_id)
-        return self._applied(group_id)
 
     async def update_group_permissions(
         self, request: UpdateGroupPermissionsRequest
@@ -136,6 +120,3 @@ class ExistingGroupPermissionPatchService:
         if write == "changed":
             self._notifier.permissions_changed()
         return "applied"
-
-
-AdminGroupPermissionManagement = GroupPermissionManagementService

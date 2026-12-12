@@ -229,7 +229,7 @@ async def test_one_namespace_can_be_created_before_groups_and_shared_by_multiple
     finally:
         save_namespace(runtime.api, namespace, [])
         for group_id in registered:
-            response = runtime.api.delete("/api/admin/groups/" + group_id)
+            response = runtime.api.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
             assert response.status_code == 204, response.text
 
 
@@ -245,7 +245,7 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
 
     def remove_created_group() -> None:
         if not group_existed:
-            removed = runtime.api.delete("/api/admin/groups/admin")
+            removed = runtime.api.request("DELETE", "/api/admin/groups", json={"group_id": "admin"})
             assert removed.status_code == 204, removed.text
 
     request.addfinalizer(remove_created_group)

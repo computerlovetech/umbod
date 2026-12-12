@@ -152,7 +152,7 @@ class ApplicationPermissionGroupsDsl:
         result = self.registry.deletion.delete_permission_group(group_id)
 
         assert result.status == "rejected"
-        assert result.message == "Remove connector and capability permissions before deleting this group."
+        assert result.message == "Remove group permissions and ownership before deleting this group."
         assert self.registry.reader.get_permission_group(group_id) == GroupPermissionSet(
             group_id=group_id, connector_ids=(connector_id,), capabilities=()
         )
@@ -166,7 +166,7 @@ class ApplicationPermissionGroupsDsl:
         result = self.registry.deletion.delete_permission_group(group_id)
 
         assert result.status == "rejected"
-        assert result.message == "Remove connector and capability permissions before deleting this group."
+        assert result.message == "Remove group permissions and ownership before deleting this group."
         assert self.registry.reader.get_permission_group(group_id) == GroupPermissionSet(
             group_id=group_id, connector_ids=(), capabilities=(tool.as_capability(),)
         )
@@ -211,7 +211,8 @@ class FastApiPermissionGroupDriver:
         self.client = client
 
     def list_permission_groups(self) -> tuple[GroupPermissionSet, ...]:
-        response = self.client.get("/api/admin/permissions/groups")
+        response = self.client.get("/api/admin/groups")
+        response.raise_for_status()
         return tuple(
             self.get_permission_group(group["group_id"]) for group in response.json()["groups"]
         )
@@ -222,20 +223,22 @@ class FastApiPermissionGroupDriver:
         return connector_permissions_from_assignments(response.json())
 
     def register_permission_group(self, group_id: str) -> PermissionGroupChangeResult:
-        response = self.client.post(f"/api/admin/permissions/groups/{group_id}")
+        response = self.client.post("/api/admin/groups", json={"group_id": group_id})
         if response.status_code >= 400:
             return PermissionGroupChangeResult(
                 status="rejected", group_id=group_id, message=response.json().get("detail")
             )
-        return _permission_group_change_result(response.json())
+        assert response.status_code == 204
+        return PermissionGroupChangeResult(status="applied", group_id=group_id, message=None)
 
     def delete_permission_group(self, group_id: str) -> PermissionGroupChangeResult:
-        response = self.client.delete(f"/api/admin/permissions/groups/{group_id}")
+        response = self.client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
         if response.status_code >= 400:
             return PermissionGroupChangeResult(
                 status="rejected", group_id=group_id, message=response.json().get("detail")
             )
-        return _permission_group_change_result(response.json())
+        assert response.status_code == 204
+        return PermissionGroupChangeResult(status="applied", group_id=group_id, message=None)
 
     def update_group_permissions(
         self, request: UpdateGroupPermissionsRequest
@@ -264,16 +267,14 @@ class FastApiPermissionGroupAuthorizationDriver:
         self.client = client
 
     def non_admin_can_register_permission_group(self, group_id: str) -> bool:
-        return self.client.post(f"/api/admin/permissions/groups/{group_id}").status_code not in (
+        return self.client.post("/api/admin/groups", json={"group_id": group_id}).status_code not in (
             401,
             403,
         )
 
     def non_admin_can_delete_permission_group(self, group_id: str) -> bool:
-        return self.client.delete(f"/api/admin/permissions/groups/{group_id}").status_code not in (
-            401,
-            403,
-        )
+        response = self.client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
+        return response.status_code not in (401, 403)
 
 
 class FastApiMcpPermissionRuntimeDriver:
@@ -450,12 +451,4 @@ def _provision_assignable_test_connector(client: TestClient) -> None:
     client.put(
         "/api/admin/connectors/catalog/test/tools/activation",
         json={"tools": [{"tool_id": "echo", "activation_status": "enabled"}]},
-    )
-
-
-def _permission_group_change_result(value: dict[str, object]) -> PermissionGroupChangeResult:
-    return PermissionGroupChangeResult(
-        status="applied" if value["status"] == "applied" else "rejected",
-        group_id=str(value["group_id"]),
-        message=value.get("message"),
     )

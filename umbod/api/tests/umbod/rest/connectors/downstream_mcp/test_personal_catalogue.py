@@ -101,7 +101,7 @@ def test_publication_allows_group_connector_assignment_without_capabilities(clie
         "connectors": [{"connector_id": connector_id, "display_name": "Personal", "icon_url": ""}],
         "capabilities": [],
     }
-    assert client.post("/api/admin/permissions/groups/team").status_code == 200
+    assert client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
     patch_connector_grants(client, "team", {
         "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
     })

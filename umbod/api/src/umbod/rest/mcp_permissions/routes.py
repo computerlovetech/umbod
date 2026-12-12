@@ -1,33 +1,15 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
-from umbod.core.groups import GroupInUse, GroupManagementService
-from umbod.rest.groups.deletion import delete_group_with_policy
-from umbod.rest.groups.deps import get_group_management
-
+from umbod.core.permissions import AssignablePermissionCatalog
 from umbod.rest.mcp_permissions.assignable_reads import (
     PreparedAssignableCatalogs,
     get_prepared_assignable_catalogs,
 )
-from umbod.rest.mcp_permissions.dependencies import (
-    get_admin_group_permission_management,
-    get_assignable_permission_catalog,
-)
-from umbod.rest.mcp_permissions.mappers import (
-    assignable_permission_targets_response,
-    permission_change_response,
-)
-from umbod.rest.mcp_permissions.schemas import (
-    AssignablePermissionTargetsResponse,
-    GroupPermissionListResponse,
-    GroupPermissionSummaryResponse,
-    PermissionChangeResponse,
-)
-from umbod.core.permissions import (
-    AdminGroupPermissionManagement,
-    AssignablePermissionCatalog,
-)
+from umbod.rest.mcp_permissions.dependencies import get_assignable_permission_catalog
+from umbod.rest.mcp_permissions.mappers import assignable_permission_targets_response
+from umbod.rest.mcp_permissions.schemas import AssignablePermissionTargetsResponse
 
 
 router = APIRouter(tags=["permissions"])
@@ -43,52 +25,3 @@ async def list_assignable_permission_targets(
     return assignable_permission_targets_response(
         await catalog.list_assignable_targets(), prepared.connector_icons,
     )
-
-
-@router.get("/groups")
-async def list_group_permissions(
-    management: Annotated[
-        AdminGroupPermissionManagement, Depends(get_admin_group_permission_management)
-    ],
-) -> GroupPermissionListResponse:
-    return GroupPermissionListResponse(
-        groups=[
-            GroupPermissionSummaryResponse(group_id=summary.group_id)
-            for summary in await management.list_group_identifiers()
-        ]
-    )
-
-
-@router.post("/groups/{group_id}", response_model_exclude_defaults=True)
-async def register_permission_group(
-    group_id: str,
-    management: Annotated[
-        AdminGroupPermissionManagement, Depends(get_admin_group_permission_management)
-    ],
-) -> PermissionChangeResponse:
-    result = await management.register_permission_group(group_id)
-    if result.status == "rejected":
-        raise HTTPException(
-            status_code=400, detail=result.message or "Permission group was rejected"
-        )
-    return permission_change_response(result)
-
-
-@router.delete("/groups/{group_id}", response_model_exclude_defaults=True)
-async def delete_permission_group(
-    group_id: str,
-    groups: Annotated[GroupManagementService, Depends(get_group_management)],
-    permissions: Annotated[
-        AdminGroupPermissionManagement, Depends(get_admin_group_permission_management)
-    ],
-) -> PermissionChangeResponse:
-    result = await delete_group_with_policy(group_id, groups)
-    if isinstance(result, GroupInUse):
-        permission_set = await permissions.list_group_permissions(group_id)
-        detail = (
-            "Remove connector and capability permissions before deleting this group."
-            if permission_set.connector_ids or permission_set.capabilities
-            else result.message
-        )
-        raise HTTPException(status_code=409, detail=detail)
-    return PermissionChangeResponse(status="applied", group_id=group_id)

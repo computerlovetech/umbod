@@ -165,7 +165,7 @@ def test_signing_key_fetch_timeout_fails_closed(
     ("https://identity.example.com/", "web-client-id", 401),
 ])
 @pytest.mark.parametrize("header", ["Authorization", "X-Auth-Request-Access-Token"])
-@pytest.mark.parametrize("path", ["/api/admin/mcp-permissions/groups", "/api/me/profile"])
+@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_production_requires_configured_issuer_and_audience(
     client: TestClient, signing_key: rsa.RSAPrivateKey, issuer: str, audience: str, status: int, header: str, path: str
 ) -> None:
@@ -180,7 +180,7 @@ def test_production_requires_configured_issuer_and_audience(
 
 
 @pytest.mark.parametrize("forwarded", ["invalid", ""])
-@pytest.mark.parametrize("path", ["/api/admin/mcp-permissions/groups", "/api/me/profile"])
+@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_invalid_selected_forwarded_token_does_not_fall_back_to_bearer(
     client: TestClient, signing_key: rsa.RSAPrivateKey, forwarded: str, path: str
 ) -> None:
@@ -216,7 +216,7 @@ def test_verified_production_profile_without_email(
     {"sub": None},
     {"sub": 123},
 ])
-@pytest.mark.parametrize("path", ["/api/admin/mcp-permissions/groups", "/api/me/profile"])
+@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_invalid_production_token_without_email_remains_unauthorized(
     client: TestClient, signing_key: rsa.RSAPrivateKey, changes: dict[str, object], path: str
 ) -> None:
@@ -225,7 +225,7 @@ def test_invalid_production_token_without_email_remains_unauthorized(
     assert response.status_code == 401
 
 
-@pytest.mark.parametrize("path", ["/api/admin/mcp-permissions/groups", "/api/me/profile"])
+@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_production_missing_subject_without_email_is_unauthorized(
     client: TestClient, signing_key: rsa.RSAPrivateKey, path: str
 ) -> None:
@@ -246,7 +246,7 @@ def test_current_user_openapi_requires_nullable_email(client: TestClient, signin
     assert "default" not in schema["properties"]["email"]
 
 
-@pytest.mark.parametrize("path", ["/api/admin/mcp-permissions/groups", "/api/me/profile"])
+@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_wrong_signature_without_email_is_unauthorized(client: TestClient, path: str) -> None:
     attacker_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     claims = {"iss": "https://identity.example.com/", "aud": "umbod-api", "sub": "admin-123", "groups": ["umbod-admins"], "exp": int(time()) + 600}
@@ -262,10 +262,10 @@ def test_non_admin_without_email_has_profile_but_administration_remains_forbidde
     assert response.json()["user"]["id"] == "admin-123"
     assert response.json()["user"]["email"] is None
     assert response.json()["capabilities"] == {"administration": False}
-    assert client.get("/api/admin/mcp-permissions/groups", headers=headers).status_code == 403
+    assert client.get("/api/admin/groups", headers=headers).status_code == 403
 
 
-@pytest.mark.parametrize("path", ["/api/admin/mcp-permissions/groups", "/api/me/profile"])
+@pytest.mark.parametrize("path", ["/api/admin/groups", "/api/me/profile"])
 def test_forwarded_access_token_takes_precedence_over_wrong_audience_id_token(
     client: TestClient, signing_key: rsa.RSAPrivateKey, path: str
 ) -> None:

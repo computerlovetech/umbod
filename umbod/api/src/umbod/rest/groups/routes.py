@@ -70,20 +70,8 @@ async def update_group_request(
     request: UpdateGroupRequest,
     management: Annotated[GroupManagementService, Depends(get_group_management)],
 ) -> Group:
-    return await update_group(
-        request.group_id,
-        UpdateGroupMetadata.model_validate(request.model_dump(exclude={"group_id"})),
-        management,
-    )
-
-
-@router.put("/{group_id:path}")
-async def update_group(
-    group_id: str,
-    request: UpdateGroupMetadata,
-    management: Annotated[GroupManagementService, Depends(get_group_management)],
-) -> Group:
-    result = await management.update_group_metadata(group_id, request)
+    metadata = UpdateGroupMetadata.model_validate(request.model_dump(exclude={"group_id"}))
+    result = await management.update_group_metadata(request.group_id, metadata)
     if isinstance(result, GroupNotFound):
         raise HTTPException(status_code=404, detail="Group not found")
     if isinstance(result, GroupRevisionConflict):
@@ -96,19 +84,7 @@ async def delete_group_request(
     request: GroupIdentifier,
     management: Annotated[GroupManagementService, Depends(get_group_management)],
 ) -> Response:
-    return await _delete_group(request.group_id, management)
-
-
-@router.delete("/{group_id:path}", status_code=204)
-async def delete_group(
-    group_id: str,
-    management: Annotated[GroupManagementService, Depends(get_group_management)],
-) -> Response:
-    return await _delete_group(group_id, management)
-
-
-async def _delete_group(group_id: str, management: GroupManagementService) -> Response:
-    result = await delete_group_with_policy(group_id, management)
+    result = await delete_group_with_policy(request.group_id, management)
     if isinstance(result, GroupInUse):
         raise HTTPException(status_code=409, detail=result.message)
     return Response(status_code=204)

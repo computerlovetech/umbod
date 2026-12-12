@@ -1,4 +1,3 @@
-from urllib.parse import quote
 from uuid import uuid4
 
 import httpx
@@ -35,7 +34,6 @@ def test_shared_catalogue_preserves_exact_group_ids_with_slashes(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = " shared/" + uuid4().hex + " "
-    path = "/api/admin/groups/" + quote(group_id, safe="")
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post("/api/admin/groups", json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
@@ -45,7 +43,7 @@ def test_shared_catalogue_preserves_exact_group_ids_with_slashes(
             assert registered_group(group_id) in catalogue.json()["groups"]
             assert group_id.strip() not in [group["group_id"] for group in catalogue.json()["groups"]]
         finally:
-            removed = client.delete(path)
+            removed = client.request("DELETE", "/api/admin/groups", json={"group_id": group_id})
             assert removed.status_code == 204, removed.text
 
 
@@ -63,12 +61,11 @@ def test_shared_group_registration_rejects_untrusted_cookie_mutation(
         assert group_id not in [group["group_id"] for group in catalogue.json()["groups"]]
 
 
-def test_legacy_group_registration_uses_shared_catalogue_with_independent_connector_usage(
+def test_shared_group_registration_and_independent_connector_usage(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = "shared-connector-" + uuid4().hex
     groups_path = "/api/admin/groups"
-    connector_group_path = "/api/admin/mcp-permissions/groups/" + group_id
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         original_policy = client.get("/api/admin/filesystem/namespaces")
         assert original_policy.status_code == 200, original_policy.text
@@ -78,8 +75,8 @@ def test_legacy_group_registration_uses_shared_catalogue_with_independent_connec
         assert connectors
         assert all(isinstance(connector["icon_url"], str) for connector in connectors)
         connector_id = connectors[0]["connector_id"]
-        registered = client.post(connector_group_path)
-        assert registered.status_code == 200, registered.text
+        registered = client.post(groups_path, json={"group_id": group_id})
+        assert registered.status_code == 204, registered.text
         try:
             catalogue = client.get(groups_path)
             assert catalogue.status_code == 200, catalogue.text
@@ -87,7 +84,7 @@ def test_legacy_group_registration_uses_shared_catalogue_with_independent_connec
             patch_connector_grants(client, group_id, {
                 "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
             })
-            blocked = client.delete(groups_path + "/" + group_id)
+            blocked = client.request("DELETE", groups_path, json={"group_id": group_id})
             assert blocked.status_code == 409, blocked.text
             policy = client.get("/api/admin/filesystem/namespaces")
             assert policy.status_code == 200, policy.text
@@ -96,7 +93,7 @@ def test_legacy_group_registration_uses_shared_catalogue_with_independent_connec
             patch_connector_grants(client, group_id, {
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             })
-            removed = client.delete(groups_path + "/" + group_id)
+            removed = client.request("DELETE", groups_path, json={"group_id": group_id})
             assert removed.status_code == 204, removed.text
 
 
@@ -106,7 +103,6 @@ def test_shared_group_registration_and_independent_filesystem_usage(
     group_id = "shared-group-" + uuid4().hex
     groups_path = "/api/admin/groups"
     namespace_path = "/api/admin/filesystem/namespaces"
-    connector_group_path = "/api/admin/permissions/groups/" + group_id
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         registered = client.post(groups_path, json={"group_id": group_id})
         assert registered.status_code == 204, registered.text
@@ -114,7 +110,6 @@ def test_shared_group_registration_and_independent_filesystem_usage(
         try:
             assert client.post(groups_path, json={"group_id": group_id}).status_code == 204
             assert client.get(groups_path).json()["groups"].count(registered_group(group_id)) == 1
-            assert {"group_id": group_id} in client.get("/api/admin/permissions/groups").json()["groups"]
             grants_path = "/api/admin/permissions/group-grants"
             connector_query = {"group_id": group_id, "resource_kind": "connector"}
             capability_query = {"group_id": group_id, "resource_kind": "connector_capability"}
@@ -127,8 +122,7 @@ def test_shared_group_registration_and_independent_filesystem_usage(
             })
             assert created.status_code == 201, created.text
             namespace = created.json()
-            assert client.delete(groups_path + "/" + group_id).status_code == 409
-            assert client.delete(connector_group_path).status_code == 409
+            assert client.request("DELETE", groups_path, json={"group_id": group_id}).status_code == 409
             reduced = client.put(namespace_path + "/" + str(namespace["id"]), json={
                 "name": namespace["name"], "expected_revision": namespace["revision"],
                 "groups": [{"group_id": group_id, "access": "read"}],
@@ -147,6 +141,6 @@ def test_shared_group_registration_and_independent_filesystem_usage(
                     "name": current["name"], "expected_revision": current["revision"], "groups": [],
                 })
                 assert cleared.status_code == 200, cleared.text
-            removed = client.delete(groups_path + "/" + group_id)
+            removed = client.request("DELETE", groups_path, json={"group_id": group_id})
             assert removed.status_code == 204, removed.text
         assert group_id not in [group["group_id"] for group in client.get(groups_path).json()["groups"]]
