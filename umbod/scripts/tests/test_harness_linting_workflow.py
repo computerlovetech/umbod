@@ -79,9 +79,11 @@ def _run_project_directory_check(
 
 
 def test_project_directory_check_allows_contents_inside_allowed_folders(tmp_path: Path) -> None:
-    records = tmp_path / "umbod/project/architecture-records"
-    records.mkdir(parents=True)
-    (records / "index.md").touch()
+    project = tmp_path / "umbod/project"
+    (project / "architecture-records").mkdir(parents=True)
+    (project / "architecture-records/index.md").touch()
+    (project / "specifications").mkdir()
+    (project / "specifications/connector-setup-handoff.md").touch()
 
     result = _run_project_directory_check(tmp_path)
 

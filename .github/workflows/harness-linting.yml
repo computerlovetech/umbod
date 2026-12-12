@@ -24,6 +24,7 @@ jobs:
         env:
           ALLOWED_PROJECT_FOLDERS: |
             architecture-records
+            specifications
         run: |
           python - <<'PY'
           import os
