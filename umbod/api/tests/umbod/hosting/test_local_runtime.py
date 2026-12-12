@@ -1,24 +1,36 @@
 import asyncio
 import socket
-from collections.abc import Iterator
-from contextlib import contextmanager
+from base64 import urlsafe_b64encode
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
+from secrets import token_urlsafe
+from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
+from mcp.shared.exceptions import MCPError
+from mcp.types import TextResourceContents
 from pytest import MonkeyPatch
 
-from umbod.config import defaults
+from umbod.config import AppConfig, defaults
 from umbod.hosting import create_rest_app, local_runtime, mcp_server
 from umbod.hosting.frontend import mount_frontend
 from umbod.hosting.listeners import HttpListener, ListenerStartup
 from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
 from umbod.hosting.local_sockets import LOOPBACK, LocalBinding, LocalPort, reserve_local_sockets
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
+from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES
+from umbod.mcp.filesystem.nodes.links import FILE_RESOURCE_TEMPLATE
+from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+
+
+_FILESYSTEM = "/api/me/filesystem"
 
 
 def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -131,10 +143,10 @@ def test_local_runtime_reuses_its_secret_across_restarts(tmp_path: Path) -> None
     assert first.connector_security.approval_state_key == restarted.connector_security.approval_state_key
 
 
-@pytest.mark.asyncio
-async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
-    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int,
-) -> None:
+@asynccontextmanager
+async def _running_local_http_runtime(
+    tmp_path: Path, monkeypatch: MonkeyPatch, ui_port: int,
+) -> AsyncIterator[AppConfig]:
     shutdown_events: list[asyncio.Event] = []
 
     @contextmanager
@@ -151,7 +163,7 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
         occupied.bind((LOOPBACK, 0))
         occupied.listen()
         with reserve_local_sockets(
-            LocalPort(unused_tcp_port, False), LocalPort(occupied.getsockname()[1], True), LocalBinding.LOOPBACK,
+            LocalPort(ui_port, False), LocalPort(occupied.getsockname()[1], True), LocalBinding.LOOPBACK,
         ) as sockets:
             settings = configure_local_runtime(
                 data_dir, sockets.ui_port, sockets.mcp_port, access_log_enabled=False, log_level="warning",
@@ -173,18 +185,158 @@ async def test_local_runtime_is_reachable_at_both_resolved_origins_when_ready(
                         await serving
                         pytest.fail("Local runtime exited before the readiness checks")
                     assert ready_task in completed, "Local runtime did not become ready"
-                    async with httpx2.AsyncClient() as client:
-                        config = await client.get(f"{settings.endpoints.site_base_url}/app-config.json")
-                        assert config.status_code == 200
-                        assert config.json()["mcpBaseUrl"] == f"http://{LOOPBACK}:{sockets.mcp_port}"
-                        assert (await client.get(f'{config.json()["mcpBaseUrl"]}/system/health')).status_code == 200
-                    assert not serving.done(), "Local runtime exited before shutdown was requested"
-                    shutdown_requested, = shutdown_events
-                    shutdown_requested.set()
-                    async with asyncio.timeout(15):
-                        await asyncio.shield(serving)
+                    try:
+                        yield settings
+                        assert not serving.done(), "Local runtime exited before shutdown was requested"
+                    finally:
+                        shutdown_requested, = shutdown_events
+                        shutdown_requested.set()
+                        async with asyncio.timeout(15):
+                            await asyncio.shield(serving)
             except ExceptionGroup as failure:
                 task = asyncio.current_task()
                 if task is not None and task.cancelling():
                     raise asyncio.CancelledError from failure
                 raise
+
+
+async def _authorize_local_mcp(client: httpx2.AsyncClient, mcp_origin: str) -> str:
+    metadata = (await client.get(f"{mcp_origin}/.well-known/oauth-authorization-server")).raise_for_status().json()
+    redirect_uri = "http://127.0.0.1:49152/callback"
+    registration = await client.post(metadata["registration_endpoint"], json={
+        "redirect_uris": [redirect_uri], "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code"], "response_types": ["code"],
+    })
+    client_id = registration.raise_for_status().json()["client_id"]
+    verifier = token_urlsafe(48)
+    state = token_urlsafe(24)
+    authorization = await client.get(metadata["authorization_endpoint"], params={
+        "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
+        "resource": f"{mcp_origin}/mcp", "state": state, "code_challenge_method": "S256",
+        "code_challenge": urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("="),
+    }, follow_redirects=False)
+    assert authorization.is_redirect
+    query = parse_qs(urlsplit(authorization.headers["location"]).query)
+    assert query["state"] == [state]
+    code, = query["code"]
+    token = await client.post(metadata["token_endpoint"], data={
+        "grant_type": "authorization_code", "client_id": client_id, "redirect_uri": redirect_uri,
+        "code": code, "code_verifier": verifier, "resource": f"{mcp_origin}/mcp",
+    })
+    return token.raise_for_status().json()["access_token"]
+
+
+async def _upload_from_files(rest: httpx2.AsyncClient, parent_id: str, data: bytes) -> str:
+    started = await rest.post(f"{_FILESYSTEM}/nodes/{parent_id}/uploads", json={
+        "name": "from-files.txt", "metadata": {"content_type": "text/plain", "attributes": {}},
+        "size_bytes": len(data),
+    })
+    assert started.status_code == 201
+    upload = started.json()
+    transfer = upload["transfer"]
+    staged = await rest.put(transfer["url"], headers=transfer["headers"], content=data)
+    assert staged.status_code == 204
+    completed = await rest.post(upload["complete_url"])
+    assert completed.status_code == 201
+    return completed.json()["id"]
+
+
+async def _check_local_portable_authoring(mcp: Client, rest: httpx2.AsyncClient) -> None:
+    switch = "/api/admin/system-settings/portable-connectors"
+    assert (await rest.get(switch)).raise_for_status().json() == {"enabled": True}
+    assert PORTABLE_DRAFT_TOOL_NAMES <= {tool.name for tool in await mcp.list_tools()}
+    drafts = await mcp.call_tool("portable_connector_list_drafts", {})
+    assert drafts.structured_content == {"drafts": [], "next_after_draft_id": None}
+
+    assert (await rest.patch(switch, json={"enabled": False})).raise_for_status().json() == {"enabled": False}
+    assert PORTABLE_DRAFT_TOOL_NAMES.isdisjoint(tool.name for tool in await mcp.list_tools())
+    cached = await mcp.call_tool("portable_connector_list_drafts", {}, raise_on_error=False)
+    assert cached.is_error and cached.meta is not None
+    assert cached.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "portable_drafts_disabled"
+
+
+async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> None:
+    settings = "/api/admin/agent-behaviour"
+    defaults = (await rest.get(f"{settings}/defaults")).raise_for_status().json()
+    assert defaults["reporting_enabled"] is True
+    configuration_url = f"{settings}/configuration"
+    configuration = (await rest.get(configuration_url)).raise_for_status().json()
+    assert configuration["reporting_enabled"] is True
+    assert "report_diagnostic" in {tool.name for tool in await mcp.list_tools()}
+
+    saved = await rest.put(configuration_url, json={
+        "expected_revision": configuration["revision"], "reporting_enabled": False,
+        "patterns": configuration["patterns"], "playbooks": configuration["playbooks"],
+    })
+    assert saved.raise_for_status().json()["reporting_enabled"] is False
+    assert (await rest.get(configuration_url)).raise_for_status().json()["reporting_enabled"] is False
+    assert "report_diagnostic" not in {tool.name for tool in await mcp.list_tools()}
+
+
+@pytest.mark.asyncio
+async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_home(
+    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int,
+) -> None:
+    async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
+        origin = settings.endpoints.site_base_url
+        test_transport = StreamableHttpTransport(
+            f"{settings.endpoints.mcp_base_url}/mcp",
+            headers={"Authorization": f"Bearer {settings.mcp.test_bearer_token}"},
+        )
+        async with Client(test_transport) as test_bearer:
+            names = {tool.name for tool in await test_bearer.list_tools()}
+            assert FILESYSTEM_TOOL_NAMES.isdisjoint(names)
+            assert PORTABLE_DRAFT_TOOL_NAMES.isdisjoint(names)
+            assert (await test_bearer.call_tool("portable_connector_list_drafts", {}, raise_on_error=False)).is_error
+            assert (await test_bearer.call_tool("filesystem_browse", {"operation": "home"}, raise_on_error=False)).is_error
+        async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
+            config = (await rest.get("/app-config.json")).raise_for_status().json()
+            assert config["mcpBaseUrl"] == settings.endpoints.mcp_base_url
+            assert (await rest.get(f'{config["mcpBaseUrl"]}/system/health')).status_code == 200
+            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            transport = StreamableHttpTransport(
+                f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
+            )
+            async with Client(transport) as mcp:
+                await _check_local_portable_authoring(mcp, rest)
+                await _check_local_diagnostics(mcp, rest)
+                discovered = [tool.name for tool in await mcp.list_tools() if tool.name in FILESYSTEM_TOOL_NAMES]
+                assert sorted(discovered) == sorted(FILESYSTEM_TOOL_NAMES)
+                templates = [template.uri_template for template in await mcp.list_resource_templates()]
+                assert templates.count(FILE_RESOURCE_TEMPLATE) == 1
+
+                home = await mcp.call_tool("filesystem_browse", {"operation": "home"})
+                assert home.structured_content is not None
+                home_id = home.structured_content["result"]["node"]["id"]
+                uploaded = await mcp.call_tool("filesystem_upload", {
+                    "parent_id": home_id, "name": "from-mcp.txt",
+                    "metadata": {"content_type": "text/plain", "attributes": {}},
+                    "content": {"encoding": "utf-8", "text": "Uploaded by MCP"},
+                })
+                assert uploaded.structured_content is not None
+                file_id = uploaded.structured_content["id"]
+                browser_home = (await rest.get(f"{_FILESYSTEM}/browse")).raise_for_status().json()
+                assert browser_home["node"]["id"] == home_id
+                assert file_id in {entry["id"] for entry in browser_home["entries"]}
+
+                browser_file = await _upload_from_files(rest, home_id, b"Uploaded by Files")
+                resource, = await mcp.read_resource(FILE_RESOURCE_TEMPLATE.format(node_id=browser_file))
+                assert isinstance(resource, TextResourceContents)
+                assert resource.text == "Uploaded by Files"
+
+                settings_path = "/api/admin/system-settings/filesystem"
+                switch = f"{settings_path}/mcp"
+                initial = (await rest.get(switch)).raise_for_status()
+                assert initial.json() == {"enabled": True}
+                assert initial.headers["Cache-Control"] == "no-store"
+                approval = (await rest.get(settings_path)).raise_for_status().json()
+                assert (await rest.patch(switch, json={"enabled": "false"})).status_code == 422
+                assert (await rest.patch(switch, json={"enabled": False})).raise_for_status().json() == {"enabled": False}
+                assert (await rest.get(settings_path)).raise_for_status().json() == approval
+                assert FILESYSTEM_TOOL_NAMES.isdisjoint(tool.name for tool in await mcp.list_tools())
+                assert (await mcp.call_tool("filesystem_browse", {"operation": "home"}, raise_on_error=False)).is_error
+                with pytest.raises(MCPError, match="Filesystem access denied"):
+                    await mcp.read_resource(FILE_RESOURCE_TEMPLATE.format(node_id=browser_file))
+                assert (await rest.get(f"{_FILESYSTEM}/browse")).raise_for_status().json()["node"]["id"] == home_id
+                assert (await rest.patch(switch, json={"enabled": True})).raise_for_status().json() == {"enabled": True}
+                assert FILESYSTEM_TOOL_NAMES <= {tool.name for tool in await mcp.list_tools()}

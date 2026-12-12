@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from umbod.cli.main import app
 from umbod.config import SQLiteConnectorStoreConfig
 from umbod.core.agent_behaviour import AgentBehaviourService, PatternAssessment, PublishConfiguration, SubmitDiagnosticReport
+from umbod.core.agent_behaviour.defaults import get_default_configuration
 from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.agent_behaviour.schema import DEDUPE_TABLE, REPORT_LIST_TABLE, REPORT_TABLE
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
@@ -44,7 +45,7 @@ async def seed(path: Path, now: datetime) -> None:
         usage = DatabaseUsageStore(persistence.database)
         await usage.append_usage(UsageBatch(records=(record(now - timedelta(days=2)), record(now))))
         old_time = now - timedelta(days=61)
-        behaviour = AgentBehaviourService(DatabaseAgentBehaviourStore(persistence.database), lambda: old_time, uuid4)
+        behaviour = AgentBehaviourService(DatabaseAgentBehaviourStore(persistence.database, get_default_configuration()), lambda: old_time, uuid4)
         defaults = behaviour.get_defaults()
         configuration = await behaviour.publish_configuration(PublishConfiguration(
             expected_revision=defaults.revision, reporting_enabled=True, patterns=defaults.patterns, playbooks=defaults.playbooks,

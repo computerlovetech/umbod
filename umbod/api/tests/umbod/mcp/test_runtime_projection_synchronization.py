@@ -684,7 +684,7 @@ async def test_sql_bootstrap_without_api_url_never_copies_authoritative_store_st
         telemetry=SimpleNamespace(application_failures=CapturingApplicationFailures()),
         group_permission_runtime_state=None,
         connector_runtime=SimpleNamespace(connector_tool_mappings=[], connector_configuration_store=configuration, connector_publishing_store=publishing),
-        mcp=SimpleNamespace(usage_runtime=Mock(spec=McpUsageRuntime), runtime_projection_health=RuntimeProjectionHealth(), filesystem_discovery_runtime=SimpleNamespace(reconcile=AsyncMock()), downstream_mcp_discovery_runtime=Mock(), downstream_mcp_discovery_coordinator=coordinator, connector_tool_registry=registry, connector_prompt_registry=SimpleNamespace(reconcile_all=AsyncMock()), connector_resource_registry=SimpleNamespace(reconcile_all=AsyncMock())),
+        mcp=SimpleNamespace(usage_runtime=Mock(spec=McpUsageRuntime), runtime_projection_health=RuntimeProjectionHealth(), downstream_mcp_discovery_runtime=Mock(), downstream_mcp_discovery_coordinator=coordinator, connector_tool_registry=registry, connector_prompt_registry=SimpleNamespace(reconcile_all=AsyncMock()), connector_resource_registry=SimpleNamespace(reconcile_all=AsyncMock())),
     )
     async def shutdown() -> None:
         context.mcp.usage_runtime.stop.assert_awaited_once()
@@ -696,7 +696,6 @@ async def test_sql_bootstrap_without_api_url_never_copies_authoritative_store_st
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):
         assert context.mcp.runtime_projection_health.ready
-        context.mcp.filesystem_discovery_runtime.reconcile.assert_awaited_once()
         coordinator.reconcile_native_capabilities.assert_awaited_once()
         registry.reconcile_all.assert_awaited_once()
         assert configuration.mock_calls == []

@@ -6,7 +6,6 @@ from uuid import UUID
 from umbod.core.callers import CallerContext, SubjectIdentity
 from umbod.core.persistence import AllFields, Database, DatabaseSession, DeleteQuery, Equals, Fields, GreaterThan, InsertCommand, LessThan, Not, Query, ReadSession, TransactionMode, Unordered, UpsertCommand
 
-from .defaults import get_default_configuration
 from .errors import AgentBehaviourError, IdempotencyConflict, ReportGone, ReportNotFound, RevisionConflict, StorageUnavailable
 from .models import BehaviourConfiguration, DiagnosticReceipt, DiagnosticReport, PublishConfiguration, ReportPage, ReportQuery, ReportSummary, SubmitDiagnosticReport
 from .policy import identity_key, request_hash, require_reporting_enabled, validate_configuration, validate_report
@@ -20,15 +19,14 @@ def _instant(value: datetime) -> int:
     return (elapsed.days * 86400 + elapsed.seconds) * 1_000_000 + elapsed.microseconds
 
 
-async def _ensure_configuration(session: DatabaseSession) -> BehaviourConfiguration:
+async def _ensure_configuration(session: DatabaseSession, defaults: BehaviourConfiguration) -> BehaviourConfiguration:
     row = await session.find_one(CONFIGURATION_TABLE, Query(Equals(CONFIGURATION_KEY, 1), AllFields(), Unordered()))
     if row is not None:
         return row.configuration
-    configuration = get_default_configuration()
-    inserted = await session.insert(CONFIGURATION_TABLE, InsertCommand(row=ConfigurationRow(singleton=1, configuration=configuration)))
+    inserted = await session.insert(CONFIGURATION_TABLE, InsertCommand(row=ConfigurationRow(singleton=1, configuration=defaults)))
     if not inserted:
         raise StorageUnavailable()
-    return configuration
+    return defaults
 
 
 def _matches(listing: ReportListing, query: ReportQuery) -> bool:
@@ -53,8 +51,12 @@ def _summary(report: DiagnosticReport) -> ReportSummary:
 
 
 class DatabaseAgentBehaviourStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, defaults: BehaviourConfiguration) -> None:
         self._database = database
+        self._defaults = defaults
+
+    def get_defaults(self) -> BehaviourConfiguration:
+        return self._defaults
 
     @asynccontextmanager
     async def _read(self) -> AsyncIterator[ReadSession]:
@@ -80,11 +82,11 @@ class DatabaseAgentBehaviourStore:
             if row is not None:
                 return row.configuration
         async with self._write() as session:
-            return await _ensure_configuration(session)
+            return await _ensure_configuration(session, self._defaults)
 
     async def publish_configuration(self, command: PublishConfiguration) -> BehaviourConfiguration:
         async with self._write() as session:
-            current = await _ensure_configuration(session)
+            current = await _ensure_configuration(session, self._defaults)
             if current.revision != command.expected_revision:
                 raise RevisionConflict(current)
             validate_configuration(command, current)
@@ -99,7 +101,7 @@ class DatabaseAgentBehaviourStore:
         key = identity_key(caller, command)
         digest = request_hash(command)
         async with self._write() as session:
-            configuration = await _ensure_configuration(session)
+            configuration = await _ensure_configuration(session, self._defaults)
             require_reporting_enabled(configuration)
             previous = await session.find_one(DEDUPE_TABLE, Query(Equals(DEDUPE_KEY, key), AllFields(), Unordered()))
             if previous is not None and previous.expires_at > _instant(now):

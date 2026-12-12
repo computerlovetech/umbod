@@ -254,17 +254,17 @@ def test_storage_failures_are_safe_and_non_cacheable(api: BehaviourApi, failure:
 
 @pytest.mark.parametrize("path", ["/configuration", "/defaults"])
 def test_request_services_share_only_the_existing_database(api: BehaviourApi, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
-    factory = dependencies.create_agent_behaviour_service
+    factory = dependencies.create_agent_behaviour_service_with_defaults
     services: list[AgentBehaviourService] = []
     databases: list[Database] = []
 
-    def track(database: Database) -> AgentBehaviourService:
-        service = factory(database)
+    def track(database: Database, *, reporting_enabled: bool) -> AgentBehaviourService:
+        service = factory(database, reporting_enabled=reporting_enabled)
         services.append(service)
         databases.append(database)
         return service
 
-    monkeypatch.setattr(dependencies, "create_agent_behaviour_service", track)
+    monkeypatch.setattr(dependencies, "create_agent_behaviour_service_with_defaults", track)
     assert api.client.get(PATH + path).status_code == 200
     assert api.client.get(PATH + path).status_code == 200
     assert services[0] is not services[1]

@@ -5,6 +5,7 @@ from .models import (
     EffectiveFilesystemSettings,
     SettingsSource,
     SystemSettings,
+    UpdateMcpFilesystemSettings,
     UpdatePortableConnectorSettings,
     UpdateSystemSettings,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "SystemSettingsReader",
     "SystemSettingsService",
     "SystemSettingsWriter",
+    "UpdateMcpFilesystemSettings",
     "UpdatePortableConnectorSettings",
     "UpdateSystemSettings",
     "create_system_settings_service",

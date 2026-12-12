@@ -1,6 +1,6 @@
 from fastmcp import FastMCP
 
-from umbod.core.agent_behaviour import AgentBehaviourService, create_agent_behaviour_service
+from umbod.core.agent_behaviour import AgentBehaviourService, create_agent_behaviour_service_with_defaults
 from umbod.core.persistence import Database
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import tool_result_is_error
@@ -27,7 +27,8 @@ def register_agent_behaviour(
 
 def register_configured_agent_behaviour(
     server: FastMCP, registrar: McpObservedToolRegistrar, database: Database, *, allow_local: bool,
+    reporting_enabled_by_default: bool,
 ) -> AgentBehaviourService:
-    service = create_agent_behaviour_service(database)
+    service = create_agent_behaviour_service_with_defaults(database, reporting_enabled=reporting_enabled_by_default)
     register_agent_behaviour(server, registrar, service, CurrentDiagnosticCallerCapture(server), allow_local=allow_local)
     return service

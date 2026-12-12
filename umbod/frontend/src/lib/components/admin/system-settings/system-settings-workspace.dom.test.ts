@@ -24,11 +24,15 @@ function settings(value: boolean, source: ApprovalSource): FilesystemSettings {
   return { require_mcp_file_deletion_approval: { value, source } };
 }
 
-function mountWith(api: FilesystemSettingsAdministration): Promise<void> {
-  state = new FilesystemSettingsState(api);
+function mountWith(api: Pick<FilesystemSettingsAdministration, 'get' | 'update'> & Partial<Pick<FilesystemSettingsAdministration, 'getMcp' | 'updateMcp'>>): Promise<void> {
+  state = new FilesystemSettingsState({
+    getMcp: () => Promise.resolve({ enabled: true }),
+    updateMcp: (body) => Promise.resolve(body),
+    ...api
+  });
   const diagnostics = createRawSnippet(() => ({ render: (): string => '<h2>Agent diagnostics</h2>' }));
   const providerMappings = createRawSnippet(() => ({ render: (): string => '<p>Provider mappings editor</p>' }));
-  const portableConnectors = new PortableConnectorSettingsState({ get: async () => ({ enabled: false }), update: async (body) => body });
+  const portableConnectors = new PortableConnectorSettingsState({ get: () => Promise.resolve({ enabled: false }), update: (body) => Promise.resolve(body) });
   component = mount(SystemSettingsWorkspace, { target: document.body, props: { state, portableConnectors, section: 'filesystem', diagnosticsAllowed: true, diagnostics, providerMappings } });
   return state.load();
 }
@@ -45,15 +49,58 @@ function toggle(): HTMLInputElement {
   return input;
 }
 
+function mcpToggle(): HTMLInputElement {
+  const input = document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Enable filesystem access over MCP"]');
+  if (!input) throw new Error('Missing filesystem access toggle');
+  return input;
+}
+
+test('saves the filesystem access switch independently from deletion approval', async (): Promise<void> => {
+  const update = vi.fn<FilesystemSettingsAdministration['update']>();
+  const updateMcp = vi.fn<FilesystemSettingsAdministration['updateMcp']>().mockResolvedValue({ enabled: false });
+  await mountWith({ get: () => Promise.resolve(settings(true, 'built_in_default')), update, updateMcp });
+  expect(mcpToggle().checked).toBe(true);
+  mcpToggle().click();
+  await tick();
+  expect(updateMcp).not.toHaveBeenCalled();
+  button('Save changes').click();
+  await vi.waitFor(() => expect(button('Save changes').disabled).toBe(true));
+  expect(updateMcp).toHaveBeenCalledExactlyOnceWith({ enabled: false }, expect.any(AbortSignal));
+  expect(update).not.toHaveBeenCalled();
+  expect(mcpToggle().checked).toBe(false);
+  expect(toggle().checked).toBe(true);
+});
+
+test('reloads the persisted switch when discarding a save with no confirmation', async (): Promise<void> => {
+  const getMcp = vi.fn<FilesystemSettingsAdministration['getMcp']>()
+    .mockResolvedValueOnce({ enabled: false }).mockResolvedValueOnce({ enabled: true });
+  const updateMcp = vi.fn<FilesystemSettingsAdministration['updateMcp']>().mockRejectedValue(new Error('Connection lost'));
+  await mountWith({
+    get: () => Promise.resolve(settings(true, 'built_in_default')),
+    update: vi.fn<FilesystemSettingsAdministration['update']>(),
+    getMcp,
+    updateMcp
+  });
+  expect(mcpToggle().checked).toBe(false);
+  mcpToggle().click();
+  await tick();
+  button('Save changes').click();
+  await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not confirm'));
+  button('Discard changes').click();
+  await vi.waitFor(() => expect(mcpToggle().checked).toBe(true));
+  expect(getMcp).toHaveBeenCalledTimes(2);
+  expect(button('Save changes').disabled).toBe(true);
+});
+
 test('lists all settings sections and displays only Filesystem by default', async (): Promise<void> => {
-  await mountWith({ get: async () => settings(true, 'built_in_default'), update: async () => settings(false, 'admin_override') });
+  await mountWith({ get: () => Promise.resolve(settings(true, 'built_in_default')), update: () => Promise.resolve(settings(false, 'admin_override')) });
   await tick();
 
   const sidebar = document.querySelector('aside[aria-label="Settings sections"]');
   expect(sidebar?.querySelectorAll('li')).toHaveLength(4);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=portable-connectors"]')?.textContent).toMatch(/Portable connectors\s*1 setting/);
   expect(document.querySelector('input[aria-label="Enable portable connector authoring"]')).toBeNull();
-  expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*1 setting/);
+  expect(sidebar?.querySelector('a[aria-current="page"]')?.textContent).toMatch(/Filesystem\s*2 settings/);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=agent-diagnostics"]')?.textContent).toMatch(/Agent diagnostics\s*2 settings/);
   expect(sidebar?.querySelector('a[href="/admin/system-settings?section=provider-group-mappings"]')?.textContent).toMatch(/Group mappings\s*1 setting/);
   expect(document.querySelector('section[aria-label="Agent diagnostics settings"]')).toBeNull();
@@ -67,8 +114,8 @@ test('lists all settings sections and displays only Filesystem by default', asyn
 
 test('does not offer provider mappings when the shared settings guard denies access', async (): Promise<void> => {
   await mountWith({
-    get: async (): Promise<FilesystemSettings> => { throw new AuthenticationRequiredError(); },
-    update: async () => settings(false, 'admin_override')
+    get: () => Promise.reject(new AuthenticationRequiredError()),
+    update: () => Promise.resolve(settings(false, 'admin_override'))
   });
   await tick();
 
@@ -78,7 +125,7 @@ test('does not offer provider mappings when the shared settings guard denies acc
 
 test('discards a toggle draft and sends an explicit false value only when saved', async (): Promise<void> => {
   const update = vi.fn<FilesystemSettingsAdministration['update']>().mockResolvedValue(settings(false, 'admin_override'));
-  await mountWith({ get: async () => settings(true, 'built_in_default'), update });
+  await mountWith({ get: () => Promise.resolve(settings(true, 'built_in_default')), update });
   await tick();
 
   toggle().click();
@@ -104,7 +151,7 @@ test('discards a toggle draft and sends an explicit false value only when saved'
 
 test('stages reset for a saved override and adopts the server default even when it is off', async (): Promise<void> => {
   const update = vi.fn<FilesystemSettingsAdministration['update']>().mockResolvedValue(settings(false, 'deployment_default'));
-  await mountWith({ get: async () => settings(true, 'admin_override'), update });
+  await mountWith({ get: () => Promise.resolve(settings(true, 'admin_override')), update });
   await tick();
 
   button('Reset to default').click();
@@ -128,7 +175,7 @@ test('shows loading and offers a retry after a failed read', async (): Promise<v
   const get = vi.fn<FilesystemSettingsAdministration['get']>()
     .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce(settings(true, 'built_in_default'));
-  const load = mountWith({ get, update: async () => settings(false, 'admin_override') });
+  const load = mountWith({ get, update: () => Promise.resolve(settings(false, 'admin_override')) });
   await tick();
   expect(document.querySelector('[role="status"]')?.textContent).toContain('Loading filesystem settings');
 
@@ -136,7 +183,8 @@ test('shows loading and offers a retry after a failed read', async (): Promise<v
   await load;
   await tick();
   expect(document.querySelector('[role="alert"]')?.textContent).toBe('Could not load filesystem settings.');
-  expect(document.querySelector('input[type="checkbox"]')).toBeNull();
+  expect(document.querySelector('input[aria-label="Require approval for MCP file deletion"]')).toBeNull();
+  expect(mcpToggle().checked).toBe(true);
   button('Try again').click();
   await vi.waitFor(() => expect(toggle().checked).toBe(true));
   expect(document.querySelector('[role="alert"]')).toBeNull();
@@ -145,7 +193,7 @@ test('shows loading and offers a retry after a failed read', async (): Promise<v
 test('prevents duplicate saves in flight and preserves an unconfirmed draft for retry', async (): Promise<void> => {
   const pending = Promise.withResolvers<FilesystemSettings>();
   const update = vi.fn<FilesystemSettingsAdministration['update']>().mockReturnValue(pending.promise);
-  await mountWith({ get: async () => settings(true, 'built_in_default'), update });
+  await mountWith({ get: () => Promise.resolve(settings(true, 'built_in_default')), update });
   await tick();
   toggle().click();
   await tick();

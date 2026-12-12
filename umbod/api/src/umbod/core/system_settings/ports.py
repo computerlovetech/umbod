@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Protocol
 
-from .models import SystemSettings, UpdatePortableConnectorSettings, UpdateSystemSettings
+from .models import SystemSettings, UpdateMcpFilesystemSettings, UpdatePortableConnectorSettings, UpdateSystemSettings
 
 
 class SettingsNotConfigured(Enum):
@@ -14,7 +14,7 @@ class SystemSettingsReader(Protocol):
 
 class SystemSettingsWriter(Protocol):
     async def update(
-        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings
+        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings | UpdateMcpFilesystemSettings
     ) -> SystemSettings: ...
 
     async def reset_mcp_file_deletion_approval(self) -> None: ...

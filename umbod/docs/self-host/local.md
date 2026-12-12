@@ -23,6 +23,8 @@ Local mode shows warnings and errors by default. Use `--log-level info` for rout
 
 To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the MCP endpoint printed at startup and authorize the connection when your client asks. Use `--mcp-port` if your client needs the same URL on every restart. You do not need an Umbod account. The same endpoint serves regular and administrator tools.
 
+On a fresh `umbod local serve` instance, filesystem access over MCP, portable connector authoring, and agent diagnostic reporting are on by default. You can turn each off in **Administration → System settings**. Turning off authoring does not unpublish connectors, and diagnostic reporting does not enable telemetry.
+
 ## Run one Docker container
 
 Use Docker Engine 28 or later, or Docker Desktop with an equivalent engine. This command pulls the nightly image from GitHub Container Registry and starts the single-user workspace, API, and MCP endpoint in Local mode. No source checkout, Compose, or separate database is needed.

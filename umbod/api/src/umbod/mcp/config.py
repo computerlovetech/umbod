@@ -40,6 +40,7 @@ class McpConfig(ConfigModel):
     downstream_discovery_maximum_backoff_seconds: float = Field(
         default=defaults.MCP_DOWNSTREAM_DISCOVERY_MAXIMUM_BACKOFF_SECONDS, gt=0
     )
+    packaged_local_mode: bool = False
     auth_mode: Literal["none", "oidc", "single_test_user"] = "single_test_user"
     test_user_email: str = defaults.MCP_TEST_USER_EMAIL
     test_bearer_token: str = defaults.MCP_TEST_BEARER_TOKEN

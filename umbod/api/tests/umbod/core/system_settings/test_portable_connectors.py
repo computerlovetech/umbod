@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager
 import pytest
 
 from tests.support.system_settings import read_raw_settings, save_raw_settings
+from umbod.config import AppConfig
+from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.persistence import (
     Database,
     DatabaseSession,
@@ -11,9 +13,11 @@ from umbod.core.persistence import (
     TransactionMode,
 )
 from umbod.core.system_settings import (
+    SettingsSource,
     SettingsStorageUnavailable,
     UpdatePortableConnectorSettings,
     create_system_settings_service,
+    create_system_settings_service_with_defaults,
 )
 
 _ADMINISTRATOR = "administrator"
@@ -29,6 +33,30 @@ async def test_legacy_documents_default_to_off_without_write(
     service = create_system_settings_service(database)
     assert await service.get_portable_connectors_enabled(_ADMINISTRATOR) is False
     assert await read_raw_settings(database) == [legacy]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [{}, {"mcp_filesystem_enabled": False}])
+async def test_packaged_local_default_does_not_replace_a_saved_override_or_approval_default(
+    database: Database, legacy: dict[str, bool],
+) -> None:
+    await save_raw_settings(database, legacy)
+    config = AppConfig()
+    config.mcp.packaged_local_mode = True
+    defaults = ConfiguredSystemSettingsDefaults(config)
+    service = create_system_settings_service_with_defaults(database, defaults=defaults)
+
+    assert await service.get_portable_connectors_enabled(_ADMINISTRATOR) is True
+    approval = await service.get_effective_settings(_ADMINISTRATOR)
+    assert approval.settings.require_mcp_file_deletion_approval is True
+    assert approval.source is SettingsSource.BUILT_IN_DEFAULT
+    assert await read_raw_settings(database) == [legacy]
+
+    await service.set_portable_connectors_enabled(
+        _ADMINISTRATOR, UpdatePortableConnectorSettings(portable_connectors_enabled=False),
+    )
+    restarted = create_system_settings_service_with_defaults(database, defaults=defaults)
+    assert await restarted.get_portable_connectors_enabled(_ADMINISTRATOR) is False
 
 
 @pytest.mark.asyncio

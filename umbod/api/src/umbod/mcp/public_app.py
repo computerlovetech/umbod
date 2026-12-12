@@ -65,7 +65,8 @@ from umbod_sdk.connectors.discovery import load_connector_plugins
 from umbod.mcp.agent_instructions import register_agent_instructions
 from umbod.mcp.agent_behaviour.composition import register_configured_agent_behaviour
 from umbod.mcp.agent_behaviour.reservations import ensure_connector_tool_name_available
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES
+from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES, PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.connectors.portable.execution import PortableToolExecution, PortableToolRuntimePool
 from umbod.mcp.connectors.portable.permissions import CachedPortableToolAuthority, PersistedPortableToolAuthority
@@ -119,7 +120,6 @@ from umbod.mcp.connectors.downstream_mcp.inventory import shared_tool_inventory
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
 from umbod.mcp.filesystem import (
-    CurrentFilesystemCallerCapture,
     RuntimeFilesystemGroupClaimFields,
     StaticFilesystemGroupClaimFields,
     create_filesystem_mcp_app,
@@ -183,14 +183,22 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
         and settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
     ) else None
 
+    draft_validation: PortableDraftValidationRuntime | None = None
+    shared_administrator = settings.mcp_administrator.hosting == 'shared'
+    draft_tool_names = PORTABLE_DRAFT_TOOL_NAMES if (
+        shared_administrator and settings.feature_toggles.mcp_administrator_enabled and auth_provider is not None
+    ) else PORTABLE_DRAFT_CHANGE_TOOL_NAMES
+
     @asynccontextmanager
     async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, object]]:
         async with usage_runtime.lifespan(server), AsyncExitStack() as stack:
             if portable_pool is not None:
                 await stack.enter_async_context(portable_pool.lifespan())
+            if draft_validation is not None:
+                await stack.enter_async_context(draft_validation.lifespan(True))
             yield {}
 
-    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, time.monotonic, telemetry.application_failures), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=PORTABLE_DRAFT_CHANGE_TOOL_NAMES)]
+    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, time.monotonic, telemetry.application_failures), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=draft_tool_names)]
     approval_state_key = settings.connector_security.approval_state_key
     if not approval_state_key:
         if settings.admin_authentication.environment == 'production':
@@ -232,36 +240,34 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
     mcp.openapi_outbound_http_client_factory = openapi_adapters.outbound_http_client_factory
     mcp.include_openapi_in_connector_search = settings.mcp.connector_tool_exposure_mode in OPENAPI_CODEMODE_DISCOVERY_EXPOSURE_MODES
     mcp.capability_description_overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(persistence_runtime.database).create()
-    if settings.feature_toggles.mcp_administrator_enabled and settings.mcp_administrator.hosting == 'shared':
-        await register_configured_administrator_tools(
-            McpObservedToolRegistrar(mcp, publisher), settings, runtime, persistence_runtime,
-            ciphers=ciphers,
+    if shared_administrator:
+        draft_validation = await register_configured_administrator_tools(
+            mcp, publisher, settings, runtime, persistence_runtime,
+            ciphers=ciphers, application_failures=telemetry.application_failures,
         )
-    filesystem_callers = CurrentFilesystemCallerCapture(
-        mcp,
+    filesystem_app = create_filesystem_mcp_app(
+        settings, persistence_runtime.database, mcp,
         RuntimeFilesystemGroupClaimFields(group_permission_runtime_state)
         if group_permission_runtime_state is not None
         else StaticFilesystemGroupClaimFields(settings.mcp.permission_group_claim),
-    )
-    filesystem_app = create_filesystem_mcp_app(
-        settings, persistence_runtime.database, filesystem_callers, publisher, telemetry.application_failures,
+        publisher, telemetry.application_failures,
     )
     filesystem_app.mount(mcp)
-    mcp.filesystem_discovery_runtime = filesystem_app.discovery
     mcp.add_provider(PublishedSkillCatalogProvider(
         mcp, membership_source, DatabasePublishedSkillReader(persistence_runtime.database),
     ))
     mcp.agent_behaviour_service = register_configured_agent_behaviour(
         mcp, McpObservedToolRegistrar(mcp, publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',
+        reporting_enabled_by_default=settings.mcp.packaged_local_mode,
     )
     await initialize_openapi_discovery(mcp)
-    await _register_connector_capabilities(mcp, runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, settings.mcp.connector_tool_exposure_mode, settings.mcp.connector_code_execution_timeout_seconds, settings.mcp.maximum_uploaded_file_bytes)
+    await _register_connector_capabilities(mcp, runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, settings.mcp.connector_tool_exposure_mode, settings.mcp.connector_code_execution_timeout_seconds, settings.mcp.maximum_uploaded_file_bytes, reserved_tool_names=draft_tool_names)
     mcp.openapi_codemode_executor = build_openapi_codemode_executor(mcp, mcp.execution_pipelines, telemetry.application_failures)
     signals.tool_inventory_observed.send(await read_openapi_tool_inventory(await mcp.openapi_connector_store_factory.create()))
     shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
-    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers)
+    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=draft_tool_names)
     if portable_pool is not None and group_permission_runtime_state is not None:
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
@@ -307,7 +313,7 @@ def _unrestricted_shared_capability(_context: AuthContext) -> bool:
     return True
 
 
-async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers) -> None:
+async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
     infrastructure_settings = downstream_mcp_infrastructure_settings_from_app_config(settings)
     stores = await create_downstream_mcp_stores(
         ciphers.downstream_mcp, database,
@@ -333,7 +339,7 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
             callers, stores.personal_tool_access, stores.personal_runtime_credentials,
             personal_transport, utc_clock, settings.endpoints.site_base_url,
         )
-    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_runtime=personal_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=downstream_client_factory, permission_policy=permission_policy, connector_scope='', signals=mcp.invocation_signals, execution_pipelines=mcp.execution_pipelines)
+    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_runtime=personal_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=downstream_client_factory, permission_policy=permission_policy, connector_scope='', signals=mcp.invocation_signals, execution_pipelines=mcp.execution_pipelines, reserved_tool_names=reserved_tool_names)
     mcp.invocation_signals.tool_inventory_observed.send(shared_tool_inventory(discovery_runtime.capture().records))
     mcp.downstream_mcp_tool_provider = provider
     mcp.middleware.insert(0, PersonalDiscoveryMiddleware(provider))
@@ -358,9 +364,9 @@ def _default_connector_tool_runtime_state_store(runtime: ConnectorRuntime) -> In
         store.save_runtime_state(ConnectorToolRuntimeState(key=ConnectorToolRef(mapping.connector_id, mapping.operation_name), status='enabled'))
     return store
 
-async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRuntime, connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, connector_tool_exposure_mode: Literal['flat', 'gateway', 'codemode'], connector_code_execution_timeout_seconds: float, maximum_uploaded_file_bytes: int) -> None:
+async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRuntime, connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, connector_tool_exposure_mode: Literal['flat', 'gateway', 'codemode'], connector_code_execution_timeout_seconds: float, maximum_uploaded_file_bytes: int, *, reserved_tool_names: frozenset[str]) -> None:
     for mapping in runtime.connector_tool_mappings:
-        ensure_connector_tool_name_available(getattr(mapping, 'tool_name_prefix', '') or mapping.connector_id, mapping.operation_name)
+        ensure_connector_tool_name_available(getattr(mapping, 'tool_name_prefix', '') or mapping.connector_id, mapping.operation_name, additional_reserved_names=reserved_tool_names)
     await register_connector_tools(mcp, connector_registrations=runtime.connector_registrations, connector_configuration_store=runtime.connector_configuration_store, connector_publishing_store=runtime.connector_publishing_store, connector_tool_mappings=runtime.connector_tool_mappings, capability_description_overrides=mcp.capability_description_overrides, connector_tool_runtime_state_store=connector_tool_runtime_state_store, signals=signals, execution_pipelines=execution_pipelines, connector_tool_exposure_mode=connector_tool_exposure_mode, connector_code_execution_timeout_seconds=connector_code_execution_timeout_seconds, maximum_uploaded_file_bytes=maximum_uploaded_file_bytes)
     connector_options = {'connector_registrations': runtime.connector_registrations, 'connector_configuration_store': runtime.connector_configuration_store, 'connector_publishing_store': runtime.connector_publishing_store, 'activation_store': mcp.capability_activation_store}
     await register_connector_prompts(mcp, ConnectorPromptRegistrationOptions(**connector_options, connector_prompt_mappings=runtime.connector_prompt_mappings))
@@ -690,7 +696,6 @@ def _create_runtime_projection_synchronizer(context: PublicAppRuntimeContext, ru
     uses_http_readers = _uses_http_runtime_data_readers(context)
 
     async def reconcile() -> None:
-        await context.mcp.filesystem_discovery_runtime.reconcile()
         await context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities()
         await reconcile_openapi_discovery(context.mcp)
         if uses_http_readers:

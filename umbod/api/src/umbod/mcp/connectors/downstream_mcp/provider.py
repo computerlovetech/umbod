@@ -134,7 +134,8 @@ def _availability(dependencies: _AvailabilityDependencies) -> CapabilityAvailabi
 
 class DownstreamMcpToolRuntimeProvider(Provider):
 
-    def __init__(self, *, definitions: ConnectorDefinitionStore, credentials: EncryptedCredentialStore, catalogs: ToolCatalogStore, publishing: ConnectorPublishingStore, activations: ActivationStore, client_factory: DownstreamClientFactory, permission_policy: DownstreamToolPermissionPolicySource, connector_scope: str, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, personal_runtime: PersonalToolRuntime, personal_discovery: PersonalDiscoveryOperations, discovery_runtime: DownstreamDiscoveryRuntime) -> None:
+    def __init__(self, *, definitions: ConnectorDefinitionStore, credentials: EncryptedCredentialStore, catalogs: ToolCatalogStore, publishing: ConnectorPublishingStore, activations: ActivationStore, client_factory: DownstreamClientFactory, permission_policy: DownstreamToolPermissionPolicySource, connector_scope: str, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, personal_runtime: PersonalToolRuntime, personal_discovery: PersonalDiscoveryOperations, discovery_runtime: DownstreamDiscoveryRuntime, reserved_tool_names: frozenset[str]) -> None:
+        self._tool_name_available = partial(connector_tool_name_available, additional_reserved_names=reserved_tool_names)
         self._stores = ConnectorStoreService(definitions, credentials, catalogs, publishing, activations)
         self._capabilities = StoreBackedDownstreamCapabilityCatalog(definitions, catalogs)
         self._permission_policy = permission_policy
@@ -209,7 +210,7 @@ class DownstreamMcpToolRuntimeProvider(Provider):
 
     def _configured_tool_records(self, snapshot: DownstreamDiscoverySnapshot) -> tuple[DownstreamCapabilityRecord, ...]:
         scope = self._active_scope()
-        records = tuple(record for record in snapshot.published_records if record.source_tool is not None and record.capability.identity.capability_kind == "tool" and (not scope or record.definition.connector_id == scope) and connector_tool_name_available(record.definition.tool_name_prefix, record.capability.identity.capability_key))
+        records = tuple(record for record in snapshot.published_records if record.source_tool is not None and record.capability.identity.capability_kind == "tool" and (not scope or record.definition.connector_id == scope) and self._tool_name_available(record.definition.tool_name_prefix, record.capability.identity.capability_key))
         namespace = snapshot.namespaces.get(scope, PersonalToolNamespaceSnapshot((), scope))
         for record in records:
             name = self._public_tool_name(record.definition.connector_id, record.definition.tool_name_prefix, record.capability.identity.capability_key)
@@ -270,10 +271,10 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
             identities: list[PublicToolIdentity] = []
             active_scope = self._active_scope()
             namespace = snapshot.namespaces.get(active_scope, snapshot.namespaces[""])
-            personal_records = tuple(record for record in await operation.records() if connector_tool_name_available(record.definition.tool_name_prefix, record.tool.identity.downstream_name))
+            personal_records = tuple(record for record in await operation.records() if self._tool_name_available(record.definition.tool_name_prefix, record.tool.identity.downstream_name))
             for record in snapshot.available_records:
                 identity = record.capability.identity
-                if identity.capability_kind != "tool" or record.source_tool is None or not connector_tool_name_available(record.definition.tool_name_prefix, identity.capability_key):
+                if identity.capability_kind != "tool" or record.source_tool is None or not self._tool_name_available(record.definition.tool_name_prefix, identity.capability_key):
                     continue
                 if active_scope and identity.connector_id != active_scope:
                     continue
@@ -301,8 +302,8 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
             self._configured_tool_records(snapshot)
             active_scope = self._active_scope()
             namespace = snapshot.namespaces.get(active_scope, snapshot.namespaces[""])
-            personal_records = tuple(record for record in await operation.records() if connector_tool_name_available(record.definition.tool_name_prefix, record.tool.identity.downstream_name))
-            records = tuple(record for record in snapshot.available_records if record.capability.identity.capability_kind == "tool" and (not active_scope or record.definition.connector_id == active_scope) and policy.allows_capability(record.definition.connector_id, "tool", record.capability.identity.capability_key) and connector_tool_name_available(record.definition.tool_name_prefix, record.capability.identity.capability_key))
+            personal_records = tuple(record for record in await operation.records() if self._tool_name_available(record.definition.tool_name_prefix, record.tool.identity.downstream_name))
+            records = tuple(record for record in snapshot.available_records if record.capability.identity.capability_kind == "tool" and (not active_scope or record.definition.connector_id == active_scope) and policy.allows_capability(record.definition.connector_id, "tool", record.capability.identity.capability_key) and self._tool_name_available(record.definition.tool_name_prefix, record.capability.identity.capability_key))
             identities = [_public_identity(record) for record in records]
             _validate_public_identities(identities)
             candidates = [_search_candidate(record, snapshot.descriptions[record.definition.connector_id]).model_copy(update={"tool_name": self._public_tool_name(record.definition.connector_id, record.definition.tool_name_prefix, record.capability.identity.capability_key)}) for record in records]

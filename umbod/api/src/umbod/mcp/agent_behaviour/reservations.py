@@ -9,10 +9,11 @@ DIAGNOSTIC_TOOL_NAME = "report_diagnostic"
 _RESERVED_BUILTIN_TOOL_NAMES = PORTABLE_DRAFT_CHANGE_TOOL_NAMES | FILESYSTEM_TOOL_NAMES | {DIAGNOSTIC_TOOL_NAME}
 
 
-def connector_tool_name_available(prefix: str, operation: str) -> bool:
-    return not operation.startswith("portable.") and not _RESERVED_BUILTIN_TOOL_NAMES.intersection({operation, mangle_public_tool_name(prefix, operation)})
+def connector_tool_name_available(prefix: str, operation: str, *, additional_reserved_names: frozenset[str]) -> bool:
+    names = {operation, mangle_public_tool_name(prefix, operation)}
+    return not operation.startswith("portable.") and names.isdisjoint(_RESERVED_BUILTIN_TOOL_NAMES | additional_reserved_names)
 
 
-def ensure_connector_tool_name_available(prefix: str, operation: str) -> None:
-    if not connector_tool_name_available(prefix, operation):
+def ensure_connector_tool_name_available(prefix: str, operation: str, *, additional_reserved_names: frozenset[str]) -> None:
+    if not connector_tool_name_available(prefix, operation, additional_reserved_names=additional_reserved_names):
         raise ToolError("public_tool_name_conflict")

@@ -76,6 +76,7 @@ def configure_local_runtime(
     ))
     settings.rest.metrics_enabled = False
     settings.mcp.metrics_enabled = False
+    settings.mcp.packaged_local_mode = True
     validate_listener_ports(settings, ui_port)
     return settings
 

@@ -87,13 +87,14 @@ class InMemoryServerClientFactory:
         self.created.append(connector_id)
         return wrap_proxy_client(Client(self._servers[connector_id]))
 
-async def _provider(servers: dict[str, FastMCP], options: ProviderOptions=ProviderOptions(None, None), invocation_policy: ConnectorInvocationPolicy=PermitAllConnectorInvocationPolicy(), *, metrics_recorder: Optional[McpMetricsRecorder]=None, personal_runtime: Optional[PersonalToolRuntime]=None) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory, ConnectorPublishingStoreService, ActivationStore, ToolCatalogStoreService]:
+async def _provider(servers: dict[str, FastMCP], options: ProviderOptions=ProviderOptions(None, None), invocation_policy: ConnectorInvocationPolicy=PermitAllConnectorInvocationPolicy(), *, metrics_recorder: Optional[McpMetricsRecorder]=None, personal_runtime: Optional[PersonalToolRuntime]=None, reserved_tool_names: frozenset[str] = frozenset()) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory, ConnectorPublishingStoreService, ActivationStore, ToolCatalogStoreService]:
     return await _provider_with_dependencies(
         servers, options, invocation_policy,
         metrics_recorder or InMemoryMcpMetricsRecorder(),
         personal_runtime or DisabledPersonalToolRuntime(),
         create_inmemory_runtime().database,
         UnrestrictedDownstreamToolPermissionPolicy(),
+        reserved_tool_names=reserved_tool_names,
     )
 
 async def _provider_with_dependencies(
@@ -106,6 +107,7 @@ async def _provider_with_dependencies(
     permission_policy: DownstreamToolPermissionPolicySource,
     *,
     application_failures: SignalPublisher[ApplicationFailure] | None = None,
+    reserved_tool_names: frozenset[str] = frozenset(),
 ) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory, ConnectorPublishingStoreService, ActivationStore, ToolCatalogStoreService]:
     definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
     credentials = EncryptedCredentialStoreService(database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher('test-key'))
@@ -125,7 +127,7 @@ async def _provider_with_dependencies(
     signals = options.signals or invocation_signals(metrics_recorder)
     discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), application_failures if application_failures is not None else CapturingApplicationFailures())
     await discovery_runtime.reconcile()
-    return (ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=personal_discovery_with_policy(discovery_runtime, permission_policy), personal_runtime=personal_runtime, definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, client_factory=factory, permission_policy=permission_policy, connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, invocation_policy)), factory, publishing, activations, catalogs)
+    return (ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=personal_discovery_with_policy(discovery_runtime, permission_policy), personal_runtime=personal_runtime, definitions=definitions, credentials=credentials, catalogs=catalogs, publishing=publishing, activations=activations, client_factory=factory, permission_policy=permission_policy, connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, invocation_policy), reserved_tool_names=reserved_tool_names), factory, publishing, activations, catalogs)
 
 def _downstream(calls: list[str] | None=None, *, is_error: bool=False) -> FastMCP:
     server = FastMCP('downstream')
@@ -754,15 +756,18 @@ async def test_shared_inventory_skips_persisted_personal_oauth_catalog() -> None
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["list_drafts", "read_draft"])
-async def test_dedicated_draft_discovery_names_do_not_hide_public_connector_tools(operation: str) -> None:
+@pytest.mark.parametrize("reserve_draft_names", [False, True])
+async def test_draft_discovery_name_only_blocks_downstream_tool_when_reserved(operation: str, reserve_draft_names: bool) -> None:
     connector_id = "portable_connector"
+    name = f"{connector_id}_{operation}"
+    reserved_tool_names = frozenset({name}) if reserve_draft_names else frozenset()
     downstream = _downstream()
 
     @downstream.tool(name=operation)
     async def lookup(city: str) -> ToolResult:
         return ToolResult(structured_content={"city": city})
 
-    provider, _, _, activations, catalogs = await _provider({connector_id: downstream})
+    provider, _, _, activations, catalogs = await _provider({connector_id: downstream}, reserved_tool_names=reserved_tool_names)
     catalog = await catalogs.get(ConnectorIdQuery(connector_id=connector_id))
     assert isinstance(catalog, ToolCatalogFound)
     existing = catalog.snapshot.tools[0].model_copy(update={
@@ -773,10 +778,10 @@ async def test_dedicated_draft_discovery_names_do_not_hide_public_connector_tool
         connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="tool", capability_key=operation,
     ), ActivationStatus.ENABLED)
     await provider.native_capability_projection()
-    name = f"{connector_id}_{operation}"
     async with Client(FastMCP("public", providers=[provider])) as client:
-        assert name in {tool.name for tool in await client.list_tools()}
-        assert (await client.call_tool(name, {"city": "Copenhagen"})).structured_content == {"city": "Copenhagen"}
+        assert (name in {tool.name for tool in await client.list_tools()}) != reserve_draft_names
+        result = await client.call_tool(name, {"city": "Copenhagen"}, raise_on_error=False)
+        assert result.is_error == reserve_draft_names
 
 
 @pytest.mark.asyncio

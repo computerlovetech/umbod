@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.authorization import FilesystemIdentityResolver
 from umbod.core.filesystem.browsing import FilesystemBrowsing
 from umbod.core.filesystem.creation import FilesystemCreation
 from umbod.core.filesystem.content import ContentService, FilesystemContent
@@ -27,8 +27,9 @@ from .inline_content import MAX_UPLOAD_BYTES
 class DatabaseFilesystemServiceFactory:
     def __init__(
         self, database: Database, content: ContentDriver, max_upload_bytes: int, managed_issuer: str,
-        api_base_url: str, max_read_bytes: int, site_base_url: str,
+        api_base_url: str, max_read_bytes: int, site_base_url: str, *, resolver: FilesystemIdentityResolver,
     ) -> None:
+        self._resolver = resolver
         self._view_urls = FilesystemViewUrls(site_base_url)
         self._database = database
         self._managed_issuer = managed_issuer
@@ -44,17 +45,17 @@ class DatabaseFilesystemServiceFactory:
         return self._max_read_bytes
 
     def homes(self) -> HomeService:
-        return create_filesystem_homes(database=self._database, resolver=VerifiedIdentityResolver())
+        return create_filesystem_homes(database=self._database, resolver=self._resolver)
 
     def namespaces(self) -> NamespaceService:
-        return create_filesystem_namespaces(database=self._database, resolver=VerifiedIdentityResolver())
+        return create_filesystem_namespaces(database=self._database, resolver=self._resolver)
 
     def access(self) -> AccessMetadataService:
-        return create_filesystem_access(database=self._database, resolver=VerifiedIdentityResolver())
+        return create_filesystem_access(database=self._database, resolver=self._resolver)
 
     def sharing(self) -> FilesystemSharing:
         return create_filesystem_sharing(
-            database=self._database, resolver=VerifiedIdentityResolver(), issuer=self._managed_issuer,
+            database=self._database, resolver=self._resolver, issuer=self._managed_issuer,
         )
 
     def upload_api_origin(self) -> str:
@@ -62,38 +63,38 @@ class DatabaseFilesystemServiceFactory:
 
     def upload_sessions(self) -> UploadService:
         return create_filesystem_uploads(
-            database=self._database, resolver=VerifiedIdentityResolver(),
+            database=self._database, resolver=self._resolver,
             content=self._content, max_upload_bytes=self._max_upload_bytes, clock=SystemUploadClock(),
         )
 
     def uploads(self) -> UploadService:
         return create_filesystem_uploads(
-            database=self._database, resolver=VerifiedIdentityResolver(),
+            database=self._database, resolver=self._resolver,
             content=self._content, max_upload_bytes=min(self._max_upload_bytes, MAX_UPLOAD_BYTES), clock=SystemUploadClock(),
         )
 
     def content(self) -> FilesystemContent:
         return ContentService(
-            VerifiedIdentityResolver(), create_filesystem_transactions(database=self._database),
+            self._resolver, create_filesystem_transactions(database=self._database),
             self._content, min(self._max_upload_bytes, MAX_UPLOAD_BYTES),
         )
 
     def updates(self) -> FilesystemNodeUpdates:
         return NodeUpdateService(
-            VerifiedIdentityResolver(), create_filesystem_transactions(database=self._database),
+            self._resolver, create_filesystem_transactions(database=self._database),
         )
 
     def deletion(self) -> FilesystemDeletion:
         return DeletionService(
-            VerifiedIdentityResolver(), create_filesystem_transactions(database=self._database),
+            self._resolver, create_filesystem_transactions(database=self._database),
         )
 
     def browsing(self) -> FilesystemBrowsing:
         return create_filesystem_browsing(
-            database=self._database, resolver=VerifiedIdentityResolver()
+            database=self._database, resolver=self._resolver,
         )
 
     def creation(self) -> FilesystemCreation:
         return create_filesystem_creation(
-            database=self._database, resolver=VerifiedIdentityResolver()
+            database=self._database, resolver=self._resolver,
         )

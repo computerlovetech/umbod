@@ -4,6 +4,7 @@ from .models import (
     EffectiveFilesystemSettings,
     FilesystemSettings,
     SettingsSource,
+    UpdateMcpFilesystemSettings,
     UpdatePortableConnectorSettings,
     UpdateSystemSettings,
 )
@@ -39,7 +40,7 @@ class SystemSettingsService:
 
     async def _fallback(self) -> EffectiveFilesystemSettings:
         defaults = await self._defaults.read()
-        if defaults is SettingsNotConfigured.UNSET:
+        if defaults is SettingsNotConfigured.UNSET or "require_mcp_file_deletion_approval" not in defaults.model_fields_set:
             return EffectiveFilesystemSettings(
                 settings=FilesystemSettings(), source=SettingsSource.BUILT_IN_DEFAULT
             )
@@ -85,9 +86,10 @@ class SystemSettingsService:
 
     async def read_portable_connectors_enabled(self) -> bool:
         overrides = await self._overrides.read()
-        if overrides is SettingsNotConfigured.UNSET:
-            return False
-        return overrides.portable_connectors_enabled
+        if overrides is not SettingsNotConfigured.UNSET and "portable_connectors_enabled" in overrides.model_fields_set:
+            return overrides.portable_connectors_enabled
+        defaults = await self._defaults.read()
+        return defaults is not SettingsNotConfigured.UNSET and defaults.portable_connectors_enabled
 
     async def get_portable_connectors_enabled(self, actor_role: str) -> bool:
         require_administrator(actor_role)
@@ -99,6 +101,20 @@ class SystemSettingsService:
         require_administrator(actor_role)
         updated = await self._writer.update(command)
         return updated.portable_connectors_enabled
+
+    async def read_mcp_filesystem_enabled(self) -> bool:
+        overrides = await self._overrides.read()
+        return overrides is SettingsNotConfigured.UNSET or overrides.mcp_filesystem_enabled
+
+    async def get_mcp_filesystem_enabled(self, actor_role: str) -> bool:
+        require_administrator(actor_role)
+        return await self.read_mcp_filesystem_enabled()
+
+    async def set_mcp_filesystem_enabled(
+        self, actor_role: str, command: UpdateMcpFilesystemSettings,
+    ) -> bool:
+        require_administrator(actor_role)
+        return (await self._writer.update(command)).mcp_filesystem_enabled
 
     async def requires_mcp_file_deletion_approval(self) -> bool:
         try:

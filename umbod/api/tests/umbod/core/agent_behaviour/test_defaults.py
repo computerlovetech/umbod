@@ -8,6 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from umbod.core.agent_behaviour import AgentBehaviourService, BehaviourConfiguration, InstructionsUnavailable, ReportingDisabled, PublishConfiguration, ReportQuery, RevisionConflict, SubmitDiagnosticReport
 from umbod.core.agent_behaviour.schema import CONFIGURATION_TABLE, ConfigurationKey, ConfigurationRow
+from umbod.core.agent_behaviour.defaults import get_default_configuration
 from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.callers import CallerContext
 from umbod.core.persistence import Database, DatabaseSession, ReadSession, Table, TransactionMode, UpsertCommand
@@ -51,14 +52,14 @@ class PausedFirstReadDatabase(CountingDatabase):
 
 async def test_publication_between_initial_read_and_seed_write_is_not_overwritten(database: Database, publication: PublishConfiguration) -> None:
     paused = PausedFirstReadDatabase(database)
-    reader = DatabaseAgentBehaviourStore(paused)
+    reader = DatabaseAgentBehaviourStore(paused, get_default_configuration())
     task = asyncio.create_task(reader.get_configuration())
     try:
         await asyncio.wait_for(paused.read_finished.wait(), timeout=2)
-        saved = await DatabaseAgentBehaviourStore(database).publish_configuration(publication)
+        saved = await DatabaseAgentBehaviourStore(database, get_default_configuration()).publish_configuration(publication)
         paused.resume.set()
         assert await asyncio.wait_for(task, timeout=2) == saved
-        assert await DatabaseAgentBehaviourStore(database).get_configuration() == saved
+        assert await DatabaseAgentBehaviourStore(database, get_default_configuration()).get_configuration() == saved
     finally:
         paused.resume.set()
         if not task.done():
@@ -68,10 +69,10 @@ async def test_publication_between_initial_read_and_seed_write_is_not_overwritte
 
 async def test_existing_default_reads_use_read_fast_path_without_reseeding(database: Database) -> None:
     counted = CountingDatabase(database)
-    first = DatabaseAgentBehaviourStore(counted)
+    first = DatabaseAgentBehaviourStore(counted, get_default_configuration())
     defaults = await first.get_configuration()
     assert counted.writes == 1
-    second = DatabaseAgentBehaviourStore(counted)
+    second = DatabaseAgentBehaviourStore(counted, get_default_configuration())
     assert await second.get_configuration() == defaults
     assert await first.get_configuration() == defaults
     assert counted.writes == 1
@@ -79,7 +80,7 @@ async def test_existing_default_reads_use_read_fast_path_without_reseeding(datab
 
 async def test_reading_recommendations_does_not_initialize_configuration(database: Database, clock: Clock) -> None:
     counted = CountingDatabase(database)
-    service = AgentBehaviourService(DatabaseAgentBehaviourStore(counted), clock, uuid4)
+    service = AgentBehaviourService(DatabaseAgentBehaviourStore(counted, get_default_configuration()), clock, uuid4)
     defaults = service.get_defaults()
     assert counted.writes == 0
     assert await service.get_configuration() == defaults
@@ -88,7 +89,7 @@ async def test_reading_recommendations_does_not_initialize_configuration(databas
 
 async def test_first_reads_seed_saved_default_settings_with_reporting_off(service: AgentBehaviourService, database: Database, clock: Clock) -> None:
     first = await service.get_configuration()
-    second = AgentBehaviourService(DatabaseAgentBehaviourStore(database), clock, uuid4)
+    second = AgentBehaviourService(DatabaseAgentBehaviourStore(database, get_default_configuration()), clock, uuid4)
     assert await second.get_configuration() == first == service.get_defaults()
     assert first.revision == 1
     assert {pattern.id for pattern in first.patterns} == {"missing-context", "tool-problems", "task-blocked", "user-correction"}
@@ -133,7 +134,7 @@ async def test_saved_default_customization_survives_new_store(service: AgentBeha
         patterns = ()
         playbooks = ()
     saved = await service.publish_configuration(PublishConfiguration(reporting_enabled=True, expected_revision=1, patterns=patterns, playbooks=playbooks))
-    restarted = AgentBehaviourService(DatabaseAgentBehaviourStore(database), clock, uuid4)
+    restarted = AgentBehaviourService(DatabaseAgentBehaviourStore(database, get_default_configuration()), clock, uuid4)
     assert await restarted.get_configuration() == saved
     assert saved.revision == 2
     assert restarted.get_defaults() == defaults
@@ -163,7 +164,7 @@ async def test_existing_empty_configuration_is_never_reseeded(database: Database
     persisted = BehaviourConfiguration(revision=revision, reporting_enabled=True, patterns=(), playbooks=())
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.upsert(CONFIGURATION_TABLE, UpsertCommand(key=ConfigurationKey(singleton=1), row=ConfigurationRow(singleton=1, configuration=persisted)))
-    service = AgentBehaviourService(DatabaseAgentBehaviourStore(database), clock, uuid4)
+    service = AgentBehaviourService(DatabaseAgentBehaviourStore(database, get_default_configuration()), clock, uuid4)
     assert await service.get_configuration() == persisted
     with pytest.raises(InstructionsUnavailable):
         await service.get_instructions("behaviour-review")
@@ -171,7 +172,7 @@ async def test_existing_empty_configuration_is_never_reseeded(database: Database
 
 
 async def test_concurrent_instances_first_reads_and_publication_preserve_custom_configuration(database: Database, clock: Clock, publication: PublishConfiguration) -> None:
-    services = tuple(AgentBehaviourService(DatabaseAgentBehaviourStore(database), clock, uuid4) for _ in range(8))
+    services = tuple(AgentBehaviourService(DatabaseAgentBehaviourStore(database, get_default_configuration()), clock, uuid4) for _ in range(8))
     results = await asyncio.gather(*(service.get_configuration() for service in services), services[0].publish_configuration(publication))
     saved = results[-1]
     assert saved.revision == 2

@@ -9,6 +9,7 @@ import pytest
 from pydantic import BaseModel
 
 from umbod.core.agent_behaviour import AgentBehaviourService, PublishConfiguration, ReportNotFound, ReportQuery, StorageUnavailable, SubmitDiagnosticReport
+from umbod.core.agent_behaviour.defaults import get_default_configuration
 from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.callers import CallerContext
 from umbod.core.persistence import Database, DatabaseSession, ReadSession, Table, TransactionMode
@@ -58,7 +59,7 @@ async def test_failed_configuration_read_never_seeds_defaults(phase: ReadPhase, 
             raise failure
 
     database.read_session.side_effect = open_read_session
-    store = DatabaseAgentBehaviourStore(database)
+    store = DatabaseAgentBehaviourStore(database, get_default_configuration())
 
     if isinstance(failure, CancelledError):
         with pytest.raises(CancelledError) as captured:
@@ -81,7 +82,7 @@ async def test_only_a_successful_empty_report_read_means_not_found(
     if query_fails:
         read_session.find_one.side_effect = ReportNotFound()
     database.read_session.return_value.__aenter__.return_value = read_session
-    store = DatabaseAgentBehaviourStore(database)
+    store = DatabaseAgentBehaviourStore(database, get_default_configuration())
 
     with pytest.raises(expected):
         await store.get_report(uuid4(), clock())
@@ -90,7 +91,7 @@ async def test_only_a_successful_empty_report_read_means_not_found(
 @pytest.mark.asyncio
 async def test_lost_commit_acknowledgement_is_safely_deduplicated_on_retry(database: Database, service: AgentBehaviourService, clock: Clock, publication: PublishConfiguration, caller: CallerContext, submission: SubmitDiagnosticReport) -> None:
     await service.publish_configuration(publication)
-    lossy = AgentBehaviourService(DatabaseAgentBehaviourStore(LostAcknowledgementDatabase(database)), clock, uuid4)
+    lossy = AgentBehaviourService(DatabaseAgentBehaviourStore(LostAcknowledgementDatabase(database), get_default_configuration()), clock, uuid4)
     with pytest.raises(StorageUnavailable) as captured:
         await lossy.submit_report(caller, submission)
     assert str(captured.value) == "storage_unavailable"

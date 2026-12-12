@@ -2,13 +2,11 @@ from importlib import import_module
 from typing import Any
 
 __all__ = [
-    "FilesystemDiscoveryRuntime",
     "FilesystemToolVisibility",
     "FilesystemVisibilityMiddleware",
 ]
 
 _EXPORTS: dict[str, str] = {
-    "FilesystemDiscoveryRuntime": ".runtime",
     "FilesystemToolVisibility": ".authorization",
     "FilesystemVisibilityMiddleware": ".authorization",
 }

@@ -16,6 +16,7 @@ from .conftest import jwt_headers
 
 _SETTINGS_PATH = "/api/admin/system-settings/filesystem"
 _FIELD = "require_mcp_file_deletion_approval"
+_MCP_SETTINGS_PATH = f"{_SETTINGS_PATH}/mcp"
 _SET_FALSE = {_FIELD: {"operation": "set", "value": False}}
 _RESET = {_FIELD: {"operation": "reset"}}
 
@@ -46,6 +47,18 @@ def test_explicit_false_is_shared_across_clients(
         == fetched.json()
         == {_FIELD: {"value": False, "source": "admin_override"}}
     )
+
+
+def test_mcp_access_rejects_configuration_without_a_shared_store(
+    client: TestClient, admin_headers: dict[str, str],
+) -> None:
+    assert client.get(_MCP_SETTINGS_PATH, headers=admin_headers).status_code == 409
+    assert client.patch(_MCP_SETTINGS_PATH, json={"enabled": False}, headers=admin_headers).status_code == 409
+
+
+def test_mcp_access_update_requires_an_administrator(client: TestClient, member_headers: dict[str, str]) -> None:
+    denied = client.patch(_MCP_SETTINGS_PATH, json={"enabled": False}, headers=member_headers)
+    assert denied.status_code == 403
 
 
 def test_simulated_admin_reset_uses_startup_deployment_default(

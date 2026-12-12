@@ -11,6 +11,7 @@ import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from umbod.core.agent_behaviour import AgentBehaviourService, PublishConfiguration, ReportGone, ReportQuery, ReportingDisabled, StorageUnavailable, SubmitDiagnosticReport
+from umbod.core.agent_behaviour.defaults import get_default_configuration
 from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import DatabaseSession, TransactionMode
@@ -38,14 +39,14 @@ async def test_sqlite_restart_preserves_configuration_report_receipt_and_deletio
     database_path = tmp_path / "behaviour.sqlite3"
     runtime = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database, get_default_configuration()), _clock, uuid4)
         configuration = await service.publish_configuration(publication)
         receipt = await service.submit_report(caller, submission)
     finally:
         await runtime.shutdown()
     restarted = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database, get_default_configuration()), _clock, uuid4)
         assert await service.get_configuration() == configuration
         assert (await service.get_report(receipt.report_id)).submission == submission
         duplicate = await service.submit_report(caller, submission)
@@ -56,7 +57,7 @@ async def test_sqlite_restart_preserves_configuration_report_receipt_and_deletio
         await restarted.shutdown()
     final = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(final.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(final.database, get_default_configuration()), _clock, uuid4)
         assert (await service.list_reports(ReportQuery())).total == 0
         with pytest.raises(ReportGone):
             await service.submit_report(caller, submission)
@@ -70,7 +71,7 @@ async def test_sqlite_restart_never_reseeds_customized_defaults(tmp_path: Path, 
     database_path = tmp_path / "defaults.sqlite3"
     runtime = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database, get_default_configuration()), _clock, uuid4)
         defaults = await service.get_configuration()
         assert defaults.revision == 1
         patterns = defaults.patterns
@@ -95,7 +96,7 @@ async def test_sqlite_restart_never_reseeds_customized_defaults(tmp_path: Path, 
         await runtime.shutdown()
     restarted = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database, get_default_configuration()), _clock, uuid4)
         assert await service.get_configuration() == saved
         assert await service.get_configuration() == saved
         assert service.get_defaults() == defaults
@@ -112,7 +113,7 @@ async def test_sqlite_independent_connections_first_reads_cannot_overwrite_first
         for _ in range(4):
             runtime = await prepared_sqlite_runtime(database_path)
             cleanup.push_async_callback(runtime.shutdown)
-            services.append(AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database), _clock, uuid4))
+            services.append(AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database, get_default_configuration()), _clock, uuid4))
         results = await asyncio.gather(*(service.get_configuration() for service in services), services[0].publish_configuration(publication))
         saved = results[-1]
         assert saved.revision == 2
@@ -121,7 +122,7 @@ async def test_sqlite_independent_connections_first_reads_cannot_overwrite_first
         assert all(configuration == saved for configuration in await asyncio.gather(*(service.get_configuration() for service in services)))
     restarted = await prepared_sqlite_runtime(database_path)
     try:
-        assert await DatabaseAgentBehaviourStore(restarted.database).get_configuration() == saved
+        assert await DatabaseAgentBehaviourStore(restarted.database, get_default_configuration()).get_configuration() == saved
     finally:
         await restarted.shutdown()
 
@@ -133,7 +134,7 @@ async def test_sqlite_submission_queued_behind_disable_uses_committed_gate(tmp_p
     async with AsyncExitStack() as cleanup:
         runtime = await prepared_sqlite_runtime(database_path)
         cleanup.push_async_callback(runtime.shutdown)
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database, get_default_configuration()), _clock, uuid4)
         active = await service.publish_configuration(publication)
         disabled = active.model_copy(update={"revision": active.revision + 1, "reporting_enabled": False})
         write_requested = asyncio.Event()
@@ -181,7 +182,7 @@ async def test_sqlite_reads_legacy_configuration_and_only_rewrites_exact_factory
     database_path = tmp_path / "legacy-configuration.sqlite3"
     runtime = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database, get_default_configuration()), _clock, uuid4)
         current = await service.get_configuration()
         custom_text = "Administrator-edited collection instructions." + LEGACY_MODE_SUFFIX
         payload = current.model_dump(mode="json")
@@ -202,7 +203,7 @@ async def test_sqlite_reads_legacy_configuration_and_only_rewrites_exact_factory
 
     restarted = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database, get_default_configuration()), _clock, uuid4)
         restored = await service.get_configuration()
         assert restored.revision == 6
         assert restored.reporting_enabled is previously_enabled
@@ -233,7 +234,7 @@ async def test_sqlite_legacy_report_keeps_historical_instructions_and_duplicate_
     database_path = tmp_path / "legacy-report.sqlite3"
     runtime = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database, get_default_configuration()), _clock, uuid4)
         defaults = await service.get_configuration()
         legacy_text = LEGACY_FACTORY_INSTRUCTIONS + LEGACY_MODE_SUFFIX
         historical_playbook = defaults.playbooks[0].model_copy(update={"collection_instructions": legacy_text})
@@ -259,7 +260,7 @@ async def test_sqlite_legacy_report_keeps_historical_instructions_and_duplicate_
 
     restarted = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(restarted.database, get_default_configuration()), _clock, uuid4)
         assert (await service.get_instructions(historical_playbook.id)).playbook.collection_instructions == legacy_text
         restored = await service.get_report(receipt.report_id)
         del payload["instructions"]["playbook"]["allow_proactive"]
@@ -277,7 +278,7 @@ async def test_report_listing_does_not_read_or_decode_detail_snapshots(tmp_path:
     database_path = tmp_path / "projection.sqlite3"
     runtime = await prepared_sqlite_runtime(database_path)
     try:
-        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database), _clock, uuid4)
+        service = AgentBehaviourService(DatabaseAgentBehaviourStore(runtime.database, get_default_configuration()), _clock, uuid4)
         await service.publish_configuration(publication)
         receipt = await service.submit_report(caller, submission)
         with sqlite3.connect(database_path) as connection:

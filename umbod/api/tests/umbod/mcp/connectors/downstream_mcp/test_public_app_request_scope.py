@@ -1,6 +1,7 @@
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -22,7 +23,7 @@ from umbod.core.filesystem.models import Principal, PrincipalType
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, DeclaredIssuer, GroupMembership, SubjectIdentity
 from umbod.infrastructure import InMemoryContentConfig, create_content_driver
 from umbod.mcp.filesystem.caller import CurrentFilesystemCallerCapture
-from umbod.mcp.filesystem import DatabaseFilesystemServiceFactory
+from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES, DatabaseFilesystemServiceFactory
 import httpx
 import pytest
 import pytest_asyncio
@@ -113,7 +114,7 @@ async def test_proxy_request_scope_does_not_leak_into_flat_root_tools_list(monke
     monkeypatch.setattr(CurrentFilesystemCallerCapture, 'capture', Mock(return_value=snapshot))
     services = DatabaseFilesystemServiceFactory(
         persistence_runtime.database, create_content_driver(InMemoryContentConfig(type="inmemory")),
-        1024, "https://issuer", "https://api.example", 1024, site_base_url="https://admin.example",
+        1024, "https://issuer", "https://api.example", 1024, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver(),
     )
     home = await services.homes().get_or_provision(snapshot)
     browsing = services.browsing()
@@ -141,7 +142,7 @@ async def test_proxy_request_scope_does_not_leak_into_flat_root_tools_list(monke
     assert 'error' in forbidden_search or forbidden_search['result'].get('isError') is True
     proxy_names = {tool['name'] for tool in proxy_response['result']['tools']}
     concurrent_proxy_names = {tool['name'] for tool in concurrent_proxy_response['result']['tools']}
-    expected_root_names = {f'scope_test_{name}' for name in DOWNSTREAM_TOOL_NAMES} | {"report_diagnostic", "filesystem_browse", "get_filesystem_node", "list_filesystem_children", "create_filesystem_file", "create_filesystem_directory", "filesystem_upload", "filesystem_begin_upload", "filesystem_complete_upload", "update_filesystem_node"}
+    expected_root_names = {f'scope_test_{name}' for name in DOWNSTREAM_TOOL_NAMES} | {"report_diagnostic"} | FILESYSTEM_TOOL_NAMES
     root_names = {tool['name'] for tool in root_response['result']['tools']}
     refreshed_root_names = {tool['name'] for tool in refreshed_root_response['result']['tools']}
     assert proxy_names == set(DOWNSTREAM_TOOL_NAMES)

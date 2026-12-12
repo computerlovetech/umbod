@@ -34,7 +34,6 @@ def _runtime_context() -> SimpleNamespace:
         group_permission_runtime_state=None,
         mcp=SimpleNamespace(
             usage_runtime=Mock(spec=McpUsageRuntime),
-            filesystem_discovery_runtime=SimpleNamespace(reconcile=AsyncMock()),
             downstream_mcp_discovery_runtime=Mock(),
             downstream_mcp_discovery_coordinator=SimpleNamespace(reconcile_native_capabilities=AsyncMock(), initialize_native_capabilities=AsyncMock(), stop=Mock()),
             connector_tool_registry=SimpleNamespace(reconcile_all=AsyncMock(), client_notifier=Mock(spec=CapabilityListChangeNotifier)),
@@ -192,7 +191,7 @@ async def test_projection_startup_deadline_preserves_timeout_without_failure_sig
     assert not context.mcp.runtime_projection_health.ready
     assert not context.mcp.runtime_projection_health.failed
     assert context.mcp.runtime_projection_health.last_applied_sequence == 0
-    context.mcp.filesystem_discovery_runtime.reconcile.assert_not_awaited()
+    context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities.assert_not_awaited()
     checkpoint_store.save_last_processed_sequence.assert_not_awaited()
 
 

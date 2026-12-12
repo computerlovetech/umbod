@@ -14,7 +14,7 @@ Use this reference to choose an Umbod built-in tool and understand its behavior.
 
 ## Filesystem tools
 
-These tools are permission-filtered and are not available on connector-scoped endpoints. Node and parent IDs are UUIDs. See [agent file access](#reading-and-uploading-files) for resource reads and destination selection.
+On the ordinary MCP endpoint, eligible signed-in callers see the full filesystem toolset and file resource template even before they have a home or files. **Administration → System settings → Filesystem → Enable filesystem access over MCP** is on by default and requires shared persistent storage to change. Turning it off hides the tools and template and blocks calls to known tool names and file URIs; it does not change browser or REST file access. Filesystem tools are not available on connector-scoped endpoints. Calls still check permissions on the target, and node and parent IDs are UUIDs. See [agent file access](#reading-and-uploading-files) for resource reads and destination selection.
 
 | Tool | Main inputs | Successful result |
 | --- | --- | --- |
@@ -182,7 +182,7 @@ Omitted settings stay unchanged; omitted or empty `operations` reads current sta
 
 ## Portable connector authoring
 
-These tools are available only on the [dedicated administrator MCP endpoint](../self-host/operate.md#administrator-mcp), when portable connector authoring is enabled. Drafts and their source are shared with all instance administrators. Drafts made before shared authoring are not listed or editable; existing connectors keep their submitted revision. Do not put secrets in draft source.
+These tools are available to verified administrators on the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) in separate hosting mode, or on the regular MCP endpoint in shared hosting mode, when portable connector authoring is enabled. In shared mode, sign in with access to all groups rather than selecting specific groups. Drafts and their source are shared with all instance administrators. Drafts made before shared authoring are not listed or editable; existing connectors keep their submitted revision. Do not put secrets in draft source.
 
 | Tool | Purpose |
 | --- | --- |

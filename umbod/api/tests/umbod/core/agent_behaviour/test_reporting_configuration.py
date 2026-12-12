@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 
 from umbod.core.agent_behaviour import AgentBehaviourService, ConfigurationInvalid, DiagnosticPlaybook, InstructionsUnavailable, PatternAssessment, PublishConfiguration, SubmitDiagnosticReport, available_playbooks
+from umbod.core.agent_behaviour.defaults import get_default_configuration
 from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.callers import CallerContext
 from umbod.core.persistence import Database
@@ -21,7 +22,7 @@ async def test_dormant_reporting_preferences_and_memberships_survive_reload(serv
     saved = await service.publish_configuration(PublishConfiguration(reporting_enabled=True, expected_revision=1, patterns=defaults.patterns, playbooks=settings))
     patterns = tuple(pattern for pattern in saved.patterns if pattern.id != "missing-context") if remove else tuple(pattern.model_copy(update={"enabled": False}) if pattern.id == "missing-context" else pattern for pattern in saved.patterns)
     dormant = await service.publish_configuration(PublishConfiguration(reporting_enabled=True, expected_revision=2, patterns=patterns, playbooks=settings))
-    restarted = AgentBehaviourService(DatabaseAgentBehaviourStore(database), clock, uuid4)
+    restarted = AgentBehaviourService(DatabaseAgentBehaviourStore(database, get_default_configuration()), clock, uuid4)
     assert await restarted.get_configuration() == dormant
     assert dormant.playbooks == settings
     assert [item.id for item in available_playbooks(dormant)] == ["behaviour-review"]
@@ -42,7 +43,7 @@ async def test_removing_every_pattern_preserves_instructions_without_available_r
     defaults = await service.get_configuration()
     configured = defaults.playbooks[0].model_copy(update={"collection_instructions": "Keep these customized instructions", "enabled": False})
     empty = await service.publish_configuration(PublishConfiguration(reporting_enabled=True, expected_revision=1, patterns=(), playbooks=(configured,)))
-    restarted = AgentBehaviourService(DatabaseAgentBehaviourStore(database), clock, uuid4)
+    restarted = AgentBehaviourService(DatabaseAgentBehaviourStore(database, get_default_configuration()), clock, uuid4)
     assert await restarted.get_configuration() == empty
     assert available_playbooks(empty) == ()
     restored = await restarted.publish_configuration(PublishConfiguration(reporting_enabled=True, expected_revision=2, patterns=defaults.patterns, playbooks=empty.playbooks))

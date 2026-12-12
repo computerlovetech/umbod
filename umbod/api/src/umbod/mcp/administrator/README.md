@@ -7,8 +7,8 @@ description: Shared administrator tool composition and the dedicated administrat
 # Files
 
 - [config.py](./config.py) — Administrator listener settings and reserved port validation.
-- [application.py](./application.py) — Dedicated MCP and HTTP factories, including portable authoring registration and offline validation composition.
-- [composition.py](./composition.py) — Shared persistent administrator configuration assembly for both hosting modes.
+- [application.py](./application.py) — Dedicated MCP and HTTP factories.
+- [composition.py](./composition.py) — Administrator tool and portable authoring composition reused by both hosting modes.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
 - [principal.py](./principal.py) — Authenticated administrator principal capture.

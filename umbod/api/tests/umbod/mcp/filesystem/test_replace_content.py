@@ -81,7 +81,6 @@ async def test_write_grant_replaces_content_without_disclosing_existing_bytes(
     async with Client(filesystem_mcp.server) as alice:
         node = await publish(alice, b"private original text", "text/plain")
     await grant(filesystem_mcp, UUID(node["id"]), "bob", {Permission.DISCOVER, Permission.WRITE})
-    await filesystem_mcp.runtime.reconcile()
     select_caller(filesystem_mcp, "bob")
     async with Client(filesystem_mcp.server) as bob:
         assert TOOL in {tool.name for tool in await bob.list_tools()}

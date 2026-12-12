@@ -52,7 +52,6 @@ def runtime_context(source: str, transport: str, api_url: str) -> SimpleNamespac
         connector_runtime=SimpleNamespace(connector_registrations=(), connector_tool_mappings=(SimpleNamespace(connector_id="connector", operation_name="read"),)),
         mcp=SimpleNamespace(
             usage_runtime=Mock(spec=McpUsageRuntime),
-            filesystem_discovery_runtime=SimpleNamespace(reconcile=AsyncMock()),
             runtime_projection_health=RuntimeProjectionHealth(),
             downstream_mcp_discovery_coordinator=Mock(spec=DownstreamDiscoveryCoordinator),
             downstream_mcp_discovery_runtime=Mock(),
@@ -189,7 +188,7 @@ async def test_runtime_http_client_closes_when_projection_startup_fails(monkeypa
     client = Mock(spec=AsyncHttpClient)
     factory = Mock(return_value=SimpleNamespace(create=Mock(return_value=client)))
     monkeypatch.setattr(public_app, "OutboundHttpClientFactory", factory)
-    context.mcp.filesystem_discovery_runtime.reconcile.side_effect = RuntimeError("Projection startup failed")
+    context.mcp.downstream_mcp_discovery_coordinator.reconcile_native_capabilities.side_effect = RuntimeError("Projection startup failed")
 
     app = await public_app.build_starlette_app(context)
     with pytest.raises(RuntimeError, match="Projection startup failed"):

@@ -5,16 +5,17 @@ from fastmcp import Client
 from jsonschema import ValidationError, validate
 
 from umbod.core.callers import AuthenticationProvenance
+from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES
 from .conftest import FilesystemMcp, caller_snapshot
 from .test_visibility import listed_tools, select_caller
 
 
 @pytest.mark.asyncio
-async def test_targetless_home_resolves_private_upload_destination_and_reconciles_tools(
+async def test_targetless_home_resolves_private_upload_destination_without_changing_tools(
     filesystem_mcp: FilesystemMcp,
 ) -> None:
     select_caller(filesystem_mcp, "new-user")
-    assert await listed_tools(filesystem_mcp) == {"filesystem_browse"}
+    assert await listed_tools(filesystem_mcp) == FILESYSTEM_TOOL_NAMES
     async with Client(filesystem_mcp.server) as client:
         descriptor = next(tool for tool in await client.list_tools() if tool.name == "filesystem_browse")
         validate({"operation": "home"}, descriptor.input_schema)
@@ -36,15 +37,7 @@ async def test_targetless_home_resolves_private_upload_destination_and_reconcile
             "operation": "ls", "target": {"type": "node", "node_id": node["id"]},
         })
         assert listing.structured_content["result"]["entries"] == []
-    await filesystem_mcp.runtime.reconcile()
-    tools = await listed_tools(filesystem_mcp)
-    assert "filesystem_begin_upload" in tools
-    assert "get_filesystem_root" not in tools
-    assert tools == {
-        "filesystem_browse", "get_filesystem_node", "list_filesystem_children",
-        "create_filesystem_file", "create_filesystem_directory", "filesystem_upload",
-        "filesystem_begin_upload", "filesystem_complete_upload", "update_filesystem_node",
-    }
+    assert await listed_tools(filesystem_mcp) == FILESYSTEM_TOOL_NAMES
     assert "upload it to Umbod" in descriptor.description
     assert "original-byte" in descriptor.description
 

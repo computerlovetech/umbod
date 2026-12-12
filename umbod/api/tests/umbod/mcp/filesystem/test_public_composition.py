@@ -21,7 +21,7 @@ from umbod.core.filesystem.content import FilesystemContent
 from umbod.core.filesystem.deletion import FilesystemDeletion
 from umbod.core.filesystem.sharing import FilesystemSharing
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture, DatabaseFilesystemServiceFactory
-from umbod.core.filesystem.authorization.discovery import FilesystemOperation
+from umbod.mcp.filesystem.discovery.authorization import Exposure
 from umbod.mcp.filesystem.discovery import FilesystemToolVisibility
 
 from .conftest import caller_snapshot
@@ -48,7 +48,7 @@ async def test_public_delete_uses_effective_instance_approval_policy(
     )})
     caller = caller_snapshot("alice", filesystem_managed_issuer(settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED)
     monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
-    monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=frozenset(FilesystemOperation)))
+    monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
     server = await build_test_mcp(settings, connector_registrations=[])
     database = server.persistence_runtime.database
     namespace = create_namespace_driver(database=database)
@@ -98,7 +98,7 @@ async def test_public_composition_sanitizes_unexpected_filesystem_failures(
 ) -> None:
     failure = RuntimeError("SECRET backend /private/path")
     server = await build_test_mcp(connector_registrations=[])
-    monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=frozenset(FilesystemOperation)))
+    monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
     if stage == "capture":
         monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(side_effect=failure))
     elif stage == "factory":
@@ -127,6 +127,7 @@ async def test_public_resource_composition_sanitizes_every_read_stage(
     monkeypatch: pytest.MonkeyPatch, stage: str,
 ) -> None:
     server = await build_test_mcp(connector_registrations=[])
+    monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
     failure = RuntimeError("SECRET backend /private/path")
     if stage == "capture":
         monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(side_effect=failure))

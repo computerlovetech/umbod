@@ -189,6 +189,7 @@ async def projected_provider(
     )
     signals = invocation_signals(InMemoryMcpMetricsRecorder(), InvocationLog())
     return ConnectorAwareDownstreamMcpToolProvider(
+        reserved_tool_names=frozenset(),
         discovery_runtime=discovery,
         personal_discovery=personal_discovery,
         definitions=stores.definitions,

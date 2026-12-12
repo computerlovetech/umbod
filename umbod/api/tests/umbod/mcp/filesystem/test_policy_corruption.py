@@ -16,7 +16,7 @@ from .test_visibility import select_caller
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("node_kind", [NodeKind.FILE, NodeKind.DIRECTORY])
-async def test_unmanaged_ownership_and_grants_never_authorize_tools_resources_or_discovery(
+async def test_unmanaged_ownership_and_grants_never_authorize_targeted_tools_or_resources(
     filesystem_state: FilesystemState, node_kind: NodeKind,
 ) -> None:
     filesystem = create_filesystem_server(filesystem_state, filtered=False)
@@ -31,7 +31,6 @@ async def test_unmanaged_ownership_and_grants_never_authorize_tools_resources_or
                 node_id=node_id, principal=principal, permissions=set(Permission), recursive=True,
             ))
     select_caller(filesystem, "bob")
-    await filesystem.runtime.reconcile()
     async with Client(filesystem.server) as client:
         missing = await client.call_tool("get_filesystem_node", {"node_id": str(uuid4())}, raise_on_error=False)
         for node_id in (ROOT_ID, unmanaged.id):
@@ -49,7 +48,3 @@ async def test_unmanaged_ownership_and_grants_never_authorize_tools_resources_or
             assert changed.is_error
             with pytest.raises(MCPError, match="filesystem_permission_denied"):
                 await client.read_resource(file_resource_uri(UUID(str(node_id))))
-    filtered = create_filesystem_server(filesystem_state, filtered=True)
-    async with Client(filtered.server) as client:
-        assert {tool.name for tool in await client.list_tools()} == {"filesystem_browse"}
-        assert await client.list_resource_templates() == []

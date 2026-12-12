@@ -27,7 +27,6 @@ async def root_id(client: Client) -> str:
 async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: FilesystemMcp) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         await client.call_tool(CREATE, {"parent_id": await root_id(client), "name": "schema-witness", "metadata": METADATA})
-    await filesystem_invocation_mcp.runtime.reconcile()
     tools = await filesystem_invocation_mcp.server.list_tools()
     assert len(tools) == 13
     assert all(isinstance(tool, ObservedFunctionTool) for tool in tools)
@@ -99,7 +98,6 @@ async def test_discovery_schemas_validate_filesystem_argument_shapes(
     base = {"parent_id": identifier, "name": "report.txt", "metadata": METADATA}
     async with Client(filesystem_invocation_mcp.server) as client:
         await client.call_tool(CREATE, {**base, "parent_id": await root_id(client)})
-    await filesystem_invocation_mcp.runtime.reconcile()
     async with Client(filesystem_invocation_mcp.server) as client:
         schemas = {tool.name: tool.input_schema for tool in await client.list_tools()}
     valid = {

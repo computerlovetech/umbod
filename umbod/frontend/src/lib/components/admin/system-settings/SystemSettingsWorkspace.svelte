@@ -60,7 +60,7 @@
   {#snippet sidebar()}
     <nav aria-label="Available sections">
       <ul class="sections">
-        {@render sectionLink(resolve(systemSettingsHref), 'Filesystem', 1, section === 'filesystem' ? 'page' : undefined, folderIcon)}
+        {@render sectionLink(resolve(systemSettingsHref), 'Filesystem', 2, section === 'filesystem' ? 'page' : undefined, folderIcon)}
         {#if state.canNavigateToProtectedSettings}
           {@render sectionLink(resolve(providerGroupMappingsHref), 'Group mappings', 1, section === 'provider-group-mappings' ? 'location' : undefined, providerMappingsIcon)}
         {/if}
@@ -108,19 +108,22 @@
 {/snippet}
 
 {#snippet filesystem()}
-
+  <div class="filesystem-settings">
     {#if state.loading}
       <p role="status">Loading filesystem settings…</p>
     {/if}
-    {#if state.failure}
-      <p class="notice" role="alert">{state.failure}</p>
-    {/if}
+    {#each state.failures as failure (failure)}
+      <p class="notice" role="alert">{failure}</p>
+    {/each}
     {#if state.canRetry}
-      <Button variant="secondary" onclick={state.load}>Try again</Button>
+      <div><Button variant="secondary" onclick={state.load}>Try again</Button></div>
     {/if}
 
-    {#if state.ready}
-      <AdminToggleSetting title={approvalLabel} description="Ask for human confirmation before an MCP tool deletes a file. Turning this off doesn’t grant delete permission or change the browser’s confirmation dialog." checked={state.checked} disabled={state.busy || state.resetting} onChange={(checked): void => state.change(checked)} children={state.resetting || !state.checked ? approvalDetails : undefined}>
+    {#if state.mcpReady}
+      <AdminToggleSetting title="Enable filesystem access over MCP" description="Make filesystem tools available over MCP to users with file permissions. This does not change file access in the browser." checked={state.mcpEnabled} disabled={state.busy} onChange={state.changeMcp} />
+    {/if}
+    {#if state.approvalReady}
+      <AdminToggleSetting title={approvalLabel} description="Ask for human confirmation before an MCP tool deletes a file. Turning this off doesn’t grant delete permission or change the browser’s confirmation dialog." checked={state.checked} disabled={state.busy || state.resetting} onChange={state.change} children={state.resetting || !state.checked ? approvalDetails : undefined}>
         {#snippet metadata()}
           <div class="source-line">
             <span class="source">{state.sourceLabel}</span>
@@ -130,8 +133,11 @@
           </div>
         {/snippet}
       </AdminToggleSetting>
-      <AdminSettingsActions busy={state.busy} dirty={state.dirty} onDiscard={state.discard} onSave={state.save} />
     {/if}
+  </div>
+  {#if state.approvalReady || state.mcpReady}
+    <AdminSettingsActions busy={state.busy} dirty={state.dirty} onDiscard={state.discard} onSave={state.save} />
+  {/if}
 {/snippet}
 
 {#snippet portableConnectorSettings()}
@@ -145,7 +151,7 @@
     <Button variant="secondary" onclick={portableConnectors.load}>Try again</Button>
   {/if}
   {#if portableConnectors.ready}
-    <AdminToggleSetting title="Enable portable connector authoring" description="Let administrators collaborate on drafts and submit revisions on the dedicated administrator MCP endpoint. This does not affect published tools." checked={portableConnectors.checked} disabled={portableConnectors.busy} onChange={portableConnectors.change} />
+    <AdminToggleSetting title="Enable portable connector authoring" description="Let administrators collaborate on drafts and submit revisions using MCP. This does not affect published tools." checked={portableConnectors.checked} disabled={portableConnectors.busy} onChange={portableConnectors.change} />
     <AdminSettingsActions busy={portableConnectors.busy} dirty={portableConnectors.dirty} onDiscard={portableConnectors.discard} onSave={portableConnectors.save} />
   {/if}
 {/snippet}
@@ -176,6 +182,8 @@
   h2 { font-size: 20px; margin: 0; }
   p { color: var(--admin-muted); font-size: 13px; line-height: 1.5; margin: 0; }
   .detail-header p { margin-top: 0.375rem; }
+  .filesystem-settings { display: grid; gap: 1rem; }
+  .filesystem-settings .notice[role='alert'] { margin-bottom: 0; }
   .source-line { align-items: center; display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .source { background: var(--admin-soft); border: 1px solid var(--admin-border); border-radius: 999px; color: var(--admin-muted); font-size: 11px; padding: 3px 8px; }
   .notice { background: var(--admin-warning-bg); border: 1px solid var(--admin-warning-border); border-radius: var(--admin-radius); color: var(--admin-warning-text); padding: 10px 12px; }

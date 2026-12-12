@@ -4,7 +4,11 @@ from secrets import token_urlsafe
 from time import time
 from uuid import UUID
 
-from umbod.config.identity_policy import filesystem_managed_issuer
+from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_access_token
+
+from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
+from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.administrator import (
     AdministratorAccess,
@@ -32,7 +36,11 @@ from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryCon
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
+from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
+from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
+from umbod.core.connectors.portable.drafts import DatabaseDraftStore, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
     DeleteSharedNamespace,
@@ -54,12 +62,17 @@ from umbod.core.permissions.composition import (
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.publishing.factories import create_connector_publishing_store
-from umbod.infrastructure import create_filesystem_namespace_management
+from umbod.core.signals import SignalPublisher
+from umbod.core.system_settings import create_system_settings_service_with_defaults
+from umbod.infrastructure import create_filesystem_namespace_management, open_portable_draft_validator
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.elicitation import McpConfirmation
+from umbod.mcp.portable_drafts import PortableDraftValidationRuntime, register_portable_drafts
 from umbod.mcp.settings import MCPAppSettings
+from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.tools import McpObservedToolRegistrar
 
+from .authorization import current_administrator_is_authorized
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .group_operations import AdministratorGroupOperations
 from .operation_facade import AdministratorOperationFacade
@@ -97,7 +110,67 @@ async def _native_configuration_store(
     )
 
 
+_VALIDATION_CONCURRENCY = 1
+_VALIDATION_DEADLINE_SECONDS = 8.0
+
+
+def _build_portable_draft_validation(database: Database, validator: DraftSourceValidator) -> PortableDraftValidation:
+    return PortableDraftValidation(
+        PortableConnectorDrafts(DatabaseDraftStore(database)),
+        validator,
+        max_concurrent_validations=_VALIDATION_CONCURRENCY,
+    )
+
+
+def _draft_administrator_is_authorized(settings: MCPAppSettings) -> bool:
+    if settings.mcp.packaged_local_mode:
+        token = get_access_token()
+        if token is None or token.token == settings.mcp.test_bearer_token:
+            return False
+    return current_administrator_is_authorized(
+        settings.admin_authentication.membership_claim,
+        settings.admin_authentication.required_membership,
+    )
+
+
 async def register_configured_administrator_tools(
+    server: FastMCP,
+    publisher: McpInvocationPublisher,
+    settings: MCPAppSettings,
+    runtime: ConnectorRuntime,
+    persistence_runtime: PersistenceRuntime,
+    *,
+    ciphers: ConnectorCiphers,
+    application_failures: SignalPublisher[ApplicationFailure],
+) -> PortableDraftValidationRuntime | None:
+    if not settings.feature_toggles.mcp_administrator_enabled:
+        return None
+    registrar = McpObservedToolRegistrar(server, publisher)
+    await _register_administrator_operations(registrar, settings, runtime, persistence_runtime, ciphers=ciphers)
+    if server.auth is None:
+        return None
+    database = persistence_runtime.database
+    draft_validation = PortableDraftValidationRuntime(
+        open_validator=partial(
+            open_portable_draft_validator,
+            max_processes=_VALIDATION_CONCURRENCY,
+            deadline_seconds=_VALIDATION_DEADLINE_SECONDS,
+        ),
+        build_validation=partial(_build_portable_draft_validation, database),
+        application_failures=application_failures,
+    )
+    register_portable_drafts(
+        server, registrar, database,
+        partial(create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings)),
+        draft_validation,
+        partial(_draft_administrator_is_authorized, settings),
+        allow_local_development=local_development_identity_enabled(settings),
+        application_failures=application_failures,
+    )
+    return draft_validation
+
+
+async def _register_administrator_operations(
     registrar: McpObservedToolRegistrar,
     settings: MCPAppSettings,
     runtime: ConnectorRuntime,

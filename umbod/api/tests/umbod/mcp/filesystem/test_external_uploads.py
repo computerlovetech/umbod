@@ -4,6 +4,7 @@ from uuid import UUID
 import pytest
 from fastmcp import Client, FastMCP
 
+from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.uploads.models import ExternalTransfer
 from umbod.mcp.filesystem import DatabaseFilesystemServiceFactory
 from umbod.mcp.filesystem.uploads import FilesystemUploadTool
@@ -21,7 +22,7 @@ async def test_external_mcp_begin_needs_no_api_origin_and_inline_remains_interna
 
     content = MemoryExternalContent(filesystem_state.content, inspect_namespace)
     services = DatabaseFilesystemServiceFactory(
-        filesystem_state.database, content, 1024, "https://issuer", "invalid-api-origin", max_read_bytes=1_048_576, site_base_url="https://admin.example")
+        filesystem_state.database, content, 1024, "https://issuer", "invalid-api-origin", max_read_bytes=1_048_576, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver())
     assert services.upload_sessions() is not services.upload_sessions()
     assert services.upload_sessions().supports_external_transfer
     server = FastMCP()

@@ -19,7 +19,7 @@ from umbod.core.persistence import (
 )
 
 from .errors import SettingsStorageUnavailable
-from .models import SystemSettings, UpdatePortableConnectorSettings, UpdateSystemSettings
+from .models import SystemSettings, UpdateMcpFilesystemSettings, UpdatePortableConnectorSettings, UpdateSystemSettings
 from .ports import SettingsNotConfigured
 from .schema import (
     SYSTEM_SETTINGS_KEY,
@@ -73,7 +73,7 @@ class DatabaseSystemSettingsStore:
         raise failure from None
 
     async def update(
-        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings
+        self, command: UpdateSystemSettings | UpdatePortableConnectorSettings | UpdateMcpFilesystemSettings
     ) -> SystemSettings:
         try:
             async with self._database.session(

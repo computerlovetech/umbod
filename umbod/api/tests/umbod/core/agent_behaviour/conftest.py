@@ -7,6 +7,7 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.agent_behaviour import AgentBehaviourService, BehaviourPattern, DiagnosticPlaybook, PatternAssessment, PublishConfiguration, SubmitDiagnosticReport
+from umbod.core.agent_behaviour.defaults import get_default_configuration
 from umbod.core.agent_behaviour.store import DatabaseAgentBehaviourStore
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import Database
@@ -36,7 +37,7 @@ async def database() -> AsyncIterator[Database]:
 
 @pytest.fixture
 def service(database: Database, clock: Clock) -> AgentBehaviourService:
-    return AgentBehaviourService(DatabaseAgentBehaviourStore(database), clock, uuid4)
+    return AgentBehaviourService(DatabaseAgentBehaviourStore(database, get_default_configuration()), clock, uuid4)
 
 
 @pytest.fixture

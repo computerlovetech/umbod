@@ -143,7 +143,7 @@ async def create_ownership(invocation_policy: ConnectorInvocationPolicy) -> Owne
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
     discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery_runtime.reconcile()
-    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(),
+    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(), reserved_tool_names=frozenset(),
         definitions=stores.definitions, credentials=stores.credentials,
         catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations,
         client_factory=factory, permission_policy=permissions,

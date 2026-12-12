@@ -14,5 +14,10 @@ export const filesystemSettingsPatchSchema = z.strictObject({
   ])
 });
 
+export const filesystemMcpSettingsSchema = z.strictObject({ enabled: z.boolean() });
+export const filesystemMcpSettingsPatchSchema = z.strictObject({ enabled: z.boolean() });
+
+export type FilesystemMcpSettings = z.infer<typeof filesystemMcpSettingsSchema>;
+export type FilesystemMcpSettingsPatch = z.infer<typeof filesystemMcpSettingsPatchSchema>;
 export type FilesystemSettings = z.infer<typeof filesystemSettingsSchema>;
 export type FilesystemSettingsPatch = z.infer<typeof filesystemSettingsPatchSchema>;

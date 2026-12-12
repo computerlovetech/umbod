@@ -58,8 +58,8 @@
       return;
     }
     if (!willUnload && from?.route.id && from.route.id === to?.route.id) return;
-    if (!configuration.dirty && !portableConnectors.dirty) return;
-    const message = portableConnectors.dirty
+    if (!configuration.dirty && !portableConnectors.dirty && !filesystem.dirty) return;
+    const message = portableConnectors.dirty || filesystem.dirty
       ? 'Leave System settings and lose your unsaved changes?'
       : 'Leave System settings and lose your unsaved reporting changes?';
     if (type === 'leave' || !window.confirm(message)) cancel();

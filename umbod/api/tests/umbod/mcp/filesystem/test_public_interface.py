@@ -10,7 +10,6 @@ def test_public_interface_exposes_server_registration_dependencies() -> None:
         "CurrentFilesystemCallerCapture",
         "DatabaseFilesystemServiceFactory",
         "FilesystemCallerCapture",
-        "FilesystemDiscoveryRuntime",
         "FilesystemMcpApp",
         "FilesystemServiceFactory",
         "FilesystemToolVisibility",

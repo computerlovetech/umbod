@@ -12,6 +12,7 @@ from fastmcp.tools import Tool, ToolResult
 from fastmcp.utilities.authorization import AuthContext
 from mcp.types import ListToolsRequest
 from pydantic import PrivateAttr
+from starlette.requests import Request
 
 from umbod.proxies import PydanticModel
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
@@ -36,6 +37,10 @@ from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import SettingsStorageUnavailable
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
+from umbod.mcp.auth.group_scope import AllMcpGroups
+from umbod.mcp.auth.scoped_oauth import ScopedGoogleProvider
+from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
+from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRejected
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
@@ -51,14 +56,14 @@ from .portable_draft_names import (
 
 PORTABLE_AUTHORING_GUIDE_URI = "umbod://admin/portable-connectors/authoring"
 
-_AUTHOR_GUIDANCE = "Sign in to the dedicated administrator MCP endpoint with a verified administrator identity."
+_AUTHOR_GUIDANCE = "Sign in to MCP with a verified administrator identity."
 
 
 def _verified_draft_caller(caller: CallerContext, provider: object) -> CallerContext:
     subject = caller.subject
     if (
         caller.authentication is AuthenticationProvenance.UPSTREAM_VERIFIED
-        and type(provider) is GoogleProvider
+        and type(provider) in (GoogleProvider, ScopedGoogleProvider)
         and isinstance(subject, SubjectIdentity)
         and isinstance(subject.issuer, UnavailableIssuer)
     ):
@@ -103,8 +108,14 @@ class PortableDraftAccess:
         provider = self._server.auth
         if (
             context.fastmcp is not self._server or context.is_background_task or provider is None
-            or token is None or not self._administrator_authorized()
+            or token is None or not self._administrator_authorized() or current_request_connector_scope()
         ):
+            raise DraftAuthorRequired()
+        message = context.request_context
+        request = message.request if message is not None else None
+        if isinstance(request, Request) and request.scope.get(CONNECTOR_SCOPED_HTTP_REQUEST):
+            raise DraftAuthorRequired()
+        if isinstance(token, GroupScopedAccessToken) and not isinstance(token.group_scope, AllMcpGroups):
             raise DraftAuthorRequired()
         provenance = authentication_provenance_for_token(provider, token)
         caller = _verified_draft_caller(

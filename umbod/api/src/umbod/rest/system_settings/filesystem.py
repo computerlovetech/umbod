@@ -1,12 +1,16 @@
 from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
+
+from umbod.config import AppConfig
+from umbod.rest.instance_configuration.dependencies import get_app_config
 from pydantic import ConfigDict, Field, StrictBool
 
 from umbod.proxies import Model
 from umbod.core.system_settings import (
     EffectiveFilesystemSettings,
     SettingsSource,
+    UpdateMcpFilesystemSettings,
     UpdateSystemSettings,
 )
 
@@ -14,6 +18,39 @@ from .dependencies import SystemSettingsAccess
 from .route_policy import SystemSettingsRoute
 
 router = APIRouter(prefix="/filesystem", route_class=SystemSettingsRoute)
+
+
+class McpFilesystemSettingsPatch(Model):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+
+
+class McpFilesystemSettingsResponse(Model):
+    enabled: bool
+
+
+def require_shared_settings_store(config: Annotated[AppConfig, Depends(get_app_config)]) -> None:
+    if not config.connector_store.is_durable:
+        raise HTTPException(status_code=409, detail="MCP filesystem settings require a shared persistent store.")
+
+
+@router.get("/mcp", dependencies=[Depends(require_shared_settings_store)])
+async def get_mcp_filesystem_settings(access: SystemSettingsAccess) -> McpFilesystemSettingsResponse:
+    await access.ensure_ready()
+    enabled = await access.service.get_mcp_filesystem_enabled(access.actor)
+    return McpFilesystemSettingsResponse(enabled=enabled)
+
+
+@router.patch("/mcp", dependencies=[Depends(require_shared_settings_store)])
+async def patch_mcp_filesystem_settings(
+    body: McpFilesystemSettingsPatch, access: SystemSettingsAccess,
+) -> McpFilesystemSettingsResponse:
+    await access.ensure_ready()
+    enabled = await access.service.set_mcp_filesystem_enabled(
+        access.actor, UpdateMcpFilesystemSettings(mcp_filesystem_enabled=body.enabled),
+    )
+    return McpFilesystemSettingsResponse(enabled=enabled)
 
 
 class SetDeletionApproval(Model):

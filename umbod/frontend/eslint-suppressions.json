@@ -595,11 +595,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/system-settings/SystemSettingsWorkspace.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/system-settings/provider-group-suggestions.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 1
@@ -608,11 +603,6 @@
   "src/lib/components/admin/system-settings/system-settings-content.dom.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
-    }
-  },
-  "src/lib/components/admin/system-settings/system-settings-workspace.dom.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 10
     }
   },
   "src/lib/components/dashboard/ConnectorWorkspace.svelte": {

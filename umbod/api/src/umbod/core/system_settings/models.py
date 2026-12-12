@@ -18,6 +18,7 @@ class FilesystemSettings(Model):
 
 class SystemSettings(FilesystemSettings):
     portable_connectors_enabled: StrictBool = False
+    mcp_filesystem_enabled: StrictBool = True
 
 
 class SettingsSource(StrEnum):
@@ -37,6 +38,12 @@ class UpdateSystemSettings(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     require_mcp_file_deletion_approval: StrictBool
+
+
+class UpdateMcpFilesystemSettings(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mcp_filesystem_enabled: StrictBool
 
 
 class UpdatePortableConnectorSettings(Model):

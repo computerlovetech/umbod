@@ -132,6 +132,7 @@ async def _provider(
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
     discovery = MutatingDiscoveryRuntime(discovery, discovery_mutation)
     provider = ConnectorAwareDownstreamMcpToolProvider(
+        reserved_tool_names=frozenset(),
         discovery_runtime=discovery, personal_discovery=MutatingPersonalDiscovery(discovery, personal_discovery_mutation, permissions), personal_runtime=DisabledPersonalToolRuntime(),
         definitions=MutatingDefinitionStore(database, definition_mutation), credentials=credentials,
         catalogs=catalogs, publishing=publishing, activations=activations,

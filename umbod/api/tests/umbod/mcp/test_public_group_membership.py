@@ -210,7 +210,6 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
     permissions.grant_capability("internal", "connector", "prompt", "connector_prompt")
     permissions.grant_capability("internal", "connector", "resource", "test://connector")
     server = await build_test_server(settings, persistence, permissions)
-    await server.filesystem_discovery_runtime.reconcile()
     assert type(server.auth) is AzureProvider
     assert server.middleware[0] is server.caller_snapshot_middleware
     _register_tagged_capabilities(server)
@@ -264,7 +263,8 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
 
         await mapping.reset("administrator")
         visible_tools = {tool.name for tool in await client.list_tools()}
-        assert not {"connector_read", "get_filesystem_node", "weather_forecast"} & visible_tools
+        assert not {"connector_read", "weather_forecast"} & visible_tools
+        assert "get_filesystem_node" in visible_tools
         assert "filesystem_browse" in visible_tools
         _assert_wire_resolution(counts, "tools/list", 3)
         assert "forecast" not in {tool.name for tool in await scoped.list_tools()}

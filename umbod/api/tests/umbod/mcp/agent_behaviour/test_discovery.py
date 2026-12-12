@@ -62,4 +62,4 @@ async def test_ineligible_discovery_and_direct_access_fail_closed(diagnostic_mcp
 ])
 def test_connector_name_collision_is_reserved_in_flat_and_scoped_forms(prefix: str, operation: str) -> None:
     with pytest.raises(ToolError, match="public_tool_name_conflict"):
-        ensure_connector_tool_name_available(prefix, operation)
+        ensure_connector_tool_name_available(prefix, operation, additional_reserved_names=frozenset())

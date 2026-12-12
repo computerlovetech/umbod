@@ -11,7 +11,7 @@ description: "MCP adapters for namespace-aware browsing, content, updates, file 
 - [Filesystem sharing](./sharing/README.md) — Individual item sharing and recipient discovery.
 - [Filesystem node presentation](./nodes/README.md) — Caller-specific node enrichment, response models and links.
 - [Filesystem uploads](./uploads/README.md) — One-shot uploads and upload session adapters.
-- [Filesystem discovery](./discovery/README.md) — Caller-specific discovery authorization and synchronized runtime state.
+- [Filesystem discovery](./discovery/README.md) — Instance-wide MCP availability and verified caller eligibility.
 
 # Files
 

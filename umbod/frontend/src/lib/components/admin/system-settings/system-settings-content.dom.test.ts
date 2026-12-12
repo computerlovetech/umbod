@@ -67,7 +67,12 @@ function mountSettings(api: InMemoryAgentBehaviourApi, path: string, get: Filesy
 }, portableConnectorSettings: PortableConnectorSettingsAdministration = { get: () => Promise.resolve({ enabled: false }), update: (body) => Promise.resolve(body) }): (nextPath: string) => void {
   const current = writable(new URL(path, origin).searchParams);
   const query = fromStore(current);
-  const filesystemSettings: FilesystemSettingsAdministration = { get, update: () => Promise.resolve(filesystemValue) };
+  const filesystemSettings: FilesystemSettingsAdministration = {
+    get,
+    update: () => Promise.resolve(filesystemValue),
+    getMcp: () => Promise.resolve({ enabled: true }),
+    updateMcp: (body): Promise<{ enabled: boolean }> => Promise.resolve(body)
+  };
   component = mount(SystemSettingsContent, {
     target: document.body,
     props: { get query(): URLSearchParams { return query.current; }, filesystemSettings, portableConnectorSettings, ...mappings, groupDirectory: mappings.groupDirectory ?? new InMemoryIdentityDirectory(), diagnosticsConfiguration: api.configuration }
@@ -162,7 +167,7 @@ test('loads the portable connectors section on demand and saves both on and off 
   const toggle = await afterPendingUpdates(() => element<HTMLInputElement>('input[aria-label="Enable portable connector authoring"]'));
   expect(link.getAttribute('aria-current')).toBe('location');
   expect(toggle.checked).toBe(false);
-  expect(document.body.textContent).toContain('on the dedicated administrator MCP endpoint');
+  expect(document.body.textContent).toContain('collaborate on drafts and submit revisions using MCP');
 
   toggle.click();
   await tick();

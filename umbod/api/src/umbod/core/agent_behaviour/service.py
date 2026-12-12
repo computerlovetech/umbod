@@ -3,7 +3,6 @@ from datetime import datetime
 from uuid import UUID
 
 from umbod.core.callers import CallerContext
-from .defaults import get_default_configuration
 from .models import BehaviourConfiguration, DiagnosticInstructions, DiagnosticReceipt, DiagnosticReport, PublishConfiguration, ReportPage, ReportQuery, SubmitDiagnosticReport
 from .policy import resolve_instructions, validate_caller, validate_report_reader
 from .ports import AgentBehaviourStore
@@ -16,7 +15,7 @@ class AgentBehaviourService:
         self._new_id = new_id
 
     def get_defaults(self) -> BehaviourConfiguration:
-        return get_default_configuration()
+        return self._store.get_defaults()
 
     async def get_configuration(self) -> BehaviourConfiguration:
         return await self._store.get_configuration()

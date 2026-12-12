@@ -3,7 +3,6 @@ from .caller import CurrentFilesystemCallerCapture
 from .claim_fields import RuntimeFilesystemGroupClaimFields, StaticFilesystemGroupClaimFields
 from .deletion.approval import McpFilesystemDeletionApproval
 from .discovery.authorization import FILESYSTEM_TOOL_NAMES, FilesystemToolVisibility, FilesystemVisibilityMiddleware
-from .discovery.runtime import FilesystemDiscoveryRuntime
 from .factory import DatabaseFilesystemServiceFactory
 from .ports import FilesystemCallerCapture, FilesystemServiceFactory
 from .registration import register_filesystem_tools
@@ -14,7 +13,6 @@ __all__ = [
     "DatabaseFilesystemServiceFactory",
     "FILESYSTEM_TOOL_NAMES",
     "FilesystemCallerCapture",
-    "FilesystemDiscoveryRuntime",
     "FilesystemMcpApp",
     "FilesystemServiceFactory",
     "FilesystemToolVisibility",

@@ -180,9 +180,9 @@ async def test_node_update_rejects_invalid_metadata_and_structural_values(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["file", "directory"])
-@pytest.mark.parametrize("access,visible", [("read_write", True), ("read", False)])
-async def test_node_update_visibility_uses_namespace_write_access(
-    filesystem_mcp: FilesystemMcp, kind: str, access: Literal["read", "read_write"], visible: bool,
+@pytest.mark.parametrize("access", ["read_write", "read"])
+async def test_node_update_requires_namespace_write_access_even_when_discoverable(
+    filesystem_mcp: FilesystemMcp, kind: str, access: Literal["read", "read_write"],
 ) -> None:
     filesystem = filesystem_mcp
     policy = await shared_namespace(filesystem)
@@ -190,15 +190,16 @@ async def test_node_update_visibility_uses_namespace_write_access(
     async with Client(filesystem.server) as client:
         node_id = await create_node(client, str(policy.root_node_id), "node", kind)
     await save_namespace_access(filesystem, policy, access)
-    await filesystem.runtime.reconcile()
     select_caller(filesystem, "bob", (policy.groups[0].group_id,))
-    assert (TOOL in await listed_tools(filesystem)) == visible
-    if visible:
-        async with Client(filesystem.server) as client:
-            result = await client.call_tool(TOOL, {
-                "node_id": node_id, "metadata": {"attributes": {"description": "shared"}}, "expected_revision": 1,
-            })
+    assert TOOL in await listed_tools(filesystem)
+    async with Client(filesystem.server) as client:
+        result = await client.call_tool(TOOL, {
+            "node_id": node_id, "metadata": {"attributes": {"description": "shared"}}, "expected_revision": 1,
+        }, raise_on_error=False)
+    if access == "read_write":
         assert result.structured_content["metadata"]["attributes"]["description"] == "shared"
+    else:
+        assert result.is_error
 
 
 @pytest.mark.asyncio
