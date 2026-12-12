@@ -12,6 +12,8 @@ import { PersonalOAuthSetupRoute } from '../personal-mcp-servers/setup-route';
 import { CapabilityDescriptionsRoute } from '../capability-descriptions-api';
 import { ConnectorsApi } from '../connectors-api';
 import { DownstreamMcpConnectorsRoute } from '../downstream-mcp-connectors-api';
+import { HttpSetupRoute } from '../portable-connectors/http-setup-route.js';
+import type { HttpSetup } from '../portable-connectors/http-setup-port.js';
 import { PortableConnectorsRoute } from '../portable-connectors/http-route';
 import type { PortableConnectors } from '../portable-connectors/port';
 import { GroupPermissionsApi } from '../group-permissions-api';
@@ -46,6 +48,7 @@ export class AdminApi {
   readonly instanceConfiguration: HttpInstanceConfigurationRoute;
   readonly downstreamMcpConnectors: DownstreamMcpConnectorsRoute;
   readonly portableConnectors: PortableConnectors;
+  readonly httpSetup: HttpSetup;
   readonly openApiConnectors: OpenApiConnectorsApi;
   readonly mcpEndpointSetup: McpEndpointSetup;
   readonly gitHubAppConnections: GitHubAppConnections;
@@ -69,6 +72,7 @@ export class AdminApi {
     this.instanceConfiguration = new HttpInstanceConfigurationRoute(transport);
     this.downstreamMcpConnectors = new DownstreamMcpConnectorsRoute(transport);
     this.portableConnectors = new PortableConnectorsRoute(transport);
+    this.httpSetup = new HttpSetupRoute(transport);
     this.openApiConnectors = new OpenApiConnectorsApi(transport);
     this.mcpEndpointSetup = new McpEndpointSetupRoute(transport);
     this.gitHubAppConnections = new GitHubAppConnectionsRoute(transport);

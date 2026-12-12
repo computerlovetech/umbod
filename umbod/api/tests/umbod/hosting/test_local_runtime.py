@@ -8,6 +8,7 @@ from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -255,6 +256,74 @@ async def _check_local_portable_authoring(mcp: Client, rest: httpx2.AsyncClient)
     assert cached.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "portable_drafts_disabled"
 
 
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("authentication_type", ["none", "bearer"])
+async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confirm_the_binding(
+    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int, authentication_type: str,
+) -> None:
+    async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
+        origin = settings.endpoints.site_base_url
+        async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
+            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            transport = StreamableHttpTransport(
+                f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
+            )
+            async with Client(transport) as agent:
+                proposal = await _prepare_listings_review(agent, authentication_type)
+                setup_id = proposal["setup_id"]
+                assert proposal["review_url"] == f"{origin}/setup/{setup_id}"
+                page = (await rest.get(proposal["review_url"])).raise_for_status()
+                assert page.headers["referrer-policy"] == "strict-origin"
+                assert page.headers["cache-control"] == "no-store"
+                path = f"/api/admin/connectors/portable/http-setup/{setup_id}"
+                review = (await rest.get(path)).raise_for_status().json()
+                assert review["status"] == "waiting_for_user"
+                assert review["authentication_type"] == authentication_type
+                assert review["origin"] == "https://listings.example"
+                assert "bearer_token" not in review
+                connector = f"/api/admin/connectors/portable/{review['connector_id']}"
+                assert (await rest.get(f"{connector}/http-authentication")).json()["targets"][0]["authentication"] is None
+                approved = {"origin": "https://reviewed.example", "authentication_type": authentication_type}
+                secret = token_urlsafe(32)
+                body = {**approved, "bearer_token": secret} if authentication_type == "bearer" else approved
+                saved = (await rest.post(f"{path}/approve", json=body)).raise_for_status()
+                assert saved.json() == {"status": "ready", "connector_id": review["connector_id"]}
+                assert (await rest.get(path)).raise_for_status().json() == saved.json()
+                status = await agent.call_tool("connector_get_setup_status", {
+                    "request": {"operation": "read_setup", "setup_id": setup_id},
+                })
+                assert status.structured_content["operation"] == "read_setup"
+                assert status.structured_content["result"]["status"] == "ready"
+                assert secret not in repr(status) and approved["origin"] not in repr(status)
+                bindings = (await rest.get(f"{connector}/http-authentication")).raise_for_status().json()
+                assert bindings["targets"][0]["authentication"] == approved
+                configuration = (await rest.get(f"{connector}/configuration")).raise_for_status().json()
+                assert configuration["configuration"] == {} and configuration["connector"]["configured"]
+                runtime = (await rest.get(f"{connector}/runtime")).raise_for_status().json()
+                assert runtime["ready"] and runtime["can_publish"] and not runtime["published"]
+                assert not any(tool["enabled"] for tool in runtime["tools"])
+                assert all(secret.encode() not in file.read_bytes() for file in (tmp_path / "state").rglob("*") if file.is_file())
+
+
+async def _prepare_listings_review(agent: Client, authentication_type: str) -> dict[str, str]:
+    source = Path(__file__).with_name("fixtures").joinpath("listings.py").read_text(encoding="utf-8")
+    created = (await agent.call_tool("portable_connector_create_draft", {"source": source})).structured_content
+    submitted = (await agent.call_tool("portable_connector_submit_revision", {
+        "draft_id": created["draft_id"], "revision_id": created["revision_id"],
+    })).structured_content
+    assert submitted["status"] == "inactive"
+    assert submitted["eligible_target_ids"] == ["listings"]
+    prepared = await agent.call_tool("connector_prepare_setup", {"request": {
+        "operation": "prepare_portable_http",
+        "connector_id": submitted["connector_id"], "expected_active_revision_id": submitted["active_revision_id"],
+        "target_id": "listings", "origin": "https://listings.example", "authentication_type": authentication_type,
+        "idempotency_key": str(uuid4()),
+    }})
+    assert prepared.structured_content["operation"] == "prepare_portable_http"
+    assert prepared.structured_content["result"]["status"] == "waiting_for_user"
+    return prepared.structured_content["result"]
+
+
 async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> None:
     settings = "/api/admin/agent-behaviour"
     defaults = (await rest.get(f"{settings}/defaults")).raise_for_status().json()
@@ -273,7 +342,7 @@ async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> Non
     assert "report_diagnostic" not in {tool.name for tool in await mcp.list_tools()}
 
 
-@pytest.mark.asyncio
+@pytest.mark.asyncio(loop_scope="module")
 async def test_packaged_local_mcp_oauth_and_files_rest_share_the_same_private_home(
     tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int,
 ) -> None:

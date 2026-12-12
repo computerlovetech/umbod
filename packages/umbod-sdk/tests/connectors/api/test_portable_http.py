@@ -45,11 +45,11 @@ def _connector(*, http_targets: dict[str, str], input_schema: dict[str, Any]) ->
     )
 
     @connector.configuration_check
-    def check_configuration() -> ConfigurationCheckResult:
+    async def check_configuration(*, configuration: dict[str, str], context: HttpContext) -> ConfigurationCheckResult:
         return ConfigurationCheckResult.valid()
 
     @connector.tool(name="read", description="Read a record.", input_schema=input_schema)
-    def read_record() -> str:
+    async def read_record(*, configuration: dict[str, str], context: HttpContext) -> str:
         return "record"
 
     return connector
@@ -67,11 +67,11 @@ def test_http_manifest_uses_version_two_without_destination_or_credentials() -> 
     assert connector.manifest()["http_targets"] == TARGETS
 
 
-def test_empty_http_targets_keep_the_version_one_shape() -> None:
+def test_empty_http_targets_use_version_two() -> None:
     manifest = _connector(http_targets={}, input_schema={}).manifest()
 
-    assert manifest["manifest_version"] == 1
-    assert "http_targets" not in manifest
+    assert manifest["manifest_version"] == 2
+    assert manifest["http_targets"] == {}
 
 
 @pytest.mark.parametrize(
@@ -112,21 +112,28 @@ def test_manifest_version_two_reserves_context_in_composed_tool_schema(input_sch
         connector.manifest()
 
 
-def test_manifest_version_one_can_still_expose_context_as_a_public_argument() -> None:
+def test_offline_manifest_reserves_context() -> None:
     schema = {"properties": {"context": {"type": "string"}}}
-    manifest = _connector(http_targets={}, input_schema=schema).manifest()
+    with pytest.raises(ValueError, match="reserved 'context' parameter"):
+        _connector(http_targets={}, input_schema=schema).manifest()
 
-    assert manifest["tools"][0]["input_schema"] == schema
+
+def test_host_requires_explicit_http_targets_even_offline() -> None:
+    manifest = _connector(http_targets={}, input_schema={}).manifest()
+    del manifest["http_targets"]
+
+    with pytest.raises(ValueError, match="http_targets"):
+        validate_manifest_schemas(manifest)
 
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"manifest_version": 1}, {"manifest_version": 3}, {"manifest_version": True}, {"http_targets": {}}],
+    [{"manifest_version": 1}, {"manifest_version": 3}, {"manifest_version": True}, {"manifest_version": 2.0}, {"http_targets": []}],
 )
 def test_host_rejects_invalid_http_manifest_version_or_targets(overrides: dict[str, Any]) -> None:
     manifest = _connector(http_targets=TARGETS, input_schema={}).manifest()
 
-    with pytest.raises(ValueError, match="manifest_version|manifest version"):
+    with pytest.raises(ValueError, match="manifest_version|http_targets"):
         validate_manifest_schemas(manifest | overrides)
 
 

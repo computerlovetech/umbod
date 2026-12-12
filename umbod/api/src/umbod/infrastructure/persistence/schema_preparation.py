@@ -46,6 +46,7 @@ from umbod.core.connectors.openapi.stores import (
 )
 from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
 from umbod.core.connectors.portable.managed.schema import PORTABLE_MANAGED_CONNECTOR_TABLES
+from umbod.core.connectors.portable.setup.schema import SETUPS as PORTABLE_HTTP_SETUPS
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
@@ -99,6 +100,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     *AGENT_CREDENTIAL_TABLES,
     *PORTABLE_CONNECTOR_DRAFT_TABLES,
     *PORTABLE_MANAGED_CONNECTOR_TABLES,
+    PORTABLE_HTTP_SETUPS,
     SYSTEM_SETTINGS_TABLE,
     SKILL_SOURCE_TABLE,
     GITHUB_APP_CONNECTION_TABLE,

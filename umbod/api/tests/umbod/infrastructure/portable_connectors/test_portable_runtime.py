@@ -117,6 +117,19 @@ async def test_offline_configuration_check_stays_closed_but_tool_uses_validated_
     ]
 
 
+async def test_offline_tool_cannot_send_to_an_undeclared_target_even_with_host_approval(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport,
+) -> None:
+    source = _source("issue_tracker.py").replace(
+        'http_targets={"tracker": "Read and create project issues"}', 'http_targets={}',
+    )
+    prepared = await runtime.prepare(source)
+
+    assert prepared.manifest["http_targets"] == {}
+    assert await runtime.invoke_tool(prepared, "read", {"project": "42"}, {}, _READ) == {"error": "unknown_target"}
+    assert not transport.requests
+
+
 async def test_declared_target_without_host_approval_cannot_send(
     runtime: PortableConnectorRuntime, transport: RecordingTransport
 ) -> None:
@@ -320,10 +333,11 @@ async def test_sandbox_timeout_before_execution_deadline_remains_an_execution_er
     assert type(failure.value) is PortableExecutionError
 
 
-async def test_v1_tool_runs_without_http(runtime: PortableConnectorRuntime, transport: RecordingTransport) -> None:
+async def test_offline_tool_runs_without_http(runtime: PortableConnectorRuntime, transport: RecordingTransport) -> None:
     prepared = await runtime.prepare(_source("greeting.py"))
 
-    assert prepared.manifest["manifest_version"] == 1
+    assert prepared.manifest["manifest_version"] == 2
+    assert prepared.manifest["http_targets"] == {}
     assert await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED) == "Hello, Ada"
     assert not transport.requests
 

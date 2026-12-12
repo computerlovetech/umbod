@@ -289,7 +289,27 @@ MANAGED_HTTP_AUTHENTICATION_TABLE = Table(
 )
 
 
+class HttpBindingGeneration(ManagedHttpTargetKey):
+    generation: str
+
+
+_GENERATIONS = TableIdentity("portable_http_binding_generations")
+GENERATION_CONNECTOR = Field[HttpBindingGeneration, str](_GENERATIONS, "connector_id", TextCodec())
+GENERATION_REVISION = Field[HttpBindingGeneration, str](_GENERATIONS, "revision_id", TextCodec())
+GENERATION_TARGET = Field[HttpBindingGeneration, str](_GENERATIONS, "target_id", TextCodec())
+_GENERATION = Field[HttpBindingGeneration, str](_GENERATIONS, "generation", TextCodec())
+_GENERATION_KEY = cast(
+    tuple[Field[HttpBindingGeneration, object], ...], (GENERATION_CONNECTOR, GENERATION_REVISION, GENERATION_TARGET),
+)
+HTTP_BINDING_GENERATIONS = Table(
+    _GENERATIONS,
+    RowCodec(HttpBindingGeneration, (*_GENERATION_KEY, _GENERATION)),
+    KeyCodec(ManagedHttpTargetKey, _GENERATION_KEY),
+)
+
+
 PORTABLE_MANAGED_CONNECTOR_TABLES = (
+    HTTP_BINDING_GENERATIONS,
     MANAGED_ACTIVE_REVISION_TABLE,
     MANAGED_CONFIGURATION_REJECTION_TABLE,
     MANAGED_CONNECTOR_TABLE,

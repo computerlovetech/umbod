@@ -1,4 +1,5 @@
 from umbod_sdk.connectors import ConfigurationCheckResult, Connector
+from umbod_sdk.connectors.http import HttpContext
 
 connector = Connector(
     id="greeting",
@@ -15,7 +16,7 @@ connector = Connector(
 
 
 @connector.configuration_check
-def check_greeting(configuration: dict[str, str]) -> ConfigurationCheckResult:
+async def check_greeting(*, configuration: dict[str, str], context: HttpContext) -> ConfigurationCheckResult:
     if configuration["prefix"].strip():
         return ConfigurationCheckResult.valid()
     return ConfigurationCheckResult.invalid(
@@ -37,10 +38,10 @@ def check_greeting(configuration: dict[str, str]) -> ConfigurationCheckResult:
     },
     output_schema={"type": "string"},
 )
-def greet(name: str, *, configuration: dict[str, str], punctuation: str = "") -> str:
+async def greet(name: str, *, configuration: dict[str, str], context: HttpContext, punctuation: str = "") -> str:
     return f"{configuration['prefix']}, {name}{punctuation}"
 
 
 @connector.tool(name="count", description="Return one.", input_schema={})
-def count() -> int:
+async def count(*, configuration: dict[str, str], context: HttpContext) -> int:
     return 1

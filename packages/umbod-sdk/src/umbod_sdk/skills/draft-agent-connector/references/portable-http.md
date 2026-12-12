@@ -6,7 +6,7 @@ Apply the [portable connector reference](portable-connector.md) first. This SDK 
 
 Declare `http_targets` as a dictionary from a logical target ID to a short description of its purpose, including whether it writes. IDs match `[a-z][a-z0-9_]{0,63}`; declare at most 16 targets with nonblank descriptions up to 256 characters. A target contains no URL, credential, or permission grant. For live access, an administrator enters a public HTTPS origin and chooses no authentication or a Bearer token in the connector's Configuration. Umbod supplies these fields automatically; the author must not define credential fields. The author specifies the relative path and query under the configured origin. Ordinary author-defined fields such as a channel ID do not grant or limit HTTP access.
 
-Use `HttpContext` from `umbod_sdk.connectors.http` as the injected `context` keyword in version 2 tools and configuration checks. Never place `context` or `configuration` in the public tool input schema. Use async tool handlers for HTTP and await the context methods. Keep configuration checks independent of HTTP. Draft validation and configuration checks stay offline. The fake transport below is for local tests only.
+Every portable tool and configuration check must be async and accept the injected keywords `configuration` and `context: HttpContext`, even without targets. Import `HttpContext` from `umbod_sdk.connectors.http`. Never place `context` or `configuration` in the public tool input schema. Await the context methods in tools. Keep configuration checks independent of HTTP. Draft validation and configuration checks stay offline. The fake transport below is for local tests only.
 
 ## Choose the request method
 

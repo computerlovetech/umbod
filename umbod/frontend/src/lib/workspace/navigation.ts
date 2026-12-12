@@ -146,7 +146,7 @@ function resolveRelativeRoot(root: string, pathname: string): string {
 
 export function suppressesApplicationHeader(routeId: string | null, pathname: string): boolean {
   if (routeId === null) return workspaceRoots.some((root): boolean => isWithin(pathname, root));
-  return routeId === '/dashboard/preview' || isWithin(routeId, '/(workspace)') || isWithin(routeId, '/admin');
+  return routeId === '/dashboard/preview' || isWithin(routeId, '/(workspace)') || isWithin(routeId, '/admin') || isWithin(routeId, '/setup');
 }
 
 export function participatesInWorkspaceNavigation(pathname: string): boolean {

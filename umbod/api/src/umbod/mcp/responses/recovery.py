@@ -2,6 +2,7 @@ from collections.abc import Callable
 from typing import Any
 
 from umbod.core.responses import OperationState
+from umbod.mcp.connector_setup_contracts import PREPARE_SETUP, RECOVER_PREPARE
 
 
 _CREATE_INSPECTION = (
@@ -54,8 +55,13 @@ def _diagnostic_recovery(state: OperationState) -> tuple[str, ...]:
     return ("Correct the submission before retrying; reload and reassess stale instructions rather than relabeling old evidence.",)
 
 
+def _prepare_setup_recovery(state: OperationState) -> tuple[str, ...]:
+    return (RECOVER_PREPARE,) if state != OperationState.NOT_STARTED else ()
+
+
 _EARLY_STRATEGIES: dict[str, Callable[[OperationState], tuple[str, ...]]] = {
     "report_diagnostic": _diagnostic_recovery,
+    PREPARE_SETUP: _prepare_setup_recovery,
 }
 
 

@@ -58,7 +58,7 @@ class UnsupportedManagedManifest(ValueError):
 
 
 def check_offline_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None:
-    if manifest.manifest_version != 1 or manifest.http_targets:
+    if manifest.http_targets:
         raise UnsupportedManagedManifest()
     _check_managed_manifest_metadata(manifest)
 
@@ -93,9 +93,7 @@ def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> Inactive
 
 def _managed_http_targets(manifest: ValidatedManifestSnapshot) -> tuple[ManagedHttpTargetDeclaration, ...]:
     targets = manifest.http_targets
-    if manifest.manifest_version == 1 and not targets:
-        return ()
-    if manifest.manifest_version != 2 or not 1 <= len(targets) <= 16:
+    if len(targets) > 16:
         raise UnsupportedManagedManifest()
     try:
         return tuple(

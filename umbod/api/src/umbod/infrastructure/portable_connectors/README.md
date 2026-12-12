@@ -11,5 +11,6 @@ description: Monty sessions, offline validation and checks, and the host-side HT
 - [https.py](./https.py) — Origin-pinned GET and JSON POST transport with verified TLS, late authorization, and bearer echo protection.
 - [draft_validator.py](./draft_validator.py) — Draft loading and manifest diagnostics in fresh sessions without host callbacks.
 - [draft_manifest_worker.py](./draft_manifest_worker.py) — Validates bounded manifest JSON and returns a detached metadata snapshot without receiving source.
+- [handler_signatures.py](./handler_signatures.py) — Checks decorated async handlers against the SDK calling contract without executing connector code.
 - [draft_imports.py](./draft_imports.py) — Bounded advisory inspection of imports inside handlers.
 - [Portable connector core](../../core/connectors/portable/README.md) — Manifest validation, invocation lifecycle, and HTTP grants.

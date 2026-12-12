@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.connectors.portable.draft_validation import (
@@ -109,9 +110,9 @@ async def drafts() -> AsyncIterator[PortableConnectorDrafts]:
         await runtime.shutdown()
 
 
-def _manifest(version: Literal[1, 2], targets: dict[str, str]) -> ValidatedManifestSnapshot:
+def _manifest(targets: dict[str, str]) -> ValidatedManifestSnapshot:
     return ValidatedManifestSnapshot(
-        manifest_version=version,
+        manifest_version=2,
         http_targets=targets,
         connector_id="connector",
         display_name="Connector",
@@ -129,16 +130,16 @@ def _submission_service(
     return PortableConnectorSubmit(drafts, lambda: validation, store)
 
 
-@pytest.mark.parametrize("version,targets", [(1, {}), (2, {"tracker": "Read issues"})])
+@pytest.mark.parametrize("targets", [{}, {"tracker": "Read issues"}])
 @pytest.mark.asyncio
 async def test_exact_non_head_submission_is_inactive_and_idempotent(
-    drafts: PortableConnectorDrafts, version: Literal[1, 2], targets: dict[str, str],
+    drafts: PortableConnectorDrafts, targets: dict[str, str],
 ) -> None:
     revision = await drafts.create(_AUTHOR, "validated source")
     next_revision = await drafts.save_revision(_AUTHOR, revision.draft_id, revision.revision_id, "unvalidated source")
     assert isinstance(next_revision, DraftReceipt)
     store = _ManagedStore()
-    submission = _submission_service(drafts, store, _manifest(version, targets))
+    submission = _submission_service(drafts, store, _manifest(targets))
 
     receipt = await submission.submit(_SUBMITTER, revision.draft_id, revision.revision_id)
 
@@ -176,7 +177,7 @@ async def stored_submission() -> AsyncIterator[_StoredSubmission]:
         assert isinstance(second, DraftReceipt)
         store = DatabaseManagedConnectorStore(database)
         assert await store.find_submission(first) is ManagedSubmissionMissing.NOT_SUBMITTED
-        receipt = await _submission_service(drafts, store, _manifest(1, {})).submit(
+        receipt = await _submission_service(drafts, store, _manifest({})).submit(
             _SUBMITTER, first.draft_id, first.revision_id,
         )
         assert isinstance(receipt, ManagedConnectorReceipt)
@@ -345,7 +346,7 @@ async def test_submission_transaction_exit_failure_distinguishes_lookup_from_wri
 
 
 def _proposal(revision: DraftReceipt) -> PortableConnectorSubmission:
-    manifest = _manifest(1, {})
+    manifest = _manifest({})
     return PortableConnectorSubmission(
         revision=revision,
         profile_id="profile",
@@ -364,7 +365,7 @@ def _proposal(revision: DraftReceipt) -> PortableConnectorSubmission:
 @pytest.mark.asyncio
 async def test_submission_validation_does_not_record_an_explicit_summary(drafts: PortableConnectorDrafts) -> None:
     revision = await drafts.create(_AUTHOR, "validated source")
-    submission = _submission_service(drafts, _ManagedStore(), _manifest(1, {}))
+    submission = _submission_service(drafts, _ManagedStore(), _manifest({}))
 
     await submission.submit(_SUBMITTER, revision.draft_id, revision.revision_id)
 
@@ -375,7 +376,7 @@ async def test_submission_validation_does_not_record_an_explicit_summary(drafts:
 async def test_invalid_revision_returns_pre_write_rejection(drafts: PortableConnectorDrafts) -> None:
     revision = await drafts.create(_AUTHOR, "invalid source")
     store = _ManagedStore()
-    service = _submission_service(drafts, store, _manifest(1, {}))
+    service = _submission_service(drafts, store, _manifest({}))
 
     result = await service.submit(_SUBMITTER, revision.draft_id, revision.revision_id)
 
@@ -387,7 +388,7 @@ async def test_invalid_revision_returns_pre_write_rejection(drafts: PortableConn
 async def test_inconclusive_validation_remains_unavailable_without_writing(drafts: PortableConnectorDrafts) -> None:
     revision = await drafts.create(_AUTHOR, "inconclusive source")
     store = _ManagedStore()
-    service = _submission_service(drafts, store, _manifest(1, {}))
+    service = _submission_service(drafts, store, _manifest({}))
 
     with pytest.raises(DraftValidationUnavailable, match="Could not confirm offline validation for submission"):
         await service.submit(_SUBMITTER, revision.draft_id, revision.revision_id)
@@ -395,10 +396,16 @@ async def test_inconclusive_validation_remains_unavailable_without_writing(draft
     assert not store.submissions
 
 
+@pytest.mark.parametrize("version,targets", [(1, {}), (1, {"tracker": "Read issues"}), (3, {})])
+def test_manifest_snapshot_rejects_unsupported_versions(version: int, targets: dict[str, str]) -> None:
+    manifest = _manifest(targets).model_dump()
+    manifest["manifest_version"] = version
+
+    with pytest.raises(ValidationError, match="manifest_version"):
+        ValidatedManifestSnapshot.model_validate(manifest)
+
+
 @pytest.mark.parametrize("updates,error", [
-    ({"http_targets": {}}, UnsupportedManagedManifest),
-    ({"manifest_version": 1}, UnsupportedManagedManifest),
-    ({"manifest_version": 3}, UnsupportedManagedManifest),
     ({"http_targets": {"https://example.invalid": "Read issues"}}, UnsupportedManagedManifest),
     ({"display_name": " "}, UnsupportedManagedManifest),
     ({"configuration_schema_json": '{"type":"array"}'}, UnsupportedManagedConfiguration),
@@ -410,7 +417,7 @@ async def test_submission_rejects_unsupported_managed_manifest_without_writing(
     error: type[UnsupportedManagedManifest] | type[UnsupportedManagedConfiguration],
 ) -> None:
     revision = await drafts.create(_AUTHOR, "validated source")
-    manifest = _manifest(2, {"tracker": "Read issues"}).model_copy(update=updates)
+    manifest = _manifest({"tracker": "Read issues"}).model_copy(update=updates)
     store = _ManagedStore()
     service = _submission_service(drafts, store, manifest)
 

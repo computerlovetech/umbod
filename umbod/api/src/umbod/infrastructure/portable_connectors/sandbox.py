@@ -35,10 +35,6 @@ PORTABLE_LIMITS: ResourceLimits = {
     "max_total_sleep_secs": 5,
 }
 _INVOKE = (
-    "_umbod_result = connector._handler(_umbod_handler_id)(**_umbod_arguments)\n"
-    "_umbod_result = await _umbod_result if type(_umbod_result).__name__ == 'coroutine' else _umbod_result\n"
-)
-_INVOKE_HTTP = (
     "from umbod_http_binding import dispatch as _umbod_dispatch\n"
     "from umbod_sdk.connectors.http import HttpContext as _UmbodHttpContext\n"
     "_umbod_result = await connector._handler(_umbod_handler_id)(context=_UmbodHttpContext(dispatch=_umbod_dispatch), **_umbod_arguments)\n"
@@ -105,21 +101,15 @@ class _MontyPortableSession:
     async def manifest(self) -> object:
         return await self._feed("connector.manifest()", inputs={})
 
-    async def run(
-        self, handler_id: str, arguments: dict[str, JsonValue], *, use_http: bool
-    ) -> object:
-        invocation = _INVOKE_HTTP if use_http else _INVOKE
+    async def run(self, handler_id: str, arguments: dict[str, JsonValue]) -> object:
         return await self._feed(
-            invocation + "_umbod_result",
+            _INVOKE + "_umbod_result",
             inputs={"_umbod_handler_id": handler_id, "_umbod_arguments": arguments},
         )
 
-    async def run_configuration_check(
-        self, handler_id: str, arguments: dict[str, JsonValue], *, use_http: bool
-    ) -> object:
-        invocation = _INVOKE_HTTP if use_http else _INVOKE
+    async def run_configuration_check(self, handler_id: str, arguments: dict[str, JsonValue]) -> object:
         return await self._feed(
-            invocation + _EXPORT_CONFIGURATION_CHECK,
+            _INVOKE + _EXPORT_CONFIGURATION_CHECK,
             inputs={"_umbod_handler_id": handler_id, "_umbod_arguments": arguments},
         )
 

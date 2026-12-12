@@ -53,6 +53,12 @@ server {
         proxy_set_header Origin $http_origin;
     }
 
+    location ^~ /setup/ {
+        try_files /200.html =404;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "strict-origin" always;
+    }
+
     location / {
         try_files $uri $uri/ /200.html;
         add_header Cache-Control "no-store" always;

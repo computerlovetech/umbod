@@ -1,4 +1,6 @@
-from typing import Annotated, Literal, NotRequired, TypedDict
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 from uuid import UUID
 
 from fastmcp.tools import ToolResult
@@ -111,6 +113,13 @@ DRAFT_HEAD_OUTPUT = TypeAdapter(DraftHeadOutput)
 DRAFT_PAGE_OUTPUT = TypeAdapter(DraftPageOutput)
 
 
+@dataclass(frozen=True)
+class SubmissionPresentation:
+    render: Callable[[ManagedConnectorReceipt], Awaitable[ToolResult]]
+    output_schema: dict[str, Any]
+    description_suffix: str
+
+
 def _author_output(author: DraftAuthor) -> DraftAuthorOutput:
     return DraftAuthorOutput(issuer=author.issuer, subject=author.subject)
 
@@ -140,8 +149,13 @@ def draft_page_result(page: DraftPage) -> ToolResult:
     return ToolResult(structured_content=DRAFT_PAGE_OUTPUT.dump_python(payload, mode="json"))
 
 
-def submit_result(receipt: ManagedConnectorReceipt) -> ToolResult:
+async def submit_result(receipt: ManagedConnectorReceipt) -> ToolResult:
     return ToolResult(structured_content=SUBMIT_OUTPUT.dump_python(receipt, mode="json"))
+
+
+STANDARD_SUBMISSION = SubmissionPresentation(
+    render=submit_result, output_schema=SUBMIT_OUTPUT.json_schema(), description_suffix="",
+)
 
 
 def receipt_result(receipt: DraftReceipt) -> ToolResult:

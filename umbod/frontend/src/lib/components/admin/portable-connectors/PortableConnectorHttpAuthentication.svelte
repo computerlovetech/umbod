@@ -1,22 +1,13 @@
 <script lang="ts">
-  import { bearerTokenMaxLength, httpsOriginMessage } from '#lib/admin/portable-connectors/domain/http-authentication.js';
-  import AdminConfigurationField from '../shared/AdminConfigurationField.svelte';
+  import { bearerTokenMaxLength } from '#lib/admin/portable-connectors/domain/http-authentication.js';
+  import PortableHttpDestinationFields from '#lib/components/shared/portable-connectors/PortableHttpDestinationFields.svelte';
   import Button from '../shared/Button.svelte';
-  import Select from '../shared/Select.svelte';
   import WriteOnlyBearerTokenField from '../shared/WriteOnlyBearerTokenField.svelte';
   import type { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
   let { state, reload, disabled }: { state: PortableHttpAuthenticationState; reload: () => Promise<void>; disabled: boolean } = $props();
   const id = $props.id();
-  const options = [
-    { value: 'none', label: 'No authentication' },
-    { value: 'bearer', label: 'Bearer token' }
-  ];
   const storedLabels = { none: 'No authentication', bearer: 'Bearer token stored' };
-
-  function inputValue(event: Event): string {
-    return event.currentTarget instanceof HTMLInputElement ? event.currentTarget.value : '';
-  }
 </script>
 
 <div class="targets">
@@ -36,12 +27,10 @@
         </div>
         <p>{target.description}</p>
         {#if !target.remove}
-          <AdminConfigurationField id={`${targetId}-origin`} name="origin" label="HTTPS origin"
-            type="url" autocomplete="off" readonly={disabled} value={target.origin}
-            invalid={target.originInvalid} helperText={target.originInvalid ? httpsOriginMessage : undefined}
-            oninput={(event) => state.changeOrigin(target.id, inputValue(event))} />
-          <Select id={`${targetId}-type`} label="Authentication type" value={target.authenticationType}
-            {options} {disabled} onchange={(value) => state.changeAuthenticationType(target.id, value)} />
+          <PortableHttpDestinationFields id={targetId} origin={target.origin} originInvalid={target.originInvalid}
+            authenticationType={target.authenticationType} {disabled}
+            changeOrigin={(value) => state.changeOrigin(target.id, value)}
+            changeAuthentication={(value) => state.changeAuthenticationType(target.id, value)} />
           {#if target.authenticationType === 'bearer'}
             <WriteOnlyBearerTokenField id={`${targetId}-token`} name="bearer_token"
               entry={target.tokenRequired ? 'required' : 'replace'}

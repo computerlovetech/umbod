@@ -199,8 +199,8 @@ class _Runtime:
         if self.before_prepare is not None:
             await self.before_prepare()
         manifest = {
-            "manifest_version": 2 if self.targets else 1,
-            **({"http_targets": {target.target_id: target.description for target in self.targets}} if self.targets else {}),
+            "manifest_version": 2,
+            "http_targets": {target.target_id: target.description for target in self.targets},
             "configuration_schema": _SCHEMA,
             "tools": [
                 {**tool.model_dump(), "handler_id": f"tool:{tool.operation_name}"}

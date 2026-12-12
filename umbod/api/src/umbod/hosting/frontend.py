@@ -72,6 +72,9 @@ async def _serve_frontend_file(request: Request, path: str, static_files: Static
     response.headers["Cache-Control"] = (
         _IMMUTABLE if path.startswith("_app/immutable/") else _NO_STORE
     )
+    if path.startswith("setup/"):
+        response.headers["Referrer-Policy"] = "strict-origin"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
     return response
 
 

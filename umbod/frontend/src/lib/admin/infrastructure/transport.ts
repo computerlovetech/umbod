@@ -25,6 +25,7 @@ export interface TransportRequest<TOut> {
   inputSchema?: z.ZodType<unknown>;
   signal?: AbortSignal;
   redirect?: 'error';
+  privateSameOrigin?: true;
   expectedStatus?: number;
   responseBody?: 'headers' | { kind: 'text' | 'bytes'; maxBytes: number } | { kind: 'json-with-headers'; headers: readonly string[] };
   conditionalHeaders?: z.infer<typeof conditionalHeadersSchema>;
@@ -104,7 +105,10 @@ class HttpTransport implements Transport {
     const request = this.config.fetch ?? globalThis.fetch;
     let response: Response;
     try {
-      response = await request(url, { ...init, signal: opts.signal, credentials: 'same-origin', redirect: opts.apiEndpoint ? 'error' : opts.redirect });
+      const privacy: RequestInit = opts.privateSameOrigin
+        ? { mode: 'same-origin', cache: 'no-store', referrerPolicy: 'strict-origin', redirect: 'error' }
+        : { redirect: opts.apiEndpoint ? 'error' : opts.redirect };
+      response = await request(url, { ...init, ...privacy, signal: opts.signal, credentials: 'same-origin' });
     } catch (error) {
       if (opts.signal?.aborted) throw error;
       throw new NetworkError(error);

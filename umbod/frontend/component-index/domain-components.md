@@ -38,6 +38,8 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 ## Connector and catalogue presentation
 
 - [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Persistent setup picker; routes supply creation actions for other kinds, while Portable lists only unconfigured submissions.
+- [HttpSetupProposal](../src/lib/components/shared/portable-connectors/HttpSetupProposal.svelte) — Read-only Portable connection proposal with full destination, authentication and expandable connector details; no workspace context needed.
+- [HttpSetupStatus](../src/lib/components/shared/portable-connectors/HttpSetupStatus.svelte) — Nonsecret Portable setup progress and outcomes; compose caller-owned recovery actions without coupling to a route or API.
 - [ConnectorIcon](../src/lib/components/admin/connectors/ConnectorIcon.svelte) — Decorative image or initials for connector and permission source rows; the caller provides the accessible name.
 - [ConnectorSidebarList](../src/lib/components/admin/connectors/ConnectorSidebarList.svelte) — Controlled connector rows with stable icons; use to combine local selection and peer navigation in one sidebar.
 - [ConnectorWorkspaceFrame](../src/lib/components/admin/connectors/ConnectorWorkspaceFrame.svelte) — Persistent split workspace for mixed admin connector inventory; shows actions on the selected row only, with actions supplied by the owning route.

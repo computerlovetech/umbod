@@ -38,6 +38,15 @@ async def _read_settings_row(session: ReadSession) -> SystemSettingsRow | None:
     )
 
 
+async def portable_authoring_disabled_in_session(session: ReadSession) -> bool:
+    row = await _read_settings_row(session)
+    return (
+        row is not None
+        and "portable_connectors_enabled" in row.settings.model_fields_set
+        and not row.settings.portable_connectors_enabled
+    )
+
+
 async def _save_settings(session: DatabaseSession, settings: SystemSettings) -> None:
     await session.upsert(
         SYSTEM_SETTINGS_TABLE,

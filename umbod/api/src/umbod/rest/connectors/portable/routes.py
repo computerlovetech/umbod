@@ -1,6 +1,4 @@
-import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
@@ -80,6 +78,7 @@ from .models import (
     revision_status_response,
     tool_inventory_response,
 )
+from .request_body import json_object
 
 _MAX_REQUEST_BYTES = (
     MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 320) + 1024
@@ -247,7 +246,7 @@ async def apply_portable_revision(
 async def _revision_pair(connector_id: str, request: Request) -> ApplyPortableRevision:
     managed_id = _managed_id(connector_id)
     try:
-        body = ApplyRevisionInput.model_validate(await _json_object(
+        body = ApplyRevisionInput.model_validate(await json_object(
             request, 1024, too_large_code="invalid_portable_request",
         ))
     except ValueError, RecursionError:
@@ -278,7 +277,7 @@ async def put_portable_http_authentication(
     managed_id = _managed_id(connector_id)
     try:
         body = PORTABLE_HTTP_AUTHENTICATION_INPUT.validate_python(
-            await _json_object(
+            await json_object(
                 request, 6 * MAX_PORTABLE_BEARER_TOKEN_LENGTH + 1024,
                 too_large_code="invalid_portable_request",
             ),
@@ -428,46 +427,10 @@ def _managed_id(connector_id: str) -> UUID:
         raise ManagedConnectorNotFound() from None
 
 
-@dataclass(frozen=True, slots=True)
-class _PortableRequestTooLarge:
-    pass
-
-
 async def _configuration_input(request: Request) -> ConfigurationInput:
     try:
-        return ConfigurationInput.model_validate(await _json_object(
+        return ConfigurationInput.model_validate(await json_object(
             request, _MAX_REQUEST_BYTES, too_large_code="configuration_too_large",
         ))
     except ValueError, RecursionError:
         raise HTTPException(422, detail={"code": "invalid_configuration"}) from None
-
-
-async def _read_bounded_body(request: Request, maximum_bytes: int) -> bytes | _PortableRequestTooLarge:
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > maximum_bytes:
-            return _PortableRequestTooLarge()
-        body.extend(chunk)
-    return bytes(body)
-
-
-async def _json_object(request: Request, maximum_bytes: int, *, too_large_code: str) -> object:
-    body = await _read_bounded_body(request, maximum_bytes)
-    if isinstance(body, _PortableRequestTooLarge):
-        raise HTTPException(422, detail={"code": too_large_code})
-    return json.loads(
-        body.decode("utf-8"),
-        object_pairs_hook=_unique_fields,
-        parse_constant=_reject_constant,
-    )
-
-
-def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise ValueError("Duplicate configuration request key")
-    return fields
-
-
-def _reject_constant(_value: str) -> object:
-    raise ValueError("Invalid configuration request constant")

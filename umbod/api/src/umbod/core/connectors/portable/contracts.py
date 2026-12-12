@@ -12,7 +12,7 @@ class PortableTool(TypedDict):
 
 
 class PortableManifest(TypedDict):
-    manifest_version: Literal[1, 2]
+    manifest_version: Literal[2]
     connector_id: str
     display_name: str
     description: str
@@ -20,7 +20,7 @@ class PortableManifest(TypedDict):
     configuration_schema: dict[str, Any]
     configuration_check_handler_id: str
     tools: list[PortableTool]
-    http_targets: NotRequired[dict[str, str]]
+    http_targets: dict[str, str]
 
 
 @dataclass(frozen=True, slots=True)

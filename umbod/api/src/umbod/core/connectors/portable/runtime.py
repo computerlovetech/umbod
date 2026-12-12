@@ -58,7 +58,6 @@ class PortableConnectorRuntime:
             async with self._verified_session(connector, _closed_dispatch, check_deadline) as session:
                 value = await session.run_configuration_check(
                     manifest["configuration_check_handler_id"], {"configuration": configuration},
-                    use_http=manifest["manifest_version"] == 2,
                 )
             return checked_configuration_result(value, manifest["configuration_schema"].get("properties", {}), configuration)
 
@@ -88,8 +87,7 @@ class PortableConnectorRuntime:
             tool = tool_for(manifest, operation)
             configuration = _checked_configuration(connector, configuration)
             arguments = snapshot_object(arguments, "Invalid portable tool arguments")
-            reserved = {"configuration", "context"} if manifest["manifest_version"] == 2 else {"configuration"}
-            if reserved.intersection(arguments):
+            if {"configuration", "context"}.intersection(arguments):
                 raise PortableExecutionError("Invalid portable tool arguments")
             enforce_schema(tool["input_schema"], arguments, "Invalid portable tool arguments")
             value = checked_result(await self._invoke(
@@ -116,12 +114,10 @@ class PortableConnectorRuntime:
             return await active_dispatch(request)
 
         async with self._verified_session(connector, dispatch, check_deadline) as session:
-            if manifest["manifest_version"] == 1:
-                return await session.run(handler_id, arguments, use_http=False)
             async with self._http_scope(manifest["http_targets"], access, transport) as invocation_dispatch:
                 active_dispatch = invocation_dispatch
                 try:
-                    return await session.run(handler_id, arguments, use_http=True)
+                    return await session.run(handler_id, arguments)
                 finally:
                     active_dispatch = _closed_dispatch
 

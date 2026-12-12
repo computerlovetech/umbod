@@ -193,6 +193,28 @@ These tools are available to verified administrators on the [administrator MCP e
 | `portable_connector_validate_revision` | Check an exact saved revision offline and record its validation status. No tool handler runs. |
 | `portable_connector_submit_revision` | Submit an exact shared revision for offline validation and create an inactive managed connector with its tool inventory and authored description. An exact retry returns the original receipt without changing the connector. |
 
+### Hand off connector setup in packaged Local
+
+These two tools require the packaged Local MCP OAuth sign-in, its unscoped administrator identity, and portable connector authoring to be enabled. They are not available in shared deployments, on connector-scoped proxies, or with an agent credential or the bundled test bearer.
+
+Like the administrator tools, both take a single `request` object containing `operation` and the fields for that operation. Successful calls echo `operation` alongside a `result` object. Read `result.status` to decide what to do next.
+
+| Tool | `request.operation` | Other required request fields |
+| --- | --- | --- |
+| `connector_prepare_setup` | `prepare_portable_http` | `connector_id`, `expected_active_revision_id`, `target_id`, `origin`, `authentication_type` (`none` or `bearer`), and a new UUID `idempotency_key` for the proposal. |
+| `connector_get_setup_status` | `read_setup` | The returned `setup_id`. |
+| `connector_get_setup_status` | `recover_setup` | The original `idempotency_key` after an uncertain preparation. |
+
+Use the managed `connector_id`, current `active_revision_id` and an ID from `eligible_target_ids` in the Local submission result. The original `revision_id` is a historical receipt, including on an exact submission retry. Do not substitute it or the draft head for the active revision. If the current fields could not be read, inspect the connector in Administration. An empty target list means no targets are currently eligible.
+
+Prepare one unconfigured declared HTTP target on an unpublished connector. The origin must be a public HTTPS DNS origin without credentials, port, path, query, or fragment. A trailing slash and ASCII host case are normalized. Never send or request a token in chat. Preparation creates only a review request; it does not configure, publish, activate, test, grant access, or contact the service.
+
+- **`waiting_for_user`:** Offer **Finish connector setup** using the returned `review_url` unchanged. The review link points to the workspace and grants no access itself. Check status when the user returns; do not poll continuously. Use the returned `expires_at` as the approval deadline.
+- **`ready`:** This request saved the target and that exact binding is still current. The user's approved destination is not returned and may differ from the proposal. Do not claim the connector is published or tested.
+- **`needs_attention`:** Read the safe `reason` and `next_action`. Stop after cancellation. For expiry, a changed revision or binding, or an unavailable connector, inspect the connector before proposing a new setup. Never overwrite an existing binding.
+
+If a prepare response is lost, check status by the original key first. Only retry if the read confirms no record and less than 15 minutes have passed since the original attempt; reuse the same key and identical inputs. Never retry while the read outcome is unknown. After 15 minutes inspect the connector and ask before starting again with a fresh key. Exact repeats do not extend expiry; using a key for different inputs is rejected. Terminal receipts are retained for 24 hours after completion or expiry.
+
 ### Reconcile a portable revision application
 
 The portable revision REST endpoints require administrator access and a stable issuer and subject from REST authentication. Read the effective active pin at `GET /api/admin/connectors/portable/{connector_id}/revision`. For a supported pin, it returns only `active_revision_id`, even when draft authoring is disabled or the connector is unpublished. The draft head is not the active pin.

@@ -46,9 +46,9 @@ from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRe
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
 
 from .portable_draft_contracts import (
-    DRAFT_HEAD_OUTPUT, DRAFT_PAGE_OUTPUT, RECEIPT_OUTPUT, REPORT_OUTPUT, SOURCE_GUIDANCE, SUBMIT_OUTPUT,
-    CreateDraftInput, ListDraftsInput, ReadDraftInput, SaveRevisionInput, SubmitRevisionInput, ValidateRevisionInput,
-    draft_head_result, draft_page_result, receipt_result, report_result, submit_result,
+    DRAFT_HEAD_OUTPUT, DRAFT_PAGE_OUTPUT, RECEIPT_OUTPUT, REPORT_OUTPUT, SOURCE_GUIDANCE,
+    CreateDraftInput, ListDraftsInput, ReadDraftInput, SaveRevisionInput, SubmissionPresentation, SubmitRevisionInput, ValidateRevisionInput,
+    draft_head_result, draft_page_result, receipt_result, report_result,
 )
 from .portable_draft_names import (
     CREATE_DRAFT, LIST_DRAFTS, PORTABLE_DRAFT_TOOL_NAMES, READ_DRAFT, SAVE_REVISION, SUBMIT_REVISION, VALIDATE_REVISION,
@@ -123,7 +123,10 @@ class PortableDraftAccess:
         )
         return AdministratorDraftAuthor(require_draft_author(caller, allow_local_development=self._allow_local_development))
 
-    async def _enabled(self) -> bool:
+    async def check_access(self) -> bool:
+        return self._has_author() and await self._read_enabled()
+
+    async def _read_enabled(self) -> bool:
         settings = self._settings()
         try:
             return await settings.read_portable_connectors_enabled()
@@ -131,6 +134,12 @@ class PortableDraftAccess:
             report_application_failure(
                 self._application_failures, ApplicationFailureKind.PORTABLE_DRAFT_SETTINGS, error, NoFailureContext(),
             )
+            raise
+
+    async def _enabled(self) -> bool:
+        try:
+            return await self._read_enabled()
+        except SettingsStorageUnavailable:
             return False
 
     async def discoverable(self) -> bool:
@@ -147,15 +156,16 @@ class PortableDraftAccess:
 
 
 class PortableDraftVisibility(Middleware):
-    def __init__(self, access: PortableDraftAccess) -> None:
+    def __init__(self, access: Callable[[], Awaitable[bool]], names: frozenset[str]) -> None:
         self._access = access
+        self._names = names
 
     async def on_list_tools(
         self, context: MiddlewareContext[ListToolsRequest], call_next: CallNext[ListToolsRequest, Sequence[Tool]],
     ) -> Sequence[Tool]:
         tools = await call_next(context)
-        visible = await self._access.discoverable()
-        return [tool for tool in tools if visible or tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
+        visible = await self._access()
+        return [tool for tool in tools if visible or tool.name not in self._names]
 
 
 class PortableDraftValidationRuntime:
@@ -255,6 +265,7 @@ def register_portable_drafts(
     settings: Callable[[], PortableDraftSettings], validation: PortableDraftValidationRuntime,
     administrator_authorized: Callable[[], bool], *,
     allow_local_development: bool, application_failures: SignalPublisher[ApplicationFailure],
+    submission_presentation: SubmissionPresentation,
 ) -> None:
     access = PortableDraftAccess(
         server, settings, administrator_authorized,
@@ -320,7 +331,7 @@ def register_portable_drafts(
             raise _rejected("portable_submission_unavailable", "Submission could not confirm the revision or its offline validation. Check service availability or validate the revision before retrying.", RetryAdvice.INSPECT_BEFORE_RETRY) from None
         except UnsupportedManagedManifest:
             operation_rejected_before_work()
-            raise _rejected("portable_submission_unsupported_manifest", "Submit a portable manifest with bounded display metadata. Version 1 has no HTTP targets; version 2 requires declared HTTP targets.", RetryAdvice.AFTER_CORRECTION) from None
+            raise _rejected("portable_submission_unsupported_manifest", "Submit a version 2 portable manifest with bounded display metadata and at most 16 HTTP targets.", RetryAdvice.AFTER_CORRECTION) from None
         except UnsupportedManagedConfiguration:
             operation_rejected_before_work()
             raise _rejected("portable_submission_unsupported_configuration", "Use a flat, closed configuration object with bounded noncredential string fields. Only titles, length bounds, and string enums are supported on fields.", RetryAdvice.AFTER_CORRECTION) from None
@@ -333,16 +344,16 @@ def register_portable_drafts(
             operation_rejected_before_work()
             raise _rejected("portable_submission_conflict", "This draft already has a different submitted revision. Only the original submitted revision can be resubmitted.", RetryAdvice.AFTER_CORRECTION) from None
         operation_completed()
-        return submit_result(result)
+        return await submission_presentation.render(result)
 
     tools = (
         PortableDraftTool(LIST_DRAFTS, "List shared portable connector drafts without source. Includes each head's authorship and last explicitly recorded validation status, if any. If next_after_draft_id is non-null, pass it as after_draft_id to see more.", ListDraftsInput, DRAFT_PAGE_OUTPUT.json_schema(), access, list_drafts),
         PortableDraftTool(READ_DRAFT, "Read the exact current source and metadata of an accessible draft. Use head_revision_id when saving against this source or validating or submitting this revision. Reading does not run source.", ReadDraftInput, DRAFT_HEAD_OUTPUT.json_schema(), access, read_draft),
         PortableDraftTool(CREATE_DRAFT, f"Create a portable connector draft shared with all instance administrators and save its first immutable revision. Saving does not run source or publish a tool. {SOURCE_GUIDANCE} See the SDK authoring guide at {PORTABLE_AUTHORING_GUIDE_URI}.", CreateDraftInput, RECEIPT_OUTPUT.json_schema(), access, create),
         PortableDraftTool(SAVE_REVISION, f"Save a complete replacement of a shared draft as an immutable revision. Use the exact current head as expected_revision_id; stale edits are rejected. Saving does not change a published connector. {SOURCE_GUIDANCE}", SaveRevisionInput, RECEIPT_OUTPUT.json_schema(), access, save),
-        PortableDraftTool(VALIDATE_REVISION, "Check an exact saved revision of an accessible draft, even if the head has moved. Records valid, invalid, or inconclusive for that revision and profile. Handler imports are advisory; no handler, configuration check, network request, or publication occurs.", ValidateRevisionInput, REPORT_OUTPUT.json_schema(), access, validate),
-        PortableDraftTool(SUBMIT_REVISION, "Submit an exact saved revision from a shared draft for offline validation and creation of an inactive managed connector. Repeating the same submission returns its original receipt without changing the connector; submitting a different revision of that draft conflicts. This does not publish or update a connector, or grant network access.", SubmitRevisionInput, SUBMIT_OUTPUT.json_schema(), access, submit),
+        PortableDraftTool(VALIDATE_REVISION, "Check an exact saved revision of an accessible draft, even if the head has moved. Checks the manifest and handler signatures and records valid, invalid, or inconclusive for that revision and profile. Handler imports are advisory; no handler, configuration check, network request, or publication occurs.", ValidateRevisionInput, REPORT_OUTPUT.json_schema(), access, validate),
+        PortableDraftTool(SUBMIT_REVISION, "Submit an exact saved revision from a shared draft for offline validation and creation of an inactive managed connector. Repeating the same submission returns its original receipt without changing the connector; submitting a different revision of that draft conflicts. This does not publish or update a connector, or grant network access." + submission_presentation.description_suffix, SubmitRevisionInput, submission_presentation.output_schema, access, submit),
     )
     for tool in tools:
         registrar.register_tool(tool, result_is_error=tool_result_is_error, operation_names=frozenset(), builtin_response=True)
-    server.add_middleware(PortableDraftVisibility(access))
+    server.add_middleware(PortableDraftVisibility(access.discoverable, PORTABLE_DRAFT_TOOL_NAMES))

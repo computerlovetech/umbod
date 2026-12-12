@@ -6,8 +6,8 @@ Use this format for connector source that can be exercised offline in CPython an
 
 - Import `Connector` from `umbod_sdk.connectors` and create a module-level connector. Supply `id`, `name`, `description`, `capability_description`, and `configuration`. Set `configuration` to a JSON Schema dictionary, not a Pydantic model. Declare only settings the handlers need.
 - Register one `@connector.configuration_check` and at least one `@connector.tool`. Give each tool a unique explicit `name`, a `description`, and an `input_schema` dictionary. Put public argument names, types, descriptions, and required fields in that schema. Use `output_schema` when declaring a contract for the tool's own result.
-- Accept `configuration` as an injected keyword wherever the handler needs settings. Do not expose it in the public tool schema. HTTP-enabled connectors also receive an injected `context`; follow the [portable HTTP reference](portable-http.md) for that format.
-- Export the contract using `connector.manifest()`, not `registration()`. Manifest version 1 applies without HTTP targets; a nonempty `http_targets` declaration opts into version 2. Portable manifests do not include prompts, resources, icons, or extensions.
+- Define the configuration check and every tool with `async def` at module level. Use only `@connector.configuration_check` or `@connector.tool(...)` on each handler; draft validation rejects additional decorators. Accept both injected keyword arguments, `configuration` and `context: HttpContext`, even when unused or entirely offline. Import `HttpContext` from `umbod_sdk.connectors.http`. Keep both arguments out of the public tool input schema.
+- Export the contract using `connector.manifest()`, not `registration()`. Only manifest version 2 is supported. Omit `http_targets` by default; this declares no targets. If a tool needs HTTP, declare its targets as described in the [portable HTTP reference](portable-http.md). Portable manifests do not include prompts, resources, icons, or extensions.
 
 ## Return a configuration check result
 
@@ -15,4 +15,4 @@ Import `ConfigurationCheckResult` from `umbod_sdk.connectors`. Return `Configura
 
 ## Verify offline
 
-Check that `manifest()` succeeds, is JSON-serializable, and describes the expected tools and schemas. Call the decorated handlers directly with controlled inputs and configuration to test their behavior; check both the configuration result's `valid` flag and any failure feedback. Manifest export does not validate individual invocations. Keep the connector independent of Umbod application internals and installed-plugin dependencies. Never use live credentials in a test.
+Check that `manifest()` succeeds, is JSON-serializable, and describes the expected tools and schemas. Await the decorated handlers directly with controlled inputs, `configuration`, and `context`. For offline handlers, pass an `HttpContext` with an async `dispatch` callback that fails the test on any request. Verify the configuration result's `valid` flag and any failure feedback. Manifest export does not validate individual invocations. Keep the connector independent of Umbod application internals and installed-plugin dependencies. Never use live credentials in a test.

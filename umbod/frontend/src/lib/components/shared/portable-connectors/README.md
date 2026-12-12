@@ -1,0 +1,13 @@
+---
+type: Software Module
+title: Portable connector setup presentation
+description: Host-independent presentation for a Portable HTTP setup review.
+---
+
+# Files
+
+- [Proposal](./HttpSetupProposal.svelte) — Shows connector identity, declared purpose, full destination and authentication.
+- [Status](./HttpSetupStatus.svelte) — Announces progress and outcomes with optional caller-provided recovery.
+- [Destination fields](./PortableHttpDestinationFields.svelte) — Shared origin and authentication controls for browser setup and administration editing.
+- [View contracts](./http-setup-presentation.ts) — Nonsecret view data and safe status copy.
+- [DOM test](./http-setup-presentation.dom.test.ts) — Standalone review and status rendering without workspace wiring.

@@ -10,6 +10,7 @@ from umbod.core.persistence import (
     Database,
     DatabaseSession,
     Equals,
+    InsertCommand,
     PersistenceBusyError,
     PersistenceDecodingError,
     PersistenceOperationError,
@@ -37,6 +38,7 @@ from .schema import (
     ManagedConnectorRow,
     ManagedReadinessKey,
     ManagedReadinessRow,
+    ManagedValues,
 )
 
 
@@ -60,7 +62,7 @@ class DatabaseManagedPortableReadinessStore:
         state = await _read_state(session, connector_id)
         return (
             state is not None and state.ready
-            and await _configuration_exists(session, connector_id)
+            and await configuration_exists(session, connector_id)
             and await _has_runtime_evidence(session, connector_id)
         )
 
@@ -70,7 +72,7 @@ class DatabaseManagedPortableReadinessStore:
 
     async def read_status(self, connector_id: UUID) -> SavedPortableReadiness:
         async with self._read_session() as session:
-            if not await _configuration_exists(session, connector_id):
+            if not await configuration_exists(session, connector_id):
                 return "not_configured"
             state = await _read_state(session, connector_id)
             if state is None:
@@ -118,7 +120,7 @@ class DatabaseManagedPortableReadinessStore:
                 state = await _read_state(session, connector_id)
                 if state is None or _decode_generation(state) != checked_generation:
                     return False
-                if not await _configuration_exists(session, connector_id) or not await _has_runtime_evidence(session, connector_id):
+                if not await configuration_exists(session, connector_id) or not await _has_runtime_evidence(session, connector_id):
                     return False
                 if not state.ready:
                     await _write_state(session, connector_id, checked_generation, ready=True)
@@ -163,6 +165,14 @@ async def replace_configuration_generation(session: DatabaseSession, connector_i
     await emit_discovery_change(session, connector_id)
 
 
+async def install_checked_empty_configuration(session: DatabaseSession, connector_id: UUID) -> None:
+    inserted = await session.insert(MANAGED_CONFIGURATION_TABLE, InsertCommand(row=ManagedConfigurationRow(
+        connector_id=str(connector_id), configuration=ManagedValues({}),
+    )))
+    if inserted:
+        await install_ready_generation(session, connector_id)
+
+
 async def install_ready_generation(session: DatabaseSession, connector_id: UUID) -> None:
     await _write_state(session, connector_id, uuid4(), ready=True)
 
@@ -186,7 +196,7 @@ async def _read_state(session: ReadSession, connector_id: UUID) -> ManagedReadin
     )
 
 
-async def _configuration_exists(session: ReadSession, connector_id: UUID) -> bool:
+async def configuration_exists(session: ReadSession, connector_id: UUID) -> bool:
     configuration = await session.find_one(
         MANAGED_CONFIGURATION_TABLE,
         Query(Equals(CONFIGURATION_CONNECTOR_ID, str(connector_id)), MANAGED_CONFIGURATION_KEY_PROJECTION, Unordered()),

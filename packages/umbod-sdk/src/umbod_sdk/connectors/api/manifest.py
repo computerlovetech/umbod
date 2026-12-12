@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from inspect import Signature
 from math import isfinite
 from typing import Any
 from urllib.parse import quote, unquote
@@ -16,32 +17,34 @@ from umbod_sdk.connectors.declaration import normalize_http_targets
 
 def validate_manifest_schemas(manifest: dict[str, Any]) -> dict[str, Any]:
     checked = _copy_json_object(manifest, "manifest", set())
-    reserved_parameters = _validate_manifest_version(checked)
+    version = checked.get("manifest_version")
+    if type(version) is not int or version != 2:
+        raise ValueError("manifest_version must be 2")
+    checked["http_targets"] = normalize_http_targets(checked.get("http_targets"))
     validate_capability_description(checked["capability_description"])
     _check_schema(checked["configuration_schema"], "configuration_schema")
     for tool in checked["tools"]:
         location = f"tool '{tool['operation_name']}'"
-        _check_tool_input_schema(tool["input_schema"], f"{location} input_schema", reserved_parameters)
+        _check_tool_input_schema(tool["input_schema"], f"{location} input_schema", ("configuration", "context"))
         if "output_schema" in tool:
             _check_schema(tool["output_schema"], f"{location} output_schema")
     return checked
 
 
-def _validate_manifest_version(manifest: dict[str, Any]) -> tuple[str, ...]:
-    version = manifest.get("manifest_version")
-    if type(version) is not int:
-        raise ValueError("manifest_version must be 1 or 2")
-    if version == 1:
-        if "http_targets" in manifest:
-            raise ValueError("manifest version 1 cannot declare http_targets")
-        return ("configuration",)
-    if version == 2:
-        targets = normalize_http_targets(manifest.get("http_targets", {}))
-        if not targets:
-            raise ValueError("manifest version 2 requires nonempty http_targets")
-        manifest["http_targets"] = targets
-        return ("configuration", "context")
-    raise ValueError("manifest_version must be 1 or 2")
+def validate_handler_signature(handler_id: str, parameters: Signature, schema: dict[str, Any]) -> None:
+    required = {"configuration", "context"}
+    declared: set[str] = set()
+    for part, unconditional in _argument_schemas(schema, handler_id):
+        declared.update(_schema_mapping(part, "properties"))
+        if isinstance(names := part.get("required"), list):
+            declared.update(names)
+            if unconditional:
+                required.update(names)
+    try:
+        parameters.bind_partial(**dict.fromkeys(required | declared))
+        parameters.bind(**dict.fromkeys(required))
+    except TypeError as error:
+        raise ValueError(f"invalid portable handler '{handler_id}' signature: {error}") from error
 
 
 def validate_tool_input_schema(schema: dict[str, Any], operation_name: str) -> dict[str, Any]:
@@ -55,22 +58,28 @@ def _check_tool_input_schema(
     schema: dict[str, Any], location: str, reserved_parameters: tuple[str, ...]
 ) -> None:
     _check_schema(schema, location)
-    specification = specification_with(schema["$schema"], default=DRAFT202012) if "$schema" in schema else DRAFT202012
-    root = specification.create_resource(schema)
-    registry: Registry[Any] = Registry()
-    pending = [(schema, registry.resolver_with_root(root))]
-    seen: set[int] = set()
-    while pending:
-        current, resolver = pending.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
+    for current, _ in _argument_schemas(schema, location):
         for name in reserved_parameters:
             if _declares_parameter(current, name):
                 raise ValueError(f"{location} cannot declare the reserved '{name}' parameter")
+
+
+def _argument_schemas(schema: dict[str, Any], location: str) -> Iterator[tuple[dict[str, Any], bool]]:
+    specification = specification_with(schema["$schema"], default=DRAFT202012) if "$schema" in schema else DRAFT202012
+    root = specification.create_resource(schema)
+    registry: Registry[Any] = Registry()
+    pending = [(schema, registry.resolver_with_root(root), True)]
+    seen: set[tuple[int, bool]] = set()
+    while pending:
+        current, resolver, unconditional = pending.pop()
+        key = (id(current), unconditional)
+        if key in seen:
+            continue
+        seen.add(key)
+        yield current, unconditional
         pending.extend(
-            (child, resolver.in_subresource(specification.create_resource(child)))
-            for child in _argument_subschemas(current)
+            (child, resolver.in_subresource(specification.create_resource(child)), unconditional and mandatory)
+            for child, mandatory in _argument_subschemas(current)
         )
         for keyword in ("$ref", "$dynamicRef", "$recursiveRef"):
             if keyword in current:
@@ -82,7 +91,7 @@ def _check_tool_input_schema(
                 if not isinstance(resolved.contents, (dict, bool)):
                     raise ValueError(f"{location} argument schema reference must resolve to a JSON Schema: {reference}")
                 if isinstance(resolved.contents, dict):
-                    pending.append((resolved.contents, resolved.resolver))
+                    pending.append((resolved.contents, resolved.resolver, unconditional))
 
 
 def _declares_parameter(schema: dict[str, Any], name: str) -> bool:
@@ -96,18 +105,18 @@ def _declares_parameter(schema: dict[str, Any], name: str) -> bool:
     return False
 
 
-def _argument_subschemas(schema: dict[str, Any]) -> Iterator[dict[str, Any]]:
+def _argument_subschemas(schema: dict[str, Any]) -> Iterator[tuple[dict[str, Any], bool]]:
     for keyword in ("allOf", "anyOf", "oneOf", "extends"):
         value = schema.get(keyword, [])
         if isinstance(value, list):
-            yield from (item for item in value if isinstance(item, dict))
+            yield from ((item, keyword == "allOf") for item in value if isinstance(item, dict))
         elif isinstance(value, dict):
-            yield value
+            yield value, False
     for keyword in ("if", "then", "else"):
         if keyword in schema and isinstance(schema[keyword], dict):
-            yield schema[keyword]
+            yield schema[keyword], False
     for keyword in ("dependentSchemas", "dependencies"):
-        yield from (item for item in _schema_mapping(schema, keyword).values() if isinstance(item, dict))
+        yield from ((item, False) for item in _schema_mapping(schema, keyword).values() if isinstance(item, dict))
 
 
 def _schema_mapping(schema: dict[str, Any], keyword: str) -> dict[str, Any]:

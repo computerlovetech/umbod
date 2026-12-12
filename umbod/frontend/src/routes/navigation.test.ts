@@ -5,7 +5,7 @@ import { load as loadLegacyTelemetry } from './(workspace)/getting-started/telem
 import { suppressesApplicationHeader } from '#lib/workspace/navigation.js';
 
 describe('workspace entry', () => {
-  test.each(['/admin', '/admin/(connector-workspace)/connectors', '/(workspace)/dashboard', '/(workspace)/settings/tokens', '/dashboard/preview'])('uses only the route shell for %s', (routeId: string): void => {
+  test.each(['/admin', '/admin/(connector-workspace)/connectors', '/(workspace)/dashboard', '/(workspace)/settings/tokens', '/dashboard/preview', '/setup/[setupId]'])('uses only the route shell for %s', (routeId: string): void => {
     expect(suppressesApplicationHeader(routeId, '/example')).toBe(true);
   });
 

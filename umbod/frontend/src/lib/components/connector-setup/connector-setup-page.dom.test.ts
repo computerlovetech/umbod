@@ -1,0 +1,293 @@
+import { mount, tick, unmount } from 'svelte';
+import { afterEach, expect, test, vi } from 'vitest';
+import type { HttpSetupReview } from '#lib/admin/portable-connectors/domain/http-setup.js';
+import type { HttpSetup, HttpSetupResult } from '#lib/admin/portable-connectors/http-setup-port.js';
+import ConnectorSetupPage from './ConnectorSetupPage.svelte';
+import { HttpSetupState } from './http-setup-state.svelte.js';
+
+const id = 'c512de22-f875-4883-95b3-d68b6f93e7cb';
+const connectorId = 'cf32c49b-75ad-4109-a3d5-f13eff60b20e';
+const openConnector = vi.fn<(connectorId: string) => void>();
+const ready = { status: 'ready', connector_id: connectorId } as const;
+const origin = 'https://listings.example';
+const corrected = 'https://new-listings.example';
+const secret = 'unique-test-bearer';
+let rendered: ReturnType<typeof mount> | undefined;
+
+function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds = 60_000): HttpSetupResult {
+  return { kind: 'review', review: {
+    status: 'waiting_for_user', connector_id: connectorId, connector_name: 'Listings <b>catalogue</b>',
+    active_revision_id: 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf', target_id: 'listings', description: '<img src="local"> Get listings',
+    origin, authentication_type: authenticationType, expires_at: new Date(Date.now() + milliseconds).toISOString()
+  } };
+}
+
+function outcome(review: HttpSetupReview): HttpSetupResult { return { kind: 'review', review }; }
+
+function show(overrides: Partial<HttpSetup>, setupId: string | null = id): void {
+  const unexpected = (): never => { throw new Error('Unexpected request'); };
+  const api: HttpSetup = { get: unexpected, approve: unexpected, cancel: unexpected, ...overrides };
+  rendered = mount(ConnectorSetupPage, {
+    target: document.body,
+    props: { state: new HttpSetupState(setupId ?? undefined, api, openConnector) }
+  });
+}
+
+function control<T extends Element>(selector: string): T {
+  const result = document.querySelector<T>(selector);
+  if (!result) throw new Error(`Missing ${selector}`);
+  return result;
+}
+
+function button(label: string): HTMLButtonElement {
+  const result = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent.trim() === label);
+  if (!result) throw new Error(`Missing button: ${label}`);
+  return result;
+}
+
+async function change(selector: string, value: string): Promise<void> {
+  const field = control<HTMLInputElement>(selector);
+  field.value = value;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+}
+
+async function chooseAuthentication(label: string): Promise<void> {
+  control<HTMLButtonElement>('[role="combobox"]').click();
+  await tick();
+  const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((candidate) => candidate.textContent.trim() === label);
+  if (!option) throw new Error(`Missing option: ${label}`);
+  option.click();
+  await tick();
+}
+
+function submit(form = control('form')): void {
+  form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+}
+
+async function shows(copy: string): Promise<void> {
+  await vi.waitFor(() => expect(document.body.textContent).toContain(copy));
+}
+
+afterEach(async (): Promise<void> => {
+  if (rendered) await unmount(rendered);
+  rendered = undefined;
+  openConnector.mockClear();
+  document.body.replaceChildren();
+  vi.useRealTimers();
+});
+
+test('authorizes before displaying review, treats authored content as text and saves no-auth only after approval', async (): Promise<void> => {
+  const access = Promise.withResolvers<HttpSetupResult>();
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue(outcome(ready));
+  show({ get: () => access.promise, approve });
+  expect(document.body.textContent).toContain('Loading connector setup');
+  expect(document.querySelector('form')).toBeNull();
+  access.resolve(waiting('none'));
+  await shows('Listings <b>catalogue</b>');
+  expect(document.querySelector('.proposal img, b, input[type="password"]')).toBeNull();
+  const details = control<HTMLDetailsElement>('details');
+  expect(details.open).toBe(false);
+  expect(details.querySelector('summary')?.textContent).toBe('Connector details');
+  expect(details.textContent).toContain('d1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf');
+  expect(document.body.textContent).toContain('Agent proposal · service not verified');
+  expect(document.body.textContent).toContain('<img src="local"> Get listings');
+  expect(control<HTMLInputElement>('input[type="url"]').value).toBe(origin);
+  expect(approve).not.toHaveBeenCalled();
+
+  button('Save connection').click();
+  await shows('Opening connector');
+  expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { origin, authentication_type: 'none' }, expect.any(AbortSignal));
+  expect(document.body.textContent).not.toContain('Connection saved');
+  expect(document.querySelector('form')).toBeNull();
+});
+
+test('clears credentials on destination and authentication edits and sends only the newly entered token once', async (): Promise<void> => {
+  const write = Promise.withResolvers<HttpSetupResult>();
+  const approve = vi.fn<HttpSetup['approve']>(() => write.promise);
+  show({ get: () => Promise.resolve(waiting()), approve });
+  await shows('Save connection');
+  const password = 'input[type="password"]';
+  expect(control<HTMLInputElement>(password).value).toBe('');
+  await change(password, 'previous-token');
+  await change('input[type="url"]', 'https://NEW-LISTINGS.example/');
+  expect(control<HTMLInputElement>(password).value).toBe('');
+  expect(document.body.textContent).toContain(`Bearer token destination: ${corrected}`);
+  submit();
+  await shows('Enter a valid bearer token');
+  expect(approve).not.toHaveBeenCalled();
+  await change(password, 'another-token');
+  await chooseAuthentication('No authentication');
+  expect(document.querySelector(password)).toBeNull();
+  await chooseAuthentication('Bearer token');
+  expect(control<HTMLInputElement>(password).value).toBe('');
+  await change(password, secret);
+
+  const form = control('form');
+  submit(form);
+  submit(form);
+  await shows('Saving connection');
+  expect(document.querySelector(password)).toBeNull();
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, {
+    origin: corrected, authentication_type: 'bearer', bearer_token: secret
+  }, expect.any(AbortSignal));
+
+  expect(openConnector).not.toHaveBeenCalled();
+  write.resolve(outcome(ready));
+  await shows('Opening connector');
+  expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
+  expect(document.documentElement.outerHTML).not.toContain(secret);
+  expect(window.location.href).not.toContain(secret);
+  expect(localStorage.length + sessionStorage.length).toBe(0);
+});
+
+test('clears the draft on cancel without saving and displays the authoritative outcome', async (): Promise<void> => {
+  const pending = Promise.withResolvers<HttpSetupResult>();
+  const cancel = vi.fn<HttpSetup['cancel']>(() => pending.promise);
+  const approve = vi.fn<HttpSetup['approve']>();
+  show({ get: () => Promise.resolve(waiting()), approve, cancel });
+  await shows('Cancel setup');
+  await change('input[type="password"]', secret);
+  button('Cancel setup').click();
+  await shows('Cancelling setup');
+  expect(document.querySelector('form')).toBeNull();
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(id, expect.any(AbortSignal));
+  expect(approve).not.toHaveBeenCalled();
+  pending.resolve(outcome({ status: 'needs_attention', reason: 'cancelled' }));
+  await shows('This setup was cancelled');
+  expect(openConnector).not.toHaveBeenCalled();
+});
+
+test('reopening a saved setup opens its connector without another write', async (): Promise<void> => {
+  show({ get: () => Promise.resolve(outcome(ready)) });
+  await shows('Opening connector');
+  expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
+  expect(document.querySelector('form')).toBeNull();
+});
+
+test('re-reads after an uncertain save and blocks all writes while the read outcome is unknown', async (): Promise<void> => {
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'unknown' });
+  const get = vi.fn<HttpSetup['get']>()
+    .mockResolvedValueOnce(waiting())
+    .mockResolvedValueOnce({ kind: 'unknown' })
+    .mockResolvedValueOnce(outcome(ready));
+  show({ get, approve });
+  await shows('Save connection');
+  await change('input[type="password"]', secret);
+  submit();
+  await shows('Could not confirm the setup status');
+  expect(document.querySelector('form')).toBeNull();
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).not.toContain(secret);
+
+  button('Check status').click();
+  await shows('Opening connector');
+  expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
+  expect(get).toHaveBeenCalledTimes(3);
+  expect(approve).toHaveBeenCalledTimes(1);
+});
+
+test('requires a new token when an uncertain save is verified to still be pending', async (): Promise<void> => {
+  const read = Promise.withResolvers<HttpSetupResult>();
+  const get = vi.fn<HttpSetup['get']>().mockResolvedValueOnce(waiting('none')).mockReturnValueOnce(read.promise);
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'unknown' });
+  show({ get, approve });
+  await shows('Save connection');
+  await change('input[type="url"]', corrected);
+  await chooseAuthentication('Bearer token');
+  await change('input[type="password"]', secret);
+  submit();
+  await shows('Checking the setup outcome');
+  read.resolve(waiting('none'));
+  await shows('The save was not confirmed');
+  expect(control<HTMLInputElement>('input[type="url"]').value).toBe(corrected);
+  expect(control<HTMLInputElement>('input[type="password"]').value).toBe('');
+  expect(approve).toHaveBeenCalledTimes(1);
+});
+
+test('a failed runtime check keeps the review open without retaining the token or navigating', async (): Promise<void> => {
+  show({ get: () => Promise.resolve(waiting()), approve: () => Promise.resolve({ kind: 'configuration_failed' }) });
+  await shows('Save connection');
+  await change('input[type="password"]', secret);
+  submit();
+  await shows('Nothing was saved. Umbod could not validate');
+  expect(control<HTMLInputElement>('input[type="password"]').value).toBe('');
+  expect(openConnector).not.toHaveBeenCalled();
+});
+
+test('shows safe field errors and clears the submitted token when approval is rejected', async (): Promise<void> => {
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: ['bearer_token'] });
+  show({ get: () => Promise.resolve(waiting()), approve });
+  await shows('Save connection');
+  await change('input[type="password"]', secret);
+  submit();
+  await shows('The connection was not saved');
+  const token = control<HTMLInputElement>('input[type="password"]');
+  expect(token.value).toBe('');
+  expect(token.getAttribute('aria-invalid')).toBe('true');
+  expect(document.body.textContent).not.toContain(secret);
+});
+
+test('clears the draft at the approval deadline and reads the expired status without writing', async (): Promise<void> => {
+  vi.useFakeTimers();
+  const get = vi.fn<HttpSetup['get']>()
+    .mockResolvedValueOnce(waiting('bearer', 1000))
+    .mockResolvedValueOnce(outcome({ status: 'needs_attention', reason: 'expired' }));
+  const approve = vi.fn<HttpSetup['approve']>();
+  show({ get, approve });
+  await shows('Save connection');
+  await change('input[type="password"]', secret);
+  await vi.advanceTimersByTimeAsync(1000);
+  await tick();
+  expect(document.querySelector('form')).toBeNull();
+  expect(document.body.textContent).toContain('This link expired');
+  expect(approve).not.toHaveBeenCalled();
+});
+
+test('removes previously visible review details when a write discovers access loss', async (): Promise<void> => {
+  show({ get: () => Promise.resolve(waiting()), approve: () => Promise.resolve({ kind: 'unavailable' }) });
+  await shows('Save connection');
+  await change('input[type="password"]', secret);
+  submit();
+  await shows('This setup link is unavailable');
+  expect(document.querySelector('form')).toBeNull();
+  expect(document.body.textContent).not.toContain('Listings');
+});
+
+test('does not request protected details for a malformed link', async (): Promise<void> => {
+  const get = vi.fn<HttpSetup['get']>();
+  show({ get }, null);
+  await shows('This setup link is unavailable');
+  expect(document.querySelector('form')).toBeNull();
+  expect(get).not.toHaveBeenCalled();
+});
+
+test('clears unsaved input when the document is put aside and re-reads on restoration', async (): Promise<void> => {
+  const get = vi.fn<HttpSetup['get']>(() => Promise.resolve(waiting()));
+  show({ get });
+  await shows('Save connection');
+  await change('input[type="password"]', secret);
+  window.dispatchEvent(new Event('pagehide'));
+  expect(document.querySelector('form')).toBeNull();
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  await shows('Save connection');
+  expect(control<HTMLInputElement>('input[type="password"]').value).toBe('');
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+test('on disposal aborts outstanding work and ignores its eventual result', async (): Promise<void> => {
+  const reply = Promise.withResolvers<HttpSetupResult>();
+  const get = vi.fn<HttpSetup['get']>(() => reply.promise);
+  show({ get });
+  await shows('Loading connector setup');
+  const signal = get.mock.calls[0]?.[1];
+  expect(signal?.aborted).toBe(false);
+  if (!rendered) throw new Error('Setup was not mounted');
+  await unmount(rendered);
+  rendered = undefined;
+  expect(signal?.aborted).toBe(true);
+  reply.resolve(waiting());
+  await tick();
+  expect(document.body.textContent).not.toContain('Listings');
+});

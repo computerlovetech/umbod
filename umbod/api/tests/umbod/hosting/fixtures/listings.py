@@ -1,0 +1,25 @@
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector
+from umbod_sdk.connectors.http import HttpContext
+
+
+connector = Connector(
+    id="listings",
+    name="Listings",
+    description="Find available listings.",
+    capability_description="Read available listings.",
+    configuration={"type": "object", "properties": {}, "additionalProperties": False},
+    http_targets={"listings": "Read available listings"},
+)
+
+
+@connector.configuration_check
+async def check(*, configuration: dict[str, str], context: HttpContext) -> ConfigurationCheckResult:
+    return ConfigurationCheckResult.valid()
+
+
+@connector.tool(name="search", description="Find listings.", input_schema={"type": "object"})
+async def search(*, configuration: dict[str, str], context: HttpContext) -> dict[str, object]:
+    return await context.request(
+        "listings", path=["listings"], query=[],
+        response_schema={"type": "array", "items": {"type": "string"}},
+    )

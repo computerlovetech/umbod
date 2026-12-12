@@ -219,7 +219,7 @@ def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRe
     if metadata != (
         expected.manifest_version, expected.connector_id, expected.display_name, expected.description,
         expected.capability_description,
-    ) or manifest.get("http_targets"):
+    ) or manifest["http_targets"]:
         return False
     if json_snapshot(manifest["configuration_schema"]) != json_snapshot(loads(expected.configuration_schema_json)):
         return False

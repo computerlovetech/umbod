@@ -83,8 +83,9 @@ class Connector:
             raise ValueError("connector requires a configuration check")
         if not self._tool_manifests:
             raise ValueError("portable connector requires at least one tool")
-        manifest = {
-            "manifest_version": 1,
+        return {
+            "manifest_version": 2,
+            "http_targets": dict(self._http_targets),
             "connector_id": self.id,
             "display_name": self.name,
             "description": self.description,
@@ -93,10 +94,6 @@ class Connector:
             "configuration_check_handler_id": "configuration_check",
             "tools": list(self._tool_manifests.values()),
         }
-        if self._http_targets:
-            manifest["manifest_version"] = 2
-            manifest["http_targets"] = dict(self._http_targets)
-        return manifest
 
     def _handler(self, handler_id: str) -> Callable[..., object]:
         return self._handlers[handler_id]

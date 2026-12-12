@@ -172,8 +172,8 @@ def _portable_admin(
     operation_names = (operation_name, additional_operation) if additional_operation else (operation_name,)
     snapshot = inactive_connector_snapshot(
         ValidatedManifestSnapshot(
-            manifest_version=2 if http_targets else manifest["manifest_version"],
-            http_targets=http_targets if http_targets is not None else manifest.get("http_targets", {}),
+            manifest_version=manifest["manifest_version"],
+            http_targets=http_targets if http_targets is not None else manifest["http_targets"],
             connector_id=manifest["connector_id"],
             display_name=manifest["display_name"],
             description=manifest["description"],
@@ -196,10 +196,8 @@ def _portable_admin(
         check_body,
     ).replace('name="probe"', f'name="{operation_name}"')
     if http_targets:
-        source = "from umbod_sdk.connectors.http import HttpContext\n" + source.replace(
-            "    configuration={", f"    http_targets={http_targets!r},\n    configuration={{",
-        ).replace(
-            "(*, configuration: dict[str, str])", "(*, configuration: dict[str, str], context: HttpContext)",
+        source = source.replace(
+            "http_targets={}", f"http_targets={http_targets!r}",
         )
     if unsupported_output_schema:
         source = source.replace('    name="probe",', '    name="probe",\n    output_schema={"type": "string", "pattern": "^probe$"},')

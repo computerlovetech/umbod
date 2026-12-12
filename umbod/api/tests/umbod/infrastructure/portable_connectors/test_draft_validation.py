@@ -210,7 +210,7 @@ async def test_output_schema_survives_offline_manifest_validation(
     tool = next(tool for tool in result.manifest.tools if tool.operation_name == "read")
     output = AbsentOutputSchema(state="absent") if expected is None else DeclaredOutputSchema(state="declared", json_schema=expected)
     assert tool.output_schema == output
-    assert validator.profile_id.endswith("-rules-2")
+    assert validator.profile_id.endswith("-rules-3")
 
 
 @pytest.mark.parametrize(
@@ -230,6 +230,70 @@ async def test_invalid_or_oversized_output_schema_is_not_silently_dropped(
     assert result.status == expected_status
 
 
+@pytest.mark.parametrize("handler", ["check", "hallo_world"])
+@pytest.mark.parametrize(
+    "signature",
+    [
+        "def {handler}(*, configuration: dict[str, str], context: HttpContext)",
+        "async def {handler}(*, configuration: dict[str, str])",
+        "async def {handler}(*, context: HttpContext)",
+        "async def {handler}(*, configuration: dict[str, str], context: HttpContext, extra: str)",
+    ],
+    ids=["synchronous", "missing-context", "missing-configuration", "extra-required"],
+)
+async def test_draft_worker_rejects_incompatible_offline_handlers_without_execution(
+    validator: MontyDraftSourceValidator, handler: str, signature: str,
+) -> None:
+    source = (_FIXTURES / "hallo_world.py").read_text(encoding="utf-8")
+    incompatible = source.replace(
+        f"async def {handler}(*, configuration: dict[str, str], context: HttpContext)",
+        signature.format(handler=handler),
+    )
+
+    result = await validator.validate(incompatible)
+
+    assert not isinstance(result, ValidatedSource)
+    assert result.status == "invalid"
+    assert result.diagnostics[0].code == "invalid_handler_signature"
+    assert result.checks.handler_execution == "not_checked"
+
+
+async def test_draft_rejects_decorators_that_replace_the_registered_handler(
+    validator: MontyDraftSourceValidator, connector_source: str,
+) -> None:
+    source = connector_source.replace(
+        "@connector.configuration_check",
+        "def replace_handler(handler: object) -> object:\n"
+        "    async def replacement(*, configuration: dict) -> object:\n"
+        "        return ConfigurationCheckResult.valid()\n"
+        "    return replacement\n\n"
+        "@connector.configuration_check\n@replace_handler",
+    )
+
+    result = await validator.validate(source)
+
+    assert result.status == "invalid"
+    assert result.diagnostics[0].code == "invalid_handler_signature"
+
+
+async def test_http_draft_with_a_legacy_check_reports_the_handler_without_executing_it(
+    validator: MontyDraftSourceValidator, connector_source: str,
+) -> None:
+    source = connector_source.replace(
+        "async def check(*, configuration: dict[str, str], context: HttpContext)",
+        "async def check(*, configuration: dict[str, str])",
+    )
+
+    result = await validator.validate(source)
+
+    assert result.status == "invalid"
+    diagnostic, = result.diagnostics
+    assert diagnostic.code == "invalid_handler_signature"
+    assert "context" in diagnostic.action
+    assert source.splitlines()[diagnostic.positions[0].line - 1].startswith("async def check(")
+    assert result.checks.handler_execution == "not_checked"
+
+
 async def test_catalog_configuration_probe_is_valid_without_running_its_handlers(
     author_drafts: PortableConnectorDrafts, validation: PortableDraftValidation,
 ) -> None:
@@ -242,14 +306,18 @@ async def test_catalog_configuration_probe_is_valid_without_running_its_handlers
     assert not report.outcome.diagnostics
 
 
+@pytest.mark.parametrize(
+    "fixture_name, targets",
+    [("hallo_world.py", {}), ("issue_tracker.py", {"tracker": "Read and create project issues"})],
+)
 async def test_offline_manifest_validation_preserves_declared_http_targets(
-    validator: MontyDraftSourceValidator, connector_source: str,
+    validator: MontyDraftSourceValidator, fixture_name: str, targets: dict[str, str],
 ) -> None:
-    result = await validator.validate(connector_source)
+    result = await validator.validate((_FIXTURES / fixture_name).read_text(encoding="utf-8"))
 
     assert isinstance(result, ValidatedSource)
     assert result.manifest.manifest_version == 2
-    assert result.manifest.http_targets == {"tracker": "Read and create project issues"}
+    assert result.manifest.http_targets == targets
     assert result.checks.handler_execution == "not_checked"
 
 

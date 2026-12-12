@@ -78,7 +78,7 @@ class ValidatedToolSnapshot(Model):
 class ValidatedManifestSnapshot(Model):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    manifest_version: Literal[1, 2]
+    manifest_version: Literal[2]
     connector_id: str
     display_name: str
     description: str

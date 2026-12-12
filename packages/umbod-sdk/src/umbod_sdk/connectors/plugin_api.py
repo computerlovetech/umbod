@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping
 from functools import partial
+from inspect import iscoroutinefunction, signature
 from pathlib import Path
 from typing import Any, TypedDict, Unpack, cast, overload
 
@@ -13,7 +14,7 @@ from umbod_sdk.connectors.api.definition import (
     resource_decorator,
     tool_decorator,
 )
-from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
+from umbod_sdk.connectors.api.manifest import validate_handler_signature, validate_manifest_schemas
 from umbod_sdk.connectors.api.registration import connector_registration
 from umbod_sdk.connectors.declaration import Connector as ConnectorDeclaration
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
@@ -95,11 +96,13 @@ class _ValidConfigurationCheckResultDescriptor:
     ) -> bool: ...
 
     def __get__(
-        self, instance: ConfigurationCheckResult | None, owner: type[ConfigurationCheckResult]
+        self, instance: object, owner: type[ConfigurationCheckResult]
     ) -> bool | Callable[[], ConfigurationCheckResult]:
-        if instance is not None:
-            return instance.__dict__["valid"]
-        return partial(_valid_configuration_check_result, owner)
+        if instance is None:
+            return partial(_valid_configuration_check_result, owner)
+        if not isinstance(instance, ConfigurationCheckResult):
+            raise TypeError("Expected a configuration check result")
+        return instance.__dict__["valid"]
 
 
 ConfigurationCheckResult.valid = _ValidConfigurationCheckResultDescriptor()
@@ -256,7 +259,17 @@ class ConnectorFacade(_ConnectorMetadataMixin):
         return tool_decorator(self._definition, description=description, options=options)
 
     def manifest(self) -> dict[str, Any]:
-        return validate_manifest_schemas(super().manifest())
+        manifest = validate_manifest_schemas(super().manifest())
+        self._validate_handler(manifest["configuration_check_handler_id"], {})
+        for tool in manifest["tools"]:
+            self._validate_handler(tool["handler_id"], tool["input_schema"])
+        return manifest
+
+    def _validate_handler(self, handler_id: str, schema: dict[str, Any]) -> None:
+        handler = self._handler(handler_id)
+        if not iscoroutinefunction(handler):
+            raise ValueError(f"portable handler '{handler_id}' must be async")
+        validate_handler_signature(handler_id, signature(handler, follow_wrapped=False), schema)
 
     def prompt(self, **options: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         return prompt_decorator(self._trusted_definition(), options=options)

@@ -42,7 +42,8 @@ class ReadinessScenario:
             PortableToolDescription(operation_name="probe", description="Probe", input_schema={"type": "object"}),
         ))
         self.manifest: PortableManifest = {
-            "manifest_version": 1,
+            "manifest_version": 2,
+            "http_targets": {},
             "connector_id": "manifest-identity",
             "display_name": "Probe",
             "description": "Portable probe",
@@ -137,13 +138,21 @@ async def test_readiness_checks_explicit_empty_configuration_with_no_http_grants
 
 
 @pytest.mark.asyncio
-async def test_v2_readiness_requires_exact_pinned_targets_and_checks_without_http_access() -> None:
+async def test_readiness_rejects_v1_without_running_configuration_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    scenario = ReadinessScenario()
+    monkeypatch.setitem(scenario.manifest, "manifest_version", 1)
+
+    assert await scenario.service().recheck(scenario.connector_id) == "not_ready"
+    assert scenario.checks == []
+
+
+@pytest.mark.asyncio
+async def test_readiness_requires_exact_pinned_targets_and_checks_without_http_access() -> None:
     scenario = ReadinessScenario()
     scenario.http_targets = (ManagedHttpTargetDeclaration(target_id="tracker", description="Read tracker"),)
     service = scenario.service()
 
     assert await service.recheck(scenario.connector_id) == "not_ready"
-    scenario.manifest["manifest_version"] = 2
     scenario.manifest["http_targets"] = {"tracker": "Different purpose"}
     assert await service.recheck(scenario.connector_id) == "not_ready"
     assert scenario.checks == []
@@ -193,14 +202,13 @@ async def test_unaddressable_catalog_cannot_prepare_guest_source(operation_name:
     assert scenario.checks == []
 
 
-@pytest.mark.parametrize("mismatch", ["version", "name", "description", "schema"])
+@pytest.mark.parametrize("mismatch", ["targets", "name", "description", "schema"])
 @pytest.mark.asyncio
 async def test_prepared_manifest_must_match_supported_pinned_tool_catalog(mismatch: str) -> None:
     scenario = ReadinessScenario()
     tool = scenario.manifest["tools"][0]
     match mismatch:
-        case "version":
-            scenario.manifest["manifest_version"] = 2
+        case "targets":
             scenario.manifest["http_targets"] = {"tracker": "Read issues"}
         case "name":
             tool["operation_name"] = "other"

@@ -81,6 +81,8 @@ from umbod.rest.connectors.portable import (
 )
 from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
 from umbod.rest.connectors.portable.runtime import open_admin_portable_runtime
+from umbod.rest.connectors.portable.setup_privacy import SetupPrivacyMiddleware
+from umbod.rest.connectors.portable.setup_routes import router as http_setup_router
 from umbod.rest.system.routes import health
 from umbod.rest.system.schemas import HealthResponse
 from umbod.rest.telemetry_analytics import personal_router as personal_telemetry_analytics_router
@@ -213,6 +215,8 @@ def _mount_admin_app(
     admin_router.include_router(instance_configuration_router)
     admin_router.include_router(system_settings_router)
     admin_router.include_router(portable_connector_router)
+    if settings.mcp.packaged_local_mode:
+        admin_router.include_router(http_setup_router)
     filesystem_routes = filesystem.admin_route_descriptions().routes
     admin_app = SubApiAppFactory(
         title="umbod-admin-api", router=admin_router,
@@ -506,4 +510,5 @@ def _assemble_application(
     ])
     app.add_middleware(PersonalOAuthQueryRedactionMiddleware)
     app.add_middleware(InstallClaimQueryRedactionMiddleware)
+    app.add_middleware(SetupPrivacyMiddleware)
     return app

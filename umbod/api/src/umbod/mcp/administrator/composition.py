@@ -10,6 +10,7 @@ from fastmcp.server.dependencies import get_access_token
 from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.activation.factories import create_capability_activation_store
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
 from umbod.core.administrator import (
     AdministratorAccess,
     AdministratorChanges,
@@ -40,6 +41,8 @@ from umbod.core.connectors.portable.draft_validation import PortableDraftValidat
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
 from umbod.core.connectors.portable.drafts import DatabaseDraftStore, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
+from umbod.core.connectors.portable.setup import HttpSetupService, utc_now
 from umbod.core.diagnostics import ApplicationFailure
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
@@ -66,8 +69,13 @@ from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.infrastructure import create_filesystem_namespace_management, open_portable_draft_validator
 from umbod.config.connector_encryption import ConnectorCiphers
+from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.elicitation import McpConfirmation
-from umbod.mcp.portable_drafts import PortableDraftValidationRuntime, register_portable_drafts
+from umbod.mcp.portable_draft_contracts import STANDARD_SUBMISSION
+from umbod.mcp.portable_drafts import PortableDraftAccess, PortableDraftValidationRuntime, register_portable_drafts
+from umbod.mcp.connector_setup import register_connector_setup
+from umbod.mcp.connector_setup_operations import ConnectorSetupOperations
+from umbod.mcp.portable_setup_submission import local_submission_presentation
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.tools import McpObservedToolRegistrar
@@ -133,6 +141,27 @@ def _draft_administrator_is_authorized(settings: MCPAppSettings) -> bool:
     )
 
 
+def _local_setup_enabled(settings: MCPAppSettings, server: FastMCP) -> bool:
+    return (
+        settings.mcp.packaged_local_mode and settings.mcp_administrator.hosting == "shared"
+        and local_development_identity_enabled(settings) and settings.mcp.auth_mode == "single_test_user"
+        and type(server.auth) is SingleTestUserOAuthProvider
+    )
+
+
+def _local_setup_administrator_is_authorized(settings: MCPAppSettings, server: FastMCP) -> bool:
+    if not _local_setup_enabled(settings, server):
+        return False
+    token = get_access_token()
+    auth = settings.admin_authentication
+    return (
+        auth.simulated_admin and token is not None
+        and token.claims.get("iss") == LOCAL_DEVELOPMENT_ISSUER
+        and token.claims.get("sub") == auth.simulated_user_id
+        and _draft_administrator_is_authorized(settings)
+    )
+
+
 async def register_configured_administrator_tools(
     server: FastMCP,
     publisher: McpInvocationPublisher,
@@ -159,13 +188,31 @@ async def register_configured_administrator_tools(
         build_validation=partial(_build_portable_draft_validation, database),
         application_failures=application_failures,
     )
+    draft_settings = partial(create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings))
+    submission_presentation = STANDARD_SUBMISSION
+    if _local_setup_enabled(settings, server):
+        http_store = DatabasePortableHttpAuthenticationStore(
+            database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
+        )
+        setup_access = PortableDraftAccess(
+            server, draft_settings, partial(_local_setup_administrator_is_authorized, settings, server),
+            allow_local_development=True, application_failures=application_failures,
+        )
+        http_setup = HttpSetupService(database, http_store, clock=utc_now)
+        setup = ConnectorSetupOperations(
+            prepare_portable_http=http_setup.prepare,
+            read_setup=http_setup.status_by_id,
+            recover_setup=http_setup.status_by_key,
+        )
+        register_connector_setup(
+            server, registrar, setup_access, setup.prepare, setup.status, settings.endpoints.site_base_url,
+        )
+        submission_presentation = local_submission_presentation(database, http_store)
     register_portable_drafts(
-        server, registrar, database,
-        partial(create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings)),
-        draft_validation,
+        server, registrar, database, draft_settings, draft_validation,
         partial(_draft_administrator_is_authorized, settings),
         allow_local_development=local_development_identity_enabled(settings),
-        application_failures=application_failures,
+        application_failures=application_failures, submission_presentation=submission_presentation,
     )
     return draft_validation
 

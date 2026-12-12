@@ -7,6 +7,7 @@ description: "Reusable and actor-owned Svelte presentation and interaction modul
 # Files
 
 - [admin/](./admin/README.md) — Administration workspaces, permissions and shared controls.
+- [Connector setup](./connector-setup/README.md) — Browser-only approval and recovery for a Portable connector handoff.
 - [Workspace frame](./workspace/README.md) — Route-group-owned sidebar, profile access and scoped page lifetimes.
 - [Dashboard and Connectors](./dashboard/README.md) — Account-scoped Dashboard composition, catalogue workspace, and standalone design preview.
 - [feedback/](./feedback/) — Toast presentation and state.
@@ -19,7 +20,7 @@ description: "Reusable and actor-owned Svelte presentation and interaction modul
 - [personal-connections](./personal-connections/README.md) — Owner-scoped connection controls.
 - [shared](./shared/README.md) — Actor-independent presentation.
 
-# Context not available from the code
+# Architecture
 
 - [ADR-007: Actor-Specific Composition](../../../../project/architecture-records/ADR-007-actor-specific-ui-composition.md) — Shared mechanics and actor-owned presentation boundaries.
 - [Semantic theme](../styles/admin.css) — Palette derived from the website and documentation; retain intentional vendor logo colours.

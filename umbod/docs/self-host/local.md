@@ -25,6 +25,14 @@ To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the M
 
 On a fresh `umbod local serve` instance, filesystem access over MCP, portable connector authoring, and agent diagnostic reporting are on by default. You can turn each off in **Administration → System settings**. Turning off authoring does not unpublish connectors, and diagnostic reporting does not enable telemetry.
 
+### Finish a portable connector setup
+
+After submitting a portable connector, your agent can give you a **Finish connector setup** link for each unconfigured HTTP target. Open it in the local workspace, check the exact HTTPS destination, and correct it if necessary. Choose **No authentication** or enter a **Bearer token** directly in Umbod. Never paste the token into chat or connector source.
+
+Choose **Save connection** to open the connector in Administration. When there are no other configuration fields, Umbod checks and saves the default configuration if it has not already been set. Once all targets and settings are configured, you can choose **Publish**. Saving does not test the service, publish the connector, or grant access to its tools. For an existing binding, change or remove credentials in **Administration → Connectors → Configuration**.
+
+The link expires after 15 minutes. Closing it leaves the request pending; **Cancel setup** prevents later approval. If another edit changes the target, review the current configuration before requesting another link. Local mode trusts processes on your computer, so use it only on a trusted workstation.
+
 ## Run one Docker container
 
 Use Docker Engine 28 or later, or Docker Desktop with an equivalent engine. This command pulls the nightly image from GitHub Container Registry and starts the single-user workspace, API, and MCP endpoint in Local mode. No source checkout, Compose, or separate database is needed.

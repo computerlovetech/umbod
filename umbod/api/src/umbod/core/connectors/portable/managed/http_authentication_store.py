@@ -30,7 +30,7 @@ from .ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from .schema import (
     HTTP_AUTHENTICATION_CONNECTOR_ID, HTTP_AUTHENTICATION_REVISION_ID, HTTP_AUTHENTICATION_TARGET_ID,
     HTTP_TARGET_CONNECTOR_ID, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
-    ManagedHttpAuthenticationRow, ManagedHttpTargetKey,
+    HTTP_BINDING_GENERATIONS, HttpBindingGeneration, ManagedHttpAuthenticationRow, ManagedHttpTargetKey,
 )
 
 
@@ -95,18 +95,26 @@ class DatabasePortableHttpAuthenticationStore:
 
     async def put(self, key: PortableHttpAuthenticationKey, authentication: PortableHttpAuthentication) -> None:
         async with self._locked_target(key) as (session, target):
-            version = str(uuid4())
-            encrypted_token = self._protect_token(target, version, authentication)
-            row = ManagedHttpAuthenticationRow(
-                connector_id=target.connector_id, revision_id=target.revision_id, target_id=target.target_id,
-                origin=authentication.origin, authentication_type=authentication.authentication_type,
-                encrypted_bearer_token=encrypted_token, version=version,
-            )
-            await session.upsert(MANAGED_HTTP_AUTHENTICATION_TABLE, UpsertCommand(key=target, row=row))
+            await self.save_in_session(session, target, authentication)
+
+    async def save_in_session(
+        self, session: DatabaseSession, target: ManagedHttpTargetKey, authentication: PortableHttpAuthentication,
+    ) -> UUID:
+        version = uuid4()
+        encrypted_token = self._protect_token(target, str(version), authentication)
+        row = ManagedHttpAuthenticationRow(
+            connector_id=target.connector_id, revision_id=target.revision_id, target_id=target.target_id,
+            origin=authentication.origin, authentication_type=authentication.authentication_type,
+            encrypted_bearer_token=encrypted_token, version=str(version),
+        )
+        await session.upsert(MANAGED_HTTP_AUTHENTICATION_TABLE, UpsertCommand(key=target, row=row))
+        await _record_change(session, target, version)
+        return version
 
     async def delete(self, key: PortableHttpAuthenticationKey) -> None:
         async with self._locked_target(key) as (session, target):
             await session.delete(MANAGED_HTTP_AUTHENTICATION_TABLE, DeleteQuery(_target_filter(target)))
+            await _record_change(session, target, uuid4())
 
     async def bearer_token_for(self, key: PortableHttpAuthenticationKey, version: UUID) -> SecretStr:
         target = ManagedHttpTargetKey(
@@ -175,15 +183,20 @@ class DatabasePortableHttpAuthenticationStore:
                     connector_id=str(key.connector_id), revision_id=str(revision_id), target_id=key.target_id,
                 )
                 yield session, target
-                await append_event_in_session(
-                    session, connector_discovery_changed_event("portable", portable_permission_id(key.connector_id)),
-                )
         except (ManagedConnectorNotFound, PortableHttpAuthenticationError):
             raise
         except PinnedPortableSourceUnavailable:
             raise ManagedCatalogUnavailable() from None
         except Exception:
             raise PortableHttpAuthenticationError(PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED) from None
+
+
+async def _record_change(session: DatabaseSession, target: ManagedHttpTargetKey, version: UUID) -> None:
+    row = HttpBindingGeneration(**target.model_dump(), generation=str(version))
+    await session.upsert(HTTP_BINDING_GENERATIONS, UpsertCommand(key=target, row=row))
+    await append_event_in_session(
+        session, connector_discovery_changed_event("portable", portable_permission_id(UUID(target.connector_id))),
+    )
 
 
 def _decode_metadata(row: ManagedHttpAuthenticationRow) -> tuple[PortableHttpAuthenticationMetadata, UUID]:

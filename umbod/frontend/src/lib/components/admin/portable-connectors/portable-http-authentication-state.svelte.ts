@@ -125,7 +125,7 @@ export class PortableHttpAuthenticationState {
   };
 
   changeOrigin = (targetId: string, origin: string): void => {
-    this.#change(targetId, (draft) => ({ ...draft, origin }));
+    this.#change(targetId, (draft) => ({ ...draft, origin, token: '' }));
   };
 
   changeAuthenticationType = (targetId: string, value: string): void => {

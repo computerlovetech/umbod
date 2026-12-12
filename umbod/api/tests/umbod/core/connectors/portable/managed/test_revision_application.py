@@ -318,7 +318,7 @@ async def test_http_target_candidate_cannot_be_applied(scenario: RevisionApplySc
     _, original, command = await prepare_apply_scenario(scenario)
     manifest = scenario.runtime.manifests[CANDIDATE_SOURCE]
     scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={
-        "manifest_version": 2, "http_targets": {"tracker": "Read issues"},
+        "http_targets": {"tracker": "Read issues"},
     })
 
     with pytest.raises(RevisionApplyError) as failure:

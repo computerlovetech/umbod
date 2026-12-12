@@ -1,5 +1,6 @@
+import asyncio
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from runpy import run_path
 from typing import Any
@@ -10,6 +11,7 @@ from pydantic_monty import Monty, MontySession, MountDir
 
 from umbod_sdk.connectors import ConfigurationCheckResult, Connector
 from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
+from umbod_sdk.connectors.http import HttpContext
 
 
 CONNECTOR_FILE = Path(__file__).with_name("fixtures") / "portable_greeting.py"
@@ -24,9 +26,18 @@ def connector() -> Connector:
 def monty_session(sdk_mount: MountDir) -> Iterator[MontySession]:
     with Monty() as pool:
         with pool.checkout(limits={"max_feed_duration_secs": 5, "max_memory": 32_000_000}) as session:
-            session.feed_run("import umbod_sdk.connectors", mount=sdk_mount, cwd="/sdk")
+            session.feed_run("import umbod_sdk.connectors.http", mount=sdk_mount, cwd="/sdk")
             session.feed_run(CONNECTOR_FILE.read_text())
+            session.feed_run(
+                "async def deny_dispatch(request: dict) -> dict:\n"
+                "    raise AssertionError('offline connector dispatched HTTP')\n"
+                "context = HttpContext(dispatch=deny_dispatch)"
+            )
             yield session
+
+
+async def _deny_dispatch(request: dict[str, Any]) -> dict[str, Any]:
+    pytest.fail("offline connector dispatched HTTP")
 
 
 def test_same_connector_source_exports_identical_manifest_in_cpython_and_monty(
@@ -45,10 +56,12 @@ def test_same_connector_source_invokes_exported_tool_in_cpython_and_monty(
     configuration = {"prefix": "Hello"}
 
     sandbox_result = monty_session.feed_run(
-        'connector._handler(invocation["handler_id"])(configuration=configuration, **invocation["arguments"])',
+        'await connector._handler(invocation["handler_id"])(configuration=configuration, context=context, **invocation["arguments"])',
         inputs={"invocation": invocation, "configuration": configuration},
     )
-    host_result = connector._handler(invocation["handler_id"])(configuration=configuration, **invocation["arguments"])
+    host_result = asyncio.run(connector._handler(invocation["handler_id"])(
+        configuration=configuration, context=HttpContext(dispatch=_deny_dispatch), **invocation["arguments"]
+    ))
 
     assert sandbox_result == host_result == "Hello, Ada"
 
@@ -75,10 +88,12 @@ def test_same_configuration_check_factories_in_cpython_and_monty(
 
     sandbox_result = monty_session.feed_run(
         "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
-        "_export_configuration_check_result(connector._handler(handler_id)(configuration=configuration))",
+        "_export_configuration_check_result(await connector._handler(handler_id)(configuration=configuration, context=context))",
         inputs={"handler_id": handler_id, "configuration": configuration},
     )
-    host_result = connector._handler(handler_id)(configuration=configuration)
+    host_result = asyncio.run(connector._handler(handler_id)(
+        configuration=configuration, context=HttpContext(dispatch=_deny_dispatch)
+    ))
 
     assert type(host_result) is ConfigurationCheckResult
     assert sandbox_result == host_result.model_dump() == expected
@@ -121,7 +136,8 @@ def test_connector_metadata_is_readable_in_cpython_and_monty(
 def test_manifest_is_versioned_json_with_stable_and_distinct_handler_ids(connector: Connector) -> None:
     manifest = connector.manifest()
     assert json.loads(json.dumps(manifest, allow_nan=False)) == manifest == connector.manifest()
-    assert manifest["manifest_version"] == 1
+    assert manifest["manifest_version"] == 2
+    assert manifest["http_targets"] == {}
     assert manifest["connector_id"] == "greeting"
     first, second = manifest["tools"]
     assert [first["operation_name"], second["operation_name"]] == ["greet", "count"]
@@ -183,6 +199,80 @@ def test_manifest_allows_configuration_fields_inside_nested_arguments() -> None:
     assert connector.manifest()["tools"][0]["input_schema"] == schema
 
 
+@pytest.mark.parametrize("schema", [{"allOf": [{}]}, {"anyOf": [{}, {"required": ["key"]}]}, {"$ref": "#/$defs/input", "$defs": {"input": {}}}])
+def test_composed_input_cannot_hide_a_required_handler_argument(schema: dict[str, Any]) -> None:
+    connector = _connector(configuration={})
+    connector.configuration_check(_check_configuration)
+    connector.tool(name="read", description="Read a value.", input_schema=schema)(_extra_required)
+
+    with pytest.raises(ValueError, match="key"):
+        connector.manifest()
+
+
+def test_referenced_required_argument_binds_to_the_tool() -> None:
+    connector = _connector(configuration={})
+    connector.configuration_check(_check_configuration)
+    schema = {"allOf": [{"$ref": "#/$defs/input"}], "$defs": {"input": {"required": ["key"]}}}
+    connector.tool(name="read", description="Read a value.", input_schema=schema)(_extra_required)
+
+    assert connector.manifest()["tools"][0]["input_schema"] == schema
+
+
+def _synchronous(*, configuration: dict[str, Any], context: HttpContext) -> None:
+    pytest.fail("validation must not invoke handlers")
+
+
+async def _missing_context(*, configuration: dict[str, Any]) -> None:
+    pytest.fail("validation must not invoke handlers")
+
+
+async def _missing_configuration(*, context: HttpContext) -> None:
+    pytest.fail("validation must not invoke handlers")
+
+
+async def _positional_only(configuration: dict[str, Any], context: HttpContext, /) -> None:
+    pytest.fail("validation must not invoke handlers")
+
+
+async def _extra_required(*, configuration: dict[str, Any], context: HttpContext, key: str) -> None:
+    pytest.fail("validation must not invoke handlers")
+
+
+@pytest.mark.parametrize(
+    "handler,reason",
+    [
+        (_synchronous, "must be async"),
+        (_missing_context, "context"),
+        (_missing_configuration, "configuration"),
+        (_positional_only, "positional"),
+        (_extra_required, "key"),
+    ],
+)
+@pytest.mark.parametrize("role", ["configuration_check", "tool:read"])
+def test_manifest_rejects_incompatible_handlers_without_invoking_them(
+    handler: Callable[..., Any], reason: str, role: str
+) -> None:
+    connector = _connector(configuration={})
+    connector.configuration_check(handler if role == "configuration_check" else _check_configuration)
+    connector.tool(name="read", description="Read a value.", input_schema={})(
+        handler if role == "tool:read" else _read_value
+    )
+
+    with pytest.raises(ValueError, match=f"{role}.*{reason}"):
+        connector.manifest()
+
+
+def test_manifest_rejects_tool_that_cannot_accept_a_declared_optional_argument() -> None:
+    connector = _connector(configuration={})
+    connector.configuration_check(_check_configuration)
+    connector.tool(name="read", description="Read a value.", input_schema={"properties": {"key": {}}})(
+        _check_configuration
+    )
+
+    with pytest.raises(ValueError, match="tool:read.*key"):
+        connector.manifest()
+
+
 def test_portable_tool_requires_an_explicit_input_schema() -> None:
     connector = _connector(configuration={})
 
@@ -228,9 +318,9 @@ def _connector(*, configuration: dict[str, Any]) -> Connector:
     )
 
 
-def _check_configuration(configuration: dict[str, Any]) -> ConfigurationCheckResult:
+async def _check_configuration(*, configuration: dict[str, Any], context: HttpContext) -> ConfigurationCheckResult:
     return ConfigurationCheckResult.valid()
 
 
-def _read_value() -> str:
+async def _read_value(*, configuration: dict[str, Any], context: HttpContext, **arguments: object) -> str:
     return "value"

@@ -168,7 +168,7 @@ async def _save_exact_apply_candidate(
                  'input_schema={"type": "object", "properties": {"recipient": {"type": "string"}}, '
                  '"required": ["recipient"], "additionalProperties": False}')
         .replace('output_schema={"type": "string"}', 'output_schema={"type": "string", "minLength": 8}')
-        .replace('def hallo_world(*, configuration:', 'def hallo_world(*, recipient: str, configuration:')
+        .replace('async def hallo_world(*, configuration:', 'async def hallo_world(*, recipient: str, configuration:')
         .replace('return "Hallo, world!"', 'return "Hej, " + recipient + "!"')
         .replace('"enum": ["ready", "offline"]}},', '"enum": ["ready", "offline"]}, "language": {"type": "string"}},')
     )

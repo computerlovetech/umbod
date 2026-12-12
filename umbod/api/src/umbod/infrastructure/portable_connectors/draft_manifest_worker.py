@@ -26,7 +26,7 @@ def main() -> int:
             connector_id=manifest["connector_id"],
             display_name=manifest["display_name"],
             description=manifest["description"],
-            http_targets=manifest.get("http_targets", {}),
+            http_targets=manifest["http_targets"],
             capability_description=manifest["capability_description"],
             configuration_schema_json=json_snapshot(manifest["configuration_schema"]),
             tools=tuple(

@@ -150,7 +150,7 @@ def _config(properties: dict[str, JsonValue], required: list[str]) -> str:
 
 def _manifest() -> ValidatedManifestSnapshot:
     return ValidatedManifestSnapshot(
-        manifest_version=1,
+        manifest_version=2,
         http_targets={},
         connector_id="portable",
         display_name="Portable",
@@ -412,12 +412,12 @@ async def test_renames_and_unsupported_candidate_schemas_report_all_blockers(dra
 
 async def test_changed_identity_and_unsupported_metadata_are_blockers(drafts: PortableConnectorDrafts) -> None:
     before = _manifest()
-    after = before.model_copy(update={"connector_id": "other", "manifest_version": 2})
+    after = before.model_copy(update={"connector_id": "other", "http_targets": {"tracker": "Read issues"}})
 
     result = await _compare(drafts, before, after, _UNSAVED)
 
     assert (result.baseline.declared_connector_id, result.candidate.declared_connector_id) == ("portable", "other")
-    assert (result.baseline.manifest_version, result.candidate.manifest_version) == (1, 2)
+    assert (result.baseline.manifest_version, result.candidate.manifest_version) == (2, 2)
     assert result.comparison.blockers == ("connector_identity_changed", "unsupported_candidate_manifest")
 
 

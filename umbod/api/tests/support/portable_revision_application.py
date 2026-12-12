@@ -58,7 +58,7 @@ def _manifest(*, updated: bool) -> ValidatedManifestSnapshot:
     if updated:
         properties["language"] = {"type": "string"}
     return ValidatedManifestSnapshot(
-        manifest_version=1,
+        manifest_version=2,
         http_targets={},
         connector_id="greeting",
         display_name="Candidate" if updated else "Original",
@@ -99,17 +99,18 @@ class RevisionTestRuntime:
         manifest = self.manifests[source]
         prepared: PortableManifest = {
             "manifest_version": manifest.manifest_version,
+            "http_targets": manifest.http_targets,
             "connector_id": manifest.connector_id,
             "display_name": manifest.display_name,
             "description": manifest.description,
             "capability_description": manifest.capability_description,
             "configuration_schema": loads(manifest.configuration_schema_json),
-            "configuration_check_handler_id": "check",
+            "configuration_check_handler_id": "configuration_check",
             "tools": [],
         }
         for tool in manifest.tools:
             prepared["tools"].append({
-                "handler_id": tool.operation_name, "operation_name": tool.operation_name,
+                "handler_id": f"tool:{tool.operation_name}", "operation_name": tool.operation_name,
                 "description": tool.description, "input_schema": tool.input_schema,
             })
             if isinstance(tool.output_schema, DeclaredOutputSchema):

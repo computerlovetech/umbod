@@ -1,0 +1,43 @@
+from fastapi.responses import JSONResponse
+from starlette._utils import get_route_path
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from umbod.rest.authentication.rest_paths import within_namespace
+
+from .setup_errors import setup_not_found
+from .setup_routes import HTTP_SETUP_PREFIX
+
+
+class SetupPrivacyMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not within_namespace(get_route_path(scope), f"/api/admin{HTTP_SETUP_PREFIX}"):
+            await self._app(scope, receive, send)
+            return
+        await self._protect_setup_response(scope, receive, send)
+
+    async def _protect_setup_response(self, scope: Scope, receive: Receive, send: Send) -> None:
+        headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        error = setup_not_found()
+        not_found = JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=headers)
+        if get_route_path(scope).endswith("/"):
+            await not_found(scope, receive, send)
+            return
+        replaced = False
+
+        async def send_private(message: Message) -> None:
+            nonlocal replaced
+            if replaced:
+                return
+            if message["type"] == "http.response.start":
+                if message["status"] in {401, 403, 404, 307, 308}:
+                    replaced = True
+                    await not_found(scope, receive, send)
+                    return
+                MutableHeaders(scope=message).update(headers)
+            await send(message)
+
+        await self._app(scope, receive, send_private)

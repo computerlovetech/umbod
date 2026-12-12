@@ -32,6 +32,7 @@ from umbod.core.connectors.portable.draft_validation.models import (
 from umbod.core.connectors.portable.drafts import MAX_DRAFT_SOURCE_BYTES
 from .draft_imports import inspect_handler_imports, module_on_import_line
 from .draft_manifest_worker import INVALID_MANIFEST_EXIT_CODE, MAX_MANIFEST_FRAME_BYTES
+from .handler_signatures import handler_signature_errors
 from .sandbox import PORTABLE_LIMITS, PORTABLE_SDK_MOUNT_FILES, bootstrap_portable_sdk
 
 _SOURCE_FEED = "<python-input-1>"
@@ -39,7 +40,7 @@ _MAX_MANIFEST_NODES = 2048
 _MAX_MANIFEST_DEPTH = 20
 _MAX_MANIFEST_TEXT = 64 * 1024
 _MAX_GUEST_OUTPUT = 16 * 1024
-_VALIDATION_RULES_VERSION = 2
+_VALIDATION_RULES_VERSION = 3
 _EXPORT_MANIFEST = """from umbod_sdk.connectors import Connector as _UmbodConnector
 if type(connector) is not _UmbodConnector:
     raise TypeError("Expected an SDK Connector")
@@ -165,6 +166,8 @@ class MontyDraftSourceValidator:
         snapshot = await _validate_manifest_frame(payload)
         if snapshot is None:
             return progress.invalid(_invalid_manifest())
+        if errors := handler_signature_errors(source, snapshot):
+            return progress.invalid(errors[0])
         progress.manifest = "passed"
         if get_running_loop().time() >= expires_at:
             return progress.stopped(_budget_diagnostic("manifest"))

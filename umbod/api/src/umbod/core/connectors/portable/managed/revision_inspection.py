@@ -38,7 +38,7 @@ class RevisionInspectionFailure:
 class RevisionContractEvidence:
     revision: DraftReceipt
     declared_connector_id: str
-    manifest_version: Literal[1, 2]
+    manifest_version: Literal[2]
 
 
 @dataclass(frozen=True, slots=True)

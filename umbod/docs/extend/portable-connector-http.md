@@ -6,7 +6,9 @@ description: How SDK target declarations, offline tests, and Umbod administrator
 
 # HTTP in portable connectors
 
-HTTP is an opt-in capability of the existing `Connector` from `umbod_sdk.connectors`. A connector without targets declares a version 1 manifest. A connector with a nonempty `http_targets` mapping declares version 2. A target ID such as `slack` is a label, not a destination, credential, or permission.
+Portable connectors use manifest version 2 only. The `Connector` from `umbod_sdk.connectors` declares no HTTP targets by default. To use HTTP, supply a mapping of target IDs to purpose descriptions in `http_targets`. A target ID such as `slack` is a label, not a destination, credential, or permission.
+
+Define every tool and the configuration check with `async def` at module level. Use the SDK decorator alone on each handler. Even offline, both receive the injected keyword arguments `configuration` and `context: HttpContext`. Import `HttpContext` from `umbod_sdk.connectors.http`. Keep both arguments out of the public tool input schema. Receiving a context does not grant network access. For older connectors, update the source and validate a new revision. Umbod does not rewrite saved source.
 
 ## Read the code in this order
 
