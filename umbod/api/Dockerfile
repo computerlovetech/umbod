@@ -35,13 +35,19 @@ RUN if [ -n "$UMBOD_PACKAGE_VERSION" ]; then \
     && /app/.venv/bin/python -c 'from umbod.hosting.frontend import validate_frontend_assets; validate_frontend_assets()'
 
 RUN apt-get update \
-    && apt-get install --no-install-recommends --yes binutils gosu \
+    && apt-get install --no-install-recommends --yes binutils \
     && find /app/.venv -type f -name '*.so' -exec strip --strip-unneeded {} + \
     && install -d -m 0700 -o 10001 -g 10001 /standalone/data \
     && rm -rf /var/lib/apt/lists/*
 
+FROM golang:1.27-alpine AS gosu-builder
+RUN CGO_ENABLED=0 go install -trimpath github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4
+
 FROM python:3.14-slim AS python-runtime
-RUN mkdir /runtime-libs && cp /usr/lib/*/libsqlite3.so.0* /usr/lib/*/libffi.so.8* /runtime-libs/
+RUN python -m pip uninstall --yes pip \
+    && rm -rf /usr/local/lib/python3.14/ensurepip \
+    && mkdir /runtime-libs \
+    && cp /usr/lib/*/libsqlite3.so.0* /usr/lib/*/libffi.so.8* /runtime-libs/
 
 FROM gcr.io/distroless/cc-debian13
 
@@ -50,7 +56,7 @@ WORKDIR /app
 COPY --from=python-runtime /usr/local /usr/local
 COPY --from=python-runtime /runtime-libs /usr/local/lib
 COPY --from=builder /app/.venv /app/.venv
-COPY --from=builder /usr/sbin/gosu /usr/local/bin/gosu
+COPY --from=gosu-builder /go/bin/gosu /usr/local/bin/gosu
 COPY --from=builder /standalone/ /
 
 ENV PATH="/app/.venv/bin:$PATH"

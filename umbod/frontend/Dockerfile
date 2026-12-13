@@ -8,9 +8,13 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun run build
 
-FROM nginx:1.28-alpine
+FROM nginx:1.30.9-alpine-slim
 
-RUN apk add --no-cache jq && rm -rf /usr/share/nginx/html/* && mkdir -p /tmp/umbod && chown nginx:nginx /tmp/umbod
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client \
+    && apk add --no-cache jq \
+    && rm -rf /usr/share/nginx/html/* \
+    && mkdir -p /tmp/umbod \
+    && chown nginx:nginx /tmp/umbod
 COPY --from=builder /app/build /usr/share/nginx/html
 COPY deployment/nginx.conf /etc/nginx/nginx.conf
 COPY deployment/default.conf.template /etc/nginx/templates/default.conf.template
