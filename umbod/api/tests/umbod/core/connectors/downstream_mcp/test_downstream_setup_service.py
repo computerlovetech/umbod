@@ -6,6 +6,7 @@ import pytest
 
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.core.connectors.setup import utc_now
+from umbod.core.connectors.downstream_setup_schema import Proposal
 from umbod.core.connectors.downstream_mcp.setup import (
     ClosedDownstreamSetup, DownstreamSetupConflict, DownstreamSetupService, PendingDownstreamSetup,
     PrepareDownstreamSetup, register_setup_in_session,
@@ -38,6 +39,11 @@ async def test_invalid_proposal_does_not_reserve_key_or_expose_endpoint(endpoint
     request = _request(endpoint)
     assert await service.prepare(request) == SetupFailure("ineligible")
     assert await service.status_by_key(request.idempotency_key) == SetupFailure("not_found")
+
+
+async def test_partial_review_leaves_missing_metadata_for_browser_entry() -> None:
+    proposal = Proposal.model_validate({"kind": "pending", "display_name": "Listings", "endpoint_url": "https://mcp.example"})
+    assert (proposal.capability_description, proposal.tool_name_prefix, proposal.public_path) == ("", "", "")
 
 
 async def test_invalid_metadata_is_rejected_before_review() -> None:

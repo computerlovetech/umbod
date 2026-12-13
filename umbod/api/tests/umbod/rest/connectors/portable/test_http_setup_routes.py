@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from time import monotonic_ns
 from uuid import UUID, uuid4
@@ -16,6 +17,7 @@ from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
 from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, SetupResult, WaitingForUser, utc_now
+from umbod.core.connectors.portable.setup.models import HttpTargetReview
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.portable.setup_dependencies import get_http_setup_service
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -40,24 +42,24 @@ class SetupService:
             needs_configuration=True, configuration_fields=(), configuration={},
             connector_name="Listings",
             active_revision_id=uuid4(),
-            target_id="listings",
-            description="List homes",
-            origin="https://old.example",
-            authentication_type="bearer",
+            http_targets=(
+                HttpTargetReview("listings", "List homes", "https://old.example", "bearer", "replace"),
+                HttpTargetReview("maps", "Show maps", "https://maps.example", "none", "configure"),
+            ),
         )
         self.calls: list[tuple[str, UUID]] = []
-        self.approvals: list[PortableHttpAuthentication] = []
+        self.approvals: list[tuple[dict[str, PortableHttpAuthentication], dict[str, str]]] = []
 
     async def status_by_id(self, setup_id: UUID) -> SetupResult:
         self.calls.append(("status", setup_id))
         return self.result
 
     async def approve(
-        self, setup_id: UUID, authentication: PortableHttpAuthentication, configuration: dict[str, str],
+        self, setup_id: UUID, authentications: dict[str, PortableHttpAuthentication], configuration: dict[str, str],
         check_runtime: Callable[[UUID, dict[str, str]], Awaitable[bool]],
     ) -> SetupResult:
         self.calls.append(("approve", setup_id))
-        self.approvals.append(authentication)
+        self.approvals.append((authentications, configuration))
         return Ready(setup_id, utc_now(), _CONNECTOR_ID)
 
     async def cancel(self, setup_id: UUID) -> SetupResult:
@@ -148,10 +150,16 @@ def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, ser
         "connector_name": "Listings",
         "configuration_fields": [], "configuration": {},
         "active_revision_id": str(pending.active_revision_id),
-        "target_id": "listings",
-        "description": "List homes",
-        "origin": "https://old.example",
-        "authentication_type": "bearer",
+        "http_targets": [
+            {
+                "target_id": "listings", "description": "List homes", "origin": "https://old.example",
+                "authentication_type": "bearer", "action": "replace",
+            },
+            {
+                "target_id": "maps", "description": "Show maps", "origin": "https://maps.example",
+                "authentication_type": "none", "action": "configure",
+            },
+        ],
         "expires_at": pending.expires_at.isoformat().replace("+00:00", "Z"),
     }
     assert response.headers["Cache-Control"] == "no-store"
@@ -159,26 +167,100 @@ def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, ser
     assert service.calls == [("status", _SETUP_ID)]
 
 
-@pytest.mark.parametrize("authentication_type", ["none", "bearer"])
-def test_setup_approval_passes_only_canonical_authentication_to_service(
-    workspace: TestClient, service: SetupService, authentication_type: str,
+def test_setup_approval_passes_canonical_authentications_and_settings_together(
+    workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
 ) -> None:
-    body = {"origin": "HTTPS://New.Example/", "authentication_type": authentication_type}
-    if authentication_type == "bearer":
-        body["bearer_token"] = _SECRET
+    body = {
+        "configuration": {"region": "west"},
+        "http_targets": {
+            "listings": {"origin": "HTTPS://New.Example/", "authentication_type": "bearer", "bearer_token": _SECRET},
+            "maps": {"origin": "HTTPS://Maps.Example/", "authentication_type": "none"},
+        },
+    }
 
     response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == {"status": "ready", "connector_id": str(_CONNECTOR_ID)}
     assert service.calls == [("approve", _SETUP_ID)]
-    authentication, = service.approvals
-    assert authentication.origin == "https://new.example"
-    if authentication_type == "bearer":
-        assert isinstance(authentication, BearerPortableHttp)
-        assert authentication.bearer_token.get_secret_value() == _SECRET
-    else:
-        assert isinstance(authentication, UnauthenticatedPortableHttp)
+    (authentications, configuration), = service.approvals
+    assert configuration == {"region": "west"}
+    assert set(authentications) == {"listings", "maps"}
+    listings = authentications["listings"]
+    assert isinstance(listings, BearerPortableHttp)
+    assert listings.origin == "https://new.example"
+    assert listings.bearer_token.get_secret_value() == _SECRET
+    assert authentications["maps"] == UnauthenticatedPortableHttp(origin="https://maps.example", authentication_type="none")
+    assert _SECRET not in repr(logs.records)
+
+
+def test_settings_only_approval_uses_empty_targets(workspace: TestClient, service: SetupService) -> None:
+    assert isinstance(service.result, WaitingForUser)
+    service.result = replace(service.result, http_targets=())
+    body = {"configuration": {"region": "west"}, "http_targets": {}}
+
+    response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+
+    assert response.status_code == 200
+    assert service.approvals == [({}, {"region": "west"})]
+
+
+def test_setup_reports_configuration_changed(workspace: TestClient, service: SetupService) -> None:
+    service.result = NeedsAttention(_SETUP_ID, utc_now(), "configuration_changed")
+
+    response = workspace.get(_PATH)
+
+    assert response.json() == {"status": "needs_attention", "reason": "configuration_changed"}
+
+
+@pytest.mark.parametrize("target,field", [
+    ({"origin": "https://bad.example/private", "authentication_type": "bearer", "bearer_token": _SECRET}, "origin"),
+    ({"origin": "https://api.example", "authentication_type": "none", "bearer_token": _SECRET}, "bearer_token"),
+    ({"origin": "https://api.example", "authentication_type": "bearer"}, "bearer_token"),
+    ({"origin": "https://api.example", "authentication_type": "bearer", "bearer_token": "x" * 4097}, "bearer_token"),
+    ({"authentication_type": _SECRET}, "authentication_type"),
+    ({"origin": _SECRET}, "authentication_type"),
+])
+def test_approval_errors_identify_only_known_target_and_field(
+    workspace: TestClient, service: SetupService, target: dict[str, str], field: str,
+) -> None:
+    body = {"configuration": {}, "http_targets": {"listings": target, "untrusted": target}}
+
+    response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": [{"loc": ["body", "http_targets", "listings", field]}]}
+    assert not service.approvals
+
+
+@pytest.mark.parametrize("configuration", [{_SECRET: 42}, {"region": "x" * 1025}, None])
+def test_approval_configuration_errors_hide_keys_and_values(
+    workspace: TestClient, service: SetupService, configuration: object,
+) -> None:
+    body = {"configuration": configuration, "http_targets": {}}
+
+    response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": [{"loc": ["body", "configuration"]}]}
+    assert not service.calls
+
+
+@pytest.mark.parametrize("count,status", [(16, 200), (17, 422)])
+def test_approval_bounds_targets_with_maximum_escaped_tokens(
+    workspace: TestClient, service: SetupService, count: int, status: int,
+) -> None:
+    token = b"\\u0061" * 4096
+    target = b'{"origin":"https://api.example","authentication_type":"bearer","bearer_token":"' + token + b'"}'
+    targets = b",".join(f'"target_{index}":'.encode() + target for index in range(count))
+    body = b'{"configuration":{},"http_targets":{' + targets + b'}}'
+
+    response = workspace.post(
+        f"{_PATH}/approve", content=body, headers={**_HEADERS, "Content-Type": "application/json"},
+    )
+
+    assert response.status_code == status
+    assert bool(service.approvals) == (status == 200)
 
 
 def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
@@ -197,6 +279,11 @@ def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
     ("/approve", b'{"authentication_type":"unique-token-dont-echo"}'),
     ("/approve", b'{"authentication_type":"none","unique-token-dont-echo":"extra-field"}'),
     ("/approve", b'{"authentication_type":"none","authentication_type":"unique-token-dont-echo"}'),
+    ("/approve", b'{"configuration":{},"http_targets":{"maps":{},"maps":{"authentication_type":"unique-token-dont-echo"}}}'),
+    ("/approve", b'{"configuration":{},"http_targets":{},"unique-token-dont-echo":true}'),
+    pytest.param("/approve", b'{"configuration":{},"http_targets":{}}' + b" " * 700000, id="oversized"),
+    ("/approve", b'{"configuration":{}}'),
+    ("/approve", b'{"http_targets":{}}'),
     ("/approve", b'{"bearer_token":"unique-token-dont-echo"'),
     ("/cancel", b'{"bearer_token":"unique-token-dont-echo"}'),
 ])
@@ -294,5 +381,7 @@ def test_setup_maps_service_failure_to_safe_http_result(
     response = workspace.get(_PATH)
 
     assert response.status_code == status
+    if failure.code == "configuration_failed":
+        assert response.json() == {"detail": [{"loc": ["body", "configuration"]}]}
     assert response.headers["Cache-Control"] == "no-store"
     assert response.headers["Referrer-Policy"] == "no-referrer"

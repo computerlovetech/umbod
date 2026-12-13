@@ -105,6 +105,7 @@ class CreatePersonalOAuthConnectorAggregate(DomainModel):
 
 
 class ReplaceDownstreamConnectorAggregate(DomainModel):
+    setup_id: RegistrationSource = "standalone"
     native_identities: tuple[PublicToolIdentity, ...]
     definition: ConnectorDefinition
     credential: CredentialMutation

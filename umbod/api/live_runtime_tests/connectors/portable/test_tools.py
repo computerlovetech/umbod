@@ -15,6 +15,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from mcp.types import TextContent, ToolListChangedNotification
 
 from tests.support.connector_grant_http import patch_connector_grants
+from umbod.core.identity.portable import managed_id_from_permission_id
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
@@ -254,7 +255,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
                 original = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
                 submitted = await author.call_tool(_SUBMIT, original)
                 assert submitted.structured_content is not None
-                connector_id = submitted.structured_content["connector_id"]
+                connector_id = str(managed_id_from_permission_id(submitted.structured_content["connector_id"]))
                 endpoint = f"{_CATALOG}/{connector_id}"
                 try:
                     await _exercise_live_apply(api, editor_api, setup_consumer, ungranted, public_url,
@@ -397,7 +398,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 revision = {key: created.structured_content[key] for key in ("draft_id", "revision_id")}
                 submitted = await author.call_tool(_SUBMIT, revision)
                 assert submitted.structured_content is not None
-                connector_id = submitted.structured_content["connector_id"]
+                connector_id = str(managed_id_from_permission_id(submitted.structured_content["connector_id"]))
             finally:
                 checked(api.patch(_SETTINGS, json={"enabled": False}))
 

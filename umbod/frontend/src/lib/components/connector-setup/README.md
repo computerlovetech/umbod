@@ -1,15 +1,21 @@
 ---
 type: Software Module
 title: Browser connector setup
-description: Browser review for Portable HTTP setup and MCP handoff to Administration.
+description: Browser review for native, Portable and MCP connector setup, changes and registration.
 ---
 
 # Files
 
-- [MCP review](./McpSetupReview.svelte) — Shows terminal status and explicit retry when the setup link cannot be verified.
-- [MCP review state](./mcp-setup-review-state.svelte.ts) — Opens the Administration wizard for pending requests or the connector for existing registrations.
+- [Setup frame](./SetupFrame.svelte) — Native and Portable setup layout, recovery, page hide cleanup and restoration.
+- [Native setup](./NativeSetupPage.svelte) — Installed connector settings and write-only credentials.
+- [Native setup state](./native-setup-state.svelte.ts) — Validation, secret clearing, approval, cancellation and expiry.
+- [Native setup tests](./native-setup.dom.test.ts) — Typed fields, credential challenges, saved secrets and terminal states.
+- [MCP review](./McpSetupReview.svelte) — Reviews connection changes and fixed credential intent, collects replacement tokens and shows terminal status.
+- [MCP review state](./mcp-setup-review-state.svelte.ts) — Routes creation to Administration and checks the proposal and endpoint before approval.
+- [MCP configuration tests](./mcp-setup-review.dom.test.ts) — Editable metadata, credential replacement, removal and endpoint locking.
 - [MCP review tests](./mcp-setup-review-state.test.ts) — Automatic navigation, explicit retry, existing registration, access checks and stale proposals.
 
 - [ConnectorSetupPage.svelte](./ConnectorSetupPage.svelte) — Composes the proposal, approval controls and recovery actions.
-- [Setup state](./http-setup-state.svelte.ts) — Edits suggested runtime values, omits configuration when no fields are requested and clears credentials on submission.
+- [Setup state](./http-setup-state.svelte.ts) — Reviews merged settings and HTTP targets together, handles expiry and recovers unconfirmed saves.
+- [Target draft](./target-draft.svelte.ts) — Validates one destination and clears its write-only credential when the destination or authentication changes.
 - [DOM tests](./connector-setup-page.dom.test.ts) — Review, configuration validation, exact approval payloads, credential clearing, cancellation, expiry and recovery.

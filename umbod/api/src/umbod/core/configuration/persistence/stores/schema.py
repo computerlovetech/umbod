@@ -85,3 +85,17 @@ CONNECTOR_CONFIGURATION_ID_PROJECTION = Fields(
     ),
 )
 CONNECTOR_CONFIGURATIONS = CONNECTOR_CONFIGURATION_TABLE
+
+
+class ConfigurationGeneration(ConnectorConfigurationKey):
+    generation: str
+
+
+_GENERATIONS = TableIdentity("connector_configuration_generations")
+GENERATION_CONNECTOR = Field[ConfigurationGeneration, str](_GENERATIONS, "connector_id", TextCodec())
+_GENERATION = Field[ConfigurationGeneration, str](_GENERATIONS, "generation", TextCodec())
+CONFIGURATION_GENERATIONS = Table(
+    _GENERATIONS,
+    RowCodec(ConfigurationGeneration, cast(tuple[Field[ConfigurationGeneration, object], ...], (GENERATION_CONNECTOR, _GENERATION))),
+    KeyCodec(ConnectorConfigurationKey, cast(tuple[Field[ConfigurationGeneration, object], ...], (GENERATION_CONNECTOR,))),
+)

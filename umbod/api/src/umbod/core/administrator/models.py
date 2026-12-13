@@ -18,12 +18,15 @@ class AdministratorModel(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+PortableConnectorId = Annotated[str, Field(
+    pattern=r"^portable:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    description="Use the exact portable:<managed UUID> ID from list_connectors or portable_connector_submit_revision, not a draft ID or operation name.",
+)]
+
+
 class PortableReference(AdministratorModel):
     connector_kind: Literal["portable"]
-    connector_id: str = Field(
-        pattern=r"^portable:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-        description="Use the exact portable:<managed UUID> ID from list_connectors, not a draft ID or operation name.",
-    )
+    connector_id: PortableConnectorId
 
 
 InventoryReference = Annotated[ConnectorReference | PortableReference, Field(discriminator="connector_kind")]

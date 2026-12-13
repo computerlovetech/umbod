@@ -18,6 +18,14 @@ class SetupReceipt:
     expires_at: datetime
 
 
+type AttentionReason = Literal["cancelled", "expired", "revision_changed", "binding_changed", "configuration_changed", "connector_unavailable"]
+
+
+@dataclass(frozen=True, slots=True)
+class NeedsAttention(SetupReceipt):
+    reason: AttentionReason
+
+
 @dataclass(frozen=True, slots=True)
 class SetupFailure:
     code: Literal["not_found", "idempotency_conflict", "ineligible", "configuration_failed", "unavailable", "write_unconfirmed"]

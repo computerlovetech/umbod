@@ -9,6 +9,7 @@ from umbod.core.connectors.setup import utc_now
 from umbod.core.connectors.downstream_mcp.setup import (
     ClosedDownstreamSetup, DownstreamSetupResult, DownstreamSetupService, PendingDownstreamSetup, RegisteredDownstreamSetup,
 )
+from umbod.core.connectors.downstream_mcp.setup.authentication import CredentialAction, SetupAuthentication
 from umbod.proxies import Model
 from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_empty_body, require_setup_access
 from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
@@ -24,6 +25,11 @@ router = APIRouter(
 class PendingReview(Model):
     status: Literal["waiting_for_user"]
     setup_id: UUID
+    operation: Literal["create", "configure"]
+    connector_id: str
+    authentication: SetupAuthentication
+    credential_action: CredentialAction
+    credential_configured: bool
     endpoint_url: str
     display_name: str
     capability_description: str
@@ -40,7 +46,7 @@ class Registered(Model):
 
 class ClosedReview(Model):
     status: Literal["needs_attention"]
-    reason: Literal["expired", "cancelled", "deleted"]
+    reason: Literal["expired", "cancelled", "deleted", "configuration_changed"]
 
 
 Review = Annotated[PendingReview | Registered | ClosedReview, Field(discriminator="status")]
@@ -61,7 +67,9 @@ def _review(result: DownstreamSetupResult) -> Review:
             status="waiting_for_user", setup_id=result.setup_id, endpoint_url=result.endpoint_url,
             display_name=result.display_name, expires_at=result.expires_at,
             capability_description=result.capability_description, tool_name_prefix=result.tool_name_prefix,
-            public_path=result.public_path,
+            public_path=result.public_path, operation="configure" if result.connector_id else "create",
+            connector_id=result.connector_id, authentication=result.authentication,
+            credential_action=result.credential_action, credential_configured=result.credential_configured,
         )
     if isinstance(result, RegisteredDownstreamSetup):
         return Registered(status="registered", connector_id=result.connector_id, authorization_mode=result.authorization_mode)
@@ -76,7 +84,7 @@ def _review(result: DownstreamSetupResult) -> Review:
 
 @router.get("/{setup_id}")
 async def get_downstream_setup(setup_id: str, setup: SetupAccess) -> Review:
-    return _review(await setup.status_by_id(parse_setup_id(setup_id)))
+    return _review(await setup.browser_review(parse_setup_id(setup_id)))
 
 
 @router.post("/{setup_id}/cancel")

@@ -9,7 +9,7 @@ description: Shared administrator drafts, exact-revision managed submissions, an
 - [drafts/](./drafts/README.md) — Collaborate on immutable source revisions without executing them.
 - [draft_validation/](./draft_validation/README.md) — Inspect a saved revision separately and return author-facing compatibility diagnostics.
 - [managed/](./managed/README.md) — Administrator-owned submission, pinned source, and readiness for portable tools.
-- [setup/](./setup/README.md) — Hand off one proposed HTTP target to Local's browser without passing secrets through MCP.
+- [setup/](./setup/README.md) — Review settings and HTTP target changes together in the browser without passing credentials through MCP.
 - [runtime.py](./runtime.py) — Offline preparation and sandboxed invocation with a host-injected HTTP transport.
 - [contracts.py](./contracts.py) — Version 2 manifest, prepared connector snapshot, host grants, and execution limits. An empty target mapping declares no HTTP access.
 - [ports.py](./ports.py) — Isolated sandbox session and HTTP callback contracts.

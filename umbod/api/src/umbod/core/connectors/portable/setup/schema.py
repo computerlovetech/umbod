@@ -1,28 +1,35 @@
 from typing import Literal, cast
 from uuid import UUID
 
-from pydantic import Field as ModelField
+from pydantic import Field as ModelField, model_validator
 
 from umbod.core.persistence import (
     Field, IntegerCodec, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec,
 )
 from umbod.proxies import Model
 
+from ..managed.configuration_schema import MAX_HTTP_TARGETS
 from ..managed.http_authentication import PortableHttpAuthenticationMetadata
-from ..managed.schema import ManagedHttpTargetKey
 from .models import AttentionReason
+
+
+class PendingTarget(PortableHttpAuthenticationMetadata):
+    target_id: str
+    action: Literal["configure", "replace"]
+    generation: str
 
 
 class Pending(Model):
     kind: Literal["pending"]
-    generation: str
-    proposal: PortableHttpAuthenticationMetadata
-    configuration: dict[str, str] = ModelField(default_factory=dict, repr=False)
+    targets: tuple[PendingTarget, ...] = ModelField(max_length=MAX_HTTP_TARGETS)
+    configuration_generation: str
+    configuration: dict[str, str] = ModelField(repr=False)
 
 
 class Saved(Model):
     kind: Literal["saved"]
-    version: UUID
+    versions: dict[str, UUID]
+    configuration_generation: str
 
 
 class Closed(Model):
@@ -31,10 +38,25 @@ class Closed(Model):
 
 
 class SetupRecord(Model):
-    target: ManagedHttpTargetKey
+    connector_id: UUID
+    revision_id: UUID
     fingerprint: str
     expires_at: int
     state: Pending | Saved | Closed = ModelField(discriminator="kind")
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_single_target(cls, value: object) -> object:
+        match value:
+            case {"target": {"connector_id": connector, "revision_id": revision, "target_id": target}, "state": state, **record}:
+                match state:
+                    case {"kind": "pending"}:
+                        state = {"kind": "closed", "reason": "configuration_changed"}
+                    case {"kind": "saved", "version": version}:
+                        state = {"kind": "saved", "versions": {target: version}, "configuration_generation": "initial"}
+                return {**record, "connector_id": connector, "revision_id": revision, "state": state}
+            case _:
+                return value
 
 
 class SetupKey(Model):

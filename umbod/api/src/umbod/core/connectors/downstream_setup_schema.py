@@ -1,36 +1,67 @@
-from typing import Literal, cast
+from typing import Annotated, Literal, cast
 
-from pydantic import Field as ModelField, model_validator
+from pydantic import ConfigDict, Field as ModelField, model_validator
 
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.capabilities.tools.names import ToolNamePrefix
-from umbod.core.connectors.downstream_mcp.models import PublicPath, default_public_path, default_tool_name_prefix
+from umbod.core.connectors.downstream_mcp.models import PublicPath, StaticTokenHeaderType, validate_custom_header_name
 from umbod.core.persistence import (
     Field, IntegerCodec, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec,
 )
 from umbod.proxies import Model
 
 
+class AuthenticationModel(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class UnspecifiedAuthentication(AuthenticationModel):
+    auth_type: Literal["unspecified"] = "unspecified"
+
+
+class NoAuthentication(AuthenticationModel):
+    auth_type: Literal["none"]
+    authorization_mode: Literal["shared"] = "shared"
+
+
+class StaticAuthentication(AuthenticationModel):
+    auth_type: Literal["static_bearer"]
+    authorization_mode: Literal["shared"] = "shared"
+    header_type: StaticTokenHeaderType = "bearer"
+    custom_header_name: str = ModelField(default="", max_length=128)
+
+    @model_validator(mode="after")
+    def check_header(self) -> "StaticAuthentication":
+        if self.custom_header_name:
+            if self.header_type != "custom":
+                raise ValueError("Unexpected header name")
+            validate_custom_header_name(self.custom_header_name)
+        return self
+
+
+class OAuthAuthentication(AuthenticationModel):
+    auth_type: Literal["oauth"]
+    authorization_mode: Literal["personal", "shared"]
+
+
+SetupAuthentication = Annotated[
+    UnspecifiedAuthentication | NoAuthentication | StaticAuthentication | OAuthAuthentication,
+    ModelField(discriminator="auth_type"),
+]
+CredentialAction = Literal["preserve", "replace", "remove"]
+
+
 class Proposal(Model):
     kind: Literal["pending"]
     endpoint_url: str
     display_name: str
-    capability_description: CapabilityDescription
-    tool_name_prefix: ToolNamePrefix = ModelField(max_length=128)
-    public_path: PublicPath
-
-    @model_validator(mode="before")
-    @classmethod
-    def restore_endpoint_only_review(cls, value: object) -> object:
-        if not isinstance(value, dict) or set(value) != {"kind", "endpoint_url", "display_name"}:
-            return value
-        name = str(value["display_name"])
-        return {
-            **value,
-            "capability_description": f"{name} connector capabilities",
-            "tool_name_prefix": default_tool_name_prefix(name),
-            "public_path": default_public_path(name),
-        }
+    capability_description: CapabilityDescription | Literal[""] = ""
+    tool_name_prefix: ToolNamePrefix | Literal[""] = ModelField(default="", max_length=128)
+    public_path: PublicPath | Literal[""] = ""
+    authentication: SetupAuthentication = ModelField(default_factory=UnspecifiedAuthentication)
+    credential_action: CredentialAction = "preserve"
+    connector_id: str = ""
+    expected_revision: str = ""
 
 
 class Registration(Model):
@@ -41,7 +72,7 @@ class Registration(Model):
 
 class Closed(Model):
     kind: Literal["closed"]
-    reason: Literal["expired", "cancelled", "deleted"]
+    reason: Literal["expired", "cancelled", "deleted", "configuration_changed"]
 
 
 class ReviewRecord(Model):

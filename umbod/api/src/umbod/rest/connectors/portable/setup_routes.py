@@ -7,7 +7,7 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.portable.managed.administration import PortableRuntimeConflict, PortableRuntimeUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
-from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
+from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH, MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.managed.http_authentication import MAX_PORTABLE_BEARER_TOKEN_LENGTH
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, WaitingForUser
 
@@ -15,7 +15,7 @@ from .dependencies import PortableAdministrationAccess
 from .request_body import json_object
 from .setup_dependencies import HttpSetupAccess, parse_setup_id, require_empty_body, require_http_setup_access
 from .setup_errors import invalid_setup_request, setup_not_found, setup_unavailable, setup_write_unconfirmed
-from .setup_models import AnonymousApproval, BearerApproval, SETUP_APPROVAL_INPUT, SetupResponse, approval_error_details, setup_response
+from .setup_models import SetupApproval, SetupResponse, approval_error_details, setup_response
 
 
 HTTP_SETUP_PREFIX = "/connectors/portable/http-setup"
@@ -33,29 +33,31 @@ router = APIRouter(
 _APPROVAL_REQUEST = {
     "requestBody": {
         "required": True,
-        "content": {
-            "application/json": {
-                "schema": {"oneOf": [
-                    AnonymousApproval.model_json_schema(),
-                    BearerApproval.model_json_schema(),
-                ]},
-            },
-        },
+        "content": {"application/json": {"schema": SetupApproval.model_json_schema()}},
     },
 }
 
 
-_APPROVAL_LIMIT = 6 * MAX_PORTABLE_BEARER_TOKEN_LENGTH + 4096 + MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 512)
+_APPROVAL_LIMIT = (
+    MAX_HTTP_TARGETS * (6 * MAX_PORTABLE_BEARER_TOKEN_LENGTH + 4096)
+    + MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 512)
+)
 
 
-async def _approval_input(request: Request) -> AnonymousApproval | BearerApproval:
+async def _approval_input(request: Request, setup: HttpSetupAccess, identifier: UUID) -> SetupApproval:
     if request.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
         raise invalid_setup_request()
     try:
         body = await json_object(request, _APPROVAL_LIMIT, too_large_code="invalid_http_setup_request")
-        return SETUP_APPROVAL_INPUT.validate_python(body)
+        return SetupApproval.model_validate(body)
     except ValidationError as error:
-        raise HTTPException(422, detail=approval_error_details(error)) from None
+        known_targets: set[str] = set()
+        issues = error.errors(include_input=False, include_context=False, include_url=False)
+        if any(len(issue["loc"]) > 1 and issue["loc"][0] == "http_targets" for issue in issues):
+            review = await setup.status_by_id(identifier)
+            if isinstance(review, WaitingForUser):
+                known_targets = {target.target_id for target in review.http_targets}
+        raise HTTPException(422, detail=approval_error_details(issues, known_targets)) from None
     except (ValueError, RecursionError, ClientDisconnect):
         raise invalid_setup_request() from None
 
@@ -69,7 +71,7 @@ def _result(result: WaitingForUser | Ready | NeedsAttention | SetupFailure) -> S
         case "idempotency_conflict":
             raise invalid_setup_request()
         case "configuration_failed":
-            raise HTTPException(422, detail={"code": "configuration_check_failed"})
+            raise HTTPException(422, detail=[{"loc": ["body", "configuration"]}])
         case "write_unconfirmed":
             raise setup_write_unconfirmed()
         case _:
@@ -93,8 +95,8 @@ async def approve_http_setup(
         return isinstance(checked, ConnectorConfigurationCheckResult) and checked.valid
 
     identifier = parse_setup_id(setup_id)
-    approval = await _approval_input(request)
-    return _result(await setup.approve(identifier, approval.authentication(), approval.configuration, check_runtime))
+    approval = await _approval_input(request, setup, identifier)
+    return _result(await setup.approve(identifier, approval.http_targets, approval.configuration, check_runtime))
 
 
 @router.post("/{setup_id}/cancel")

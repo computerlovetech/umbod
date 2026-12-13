@@ -10,6 +10,7 @@ from .models import InactiveConnectorSnapshot, ManagedHttpTargetDeclaration
 
 CONFIGURATION_FIELD_PATTERN = r"[A-Za-z][A-Za-z0-9_-]{0,47}"
 MAX_CONFIGURATION_FIELDS = 16
+MAX_HTTP_TARGETS = 16
 MAX_CONFIGURATION_VALUE_LENGTH = 1024
 _MAX_CONFIGURATION_SCHEMA_BYTES = 16 * 1024
 _MAX_PINNED_SCHEMA_BYTES = _MAX_CONFIGURATION_SCHEMA_BYTES + MAX_CONFIGURATION_FIELDS * len(
@@ -94,7 +95,7 @@ def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> Inactive
 
 def _managed_http_targets(manifest: ValidatedManifestSnapshot) -> tuple[ManagedHttpTargetDeclaration, ...]:
     targets = manifest.http_targets
-    if len(targets) > 16:
+    if len(targets) > MAX_HTTP_TARGETS:
         raise UnsupportedManagedManifest()
     try:
         return tuple(

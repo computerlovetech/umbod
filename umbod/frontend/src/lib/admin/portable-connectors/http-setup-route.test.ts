@@ -16,7 +16,8 @@ function adapter(fetch: typeof globalThis.fetch): HttpSetupRoute {
 test('reads and writes only the protected same-origin setup resource without caching or disclosing the setup path in referrers', async (): Promise<void> => {
   const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(Response.json(ready)));
   const setup = adapter(fetch);
-  const approval = { origin: 'https://LISTINGS.example/', authentication_type: 'bearer', bearer_token: 'fresh-bearer-token' } as const;
+  const listings = { origin: 'https://LISTINGS.example/', authentication_type: 'bearer', bearer_token: 'fresh-bearer-token' } as const;
+  const approval = { configuration: {}, http_targets: { listings } };
 
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'review', review: ready });
   await expect(setup.approve(id, approval, signal)).resolves.toEqual({ kind: 'review', review: ready });
@@ -30,12 +31,12 @@ test('reads and writes only the protected same-origin setup resource without cac
     [url, { ...base, method: 'GET' }],
     [`${url}/approve`, {
       ...base, method: 'POST', headers: { ...base.headers, 'content-type': 'application/json' },
-      body: JSON.stringify({ ...approval, origin: 'https://listings.example' })
+      body: JSON.stringify({ configuration: {}, http_targets: { listings: { ...listings, origin: 'https://listings.example' } } })
     }],
     [`${url}/cancel`, { ...base, method: 'POST' }]
   ]);
 
-  await expect(setup.approve(id, { ...approval, origin: 'https://listings.example/path' }, signal)).resolves.toEqual({ kind: 'unknown' });
+  await expect(setup.approve(id, { configuration: {}, http_targets: { listings: { ...listings, origin: 'https://listings.example/path' } } }, signal)).resolves.toEqual({ kind: 'unknown' });
   expect(fetch).toHaveBeenCalledTimes(3);
 });
 
@@ -47,7 +48,7 @@ test.each([401, 403, 404])('maps %s to the same unavailable result without expos
 test('requires field metadata and suggestions on pending reviews and sends exact nonsecret values', async (): Promise<void> => {
   const review = {
     status: 'waiting_for_user', connector_id: ready.connector_id, connector_name: 'Listings', active_revision_id: id,
-    target_id: 'listings', description: 'Get listings', origin: 'https://listings.example', authentication_type: 'none',
+    http_targets: [],
     expires_at: '2030-01-01T00:00:00Z'
   } as const;
   const waiting = {
@@ -63,25 +64,45 @@ test('requires field metadata and suggestions on pending reviews and sends exact
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'review', review: waiting });
-  const approval = { origin: review.origin, authentication_type: review.authentication_type, configuration: { site: ' new ' } };
+  const approval = { configuration: { site: ' new ' }, http_targets: {} };
   await expect(setup.approve(id, approval, signal)).resolves.toEqual({ kind: 'review', review: ready });
   expect(fetch.mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify(approval));
 });
 
+test('accepts distinct review targets up to the limit and rejects credentials in a proposal', async (): Promise<void> => {
+  const target = { target_id: 'listings', description: 'Get listings', origin: 'https://listings.example', authentication_type: 'bearer', action: 'replace' };
+  const targets = Array.from({ length: 16 }, (_, index) => ({ ...target, target_id: `listings_${index}` }));
+  const review = {
+    status: 'waiting_for_user', connector_id: ready.connector_id, connector_name: 'Listings', active_revision_id: id,
+    http_targets: targets, configuration_fields: [], configuration: {}, expires_at: '2030-01-01T00:00:00Z'
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(review))
+    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [...targets, target] }))
+    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [target, target] }))
+    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [{ ...target, bearer_token: 'private' }] }));
+  const setup = adapter(fetch);
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'review', review });
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
+});
+
 test('recognizes a failed configuration check without exposing connector-authored values', async (): Promise<void> => {
   const setup = adapter(() => Promise.resolve(Response.json({
-    detail: { code: 'configuration_check_failed', message: 'private' }
+    detail: [{ loc: ['body', 'configuration'], msg: 'private' }]
   }, { status: 422 })));
-  await expect(setup.approve(id, { origin: 'https://listings.example', authentication_type: 'none' }, signal))
-    .resolves.toEqual({ kind: 'configuration_failed' });
+  await expect(setup.approve(id, { configuration: {}, http_targets: {} }, signal))
+    .resolves.toEqual({ kind: 'invalid', fields: [['body', 'configuration']] });
 });
 
 test('exposes only recognized field identifiers for validation errors', async (): Promise<void> => {
   const setup = adapter(() => Promise.resolve(Response.json({ detail: [
-    { loc: ['body', 'bearer_token'], input: 'secret-echo', msg: 'secret-echo' },
+    { loc: ['body', 'configuration'] },
+    { loc: ['body', 'http_targets', 'listings', 'bearer_token'], input: 'secret-echo', msg: 'secret-echo' },
     { loc: ['body', 'secret-echo'], input: 'secret-echo' }
   ] }, { status: 422 })));
-  await expect(setup.cancel(id, signal)).resolves.toEqual({ kind: 'invalid', fields: ['bearer_token'] });
+  await expect(setup.cancel(id, signal)).resolves.toEqual({ kind: 'invalid', fields: [['body', 'configuration'], ['body', 'http_targets', 'listings', 'bearer_token']] });
 });
 
 test.each([Response.json({ ...ready, connector_id: 'https://foreign.example' }), Response.json({ ...ready, bearer_token: 'secret-echo' }), Response.json({ detail: 'private' }, { status: 503 })])(

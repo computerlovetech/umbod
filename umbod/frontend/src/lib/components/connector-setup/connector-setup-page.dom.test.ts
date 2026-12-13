@@ -14,14 +14,15 @@ const corrected = 'https://new-listings.example';
 const secret = 'unique-test-bearer';
 let rendered: ReturnType<typeof mount> | undefined;
 
-type Suggestions = Pick<Extract<HttpSetupReview, { status: 'waiting_for_user' }>, 'configuration_fields' | 'configuration'>;
+type Suggestions = Partial<Pick<Extract<HttpSetupReview, { status: 'waiting_for_user' }>, 'configuration_fields' | 'configuration' | 'http_targets'>>;
 
 function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds = 60_000,
-  suggestions: Suggestions = { configuration_fields: [], configuration: {} }): HttpSetupResult {
+  suggestions: Suggestions = {}): HttpSetupResult {
   return { kind: 'review', review: {
     status: 'waiting_for_user', connector_id: connectorId, connector_name: 'Listings <b>catalogue</b>',
-    active_revision_id: 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf', target_id: 'listings', description: '<img src="local"> Get listings',
-    ...suggestions, origin, authentication_type: authenticationType, expires_at: new Date(Date.now() + milliseconds).toISOString()
+    active_revision_id: 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf',
+    http_targets: [{ target_id: 'listings', description: '<img src="local"> Get listings', origin, authentication_type: authenticationType, action: 'configure' }],
+    configuration_fields: [], configuration: {}, ...suggestions, expires_at: new Date(Date.now() + milliseconds).toISOString()
   } };
 }
 
@@ -101,9 +102,64 @@ test('authorizes before displaying review, treats authored content as text and s
   button('Save connection').click();
   await shows('Opening connector');
   expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
-  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { origin, authentication_type: 'none' }, expect.any(AbortSignal));
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: {}, http_targets: { listings: { origin, authentication_type: 'none' } } }, expect.any(AbortSignal));
   expect(document.body.textContent).not.toContain('Connection saved');
   expect(document.querySelector('form')).toBeNull();
+});
+
+test('reviews settings alone and preserves corrections across configuration errors', async (): Promise<void> => {
+  const review = waiting('none', 60_000, {
+    http_targets: [],
+    configuration_fields: [{ name: 'site', label: 'Site', required: true, min_length: 1, max_length: 10, choices: [] }],
+    configuration: { site: 'saved' }
+  });
+  const approve = vi.fn<HttpSetup['approve']>()
+    .mockResolvedValueOnce({ kind: 'invalid', fields: [['body', 'configuration']] })
+    .mockResolvedValueOnce(outcome({ status: 'needs_attention', reason: 'configuration_changed' }));
+  show({ get: () => Promise.resolve(review), approve });
+  await shows('Save settings');
+  expect(document.querySelector('input[type="url"], input[type="password"], [role="combobox"]')).toBeNull();
+  const site = 'input[name="site"]';
+  expect(control<HTMLInputElement>(site).value).toBe('saved');
+  await change(site, 'updated');
+  button('Save settings').click();
+  await shows('Umbod could not validate the connector configuration');
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: { site: 'updated' }, http_targets: {} }, expect.any(AbortSignal));
+  expect(control<HTMLInputElement>(site).value).toBe('updated');
+  submit();
+  await shows('The connector configuration changed');
+  expect(document.querySelector('form')).toBeNull();
+});
+
+test('warns before replacement and isolates credentials, edits and validation by target', async (): Promise<void> => {
+  const review = waiting('none', 60_000, { http_targets: [
+    { target_id: 'listings', description: 'Get listings', origin, authentication_type: 'bearer', action: 'configure' },
+    { target_id: 'archive', description: 'Save archive', origin, authentication_type: 'bearer', action: 'replace' }
+  ] });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'archive', 'bearer_token']] });
+  show({ get: () => Promise.resolve(review), approve });
+  await shows('Saving will replace this connection');
+  const first = 'fieldset:first-of-type input[type="password"]';
+  const last = 'fieldset:last-of-type input[type="password"]';
+  expect(control<HTMLInputElement>(last).value).toBe('');
+  await change(first, secret);
+  await change(last, 'discard');
+  await change('fieldset:last-of-type input[type="url"]', corrected);
+  expect(control<HTMLInputElement>(last).value).toBe('');
+  submit();
+  await shows('Enter a valid bearer token');
+  expect(approve).not.toHaveBeenCalled();
+  await change(last, 'fresh');
+  submit();
+  await shows('The connection was not saved');
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: {}, http_targets: {
+    listings: { origin, authentication_type: 'bearer', bearer_token: secret },
+    archive: { origin: corrected, authentication_type: 'bearer', bearer_token: 'fresh' }
+  } }, expect.any(AbortSignal));
+  expect(control<HTMLInputElement>(first).value).toBe('');
+  expect(control<HTMLInputElement>(last).value).toBe('');
+  expect(control<HTMLInputElement>(first).getAttribute('aria-invalid')).not.toBe('true');
+  expect(control<HTMLInputElement>(last).getAttribute('aria-invalid')).toBe('true');
 });
 
 test('clears credentials on destination and authentication edits and sends only the newly entered token once', async (): Promise<void> => {
@@ -133,7 +189,7 @@ test('clears credentials on destination and authentication edits and sends only 
   await shows('Saving connection');
   expect(document.querySelector(password)).toBeNull();
   expect(approve).toHaveBeenCalledExactlyOnceWith(id, {
-    origin: corrected, authentication_type: 'bearer', bearer_token: secret
+    configuration: {}, http_targets: { listings: { origin: corrected, authentication_type: 'bearer', bearer_token: secret } }
   }, expect.any(AbortSignal));
 
   expect(openConnector).not.toHaveBeenCalled();
@@ -218,7 +274,7 @@ test('validates partial suggestions and retains exact corrections but not creden
     ],
     configuration: { site: 'old', region: 'west' }
   });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValueOnce({ kind: 'configuration_failed' }).mockResolvedValue(outcome(ready));
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValueOnce({ kind: 'invalid', fields: [['body', 'configuration']] }).mockResolvedValue(outcome(ready));
   show({ get: () => Promise.resolve(review), approve });
   await shows('Save connection');
   const site = 'input[name="site"]';
@@ -242,24 +298,8 @@ test('validates partial suggestions and retains exact corrections but not creden
   submit();
   await shows('Opening connector');
   expect(approve).toHaveBeenLastCalledWith(id, {
-    origin, authentication_type: 'bearer', bearer_token: 'replacement', configuration: { site: ' 𐐀x ', mode: 'Test' }
+    http_targets: { listings: { origin, authentication_type: 'bearer', bearer_token: 'replacement' } }, configuration: { site: ' 𐐀x ', mode: 'Test' }
   }, expect.any(AbortSignal));
-});
-
-test('drops stale fields after a competing configuration save and retries the binding alone', async (): Promise<void> => {
-  const review = waiting('none', 60_000, {
-    configuration_fields: [{ name: 'site', label: 'Site', required: true, min_length: 1, max_length: 10, choices: [] }],
-    configuration: { site: 'old' }
-  });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValueOnce({ kind: 'configuration_failed' }).mockResolvedValue(outcome(ready));
-  show({ get: vi.fn<HttpSetup['get']>().mockResolvedValueOnce(review).mockResolvedValue(waiting('none')), approve });
-  await shows('Save connection');
-  submit();
-  await shows('Settings were saved elsewhere.');
-  expect(document.querySelector('input[name="site"]')).toBeNull();
-  submit();
-  await shows('Opening connector');
-  expect(approve).toHaveBeenLastCalledWith(id, { origin, authentication_type: 'none' }, expect.any(AbortSignal));
 });
 
 test('sends an empty configuration when all declared fields are omitted', async (): Promise<void> => {
@@ -272,11 +312,11 @@ test('sends an empty configuration when all declared fields are omitted', async 
   await shows('Save connection');
   submit();
   await shows('Opening connector');
-  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { origin, authentication_type: 'none', configuration: {} }, expect.any(AbortSignal));
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: {}, http_targets: { listings: { origin, authentication_type: 'none' } } }, expect.any(AbortSignal));
 });
 
 test('a failed runtime check keeps the review open without retaining the token or navigating', async (): Promise<void> => {
-  show({ get: () => Promise.resolve(waiting()), approve: () => Promise.resolve({ kind: 'configuration_failed' }) });
+  show({ get: () => Promise.resolve(waiting()), approve: () => Promise.resolve({ kind: 'invalid', fields: [['body', 'configuration']] }) });
   await shows('Save connection');
   await change('input[type="password"]', secret);
   submit();
@@ -286,7 +326,7 @@ test('a failed runtime check keeps the review open without retaining the token o
 });
 
 test('shows safe field errors and clears the submitted token when approval is rejected', async (): Promise<void> => {
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: ['bearer_token'] });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'bearer_token']] });
   show({ get: () => Promise.resolve(waiting()), approve });
   await shows('Save connection');
   await change('input[type="password"]', secret);

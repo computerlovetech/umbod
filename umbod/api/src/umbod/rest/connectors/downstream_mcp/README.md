@@ -20,4 +20,5 @@ description: "Downstream MCP administration with separately mounted personal-use
 - [preview_validation.py](./preview_validation.py) — Bounded request bodies and sanitized errors for no-store previews.
 - [routes.py](./routes.py) — Connector administration and optional setup handoff registration.
 - [schemas.py](./schemas.py) — Administration transport models.
+- [setup_approval.py](./setup_approval.py) — Validates browser edits and fresh credentials for revision-guarded shared connector updates.
 - [setup_routes.py](./setup_routes.py) — Downstream MCP setup routes and request-scoped service.

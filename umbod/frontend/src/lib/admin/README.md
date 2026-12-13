@@ -35,8 +35,12 @@ description: "Administration contracts, browser clients and feature state for co
 - [instance-configuration-api.ts](./instance-configuration-api.ts) — Instance settings HTTP adapter.
 - [instance-configuration-api.spec.ts](./instance-configuration-api.spec.ts) — Instance settings API tests.
 - [invocation-policy.ts](./invocation-policy.ts) — Tool invocation policy contracts.
-- [MCP setup handoff](./mcp-setup.ts) — Validated endpoint, display name, description, prefix and dedicated path, plus registration and terminal states.
-- [MCP setup adapter](./mcp-setup-api.ts) — Same-origin review, cancellation and scoped registration headers.
+- [Native setup contracts](./native-setup/domain.ts) — Validates installed connector reviews, nonsecret prefills and approval settings.
+- [Native setup port](./native-setup/port.ts) — Browser review, approval and cancellation outcomes.
+- [Native setup adapter](./native-setup/route.ts) — Same-origin requests with setup ID checks and safe credential challenges.
+- [Native setup tests](./native-setup/route.test.ts) — Request boundaries, secret rejection and error mapping.
+- [MCP setup handoff](./mcp-setup.ts) — Validates create suggestions, configuration proposals, approval credentials and terminal states.
+- [MCP setup adapter](./mcp-setup-api.ts) — Same-origin review, approval, cancellation and scoped registration headers.
 - [MCP handoff tests](./mcp-setup-api.test.ts) — Request privacy, setup binding and create header isolation.
 - [mcp-endpoint-setup.ts](./mcp-endpoint-setup.ts) — MCP registry search and endpoint access contracts.
 - [mcp-endpoint-setup-api.ts](./mcp-endpoint-setup-api.ts) — Registry search and endpoint access HTTP adapter.

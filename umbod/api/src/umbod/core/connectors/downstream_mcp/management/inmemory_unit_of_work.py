@@ -287,7 +287,8 @@ class InMemoryDownstreamConnectorUnitOfWork:
     async def _replace(
         self, command: CreateDownstreamConnectorAggregate | ReplaceDownstreamConnectorAggregate
     ) -> None:
-        if isinstance(command, CreateDownstreamConnectorAggregate) and command.registration_source != "standalone":
+        source = command.registration_source if isinstance(command, CreateDownstreamConnectorAggregate) else command.setup_id
+        if source != "standalone":
             raise DownstreamSetupConflict
         query = ConnectorIdQuery(connector_id=command.definition.connector_id)
         self._phase("definition")

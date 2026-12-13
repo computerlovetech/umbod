@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import Field
 
-from umbod.core.connectors.setup import SetupFailure, SetupReceipt
+from umbod.core.connectors.setup import AttentionReason as AttentionReason, NeedsAttention, SetupFailure, SetupReceipt
 
 from ..managed.catalog_models import ManagedConfigurationField
 from ..managed.configuration_schema import CONFIGURATION_FIELD_PATTERN, MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
@@ -21,14 +21,29 @@ ConfigurationInput = Annotated[
 
 
 @dataclass(frozen=True, slots=True)
-class PrepareHttpSetup:
-    connector_id: UUID
-    expected_active_revision_id: UUID
+class HttpTargetProposal:
     target_id: str
     origin: str
     authentication_type: PortableHttpAuthenticationType
+    action: Literal["configure", "replace"]
+
+
+@dataclass(frozen=True, slots=True)
+class PrepareHttpSetup:
+    connector_id: UUID
+    expected_active_revision_id: UUID
+    http_targets: tuple[HttpTargetProposal, ...]
     idempotency_key: UUID
     configuration: dict[str, str] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class HttpTargetReview:
+    target_id: str
+    description: str
+    origin: str
+    authentication_type: PortableHttpAuthenticationType
+    action: Literal["configure", "replace"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,10 +51,7 @@ class WaitingForUser(SetupReceipt):
     connector_id: UUID
     connector_name: str
     active_revision_id: UUID
-    target_id: str
-    description: str
-    origin: str
-    authentication_type: PortableHttpAuthenticationType
+    http_targets: tuple[HttpTargetReview, ...]
     needs_configuration: bool
     configuration_fields: tuple[ManagedConfigurationField, ...]
     configuration: dict[str, str] = field(repr=False)
@@ -48,14 +60,6 @@ class WaitingForUser(SetupReceipt):
 @dataclass(frozen=True, slots=True)
 class Ready(SetupReceipt):
     connector_id: UUID
-
-
-type AttentionReason = Literal["cancelled", "expired", "revision_changed", "binding_changed", "connector_unavailable"]
-
-
-@dataclass(frozen=True, slots=True)
-class NeedsAttention(SetupReceipt):
-    reason: AttentionReason
 
 
 type SetupStatus = WaitingForUser | Ready | NeedsAttention

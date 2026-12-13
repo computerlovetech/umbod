@@ -13,7 +13,7 @@ description: Shared and personal MCP workspaces, confirmation-owned mutations, a
 - [downstream-mcp-mutation-state.svelte.ts](./downstream-mcp-mutation-state.svelte.ts) — Confirmed API mutations, in-place publication receipts, loading, safe failures, and deletion reloads.
 - [downstream-mcp-publication.dom.test.ts](./downstream-mcp-publication.dom.test.ts) — Mounted UI publication, retained filters, cancellation, competing-action locks, errors, and fixture-owned disposal.
 - [MCP controls acceptance tests](../../../acceptance/admin-downstream-mcp-connector-controls.test.ts) — Runtime actor/form presentation and validated-adapter behavior; retained catalogue and page lifecycle wiring checks.
-- [MCP setup handoff](./mcp-handoff.ts) — Maps reviewed metadata into both forms, cancels requests and rechecks status before access or registration.
+- [MCP setup handoff](./mcp-handoff.ts) — Maps reviewed metadata and authentication suggestions into the wizard and rechecks configuration before submission.
 - [McpEndpointSetupWizard.svelte](./McpEndpointSetupWizard.svelte) — Source selection, registry search, editable endpoint review, cancellation and explicit access check.
 - [mcp-endpoint-setup-wizard.dom.test.ts](./mcp-endpoint-setup-wizard.dom.test.ts) — Handoff review and cancellation without probing, unverified access disclosure and continuation gating.
 - [mcp-endpoint-setup-state.svelte.ts](./mcp-endpoint-setup-state.svelte.ts) — Wizard navigation, async search and check state, and setup-form handoff.

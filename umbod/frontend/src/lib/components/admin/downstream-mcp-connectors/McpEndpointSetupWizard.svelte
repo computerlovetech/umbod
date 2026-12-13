@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { authenticationLabel } from './mcp-handoff.js';
   import { tick } from 'svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import Disclosure from '#lib/components/shared/Disclosure.svelte';
@@ -241,10 +242,10 @@
       <h3>{state.handoff ? 'Review MCP endpoint' : 'Enter URL manually'}</h3>
       {#if state.handoff}
         <dl class="endpoint-plate">
-          <dt>Suggested name</dt>
-          <dd><bdi>{state.handoff.displayName}</bdi></dd>
-          <dt>Capability description</dt>
-          <dd><bdi>{state.handoff.description}</bdi></dd>
+          {#if state.handoff.displayName}<dt>Suggested name</dt><dd><bdi>{state.handoff.displayName}</bdi></dd>{/if}
+          {#if state.handoff.description}<dt>Capability description</dt><dd><bdi>{state.handoff.description}</bdi></dd>{/if}
+          <dt>Suggested authentication</dt>
+          <dd><bdi>{authenticationLabel(state.handoff.authentication)}</bdi></dd>
         </dl>
       {/if}
       <form class="stack" onsubmit={submitCheck}>
@@ -262,6 +263,9 @@
     {:else if state.step === 'access'}
       <h3 tabindex="-1" data-access-heading {@attach focusOnEntry}>How should Umbod connect?</h3>
       <p class="access-endpoint">{state.endpointUrl}</p>
+      {#if state.handoff?.authentication.auth_type === 'oauth' && state.handoff.authentication.authorization_mode === 'shared'}
+        <p>Shared OAuth isn’t available for registration. Choose another access method.</p>
+      {/if}
       <div class="stack evidence" role="status">
         {#if state.access?.kind === 'checking'}
           <p class="checking"><span class="activity" aria-hidden="true"></span>Checking endpoint access…</p>

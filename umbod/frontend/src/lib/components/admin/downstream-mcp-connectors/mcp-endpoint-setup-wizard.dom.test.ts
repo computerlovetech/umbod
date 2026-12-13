@@ -21,7 +21,7 @@ test('a handoff opens at the editable endpoint and can be cancelled without prob
   const state = new McpEndpointSetupState({
     api: () => ({ search: vi.fn(), checkAccess }), personalAvailable: () => true, accessLost: vi.fn(), complete: vi.fn()
   }, handoff.wizard({
-    status: 'waiting_for_user', setup_id: id, endpoint_url: endpoint, display_name: 'Acme',
+    status: 'waiting_for_user', setup_id: id, operation: 'create', connector_id: '', authentication: { auth_type: 'unspecified' }, credential_action: 'preserve', credential_configured: false, endpoint_url: endpoint, display_name: 'Acme',
     capability_description: 'Search projects', tool_name_prefix: 'Project_Kit', public_path: '/mcp/proxies/work-tools', expires_at: '2099-10-10T12:00:00Z'
   }));
   const target = document.createElement('div');

@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import SecretStr
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
@@ -9,6 +11,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     OAuthConnectorDefinition,
     OAuthCredentialState,
     PreparedCatalogConnector,
+    RegistrationSource,
     StaticBearerConnectorDefinition,
     StaticBearerCredentialState,
     uses_personal_oauth,
@@ -16,7 +19,12 @@ from umbod.core.connectors.downstream_mcp.models import (
 from umbod.core.connectors.downstream_mcp.management.preparation import DownstreamConnectorPreparation
 from umbod.core.connectors.downstream_mcp.management.queries import DownstreamConnectorQueries
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
+    DeleteCatalog,
+    DeleteHealth,
     DownstreamConnectorUnitOfWork,
+    KeepCatalog,
+    KeepCredential,
+    KeepHealth,
     PreserveActivation,
     PreservePublication,
     ReconcileActivation,
@@ -56,10 +64,17 @@ class DownstreamConnectorUpdater:
         self._identity_source = identity_source
 
     async def update(
-        self, current: ConnectorDefinition, definition: ConnectorDefinition, replacement_token: str
+        self,
+        current: ConnectorDefinition,
+        definition: ConnectorDefinition,
+        replacement_token: str,
+        *,
+        setup_id: RegistrationSource,
     ) -> ConnectorDefinition:
         if uses_personal_oauth(current) or uses_personal_oauth(definition):
             raise ValueError("Personal OAuth configuration is not supported yet")
+        if setup_id != "standalone":
+            return await self._approve_setup(current, definition, replacement_token, setup_id)
         if (
             current.tool_name_prefix != definition.tool_name_prefix
             and await self._publishing.is_published(definition.connector_id)
@@ -79,14 +94,43 @@ class DownstreamConnectorUpdater:
             replacement_token,
         )
         definition = prepared.definition
-        configuration_changed = (
-            current.endpoint_url != definition.endpoint_url
-            or current.auth_type != definition.auth_type
-            or self._header_configuration(current) != self._header_configuration(definition)
-            or bool(replacement_token)
-        )
+        configuration_changed = bool(replacement_token) or not self._same_connection(current, definition)
         await self._replace(prepared, credential_mutation, configuration_changed)
         return definition
+
+    async def _approve_setup(
+        self, current: ConnectorDefinition, definition: ConnectorDefinition, replacement_token: str, setup_id: UUID,
+    ) -> ConnectorDefinition:
+        definition = type(definition).model_validate(definition.model_dump())
+        changed = bool(replacement_token) or not self._same_connection(current, definition)
+        credential: KeepCredential | ReplaceCredential = KeepCredential()
+        if changed:
+            if isinstance(definition, NoAuthConnectorDefinition) and not replacement_token:
+                credential = ReplaceCredential(credential=NoAuthCredentialState(connector_id=definition.connector_id))
+            elif isinstance(definition, StaticBearerConnectorDefinition) and replacement_token:
+                credential = ReplaceCredential(credential=StaticBearerCredentialState(
+                    connector_id=definition.connector_id, bearer_token=replacement_token,
+                ))
+            else:
+                raise ValueError("A fresh bearer token is required for static authentication")
+        await self._unit_of_work.replace(ReplaceDownstreamConnectorAggregate(
+            setup_id=setup_id,
+            native_identities=await self._identity_source.identities(),
+            definition=definition,
+            credential=credential,
+            catalog=DeleteCatalog() if changed else KeepCatalog(),
+            health=DeleteHealth() if changed else KeepHealth(),
+            activation=PreserveActivation(),
+            publication=UnpublishConnector() if changed else PreservePublication(),
+        ))
+        return definition
+
+    def _same_connection(self, current: ConnectorDefinition, definition: ConnectorDefinition) -> bool:
+        return (
+            current.endpoint_url == definition.endpoint_url
+            and current.auth_type == definition.auth_type
+            and self._header_configuration(current) == self._header_configuration(definition)
+        )
 
     @staticmethod
     def _header_configuration(definition: ConnectorDefinition) -> tuple[str, str | None]:

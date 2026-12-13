@@ -2,7 +2,7 @@ import type { HttpSetupApproval, HttpSetupApprovalField, HttpSetupReview } from 
 
 export type HttpSetupResult =
   | { kind: 'review'; review: HttpSetupReview }
-  | { kind: 'unavailable' | 'unknown' | 'configuration_failed' }
+  | { kind: 'unavailable' | 'unknown' }
   | { kind: 'invalid'; fields: readonly HttpSetupApprovalField[] };
 
 export interface HttpSetup {

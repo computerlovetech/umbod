@@ -14,6 +14,8 @@ import { ConnectorsApi } from '../connectors-api';
 import { DownstreamMcpConnectorsRoute } from '../downstream-mcp-connectors-api';
 import { McpSetupRoute } from '../mcp-setup-api.js';
 import type { McpSetup } from '../mcp-setup.js';
+import { NativeSetupRoute } from '../native-setup/route.js';
+import type { NativeSetup } from '../native-setup/port.js';
 import { HttpSetupRoute } from '../portable-connectors/http-setup-route.js';
 import type { HttpSetup } from '../portable-connectors/http-setup-port.js';
 import { PortableConnectorsRoute } from '../portable-connectors/http-route';
@@ -51,6 +53,7 @@ export class AdminApi {
   readonly downstreamMcpConnectors: DownstreamMcpConnectorsRoute;
   readonly portableConnectors: PortableConnectors;
   readonly mcpSetup: McpSetup;
+  readonly nativeSetup: NativeSetup;
   readonly httpSetup: HttpSetup;
   readonly openApiConnectors: OpenApiConnectorsApi;
   readonly mcpEndpointSetup: McpEndpointSetup;
@@ -76,6 +79,7 @@ export class AdminApi {
     this.downstreamMcpConnectors = new DownstreamMcpConnectorsRoute(transport);
     this.portableConnectors = new PortableConnectorsRoute(transport);
     this.mcpSetup = new McpSetupRoute(transport);
+    this.nativeSetup = new NativeSetupRoute(transport);
     this.httpSetup = new HttpSetupRoute(transport);
     this.openApiConnectors = new OpenApiConnectorsApi(transport);
     this.mcpEndpointSetup = new McpEndpointSetupRoute(transport);

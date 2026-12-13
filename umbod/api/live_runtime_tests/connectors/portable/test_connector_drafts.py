@@ -9,6 +9,7 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextResourceContents
 
+from umbod.core.identity.portable import managed_id_from_permission_id
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
@@ -169,7 +170,8 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 })
                 assert receipt.structured_content is not None
                 assert receipt.structured_content["status"] == "inactive"
-                connector = f'{_CATALOG}/{receipt.structured_content["connector_id"]}'
+                connector_id = managed_id_from_permission_id(receipt.structured_content["connector_id"])
+                connector = f"{_CATALOG}/{connector_id}"
                 revision_id = receipt.structured_content["revision_id"]
                 authentication_url = f"{connector}/http-authentication"
                 target_url = f"{authentication_url}/tracker"
@@ -219,11 +221,13 @@ async def test_portable_http_target_binding_is_required_to_publish(
 
 async def _review_http_setup(author: Client[Any], receipt: dict[str, Any], metadata: dict[str, str]) -> None:
     prepared = await author.call_tool("connector_prepare_setup", {"request": {
-        "operation": "prepare_portable_http", "connector_id": receipt["connector_id"],
-        "expected_active_revision_id": receipt["active_revision_id"], "target_id": "tracker",
-        "idempotency_key": str(uuid4()), **metadata,
+        "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
+        "expected_revision": receipt["active_revision_id"],
+        "configuration": {"http_targets": [{"target_id": "tracker", **metadata}]},
+        "idempotency_key": str(uuid4()),
     }})
     assert prepared.structured_content is not None
+    assert prepared.structured_content["operation"] == "configure"
     proposal = prepared.structured_content["result"]
     setup_id = proposal["setup_id"]
     origin = proposal["review_url"].removesuffix(f"/setup/{setup_id}")
@@ -238,8 +242,11 @@ async def _review_http_setup(author: Client[Any], receipt: dict[str, Any], metad
         assert checked(review)["status"] == "waiting_for_user"
         assert review.headers["cache-control"] == "no-store"
         assert browser.post(f"{path}/cancel", headers={"Origin": "https://foreign.example"}).status_code == 404
-        approved = browser.post(f"{path}/approve", json={**metadata, "bearer_token": "kind-review-only"})
-        assert checked(approved) == {"status": "ready", "connector_id": receipt["connector_id"]}
+        assert checked(review)["http_targets"][0]["target_id"] == "tracker"
+        approved = browser.post(f"{path}/approve", json={
+            "http_targets": {"tracker": {**metadata, "bearer_token": "kind-review-only"}}, "configuration": {},
+        })
+        assert checked(approved) == {"status": "ready", "connector_id": str(managed_id_from_permission_id(receipt["connector_id"]))}
     status = await author.call_tool("connector_get_setup_status", {"request": {
         "operation": "read_setup", "setup_id": setup_id,
     }})
@@ -316,8 +323,7 @@ async def _submit_shared_configuration_probe(admin: Client[Any], other_admin: Cl
     assert submitted.structured_content is not None
     assert submitted.structured_content["status"] == "inactive"
     assert submitted.structured_content["revision_id"] == original_revision
-    connector_id = submitted.structured_content["connector_id"]
-    assert connector_id
+    connector_id = str(managed_id_from_permission_id(submitted.structured_content["connector_id"]))
     repeated = await admin.call_tool(_SUBMIT, revision)
     assert repeated.structured_content == submitted.structured_content
     return connector_id

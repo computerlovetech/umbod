@@ -4,16 +4,21 @@ import { bearerTokenSchema, httpAuthenticationTypeSchema, httpsOriginSchema } fr
 
 export const httpSetupIdSchema = z.uuid();
 
+const proposedTarget = z.strictObject({
+  target_id: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+  description: z.string(),
+  origin: httpsOriginSchema,
+  authentication_type: httpAuthenticationTypeSchema,
+  action: z.enum(['configure', 'replace'])
+});
+
 export const httpSetupReviewSchema = z.discriminatedUnion('status', [
   z.strictObject({
     status: z.literal('waiting_for_user'),
     connector_id: z.uuid(),
     connector_name: z.string(),
     active_revision_id: z.uuid(),
-    target_id: z.string(),
-    description: z.string(),
-    origin: httpsOriginSchema,
-    authentication_type: httpAuthenticationTypeSchema,
+    http_targets: z.array(proposedTarget).max(16).refine((targets) => new Set(targets.map((target) => target.target_id)).size === targets.length),
     configuration_fields: z.array(portableConnectorFieldSchema.strict()),
     configuration: z.record(z.string(), z.string()),
     expires_at: z.iso.datetime({ offset: true })
@@ -21,17 +26,25 @@ export const httpSetupReviewSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), connector_id: z.uuid() }),
   z.strictObject({
     status: z.literal('needs_attention'),
-    reason: z.enum(['cancelled', 'expired', 'revision_changed', 'binding_changed', 'connector_unavailable'])
+    reason: z.enum(['cancelled', 'expired', 'revision_changed', 'binding_changed', 'configuration_changed', 'connector_unavailable'])
   })
 ]);
 
-const configuration = portableConfigurationInputSchema.shape.configuration.optional();
+const approvedTarget = z.discriminatedUnion('authentication_type', [
+  z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('none') }),
+  z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('bearer'), bearer_token: bearerTokenSchema })
+]);
 
-export const httpSetupApprovalSchema = z.discriminatedUnion('authentication_type', [
-  z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('none'), configuration }),
-  z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('bearer'), bearer_token: bearerTokenSchema, configuration })
+export const httpSetupApprovalSchema = portableConfigurationInputSchema.extend({
+  http_targets: z.record(proposedTarget.shape.target_id, approvedTarget).refine((targets) => Object.keys(targets).length <= 16)
+});
+
+export const approvalLocationSchema = z.union([
+  z.tuple([z.literal('body'), z.literal('configuration')]),
+  z.tuple([z.literal('body'), z.literal('http_targets'), proposedTarget.shape.target_id, z.enum(['origin', 'authentication_type', 'bearer_token'])])
 ]);
 
 export type HttpSetupReview = z.infer<typeof httpSetupReviewSchema>;
 export type HttpSetupApproval = z.infer<typeof httpSetupApprovalSchema>;
-export type HttpSetupApprovalField = 'origin' | 'authentication_type' | 'bearer_token';
+export type HttpSetupApprovalField = z.infer<typeof approvalLocationSchema>;
+export type ProposedTarget = z.infer<typeof proposedTarget>;

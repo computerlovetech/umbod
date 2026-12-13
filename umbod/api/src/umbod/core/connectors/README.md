@@ -8,11 +8,13 @@ description: Native, portable, OpenAPI and downstream MCP connector coordination
 
 - [HTTP authorization](./http_authorization.py) — Trusted anonymous and bearer values, strict token grammar, and outbound Authorization header application.
 - [Setup](./setup.py) — Common review lifetime, receipt and safe failure types.
-- [Downstream setup records](./downstream_setup_schema.py) — Stored reviews and key lookups shared by both connector setup operations.
+- [Downstream setup records](./downstream_setup_schema.py) — Stored downstream reviews and cross-kind key lookups.
+- [Native setup records](./native_setup_schema.py) — Durable pending proposals, closed reviews and saved revisions.
 
 # Connector kinds
 
-- [Native](./native/) — SDK plugin configuration and capability contracts.
+- [Native](./native/registry/) — SDK plugin configuration and capability contracts.
+- [Native setup](./native/setup/README.md) — Configuration review for installed connectors.
 - [Portable](./portable/README.md) — Sandboxed execution of pinned single-file SDK connectors.
 - [OpenAPI](./openapi/README.md) — Specification import, catalogue and execution coordination.
 - [Downstream MCP](./downstream_mcp/README.md) — Shared and personal connection lifecycle, authorization and inventories.

@@ -18,7 +18,7 @@ export interface McpEndpointSetupApi {
 }
 
 export type McpSetupMode = 'none' | 'static_bearer' | 'personal';
-export type McpSetupDraft = { handoff?: McpRegistration; endpointUrl: string; displayName: string; description: string; oauthMetadata?: EndpointDiscoveryResult };
+export type McpSetupDraft = { staticAuth?: Extract<McpWizardHandoff['authentication'], { auth_type: 'static_bearer' }>; handoff?: McpRegistration; endpointUrl: string; displayName: string; description: string; oauthMetadata?: EndpointDiscoveryResult };
 
 type WizardStep = 'source' | 'search' | 'review' | 'manual' | 'access';
 type AccessCheck = { kind: 'checking' | 'unavailable' | 'unsupported' } | { kind: 'result'; result: McpEndpointAccessResult };
@@ -94,7 +94,17 @@ export class McpEndpointSetupState {
     return this.#access?.kind === 'result' && this.#access.result.oauth.kind === 'oauth_discovered';
   }
   get uncertainAccess(): boolean { return this.#access?.kind === 'unavailable' || this.#access?.kind === 'unsupported' || this.anonymousResult === 'inconclusive'; }
-  get selectedMode(): McpSetupMode | undefined { return this.#selectedMode; }
+  private get suggestedAuth(): McpWizardHandoff['authentication'] | undefined {
+    if (this.handoff?.endpointUrl && this.endpointUrl !== this.handoff.endpointUrl) return;
+    return this.handoff?.authentication;
+  }
+  get selectedMode(): McpSetupMode | undefined {
+    if (this.#selectedMode) return this.modes.includes(this.#selectedMode) ? this.#selectedMode : undefined;
+    const auth = this.suggestedAuth;
+    if (!auth || auth.auth_type === 'unspecified') return;
+    if (auth.auth_type === 'oauth') return auth.authorization_mode === 'personal' && this.standardModes.includes('personal') ? 'personal' : undefined;
+    return this.standardModes.includes(auth.auth_type) ? auth.auth_type : undefined;
+  }
   get overrideEnabled(): boolean { return this.#override; }
   private get canChooseAccess(): boolean {
     return this.#step === 'access' && !this.#closed && !!this.#access && this.#access.kind !== 'checking';
@@ -210,7 +220,7 @@ export class McpEndpointSetupState {
   };
 
   configure = (): void => {
-    if (this.#selectedMode) this.finish(this.#selectedMode);
+    if (this.selectedMode) this.finish(this.selectedMode);
   };
 
   finish = (mode: McpSetupMode): void => {
@@ -218,6 +228,8 @@ export class McpEndpointSetupState {
     const server = this.#origin === 'review' ? this.#selected : undefined;
     const draft: McpSetupDraft = { endpointUrl: this.endpointUrl, displayName: server?.title ?? this.handoff?.displayName ?? '', description: server?.description ?? this.handoff?.description ?? '' };
     if (this.handoff) draft.handoff = this.handoff;
+    const auth = this.suggestedAuth;
+    if (mode === 'static_bearer' && auth?.auth_type === mode) draft.staticAuth = auth;
     const oauth = this.#access?.kind === 'result' ? this.#access.result.oauth : undefined;
     if (mode === 'personal' && oauth?.kind === 'oauth_discovered' && oauth.metadata.endpoint_url === draft.endpointUrl) {
       draft.oauthMetadata = oauth.metadata;

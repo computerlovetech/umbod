@@ -73,7 +73,8 @@ async def get_registration_source(
     if len(request.headers.getlist("X-Umbod-Setup-Id")) != 1:
         raise HTTPException(422, detail={"code": "invalid_setup_id"})
     setup_id = parse_setup_id(setup_header)
-    if not isinstance(await service.status_by_id(setup_id), PendingDownstreamSetup):
+    pending = await service.status_by_id(setup_id)
+    if not isinstance(pending, PendingDownstreamSetup) or pending.connector_id:
         raise setup_conflict()
     return setup_id
 

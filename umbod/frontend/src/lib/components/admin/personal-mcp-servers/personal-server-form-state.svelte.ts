@@ -157,10 +157,8 @@ export class PersonalServerFormState {
       this.setMetadata('name', draft.displayName);
       this.setMetadata('description', draft.description);
       this.setMetadata('endpoint', draft.endpointUrl);
-      if (draft.handoff) {
-        this.setMetadata('prefix', draft.handoff.toolNamePrefix);
-        this.setMetadata('path', draft.handoff.pathSuffix);
-      }
+      if (draft.handoff?.toolNamePrefix) this.setMetadata('prefix', draft.handoff.toolNamePrefix);
+      if (draft.handoff?.pathSuffix) this.setMetadata('path', draft.handoff.pathSuffix);
     }
     this.creating = true;
     this.message = '';

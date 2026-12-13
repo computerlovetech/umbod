@@ -1,11 +1,12 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, Field, StringConstraints
 
 from umbod.core.connectors.portable.managed.http_authentication import canonical_http_origin
+from umbod.core.connectors.downstream_setup_schema import CredentialAction, SetupAuthentication, UnspecifiedAuthentication
 from umbod.core.connectors.setup import SetupFailure, SetupReceipt
 
 
@@ -49,6 +50,10 @@ class PrepareDownstreamSetup:
     capability_description: str
     tool_name_prefix: str
     public_path: str
+    authentication: SetupAuthentication = field(default_factory=UnspecifiedAuthentication)
+    credential_action: CredentialAction = "preserve"
+    connector_id: str = ""
+    expected_revision: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +63,10 @@ class PendingDownstreamSetup(SetupReceipt):
     capability_description: str
     tool_name_prefix: str
     public_path: str
+    authentication: SetupAuthentication
+    credential_action: CredentialAction
+    connector_id: str
+    credential_configured: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +77,7 @@ class RegisteredDownstreamSetup(SetupReceipt):
 
 @dataclass(frozen=True, slots=True)
 class ClosedDownstreamSetup(SetupReceipt):
-    reason: Literal["expired", "cancelled", "deleted"]
+    reason: Literal["expired", "cancelled", "deleted", "configuration_changed"]
 
 
 type DownstreamSetupResult = PendingDownstreamSetup | RegisteredDownstreamSetup | ClosedDownstreamSetup | SetupFailure

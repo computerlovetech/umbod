@@ -30,11 +30,12 @@ from umbod.core.configuration.persistence import TextCipher
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService
-from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
+from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, create_downstream_mcp_stores
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.configuration_adapter import ConnectorConfigurationSchemaRegistryAdapter
 from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
 from umbod.core.connectors.native.runtime import ConnectorRuntime
+from umbod.core.connectors.native.setup import NativeSetupService
 from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
@@ -77,6 +78,7 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.elicitation import McpConfirmation
 from umbod.mcp.portable_drafts import PortableDraftAccess, PortableDraftSettings, PortableDraftValidationRuntime, register_portable_drafts
 from umbod.mcp.connector_setup import ConnectorAuthoringVisibility, register_connector_setup
+from umbod.mcp.connector_setup_inspection import ConnectorSetupInspector
 from umbod.mcp.connector_setup_operations import ConnectorSetupOperations
 from umbod.mcp.portable_setup_submission import submission_presentation
 from umbod.mcp.signals import McpInvocationPublisher
@@ -163,8 +165,16 @@ async def register_administrator_tools(
     application_failures: SignalPublisher[ApplicationFailure],
 ) -> PortableDraftValidationRuntime:
     registrar = McpObservedToolRegistrar(server, publisher)
+    downstream = await create_downstream_mcp_stores(
+        ciphers.downstream_mcp, database,
+        oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
+    )
+    native = InMemoryConnectorRegistry(
+        runtime.connector_registrations,
+        [str(registration['id']) for registration in runtime.connector_registrations],
+    )
     await _register_administrator_operations(
-        registrar, identity, runtime, database, ciphers=ciphers,
+        registrar, identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
         portable_execution_available=portable_execution_available,
     )
     draft_validation = PortableDraftValidationRuntime(
@@ -184,15 +194,18 @@ async def register_administrator_tools(
     http_store = DatabasePortableHttpAuthenticationStore(
         database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
     )
+    native_setup = NativeSetupService(database, native, credential_encryption_available=ciphers.bearer_encryption_available, clock=utc_now)
     setup = ConnectorSetupOperations(
+        native=native_setup,
         portable=HttpSetupService(database, http_store, clock=utc_now),
         downstream=DownstreamSetupService(database, clock=utc_now),
         portable_access=access.check_access,
     )
-    register_connector_setup(server, registrar, access, setup.prepare, setup.status, workspace_origin)
+    inspector = ConnectorSetupInspector(database, native_setup, access.check_access)
+    register_connector_setup(registrar, access, inspector.inspect, setup.prepare, setup.status, workspace_origin)
     register_portable_drafts(
         server, registrar, database, access, draft_validation,
-        submission_presentation=submission_presentation(database, http_store),
+        submission_presentation=submission_presentation(database),
     )
     server.add_middleware(ConnectorAuthoringVisibility(access))
     return draft_validation
@@ -205,18 +218,12 @@ async def _register_administrator_operations(
     database: Database,
     *,
     ciphers: ConnectorCiphers,
+    native: ConnectorRegistry,
+    downstream: DownstreamMcpStores,
     portable_execution_available: Callable[[], bool],
 ) -> None:
     group_permissions = await create_group_permission_store(database)
     openapi = await ConfiguredOpenApiConnectorStoreFactory(database).create()
-    downstream = await create_downstream_mcp_stores(
-        ciphers.downstream_mcp, database,
-        oauth_application_encryption_available=ciphers.oauth_application_encryption_available,
-    )
-    native = InMemoryConnectorRegistry(
-        runtime.connector_registrations,
-        [str(registration['id']) for registration in runtime.connector_registrations],
-    )
     activations = await create_capability_activation_store(database)
     publishing = runtime.connector_publishing_store
     if publishing is None:

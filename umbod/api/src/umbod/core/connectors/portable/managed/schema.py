@@ -175,6 +175,21 @@ MANAGED_CONFIGURATION_TABLE = Table(
 MANAGED_CONFIGURATION_KEY_PROJECTION = Fields(ManagedConfigurationKey, _CONFIGURATION_KEY_FIELDS)
 
 
+class ConfigurationGeneration(ManagedConfigurationKey):
+    generation: str
+
+
+_CONFIGURATION_GENERATIONS = TableIdentity("portable_configuration_generations")
+CONFIGURATION_GENERATION_CONNECTOR = Field[ConfigurationGeneration, str](_CONFIGURATION_GENERATIONS, "connector_id", TextCodec())
+_CONFIGURATION_GENERATION = Field[ConfigurationGeneration, str](_CONFIGURATION_GENERATIONS, "generation", TextCodec())
+_CONFIGURATION_GENERATION_KEY = cast(tuple[Field[ConfigurationGeneration, object], ...], (CONFIGURATION_GENERATION_CONNECTOR,))
+CONFIGURATION_GENERATIONS = Table(
+    _CONFIGURATION_GENERATIONS,
+    RowCodec(ConfigurationGeneration, (*_CONFIGURATION_GENERATION_KEY, _CONFIGURATION_GENERATION)),
+    KeyCodec(ManagedConfigurationKey, _CONFIGURATION_GENERATION_KEY),
+)
+
+
 class ManagedReadinessKey(Model):
     connector_id: str
 
@@ -309,6 +324,7 @@ HTTP_BINDING_GENERATIONS = Table(
 
 
 PORTABLE_MANAGED_CONNECTOR_TABLES = (
+    CONFIGURATION_GENERATIONS,
     HTTP_BINDING_GENERATIONS,
     MANAGED_ACTIVE_REVISION_TABLE,
     MANAGED_CONFIGURATION_REJECTION_TABLE,

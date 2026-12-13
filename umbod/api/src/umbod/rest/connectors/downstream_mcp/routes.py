@@ -157,6 +157,7 @@ from umbod.rest.connectors.downstream_mcp.schemas import (
 )
 
 
+from .setup_approval import router as setup_approval_router
 from .endpoint_access import router as endpoint_access_router
 from .personal_oauth_metadata import router as personal_oauth_metadata_router
 from .registry import router as registry_router
@@ -166,6 +167,7 @@ router = APIRouter(
     prefix="/connectors/mcp", tags=["downstream-mcp-connectors"],
     route_class=PersonalConfigurationValidationRoute,
 )
+router.include_router(setup_approval_router)
 router.include_router(personal_tools_router)
 router.include_router(personal_oauth_setup_router)
 router.include_router(personal_oauth_metadata_router)
@@ -772,7 +774,7 @@ async def put_configuration(
     try:
         current = await queries.get(connector_id)
         await updater.update(
-            current, _definition_with_configuration(current, request), request.bearer_token or ""
+            current, _definition_with_configuration(current, request), request.bearer_token or "", setup_id="standalone"
         )
         return await _configuration_response(connector_id, queries)
     except (

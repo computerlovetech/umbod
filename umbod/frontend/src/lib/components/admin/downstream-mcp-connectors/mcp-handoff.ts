@@ -4,8 +4,20 @@ import { mcpSetupIdSchema, type McpProposal, type McpSetup, type McpSetupReview 
 export const setupMessages = {
   expired: 'This setup request expired. Request a new setup link.',
   cancelled: 'This setup request was cancelled.',
+  configuration_changed: 'This connector changed after setup was requested. Request a new setup link.',
   deleted: 'This connector was deleted.'
 };
+
+export function authenticationLabel(auth: McpProposal['authentication']): string {
+  switch (auth.auth_type) {
+    case 'unspecified': return 'Not specified';
+    case 'none': return 'No credentials';
+    case 'oauth': return auth.authorization_mode === 'personal' ? 'Personal OAuth' : 'Shared OAuth';
+    case 'static_bearer': return auth.header_type === 'custom'
+      ? `Shared token · ${auth.custom_header_name || 'Custom header'}`
+      : auth.header_type === 'basic' ? 'Shared token · Basic' : 'Shared token · Bearer';
+  }
+}
 
 export interface McpRegistration {
   id: string;
@@ -15,6 +27,7 @@ export interface McpRegistration {
 }
 
 export interface McpWizardHandoff extends McpRegistration {
+  authentication: McpProposal['authentication'];
   displayName: string;
   description: string;
   endpointUrl: string;
@@ -27,7 +40,7 @@ export class McpHandoff {
   #controller = new AbortController();
 
   constructor(
-    private readonly api: McpSetup,
+    private readonly api: Pick<McpSetup, 'get' | 'cancel'>,
     private readonly finish: (outcome: Outcome) => void
   ) {}
 
@@ -36,6 +49,10 @@ export class McpHandoff {
   stopPending(): void {
     this.#controller.abort();
     this.#controller = new AbortController();
+  }
+
+  async cancel(id: string): Promise<void> {
+    await this.request(id, 'cancel');
   }
 
   resume(id: string): Promise<McpProposal | undefined> {
@@ -55,26 +72,30 @@ export class McpHandoff {
     } else this.finish(result ?? { status: 'failed' });
   }
 
-  private async current(proposal: McpProposal): Promise<boolean> {
+  async current(proposal: McpProposal): Promise<boolean> {
     const latest = await this.resume(proposal.setup_id);
     if (!latest) return false;
-    const matches = latest.endpoint_url === proposal.endpoint_url && latest.display_name === proposal.display_name
+    const matches = latest.operation === proposal.operation && latest.connector_id === proposal.connector_id
+      && latest.credential_action === proposal.credential_action && latest.credential_configured === proposal.credential_configured
+      && JSON.stringify(latest.authentication) === JSON.stringify(proposal.authentication)
+      && latest.endpoint_url === proposal.endpoint_url && latest.display_name === proposal.display_name
       && latest.capability_description === proposal.capability_description && latest.tool_name_prefix === proposal.tool_name_prefix
       && latest.public_path === proposal.public_path;
     if (!matches) this.finish({ status: 'failed' });
     return matches;
   }
 
-  wizard(proposal: McpProposal): McpWizardHandoff {
+  wizard(proposal: Extract<McpProposal, { operation: 'create' }>): McpWizardHandoff {
     const id = proposal.setup_id;
     return {
       id,
+      authentication: proposal.authentication,
       displayName: proposal.display_name,
       description: proposal.capability_description,
       endpointUrl: proposal.endpoint_url,
       toolNamePrefix: proposal.tool_name_prefix,
       pathSuffix: proposal.public_path.slice(downstreamMcpPublicPathPrefix.length),
-      cancel: async (): Promise<void> => { await this.request(id, 'cancel'); },
+      cancel: (): Promise<void> => this.cancel(id),
       current: (): Promise<boolean> => this.current(proposal)
     };
   }

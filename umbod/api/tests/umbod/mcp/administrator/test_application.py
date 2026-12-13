@@ -29,7 +29,7 @@ from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply", "connector_prepare_setup", "connector_get_setup_status"}
+ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply", "connector_prepare_setup", "connector_get_setup_status", "connector_inspect_setup"}
 CONNECTOR = {"connector_kind": "native", "connector_id": "existing"}
 INSPECT_MISSING = {
     "operation": "read_connector_configuration",

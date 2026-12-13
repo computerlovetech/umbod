@@ -1,25 +1,20 @@
 import { z } from 'zod';
 import { AuthenticationRequiredError, HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
-import { httpSetupApprovalSchema, httpSetupReviewSchema, type HttpSetupApproval, type HttpSetupReview } from './domain/http-setup.js';
+import { approvalLocationSchema, httpSetupApprovalSchema, httpSetupReviewSchema, type HttpSetupApproval, type HttpSetupReview } from './domain/http-setup.js';
 import type { HttpSetup, HttpSetupResult } from './http-setup-port.js';
-
-const configurationFailure = z.object({ detail: z.object({ code: z.literal('configuration_check_failed') }) });
 
 const validationDetails = z.object({
   detail: z.array(z.object({ loc: z.tuple([z.literal('body')]).rest(z.unknown()) }))
 });
-
-const approvalField = z.enum(['origin', 'authentication_type', 'bearer_token']);
 
 function failure(error: unknown): HttpSetupResult {
   if (error instanceof AuthenticationRequiredError) return { kind: 'unavailable' };
   if (!(error instanceof HttpError)) return { kind: 'unknown' };
   if ([401, 403, 404].includes(error.status)) return { kind: 'unavailable' };
   if (error.status !== 422) return { kind: 'unknown' };
-  if (configurationFailure.safeParse(error.body).success) return { kind: 'configuration_failed' };
   const details = validationDetails.safeParse(error.body);
   const fields = details.data?.detail.flatMap(({ loc }) => {
-    const field = approvalField.safeParse(loc.at(-1));
+    const field = approvalLocationSchema.safeParse(loc);
     return field.success ? [field.data] : [];
   }) ?? [];
   return { kind: 'invalid', fields };

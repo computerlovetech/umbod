@@ -10,7 +10,6 @@ from umbod.core.persistence import (
     Database,
     DatabaseSession,
     Equals,
-    InsertCommand,
     PersistenceBusyError,
     PersistenceDecodingError,
     PersistenceOperationError,
@@ -27,12 +26,16 @@ from .ports import ManagedCatalogUnavailable
 from .readiness_ports import PortableReadinessMissing, SavedConfigurationGeneration, SavedPortableReadiness
 from .schema import (
     CONFIGURATION_CONNECTOR_ID,
+    CONFIGURATION_GENERATION_CONNECTOR,
+    CONFIGURATION_GENERATIONS,
     CONFIGURATION_REJECTION_CONNECTOR_ID,
     MANAGED_CONFIGURATION_KEY_PROJECTION,
     MANAGED_CONFIGURATION_REJECTION_TABLE,
     MANAGED_CONFIGURATION_TABLE,
     MANAGED_READINESS_TABLE,
     READINESS_CONNECTOR_ID,
+    ConfigurationGeneration,
+    ManagedConfigurationKey,
     ManagedConfigurationRejectionRow,
     ManagedConfigurationRow,
     ManagedConnectorRow,
@@ -161,21 +164,44 @@ async def _has_runtime_evidence(session: ReadSession, connector_id: UUID) -> boo
 
 
 async def replace_configuration_generation(session: DatabaseSession, connector_id: UUID) -> None:
-    await _new_generation(session, connector_id)
+    state = await _new_generation(session, connector_id)
+    await _record_configuration_write(session, connector_id, state.generation)
+
+
+async def configuration_generation(session: ReadSession, connector_id: UUID) -> str:
+    row = await session.find_one(CONFIGURATION_GENERATIONS, Query(
+        Equals(CONFIGURATION_GENERATION_CONNECTOR, str(connector_id)), AllFields(), Unordered(),
+    ))
+    return row.generation if row else "initial"
+
+
+async def _record_configuration_write(session: DatabaseSession, connector_id: UUID, generation: str) -> None:
+    await session.upsert(CONFIGURATION_GENERATIONS, UpsertCommand(
+        key=ManagedConfigurationKey(connector_id=str(connector_id)),
+        row=ConfigurationGeneration(connector_id=str(connector_id), generation=generation),
+    ))
     await emit_discovery_change(session, connector_id)
 
 
-async def install_checked_configuration(session: DatabaseSession, connector_id: UUID, values: dict[str, str]) -> bool:
-    inserted = await session.insert(MANAGED_CONFIGURATION_TABLE, InsertCommand(row=ManagedConfigurationRow(
-        connector_id=str(connector_id), configuration=ManagedValues(values),
-    )))
-    if inserted:
-        await install_ready_generation(session, connector_id)
-    return inserted
+async def configuration_values(session: ReadSession, connector_id: UUID) -> dict[str, str]:
+    row = await _read_configuration(session, connector_id)
+    return dict(row.configuration.root) if row else {}
 
 
-async def install_ready_generation(session: DatabaseSession, connector_id: UUID) -> None:
-    await _write_state(session, connector_id, uuid4(), ready=True)
+async def install_checked_configuration(session: DatabaseSession, connector_id: UUID, values: dict[str, str]) -> UUID:
+    await session.upsert(MANAGED_CONFIGURATION_TABLE, UpsertCommand(
+        key=ManagedConfigurationKey(connector_id=str(connector_id)),
+        row=ManagedConfigurationRow(connector_id=str(connector_id), configuration=ManagedValues(values)),
+    ))
+    generation = await install_ready_generation(session, connector_id)
+    await _record_configuration_write(session, connector_id, str(generation))
+    return generation
+
+
+async def install_ready_generation(session: DatabaseSession, connector_id: UUID) -> UUID:
+    generation = uuid4()
+    await _write_state(session, connector_id, generation, ready=True)
+    return generation
 
 
 async def _new_generation(session: DatabaseSession, connector_id: UUID) -> ManagedReadinessRow:

@@ -79,6 +79,10 @@
     handoff.stopPending();
     const proposal = setupId === undefined ? undefined : await handoff.resume(setupId);
     if (setupId !== undefined && (!proposal || !trigger.isConnected || workspace.modal || workspace.operations.locked)) return;
+    if (proposal?.operation === 'configure') {
+      toast.error('Reopen the setup link to review connector changes.');
+      return;
+    }
     setup?.dispose();
     setup = new McpEndpointSetupState({
       api: () => api.mcpEndpointSetup,

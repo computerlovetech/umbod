@@ -43,7 +43,7 @@ description: Exact-revision submission, review, and application, administrator-o
 - [exposure.py](./exposure.py) — Shared MCP exposure modes supported by portable tool administration and execution.
 - [pinned_source.py](./pinned_source.py) — Requires a shared draft for the effective revision and verifies its source digest before returning source.
 - [readiness.py](./readiness.py) — Checks proposed or saved configuration offline using the pinned declarations. Proposed checks never write readiness.
-- [readiness_store.py](./readiness_store.py) — Fences readiness and saved-check rejection to the current configuration and publishes sanitized discovery changes.
+- [readiness_store.py](./readiness_store.py) — Tracks configuration writes separately from readiness checks and publishes sanitized discovery changes.
 - [runtime_schema.py](./runtime_schema.py) — Limits managed runtime validation to bounded structural schemas; excludes regex, references, and schema composition.
 - [tool_names.py](./tool_names.py) — Maps supported keys to a dotted public name scoped by managed UUID, without changing the grant key.
 - [models.py](./models.py) — Keeps live publication and activation separate from the immutable inactive receipt.

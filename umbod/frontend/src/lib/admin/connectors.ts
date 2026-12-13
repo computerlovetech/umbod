@@ -355,7 +355,7 @@ function mapConnectorConfigurationField(
   return fieldData;
 }
 
-function formatFieldLabel(name: string): string {
+export function formatFieldLabel(name: string): string {
   const label = name.replaceAll('_', ' ');
   return label.charAt(0).toUpperCase() + label.slice(1);
 }

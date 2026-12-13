@@ -334,6 +334,10 @@ async def _replace(
     command: AggregateReplacement,
     context: MutationContext,
 ) -> None:
+    if isinstance(command, ReplaceDownstreamConnectorAggregate) and command.setup_id != "standalone":
+        await setup.register_update_in_session(
+            session, command.setup_id, command.definition, isinstance(command.credential, ReplaceCredential)
+        )
     await _replace_definition(session, command, context.fault)
     await _replace_credential(session, command, context.cipher, context.fault)
     await _replace_catalog(session, command, context.fault)

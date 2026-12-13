@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -22,6 +22,10 @@ from umbod.core.connectors.downstream_mcp.setup import (
     PrepareDownstreamSetup,
     RegisteredDownstreamSetup,
 )
+from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthentication, StaticAuthentication
+from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
+from umbod.core.connectors.setup import SetupFailure
+from umbod.core.persistence import Database
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from umbod.rest.connectors.downstream_mcp.setup_routes import get_downstream_setup_service
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -40,6 +44,7 @@ class Workspace:
     service: DownstreamSetupService
     pending: PendingDownstreamSetup
     probe: ScriptedDownstreamMcpProbe
+    database: Database
 
 
 @pytest.fixture(params=[True, False], ids=["packaged", "development"])
@@ -84,7 +89,7 @@ def workspace(settings: APISettings) -> Iterator[Workspace]:
         )
         assert isinstance(pending, PendingDownstreamSetup)
         client.headers["X-Umbod-Setup-Id"] = str(pending.setup_id)
-        yield Workspace(client, admin, service, pending, probe)
+        yield Workspace(client, admin, service, pending, probe, runtime.database)
 
 
 def _payload(mode: str) -> dict[str, dict[str, str]]:
@@ -168,6 +173,95 @@ def test_standalone_registration_leaves_pending_handoff_unchanged(workspace: Wor
     del workspace.client.headers["X-Umbod-Setup-Id"]
     assert workspace.client.post(_PATH, json=_payload("shared")).status_code == 201
     assert workspace.client.portal.call(workspace.service.status_by_id, workspace.pending.setup_id) == workspace.pending
+
+
+def _snapshot(workspace: Workspace, connector_id: str) -> DownstreamSnapshot:
+    snapshot = workspace.client.portal.call(inspect_downstream_setup, workspace.database, connector_id)
+    assert isinstance(snapshot, DownstreamSnapshot)
+    return snapshot
+
+
+def _prepare_update(workspace: Workspace, command: PrepareDownstreamSetup) -> tuple[str, dict[str, object]]:
+    pending = workspace.client.portal.call(workspace.service.prepare, command)
+    assert isinstance(pending, PendingDownstreamSetup)
+    assert pending.endpoint_url == "" and pending.public_path == ""
+    path = f"{_PATH}/setup/{pending.setup_id}"
+    response = workspace.client.get(path)
+    assert response.status_code == 200 and "browser-secret" not in response.text
+    review = response.json()
+    assert review["operation"] == "configure" and review["connector_id"] == command.connector_id
+    assert review["endpoint_url"] == _ENDPOINT
+    approval = {key: review[key] for key in (
+        "endpoint_url", "display_name", "public_path", "tool_name_prefix", "capability_description",
+        "authentication", "credential_action",
+    )}
+    return path, {**approval, "bearer_token": ""}
+
+
+def _existing(workspace: Workspace) -> PrepareDownstreamSetup:
+    payload = _payload("shared")
+    payload["configuration"].update(auth_mode="static_bearer", bearer_token="browser-secret")
+    created = workspace.client.post(_PATH, json=payload)
+    assert created.status_code == 201
+    connector_id = created.json()["connector_id"]
+    del workspace.client.headers["X-Umbod-Setup-Id"]
+    snapshot = _snapshot(workspace, connector_id)
+    assert snapshot.credential_configured
+    return PrepareDownstreamSetup(
+        "", "Proposed", uuid4(), "", "", "", connector_id=connector_id, expected_revision=snapshot.revision,
+    )
+
+
+def test_review_preserves_credentials_and_rejects_stale_or_redirected_approvals(workspace: Workspace) -> None:
+    command = _existing(workspace)
+    client = workspace.client
+    path, body = _prepare_update(workspace, command)
+    stale, _ = _prepare_update(workspace, replace(command, idempotency_key=uuid4()))
+    assert body["display_name"] == "Proposed" and body["public_path"] == "/mcp/proxies/reviewed"
+    client.headers["X-Umbod-Setup-Id"] = path.rsplit("/", 1)[1]
+    assert client.post(_PATH, json=_payload("shared")).status_code == 409
+    del client.headers["X-Umbod-Setup-Id"]
+    approve = path + "/approve"
+    redirected = {**body, "endpoint_url": "https://different.example/mcp"}
+    assert client.post(approve, json=redirected).status_code == 422
+    invalid = client.post(approve, json={**body, "bearer_token": "browser-secret"})
+    assert invalid.status_code == 422 and "browser-secret" not in invalid.text
+    assert client.post(approve, json=body, headers={"Origin": "https://other.example"}).status_code == 404
+    result = client.post(approve, json={**body, "display_name": "Corrected"})
+    assert result.json() == {"status": "registered", "connector_id": command.connector_id, "authorization_mode": "shared"}
+    assert client.get(path).json() == result.json()
+    assert client.post(approve, json=body).status_code == 409
+    assert client.post(stale + "/approve", json=body).status_code == 409
+    assert client.get(stale).json()["reason"] == "configuration_changed"
+    assert client.portal.call(workspace.service.prepare, replace(command, idempotency_key=uuid4())) == SetupFailure("ineligible")
+    assert isinstance(client.portal.call(workspace.service.prepare, command), RegisteredDownstreamSetup)
+    snapshot = _snapshot(workspace, command.connector_id)
+    assert snapshot.definition.display_name == "Corrected" and snapshot.credential_configured
+    assert len(workspace.probe.commands) == 1
+
+
+def test_replacement_and_removal_require_explicit_intent(workspace: Workspace) -> None:
+    command = _existing(workspace)
+    client = workspace.client
+    auth = StaticAuthentication(auth_type="static_bearer", header_type="custom", custom_header_name="X-Key")
+    for invalid in (replace(command, authentication=auth), replace(command, endpoint_url="https://different.example/mcp")):
+        assert client.portal.call(workspace.service.prepare, invalid) == SetupFailure("ineligible")
+    path, body = _prepare_update(workspace, replace(command, authentication=auth, credential_action="replace"))
+    assert client.post(path + "/approve", json=body).status_code == 422
+    assert len(workspace.probe.commands) == 1
+    result = client.post(path + "/approve", json={**body, "bearer_token": "fresh-browser-secret"})
+    assert result.status_code == 200 and "browser-secret" not in result.text
+    snapshot = _snapshot(workspace, command.connector_id)
+    assert snapshot.definition.custom_header_name == "X-Key" and snapshot.credential_configured
+    remove = replace(
+        command, authentication=NoAuthentication(auth_type="none"), credential_action="remove",
+        expected_revision=snapshot.revision, idempotency_key=uuid4(),
+    )
+    path, body = _prepare_update(workspace, remove)
+    assert client.post(path + "/approve", json=body).status_code == 200
+    snapshot = _snapshot(workspace, command.connector_id)
+    assert snapshot.definition.auth_type == "none" and not snapshot.credential_configured
+    assert len(workspace.probe.commands) == 1
 
 
 def test_missing_origin_denies_handoff_before_probe(workspace: Workspace) -> None:

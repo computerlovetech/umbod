@@ -1,14 +1,14 @@
 import { expect, test, vi } from 'vitest';
-import type { McpProposal, McpSetup } from '#lib/admin/mcp-setup.js';
+import { mcpSetupReviewSchema, type McpProposal, type McpSetup } from '#lib/admin/mcp-setup.js';
 import { McpSetupReviewState } from './mcp-setup-review-state.svelte.js';
 import { McpHandoff } from '../admin/downstream-mcp-connectors/mcp-handoff.js';
 import { McpEndpointSetupState } from '../admin/downstream-mcp-connectors/mcp-endpoint-setup-state.svelte.js';
 
 const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
-const proposal: McpProposal = { status: 'waiting_for_user', setup_id: id, endpoint_url: 'https://provider.test/mcp', display_name: 'Acme', capability_description: 'Search projects', tool_name_prefix: 'Project_Kit', public_path: '/mcp/proxies/work-tools', expires_at: '2099-10-10T12:00:00Z' };
+const proposal: McpProposal = { status: 'waiting_for_user', setup_id: id, operation: 'create', connector_id: '', authentication: { auth_type: 'unspecified' }, credential_action: 'preserve', credential_configured: false, endpoint_url: 'https://provider.test/mcp', display_name: 'Acme', capability_description: 'Search projects', tool_name_prefix: 'Project_Kit', public_path: '/mcp/proxies/work-tools', expires_at: '2099-10-10T12:00:00Z' };
 
 test('loading a pending review automatically hands only the ID to Administration', async (): Promise<void> => {
-  const api: McpSetup = { get: () => Promise.resolve(proposal), cancel: () => Promise.resolve({ status: 'needs_attention', reason: 'cancelled' }) };
+  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve(proposal), cancel: () => Promise.resolve({ status: 'needs_attention', reason: 'cancelled' }) };
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
@@ -16,8 +16,16 @@ test('loading a pending review automatically hands only the ID to Administration
   state.dispose();
 });
 
-test.each(['expired', 'cancelled', 'deleted'] as const)('does not open Administration for %s requests', async (reason): Promise<void> => {
-  const api: McpSetup = { get: () => Promise.resolve({ status: 'needs_attention', reason }), cancel: vi.fn() };
+test.each(['https://provider.test/mcp?version=1', 'http://127.0.0.1:8080/mcp'])('preserves a saved shared endpoint: %s', (endpoint: string): void => {
+  const review = mcpSetupReviewSchema.parse({
+    ...proposal, operation: 'configure', connector_id: 'tracker', endpoint_url: endpoint,
+    authentication: { auth_type: 'none', authorization_mode: 'shared' }
+  });
+  expect(review).toMatchObject({ endpoint_url: endpoint });
+});
+
+test.each(['expired', 'cancelled', 'deleted', 'configuration_changed'] as const)('does not open Administration for %s requests', async (reason): Promise<void> => {
+  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve({ status: 'needs_attention', reason }), cancel: vi.fn() };
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
@@ -27,7 +35,7 @@ test.each(['expired', 'cancelled', 'deleted'] as const)('does not open Administr
 
 test('failed navigation waits for explicit retry', async (): Promise<void> => {
   const configure = vi.fn().mockRejectedValueOnce(new Error('Navigation failed'));
-  const api: McpSetup = { get: () => Promise.resolve(proposal), cancel: vi.fn() };
+  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve(proposal), cancel: vi.fn() };
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
   expect(state.failed).toBe(true);
@@ -38,7 +46,7 @@ test('failed navigation waits for explicit retry', async (): Promise<void> => {
 });
 
 test('a locally expired proposal never enters the wizard', async (): Promise<void> => {
-  const api: McpSetup = { get: () => Promise.resolve({ ...proposal, expires_at: '2000-01-01T00:00:00Z' }), cancel: vi.fn() };
+  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve({ ...proposal, expires_at: '2000-01-01T00:00:00Z' }), cancel: vi.fn() };
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, vi.fn(), configure);
   await state.load();
@@ -76,13 +84,43 @@ test('a failed Administration recheck ends the handoff instead of reopening it',
 });
 
 test.each(['shared', 'personal'] as const)('registered %s setup opens only its connector', async (authorization_mode): Promise<void> => {
-  const api: McpSetup = { get: () => Promise.resolve({ status: 'registered', connector_id: 'acme', authorization_mode }), cancel: vi.fn() };
+  const api: McpSetup = { approve: vi.fn(), get: () => Promise.resolve({ status: 'registered', connector_id: 'acme', authorization_mode }), cancel: vi.fn() };
   const open = vi.fn();
   const configure = vi.fn();
   const state = new McpSetupReviewState(id, api, open, configure);
   await state.load();
   expect(open).toHaveBeenCalledWith('acme');
   expect(configure).not.toHaveBeenCalled();
+});
+
+test.each(['bearer', 'basic', 'custom'] as const)('prefills editable shared token access and %s header', async (header_type): Promise<void> => {
+  const authentication = { auth_type: 'static_bearer', authorization_mode: 'shared', header_type, custom_header_name: header_type === 'custom' ? 'X-Key' : '' } as const;
+  const draft = { ...proposal, authentication };
+  const handoff = new McpHandoff({ get: () => Promise.resolve(draft), cancel: vi.fn() }, vi.fn());
+  const checkAccess = vi.fn().mockResolvedValue({ anonymous_initialization: { kind: 'anonymous_initialization_succeeded' }, oauth: { kind: 'oauth_not_confirmed' } });
+  const complete = vi.fn();
+  const wizard = new McpEndpointSetupState({ api: () => ({ checkAccess, search: vi.fn() }), personalAvailable: () => true, accessLost: vi.fn(), complete }, handoff.wizard(draft));
+  await wizard.checkAccess();
+  expect(wizard.selectedMode).toBe('static_bearer');
+  wizard.configure();
+  expect(complete).toHaveBeenCalledWith('static_bearer', expect.objectContaining({ staticAuth: authentication }));
+  wizard.selectMode('none');
+  wizard.configure();
+  expect(complete).toHaveBeenLastCalledWith('none', expect.not.objectContaining({ staticAuth: authentication }));
+});
+
+test('an empty creation request waits for browser input before checking access', async (): Promise<void> => {
+  const draft = { ...proposal, endpoint_url: '', display_name: '', capability_description: '', tool_name_prefix: '', public_path: '' };
+  const handoff = new McpHandoff({ get: () => Promise.resolve(draft), cancel: vi.fn() }, vi.fn());
+  const checkAccess = vi.fn().mockResolvedValue({ anonymous_initialization: { kind: 'anonymous_initialization_succeeded' }, oauth: { kind: 'oauth_not_confirmed' } });
+  const wizard = new McpEndpointSetupState({ api: () => ({ checkAccess, search: vi.fn() }), personalAvailable: () => true, accessLost: vi.fn(), complete: vi.fn() }, handoff.wizard(draft));
+  expect(wizard.manualUrl).toBe('');
+  await wizard.checkAccess();
+  expect(checkAccess).not.toHaveBeenCalled();
+  wizard.changeManualUrl(proposal.endpoint_url);
+  await wizard.checkAccess();
+  expect(checkAccess).toHaveBeenCalledExactlyOnceWith(proposal.endpoint_url);
+  expect(wizard.selectedMode).toBeUndefined();
 });
 
 test('prefilling the manual wizard does not probe and stale setup cannot trigger a new check', async (): Promise<void> => {
