@@ -409,13 +409,17 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
 
             async def wait_on_both_workers(*, visible: bool) -> None:
                 async with asyncio.TaskGroup() as group:
-                    group.create_task(admin_tools.wait_for_tool(tool_name, visible=visible))
-                    group.create_task(second_worker_tools.wait_for_tool(tool_name, visible=visible))
+                    primary = group.create_task(admin_tools.wait_for_tool(tool_name, visible=visible))
+                    secondary = group.create_task(second_worker_tools.wait_for_tool(tool_name, visible=visible))
+                primary.result()
+                secondary.result()
 
             async def wait_for_description(description: str, query: str) -> None:
                 async with asyncio.TaskGroup() as group:
-                    group.create_task(admin_tools.wait_for_capability_description(description, query))
-                    group.create_task(second_worker_tools.wait_for_capability_description(description, query))
+                    primary = group.create_task(admin_tools.wait_for_capability_description(description, query))
+                    secondary = group.create_task(second_worker_tools.wait_for_capability_description(description, query))
+                primary.result()
+                secondary.result()
 
             description_url = f"/api/admin/connector-capability-descriptions/portable/{connector_id}"
             description = checked(second_api.get(description_url))

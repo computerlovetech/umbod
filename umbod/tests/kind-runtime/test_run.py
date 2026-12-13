@@ -67,8 +67,12 @@ esac''',
 if [[ "$1" == create ]]; then
     if [[ "$UMBOD_TEST_CONTENT_BACKEND" == s3 ]]; then
         printf '%s' "$$" > "$HOME/kind-pid"
+        if [[ "$HANDLE_TERM" == true ]]; then trap 'exit 1' TERM; fi
         touch "$HOME/creating"
-        if [[ "$CANCEL" == true ]]; then exec sleep 10; fi
+        if [[ "$CANCEL" == true ]]; then
+            if [[ "$HANDLE_TERM" == true ]]; then sleep 10; exit 93; fi
+            exec sleep 10
+        fi
         for attempt in {1..100}; do
             if [[ -f "$HOME/pulling" ]]; then break; fi
             sleep 0.02
@@ -101,6 +105,7 @@ if [[ "$1" == load && "$FAIL_LOAD" == true ]]; then sleep "$LOAD_DELAY"; exit 41
         "FAIL_LOAD": "true",
         "CREATE_STATUS": "0",
         "CANCEL": "false",
+        "HANDLE_TERM": "false",
         "LOAD_DELAY": "0",
         "HOST_PYTHON3": shutil.which("python3") or sys.executable,
         "FAIL_CLOCK": "false",
@@ -247,8 +252,9 @@ def test_failed_creation_skips_import_and_cleans_up_prebuilt_tags(runner_environ
     assert len([command for command in commands if command.startswith("docker image rm ")]) == 3
 
 
-def test_cancellation_reaps_pull_and_creation_before_cleanup(runner_environment: dict[str, str]) -> None:
-    runner_environment.update(UMBOD_TEST_CONTENT_BACKEND="s3", CANCEL="true")
+@pytest.mark.parametrize("handle_term", ["false", "true"])
+def test_cancellation_reaps_pull_and_creation_before_cleanup(runner_environment: dict[str, str], handle_term: str) -> None:
+    runner_environment.update(UMBOD_TEST_CONTENT_BACKEND="s3", CANCEL="true", HANDLE_TERM=handle_term)
 
     result = run_runtime(environment=runner_environment)
     commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()

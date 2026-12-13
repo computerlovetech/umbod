@@ -270,9 +270,10 @@ tag_runtime_image() {
 
 create_cluster() {
     set +m
-    local status=0
-    trap 'status=143' TERM
+    local status=0 cancelled=false
+    trap 'cancelled=true' TERM
     kind create cluster --name "${cluster_name}" --image "${UMBOD_KIND_NODE_IMAGE:-kindest/node:v1.32.2}" --wait 2m || status=$?
+    if [[ "${cancelled}" == true ]]; then status=143; fi
     report_phase kind_create "${phase_started_ms}" "$(monotonic_ms)" "${status}"
     return "${status}"
 }
