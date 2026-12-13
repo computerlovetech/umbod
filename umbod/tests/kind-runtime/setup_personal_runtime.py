@@ -60,7 +60,7 @@ def main() -> None:
         "https://mcp.umbod.example.invalid/auth/callback",
         os.environ["UMBOD_TEST_ADMIN_MCP_URL"].removesuffix("/mcp") + "/auth/callback",
     ]
-    apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "personal-runtime"}, "data": {"ca.crt": (directory / "ca.crt").read_text(), "personal_fixture.py": (source / "personal_fixture.py").read_text(), "jwks.json": json.dumps(jwks), "identity-redirect-uris.json": json.dumps(redirect_uris)}})
+    apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "personal-runtime"}, "data": {"ca.crt": (directory / "ca.crt").read_text(), "personal_fixture.py": (source / "personal_fixture.py").read_text(), "mcp_exposure.py": (source / "mcp_exposure.py").read_text(), "jwks.json": json.dumps(jwks), "identity-redirect-uris.json": json.dumps(redirect_uris)}})
     deployment = json.loads(kubectl("get", "deployment", "umbod-core", "-o", "json"))
     pod = deployment["spec"]["template"]["spec"]
     primary = next(container for container in pod["containers"] if container["name"] == "mcp")
@@ -78,6 +78,12 @@ def main() -> None:
         subprocess.run(["docker", "exec", node, "iptables", "-t", "nat", "-I", "PREROUTING", "1", "-d", f"{address}/32", "-p", "tcp", "--dport", "443", "-j", "DNAT", "--to-destination", f"{ip}:8443"], check=True, capture_output=True)
     pod["hostAliases"] = [{"ip": address, "hostnames": hostnames} for address, hostnames in hostnames_by_address.items()]
     pod["volumes"].append({"name": "personal-ca", "configMap": {"name": "personal-runtime", "items": [{"key": "ca.crt", "path": "ca.crt"}]}})
+    pod["volumes"].extend([
+        {"name": "exposure-state", "emptyDir": {}},
+        {"name": "exposure-runner", "configMap": {"name": "personal-runtime", "items": [
+            {"key": "mcp_exposure.py", "path": "mcp_exposure.py"},
+        ]}},
+    ])
     secondary = copy.deepcopy(primary)
     secondary["name"] = "mcp-b"
     secondary["env"] = [entry for entry in secondary["env"] if entry["name"] not in ("UMBOD_MCP_TEST_BEARER_TOKEN", "UMBOD_MCP_PORT", "UMBOD_MCP_METRICS_PORT", "UMBOD_MCP_ADMINISTRATOR_PORT", "UMBOD_MCP_ADMINISTRATOR_BASE_URL", "PORT")]
@@ -101,6 +107,11 @@ def main() -> None:
     for container in pod["containers"]:
         identity_environment = {"UMBOD_PROFILE": "production", "UMBOD_AUTH": "auth0", "UMBOD_OIDC_DOMAIN": "identity.personal-runtime.kind.invalid", "UMBOD_OIDC_CLIENT_ID": "kind-client", "UMBOD_OIDC_AUDIENCE": "kind-client", "UMBOD_OIDC_ISSUER_URL": "https://identity.personal-runtime.kind.invalid/", "UMBOD_ADMIN_MEMBERSHIP_CLAIM": "groups", "UMBOD_MCP_PERMISSION_CLAIM": "groups", "SSL_CERT_FILE": "/personal-ca/ca.crt", "UMBOD_PUBLIC_API_ORIGIN": "https://umbod-runtime.kind.invalid"}
         container["env"] = [entry for entry in container["env"] if entry["name"] not in (*identity_environment, "UMBOD_OIDC_CLIENT_SECRET", "UMBOD_MCP_TEST_BEARER_TOKEN")]
+        container["volumeMounts"].extend([
+            {"name": "exposure-state", "mountPath": "/exposure"},
+            {"name": "exposure-runner", "mountPath": "/runner", "readOnly": True},
+        ])
+        container["command"] = ["python", "/runner/mcp_exposure.py", container["name"], *container["command"]]
         if container["name"] in ("mcp", "mcp-b"):
             identity_environment["UMBOD_PUBLIC_API_ORIGIN"] = os.environ["UMBOD_TEST_API_BASE_URL"]
         container["env"].extend({"name": name, "value": value} for name, value in identity_environment.items())

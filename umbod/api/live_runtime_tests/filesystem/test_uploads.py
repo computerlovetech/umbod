@@ -4,10 +4,12 @@ import hashlib
 import json
 import os
 import subprocess
+from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
+from fastmcp import Client
 from mcp.shared.exceptions import MCPError
 from mcp.types import BlobResourceContents, TextResourceContents
 
@@ -23,7 +25,7 @@ pytestmark = pytest.mark.live_signed_identity
 
 @pytest.mark.asyncio
 async def test_deployed_browser_and_mcp_advertise_the_same_configured_preview_limit(
-    native_upload_runtime: NativeUploadRuntime, filesystem_preview_max_bytes: int,
+    upload_client: Client[Any], filesystem_preview_max_bytes: int,
 ) -> None:
     result = await asyncio.to_thread(
         subprocess.run,
@@ -35,7 +37,7 @@ async def test_deployed_browser_and_mcp_advertise_the_same_configured_preview_li
         check=True, capture_output=True, text=True, timeout=30,
     )
     assert json.loads(result.stdout)["filesystemPreviewMaxBytes"] == filesystem_preview_max_bytes
-    templates = await native_upload_runtime.client.list_resource_templates()
+    templates = await upload_client.list_resource_templates()
     template = next(item for item in templates if str(item.uri_template) == "umbod://filesystem/files/{node_id}")
     assert f"{filesystem_preview_max_bytes} bytes" in template.description
 
@@ -91,6 +93,7 @@ PNG_BYTES = base64.b64decode(
 async def test_native_upload_is_readable_through_rest_and_private_across_workers(
     native_upload_runtime: NativeUploadRuntime, content: dict[str, str], expected: bytes, content_type: str,
     filesystem_preview_max_bytes: int,
+    other_upload_client: Client[Any], other_upload_api: httpx.Client,
 ) -> None:
     runtime = native_upload_runtime
     result = await runtime.client.call_tool("filesystem_upload", {
@@ -126,13 +129,13 @@ async def test_native_upload_is_readable_through_rest_and_private_across_workers
     else:
         with pytest.raises(MCPError):
             await runtime.client.read_resource(uri)
-    assert runtime.other_api.get(path).status_code == 403
-    assert runtime.other_api.get(path + "/content").status_code == 403
-    await wait_for_filesystem_tools(runtime.other_client, {"get_filesystem_node"})
+    assert other_upload_api.get(path).status_code == 403
+    assert other_upload_api.get(path + "/content").status_code == 403
+    await wait_for_filesystem_tools(other_upload_client, {"get_filesystem_node"})
     with pytest.raises(MCPError) as denied:
-        await runtime.other_client.read_resource(uri)
+        await other_upload_client.read_resource(uri)
     with pytest.raises(MCPError) as missing:
-        await runtime.other_client.read_resource(file_resource_uri(str(uuid4())))
+        await other_upload_client.read_resource(file_resource_uri(str(uuid4())))
     assert denied.value.error.message == missing.value.error.message
 
 
@@ -203,9 +206,10 @@ async def test_read_rejects_oversize_rest_file_without_changing_rest_downloads(
 @pytest.mark.asyncio
 async def test_native_upload_cannot_write_another_callers_directory(
     native_upload_runtime: NativeUploadRuntime,
+    other_upload_client: Client[Any],
 ) -> None:
     runtime = native_upload_runtime
-    result = await runtime.other_client.call_tool("filesystem_upload", {
+    result = await other_upload_client.call_tool("filesystem_upload", {
         "parent_id": runtime.directory_id, "name": "forbidden.txt",
         "metadata": {"content_type": "text/plain", "attributes": {}},
         "content": {"encoding": "utf-8", "text": "private"},
@@ -221,6 +225,7 @@ async def test_native_upload_cannot_write_another_callers_directory(
 async def test_upload_session_transfers_original_bytes_without_oauth_credentials(
     native_upload_runtime: NativeUploadRuntime, runtime_endpoints: RuntimeEndpoints, data: bytes,
     filesystem_preview_max_bytes: int,
+    other_upload_api: httpx.Client,
 ) -> None:
     runtime = native_upload_runtime
     await wait_for_filesystem_tools(runtime.client, {"filesystem_begin_upload", "filesystem_complete_upload"})
@@ -253,7 +258,7 @@ async def test_upload_session_transfers_original_bytes_without_oauth_credentials
     assert downloaded.content == data
     repeated = tool_payload(await runtime.client.call_tool("filesystem_complete_upload", {"upload_id": begun["upload_id"]}))
     assert repeated == receipt
-    assert runtime.other_api.get(FILESYSTEM + "/nodes/" + node["id"]).status_code == 403
+    assert other_upload_api.get(FILESYSTEM + "/nodes/" + node["id"]).status_code == 403
     if len(data) <= filesystem_preview_max_bytes:
         resources = await runtime.client.read_resource(uri)
         assert len(resources) == 1
@@ -265,6 +270,7 @@ async def test_upload_session_transfers_original_bytes_without_oauth_credentials
 @pytest.mark.skipif(s3_runtime(), reason="API transfer capabilities apply only to local storage")
 async def test_upload_transfer_capability_does_not_authorize_other_operations_or_replay(
     native_upload_runtime: NativeUploadRuntime,
+    other_upload_client: Client[Any],
 ) -> None:
     runtime = native_upload_runtime
     await wait_for_filesystem_tools(runtime.client, {"filesystem_begin_upload", "filesystem_complete_upload"})
@@ -287,8 +293,8 @@ async def test_upload_transfer_capability_does_not_authorize_other_operations_or
         assert anonymous.post(session_url + "/complete", headers=transfer["headers"]).status_code == 401
         assert anonymous.put(transfer["url"], content=b"abc", headers=transfer["headers"]).status_code == 204
         assert anonymous.put(transfer["url"], content=b"xyz", headers=transfer["headers"]).status_code == 409
-    await wait_for_filesystem_tools(runtime.other_client, {"filesystem_complete_upload"})
-    denied_completion = await runtime.other_client.call_tool("filesystem_complete_upload", {
+    await wait_for_filesystem_tools(other_upload_client, {"filesystem_complete_upload"})
+    denied_completion = await other_upload_client.call_tool("filesystem_complete_upload", {
         "upload_id": begun["upload_id"],
     }, raise_on_error=False)
     assert denied_completion.is_error
@@ -329,6 +335,7 @@ async def test_upload_checksum_mismatch_can_retry_without_publishing_bad_content
 @pytest.mark.asyncio
 async def test_write_errors_explain_recovery_and_include_server_identity(
     native_upload_runtime: NativeUploadRuntime,
+    other_upload_client: Client[Any],
 ) -> None:
     runtime = native_upload_runtime
     arguments = {
@@ -338,7 +345,7 @@ async def test_write_errors_explain_recovery_and_include_server_identity(
         "content": {"encoding": "utf-8", "text": "private-content-sentinel"},
     }
     created = await runtime.client.call_tool("filesystem_upload", arguments)
-    denied = await runtime.other_client.call_tool("filesystem_upload", arguments, raise_on_error=False)
+    denied = await other_upload_client.call_tool("filesystem_upload", arguments, raise_on_error=False)
     node = tool_payload(created)
     response = runtime.api.get(FILESYSTEM + "/nodes/" + node["id"])
     assert response.status_code == 200

@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import httpx
 import pytest
+from fastmcp import Client
 from mcp.types import BlobResourceContents
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
@@ -115,6 +116,7 @@ async def test_s3_direct_put_publishes_only_after_completion_and_survives_worker
 
 async def test_s3_content_redirect_is_private_get_only_and_preserves_stream_and_mcp_reads(
     native_upload_runtime: NativeUploadRuntime,
+    other_upload_api: httpx.Client,
 ) -> None:
     runtime = native_upload_runtime
     content = bytes(range(256)) * 32 + b"\x00\xffdirect S3 download\r\n"
@@ -152,7 +154,7 @@ async def test_s3_content_redirect_is_private_get_only_and_preserves_stream_and_
     assert raw_s3_request(transfer, b"", method="PUT").status_code == 403
     unsigned = {"url": urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")), "headers": {}}
     assert raw_s3_request(unsigned, b"", method="GET").status_code == 403
-    denied = runtime.other_api.get(path, follow_redirects=False)
+    denied = other_upload_api.get(path, follow_redirects=False)
     assert denied.status_code == 403
     assert "location" not in denied.headers
 
@@ -182,6 +184,7 @@ async def test_s3_pending_transfer_cannot_complete_or_publish(
 
 async def test_s3_direct_put_is_private_and_cannot_overwrite_or_authorize_completion(
     native_upload_runtime: NativeUploadRuntime,
+    other_upload_client: Client[Any], other_upload_api: httpx.Client,
 ) -> None:
     runtime = native_upload_runtime
     session = upload_request(runtime, "private.bin", 3)
@@ -192,11 +195,11 @@ async def test_s3_direct_put_is_private_and_cannot_overwrite_or_authorize_comple
     assert raw_s3_request(unsigned, b"", method="GET").status_code == 403
     assert raw_s3_request(transfer, b"xyz").status_code == 412
     assert children(runtime) == []
-    assert runtime.other_api.post(session["complete_url"]).status_code == 403
+    assert other_upload_api.post(session["complete_url"]).status_code == 403
     with httpx.Client(base_url=str(runtime.api.base_url), timeout=30, follow_redirects=False) as anonymous:
         assert anonymous.post(session["complete_url"]).status_code == 401
-    await wait_for_filesystem_tools(runtime.other_client, {"filesystem_complete_upload"})
-    denied = await runtime.other_client.call_tool("filesystem_complete_upload", {
+    await wait_for_filesystem_tools(other_upload_client, {"filesystem_complete_upload"})
+    denied = await other_upload_client.call_tool("filesystem_complete_upload", {
         "upload_id": session["id"],
     }, raise_on_error=False)
     assert denied.is_error
@@ -209,7 +212,7 @@ async def test_s3_direct_put_is_private_and_cannot_overwrite_or_authorize_comple
     assert receipt["size_bytes"] == 3
     path = FILESYSTEM + "/nodes/" + receipt["node"]["id"]
     assert runtime.api.get(path + "/content?delivery=stream").content == b"abc"
-    assert runtime.other_api.get(path + "/content").status_code == 403
+    assert other_upload_api.get(path + "/content").status_code == 403
     assert raw_s3_request(transfer, b"xyz").status_code == 412
     assert runtime.api.get(path + "/content?delivery=stream").content == b"abc"
 

@@ -14,14 +14,14 @@ frontend_repository=ghcr.io/computerlovetech/umbod-frontend
 connector_repository=umbod-kind-test-connector
 image_tag=ci
 image_mode=source
-readiness_profile=standard
+readiness_profile=""
 prebuilt_image_ids=()
 temporary_images=()
 
 usage() {
     printf '%s\n' \
-        "Usage: $0 [--fast-readiness] [--prebuilt-images CORE_ID FRONTEND_ID CONNECTOR_ID]" \
-        'Use --fast-readiness to shorten readiness probe intervals in this test cluster only.' \
+        "Usage: $0 [--fast-readiness | --standard-readiness] [--prebuilt-images CORE_ID FRONTEND_ID CONNECTOR_ID]" \
+        'Kind uses fast readiness by default. Use --standard-readiness for chart defaults.' \
         "By default, builds ${core_repository}:ci, ${frontend_repository}:ci and ${connector_repository}:ci." \
         'To reuse tagged local builds, pass their full sha256 image IDs (shown by docker image ls --no-trunc).'
 }
@@ -32,9 +32,10 @@ if [[ $# -eq 1 && ( "$1" == --help || "$1" == -h ) ]]; then
 fi
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --fast-readiness)
-            if [[ "${readiness_profile}" == fast ]]; then usage >&2; exit 2; fi
-            readiness_profile=fast
+        --fast-readiness|--standard-readiness)
+            if [[ -n "${readiness_profile}" ]]; then usage >&2; exit 2; fi
+            readiness_profile="${1%-readiness}"
+            readiness_profile="${readiness_profile#--}"
             shift
             ;;
         --prebuilt-images)
@@ -52,6 +53,7 @@ while [[ $# -gt 0 ]]; do
         *) usage >&2; exit 2 ;;
     esac
 done
+readiness_profile="${readiness_profile:-fast}"
 
 monotonic_ms() {
     python3 -c 'from time import CLOCK_MONOTONIC, clock_gettime_ns; import sys; sys.stdout.write(str(clock_gettime_ns(CLOCK_MONOTONIC) // 1_000_000))' \
@@ -400,30 +402,17 @@ check_core_logs() {
 start_phase signed_identity_checks
 check_core_logs
 
+core_container_ids() {
+    kubectl --context "${kube_context}" get pods \
+        -l "app.kubernetes.io/instance=${release_name},app.kubernetes.io/component=core" \
+        -o 'jsonpath={.items[0].metadata.uid} {.items[0].status.containerStatuses[*].containerID}'
+}
+signed_container_ids="$(core_container_ids)"
 for exposure in deferred codemode; do
-    for forward_pid in "${api_forward_pid}" "${api_b_forward_pid}" "${mcp_forward_pid}" "${mcp_b_forward_pid}" "${admin_mcp_forward_pid}"; do
-        kill "${forward_pid}" 2>/dev/null || true
-        wait "${forward_pid}" 2>/dev/null || true
-    done
-    api_forward_pid=""
-    api_b_forward_pid=""
-    mcp_forward_pid=""
-    mcp_b_forward_pid=""
-    admin_mcp_forward_pid=""
-    start_phase "${exposure}_rollout"
-    kubectl --context "${kube_context}" set env deployment/umbod-core "UMBOD_MCP_TOOL_EXPOSURE=${exposure}"
-    kubectl --context "${kube_context}" rollout status deployment/umbod-core --timeout=3m
+    start_phase "${exposure}_worker_restart"
+    kubectl --context "${kube_context}" exec deployment/umbod-core --container mcp -- \
+        python /runner/mcp_exposure.py switch "${exposure}"
     start_phase "${exposure}_health"
-    kubectl --context "${kube_context}" port-forward service/umbod-api "${api_port}:8000" --address 127.0.0.1 &
-    api_forward_pid=$!
-    kubectl --context "${kube_context}" port-forward deployment/umbod-core "${UMBOD_TEST_API_B_PORT:-28015}:8015" --address 127.0.0.1 &
-    api_b_forward_pid=$!
-    kubectl --context "${kube_context}" port-forward service/umbod-mcp "${mcp_port}:8011" --address 127.0.0.1 &
-    mcp_forward_pid=$!
-    kubectl --context "${kube_context}" port-forward service/umbod-mcp-administrator "${admin_mcp_port}:8017" --address 127.0.0.1 &
-    admin_mcp_forward_pid=$!
-    kubectl --context "${kube_context}" port-forward deployment/umbod-core "${UMBOD_TEST_MCP_B_PORT:-28013}:8013" --address 127.0.0.1 &
-    mcp_b_forward_pid=$!
     for attempt in $(seq 1 60); do
         if curl --fail --silent "${UMBOD_TEST_API_BASE_URL}/system/health" >/dev/null \
             && curl --fail --silent "${UMBOD_TEST_API_B_BASE_URL}/system/health" >/dev/null \
@@ -443,5 +432,10 @@ for exposure in deferred codemode; do
     start_phase "${exposure}_pytest"
     UMBOD_TEST_PORTABLE_EXPOSURE="${exposure}" run_pytest "${exposure}"
     start_phase "${exposure}_checks"
+    current_container_ids="$(core_container_ids)"
+    if [[ "${current_container_ids}" != "${signed_container_ids}" ]]; then
+        printf 'Core pod or containers replaced during %s tests\n' "${exposure}" >&2
+        exit 1
+    fi
     check_core_logs
 done

@@ -16,13 +16,14 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [test_run.py](./test_run.py) — Runner checks for image selection, readiness profiles, and failure timing through cleanup.
 - [setup_s3_runtime.py](./setup_s3_runtime.py) — Test-only MinIO S3 storage, Secret, SDK bucket provisioning and in-cluster object inspection.
 - [setup_personal_runtime.py](./setup_personal_runtime.py) — Verified-user runtime setup.
+- [MCP exposure runner](./mcp_exposure.py) — Switches signed API and MCP processes together for deferred and codemode tests, keeping the same pod, containers and port-forwards.
 - [values.yaml](./values.yaml) — Deploys the test suite with stateful MCP, raw analytics archiving, and a separate administrator endpoint.
 - [connector](./connector/) — Runtime connector fixture.
 
 # Verification boundaries
 
 - [Live test stages](../../api/live_runtime_tests/conftest.py) — Required pytest markers select feature tests for each identity and tool exposure stage.
-- [Wall-time profiling](./run.sh) — Each run reports phase wall time and slow pytest cases; `--fast-readiness` compares shorter test-only readiness intervals.
+- [Wall-time profiling](./run.sh) — Runs report phase timings and slow tests. Kind uses two-second readiness probes by default; `--standard-readiness` restores chart defaults.
 
 - [Repository runtime verification instructions](../../../AGENTS.md#apimcp-runtime) — Kind is required for API and MCP application changes.
 - [Test-only values](./values.yaml) — Fixtures, SDK credentials and bootstrap scripts stay outside published charts and application images.

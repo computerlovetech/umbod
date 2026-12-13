@@ -79,6 +79,13 @@ esac''',
     }
 
 
+def test_conflicting_readiness_profiles_fail_before_cluster_creation(runner_environment: dict[str, str]) -> None:
+    result = run_runtime("--fast-readiness", "--standard-readiness", environment=runner_environment)
+
+    assert result.returncode == 2
+    assert not Path(runner_environment["COMMAND_LOG"]).exists()
+
+
 def test_source_mode_builds_and_loads_all_three_images(runner_environment: dict[str, str]) -> None:
     result = run_runtime(environment=runner_environment)
     commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
@@ -91,9 +98,12 @@ def test_source_mode_builds_and_loads_all_three_images(runner_environment: dict[
     assert "kind delete cluster --name umbod-runtime-unit-test" in commands
 
 
-@pytest.mark.parametrize("probe_options", [(), ("--fast-readiness",)])
+@pytest.mark.parametrize(
+    "probe_options,fast_readiness",
+    [((), True), (("--fast-readiness",), True), (("--standard-readiness",), False)],
+)
 def test_prebuilt_mode_installs_and_cleans_up_only_run_tags(
-    runner_environment: dict[str, str], probe_options: tuple[str, ...],
+    runner_environment: dict[str, str], probe_options: tuple[str, ...], fast_readiness: bool,
 ) -> None:
     runner_environment["FAIL_LOAD"] = "false"
     result = run_runtime("--prebuilt-images", *IMAGE_IDS, *probe_options, environment=runner_environment)
@@ -114,7 +124,7 @@ def test_prebuilt_mode_installs_and_cleans_up_only_run_tags(
         for component, alias in zip(("core", "frontend", "plugins"), aliases, strict=True)
     )
     assert f"--set-string {tag_overrides}" in install
-    assert ("--set readinessProbe.initialDelaySeconds=0,readinessProbe.periodSeconds=2" in install) == bool(probe_options)
+    assert ("--set readinessProbe.initialDelaySeconds=0,readinessProbe.periodSeconds=2" in install) == fast_readiness
     assert [command for command in commands if command.startswith("docker image rm ")] == [
         f"docker image rm {alias}" for alias in aliases
     ]
