@@ -92,6 +92,59 @@ test('MCP configuration submits through the browser operation', async (): Promis
   }
 });
 
+test('shared handoff preserves explicit identifiers when editing the reviewed name', async (): Promise<void> => {
+  const state = new DownstreamMcpWorkspaceState();
+  try {
+    state.beginCreate(document.body);
+    state.completeSharedSetup('static_bearer', {
+      endpointUrl: 'https://provider.test/mcp', displayName: 'Acme', description: 'Search projects',
+      handoff: { id: crypto.randomUUID(), current: vi.fn(), toolNamePrefix: 'Project_Kit', pathSuffix: 'work-tools' }
+    });
+    component = mount(DownstreamMcpSetupModal, { target: document.body, props: { state } });
+    await tick();
+    const name = document.querySelector<HTMLInputElement>('input[name="displayName"]');
+    if (!name?.form) throw new Error('Missing shared form');
+    expect(name.value).toBe('Acme');
+    name.value = 'My Projects';
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(Object.fromEntries(new FormData(name.form))).toMatchObject({
+      displayName: 'My Projects', capabilityDescription: 'Search projects', toolNamePrefix: 'Project_Kit',
+      publicPath: 'work-tools', endpointUrl: 'https://provider.test/mcp', bearerToken: ''
+    });
+  } finally {
+    state.operations.dispose();
+  }
+});
+
+test('shared setup displays the destination and clears the token on header change and submission', async (): Promise<void> => {
+  const state = new DownstreamMcpWorkspaceState();
+  try {
+    state.beginCreate(document.body);
+    state.completeSharedSetup('static_bearer', {
+      endpointUrl: 'https://listings.example/mcp', displayName: 'Listings', description: 'Read listings'
+    });
+    component = mount(DownstreamMcpSetupModal, { target: document.body, props: { state } });
+    await tick();
+    const token = (): HTMLInputElement => {
+      const field = document.querySelector<HTMLInputElement>('input[name="bearerToken"]');
+      if (!field) throw new Error('Missing token field');
+      return field;
+    };
+    expect(document.body.textContent).toContain('https://listings.example/mcp');
+    token().value = 'first';
+    state.setHeaderType('basic');
+    await tick();
+    expect(token().value).toBe('');
+    token().value = 'second';
+    token().form?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    expect(token().value).toBe('');
+    await afterPendingUpdates(() => expect(submission.update).toHaveBeenCalledTimes(1));
+  } finally {
+    state.operations.dispose();
+  }
+});
+
 function connector(id: string): ConnectorListItem {
   return { id, name: `Connector ${id}`, description: '', sourceLabel: 'Built-in', configureHref: `/admin/connectors/${id}/configuration`, publicationStatus: 'Draft', isConfigured: true, canPublish: true, canUnpublish: false, tools: [] };
 }

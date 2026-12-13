@@ -6,9 +6,11 @@ from umbod.core.connectors.native.registry import (
     ConnectorRegistry,
 )
 from umbod.core.connectors.openapi.stores.ports import OpenApiConnectorReader
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorCatalogStore
+from umbod.core.identity.portable import portable_permission_id
 from umbod.core.publishing import ConnectorPublicationReader, PublishState
 
-from .models import ConnectorInventoryEntry
+from .models import ConnectorInventoryEntry, PortableReference
 
 
 class CatalogConnectorInventory:
@@ -18,16 +20,26 @@ class CatalogConnectorInventory:
         openapi_reader: OpenApiConnectorReader,
         downstream_reader: ConnectorDefinitionReader,
         publication_reader: ConnectorPublicationReader,
+        portable: ManagedConnectorCatalogStore,
     ) -> None:
         self._native_registry = native_registry
         self._openapi_reader = openapi_reader
         self._downstream_reader = downstream_reader
         self._publication_reader = publication_reader
+        self._portable = portable
 
     async def list_connectors(self) -> tuple[ConnectorInventoryEntry, ...]:
         entries = await self._list_native()
         entries.extend(await self._list_openapi())
         entries.extend(await self._list_downstream())
+        for item in await self._portable.list_connectors():
+            identity = portable_permission_id(item.connector_id)
+            entries.append(ConnectorInventoryEntry(
+                connector=PortableReference(connector_kind="portable", connector_id=identity),
+                display_name=item.name,
+                publication_state=await self._publication_state(identity),
+                authorization_mode="shared",
+            ))
         entries.sort(
             key=lambda entry: (
                 entry.connector.connector_kind,

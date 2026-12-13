@@ -8,6 +8,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     ConnectorHealth,
     CredentialState,
     DomainModel,
+    RegistrationSource,
     ToolCatalogSnapshot,
     uses_personal_oauth,
 )
@@ -89,6 +90,7 @@ PublicationMutation = PreservePublication | UnpublishConnector | DeletePublicati
 
 
 class CreateDownstreamConnectorAggregate(DomainModel):
+    registration_source: RegistrationSource = "standalone"
     definition: ConnectorDefinition
     credential: ReplaceCredential | DeleteCredential
     catalog: ReplaceCatalog | DeleteCatalog

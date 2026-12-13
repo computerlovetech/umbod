@@ -524,11 +524,6 @@
       "count": 3
     }
   },
-  "src/lib/components/admin/portable-connectors/PortableConnectorConfiguration.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/portable-connectors/PortableConnectorHttpAuthentication.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 3

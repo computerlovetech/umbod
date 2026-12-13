@@ -23,6 +23,8 @@ description: Exact-revision submission, review, and application, administrator-o
 
 # Administration
 
+- [factory.py](./factory.py) — Composes portable administration with offline preparation, saved readiness, authentication, and publication checks.
+- [activation.py](./activation.py) — Checks activation eligibility and applies tool changes with durable events without editing invocation policies.
 - [administration.py](./administration.py) — Keeps publication, activation, invocation policy, and grants independent and reports host-authored runtime diagnostics.
 - [deletion_store.py](./deletion_store.py) — Removes the managed aggregate and its shared state atomically when no grants remain, without removing draft history.
 - [catalog.py](./catalog.py) — Lists submitted handoffs, reads the active revision ID, and delegates complete configuration replacement.

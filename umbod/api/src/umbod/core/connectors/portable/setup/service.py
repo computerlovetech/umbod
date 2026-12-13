@@ -1,10 +1,13 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum, auto
 from hashlib import sha256
+from json import dumps
 from uuid import UUID, uuid4
 
+from umbod.core.connectors import downstream_setup_schema as downstream
+from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import (
     AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals, Field, LessThan, Query,
@@ -16,13 +19,15 @@ from umbod.core.publishing.stores.schema import (
 )
 from umbod.core.system_settings.store import portable_authoring_disabled_in_session
 
+from ..managed.catalog import check_configuration
+from ..managed.catalog_models import SavedConfiguration, UnsavedConfiguration
 from ..managed.configuration_schema import UnsupportedManagedConfiguration, pinned_configuration_fields
 from ..managed.http_authentication import (
     PortableHttpAuthentication, PortableHttpAuthenticationError, PortableHttpAuthenticationMetadata,
 )
 from ..managed.pinned_source import PinnedPortableSourceUnavailable, read_managed_connector
 from ..managed.ports import ManagedConnectorNotFound
-from ..managed.readiness_store import configuration_exists, install_checked_empty_configuration
+from ..managed.readiness_store import configuration_exists, install_checked_configuration
 from ..managed.schema import (
     GENERATION_CONNECTOR, GENERATION_REVISION, GENERATION_TARGET, HTTP_BINDING_GENERATIONS, ManagedHttpTargetKey,
 )
@@ -34,12 +39,6 @@ from .schema import (
     IDEMPOTENCY_KEY, PURGE_AT, SETUP_ID, SETUPS, Closed, Pending, Saved, SetupKey, SetupRecord, SetupRow,
 )
 
-_REVIEW_SECONDS = 15 * 60
-_RETENTION_SECONDS = 24 * 60 * 60
-
-
-def utc_now() -> datetime:
-    return datetime.now(UTC)
 
 
 class _Action(Enum):
@@ -50,7 +49,7 @@ class _Action(Enum):
 @dataclass(frozen=True, slots=True)
 class _Approval:
     authentication: PortableHttpAuthentication
-    checked_defaults: bool
+    checked: SavedConfiguration | UnsavedConfiguration
 
 
 type _Operation = _Action | PrepareHttpSetup | _Approval
@@ -86,6 +85,8 @@ def _proposal(command: PrepareHttpSetup) -> PortableHttpAuthenticationMetadata:
 
 def _fingerprint(command: PrepareHttpSetup) -> str:
     proposal = _target(command).model_dump_json() + _proposal(command).model_dump_json()
+    if command.configuration:
+        proposal += dumps(command.configuration, sort_keys=True)
     return sha256(proposal.encode()).hexdigest()
 
 
@@ -96,7 +97,7 @@ async def _save(session: DatabaseSession, row: SetupRow) -> None:
 def _close(row: SetupRow, state: Closed | Saved, now: int) -> SetupRow:
     return SetupRow(
         setup_id=row.setup_id, idempotency_key=row.idempotency_key,
-        purge_at=min(row.purge_at, now + _RETENTION_SECONDS),
+        purge_at=min(row.purge_at, now + RETENTION_SECONDS),
         record=row.record.model_copy(update={"state": state}),
     )
 
@@ -110,7 +111,7 @@ class HttpSetupService:
         self._clock = clock
 
     async def prepare(self, command: PrepareHttpSetup) -> SetupResult:
-        return await self._run(IDEMPOTENCY_KEY, command.idempotency_key, command)
+        return await self._run(IDEMPOTENCY_KEY, command.idempotency_key, replace(command, configuration=dict(command.configuration)))
 
     async def status_by_key(self, idempotency_key: UUID) -> SetupResult:
         return await self._run(IDEMPOTENCY_KEY, idempotency_key, _Action.INSPECT)
@@ -119,14 +120,19 @@ class HttpSetupService:
         return await self._run(SETUP_ID, setup_id, _Action.INSPECT)
 
     async def approve(
-        self, setup_id: UUID, authentication: PortableHttpAuthentication, check_defaults: Callable[[UUID], Awaitable[bool]],
+        self, setup_id: UUID, authentication: PortableHttpAuthentication, configuration: dict[str, str],
+        check_runtime: Callable[[UUID, dict[str, str]], Awaitable[bool]],
     ) -> SetupResult:
         review = await self.status_by_id(setup_id)
         if not isinstance(review, WaitingForUser):
             return review
-        if review.needs_default_configuration and not await check_defaults(review.connector_id):
+        checked = check_configuration(review.configuration_fields, configuration)
+        if not isinstance(checked, SavedConfiguration):
             return SetupFailure("configuration_failed")
-        return await self._run(SETUP_ID, setup_id, _Approval(authentication, review.needs_default_configuration))
+        if review.needs_configuration and not await check_runtime(review.connector_id, dict(checked.values)):
+            return SetupFailure("configuration_failed")
+        approval = _Approval(authentication, checked if review.needs_configuration else UnsavedConfiguration.NOT_SAVED)
+        return await self._run(SETUP_ID, setup_id, approval)
 
     async def cancel(self, setup_id: UUID) -> SetupResult:
         return await self._run(SETUP_ID, setup_id, _Action.CANCEL)
@@ -152,17 +158,28 @@ class HttpSetupService:
             return SetupFailure("unavailable" if operation is _Action.INSPECT else "write_unconfirmed")
 
     async def _prepare(self, session: DatabaseSession, command: PrepareHttpSetup, now: int) -> SetupResult:
+        existing = await session.find_one(downstream.SETUPS, Query(
+            Equals(downstream.IDEMPOTENCY_KEY, str(command.idempotency_key)), AllFields(), Unordered(),
+        ))
+        if existing and existing.purge_at > now:
+            return SetupFailure("idempotency_conflict")
         target = _target(command)
-        pending = Pending(kind="pending", generation=await _generation(session, target), proposal=_proposal(command))
+        pending = Pending(
+            kind="pending", generation=await _generation(session, target), proposal=_proposal(command),
+            configuration=command.configuration,
+        )
         row = SetupRow(
             setup_id=str(uuid4()), idempotency_key=str(command.idempotency_key),
-            purge_at=now + _REVIEW_SECONDS + _RETENTION_SECONDS,
+            purge_at=now + REVIEW_SECONDS + RETENTION_SECONDS,
             record=SetupRecord(
-                target=target, fingerprint=_fingerprint(command), expires_at=now + _REVIEW_SECONDS, state=pending,
+                target=target, fingerprint=_fingerprint(command), expires_at=now + REVIEW_SECONDS, state=pending,
             ),
         )
         status = await self._current(session, row, now)
         if not isinstance(status, WaitingForUser):
+            return SetupFailure("ineligible")
+        supplied = tuple(field for field in status.configuration_fields if field.name in command.configuration)
+        if not isinstance(check_configuration(supplied, command.configuration), SavedConfiguration):
             return SetupFailure("ineligible")
         await _save(session, row)
         return status
@@ -180,10 +197,13 @@ class HttpSetupService:
             return NeedsAttention(current.setup_id, current.expires_at, "cancelled")
         if isinstance(operation, _Action | PrepareHttpSetup):
             return current
-        if current.needs_default_configuration:
-            if not operation.checked_defaults:
+        if current.needs_configuration:
+            if not isinstance(operation.checked, SavedConfiguration):
                 return SetupFailure("unavailable")
-            await install_checked_empty_configuration(session, current.connector_id)
+            if not await install_checked_configuration(session, current.connector_id, operation.checked.values):
+                return SetupFailure("configuration_failed")
+        elif isinstance(operation.checked, SavedConfiguration) and operation.checked.values:
+            return SetupFailure("configuration_failed")
         version = await self._bindings.save_in_session(session, row.record.target, operation.authentication)
         await _save(session, _close(row, Saved(kind="saved", version=version), now))
         return Ready(current.setup_id, current.expires_at, current.connector_id)
@@ -225,8 +245,10 @@ class HttpSetupService:
         if target_id in snapshot.configured or await _generation(session, record.target) != state.generation:
             return stop("binding_changed")
         connector = await read_managed_connector(session, connector_id)
+        missing = not await configuration_exists(session, connector_id)
         return WaitingForUser(
             setup_id, expires_at, connector_id, connector.display_name, snapshot.active_revision_id,
             target_id, declarations[target_id].description, state.proposal.origin, state.proposal.authentication_type,
-            not pinned_configuration_fields(connector.configuration_schema_json) and not await configuration_exists(session, connector_id),
+            missing, pinned_configuration_fields(connector.configuration_schema_json) if missing else (),
+            dict(state.configuration) if missing else {},
         )

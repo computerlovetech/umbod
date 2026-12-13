@@ -90,9 +90,9 @@ class PortableDraftAccess:
         self._application_failures = application_failures
 
     def authorize(self, _context: AuthContext) -> bool:
-        return self._has_author()
+        return self.has_author()
 
-    def _has_author(self) -> bool:
+    def has_author(self) -> bool:
         try:
             self._author()
         except DraftAuthorRequired:
@@ -124,7 +124,7 @@ class PortableDraftAccess:
         return AdministratorDraftAuthor(require_draft_author(caller, allow_local_development=self._allow_local_development))
 
     async def check_access(self) -> bool:
-        return self._has_author() and await self._read_enabled()
+        return self.has_author() and await self._read_enabled()
 
     async def _read_enabled(self) -> bool:
         settings = self._settings()
@@ -143,7 +143,7 @@ class PortableDraftAccess:
             return False
 
     async def discoverable(self) -> bool:
-        return self._has_author() and await self._enabled()
+        return self.has_author() and await self._enabled()
 
     async def authorize_resource(self, _context: AuthContext) -> bool:
         return await self.discoverable()

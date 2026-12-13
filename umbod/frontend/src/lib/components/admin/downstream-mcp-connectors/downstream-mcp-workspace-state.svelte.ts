@@ -133,7 +133,12 @@ export class DownstreamMcpWorkspaceState {
     this.open('create', trigger);
     this.#createDraft = { ...draft };
     this.setAuthMode(mode);
-    this.suggestCreateIdentifiers(draft.displayName);
+    if (draft.handoff) {
+      this.toolNamePrefix = draft.handoff.toolNamePrefix;
+      this.createPublicPath = draft.handoff.pathSuffix;
+      this.toolNamePrefixEdited = true;
+      this.publicPathEdited = true;
+    } else this.suggestCreateIdentifiers(draft.displayName);
   };
 
   returnToAccess = (): void => {

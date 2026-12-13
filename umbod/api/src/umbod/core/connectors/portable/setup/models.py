@@ -1,9 +1,23 @@
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Annotated, Literal
 from uuid import UUID
 
+from pydantic import Field
+
+from umbod.core.connectors.setup import SetupFailure, SetupReceipt
+
+from ..managed.catalog_models import ManagedConfigurationField
+from ..managed.configuration_schema import CONFIGURATION_FIELD_PATTERN, MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
 from ..managed.http_authentication import PortableHttpAuthenticationType
+
+
+ConfigurationInput = Annotated[
+    dict[
+        Annotated[str, Field(pattern=f"^{CONFIGURATION_FIELD_PATTERN}$")],
+        Annotated[str, Field(max_length=MAX_CONFIGURATION_VALUE_LENGTH)],
+    ],
+    Field(max_length=MAX_CONFIGURATION_FIELDS),
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,12 +28,7 @@ class PrepareHttpSetup:
     origin: str
     authentication_type: PortableHttpAuthenticationType
     idempotency_key: UUID
-
-
-@dataclass(frozen=True, slots=True)
-class SetupReceipt:
-    setup_id: UUID
-    expires_at: datetime
+    configuration: dict[str, str] = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,7 +40,9 @@ class WaitingForUser(SetupReceipt):
     description: str
     origin: str
     authentication_type: PortableHttpAuthenticationType
-    needs_default_configuration: bool
+    needs_configuration: bool
+    configuration_fields: tuple[ManagedConfigurationField, ...]
+    configuration: dict[str, str] = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,11 +56,6 @@ type AttentionReason = Literal["cancelled", "expired", "revision_changed", "bind
 @dataclass(frozen=True, slots=True)
 class NeedsAttention(SetupReceipt):
     reason: AttentionReason
-
-
-@dataclass(frozen=True, slots=True)
-class SetupFailure:
-    code: Literal["not_found", "idempotency_conflict", "ineligible", "configuration_failed", "unavailable", "write_unconfirmed"]
 
 
 type SetupStatus = WaitingForUser | Ready | NeedsAttention

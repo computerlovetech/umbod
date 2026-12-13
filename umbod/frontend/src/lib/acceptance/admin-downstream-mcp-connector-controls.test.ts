@@ -165,6 +165,16 @@ describe('downstream MCP connector administration', () => {
     expect(personal).toContain('Check unavailable');
   });
 
+  test('shared registration forwards the setup receipt separately from connector fields', async (): Promise<void> => {
+    const transport = new RecordingTransport([sharedConnector()]);
+    const form = createForm();
+    const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
+    form.set('mcpSetupId', id);
+    await downstreamMcpConnectorsOperations.create(new AdminApi(transport), form);
+    expect(transport.requests).toMatchObject([{ method: 'POST', path: '/admin/connectors/mcp', conditionalHeaders: { 'X-Umbod-Setup-Id': id } }]);
+    expect(transport.requests[0].body).not.toHaveProperty('mcpSetupId');
+  });
+
   test('captures and displays the connector capability description', async (): Promise<void> => {
     const body = setup('create');
     expect(input(body, 'capabilityDescription')).toContain('required');

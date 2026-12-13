@@ -17,6 +17,9 @@ from umbod.core.administrator.connector_configuration import (
     ConfigurationResult,
     ConnectorConfigurableState,
 )
+from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
+from umbod.core.administrator.models import PortableReference
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
 from umbod.core.filesystem.errors import (
     PolicyConflict,
     PolicyRevisionConflict,
@@ -28,6 +31,7 @@ from umbod.core.filesystem.namespaces import (
     UnknownNamespaceGroup,
 )
 from umbod.core.groups.models import RegisterGroupMetadata, UpdateGroupMetadata
+from umbod.core.mcp_registry import RegistrySearch, RegistryUnavailable
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.mcp.responses.progress import (
     operation_completed,
@@ -40,6 +44,7 @@ from . import operation_inputs as inputs
 from . import operation_results as results
 from .connector_configuration.errors import configuration_rejection_error
 from .group_operations import AdministratorGroupOperations
+from .portable import PortableOperations
 from .principal import current_administrator_principal
 
 
@@ -90,12 +95,14 @@ class AdministratorOperationFacade:
         changes: AdministratorChanges,
         group_operations: AdministratorGroupOperations,
         membership_claim: str,
+        portable: PortableOperations,
     ) -> None:
         self._discovery = discovery
         self._inspection = inspection
         self._changes = changes
         self._group_operations = group_operations
         self._membership_claim = membership_claim
+        self._portable = portable
 
     @contextmanager
     def _operation(self) -> Iterator[AdministratorPrincipal]:
@@ -111,6 +118,12 @@ class AdministratorOperationFacade:
                 details=ToolErrorDetails(
                     code="administrator_access_denied", message=message, issues=()
                 ),
+            ) from None
+        except ManagedCatalogUnavailable:
+            raise _rejected(
+                "portable_catalog_unavailable",
+                "The portable catalog is temporarily unavailable. Inspect connector inventory again before applying changes.",
+                RetryAdvice.INSPECT_BEFORE_RETRY,
             ) from None
         except PolicyRevisionConflict:
             raise _rejected(
@@ -152,6 +165,18 @@ class AdministratorOperationFacade:
                     return results.PermissionTargets(
                         operation=request.operation, result=targets
                     )
+                case inputs.SearchMcpRegistry():
+                    page = await self._discovery.search_mcp_registry(
+                        principal, RegistrySearch(term=request.term, limit=request.limit, cursor=request.cursor)
+                    )
+                    if isinstance(page, RegistryUnavailable):
+                        raise _rejected(
+                            "mcp_registry_unavailable",
+                            "The public MCP registry is unavailable. Check registry availability before repeating the search.",
+                            RetryAdvice.INSPECT_BEFORE_RETRY,
+                        )
+                    operation_completed()
+                    return results.RegistryMatches(operation=request.operation, result=page)
                 case inputs.SearchUsers():
                     users = await self._discovery.search_users(principal, request)
                     operation_completed()
@@ -171,6 +196,10 @@ class AdministratorOperationFacade:
     ) -> results.InspectResult:
         with self._operation() as principal:
             match request:
+                case inputs.ReadConnector(connector=PortableReference() as connector):
+                    portable = await self._portable.inspect(principal, connector)
+                    operation_completed()
+                    return results.ConnectorConfiguration(operation=request.operation, result=portable)
                 case inputs.ReadConnector():
                     state = _configuration(
                         await self._inspection.read_connector_configuration(
@@ -201,6 +230,18 @@ class AdministratorOperationFacade:
     ) -> results.ApplyResult | SkipJsonSchema[InputRequiredResult]:
         with self._operation() as principal:
             match request:
+                case inputs.SetPortablePublication():
+                    portable = await self._portable.publish(principal, request.connector, request.publication_state)
+                    operation_completed()
+                    return results.PortablePublication(operation=request.operation, result=portable)
+                case inputs.UpdateConnector(connector=PortableReference() as connector):
+                    activations = {
+                        item.capability_key: item.activation_status for item in request.desired_state.operations
+                        if isinstance(item, SetCapabilityActivation)
+                    }
+                    portable = await self._portable.activate(principal, connector, activations)
+                    operation_completed()
+                    return results.ConnectorUpdated(operation=request.operation, result=portable)
                 case inputs.UpdateConnector():
                     state = _configuration(
                         await self._changes.update_connector_configuration(

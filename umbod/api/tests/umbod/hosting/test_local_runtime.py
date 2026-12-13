@@ -280,13 +280,27 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 assert review["status"] == "waiting_for_user"
                 assert review["authentication_type"] == authentication_type
                 assert review["origin"] == "https://listings.example"
+                assert review["configuration"] == {"workspace": "suggested-team", "region": "Europe"}
+                fields = {field["name"]: field for field in review["configuration_fields"]}
+                assert fields["workspace"]["required"] and fields["workspace"]["min_length"] == 2
+                assert fields["region"]["choices"] == ["Europe", "Americas"]
+                assert not fields["category"]["required"]
                 assert "bearer_token" not in review
                 connector = f"/api/admin/connectors/portable/{review['connector_id']}"
                 assert (await rest.get(f"{connector}/http-authentication")).json()["targets"][0]["authentication"] is None
                 approved = {"origin": "https://reviewed.example", "authentication_type": authentication_type}
                 secret = token_urlsafe(32)
                 body = {**approved, "bearer_token": secret} if authentication_type == "bearer" else approved
-                saved = (await rest.post(f"{path}/approve", json=body)).raise_for_status()
+                values = {"workspace": "corrected-team", "region": "Americas", "category": "Apartments"}
+                for invalid in (
+                    {"region": "Europe"}, {**values, "region": "unknown"}, {**values, "workspace": "reserved"},
+                    {**values, "api_token": "never-echo"}, {**values, "workspace": "x"},
+                ):
+                    rejected = await rest.post(f"{path}/approve", json={**body, "configuration": invalid})
+                    assert rejected.status_code == 422 and rejected.json() == {"detail": {"code": "configuration_check_failed"}}
+                assert (await rest.get(path)).json() == review
+                assert (await rest.get(f"{connector}/http-authentication")).json()["targets"][0]["authentication"] is None
+                saved = (await rest.post(f"{path}/approve", json={**body, "configuration": values})).raise_for_status()
                 assert saved.json() == {"status": "ready", "connector_id": review["connector_id"]}
                 assert (await rest.get(path)).raise_for_status().json() == saved.json()
                 status = await agent.call_tool("connector_get_setup_status", {
@@ -298,11 +312,148 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 bindings = (await rest.get(f"{connector}/http-authentication")).raise_for_status().json()
                 assert bindings["targets"][0]["authentication"] == approved
                 configuration = (await rest.get(f"{connector}/configuration")).raise_for_status().json()
-                assert configuration["configuration"] == {} and configuration["connector"]["configured"]
+                assert configuration["configuration"] == values and configuration["connector"]["configured"]
+                assert "corrected-team" not in repr(status)
                 runtime = (await rest.get(f"{connector}/runtime")).raise_for_status().json()
                 assert runtime["ready"] and runtime["can_publish"] and not runtime["published"]
                 assert not any(tool["enabled"] for tool in runtime["tools"])
                 assert all(secret.encode() not in file.read_bytes() for file in (tmp_path / "state").rglob("*") if file.is_file())
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_local_downstream_handoff_registers_personal_server_without_connecting_an_account(
+    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int,
+) -> None:
+    async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
+        origin = settings.endpoints.site_base_url
+        async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
+            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            transport = StreamableHttpTransport(
+                f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
+            )
+            async with Client(transport) as agent:
+                switch = "/api/admin/system-settings/portable-connectors"
+                (await rest.patch(switch, json={"enabled": False})).raise_for_status()
+                key = str(uuid4())
+                request = {
+                    "operation": "prepare_downstream_mcp", "endpoint_url": "https://MCP.example/v1/mcp",
+                    "display_name": "Listings", "idempotency_key": key,
+                    "capability_description": "Manage listings", "tool_name_prefix": "homes",
+                    "public_path": "/mcp/proxies/real-estate",
+                }
+                proposal = (await agent.call_tool("connector_prepare_setup", {"request": request})).structured_content["result"]
+                setup_id = proposal["setup_id"]
+                assert proposal["review_url"] == f"{origin}/setup/mcp/{setup_id}"
+                page = (await rest.get(proposal["review_url"])).raise_for_status()
+                assert page.headers["referrer-policy"] == "strict-origin"
+                path = f"/api/admin/connectors/mcp/setup/{setup_id}"
+                review = (await rest.get(path)).raise_for_status()
+                assert review.headers["cache-control"] == "no-store"
+                assert review.headers["referrer-policy"] == "no-referrer"
+                assert review.json()["endpoint_url"] == "https://mcp.example/v1/mcp"
+                fields = ("display_name", "capability_description", "tool_name_prefix", "public_path")
+                metadata = {field: review.json()[field] for field in fields}
+                assert metadata == {field: request[field] for field in fields}
+                assert (await rest.get(path, headers={"Origin": "https://untrusted.example"})).status_code == 404
+                assert (await rest.get(path + "?prefill=external")).status_code == 422
+                assert (await rest.post(path + "/cancel", content=b"unexpected")).status_code == 422
+                created = (await rest.post("/api/admin/connectors/mcp/personal-oauth", json={
+                    "metadata": metadata,
+                    "configuration": {"endpoint_url": "https://corrected.example/mcp"},
+                }, headers={"X-Umbod-Setup-Id": setup_id})).raise_for_status().json()
+                assert created["publication_status"] == "unpublished"
+                assert {field: created[field] for field in fields} == metadata
+                saved = {
+                    "status": "registered", "connector_id": created["connector_id"], "authorization_mode": "personal",
+                }
+                assert (await rest.get(path)).json() == saved
+                assert (await rest.post(path + "/cancel")).json() == saved
+                recovered = await agent.call_tool("connector_get_setup_status", {
+                    "request": {"operation": "recover_setup", "idempotency_key": key},
+                })
+                assert recovered.structured_content["result"] == {
+                    **saved, "setup_id": setup_id, "expires_at": proposal["expires_at"],
+                }
+                assert "corrected.example" not in str(recovered.content)
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_local_portable_admin_separates_publication_activation_and_grants(
+    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port: int,
+) -> None:
+    async with _running_local_http_runtime(tmp_path, monkeypatch, unused_tcp_port) as settings:
+        origin = settings.endpoints.site_base_url
+        async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
+            token = await _authorize_local_mcp(rest, settings.endpoints.mcp_base_url)
+            transport = StreamableHttpTransport(
+                f"{settings.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
+            )
+            async with Client(transport) as agent:
+                proposal = await _prepare_listings_review(agent, "none")
+                path = f"/api/admin/connectors/portable/http-setup/{proposal['setup_id']}"
+                review = (await rest.get(path)).raise_for_status().json()
+                connector = {"connector_kind": "portable", "connector_id": f"portable:{review['connector_id']}"}
+                inventory = await agent.call_tool("admin_discover", {"request": {"operation": "list_connectors"}})
+                assert {"connector": connector, "display_name": "Listings", "authorization_mode": "shared",
+                        "publication_state": "unpublished"} in inventory.structured_content["result"]["result"]
+                inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
+                publication = {"operation": "set_portable_publication", "connector": connector}
+                publish = {"request": {**publication, "publication_state": "published"}}
+                activation = {
+                    "operation": "set_capability_activation", "capability_kind": "tool",
+                    "capability_key": "search", "activation_status": "enabled",
+                }
+                update = {"operation": "update_connector_configuration", "connector": connector}
+                enable = {"request": {**update, "desired_state": {"operations": [activation]}}}
+                for request in (publish, enable):
+                    rejected = await agent.call_tool("admin_apply", request, raise_on_error=False)
+                    assert rejected.is_error and "portable_runtime_conflict" in repr(rejected.meta)
+                (await rest.post(f"{path}/approve", json={
+                    "origin": review["origin"], "authentication_type": "none", "configuration": review["configuration"],
+                })).raise_for_status()
+                (await rest.patch("/api/admin/system-settings/portable-connectors", json={"enabled": False})).raise_for_status()
+                initial = await agent.call_tool("admin_inspect", inspect)
+                state = initial.structured_content["result"]["result"]
+                assert state["ready"] and state["can_publish"] and state["can_enable"]
+                assert state["publication_state"] == "unpublished"
+                assert state["capabilities"][0]["activation_status"] == "disabled"
+                assert "suggested-team" not in repr(initial) and review["origin"] not in repr(initial)
+                for invalid in (activation, {**activation, "capability_key": "missing"}, {**activation, "capability_kind": "prompt"}):
+                    rejected = await agent.call_tool("admin_apply", {"request": {
+                        **update, "desired_state": {"operations": [activation, invalid]},
+                    }}, raise_on_error=False)
+                    assert rejected.is_error
+                assert (await agent.call_tool("admin_inspect", inspect)).structured_content == initial.structured_content
+                published = (await agent.call_tool("admin_apply", publish)).structured_content["result"]["result"]
+                assert published["publication_state"] == "published" and published["capabilities"] == state["capabilities"]
+                enabled = (await agent.call_tool("admin_apply", enable)).structured_content["result"]["result"]
+                assert enabled["capabilities"] == [{**state["capabilities"][0], "activation_status": "enabled"}]
+                assert enabled == (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+                name = f"portable.{review['connector_id'].replace('-', '')}.search"
+                assert name not in {tool.name for tool in await agent.list_tools()}
+                await agent.call_tool("admin_apply", {"request": {
+                    "operation": "create_group", "group_id": "umbod-admins", "label": "Administrators", "description": "",
+                }})
+                await agent.call_tool("admin_apply", {"request": {
+                    "operation": "update_group_permissions", "group_id": "umbod-admins",
+                    "connectors": [{"connector_id": connector["connector_id"], "permission_status": "enabled"}],
+                    "capabilities": [{"capability": {"connector_id": connector["connector_id"], "capability_kind": "tool",
+                                                      "capability_key": "search"}, "permission_status": "enabled"}],
+                }})
+            async with Client(transport) as agent:
+                async with asyncio.timeout(8):
+                    while name not in {tool.name for tool in await agent.list_tools()}:
+                        await asyncio.sleep(0.1)
+                grants = {"request": {"operation": "read_group_permissions", "group_id": "umbod-admins"}}
+                before = await agent.call_tool("admin_inspect", grants)
+                assert connector["connector_id"] in repr(before.structured_content)
+                unpublished = await agent.call_tool("admin_apply", {"request": {**publication, "publication_state": "unpublished"}})
+                assert unpublished.structured_content["result"]["result"] == {**enabled, "publication_state": "unpublished"}
+                disabled = await agent.call_tool("admin_apply", {"request": {
+                    **update, "desired_state": {"operations": [{**activation, "activation_status": "disabled"}]},
+                }})
+                assert disabled.structured_content["result"]["result"] == state
+                assert (await agent.call_tool("admin_inspect", grants)).structured_content == before.structured_content
 
 
 async def _prepare_listings_review(agent: Client, authentication_type: str) -> dict[str, str]:
@@ -317,6 +468,7 @@ async def _prepare_listings_review(agent: Client, authentication_type: str) -> d
         "operation": "prepare_portable_http",
         "connector_id": submitted["connector_id"], "expected_active_revision_id": submitted["active_revision_id"],
         "target_id": "listings", "origin": "https://listings.example", "authentication_type": authentication_type,
+        "configuration": {"workspace": "suggested-team", "region": "Europe"},
         "idempotency_key": str(uuid4()),
     }})
     assert prepared.structured_content["operation"] == "prepare_portable_http"

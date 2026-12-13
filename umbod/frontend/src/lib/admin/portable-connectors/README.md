@@ -8,7 +8,7 @@ description: Validated catalog, configuration, HTTP authentication, publication,
 
 - [Schemas](./domain/schemas.ts) — Submission summaries, configuration, pinned tool declarations, and live runtime state.
 - [HTTP authentication schemas](./domain/http-authentication.ts) — Effective-revision target metadata and validated write-only bearer token input.
-- [Setup handoff schemas](./domain/http-setup.ts) — Safe review, status and browser approval contracts.
+- [Setup handoff schemas](./domain/http-setup.ts) — Protected reviews with nonsecret configuration suggestions, terminal outcomes and browser approvals.
 - [Setup handoff port](./http-setup-port.ts) — Review, approve and cancel a single HTTP setup.
 - [Setup handoff adapter](./http-setup-route.ts) — Protected same-origin requests and redacted results.
 - [Revision schemas](./domain/revision.ts) — Effective revision, candidate availability, exact review pair, typed contract changes, and apply acknowledgment.

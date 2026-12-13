@@ -1,4 +1,5 @@
 from umbod.core.connectors.downstream_mcp.management.discovery_admission import catalog_revision
+from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupConflict
 from umbod.core.connectors.downstream_mcp.models import DiscoveryAdmission, ToolCatalogSnapshot, MissingCatalogRevision, PresentCatalogRevision
 from umbod.core.connectors.downstream_mcp.stores.ports import CredentialFound
 from umbod.core.connectors.downstream_mcp.errors import ObsoleteDownstreamCatalogError
@@ -286,6 +287,8 @@ class InMemoryDownstreamConnectorUnitOfWork:
     async def _replace(
         self, command: CreateDownstreamConnectorAggregate | ReplaceDownstreamConnectorAggregate
     ) -> None:
+        if isinstance(command, CreateDownstreamConnectorAggregate) and command.registration_source != "standalone":
+            raise DownstreamSetupConflict
         query = ConnectorIdQuery(connector_id=command.definition.connector_id)
         self._phase("definition")
         await self._definitions.save(SaveConnectorDefinition(definition=command.definition))

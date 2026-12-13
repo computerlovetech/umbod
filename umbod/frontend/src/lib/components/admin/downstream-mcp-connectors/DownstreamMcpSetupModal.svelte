@@ -33,9 +33,24 @@
     return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 
-  const submit: SubmitFunction = ({ onComplete }) => {
+  function clearToken(form: HTMLFormElement): void {
+    const field = form.elements.namedItem('bearerToken');
+    if (field instanceof HTMLInputElement) field.value = '';
+  }
+
+  function endpointChanged(event: Event): void {
+    if (event.currentTarget instanceof HTMLInputElement && event.currentTarget.form) clearToken(event.currentTarget.form);
+  }
+
+  const submit: SubmitFunction = async ({ onComplete, formData, formElement, cancel }) => {
+    clearToken(formElement);
     onComplete(state.finishSubmit);
     state.beginSubmit();
+    const handoff = guidedDraft?.handoff;
+    if (handoff) {
+      if (!await handoff.current()) return cancel();
+      formData.set('mcpSetupId', handoff.id);
+    }
     const wasConfiguring = configuring;
     return async ({ result, update }) => {
       try {
@@ -48,6 +63,10 @@
         if (result.type === 'failure') {
           if (!isRecord(result.data) || !['invalid', 'failed', 'network', 'stale', 'conflict', 'authentication'].includes(String(result.data.status)) || typeof result.data.message !== 'string') {
             state.failSubmit('The server returned an unexpected response. Please try again.');
+            return;
+          }
+          if (guidedDraft) {
+            state.failSubmit(result.data.message);
             return;
           }
           if (result.data.status === 'failed' || result.data.status === 'network') toast.error(result.data.message);
@@ -79,7 +98,7 @@
         {#if guidedDraft}
           <input type="hidden" name="endpointUrl" value={guidedDraft.endpointUrl} />
         {:else}
-          <AdminConfigurationField id={`${fieldPrefix}-endpoint`} name="endpointUrl" label="Downstream endpoint" type="url" value={connector?.endpoint_url ?? values?.endpointUrl ?? ''} placeholder="https://mcp.example.com/mcp" required />
+          <AdminConfigurationField id={`${fieldPrefix}-endpoint`} name="endpointUrl" label="Downstream endpoint" type="url" value={connector?.endpoint_url ?? values?.endpointUrl ?? ''} placeholder="https://mcp.example.com/mcp" oninput={endpointChanged} required />
         {/if}
         <p class="endpoint-help"><strong>Shared endpoint:</strong> After discovery, enable and publish tools to make them available on <code>/mcp</code>, namespaced with tools from other connectors.</p>
         <div class="path-field">
@@ -111,7 +130,10 @@
           {#if state.headerType === 'custom'}
             <AdminConfigurationField id={`${fieldPrefix}-custom-header-name`} name="customHeaderName" label="Custom header name" value={state.customHeaderName} oninput={state.updateCustomHeaderName} required />
           {/if}
-          <AdminConfigurationField id={`${fieldPrefix}-bearer-token`} name="bearerToken" label="Token" type="password" autocomplete="new-password" required configuredSecret={configuring && Boolean(connector?.credential_configured)} />
+          {#if guidedDraft}<p class="helper">Token destination: <code>{guidedDraft.endpointUrl}</code></p>{/if}
+          {#key `${state.headerType}:${state.customHeaderName}`}
+            <AdminConfigurationField id={`${fieldPrefix}-bearer-token`} name="bearerToken" label="Token" type="password" autocomplete="new-password" required configuredSecret={configuring && Boolean(connector?.credential_configured)} />
+          {/key}
         {/if}
         {#if configuring}<p class="warning">Changing the endpoint or authentication unpublishes this connector and requires discovery to run again. The dedicated MCP path is immutable and remains additional to the shared <code>/mcp</code> endpoint.</p>{/if}
         {#if message}<p class="error" id={`${fieldPrefix}-error`} role="alert">{message}</p>{/if}

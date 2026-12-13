@@ -7,13 +7,24 @@ connector = Connector(
     name="Listings",
     description="Find available listings.",
     capability_description="Read available listings.",
-    configuration={"type": "object", "properties": {}, "additionalProperties": False},
+    configuration={
+        "type": "object",
+        "properties": {
+            "workspace": {"type": "string", "title": "Workspace", "minLength": 2, "maxLength": 40},
+            "region": {"type": "string", "title": "Region", "enum": ["Europe", "Americas"]},
+            "category": {"type": "string", "title": "Category", "minLength": 1},
+        },
+        "required": ["workspace", "region"],
+        "additionalProperties": False,
+    },
     http_targets={"listings": "Read available listings"},
 )
 
 
 @connector.configuration_check
 async def check(*, configuration: dict[str, str], context: HttpContext) -> ConfigurationCheckResult:
+    if configuration["workspace"] == "reserved":
+        return ConfigurationCheckResult.invalid()
     return ConfigurationCheckResult.valid()
 
 

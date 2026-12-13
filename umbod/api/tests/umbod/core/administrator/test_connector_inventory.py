@@ -1,4 +1,11 @@
+from unittest.mock import AsyncMock
+from uuid import UUID
+
 import pytest
+
+from umbod.core.administrator.models import PortableReference
+from umbod.core.connectors.portable.managed.catalog_models import ManagedConnectorSummary
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorCatalogStore
 
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
 from umbod.core.administrator import ConnectorInventory, ConnectorInventoryEntry
@@ -29,7 +36,11 @@ class _OpenApiReader:
 
 @pytest.mark.asyncio
 async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> None:
+    portable = AsyncMock(spec=ManagedConnectorCatalogStore)
+    identifier = UUID("5f05abe5-5399-4bab-88ae-f36ddc822209")
+    portable.list_connectors.return_value = (ManagedConnectorSummary(identifier, "Monitor", "Status", "inactive", True),)
     inventory: ConnectorInventory = CatalogConnectorInventory(
+        portable=portable,
         native_registry=InMemoryConnectorRegistry(
             [
                 {
@@ -84,6 +95,10 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
         publication_reader=PublicationReadState(
             (
                 PublicationStateRecord(
+                    connector_id=f"portable:{identifier}", published=True, previously_published=True,
+                    revision=1, updated_at="2026-01-01T00:00:00Z",
+                ),
+                PublicationStateRecord(
                     connector_id="personal-z",
                     published=True,
                     previously_published=True,
@@ -126,12 +141,17 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
             publication_state="unpublished",
             authorization_mode="shared",
         ),
+        ConnectorInventoryEntry(
+            connector=PortableReference(connector_kind="portable", connector_id=f"portable:{identifier}"),
+            display_name="Monitor", publication_state="published", authorization_mode="shared",
+        ),
     )
 
 
 @pytest.mark.asyncio
 async def test_inventory_returns_empty_tuple_when_no_connectors_are_registered() -> None:
     inventory: ConnectorInventory = CatalogConnectorInventory(
+        portable=AsyncMock(spec=ManagedConnectorCatalogStore, list_connectors=AsyncMock(return_value=())),
         native_registry=InMemoryConnectorRegistry([], []),
         openapi_reader=_OpenApiReader(()),
         downstream_reader=InMemoryConnectorDefinitionReader(ConnectorDefinitionList(definitions=())),

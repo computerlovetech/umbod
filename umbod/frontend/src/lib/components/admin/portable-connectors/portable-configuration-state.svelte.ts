@@ -1,3 +1,4 @@
+import { ConfigurationDraft, type RuntimeField } from '#lib/components/shared/portable-connectors/configuration-draft.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { PortableConfigurationInput, PortableConnectorConfiguration, PortableConnectorField } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
@@ -17,15 +18,6 @@ type ConfigurationState =
   | { status: 'loading' | 'load-error' }
   | { status: 'ready'; detail: PortableConnectorConfiguration; save: SaveStatus };
 
-function fieldError(field: PortableConnectorField, value: string | undefined): string | undefined {
-  if (value === undefined) return field.required ? `${field.label} is required.` : undefined;
-  if (field.choices.length && !field.choices.includes(value)) return `Choose an option for ${field.label}.`;
-  const length = [...value].length;
-  if (length < field.min_length) return `${field.label} must have at least ${field.min_length} characters.`;
-  if (length > field.max_length) return `${field.label} must have at most ${field.max_length} characters.`;
-  return undefined;
-}
-
 function checkFailureMessage(error: unknown): string {
   const access = portableAccessFailure(error);
   if (access === 'expired') return 'Sign in again to check this configuration.';
@@ -37,7 +29,7 @@ function checkFailureMessage(error: unknown): string {
 export class PortableConfigurationState {
   #connector: PortableConnectorRow;
   #configuration = $state.raw<ConfigurationState>({ status: 'loading' });
-  #draft = $state.raw<Readonly<Record<string, string>>>({});
+  #draft = $state.raw(new ConfigurationDraft({}));
   #submitted = $state(false);
   #check = $state.raw<CheckState>({ status: 'idle' });
   #initialized = false;
@@ -96,24 +88,21 @@ export class PortableConfigurationState {
     return this.#configuration.status === 'ready' ? this.#configuration.detail.fields : [];
   }
 
-  value(field: PortableConnectorField): string | undefined {
-    if (Object.hasOwn(this.#draft, field.name)) return this.#draft[field.name];
-    return field.required && !field.choices.length ? '' : undefined;
+  value(field: RuntimeField): string | undefined {
+    return this.#draft.value(field);
   }
 
-  errorFor(field: PortableConnectorField): string | undefined {
-    const schemaError = this.#submitted ? fieldError(field, this.value(field)) : undefined;
+  errorFor(field: RuntimeField): string | undefined {
+    const schemaError = this.#submitted ? this.#draft.errorFor(field) : undefined;
     if (schemaError) return schemaError;
     const check = this.#check;
     return check.status === 'rejected' && Object.hasOwn(check.fieldMessages, field.name)
       ? check.fieldMessages[field.name] : undefined;
   }
 
-  change = (field: PortableConnectorField, value: string | undefined): void => {
+  change = (field: RuntimeField, value: string | undefined): void => {
     if (this.#configuration.status !== 'ready' || this.editingDisabled) return;
-    const draft = { ...this.#draft };
-    delete draft[field.name];
-    this.#draft = value === undefined ? draft : { ...draft, [field.name]: value };
+    this.#draft = this.#draft.change(field, value);
     this.#configuration = { ...this.#configuration, save: 'idle' };
     if (!this.#checkRequest) this.#check = { status: 'idle' };
   };
@@ -195,7 +184,7 @@ export class PortableConfigurationState {
     } catch (error) {
       if (!request.signal.aborted) {
         if (portableAccessFailure(error)) {
-          this.#draft = {};
+          this.#draft = new ConfigurationDraft({});
           this.#configuration = { status: 'load-error' };
         } else {
           const rejected = error instanceof HttpError && error.status >= 400 && error.status < 500;
@@ -212,7 +201,7 @@ export class PortableConfigurationState {
     this.dispose();
     this.#initialized = false;
     this.#configuration = { status: 'loading' };
-    this.#draft = {};
+    this.#draft = new ConfigurationDraft({});
     this.#submitted = false;
   }
 
@@ -228,17 +217,13 @@ export class PortableConfigurationState {
 
   #validatedInput(): PortableConfigurationInput | undefined {
     this.#submitted = true;
-    if (this.fields.some((field) => fieldError(field, this.value(field)))) return undefined;
-    const configuration = Object.fromEntries(this.fields.flatMap((field) => {
-      const value = this.value(field);
-      return value === undefined ? [] : [[field.name, value] as const];
-    }));
-    return { configuration };
+    const configuration = this.#draft.validate(this.fields);
+    return configuration ? { configuration } : undefined;
   }
 
   #accept(detail: PortableConnectorConfiguration, save: 'idle' | 'saved'): void {
     this.updateConnector(portableRow(detail.connector));
-    this.#draft = detail.configuration ?? {};
+    this.#draft = new ConfigurationDraft(detail.configuration ?? {});
     this.#submitted = false;
     this.#configuration = { status: 'ready', detail, save };
   }

@@ -1,0 +1,30 @@
+import { SchemaValidationError, type Transport } from './infrastructure/transport.js';
+import { mcpSetupIdSchema, mcpSetupReviewSchema, type McpSetup, type McpSetupReview } from './mcp-setup.js';
+
+function setupPath(id: string): string {
+  const parsed = mcpSetupIdSchema.safeParse(id);
+  if (!parsed.success) throw new SchemaValidationError('outbound', parsed.error.issues);
+  return `/admin/connectors/mcp/setup/${parsed.data}`;
+}
+
+export class McpSetupRoute implements McpSetup {
+  constructor(private readonly transport: Transport) {}
+
+  get(id: string, signal: AbortSignal): Promise<McpSetupReview> {
+    return this.transport.request({
+      method: 'GET', path: setupPath(id), signal, privateSameOrigin: true,
+      outputSchema: mcpSetupReviewSchema.refine((result): boolean => result.status !== 'waiting_for_user' || result.setup_id === id)
+    });
+  }
+
+  cancel(id: string, signal: AbortSignal): Promise<McpSetupReview> {
+    return this.transport.request({
+      method: 'POST', path: `${setupPath(id)}/cancel`, signal, privateSameOrigin: true,
+      outputSchema: mcpSetupReviewSchema.refine((result): boolean => result.status !== 'waiting_for_user')
+    });
+  }
+}
+
+export function setupCreateOptions(setupId?: string): { conditionalHeaders?: { 'X-Umbod-Setup-Id': string }; privateSameOrigin?: true } {
+  return setupId === undefined ? {} : { conditionalHeaders: { 'X-Umbod-Setup-Id': setupId }, privateSameOrigin: true };
+}

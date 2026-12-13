@@ -5,6 +5,7 @@
   import WriteOnlyBearerTokenField from '#lib/components/admin/shared/WriteOnlyBearerTokenField.svelte';
   import HttpSetupProposal from '#lib/components/shared/portable-connectors/HttpSetupProposal.svelte';
   import HttpSetupStatus from '#lib/components/shared/portable-connectors/HttpSetupStatus.svelte';
+  import PortableConfigurationFields from '#lib/components/shared/portable-connectors/PortableConfigurationFields.svelte';
   import PortableHttpDestinationFields from '#lib/components/shared/portable-connectors/PortableHttpDestinationFields.svelte';
   import type { HttpSetupState } from './http-setup-state.svelte.js';
 
@@ -60,6 +61,9 @@
         <WriteOnlyBearerTokenField id={`${id}-token`} name="bearer_token" entry="required"
           maxlength={bearerTokenMaxLength} error={state.tokenError} readonly={!state.destination}
           draft={{ value: state.token, change: state.changeToken }} />
+      {/if}
+      {#if state.fields.length}
+        <PortableConfigurationFields {state} disabled={false} />
       {/if}
       {#if state.notice}<p role="alert">{state.notice}</p>{/if}
       <div class="actions">

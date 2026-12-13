@@ -4,6 +4,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from umbod.rest.authentication.rest_paths import within_namespace
+from umbod.rest.connectors.downstream_mcp.setup_routes import DOWNSTREAM_SETUP_PREFIX
 
 from .setup_errors import setup_not_found
 from .setup_routes import HTTP_SETUP_PREFIX
@@ -14,7 +15,10 @@ class SetupPrivacyMiddleware:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or not within_namespace(get_route_path(scope), f"/api/admin{HTTP_SETUP_PREFIX}"):
+        if scope["type"] != "http" or not any(
+            within_namespace(get_route_path(scope), f"/api/admin{prefix}")
+            for prefix in (HTTP_SETUP_PREFIX, DOWNSTREAM_SETUP_PREFIX)
+        ):
             await self._app(scope, receive, send)
             return
         await self._protect_setup_response(scope, receive, send)

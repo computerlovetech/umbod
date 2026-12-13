@@ -10,6 +10,7 @@ from umbod.core.filesystem.namespaces import (
 )
 from umbod.core.groups.models import Group, GroupInstance
 from umbod.core.identity_directory.models import DirectoryScope
+from umbod.core.mcp_registry import McpRegistry, RegistryPage, RegistrySearch, RegistryUnavailable
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
     GroupPermissionSet,
@@ -75,6 +76,7 @@ class AdministratorDiscovery:
         users: ObservedUserSearch,
         namespaces: NamespaceManagement,
         *,
+        registry: McpRegistry,
         issuer: str,
         permission_group_claim: str,
     ) -> None:
@@ -84,6 +86,7 @@ class AdministratorDiscovery:
         self._permission_targets = permission_targets
         self._users = users
         self._namespaces = namespaces
+        self._registry = registry
         self._issuer = issuer
         self._permission_group_claim = permission_group_claim
 
@@ -102,6 +105,12 @@ class AdministratorDiscovery:
     ) -> AssignablePermissionTargets:
         self._access.require(principal)
         return await self._permission_targets.list_assignable_targets()
+
+    async def search_mcp_registry(
+        self, principal: AdministratorPrincipal, query: RegistrySearch
+    ) -> RegistryPage | RegistryUnavailable:
+        self._access.require(principal)
+        return await self._registry.search(query)
 
     async def search_users(
         self, principal: AdministratorPrincipal, query: SearchObservedUsers

@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 from messaging.ports import EventStream
 
+from umbod.core.connectors.downstream_mcp.models import RegistrationSource
+from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupConflict
 from umbod.core.capabilities.descriptions import (
     ConnectorCapabilityDescriptionKey,
     ConnectorCapabilityDescriptionOverrideStore,
@@ -101,6 +103,7 @@ from umbod.rest.connectors.downstream_mcp.dependencies import (
     get_personal_oauth_configuration_store,
     get_downstream_connector_catalog_lifecycle,
     get_downstream_connector_creator,
+    get_registration_source,
     get_downstream_connector_deleter,
     get_downstream_connector_inventory_reader,
     get_downstream_connector_publisher,
@@ -109,6 +112,7 @@ from umbod.rest.connectors.downstream_mcp.dependencies import (
     get_downstream_tool_activation_port,
 )
 from umbod.rest.connectors.downstream_mcp.errors import (
+    setup_conflict,
     present_delete_blocked,
     present_discovery_failure,
     present_downstream_mcp_error,
@@ -218,11 +222,12 @@ OverrideStore = Annotated[
 
 
 def _create_definition(
-    request: CreateConnectorRequest,
+    request: CreateConnectorRequest, registration_source: RegistrationSource,
 ) -> NoAuthCreateConnectorDefinition | StaticBearerCreateConnectorDefinition:
     metadata = request.metadata
     configuration = request.configuration
     shared = dict(
+        registration_source=registration_source,
         display_name=metadata.display_name,
         tool_name_prefix=metadata.tool_name_prefix,
         capability_description=metadata.capability_description,
@@ -341,14 +346,19 @@ async def list_connectors(inventory: InventoryReader) -> ConnectorListResponse:
 @router.post("", response_model=ConnectorResponse, status_code=status.HTTP_201_CREATED)
 async def create_connector(
     request: CreateConnectorRequest,
+    registration_source: Annotated[RegistrationSource, Depends(get_registration_source)],
     creator: Creator,
     queries: Queries,
     deleter: Deleter,
     public_mcp_base_url: PublicMcpBaseUrl,
     override_store: OverrideStore,
 ) -> ConnectorResponse:
+    if registration_source != "standalone" and isinstance(
+        request.capability_description_override, OverriddenInitialCapabilityDescriptionOverride,
+    ):
+        raise HTTPException(422, detail={"code": "setup_override_not_supported"})
     try:
-        definition = await creator.create(_create_definition(request))
+        definition = await creator.create(_create_definition(request, registration_source))
         try:
             if isinstance(
                 request.capability_description_override,
@@ -369,6 +379,8 @@ async def create_connector(
                 raise present_delete_blocked(cleanup) from error
             raise
         return await _response(queries, definition, public_mcp_base_url, override_store)
+    except DownstreamSetupConflict:
+        raise setup_conflict() from None
     except (
         ConnectorIdentityConflictError,
         DownstreamConnectorConflictError,
@@ -384,6 +396,7 @@ async def create_connector(
 )
 async def create_personal_oauth_connector(
     request: CreatePersonalOAuthConnectorRequest,
+    registration_source: Annotated[RegistrationSource, Depends(get_registration_source)],
     creator: Creator,
     queries: Queries,
     public_mcp_base_url: PublicMcpBaseUrl,
@@ -395,11 +408,14 @@ async def create_personal_oauth_connector(
     _require_personal_configuration_available(factories)
     _require_confidential_encryption(request.configuration.oauth_configuration, factories)
     command = CreatePersonalOAuthConnectorDefinition(
+        registration_source=registration_source,
         **request.metadata.model_dump(), endpoint_url=request.configuration.endpoint_url,
         oauth_configuration=request.configuration.oauth_configuration,
     )
     try:
         definition = await creator.create_personal_oauth(command)
+    except DownstreamSetupConflict:
+        raise setup_conflict() from None
     except (ConnectorIdentityConflictError, DownstreamConnectorConflictError):
         raise HTTPException(status_code=409, detail={"code": "connector_conflict"}) from None
     except ValueError:

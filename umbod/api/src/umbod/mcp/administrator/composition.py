@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from functools import partial
 from secrets import token_urlsafe
 from time import time
@@ -30,6 +31,7 @@ from umbod.core.configuration import (
 from umbod.core.configuration.persistence import TextCipher
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
+from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.configuration_adapter import ConnectorConfigurationSchemaRegistryAdapter
@@ -40,6 +42,9 @@ from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConn
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
 from umbod.core.connectors.portable.drafts import DatabaseDraftStore, PortableConnectorDrafts
+from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration
+from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL_EXPOSURE_MODES
+from umbod.core.connectors.portable.managed.factory import create_managed_portable_administration
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.setup import HttpSetupService, utc_now
@@ -56,6 +61,7 @@ from umbod.core.filesystem.namespaces import (
 )
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
+from umbod.core.mcp_registry import RegistryPage, RegistrySearch, RegistryUnavailable
 from umbod.core.invocation import DatabaseApprovalNonceStore, DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions import GroupPermissionManagementService, NoopPermissionChangeNotifier
 from umbod.core.permissions.composition import (
@@ -67,7 +73,10 @@ from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import create_system_settings_service_with_defaults
-from umbod.infrastructure import create_filesystem_namespace_management, open_portable_draft_validator
+from umbod.infrastructure import (
+    create_filesystem_namespace_management, open_official_mcp_registry, open_portable_draft_validator,
+)
+from umbod.portable_runtime import open_admin_portable_runtime
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.elicitation import McpConfirmation
@@ -84,7 +93,14 @@ from .authorization import current_administrator_is_authorized
 from .connector_configuration.catalog import AdministratorConfigurationCatalog
 from .group_operations import AdministratorGroupOperations
 from .operation_facade import AdministratorOperationFacade
+from .portable import PortableOperations
 from .operation_registration import register_administrator_operation_tools
+
+
+class _PublicMcpRegistry:
+    async def search(self, query: RegistrySearch) -> RegistryPage | RegistryUnavailable:
+        async with open_official_mcp_registry() as registry:
+            return await registry.search(query)
 
 
 class _DeferredNamespaceManagement:
@@ -200,9 +216,7 @@ async def register_configured_administrator_tools(
         )
         http_setup = HttpSetupService(database, http_store, clock=utc_now)
         setup = ConnectorSetupOperations(
-            prepare_portable_http=http_setup.prepare,
-            read_setup=http_setup.status_by_id,
-            recover_setup=http_setup.status_by_key,
+            portable=http_setup, downstream=DownstreamSetupService(database, clock=utc_now), portable_access=setup_access.check_access,
         )
         register_connector_setup(
             server, registrar, setup_access, setup.prepare, setup.status, settings.endpoints.site_base_url,
@@ -245,12 +259,26 @@ async def _register_administrator_operations(
         await _native_configuration_store(runtime, native, ciphers.configuration, database),
         publishing, activations,
     )
+    portable_catalog = DatabaseManagedConnectorCatalogStore(database)
+
+    @asynccontextmanager
+    async def portable_administration() -> AsyncIterator[ManagedPortableAdministration]:
+        async with open_admin_portable_runtime() as preparation:
+            yield await create_managed_portable_administration(
+                database, preparation,
+                DatabasePortableHttpAuthenticationStore(
+                    database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
+                ),
+                supported_deployment=settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
+                and settings.mcp.auth_mode != "none",
+            )
+
     permission_targets = compose_connector_permission_catalog(
         native_permissions,
         StoreBackedOpenApiCapabilityCatalog(openapi),
         StoreBackedDownstreamCapabilityCatalog(downstream.definitions, downstream.catalogs),
         downstream.definitions, publishing, activations,
-        DatabaseManagedConnectorCatalogStore(database),
+        portable_catalog,
     )
     permissions = GroupPermissionManagementService(
         group_permissions, permission_targets, NoopPermissionChangeNotifier(),
@@ -279,9 +307,9 @@ async def _register_administrator_operations(
     groups = create_group_management(database)
     facade = AdministratorOperationFacade(
         AdministratorDiscovery(
-            access, CatalogConnectorInventory(native, openapi, downstream.definitions, publishing),
+            access, CatalogConnectorInventory(native, openapi, downstream.definitions, publishing, portable_catalog),
             groups, permission_targets,
-            DatabaseIdentityDirectory(database), namespaces,
+            DatabaseIdentityDirectory(database), namespaces, registry=_PublicMcpRegistry(),
             issuer=settings.oidc.issuer_url,
             permission_group_claim=settings.mcp.permission_group_claim,
         ),
@@ -293,5 +321,6 @@ async def _register_administrator_operations(
             membership_claim,
         ),
         membership_claim,
+        PortableOperations(access, database, portable_administration),
     )
     register_administrator_operation_tools(registrar, facade, membership_claim, required_membership)

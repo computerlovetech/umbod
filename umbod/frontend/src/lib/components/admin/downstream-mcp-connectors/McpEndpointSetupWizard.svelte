@@ -238,13 +238,25 @@
         <Button disabled={!state.registryEndpoint} onclick={state.checkAccess}>Next</Button>
       </div>
     {:else if state.step === 'manual'}
-      <h3>Enter URL manually</h3>
+      <h3>{state.handoff ? 'Review MCP endpoint' : 'Enter URL manually'}</h3>
+      {#if state.handoff}
+        <dl class="endpoint-plate">
+          <dt>Suggested name</dt>
+          <dd><bdi>{state.handoff.displayName}</bdi></dd>
+          <dt>Capability description</dt>
+          <dd><bdi>{state.handoff.description}</bdi></dd>
+        </dl>
+      {/if}
       <form class="stack" onsubmit={submitCheck}>
         <TextField id={`${id}-url`} label="MCP endpoint URL" name="endpointUrl" value={state.manualUrl} oninput={updateUrl} inputmode="url" placeholder="https://mcp.example.com/mcp" autocomplete="off" aria-invalid={Boolean(state.manualUrl && !state.canCheckManual) || undefined} aria-describedby={state.manualUrl && !state.canCheckManual ? `${id}-url-error` : undefined} {@attach focusOnEntry} />
         {#if state.manualUrl && !state.canCheckManual}<p id={`${id}-url-error`}>Enter an HTTPS URL or a local loopback HTTP URL without embedded credentials or a fragment.</p>{/if}
         <div class="actions">
-          <Button variant="soft" onclick={goBack}>Back</Button>
-          <Button type="submit" disabled={!state.canCheckManual}>Next</Button>
+          {#if state.handoff}
+            <Button variant="soft" disabled={state.cancelling} onclick={state.cancelSetup}>Cancel setup</Button>
+          {:else}
+            <Button variant="soft" onclick={goBack}>Back</Button>
+          {/if}
+          <Button type="submit" disabled={!state.canCheckManual}>{state.handoff ? 'Check access' : 'Next'}</Button>
         </div>
       </form>
     {:else if state.step === 'access'}
@@ -378,7 +390,7 @@
   .registry-meta { font-size: .8125rem; }
   .endpoint-plate { display: grid; gap: .3rem; margin: 0; padding: .75rem 1rem; border: 1px solid var(--admin-accent-border); border-radius: 12px; background: var(--admin-accent-soft); }
   .endpoint-plate dt, legend { font-size: .8125rem; font-weight: 650; }
-  .endpoint-plate dd { margin: 0; }
+  .endpoint-plate dd { margin: 0; overflow-wrap: anywhere; }
   .endpoint-plate code, .endpoint-choice code { display: block; color: var(--admin-accent); font: .8125rem/1.5 var(--admin-mono); overflow-wrap: anywhere; }
   .headers { display: block; margin-top: .25rem; overflow-wrap: anywhere; }
   .endpoint-choice { display: flex; gap: .5rem; align-items: baseline; cursor: pointer; }

@@ -25,6 +25,7 @@ from umbod.core.filesystem.namespaces import (
     SaveSharedNamespaceDescription,
 )
 from umbod.core.identity_directory.models import DirectoryScope, ObservedUser, UserPage
+from umbod.core.mcp_registry import RegistrySearch
 from umbod.core.permissions.domain import (
     ConnectorCapabilityRef,
     ConnectorPermissionUpdate,
@@ -65,6 +66,7 @@ async def test_search_users_projects_profiles_without_raw_identity_fields() -> N
         AsyncMock(),
         users,
         AsyncMock(),
+        registry=AsyncMock(),
         issuer="https://issuer.example",
         permission_group_claim="groups",
     )
@@ -104,6 +106,7 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
         backend,
         backend,
         backend,
+        registry=backend,
         issuer="https://issuer.example",
         permission_group_claim="groups",
     )
@@ -120,6 +123,7 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
         discovery.list_groups(denied),
         discovery.list_permission_targets(denied),
         discovery.search_users(denied, SearchObservedUsers(query="Taylor")),
+        discovery.search_mcp_registry(denied, RegistrySearch(term="svelte")),
         discovery.list_namespaces(denied),
         inspection.read_connector_configuration(denied, connector),
         inspection.read_group_permissions(denied, "Team"),

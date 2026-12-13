@@ -1,3 +1,4 @@
+import { setupCreateOptions } from '../mcp-setup-api.js';
 import { type DownstreamMcpConnector } from '../downstream-mcp-connectors';
 import type { Transport } from '../infrastructure/transport';
 import type { PersonalServerAdministration } from './administration';
@@ -13,8 +14,8 @@ export class PersonalServersRoute implements PersonalServerAdministration {
     await this.get(id);
     return this.transport.request({ method: 'GET', path: `${this.path(id)}/personal-oauth`, outputSchema: policySchema.refine((policy) => policy.connector_id === id) });
   }
-  create(body: PersonalServerCreate): Promise<DownstreamMcpConnector> {
-    return this.transport.request({ method: 'POST', path: '/admin/connectors/mcp/personal-oauth', body, inputSchema: createPersonalServerSchema, outputSchema: personalServerSchema.refine((server) => server.publication_status === 'unpublished') });
+  create(body: PersonalServerCreate, setupId?: string): Promise<DownstreamMcpConnector> {
+    return this.transport.request({ method: 'POST', path: '/admin/connectors/mcp/personal-oauth', ...setupCreateOptions(setupId), body, inputSchema: createPersonalServerSchema, outputSchema: personalServerSchema.refine((server) => server.publication_status === 'unpublished') });
   }
   async replacePolicy(id: string, body: PersonalPolicyReplace): Promise<PersonalPolicy> {
     replacePolicySchema.parse(body);

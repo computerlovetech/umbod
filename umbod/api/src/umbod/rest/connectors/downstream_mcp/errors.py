@@ -65,6 +65,10 @@ def _exception(status_code: int, detail: DownstreamMcpErrorDetail) -> HTTPExcept
     return HTTPException(status_code=status_code, detail=detail.model_dump(mode="json"))
 
 
+def setup_conflict() -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": "downstream_setup_conflict"})
+
+
 def present_downstream_mcp_error(error: Exception) -> HTTPException:
     if isinstance(error, DownstreamConnectorValidationError):
         messages = {

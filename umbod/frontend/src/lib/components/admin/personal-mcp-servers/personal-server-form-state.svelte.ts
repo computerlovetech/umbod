@@ -1,4 +1,6 @@
 import { downstreamMcpProxySlugSchema, type DownstreamMcpConnector } from '#lib/admin/downstream-mcp-connectors.js';
+import type { McpSetupDraft } from '../downstream-mcp-connectors/mcp-endpoint-setup-state.svelte.js';
+import type { McpRegistration } from '../downstream-mcp-connectors/mcp-handoff.js';
 import { suggestedConnectorId, suggestedToolNamePrefix } from '../shared/connector-name-suggestions';
 import type { PersonalServerAdministration } from '#lib/admin/personal-mcp-servers/administration.js';
 import { createPersonalServerSchema, type PersonalServerCreate, type PersonalSettings, type PersonalPolicy } from '#lib/admin/personal-mcp-servers/domain/schemas.js';
@@ -143,11 +145,23 @@ export class PersonalServerFormState {
     } catch (error) { if (this.current(token)) { this.blocked = true; this.fail(error, false); } }
     finally { if (this.current(token) || this.authenticationLost) { this.loading = false; this.lockChanged(this.locked); } }
   };
-  openCreate = (): void => {
+  #handoff?: McpRegistration;
+
+  openCreate = (draft?: McpSetupDraft): void => {
     if (!this.canRegister) return;
     this.form.reset();
     this.resetMetadata();
     this.discovery.reset(true);
+    this.#handoff = draft?.handoff;
+    if (draft) {
+      this.setMetadata('name', draft.displayName);
+      this.setMetadata('description', draft.description);
+      this.setMetadata('endpoint', draft.endpointUrl);
+      if (draft.handoff) {
+        this.setMetadata('prefix', draft.handoff.toolNamePrefix);
+        this.setMetadata('path', draft.handoff.pathSuffix);
+      }
+    }
     this.creating = true;
     this.message = '';
   };
@@ -196,7 +210,9 @@ export class PersonalServerFormState {
     }
     this.form.clearSecret();
     await this.mutate(async () => {
-      const server = await this.api.create(input);
+      const handoff = this.#handoff;
+      if (handoff && !await handoff.current()) return null;
+      const server = handoff ? await this.api.create(input, handoff.id) : await this.api.create(input);
       return server.connector_id;
     });
   };

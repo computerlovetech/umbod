@@ -1,6 +1,8 @@
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import Depends, Request
+from starlette.requests import ClientDisconnect
 
 from umbod.config import AppConfig
 from umbod.config.identity_policy import local_development_identity_enabled
@@ -14,7 +16,27 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.rest.system_settings.dependencies import SystemSettingsAccess
 
+from .request_body import read_bounded_body
 from .setup_errors import invalid_setup_request, setup_not_found, setup_unavailable
+
+
+def parse_setup_id(value: str) -> UUID:
+    try:
+        setup_id = UUID(value)
+    except ValueError:
+        raise setup_not_found() from None
+    if str(setup_id) != value:
+        raise setup_not_found()
+    return setup_id
+
+
+async def require_empty_body(request: Request) -> None:
+    try:
+        body = await read_bounded_body(request, 0)
+    except ClientDisconnect:
+        raise invalid_setup_request() from None
+    if body != b"":
+        raise invalid_setup_request()
 
 
 def _is_local_administrator(caller: CallerContext, config: AppConfig) -> bool:
@@ -52,15 +74,20 @@ async def _authoring_enabled(settings: SystemSettingsAccess) -> bool:
         raise setup_unavailable() from None
 
 
-async def require_http_setup_access(
+async def require_local_setup_access(
     request: Request,
     config: Annotated[AppConfig, Depends(get_app_config)],
     caller: Annotated[CallerContext, Depends(get_caller_context)],
-    settings: SystemSettingsAccess,
 ) -> None:
     if not _is_local_administrator(caller, config):
         raise setup_not_found()
     _require_workspace_request(request, config)
+
+
+async def require_http_setup_access(
+    settings: SystemSettingsAccess,
+    access: Annotated[None, Depends(require_local_setup_access)],
+) -> None:
     if not await _authoring_enabled(settings):
         raise setup_not_found()
 

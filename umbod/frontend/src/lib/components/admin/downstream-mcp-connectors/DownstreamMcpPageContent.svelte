@@ -1,5 +1,6 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import { McpHandoff, setupMessages } from './mcp-handoff.js';
   import { page } from '$app/state';
   import { useToast } from '#lib/components/feedback/index.js';
   import { onMount, untrack } from 'svelte';
@@ -9,7 +10,7 @@
   import McpEndpointSetupWizard from './McpEndpointSetupWizard.svelte';
   import { McpEndpointSetupState, type McpSetupDraft, type McpSetupMode } from './mcp-endpoint-setup-state.svelte';
   import Button from '../shared/Button.svelte';
-  import { connectorWorkspaceRoutes, resolveConnectorWorkspaceLocation, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
+  import { connectorWorkspaceHref, connectorWorkspaceRoutes, resolveConnectorWorkspaceLocation, type UnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
   import type { DownstreamMcpConnector, DownstreamMcpConnectorSummary, DownstreamMcpToolList } from '#lib/admin/downstream-mcp-connectors.js';
   import type { PromptCatalog, ResourceCatalog } from '#lib/admin/capability-catalogs.js';
   import type { InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
@@ -53,25 +54,38 @@
     })
   ] as const));
   const api = adminApi();
+  const handoff = new McpHandoff(api.mcpSetup, (outcome) => {
+    setup?.dispose();
+    workspace.close();
+    if (outcome.status === 'registered') {
+      window.location.replace(connectorWorkspaceHref({ kind: 'mcp', id: outcome.connector_id }, null));
+    } else if (outcome.status === 'failed') {
+      toast.error('Could not verify this setup request. Reopen the setup link to check its status.');
+    } else if (outcome.reason === 'cancelled') toast.success(setupMessages.cancelled);
+    else toast.error(setupMessages[outcome.reason]);
+  });
   const registration = new PersonalServerFormState(api.personalServers, api.instanceConfiguration, null, api.personalServerDiscovery, async (id) => { workspace.close(); window.location.assign(`/admin/downstream-mcp-connectors?connector=${encodeURIComponent(id)}`); }, workspace.operations.loseAccess, workspace.operations.setRegistrationLocked);
   let setup = $state.raw<McpEndpointSetupState>();
-  onMount(() => { if (initialSelectionId && initialSelectionId !== data.selectedConnectorId) workspace.selectConnector(initialSelectionId); void registration.reload(); return () => { setup?.dispose(); registration.dispose(); workspace.personalSetup.dispose(); workspace.operations.dispose(); }; });
+  onMount(() => { if (initialSelectionId && initialSelectionId !== data.selectedConnectorId) workspace.selectConnector(initialSelectionId); void registration.reload(); return () => { handoff.dispose(); setup?.dispose(); registration.dispose(); workspace.personalSetup.dispose(); workspace.operations.dispose(); }; });
   onMount(() => addConnector.registerSetup({
     kind: 'mcp',
     nativeAvailable: () => data.nativeAvailable ?? false,
     nativeUnavailable: () => data.unavailableKinds?.includes('native') ?? false,
     disabled: () => workspace.operations.locked,
-    create: beginSetup
+    create: (trigger, setupId) => { void beginSetup(trigger, setupId); }
   }));
-  function beginSetup(trigger: HTMLElement): void {
+  async function beginSetup(trigger: HTMLElement, setupId?: string): Promise<void> {
     if (workspace.operations.locked) return;
+    handoff.stopPending();
+    const proposal = setupId === undefined ? undefined : await handoff.resume(setupId);
+    if (setupId !== undefined && (!proposal || !trigger.isConnected || workspace.modal || workspace.operations.locked)) return;
     setup?.dispose();
     setup = new McpEndpointSetupState({
       api: () => api.mcpEndpointSetup,
       personalAvailable: () => registration.canRegister,
       complete: completeSetup,
       accessLost: workspace.operations.loseAccess
-    });
+    }, proposal ? handoff.wizard(proposal) : undefined);
     workspace.beginCreate(trigger, form);
   }
   function backFromPersonalSetup(): void {
@@ -96,10 +110,7 @@
     }
     const trigger = workspace.returnFocus;
     if (workspace.modal !== 'choose' || !trigger || workspace.operations.locked || !registration.canRegister) return;
-    registration.openCreate();
-    registration.setMetadata('name', draft.displayName);
-    registration.setMetadata('description', draft.description);
-    registration.setMetadata('endpoint', draft.endpointUrl);
+    registration.openCreate(draft);
     workspace.open('personal', trigger);
     if (draft.oauthMetadata) registration.discovery.acceptPreview(draft.oauthMetadata);
     else void registration.discovery.blur();
@@ -115,7 +126,7 @@
 {/if}
 
 {#if workspace.modal === 'choose' && setup && !workspace.operations.locked}
-  <McpEndpointSetupWizard state={setup} close={workspace.close} onbacktotype={() => addConnector.reopen('mcp')} />
+  <McpEndpointSetupWizard state={setup} close={() => { handoff.stopPending(); workspace.close(); }} onbacktotype={() => addConnector.reopen('mcp')} />
 {:else if workspace.modal === 'personal' && !workspace.operations.authenticationLost}
   <PersonalServerRegistration state={registration} close={closeRegistration} reload={reloadRegistration} onback={setup ? backFromPersonalSetup : undefined} />
 {/if}

@@ -25,11 +25,17 @@ To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the M
 
 On a fresh `umbod local serve` instance, filesystem access over MCP, portable connector authoring, and agent diagnostic reporting are on by default. You can turn each off in **Administration → System settings**. Turning off authoring does not unpublish connectors, and diagnostic reporting does not enable telemetry.
 
+### Finish a downstream MCP setup
+
+Ask your agent to find a public MCP server by name, or give it the public HTTPS endpoint. The agent fills in the endpoint, name, capability description, tool prefix and dedicated path. **Finish connector setup** opens the Administration wizard directly. Review the endpoint before choosing **Check access**, then select a shared connection or **Personal sign-in**. You can edit the suggested details before saving. Enter credentials and complete OAuth only in the browser, never in chat.
+
+The link expires after 15 minutes. You can cancel before registration. Once registered, reopening the link takes you to the saved connector. Your agent can confirm registration and whether the connector is shared or personal. Registration does not sign in individual users, publish the connector or grant tool access. Follow the [connector setup steps](../use/connectors.md) in Administration.
+
 ### Finish a portable connector setup
 
 After submitting a portable connector, your agent can give you a **Finish connector setup** link for each unconfigured HTTP target. Open it in the local workspace, check the exact HTTPS destination, and correct it if necessary. Choose **No authentication** or enter a **Bearer token** directly in Umbod. Never paste the token into chat or connector source.
 
-Choose **Save connection** to open the connector in Administration. When there are no other configuration fields, Umbod checks and saves the default configuration if it has not already been set. Once all targets and settings are configured, you can choose **Publish**. Saving does not test the service, publish the connector, or grant access to its tools. For an existing binding, change or remove credentials in **Administration → Connectors → Configuration**.
+Review the suggested settings, such as a workspace ID or region, and complete any missing required fields. Enter credentials only in the dedicated token field. **Save connection** checks the settings offline, saves them together with the connection and opens the connector in Administration. Existing settings are never replaced. Once all targets and settings are configured, you can choose **Publish**. Saving does not test the service, publish the connector, or grant access to its tools. For an existing binding, change or remove credentials in **Administration → Connectors → Configuration**.
 
 The link expires after 15 minutes. Closing it leaves the request pending; **Cancel setup** prevents later approval. If another edit changes the target, review the current configuration before requesting another link. Local mode trusts processes on your computer, so use it only on a trusted workstation.
 

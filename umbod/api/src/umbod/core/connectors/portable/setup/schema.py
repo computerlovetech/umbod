@@ -17,6 +17,7 @@ class Pending(Model):
     kind: Literal["pending"]
     generation: str
     proposal: PortableHttpAuthenticationMetadata
+    configuration: dict[str, str] = ModelField(default_factory=dict, repr=False)
 
 
 class Saved(Model):

@@ -14,11 +14,14 @@ const corrected = 'https://new-listings.example';
 const secret = 'unique-test-bearer';
 let rendered: ReturnType<typeof mount> | undefined;
 
-function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds = 60_000): HttpSetupResult {
+type Suggestions = Pick<Extract<HttpSetupReview, { status: 'waiting_for_user' }>, 'configuration_fields' | 'configuration'>;
+
+function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds = 60_000,
+  suggestions: Suggestions = { configuration_fields: [], configuration: {} }): HttpSetupResult {
   return { kind: 'review', review: {
     status: 'waiting_for_user', connector_id: connectorId, connector_name: 'Listings <b>catalogue</b>',
     active_revision_id: 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf', target_id: 'listings', description: '<img src="local"> Get listings',
-    origin, authentication_type: authenticationType, expires_at: new Date(Date.now() + milliseconds).toISOString()
+    ...suggestions, origin, authentication_type: authenticationType, expires_at: new Date(Date.now() + milliseconds).toISOString()
   } };
 }
 
@@ -52,8 +55,8 @@ async function change(selector: string, value: string): Promise<void> {
   await tick();
 }
 
-async function chooseAuthentication(label: string): Promise<void> {
-  control<HTMLButtonElement>('[role="combobox"]').click();
+async function choose(label: string, selector = '[role="combobox"]'): Promise<void> {
+  control<HTMLButtonElement>(selector).click();
   await tick();
   const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((candidate) => candidate.textContent.trim() === label);
   if (!option) throw new Error(`Missing option: ${label}`);
@@ -118,9 +121,9 @@ test('clears credentials on destination and authentication edits and sends only 
   await shows('Enter a valid bearer token');
   expect(approve).not.toHaveBeenCalled();
   await change(password, 'another-token');
-  await chooseAuthentication('No authentication');
+  await choose('No authentication');
   expect(document.querySelector(password)).toBeNull();
-  await chooseAuthentication('Bearer token');
+  await choose('Bearer token');
   expect(control<HTMLInputElement>(password).value).toBe('');
   await change(password, secret);
 
@@ -195,7 +198,7 @@ test('requires a new token when an uncertain save is verified to still be pendin
   show({ get, approve });
   await shows('Save connection');
   await change('input[type="url"]', corrected);
-  await chooseAuthentication('Bearer token');
+  await choose('Bearer token');
   await change('input[type="password"]', secret);
   submit();
   await shows('Checking the setup outcome');
@@ -204,6 +207,72 @@ test('requires a new token when an uncertain save is verified to still be pendin
   expect(control<HTMLInputElement>('input[type="url"]').value).toBe(corrected);
   expect(control<HTMLInputElement>('input[type="password"]').value).toBe('');
   expect(approve).toHaveBeenCalledTimes(1);
+});
+
+test('validates partial suggestions and retains exact corrections but not credentials after rejection', async (): Promise<void> => {
+  const review = waiting('bearer', 60_000, {
+    configuration_fields: [
+      { name: 'site', label: 'Site', required: true, min_length: 2, max_length: 4, choices: [] },
+      { name: 'mode', label: 'Mode', required: true, min_length: 1, max_length: 8, choices: ['Live', 'Test'] },
+      { name: 'region', label: 'Region', required: false, min_length: 2, max_length: 4, choices: [] }
+    ],
+    configuration: { site: 'old', region: 'west' }
+  });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValueOnce({ kind: 'configuration_failed' }).mockResolvedValue(outcome(ready));
+  show({ get: () => Promise.resolve(review), approve });
+  await shows('Save connection');
+  const site = 'input[name="site"]';
+  expect(control<HTMLInputElement>(site).value).toBe('old');
+  button('Clear Region value').click();
+  await change(site, 'x');
+  await change('input[type="password"]', secret);
+  submit();
+  await shows('Mode is required.');
+  await shows('Site must have at least 2 characters.');
+  await change(site, 'wrong');
+  await shows('Site must have at most 4 characters.');
+  expect(approve).not.toHaveBeenCalled();
+  await choose('Test', '[role="combobox"][aria-invalid="true"]');
+  await change(site, ' 𐐀x ');
+  submit();
+  await shows('Nothing was saved. Umbod could not validate the connector configuration.');
+  expect(control<HTMLInputElement>(site).value).toBe(' 𐐀x ');
+  expect(control<HTMLInputElement>('input[type="password"]').value).toBe('');
+  await change('input[type="password"]', 'replacement');
+  submit();
+  await shows('Opening connector');
+  expect(approve).toHaveBeenLastCalledWith(id, {
+    origin, authentication_type: 'bearer', bearer_token: 'replacement', configuration: { site: ' 𐐀x ', mode: 'Test' }
+  }, expect.any(AbortSignal));
+});
+
+test('drops stale fields after a competing configuration save and retries the binding alone', async (): Promise<void> => {
+  const review = waiting('none', 60_000, {
+    configuration_fields: [{ name: 'site', label: 'Site', required: true, min_length: 1, max_length: 10, choices: [] }],
+    configuration: { site: 'old' }
+  });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValueOnce({ kind: 'configuration_failed' }).mockResolvedValue(outcome(ready));
+  show({ get: vi.fn<HttpSetup['get']>().mockResolvedValueOnce(review).mockResolvedValue(waiting('none')), approve });
+  await shows('Save connection');
+  submit();
+  await shows('Settings were saved elsewhere.');
+  expect(document.querySelector('input[name="site"]')).toBeNull();
+  submit();
+  await shows('Opening connector');
+  expect(approve).toHaveBeenLastCalledWith(id, { origin, authentication_type: 'none' }, expect.any(AbortSignal));
+});
+
+test('sends an empty configuration when all declared fields are omitted', async (): Promise<void> => {
+  const review = waiting('none', 60_000, {
+    configuration_fields: [{ name: 'site', label: 'Site', required: false, min_length: 1, max_length: 10, choices: [] }],
+    configuration: {}
+  });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue(outcome(ready));
+  show({ get: () => Promise.resolve(review), approve });
+  await shows('Save connection');
+  submit();
+  await shows('Opening connector');
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { origin, authentication_type: 'none', configuration: {} }, expect.any(AbortSignal));
 });
 
 test('a failed runtime check keeps the review open without retaining the token or navigating', async (): Promise<void> => {

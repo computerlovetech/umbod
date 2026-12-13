@@ -15,6 +15,8 @@ import {
 } from './downstream-mcp-connectors';
 import type { ToolActivationCapability, ToolActivationChange } from './tool-activation-capability';
 
+import { setupCreateOptions } from './mcp-setup-api.js';
+
 export class DownstreamMcpConnectorsRoute implements ToolActivationCapability {
   constructor(private readonly transport: Transport) {}
 
@@ -32,8 +34,8 @@ export class DownstreamMcpConnectorsRoute implements ToolActivationCapability {
     if (connector.authorization_mode !== 'shared') throw new SchemaValidationError('inbound', []);
   }
 
-  create(body: DownstreamMcpConnectorCreateInput): Promise<z.infer<typeof downstreamMcpConnectorSchema>> {
-    return this.transport.request({ method: 'POST', path: '/admin/connectors/mcp', body, inputSchema: downstreamMcpConnectorCreateInputSchema, outputSchema: downstreamMcpConnectorSchema });
+  create(body: DownstreamMcpConnectorCreateInput, setupId?: string): Promise<z.infer<typeof downstreamMcpConnectorSchema>> {
+    return this.transport.request({ method: 'POST', path: '/admin/connectors/mcp', ...setupCreateOptions(setupId), body, inputSchema: downstreamMcpConnectorCreateInputSchema, outputSchema: downstreamMcpConnectorSchema });
   }
 
   async patchMetadata(connectorId: string, body: DownstreamMcpConnectorMetadataPatch): Promise<z.infer<typeof downstreamMcpConnectorSchema>> {

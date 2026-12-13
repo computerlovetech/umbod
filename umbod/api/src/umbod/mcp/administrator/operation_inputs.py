@@ -1,15 +1,16 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, StringConstraints, WithJsonSchema, field_validator
+from pydantic import ConfigDict, Field, StringConstraints, WithJsonSchema, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from umbod.proxies import Model
 from umbod.core.administrator import PatchGroupPermissions, SearchObservedUsers
+from umbod.core.administrator.models import InventoryReference, PortableReference
+from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
 from umbod.core.administrator.grant_assignments import GrantSelection
 from umbod.core.administrator.connector_configuration import (
     ConnectorDesiredState,
-    ConnectorReference,
 )
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
@@ -17,6 +18,7 @@ from umbod.core.filesystem.namespaces import (
     SaveSharedNamespaceDescription,
 )
 from umbod.core.groups.models import GroupDescription, GroupLabel, GroupRevision, RegisterGroupMetadata, UpdateGroupMetadata
+from umbod.core.mcp_registry import RegistrySearch
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorPermissionUpdate,
@@ -35,7 +37,9 @@ __all__ = [
     "ListPermissionTargets",
     "ReadConnector",
     "ReadGroupPermissions",
+    "SearchMcpRegistry",
     "SearchUsers",
+    "SetPortablePublication",
     "UpdateConnector",
     "UpdateGroup",
     "UpdateGroupPermissions",
@@ -66,6 +70,14 @@ class ListPermissionTargets(_OperationInput):
     )
 
 
+class SearchMcpRegistry(RegistrySearch):
+    operation: Literal["search_mcp_registry"] = Field(
+        description="Find active remote MCP servers in the official public registry. Send only public search terms "
+        "(3–256 characters after trimming). Use the same term and the previous next_cursor as cursor for another "
+        "page, even if the filtered page was empty. An empty next_cursor ends the search."
+    )
+
+
 class SearchUsers(SearchObservedUsers):
     query: Annotated[
         str,
@@ -91,9 +103,9 @@ class ListNamespaces(_OperationInput):
 
 class ReadConnector(_OperationInput):
     operation: Literal["read_connector_configuration"] = Field(
-        description="Read one connector's current configurable state."
+        description="Read one connector's current configurable state. Portable connectors report readiness, publication and tool activation, never runtime inputs."
     )
-    connector: ConnectorReference = Field(
+    connector: InventoryReference = Field(
         description="Exact connector kind and ID returned by list_connectors."
     )
 
@@ -124,19 +136,47 @@ class ReadGroupPermissions(_OperationInput):
         return value
 
 
+class SetPortablePublication(_OperationInput):
+    operation: Literal["set_portable_publication"] = Field(
+        description="Publish or unpublish one managed portable connector only on explicit request. Does not change activation or permissions."
+    )
+    connector: PortableReference
+    publication_state: Literal["published", "unpublished"]
+
+
 class UpdateConnector(_OperationInput):
+    model_config = ConfigDict(json_schema_extra={
+        "if": {"properties": {"connector": {"properties": {"connector_kind": {"const": "portable"}}}}},
+        "then": {"properties": {"desired_state": {"properties": {"operations": {"items": {"properties": {
+            "operation": {"const": "set_capability_activation"}, "capability_kind": {"const": "tool"},
+        }}}}}}},
+    })
+
     operation: Literal["update_connector_configuration"] = Field(
         description="Apply selected configuration operations to one connector."
     )
-    connector: ConnectorReference = Field(
+    connector: InventoryReference = Field(
         description="Exact connector kind and ID returned by list_connectors."
     )
     desired_state: ConnectorDesiredState = Field(
-        description="Partial configuration changes. Use capability keys and revisions from inspection. "
+        description="Partial configuration changes. Portable supports only set_capability_activation for tool keys from inspection. "
+        "Use capability keys and revisions from inspection. "
         "Do not repeat a target within an operation type, combine description override and restore, "
         "or submit more than one permission patch per group. Omit operations or pass an empty list "
         "to read the current configuration without changing it."
     )
+
+    @model_validator(mode="after")
+    def validate_portable_operations(self) -> "UpdateConnector":
+        if isinstance(self.connector, PortableReference):
+            keys: set[str] = set()
+            for item in self.desired_state.operations:
+                if not isinstance(item, SetCapabilityActivation) or item.capability_kind != "tool":
+                    raise ValueError("Portable connectors support tool activation only")
+                if item.capability_key in keys:
+                    raise ValueError("Do not repeat a portable tool key")
+                keys.add(item.capability_key)
+        return self
 
 
 class UpdateGroupPermissions(PatchGroupPermissions):
@@ -230,7 +270,7 @@ class UpdateNamespace(_OperationInput):
 
 
 DiscoverOperation = Annotated[
-    ListConnectors | ListGroups | ListPermissionTargets | SearchUsers | ListNamespaces,
+    ListConnectors | ListGroups | ListPermissionTargets | SearchMcpRegistry | SearchUsers | ListNamespaces,
     Field(discriminator="operation"),
 ]
 InspectOperation = Annotated[
@@ -238,7 +278,7 @@ InspectOperation = Annotated[
     Field(discriminator="operation"),
 ]
 ApplyOperation = Annotated[
-    UpdateConnector | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
+    UpdateConnector | SetPortablePublication | UpdateGroupPermissions | CreateGroup | UpdateGroup | DeleteGroup
     | CreateNamespace | UpdateNamespace,
     Field(discriminator="operation"),
 ]

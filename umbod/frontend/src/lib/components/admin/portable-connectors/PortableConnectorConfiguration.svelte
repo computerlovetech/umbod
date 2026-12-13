@@ -1,11 +1,9 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import AdminConfigurationField from '../shared/AdminConfigurationField.svelte';
+  import PortableConfigurationFields from '#lib/components/shared/portable-connectors/PortableConfigurationFields.svelte';
   import LoadingButton from '../shared/LoadingButton.svelte';
-  import Select from '../shared/Select.svelte';
   import Button from '../shared/Button.svelte';
   import PortableConnectorHttpAuthentication from './PortableConnectorHttpAuthentication.svelte';
-  import type { PortableConfigurationState } from './portable-configuration-state.svelte.js';
   import type { PortableConfigurationWizardState } from './portable-configuration-wizard-state.svelte.js';
 
   let { wizard }: { wizard: PortableConfigurationWizardState } = $props();
@@ -36,10 +34,6 @@
     if (invalidField) invalidField.focus();
     else if (focusHeading) document.getElementById(`${id}-step`)?.focus();
   }
-
-  function changeText(field: Parameters<PortableConfigurationState['change']>[0], event: Event): void {
-    if (event.currentTarget instanceof HTMLInputElement) state.change(field, event.currentTarget.value);
-  }
 </script>
 
 <section aria-labelledby={`${id}-connector`}>
@@ -66,7 +60,11 @@
     <h4 id={`${id}-step`} tabindex="-1">{wizard.step.label}</h4>
     <form id={`${id}-form`} aria-labelledby={`${id}-step`} aria-busy={wizard.saving || state.checkStatus === 'checking'} onsubmit={submit} novalidate>
       {#if wizard.step.id === 'configuration'}
-        {@render configurationFields()}
+        {#if state.fields.length}
+          <PortableConfigurationFields {state} disabled={state.editingDisabled || wizard.saving} />
+        {:else}
+          <p>No configuration fields.</p>
+        {/if}
       {:else if authentication}
         <PortableConnectorHttpAuthentication state={authentication} reload={wizard.reloadAuthentication} disabled={wizard.busy} />
       {/if}
@@ -106,49 +104,6 @@
   {/if}
 </section>
 
-{#snippet configurationFields()}
-  {#each state.fields as field (field.name)}
-    {@const fieldId = `${id}-${field.name}`}
-    {@const message = state.errorFor(field)}
-    <div class="field">
-      {#if field.choices.length}
-        {@const value = state.value(field)}
-        <Select
-          id={fieldId}
-          label={field.required ? `${field.label} (required)` : field.label}
-          value={value === undefined ? '' : `choice:${value}`}
-          options={[
-            { value: '', label: field.required ? 'Choose an option' : 'No value', disabled: field.required },
-            ...field.choices.map((choice) => ({ value: `choice:${choice}`, label: choice || '(Empty string)' }))
-          ]}
-          onchange={(choice: string): void => state.change(field, choice === '' ? undefined : choice.slice('choice:'.length))}
-          disabled={state.editingDisabled || wizard.saving}
-          invalid={Boolean(message)}
-          describedBy={message ? `${fieldId}-error` : undefined}
-        />
-      {:else}
-        <AdminConfigurationField
-          id={fieldId}
-          name={field.name}
-          label={field.label}
-          value={state.value(field) ?? ''}
-          required={field.required}
-          readonly={state.editingDisabled || wizard.saving}
-          invalid={Boolean(message)}
-          describedBy={message ? `${fieldId}-error` : undefined}
-          oninput={(event) => changeText(field, event)}
-        />
-        {#if !field.required && state.value(field) !== undefined}
-          <div><Button variant="quiet" size="compact" disabled={state.editingDisabled || wizard.saving} onclick={() => state.change(field, undefined)}>Clear {field.label} value</Button></div>
-        {/if}
-      {/if}
-      {#if message}<span class="error" id={`${fieldId}-error`} role="alert">{message}</span>{/if}
-    </div>
-  {:else}
-    <p>No configuration fields.</p>
-  {/each}
-{/snippet}
-
 <style>
   section { padding-top: 1rem; }
   h3 { font-size: 1.125rem; margin: 0 0 .875rem; }
@@ -159,7 +114,6 @@
   .step-number { align-items: center; background: var(--admin-soft); border-radius: 50%; display: inline-flex; height: 1.5rem; justify-content: center; width: 1.5rem; }
   [aria-current='step'] .step-number { background: var(--admin-ink); color: var(--admin-panel); }
   form { display: grid; gap: 1rem; }
-  .field { display: grid; gap: .3rem; }
   .footer { align-items: center; border-top: 1px solid var(--admin-border); display: flex; flex-wrap: wrap; gap: .75rem; justify-content: flex-end; padding-top: 1rem; }
   .refresh { align-items: center; display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
   .error { color: var(--admin-danger); font-size: .8125rem; }

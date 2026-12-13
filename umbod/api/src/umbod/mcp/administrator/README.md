@@ -8,10 +8,11 @@ description: Shared administrator tool composition and the dedicated administrat
 
 - [config.py](./config.py) — Administrator listener settings and reserved port validation.
 - [application.py](./application.py) — Dedicated MCP and HTTP factories.
-- [composition.py](./composition.py) — Administrator tool and portable authoring composition reused by both hosting modes.
+- [composition.py](./composition.py) — Administrator tools, request-scoped public MCP registry access and portable authoring for both hosting modes.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
 - [principal.py](./principal.py) — Authenticated administrator principal capture.
+- [portable.py](./portable.py) — Authorizes managed portable inspection, explicit publication and independent tool activation through the same readiness and storage checks as Administration.
 - [operation_facade.py](./operation_facade.py) — Discovery, inspection and change dispatch to administrator operations.
 - [group_operations.py](./group_operations.py) — Group lifecycle and mandatory elicitation before revision-checked deletion.
 - [operation_inputs.py](./operation_inputs.py) — Typed administrator operation requests.

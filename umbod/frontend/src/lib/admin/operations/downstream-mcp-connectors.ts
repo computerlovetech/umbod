@@ -88,7 +88,9 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     }
     let connector;
     try {
-      connector = await api.downstreamMcpConnectors.create(input);
+      connector = data.has('mcpSetupId')
+        ? await api.downstreamMcpConnectors.create(input, formText(data, 'mcpSetupId'))
+        : await api.downstreamMcpConnectors.create(input);
     } catch (error) {
       const presented = presentDownstreamMcpActionError(error, 'Connector creation');
       return operationFailure(presented.statusCode, { ...presented.data, mode: 'create', values });

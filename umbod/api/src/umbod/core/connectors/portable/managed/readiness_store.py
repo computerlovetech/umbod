@@ -165,12 +165,13 @@ async def replace_configuration_generation(session: DatabaseSession, connector_i
     await emit_discovery_change(session, connector_id)
 
 
-async def install_checked_empty_configuration(session: DatabaseSession, connector_id: UUID) -> None:
+async def install_checked_configuration(session: DatabaseSession, connector_id: UUID, values: dict[str, str]) -> bool:
     inserted = await session.insert(MANAGED_CONFIGURATION_TABLE, InsertCommand(row=ManagedConfigurationRow(
-        connector_id=str(connector_id), configuration=ManagedValues({}),
+        connector_id=str(connector_id), configuration=ManagedValues(values),
     )))
     if inserted:
         await install_ready_generation(session, connector_id)
+    return inserted
 
 
 async def install_ready_generation(session: DatabaseSession, connector_id: UUID) -> None:

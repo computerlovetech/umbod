@@ -5,6 +5,7 @@ from datetime import datetime
 from ipaddress import ip_address
 from typing import Annotated, Literal, TypeAlias, Union
 from urllib.parse import SplitResult, unquote, urlsplit
+from uuid import UUID
 
 from pydantic import (
     AfterValidator,
@@ -92,6 +93,7 @@ LoopbackDevelopmentHttpEndpointUrl = Annotated[
 EndpointUrl = HttpsEndpointUrl | LoopbackDevelopmentHttpEndpointUrl
 ValidatedJsonObject = Annotated[JsonObject, AfterValidator(_validate_json_object)]
 PUBLIC_PROXY_PREFIX = "/mcp/proxies/"
+_PROXY_SLUG_PATTERN = r"[a-z0-9][a-z0-9-]{0,62}"
 _RESERVED_PROXY_SLUGS = frozenset({"mcp", "proxies", "oauth", "health", "assets", ".well-known"})
 
 
@@ -101,7 +103,7 @@ def _validate_public_path(value: str) -> str:
     slug = value.removeprefix(PUBLIC_PROXY_PREFIX)
     if unquote(value) != value or "%" in value:
         raise ValueError("public path must not contain percent encoding")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug):
+    if not re.fullmatch(_PROXY_SLUG_PATTERN, slug):
         raise ValueError("public path slug must contain lowercase ASCII letters, digits, or hyphens")
     if slug in _RESERVED_PROXY_SLUGS:
         raise ValueError("public path is reserved")
@@ -119,7 +121,14 @@ def default_tool_name_prefix(display_name: str) -> str:
     return normalize_tool_name_prefix(display_name)
 
 
-PublicPath = Annotated[NonEmptyString, AfterValidator(_validate_public_path)]
+PublicPath = Annotated[
+    NonEmptyString,
+    AfterValidator(_validate_public_path),
+    Field(json_schema_extra={
+        "pattern": f"^{PUBLIC_PROXY_PREFIX}{_PROXY_SLUG_PATTERN}$",
+        "not": {"enum": [PUBLIC_PROXY_PREFIX + slug for slug in sorted(_RESERVED_PROXY_SLUGS)]},
+    }),
+]
 
 
 class DomainModel(Model):
@@ -156,7 +165,11 @@ class ConnectorDefinitionModel(DomainModel):
         return migrated
 
 
+RegistrationSource = UUID | Literal["standalone"]
+
+
 class CreateConnectorDefinitionModel(DomainModel):
+    registration_source: RegistrationSource = Field(default="standalone", exclude=True)
     display_name: NonEmptyString
     tool_name_prefix: ToolNamePrefix
     capability_description: CapabilityDescription

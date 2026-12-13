@@ -148,6 +148,26 @@ describe('personal registration and selected policy through administration port'
     state.setMetadata('name', name);
     expect(state.metadata).toMatchObject({ prefix, path });
   });
+  test('personal registration verifies a handoff without changing the OAuth payload', async (): Promise<void> => {
+    const { state, api } = setup(null);
+    const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
+    const current = vi.fn().mockResolvedValue(true);
+    const create = vi.spyOn(api, 'create');
+    await state.reload();
+    state.openCreate({
+      handoff: { id, current, toolNamePrefix: 'Project_Kit', pathSuffix: 'work-tools' },
+      displayName: 'Acme MCP', endpointUrl: 'https://provider.test/mcp', description: 'Search projects'
+    });
+    expect(state.metadata).toEqual({ name: 'Acme MCP', description: 'Search projects', endpoint: 'https://provider.test/mcp', prefix: 'Project_Kit', path: 'work-tools' });
+    state.setMetadata('name', 'My Projects');
+    await acknowledgeManual(state);
+    await state.create();
+    expect(current).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledWith({
+      metadata: { display_name: 'My Projects', capability_description: 'Search projects', tool_name_prefix: 'Project_Kit', public_path: '/mcp/proxies/work-tools' },
+      configuration: { endpoint_url: 'https://provider.test/mcp', oauth_configuration: { requested_scopes: [], client: { kind: 'dynamic_public' } } }
+    }, id);
+  });
   test('submits suggested identifiers as metadata with exactly one registration path prefix', async () => {
     const { state, api } = setup(null);
     await state.reload();

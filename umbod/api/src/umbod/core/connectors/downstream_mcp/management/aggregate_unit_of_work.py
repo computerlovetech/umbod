@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from ..stores.personal_tools_schema import PERSONAL_TOOL_POLICY_TABLE, PERSONAL_TOOL_POLICY_CONNECTOR_ID, PERSONAL_TOOL_OBSERVATION_TABLE, PERSONAL_TOOL_OBSERVATION_CONNECTOR_ID
 
 from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
+from umbod.core.connectors.downstream_mcp import setup
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import PersonalOAuthConfigurationUnavailable
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_configurations import install_personal_oauth_configuration, load_personal_oauth_configuration
 from umbod.core.connectors.downstream_mcp.stores.personal_oauth_setup import require_current_setup
@@ -343,6 +344,13 @@ async def _replace(
         await _replace_publication(session, command, context.fault, context.clock)
     if isinstance(command, ReplaceDownstreamConnectorAggregate):
         await _validate_published_namespace(session, command.native_identities)
+    elif command.registration_source != "standalone":
+        await setup.register_setup_in_session(
+            session,
+            command.registration_source,
+            command.definition.connector_id,
+            "personal" if uses_personal_oauth(command.definition) else "shared",
+        )
 
 
 async def _published_identities(
@@ -502,6 +510,7 @@ async def _delete(
     ):
         fault(phase)
         await session.delete(table, DeleteQuery(Equals(field, command.connector_id)))
+    await setup.close_deleted_setups_in_session(session, command.connector_id)
 
 
 async def _admit_discovery(session: DatabaseSession, connector_id: str, cipher: TextCipher) -> DiscoveryAdmission:

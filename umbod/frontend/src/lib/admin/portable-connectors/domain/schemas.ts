@@ -14,7 +14,7 @@ export const portableConnectorListSchema = z.object({
   connectors: z.array(portableConnectorSummarySchema)
 });
 
-const portableConnectorFieldSchema = z.object({
+export const portableConnectorFieldSchema = z.object({
   name: z.string(),
   label: z.string(),
   required: z.boolean(),

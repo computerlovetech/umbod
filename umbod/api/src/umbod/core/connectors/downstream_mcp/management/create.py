@@ -9,6 +9,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     CreatePersonalOAuthConnectorDefinition,
     OAuthConnectorDefinition,
     PreparedCatalogConnector,
+    RegistrationSource,
 )
 from umbod.core.connectors.downstream_mcp.management.ports import (
     ConnectorIdentityAvailability,
@@ -58,7 +59,7 @@ class DownstreamConnectorCreator:
         await self._ensure_identity_available(connector_id)
         prepared = await self._preparation.prepare_create(connector_id, request)
         await self._ensure_public_path_available(prepared.definition)
-        await self._unit_of_work.create(self._aggregate(prepared))
+        await self._unit_of_work.create(self._aggregate(prepared, request.registration_source))
         return prepared.definition
 
     async def create_personal_oauth(
@@ -72,12 +73,13 @@ class DownstreamConnectorCreator:
             CreatePersonalOAuthConnectorAggregate(
                 configuration=request.oauth_configuration,
                 aggregate=CreateDownstreamConnectorAggregate(
-                definition=definition,
-                credential=DeleteCredential(),
-                catalog=DeleteCatalog(),
-                health=DeleteHealth(),
-                activation=ReconcileActivation(operation_names=()),
-                publication=DeletePublication(),
+                    registration_source=request.registration_source,
+                    definition=definition,
+                    credential=DeleteCredential(),
+                    catalog=DeleteCatalog(),
+                    health=DeleteHealth(),
+                    activation=ReconcileActivation(operation_names=()),
+                    publication=DeletePublication(),
                 ),
             )
         )
@@ -99,12 +101,13 @@ class DownstreamConnectorCreator:
             raise DownstreamPublicPathConflictError(definition.public_path)
 
     @staticmethod
-    def _aggregate(prepared: object) -> CreateDownstreamConnectorAggregate:
+    def _aggregate(prepared: object, registration_source: RegistrationSource) -> CreateDownstreamConnectorAggregate:
         if isinstance(prepared, PreparedCatalogConnector):
             operation_names = tuple(
                 tool.identity.downstream_name for tool in prepared.snapshot.tools
             )
             return CreateDownstreamConnectorAggregate(
+                registration_source=registration_source,
                 definition=prepared.definition,
                 credential=ReplaceCredential(credential=prepared.credential),
                 catalog=ReplaceCatalog(snapshot=prepared.snapshot),
@@ -113,6 +116,7 @@ class DownstreamConnectorCreator:
                 publication=PreservePublication(),
             )
         return CreateDownstreamConnectorAggregate(
+            registration_source=registration_source,
             definition=prepared.definition,
             credential=DeleteCredential(),
             catalog=DeleteCatalog(),

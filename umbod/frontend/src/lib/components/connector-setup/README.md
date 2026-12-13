@@ -1,11 +1,15 @@
 ---
 type: Software Module
 title: Browser connector setup
-description: Browser-only review and approval of one proposed Portable HTTP target.
+description: Browser review for Portable HTTP setup and MCP handoff to Administration.
 ---
 
 # Files
 
+- [MCP review](./McpSetupReview.svelte) — Shows terminal status and explicit retry when the setup link cannot be verified.
+- [MCP review state](./mcp-setup-review-state.svelte.ts) — Opens the Administration wizard for pending requests or the connector for existing registrations.
+- [MCP review tests](./mcp-setup-review-state.test.ts) — Automatic navigation, explicit retry, existing registration, access checks and stale proposals.
+
 - [ConnectorSetupPage.svelte](./ConnectorSetupPage.svelte) — Composes the proposal, approval controls and recovery actions.
-- [Setup state](./http-setup-state.svelte.ts) — Owns the editable draft, expiry, disposal and reconciliation of uncertain writes. Opens the confirmed connector through the route callback.
-- [DOM tests](./connector-setup-page.dom.test.ts) — Review, explicit approval, credential clearing, cancellation, expiry and recovery.
+- [Setup state](./http-setup-state.svelte.ts) — Edits suggested runtime values, omits configuration when no fields are requested and clears credentials on submission.
+- [DOM tests](./connector-setup-page.dom.test.ts) — Review, configuration validation, exact approval payloads, credential clearing, cancellation, expiry and recovery.

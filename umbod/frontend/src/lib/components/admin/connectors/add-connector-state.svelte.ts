@@ -9,7 +9,7 @@ type ConnectorSetupEntry = {
   nativeUnavailable: () => boolean;
   disabled: () => boolean;
 } & (
-  | { kind: ExistingSetupKind; create: (trigger: HTMLButtonElement) => void }
+  | { kind: ExistingSetupKind; create: (trigger: HTMLButtonElement, setupId?: string) => void }
   | { kind: 'portable'; selectedConnectorId: string | undefined; configureSelected: () => boolean }
 );
 

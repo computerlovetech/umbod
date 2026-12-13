@@ -44,7 +44,31 @@ test.each([401, 403, 404])('maps %s to the same unavailable result without expos
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unavailable' });
 });
 
-test('recognizes a failed default check without exposing connector-authored values', async (): Promise<void> => {
+test('requires field metadata and suggestions on pending reviews and sends exact nonsecret values', async (): Promise<void> => {
+  const review = {
+    status: 'waiting_for_user', connector_id: ready.connector_id, connector_name: 'Listings', active_revision_id: id,
+    target_id: 'listings', description: 'Get listings', origin: 'https://listings.example', authentication_type: 'none',
+    expires_at: '2030-01-01T00:00:00Z'
+  } as const;
+  const waiting = {
+    ...review, configuration_fields: [{ name: 'site', label: 'Site', required: true, min_length: 1, max_length: 10, choices: [] }],
+    configuration: { site: ' old ' }
+  };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(review))
+    .mockResolvedValueOnce(Response.json({ ...waiting, configuration: { site: 2 } }))
+    .mockResolvedValueOnce(Response.json(waiting))
+    .mockResolvedValueOnce(Response.json(ready));
+  const setup = adapter(fetch);
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'review', review: waiting });
+  const approval = { origin: review.origin, authentication_type: review.authentication_type, configuration: { site: ' new ' } };
+  await expect(setup.approve(id, approval, signal)).resolves.toEqual({ kind: 'review', review: ready });
+  expect(fetch.mock.calls.at(-1)?.[1]?.body).toBe(JSON.stringify(approval));
+});
+
+test('recognizes a failed configuration check without exposing connector-authored values', async (): Promise<void> => {
   const setup = adapter(() => Promise.resolve(Response.json({
     detail: { code: 'configuration_check_failed', message: 'private' }
   }, { status: 422 })));

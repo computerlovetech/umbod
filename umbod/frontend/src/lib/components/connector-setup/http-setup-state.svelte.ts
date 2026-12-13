@@ -5,6 +5,7 @@ import {
   httpSetupApprovalSchema, type HttpSetupApprovalField, type HttpSetupReview
 } from '#lib/admin/portable-connectors/domain/http-setup.js';
 import type { HttpSetup, HttpSetupResult } from '#lib/admin/portable-connectors/http-setup-port.js';
+import { ConfigurationDraft, type RuntimeField } from '#lib/components/shared/portable-connectors/configuration-draft.js';
 import type { HttpSetupProposal, HttpSetupStatus } from '#lib/components/shared/portable-connectors/http-setup-presentation.js';
 
 type PendingReview = Extract<HttpSetupReview, { status: 'waiting_for_user' }>;
@@ -17,11 +18,18 @@ export class HttpSetupState {
   #origin = $state('');
   #authenticationType = $state<HttpAuthenticationType>('none');
   #token = $state('');
+  #configuration = $state.raw(new ConfigurationDraft({}));
+  #submitted = $state(false);
   #invalidFields = $state.raw<readonly HttpSetupApprovalField[]>([]);
   #notice = $state('');
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #operation: AbortController | undefined;
-  #unconfirmed: Readonly<{ origin: string; authenticationType: HttpAuthenticationType }> | undefined;
+  #retryDraft: Readonly<{
+    origin: string;
+    authenticationType: HttpAuthenticationType;
+    configuration: ConfigurationDraft;
+    failure: 'unconfirmed' | 'configuration' | 'defaults';
+  }> | undefined;
 
   constructor(
     private readonly id: string | undefined,
@@ -50,12 +58,28 @@ export class HttpSetupState {
     };
   }
 
+  get fields(): readonly RuntimeField[] { return this.#review?.configuration_fields ?? []; }
+
+  value(field: RuntimeField): string | undefined {
+    return this.#configuration.value(field);
+  }
+
+  errorFor(field: RuntimeField): string | undefined {
+    return this.#submitted ? this.#configuration.errorFor(field) : undefined;
+  }
+
+  change = (field: RuntimeField, value: string | undefined): void => {
+    if (!this.proposal) return;
+    this.#configuration = this.#configuration.change(field, value);
+    this.#notice = '';
+  };
+
   open = (): void => {
     void this.#read('loading');
   };
 
   close = (): void => {
-    this.#unconfirmed = undefined;
+    this.#retryDraft = undefined;
     this.#operation?.abort();
     this.#operation = undefined;
     this.#resetReview();
@@ -91,10 +115,15 @@ export class HttpSetupState {
   approve = (): void => {
     const id = this.#actionableId();
     if (!id) return;
-    const approval = httpSetupApprovalSchema.safeParse(this.#authenticationType === 'bearer'
-      ? { origin: this.#origin, authentication_type: 'bearer', bearer_token: this.#token }
-      : { origin: this.#origin, authentication_type: 'none' });
-    if (!approval.success) {
+    this.#submitted = true;
+    const configuration = this.#configuration.validate(this.fields);
+    const approval = httpSetupApprovalSchema.safeParse({
+      origin: this.#origin,
+      authentication_type: this.#authenticationType,
+      ...(this.#authenticationType === 'bearer' ? { bearer_token: this.#token } : {}),
+      ...(this.fields.length ? { configuration } : {})
+    });
+    if (!approval.success || !configuration) {
       this.#invalidFields = [
         ...(!this.destination ? ['origin' as const] : []),
         ...(this.#authenticationType === 'bearer' && !bearerTokenSchema.safeParse(this.#token).success ? ['bearer_token' as const] : [])
@@ -109,16 +138,17 @@ export class HttpSetupState {
 
   async #completeApproval(pending: Promise<HttpSetupResult | undefined>): Promise<void> {
     const result = await pending;
-    if ((result?.kind === 'invalid' || result?.kind === 'configuration_failed') && this.#review && this.#unexpired(this.#review)) {
-      this.#invalidFields = result.kind === 'invalid' ? result.fields : [];
-      this.#notice = result.kind === 'configuration_failed'
-        ? 'Nothing was saved. Umbod could not validate the connector’s default configuration. Ask the connector author to check it.'
-        : 'The connection was not saved. Check the destination and authentication settings.';
+    if (result?.kind === 'invalid' && this.#review && this.#unexpired(this.#review)) {
+      this.#invalidFields = result.fields;
+      this.#notice = 'The connection was not saved. Check the connection settings.';
       this.#status = undefined;
       return;
     }
-    if (result?.kind === 'unknown' || (result?.kind === 'review' && result.review.status === 'waiting_for_user')) {
-      this.#unconfirmed = { origin: this.#origin, authenticationType: this.#authenticationType };
+    if (result?.kind === 'configuration_failed' || result?.kind === 'unknown' || (result?.kind === 'review' && result.review.status === 'waiting_for_user')) {
+      this.#retryDraft = {
+        origin: this.#origin, authenticationType: this.#authenticationType, configuration: this.#configuration,
+        failure: result.kind !== 'configuration_failed' ? 'unconfirmed' : this.fields.length ? 'configuration' : 'defaults'
+      };
     }
     await this.#finishWrite(result);
   }
@@ -180,8 +210,8 @@ export class HttpSetupState {
 
   #accept(result: HttpSetupResult): void {
     this.#resetReview();
-    const previous = this.#unconfirmed;
-    if (result.kind !== 'unknown') this.#unconfirmed = undefined;
+    const previous = this.#retryDraft;
+    if (result.kind !== 'unknown') this.#retryDraft = undefined;
     if (result.kind !== 'review') {
       this.#status = { kind: result.kind === 'unavailable' ? 'unavailable' : 'retry' };
       return;
@@ -198,7 +228,14 @@ export class HttpSetupState {
         if (previous && this.#review) {
           this.#origin = previous.origin;
           this.#authenticationType = previous.authenticationType;
-          this.#notice = 'The save was not confirmed. Review the destination and authentication settings before saving again.';
+          if (this.fields.length) this.#configuration = previous.configuration;
+          if (previous.failure === 'unconfirmed') {
+            this.#notice = 'The save was not confirmed. Review the connection settings before saving again.';
+          } else if (previous.failure === 'configuration' && !this.fields.length) {
+            this.#notice = 'Settings were saved elsewhere. Review the connection before saving it separately.';
+          } else {
+            this.#notice = 'Nothing was saved. Umbod could not validate the connector configuration. Review the settings and try again.';
+          }
         }
         break;
     }
@@ -210,6 +247,7 @@ export class HttpSetupState {
       return;
     }
     this.#review = review;
+    this.#configuration = new ConfigurationDraft(review.configuration);
     this.#origin = review.origin;
     this.#authenticationType = review.authentication_type;
     this.#status = undefined;
@@ -224,6 +262,8 @@ export class HttpSetupState {
     clearTimeout(this.#deadline);
     this.#deadline = undefined;
     this.#review = undefined;
+    this.#configuration = new ConfigurationDraft({});
+    this.#submitted = false;
     this.#origin = '';
     this.#authenticationType = 'none';
     this.#token = '';

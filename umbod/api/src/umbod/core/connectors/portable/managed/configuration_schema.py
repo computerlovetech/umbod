@@ -8,6 +8,7 @@ from ..validation import json_snapshot
 from .catalog_models import ManagedConfigurationField
 from .models import InactiveConnectorSnapshot, ManagedHttpTargetDeclaration
 
+CONFIGURATION_FIELD_PATTERN = r"[A-Za-z][A-Za-z0-9_-]{0,47}"
 MAX_CONFIGURATION_FIELDS = 16
 MAX_CONFIGURATION_VALUE_LENGTH = 1024
 _MAX_CONFIGURATION_SCHEMA_BYTES = 16 * 1024
@@ -143,7 +144,7 @@ def _read_configuration_schema(raw_json: str, maximum_length: int) -> _Configura
 def _check_field(name: str, definition: _StringSchema) -> None:
     compact_name = _compact(name)
     if (
-        not fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,47}", name)
+        not fullmatch(CONFIGURATION_FIELD_PATTERN, name)
         or compact_name in _RESERVED_FIELD_NAMES
         or _is_credential_name(compact_name)
     ):

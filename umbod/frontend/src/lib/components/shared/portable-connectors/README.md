@@ -8,6 +8,8 @@ description: Host-independent presentation for a Portable HTTP setup review.
 
 - [Proposal](./HttpSetupProposal.svelte) — Shows connector identity, declared purpose, full destination and authentication.
 - [Status](./HttpSetupStatus.svelte) — Announces progress and outcomes with optional caller-provided recovery.
+- [Configuration fields](./PortableConfigurationFields.svelte) — Controlled nonsecret text and choice inputs shared by HTTP setup and the administration wizard.
+- [Configuration draft](./configuration-draft.ts) — Validates declared fields and preserves exact values, including the distinction between omission and an empty string.
 - [Destination fields](./PortableHttpDestinationFields.svelte) — Shared origin and authentication controls for browser setup and administration editing.
 - [View contracts](./http-setup-presentation.ts) — Nonsecret view data and safe status copy.
 - [DOM test](./http-setup-presentation.dom.test.ts) — Standalone review and status rendering without workspace wiring.

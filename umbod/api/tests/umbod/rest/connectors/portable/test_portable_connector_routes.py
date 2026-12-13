@@ -62,9 +62,9 @@ from umbod.core.persistence import Database, DatabaseSession, PersistenceOperati
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.rest.connectors.portable.dependencies import ReadyPortablePublication
+from umbod.core.connectors.portable.managed.factory import ReadyPortablePublication
 from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
-from umbod.rest.connectors.portable.runtime import AdminPortableRuntime
+from umbod.portable_runtime import AdminPortableRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
@@ -296,7 +296,7 @@ def test_runtime_dependency_does_not_translate_unexpected_composition_failure(
     async def fail(_database: Database) -> ConnectorPublishingStoreService:
         raise failure
 
-    monkeypatch.setattr("umbod.rest.connectors.portable.dependencies.create_connector_publishing_store", fail)
+    monkeypatch.setattr("umbod.core.connectors.portable.managed.factory.create_connector_publishing_store", fail)
     with pytest.raises(RuntimeError) as raised:
         unseeded_admin.client.get(f"{unseeded_admin.connector_url}/runtime", headers=_headers("umbod-admins"))
 

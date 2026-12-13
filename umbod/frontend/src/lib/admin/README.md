@@ -35,6 +35,9 @@ description: "Administration contracts, browser clients and feature state for co
 - [instance-configuration-api.ts](./instance-configuration-api.ts) — Instance settings HTTP adapter.
 - [instance-configuration-api.spec.ts](./instance-configuration-api.spec.ts) — Instance settings API tests.
 - [invocation-policy.ts](./invocation-policy.ts) — Tool invocation policy contracts.
+- [MCP setup handoff](./mcp-setup.ts) — Validated endpoint, display name, description, prefix and dedicated path, plus registration and terminal states.
+- [MCP setup adapter](./mcp-setup-api.ts) — Same-origin review, cancellation and scoped registration headers.
+- [MCP handoff tests](./mcp-setup-api.test.ts) — Request privacy, setup binding and create header isolation.
 - [mcp-endpoint-setup.ts](./mcp-endpoint-setup.ts) — MCP registry search and endpoint access contracts.
 - [mcp-endpoint-setup-api.ts](./mcp-endpoint-setup-api.ts) — Registry search and endpoint access HTTP adapter.
 - [mcp-endpoint-setup-api.test.ts](./mcp-endpoint-setup-api.test.ts) — Endpoint setup route and wire contract tests.

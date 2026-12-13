@@ -31,7 +31,7 @@ from umbod.infrastructure import portable_connectors
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.portable.dependencies import PortableRevisionAuthoring
 from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
-from umbod.rest.connectors.portable.runtime import AdminPortableRuntime, BoundedDraftValidator
+from umbod.portable_runtime import AdminPortableRuntime, BoundedDraftValidator
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings

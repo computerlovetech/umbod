@@ -80,7 +80,8 @@ from umbod.rest.connectors.portable import (
     router as portable_connector_router,
 )
 from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
-from umbod.rest.connectors.portable.runtime import open_admin_portable_runtime
+from umbod.portable_runtime import open_admin_portable_runtime
+from umbod.rest.connectors.downstream_mcp.setup_routes import router as downstream_setup_router
 from umbod.rest.connectors.portable.setup_privacy import SetupPrivacyMiddleware
 from umbod.rest.connectors.portable.setup_routes import router as http_setup_router
 from umbod.rest.system.routes import health
@@ -210,12 +211,13 @@ def _mount_admin_app(
     admin_router.include_router(telemetry_analytics_router)
     admin_router.include_router(openapi_connector_router)
     admin_router.include_router(oauth_router)
+    if settings.mcp.packaged_local_mode:
+        admin_router.include_router(downstream_setup_router)
+        admin_router.include_router(http_setup_router)
     admin_router.include_router(downstream_mcp_connector_router)
     admin_router.include_router(instance_configuration_router)
     admin_router.include_router(system_settings_router)
     admin_router.include_router(portable_connector_router)
-    if settings.mcp.packaged_local_mode:
-        admin_router.include_router(http_setup_router)
     filesystem_routes = filesystem.admin_route_descriptions().routes
     admin_app = SubApiAppFactory(
         title="umbod-admin-api", router=admin_router,

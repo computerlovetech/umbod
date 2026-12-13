@@ -10,13 +10,15 @@ import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructur
 import type { EndpointDiscoveryResult } from '#lib/admin/personal-mcp-servers/domain/discovery.js';
 import { hasAsciiControlCharacters } from '#lib/text-validation.js';
 
+import type { McpRegistration, McpWizardHandoff } from './mcp-handoff.js';
+
 export interface McpEndpointSetupApi {
   search(query: McpRegistrySearch): Promise<McpRegistryPage>;
   checkAccess(endpointUrl: string): Promise<McpEndpointAccessResult>;
 }
 
 export type McpSetupMode = 'none' | 'static_bearer' | 'personal';
-export type McpSetupDraft = { endpointUrl: string; displayName: string; description: string; oauthMetadata?: EndpointDiscoveryResult };
+export type McpSetupDraft = { handoff?: McpRegistration; endpointUrl: string; displayName: string; description: string; oauthMetadata?: EndpointDiscoveryResult };
 
 type WizardStep = 'source' | 'search' | 'review' | 'manual' | 'access';
 type AccessCheck = { kind: 'checking' | 'unavailable' | 'unsupported' } | { kind: 'result'; result: McpEndpointAccessResult };
@@ -58,10 +60,16 @@ export class McpEndpointSetupState {
   #access = $state.raw<AccessCheck | undefined>();
   #override = $state(false);
   #selectedMode = $state<McpSetupMode | undefined>();
+  #cancelling = $state(false);
   #closed = false;
   #generation = 0;
 
-  constructor(private readonly inputs: WizardInputs) {}
+  constructor(private readonly inputs: WizardInputs, readonly handoff?: McpWizardHandoff) {
+    if (handoff) {
+      this.openManual();
+      this.changeManualUrl(handoff.endpointUrl);
+    }
+  }
 
   get step(): WizardStep { return this.#step; }
   get progress(): number { return this.#step === 'source' ? 1 : this.#step === 'access' ? 3 : 2; }
@@ -74,7 +82,8 @@ export class McpEndpointSetupState {
   get selected(): Server | undefined { return this.#selected; }
   get registryEndpoint(): Endpoint | undefined { return this.#registryEndpoint; }
   get manualUrl(): string { return this.#manualUrl; }
-  get canCheckManual(): boolean { return isConnectorUrl(this.#manualUrl.trim()); }
+  get cancelling(): boolean { return this.#cancelling; }
+  get canCheckManual(): boolean { return !this.#cancelling && isConnectorUrl(this.#manualUrl.trim()); }
   get endpointUrl(): string { return this.#origin === 'review' ? this.#registryEndpoint?.url ?? '' : this.#manualUrl.trim(); }
   get canProbeEndpoint(): boolean { return mcpEndpointAccessRequestSchema.safeParse({ endpoint_url: this.endpointUrl }).success; }
   get access(): AccessCheck | undefined { return this.#access; }
@@ -122,8 +131,14 @@ export class McpEndpointSetupState {
     this.#step = 'manual';
   };
 
+  cancelSetup = async (): Promise<void> => {
+    if (this.#closed || this.#step !== 'manual' || !this.handoff || this.#cancelling) return;
+    this.#cancelling = true;
+    await this.handoff.cancel();
+  };
+
   back = (): void => {
-    if (this.#closed) return;
+    if (this.#closed || (this.#step === 'manual' && this.handoff)) return;
     this.leavePending();
     if (this.#step === 'access') this.#step = this.#origin;
     else if (this.#step === 'review') this.#step = 'search';
@@ -176,6 +191,7 @@ export class McpEndpointSetupState {
     this.#access = { kind: 'checking' };
     const generation = ++this.#generation;
     try {
+      if (this.handoff && (!await this.handoff.current() || !this.isCurrent(generation))) return;
       const result = await this.inputs.api().checkAccess(this.endpointUrl);
       if (this.isCurrent(generation)) this.#access = { kind: 'result', result };
     } catch (error) {
@@ -200,7 +216,8 @@ export class McpEndpointSetupState {
   finish = (mode: McpSetupMode): void => {
     if (!this.modes.includes(mode)) return;
     const server = this.#origin === 'review' ? this.#selected : undefined;
-    const draft: McpSetupDraft = { endpointUrl: this.endpointUrl, displayName: server?.title ?? '', description: server?.description ?? '' };
+    const draft: McpSetupDraft = { endpointUrl: this.endpointUrl, displayName: server?.title ?? this.handoff?.displayName ?? '', description: server?.description ?? this.handoff?.description ?? '' };
+    if (this.handoff) draft.handoff = this.handoff;
     const oauth = this.#access?.kind === 'result' ? this.#access.result.oauth : undefined;
     if (mode === 'personal' && oauth?.kind === 'oauth_discovered' && oauth.metadata.endpoint_url === draft.endpointUrl) {
       draft.oauthMetadata = oauth.metadata;

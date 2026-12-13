@@ -17,6 +17,8 @@ from starlette.applications import Starlette
 from tests.mcp_telemetry_fixtures import RecordingApplicationMetricsRecorder, RecordingAuditSink, RecordingMetricsServerFactory
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable
+from umbod.core.mcp_registry import McpRegistry, RegistryEndpoint, RegistryPage, RegistrySearch, RegistryServer, RegistryUnavailable
 from umbod.core.persistence import Database
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.logging import create_application_failure_signal
@@ -112,6 +114,91 @@ def transport(app: Starlette, token: str) -> StreamableHttpTransport:
 
 
 @pytest.mark.asyncio
+async def test_inventory_reports_a_safe_retry_when_portable_catalog_is_unavailable(
+    telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "umbod.mcp.administrator.composition.DatabaseManagedConnectorCatalogStore.list_connectors",
+        AsyncMock(side_effect=ManagedCatalogUnavailable("private database detail")),
+    )
+    settings = application_settings()
+    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        failed = await client.call_tool("admin_discover", {"request": {"operation": "list_connectors"}}, raise_on_error=False)
+        assert failed.is_error and "private database detail" not in repr(failed)
+        guidance = failed.meta["computerlove.tech/umbod"]["guidance"]
+        assert guidance["error"]["code"] == "portable_catalog_unavailable"
+        assert guidance["recovery"]["retry"] == "inspect_before_retry"
+
+
+@pytest.mark.asyncio
+async def test_dedicated_portable_actions_reject_missing_connectors_and_unsupported_patches(
+    telemetry: McpTelemetryDependencies,
+) -> None:
+    settings = application_settings()
+    connector = {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}
+    activation = {
+        "operation": "set_capability_activation", "capability_kind": "tool",
+        "capability_key": "lookup", "activation_status": "enabled",
+    }
+    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        for tool, request in (
+            ("admin_inspect", {"operation": "read_connector_configuration", "connector": connector}),
+            ("admin_apply", {**update_connector([activation]), "connector": connector}),
+            ("admin_apply", {"operation": "set_portable_publication", "connector": connector, "publication_state": "unpublished"}),
+        ):
+            rejected = await client.call_tool(tool, {"request": request}, raise_on_error=False)
+            assert rejected.is_error
+            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "portable_connector_not_found"
+        schema = next(tool.input_schema for tool in await client.list_tools() if tool.name == "admin_apply")
+        validator = Draft202012Validator(schema)
+        for invalid in (
+            {**update_connector([policy_operation("tool")]), "connector": connector},
+            {**update_connector([{**activation, "capability_kind": "prompt"}]), "connector": connector},
+            {**update_connector([]), "connector": {**connector, "connector_id": NAMESPACE_ID}},
+            {"operation": "set_portable_publication", "connector": CONNECTOR, "publication_state": "published"},
+        ):
+            assert not validator.is_valid({"request": invalid})
+            assert (await client.call_tool("admin_apply", {"request": invalid}, raise_on_error=False)).is_error
+
+
+@pytest.mark.asyncio
+async def test_public_registry_search_uses_the_admin_contract_and_preserves_pagination(
+    telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = AsyncMock(spec=McpRegistry)
+    page = RegistryPage(servers=(RegistryServer(
+        name="dev.svelte/mcp", title="Svelte MCP", description="Svelte documentation", version="1.0",
+        endpoints=(RegistryEndpoint(url="https://mcp.svelte.dev/mcp", required_headers=()),),
+    ),), next_cursor="")
+    registry.search.side_effect = [RegistryPage(servers=(), next_cursor="next+/="), page, RegistryUnavailable()]
+
+    @asynccontextmanager
+    async def open_registry() -> AsyncIterator[McpRegistry]:
+        yield registry
+
+    monkeypatch.setattr("umbod.mcp.administrator.composition.open_official_mcp_registry", open_registry)
+    settings = application_settings()
+    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        request = {"operation": "search_mcp_registry", "term": "  svelte  "}
+        for invalid in ({"term": " ab "}, {"limit": 0}, {"limit": 101}, {"cursor": "x" * 2049}, {"origin": "https://other.example"}):
+            rejected = await client.call_tool("admin_discover", {"request": {**request, **invalid}}, raise_on_error=False)
+            assert rejected.is_error
+        registry.search.assert_not_awaited()
+        first = await client.call_tool("admin_discover", {"request": request})
+        assert first.structured_content["result"]["result"] == {"servers": [], "next_cursor": "next+/="}
+        registry.search.assert_awaited_once_with(RegistrySearch(term="svelte"))
+        second = await client.call_tool("admin_discover", {"request": {**request, "cursor": "next+/=", "limit": 10}})
+        assert second.structured_content["result"] == {"operation": "search_mcp_registry", "result": page.model_dump(mode="json")}
+        registry.search.assert_awaited_with(RegistrySearch(term="svelte", cursor="next+/=", limit=10))
+        failed = await client.call_tool("admin_discover", {"request": request}, raise_on_error=False)
+        assert failed.is_error
+        guidance = failed.meta["computerlove.tech/umbod"]["guidance"]
+        assert guidance["error"]["code"] == "mcp_registry_unavailable"
+        assert guidance["operation_state"] == "unknown"
+        assert guidance["recovery"]["retry"] == "inspect_before_retry"
+
+
+@pytest.mark.asyncio
 async def test_dedicated_application_exposes_only_administrator_tools(telemetry: McpTelemetryDependencies) -> None:
     settings = application_settings()
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
@@ -192,6 +279,7 @@ async def descriptors(telemetry: McpTelemetryDependencies) -> dict[str, Tool]:
             {"operation": "list_groups"},
             {"operation": "list_permission_targets"},
             {"operation": "search_users", "query": "Ada", "limit": 1},
+            {"operation": "search_mcp_registry", "term": "svelte", "limit": 5, "cursor": "next"},
             {"operation": "list_namespaces"},
         )),
         ("admin_inspect", (
@@ -199,6 +287,7 @@ async def descriptors(telemetry: McpTelemetryDependencies) -> dict[str, Tool]:
             {"operation": "read_group_permissions", "group_id": " Team "},
         )),
         ("admin_apply", (
+            {"operation": "set_portable_publication", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}, "publication_state": "published"},
             {"operation": "update_connector_configuration", "connector": CONNECTOR, "desired_state": {}},
             {"operation": "update_group_permissions", "group_id": "engineering", "connectors": [
                 {"connector_id": "existing", "permission_status": "enabled"},

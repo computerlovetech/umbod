@@ -5,9 +5,14 @@ from pydantic import ConfigDict
 from umbod.proxies import Model
 from umbod.core.administrator import ConnectorInventoryEntry, ObservedUserMatches
 from umbod.core.administrator.connector_configuration import ConnectorConfigurableState
+from umbod.core.administrator.models import PortableReference
+from umbod.core.administrator.connector_configuration.models import CapabilityState
+from umbod.core.connectors.portable.managed.administration import PortableRuntimeDiagnostic
+from umbod.core.publishing import PublishState
 from umbod.core.administrator.grant_assignments import GroupGrantAssignments
 from umbod.core.filesystem.namespaces import SharedNamespaceView
 from umbod.core.groups.models import Group
+from umbod.core.mcp_registry import RegistryPage
 from umbod.core.permissions.domain import (
     AssignablePermissionTargets,
     GroupPermissionSet,
@@ -35,6 +40,19 @@ class DeletedGroup(Model):
     deleted: Literal[True]
 
 
+class PortableState(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    connector: PortableReference
+    publication_state: PublishState
+    ready: bool
+    can_publish: bool
+    can_enable: bool
+    diagnostic: PortableRuntimeDiagnostic
+    capabilities: tuple[CapabilityState, ...]
+
+
+PortablePublication = OperationResult[Literal["set_portable_publication"], PortableState]
 ConnectorList = OperationResult[
     Literal["list_connectors"], tuple[ConnectorInventoryEntry, ...]
 ]
@@ -42,16 +60,17 @@ GroupList = OperationResult[Literal["list_groups"], tuple[Group, ...]]
 PermissionTargets = OperationResult[
     Literal["list_permission_targets"], AssignablePermissionTargets
 ]
+RegistryMatches = OperationResult[Literal["search_mcp_registry"], RegistryPage]
 UserMatches = OperationResult[Literal["search_users"], ObservedUserMatches]
 NamespaceList = OperationResult[Literal["list_namespaces"], list[SharedNamespaceView]]
 ConnectorConfiguration = OperationResult[
-    Literal["read_connector_configuration"], ConnectorConfigurableState
+    Literal["read_connector_configuration"], ConnectorConfigurableState | PortableState
 ]
 GroupPermissions = OperationResult[
     Literal["read_group_permissions"], GroupPermissionSet | GroupGrantAssignments
 ]
 ConnectorUpdated = OperationResult[
-    Literal["update_connector_configuration"], ConnectorConfigurableState
+    Literal["update_connector_configuration"], ConnectorConfigurableState | PortableState
 ]
 PermissionsUpdated = OperationResult[
     Literal["update_group_permissions"], AppliedGroupPermissions
@@ -63,10 +82,10 @@ NamespaceCreated = OperationResult[Literal["create_namespace"], SharedNamespaceV
 NamespaceUpdated = OperationResult[Literal["update_namespace"], SharedNamespaceView]
 
 DiscoverResult = (
-    ConnectorList | GroupList | PermissionTargets | UserMatches | NamespaceList
+    ConnectorList | GroupList | PermissionTargets | RegistryMatches | UserMatches | NamespaceList
 )
 InspectResult = ConnectorConfiguration | GroupPermissions
 ApplyResult = (
-    ConnectorUpdated | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
+    ConnectorUpdated | PortablePublication | PermissionsUpdated | GroupCreated | GroupUpdated | GroupDeleted
     | NamespaceCreated | NamespaceUpdated
 )

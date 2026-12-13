@@ -90,6 +90,19 @@ test('keeps the same open picker while loading and hands off when the destinatio
   expect(toastError).toHaveBeenCalledOnce();
 });
 
+test('consumes an MCP review ID once without adding proposal data to the URL', async (): Promise<void> => {
+  const mcpSetupId = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
+  navigation.state = { openConnectorSetup: 'mcp', mcpSetupId };
+  const state = new AddConnectorState();
+  const create = vi.fn();
+  state.registerSetup({ kind: 'mcp', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create });
+  component = mount(AddConnector, { target: document.body, props: { state } });
+
+  await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector'), mcpSetupId));
+  expect(replaceState).toHaveBeenCalledExactlyOnceWith('/admin/downstream-mcp-connectors', {});
+  expect(navigation.state).toEqual({});
+});
+
 test('clears only the native setup marker when resuming the setup modal', async (): Promise<void> => {
   navigation.url = new URL('https://umbod.test/admin/connectors?setup=native&connector=calendar&capability=prompts#details');
   navigation.state = { openConnectorSetup: 'native' };

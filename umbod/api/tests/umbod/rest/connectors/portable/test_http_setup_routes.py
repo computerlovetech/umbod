@@ -37,7 +37,7 @@ class SetupService:
             setup_id=_SETUP_ID,
             expires_at=utc_now(),
             connector_id=_CONNECTOR_ID,
-            needs_default_configuration=True,
+            needs_configuration=True, configuration_fields=(), configuration={},
             connector_name="Listings",
             active_revision_id=uuid4(),
             target_id="listings",
@@ -53,7 +53,8 @@ class SetupService:
         return self.result
 
     async def approve(
-        self, setup_id: UUID, authentication: PortableHttpAuthentication, check_defaults: Callable[[UUID], Awaitable[bool]],
+        self, setup_id: UUID, authentication: PortableHttpAuthentication, configuration: dict[str, str],
+        check_runtime: Callable[[UUID, dict[str, str]], Awaitable[bool]],
     ) -> SetupResult:
         self.calls.append(("approve", setup_id))
         self.approvals.append(authentication)
@@ -140,6 +141,7 @@ def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, ser
         "status": "waiting_for_user",
         "connector_id": str(pending.connector_id),
         "connector_name": "Listings",
+        "configuration_fields": [], "configuration": {},
         "active_revision_id": str(pending.active_revision_id),
         "target_id": "listings",
         "description": "List homes",

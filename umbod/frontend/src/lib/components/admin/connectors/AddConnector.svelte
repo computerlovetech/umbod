@@ -38,6 +38,7 @@
   async function clearPendingSetup(pending: ConnectorSetupKind): Promise<void> {
     const remaining = { ...page.state };
     delete remaining.openConnectorSetup;
+    delete remaining.mcpSetupId;
     const path = connectorWorkspacePath(page.url);
     if (!path) throw new Error('Pending connector setup is outside the connector workspace.');
     const url = new URL((page.shallow?.url ?? page.url).href);
@@ -51,10 +52,12 @@
       queueMicrotask(() => {
         const target = picker.entry;
         if (!trigger.isConnected || target?.kind !== pending || target.kind === 'portable' || target.disabled() || page.state.openConnectorSetup !== pending || (pending === 'native' && !target.nativeAvailable())) return;
+        const setupId = pending === 'mcp' ? page.state.mcpSetupId : undefined;
         void clearPendingSetup(pending).catch(() => {
           toast.error('Could not clear the pending connector setup.');
         });
-        target.create(trigger);
+        if (setupId !== undefined) target.create(trigger, setupId);
+        else target.create(trigger);
         picker.close();
       });
     };

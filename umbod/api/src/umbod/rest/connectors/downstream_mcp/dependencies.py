@@ -12,7 +12,16 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import Pe
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores, create_downstream_mcp_stores
 from typing import Annotated
 from uuid import uuid4
-from fastapi import Depends
+from fastapi import Depends, Header, HTTPException, Request
+from umbod.config import AppConfig
+from umbod.core.callers import CallerContext
+from umbod.core.connectors.downstream_mcp.models import RegistrationSource
+from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService, PendingDownstreamSetup
+from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.connectors.downstream_mcp.errors import setup_conflict
+from umbod.rest.connectors.downstream_mcp.setup_routes import get_downstream_setup_service
+from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_local_setup_access
+from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.core.identity import AggregateConnectorIdentityCatalog, ConnectorIdentity
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
@@ -50,6 +59,24 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.mcp_permissions.dependencies import get_group_permission_store
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
+
+async def get_registration_source(
+    request: Request,
+    config: Annotated[AppConfig, Depends(get_app_config)],
+    caller: Annotated[CallerContext, Depends(get_caller_context)],
+    service: Annotated[DownstreamSetupService, Depends(get_downstream_setup_service)],
+    setup_header: Annotated[str, Header(alias="X-Umbod-Setup-Id", default_factory=str, json_schema_extra={"format": "uuid"})],
+) -> RegistrationSource:
+    if "X-Umbod-Setup-Id" not in request.headers:
+        return "standalone"
+    await require_local_setup_access(request, config, caller)
+    if len(request.headers.getlist("X-Umbod-Setup-Id")) != 1:
+        raise HTTPException(422, detail={"code": "invalid_setup_id"})
+    setup_id = parse_setup_id(setup_header)
+    if not isinstance(await service.status_by_id(setup_id), PendingDownstreamSetup):
+        raise setup_conflict()
+    return setup_id
+
 
 class UuidDownstreamConnectorIdGenerator:
 

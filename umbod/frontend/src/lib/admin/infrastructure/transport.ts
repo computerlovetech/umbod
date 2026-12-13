@@ -12,6 +12,7 @@ export type TransportRequestBody =
 export const groupInstanceHeaderSchema = z.string().regex(/^[\x21-\x2b\x2d-\x7e]+$/);
 
 const conditionalHeadersSchema = z.strictObject({
+  'X-Umbod-Setup-Id': z.uuid().optional(),
   'If-Match': z.string().regex(/^"[\x21\x23-\x2b\x2d-\x7e]+"$/).optional(),
   'Group-Instance': groupInstanceHeaderSchema.optional()
 });

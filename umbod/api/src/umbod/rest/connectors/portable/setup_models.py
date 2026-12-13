@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import Field, TypeAdapter, ValidationError
 
+from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
+from umbod.core.connectors.portable.setup.models import ConfigurationInput
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp,
     PortableHttpAuthenticationType,
@@ -13,8 +15,22 @@ from umbod.core.connectors.portable.setup import AttentionReason, NeedsAttention
 from umbod.proxies import Model
 
 
+class AnonymousApproval(UnauthenticatedPortableHttp):
+    configuration: ConfigurationInput = Field(default_factory=dict, repr=False)
+
+    def authentication(self) -> UnauthenticatedPortableHttp:
+        return UnauthenticatedPortableHttp(origin=self.origin, authentication_type=self.authentication_type)
+
+
+class BearerApproval(BearerPortableHttp):
+    configuration: ConfigurationInput = Field(default_factory=dict, repr=False)
+
+    def authentication(self) -> BearerPortableHttp:
+        return BearerPortableHttp(origin=self.origin, authentication_type=self.authentication_type, bearer_token=self.bearer_token)
+
+
 SETUP_APPROVAL_INPUT = TypeAdapter(Annotated[
-    UnauthenticatedPortableHttp | BearerPortableHttp,
+    AnonymousApproval | BearerApproval,
     Field(discriminator="authentication_type"),
 ])
 
@@ -45,6 +61,8 @@ class WaitingForUserResponse(Model):
     origin: str
     authentication_type: PortableHttpAuthenticationType
     expires_at: datetime
+    configuration_fields: tuple[ManagedConfigurationField, ...]
+    configuration: dict[str, str] = Field(repr=False)
 
 
 class ReadyResponse(Model):
@@ -75,6 +93,8 @@ def setup_response(result: WaitingForUser | Ready | NeedsAttention) -> SetupResp
             origin=result.origin,
             authentication_type=result.authentication_type,
             expires_at=result.expires_at,
+            configuration_fields=result.configuration_fields,
+            configuration=result.configuration,
         )
     if isinstance(result, Ready):
         return ReadyResponse(status="ready", connector_id=result.connector_id)
