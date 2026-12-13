@@ -1,12 +1,11 @@
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
-
 
 RUNNER = Path(__file__).with_name("run.sh")
 IMAGE_IDS = tuple(f"sha256:{character * 64}" for character in "abc")
@@ -43,6 +42,20 @@ def runner_environment(tmp_path: Path) -> dict[str, str]:
     commands = {
         "docker": '''printf "docker %s\\n" "$*" >> "$COMMAND_LOG"
 case "$1 ${2:-} ${3:-}" in
+    'info --format '*) printf 'amd64' ;;
+    'pull '*)
+        for attempt in {1..100}; do
+            if [[ -f "$HOME/creating" ]]; then break; fi
+            sleep 0.02
+        done
+        [[ -f "$HOME/creating" ]] || exit 91
+        touch "$HOME/pulling"
+        if [[ "$CANCEL" == true ]]; then
+            printf '%s' "$$" > "$HOME/docker-pid"
+            kill -TERM "$PPID"
+            exec sleep 10
+        fi
+        ;;
     'image inspect --format') printf "%s\\n" "$TAG_COUNT" ;;
     'image inspect '*) grep -Fxq -- "$3" "$IMAGE_TAGS" ;;
     'image tag '*)
@@ -50,8 +63,22 @@ case "$1 ${2:-} ${3:-}" in
         printf "%s\\n" "$4" >> "$IMAGE_TAGS"
         ;;
 esac''',
-        "kind": 'printf "kind %s\\n" "$*" >> "$COMMAND_LOG"\n'
-        'if [[ "$1" == load && "$FAIL_LOAD" == true ]]; then sleep "$LOAD_DELAY"; exit 41; fi',
+        "kind": '''printf "kind %s\\n" "$*" >> "$COMMAND_LOG"
+if [[ "$1" == create ]]; then
+    if [[ "$UMBOD_TEST_CONTENT_BACKEND" == s3 ]]; then
+        printf '%s' "$$" > "$HOME/kind-pid"
+        touch "$HOME/creating"
+        if [[ "$CANCEL" == true ]]; then exec sleep 10; fi
+        for attempt in {1..100}; do
+            if [[ -f "$HOME/pulling" ]]; then break; fi
+            sleep 0.02
+        done
+        [[ -f "$HOME/pulling" ]] || exit 92
+    fi
+    printf 'create finished\\n' >> "$COMMAND_LOG"
+    exit "$CREATE_STATUS"
+fi
+if [[ "$1" == load && "$FAIL_LOAD" == true ]]; then sleep "$LOAD_DELAY"; exit 41; fi''',
         "kubectl": "true",
         "helm": 'printf "helm %s\\n" "$*" >> "$COMMAND_LOG"\n'
         'if [[ "$3" == test ]]; then exit 43; fi',
@@ -72,6 +99,8 @@ esac''',
         "IMAGE_TAGS": str(image_tags),
         "FAIL_TAG_ID": "",
         "FAIL_LOAD": "true",
+        "CREATE_STATUS": "0",
+        "CANCEL": "false",
         "LOAD_DELAY": "0",
         "HOST_PYTHON3": shutil.which("python3") or sys.executable,
         "FAIL_CLOCK": "false",
@@ -138,10 +167,10 @@ def test_failed_image_import_reports_failed_phase_and_successful_cleanup(runner_
 
     records = re.findall(r"^Kind runtime timing: phase=(\w+) wall_seconds=(\d+\.\d{3}) exit_status=(\d+)$", result.stderr, re.MULTILINE)
     assert result.returncode == 41
-    assert [(phase, status) for phase, _, status in records] == [
-        ("preflight", "0"),
-        ("image_preparation", "0"),
-        ("kind_create", "0"),
+    phases = [(phase, status) for phase, _, status in records]
+    assert phases[0] == ("preflight", "0")
+    assert sorted(phases[1:3]) == [("image_preparation", "0"), ("kind_create", "0")]
+    assert phases[3:] == [
         ("image_import", "41"),
         ("teardown", "0"),
         ("total", "41"),
@@ -184,7 +213,55 @@ def test_partial_tagging_failure_removes_tags_already_created(runner_environment
     assert [command for command in commands if command.startswith("docker image rm ")] == [
         f"docker image rm {created_alias}"
     ]
-    assert not any(command.startswith("kind create cluster ") for command in commands)
+    assert commands.index("create finished") < commands.index("kind delete cluster --name umbod-runtime-unit-test")
+    assert not any(command.startswith("kind load ") for command in commands)
+    assert re.search(r"phase=image_preparation .* exit_status=42", result.stderr)
+
+
+@pytest.mark.parametrize("arguments", [(), ("--prebuilt-images", *IMAGE_IDS)])
+def test_s3_pull_overlaps_cluster_creation_before_import(
+    runner_environment: dict[str, str], arguments: tuple[str, ...],
+) -> None:
+    runner_environment["UMBOD_TEST_CONTENT_BACKEND"] = "s3"
+
+    result = run_runtime(*arguments, environment=runner_environment)
+    commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
+
+    assert result.returncode == 41
+    load = next(command for command in commands if command.startswith("kind load "))
+    assert commands.index("create finished") < commands.index(load)
+    fixture = load.split()[-1]
+    assert fixture.startswith("umbod-kind-s3:")
+    assert (f"docker image rm {fixture}" in commands) == bool(arguments)
+
+
+def test_failed_creation_skips_import_and_cleans_up_prebuilt_tags(runner_environment: dict[str, str]) -> None:
+    runner_environment["CREATE_STATUS"] = "44"
+
+    result = run_runtime("--prebuilt-images", *IMAGE_IDS, environment=runner_environment)
+    commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
+
+    assert result.returncode == 44
+    assert re.search(r"phase=kind_create .* exit_status=44", result.stderr)
+    assert not any(command.startswith(("kind load ", "kind delete ")) for command in commands)
+    assert len([command for command in commands if command.startswith("docker image rm ")]) == 3
+
+
+def test_cancellation_reaps_pull_and_creation_before_cleanup(runner_environment: dict[str, str]) -> None:
+    runner_environment.update(UMBOD_TEST_CONTENT_BACKEND="s3", CANCEL="true")
+
+    result = run_runtime(environment=runner_environment)
+    commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()
+
+    assert result.returncode == 143
+    assert re.search(r"phase=kind_create .* exit_status=143", result.stderr)
+    assert re.search(r"phase=image_preparation .* exit_status=143", result.stderr)
+    assert "kind delete cluster --name umbod-runtime-unit-test" in commands
+    assert not any(command.startswith("kind load ") for command in commands)
+    for name in ("docker-pid", "kind-pid"):
+        pid = int((Path(runner_environment["HOME"]) / name).read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
 
 
 def test_untagged_image_is_rejected_before_kind_creation(runner_environment: dict[str, str]) -> None:
