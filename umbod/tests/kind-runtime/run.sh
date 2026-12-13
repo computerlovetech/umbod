@@ -77,7 +77,9 @@ phase=preflight
 start_phase() {
     local next_phase="$1" now_ms
     now_ms="$(monotonic_ms)"
-    report_phase "${phase}" "${phase_started_ms}" "${now_ms}" 0
+    if [[ -n "${phase}" ]]; then
+        report_phase "${phase}" "${phase_started_ms}" "${now_ms}" 0
+    fi
     phase="${next_phase}"
     phase_started_ms="${now_ms}"
 }
@@ -95,12 +97,38 @@ mcp_b_forward_pid=""
 fixture_forward_pid=""
 host_temporary_directory=""
 
+create_pid=""
+image_pid=""
+
+join_cluster_creation() {
+    local status=0
+    wait "${create_pid}" || status=$?
+    create_pid=""
+    if [[ "${status}" == 0 || "${status}" == 143 ]]; then
+        cluster_created=true
+    fi
+    return "${status}"
+}
+
 finish() {
     exit_status=$?
     trap - EXIT
+    trap '' INT TERM
     local teardown_started_ms ended_ms cleanup_status=0
     teardown_started_ms="$(monotonic_ms)"
-    report_phase "${phase}" "${phase_started_ms}" "${teardown_started_ms}" "${exit_status}"
+    if [[ -n "${phase}" ]]; then
+        report_phase "${phase}" "${phase_started_ms}" "${teardown_started_ms}" "${exit_status}"
+    fi
+    if [[ -n "${image_pid}" ]]; then
+        kill -TERM -- "-${image_pid}" 2>/dev/null || true
+        wait "${image_pid}" 2>/dev/null || true
+    fi
+    if [[ -n "${create_pid}" ]]; then
+        if [[ "${exit_status}" == 130 || "${exit_status}" == 143 ]]; then
+            kill -TERM -- "-${create_pid}" 2>/dev/null || true
+        fi
+        join_cluster_creation || true
+    fi
     for forward_pid in "${api_forward_pid}" "${otlp_forward_pid}" "${api_b_forward_pid}" "${mcp_forward_pid}" "${mcp_b_forward_pid}" "${admin_mcp_forward_pid}" "${fixture_forward_pid}"; do
         if [[ -n "${forward_pid}" ]]; then
             kill "${forward_pid}" 2>/dev/null || true
@@ -219,6 +247,15 @@ export KUBECONFIG="${host_temporary_directory}/kubeconfig"
 export UMBOD_TEST_PERSONAL_CA="${host_temporary_directory}/ca.crt"
 export UMBOD_TEST_PERSONAL_PROXY_TOKENS="${host_temporary_directory}/proxy-tokens"
 
+prepare_image() {
+    docker "$@" &
+    image_pid=$!
+    local status=0
+    wait "${image_pid}" || status=$?
+    image_pid=""
+    return "${status}"
+}
+
 tag_runtime_image() {
     local source_image="$1" target_image="$2"
     if [[ "${image_mode}" == prebuilt ]]; then
@@ -228,10 +265,23 @@ tag_runtime_image() {
         fi
         temporary_images+=("${target_image}")
     fi
-    docker image tag "${source_image}" "${target_image}"
+    prepare_image image tag "${source_image}" "${target_image}"
+}
+
+create_cluster() {
+    set +m
+    local status=0 cancelled=false
+    trap 'cancelled=true' TERM
+    kind create cluster --name "${cluster_name}" --image "${UMBOD_KIND_NODE_IMAGE:-kindest/node:v1.32.2}" --wait 2m || status=$?
+    if [[ "${cancelled}" == true ]]; then status=143; fi
+    report_phase kind_create "${phase_started_ms}" "$(monotonic_ms)" "${status}"
+    return "${status}"
 }
 
 start_phase image_preparation
+set -m
+create_cluster &
+create_pid=$!
 if [[ "${UMBOD_TEST_CONTENT_BACKEND}" == "s3" ]]; then
     export UMBOD_TEST_S3_IMAGE="umbod-kind-s3:${image_tag}"
     case "$(docker info --format '{{.Architecture}}')" in
@@ -240,15 +290,15 @@ if [[ "${UMBOD_TEST_CONTENT_BACKEND}" == "s3" ]]; then
         *) printf '%s\n' 'Unsupported Docker architecture for the test S3 fixture' >&2; exit 1 ;;
     esac
     s3_fixture_image="cgr.dev/chainguard/minio@${s3_image_digest}"
-    docker pull "${s3_fixture_image}"
+    prepare_image pull "${s3_fixture_image}"
     tag_runtime_image "${s3_fixture_image}" "${UMBOD_TEST_S3_IMAGE}"
 fi
 
 images=("${core_repository}:${image_tag}" "${frontend_repository}:${image_tag}" "${connector_repository}:${image_tag}")
 if [[ "${image_mode}" == source ]]; then
-    docker build --tag "${images[0]}" --file "${app_directory}/api/Dockerfile" "${repository_directory}"
-    docker build --tag "${images[1]}" "${app_directory}/frontend"
-    docker build --tag "${images[2]}" "${script_directory}/connector"
+    prepare_image build --tag "${images[0]}" --file "${app_directory}/api/Dockerfile" "${repository_directory}"
+    prepare_image build --tag "${images[1]}" "${app_directory}/frontend"
+    prepare_image build --tag "${images[2]}" "${script_directory}/connector"
 else
     for image_index in "${!images[@]}"; do
         tag_runtime_image "${prebuilt_image_ids[image_index]}" "${images[image_index]}"
@@ -258,9 +308,9 @@ if [[ "${UMBOD_TEST_CONTENT_BACKEND}" == "s3" ]]; then
     images+=("${UMBOD_TEST_S3_IMAGE}")
 fi
 
-start_phase kind_create
-kind create cluster --name "${cluster_name}" --image "${UMBOD_KIND_NODE_IMAGE:-kindest/node:v1.32.2}" --wait 2m
-cluster_created=true
+start_phase ""
+join_cluster_creation
+set +m
 start_phase image_import
 kind load docker-image --name "${cluster_name}" "${images[@]}"
 

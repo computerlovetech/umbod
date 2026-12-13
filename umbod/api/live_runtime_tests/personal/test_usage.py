@@ -1,6 +1,5 @@
 import asyncio
 import os
-import ssl
 import time
 
 import httpx
@@ -45,18 +44,17 @@ async def exercise_usage(url: str, token: str) -> None:
             await client.get_prompt('personal_usage_missing_prompt', {})
 
 
-def test_running_mcp_activity_crosses_processes_without_crossing_users(runtime_endpoints: RuntimeEndpoints) -> None:
+def test_running_mcp_activity_crosses_processes_without_crossing_users(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
     member_token = os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']
     other_token = runtime_endpoints.bearer_token
     second_api = os.environ['UMBOD_TEST_API_B_BASE_URL']
-    tls = ssl.create_default_context(cafile=os.environ['UMBOD_TEST_PERSONAL_CA'])
-    with httpx.Client(timeout=30) as http, httpx.Client(
-        base_url=os.environ['UMBOD_TEST_PERSONAL_URL'], verify=tls, timeout=30, follow_redirects=False,
-    ) as identity:
+    with httpx.Client(timeout=30) as http:
         before = read_mcp_activity(http, runtime_endpoints.api_base_url, member_token)
         other_before = read_mcp_activity(http, runtime_endpoints.api_base_url, other_token)
         previous_browse_count = sum(tool.count for tool in before.top_tools if tool.tool_name == 'filesystem_browse')
-        authenticated_token = proxy_token(runtime_endpoints.mcp_url, member_token, identity)
+        authenticated_token = proxy_token(runtime_endpoints.mcp_url, member_token, personal_provider)
         asyncio.run(exercise_usage(runtime_endpoints.mcp_url, authenticated_token))
         deadline = time.monotonic() + 20
         observed = before
