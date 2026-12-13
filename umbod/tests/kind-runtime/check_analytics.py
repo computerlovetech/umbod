@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from umbod.config import load_server_app_config
+from umbod.config import AppConfig, load_server_app_config
 from umbod.core.telemetry.analytics import (
     DimensionFilter,
     InstanceScope,
@@ -20,11 +20,7 @@ from umbod.core.telemetry.analytics import (
 from umbod.infrastructure import create_configured_analytics_runtime
 
 
-async def verify_analytics() -> None:
-    config = load_server_app_config(".env")
-    analytics_path = Path(config.telemetry_analytics.sqlite_path).resolve()
-    application_path = Path(config.connector_store.sqlite_path).resolve()
-    assert analytics_path != application_path
+async def verify_log_counts(config: AppConfig) -> None:
     runtime = create_configured_analytics_runtime(config)
     try:
         await runtime.ensure_ready()
@@ -50,6 +46,14 @@ async def verify_analytics() -> None:
         assert (await reader.count_logs(owner_query)).rows == ()
     finally:
         await runtime.shutdown()
+
+
+def verify_analytics() -> None:
+    config = load_server_app_config(".env")
+    analytics_path = Path(config.telemetry_analytics.sqlite_path).resolve()
+    application_path = Path(config.connector_store.sqlite_path).resolve()
+    assert analytics_path != application_path
+    asyncio.run(verify_log_counts(config))
     archive = sqlite3.connect(analytics_path.as_uri() + "?mode=ro", uri=True)
     try:
         rows = archive.execute(
@@ -101,4 +105,4 @@ def run_backfill_commands(batch_id: int, environment: dict[str, str]) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(verify_analytics())
+    verify_analytics()
