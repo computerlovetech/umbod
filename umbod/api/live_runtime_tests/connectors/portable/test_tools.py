@@ -124,6 +124,20 @@ class PortableToolAccess:
             assert any(isinstance(content, TextContent) and content.text == "Hallo, world!" for content in result.content)
 
 
+def _issue_proxy_token(tls: ssl.SSLContext, url: str, bearer: str) -> str:
+    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity:
+        return proxy_token(url, bearer, identity)
+
+
+async def _proxy_tokens(tls: ssl.SSLContext, *requests: tuple[str, str]) -> tuple[str, ...]:
+    async with asyncio.TaskGroup() as group:
+        tokens = [
+            group.create_task(asyncio.to_thread(_issue_proxy_token, tls, url, bearer))
+            for url, bearer in requests
+        ]
+    return tuple(token.result() for token in tokens)
+
+
 def set_grant(client: httpx.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
     patch_connector_grants(client, "admin", {"capabilities": [{
         "connector_id": f"portable:{connector_id}", "capability_kind": "tool",
@@ -222,13 +236,16 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
     with (
         httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
         httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {editor_token}"}, timeout=30) as editor_api,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
+        author_token, draft_token, consumer_token, ungranted_token = await _proxy_tokens(
+            tls, (admin_url, admin_token), (admin_url, editor_token),
+            (public_url, admin_token), (public_url, member_token),
+        )
         async with (
-            mcp_client(admin_url, proxy_token(admin_url, admin_token, identity)) as author,
-            mcp_client(admin_url, proxy_token(admin_url, editor_token, identity)) as editor,
-            mcp_client(public_url, proxy_token(public_url, admin_token, identity)) as setup_consumer,
-            mcp_client(public_url, proxy_token(public_url, member_token, identity)) as ungranted,
+            mcp_client(admin_url, author_token) as author,
+            mcp_client(admin_url, draft_token) as editor,
+            mcp_client(public_url, consumer_token) as setup_consumer,
+            mcp_client(public_url, ungranted_token) as ungranted,
         ):
             checked(api.patch(_SETTINGS, json={"enabled": True}))
             try:
@@ -240,8 +257,8 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
                 connector_id = submitted.structured_content["connector_id"]
                 endpoint = f"{_CATALOG}/{connector_id}"
                 try:
-                    await _exercise_live_apply(api, editor_api, setup_consumer, ungranted, identity, public_url,
-                                               admin_token, connector_id, original, editor, source, exposure)
+                    await _exercise_live_apply(api, editor_api, setup_consumer, ungranted, public_url,
+                                               consumer_token, connector_id, original, editor, source, exposure)
                     repeated = await author.call_tool(_SUBMIT, original)
                     assert repeated.structured_content == submitted.structured_content
                     assert checked(api.get(f"{endpoint}/configuration"))["connector"]["name"] == "Hallo World revised"
@@ -254,7 +271,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
 
 async def _exercise_live_apply(
     api: httpx.Client, editor_api: httpx.Client, setup_consumer: Client[Any], ungranted: Client[Any],
-    identity: httpx.Client, public_url: str, admin_token: str, connector_id: str,
+    public_url: str, consumer_token: str, connector_id: str,
     original: dict[str, str], editor: Client[Any], source: str, exposure: str,
 ) -> None:
     endpoint = f"{_CATALOG}/{connector_id}"
@@ -282,7 +299,7 @@ async def _exercise_live_apply(
         }
 
     if exposure == "direct":
-        await _assert_direct_refresh(public_url, proxy_token(public_url, admin_token, identity), tool_name, ungranted, apply_candidate)
+        await _assert_direct_refresh(public_url, consumer_token, tool_name, ungranted, apply_candidate)
     else:
         apply_candidate()
         await _assert_search_refresh(access, tool_name)
@@ -360,17 +377,18 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
     with (
         httpx.Client(base_url=runtime_endpoints.api_base_url, headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as api,
         httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers={"Authorization": f"Bearer {admin_token}"}, timeout=30) as second_api,
-        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
     ):
+        second_url = os.environ["UMBOD_TEST_MCP_B_URL"]
+        author_token, editor_token, public_token, member_proxy_token, second_token = await _proxy_tokens(
+            tls, (admin_mcp_url, admin_token), (admin_mcp_url, other_admin_token),
+            (mcp_url, admin_token), (mcp_url, member_token), (second_url, admin_token),
+        )
         async with (
-            mcp_client(admin_mcp_url, proxy_token(admin_mcp_url, admin_token, identity)) as author,
-            mcp_client(admin_mcp_url, proxy_token(admin_mcp_url, other_admin_token, identity)) as draft_editor,
-            mcp_client(mcp_url, proxy_token(mcp_url, admin_token, identity)) as public_admin,
-            mcp_client(mcp_url, proxy_token(mcp_url, member_token, identity)) as member,
-            mcp_client(
-                os.environ["UMBOD_TEST_MCP_B_URL"],
-                proxy_token(os.environ["UMBOD_TEST_MCP_B_URL"], admin_token, identity),
-            ) as second_worker,
+            mcp_client(admin_mcp_url, author_token) as author,
+            mcp_client(admin_mcp_url, editor_token) as draft_editor,
+            mcp_client(mcp_url, public_token) as public_admin,
+            mcp_client(mcp_url, member_proxy_token) as member,
+            mcp_client(second_url, second_token) as second_worker,
         ):
             checked(api.patch(_SETTINGS, json={"enabled": True}))
             try:
@@ -388,6 +406,17 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
             second_worker_tools = PortableToolAccess(second_worker, exposure, connector_id)
             endpoint = f"{_CATALOG}/{connector_id}"
             tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
+
+            async def wait_on_both_workers(*, visible: bool) -> None:
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(admin_tools.wait_for_tool(tool_name, visible=visible))
+                    group.create_task(second_worker_tools.wait_for_tool(tool_name, visible=visible))
+
+            async def wait_for_description(description: str, query: str) -> None:
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(admin_tools.wait_for_capability_description(description, query))
+                    group.create_task(second_worker_tools.wait_for_capability_description(description, query))
+
             description_url = f"/api/admin/connector-capability-descriptions/portable/{connector_id}"
             description = checked(second_api.get(description_url))
             assert description["base_description"] == _BASE_CAPABILITY_DESCRIPTION
@@ -418,8 +447,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 armed = checked(api.get(f"{endpoint}/runtime"))
                 assert armed["published"] and armed["ready"] and armed["tools"][0]["enabled"]
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
-                await admin_tools.wait_for_tool(tool_name, visible=True)
-                await second_worker_tools.wait_for_tool(tool_name, visible=True)
+                await wait_on_both_workers(visible=True)
                 await second_worker_tools.assert_pinned_result(tool_name)
 
                 checked(api.patch(_SETTINGS, json={"enabled": True}))
@@ -475,14 +503,12 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                     listed = {tool.name: tool for tool in await second_worker.list_tools()}
                     assert listed[tool_name].description == "Return a greeting."
                 else:
-                    await admin_tools.wait_for_capability_description(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika")
-                    await second_worker_tools.wait_for_capability_description(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika")
+                    await wait_for_description(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika")
                     assert await member_tools.capability_description_visibility(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika") == (False, False)
                 restored = checked(second_api.put(description_url, json={"action": "clear", "expected_revision": 1}))
                 assert restored["effective_description"] == _BASE_CAPABILITY_DESCRIPTION
                 if exposure != "direct":
-                    await admin_tools.wait_for_capability_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
-                    await second_worker_tools.wait_for_capability_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
+                    await wait_for_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
                     assert await second_worker_tools.capability_description_visibility(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika") == (False, False)
 
                 proposal = {"configuration": {"mode": "offline"}}
@@ -497,27 +523,23 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 assert not_ready["published"] and not not_ready["ready"]
                 assert not_ready["diagnostic"] == "rejected"
                 await second_worker_tools.assert_denied(tool_name)
-                await admin_tools.wait_for_tool(tool_name, visible=False)
-                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+                await wait_on_both_workers(visible=False)
                 checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
                 await second_worker_tools.wait_for_tool(tool_name, visible=True)
 
                 checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "disabled"}]}))
                 await second_worker_tools.assert_denied(tool_name)
-                await admin_tools.wait_for_tool(tool_name, visible=False)
-                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+                await wait_on_both_workers(visible=False)
                 checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "enabled"}]}))
                 await admin_tools.wait_for_tool(tool_name, visible=True)
 
                 checked(api.delete(f"{endpoint}/publication"))
                 await second_worker_tools.assert_denied(tool_name)
-                await admin_tools.wait_for_tool(tool_name, visible=False)
-                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+                await wait_on_both_workers(visible=False)
                 checked(api.put(f"{endpoint}/publication"))
                 republished = checked(api.get(f"{endpoint}/runtime"))
                 assert republished["tools"][0]["enabled"] is True
-                await admin_tools.wait_for_tool(tool_name, visible=True)
-                await second_worker_tools.wait_for_tool(tool_name, visible=True)
+                await wait_on_both_workers(visible=True)
 
                 set_connector_grant(api, connector_id, "enabled")
                 set_grant(api, connector_id, "disabled")
@@ -527,8 +549,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 await second_worker_tools.assert_pinned_result(tool_name)
                 set_connector_grant(api, connector_id, "disabled")
                 await second_worker_tools.assert_denied(tool_name)
-                await admin_tools.wait_for_tool(tool_name, visible=False)
-                await second_worker_tools.wait_for_tool(tool_name, visible=False)
+                await wait_on_both_workers(visible=False)
             finally:
                 set_grant(api, connector_id, "disabled")
                 set_connector_grant(api, connector_id, "disabled")
