@@ -81,7 +81,7 @@ start_phase() {
 }
 
 run_pytest() {
-    (cd "${app_directory}/api" && uv run --locked pytest --durations=10 "$@")
+    (cd "${app_directory}/api" && uv run --locked pytest --durations=10 -n 0 --tb=short -m "live_$1" live_runtime_tests)
 }
 
 api_b_forward_pid=""
@@ -315,7 +315,7 @@ done
 start_phase development_bootstrap
 python3 "${script_directory}/bootstrap.py"
 start_phase "pytest_development"
-run_pytest live_runtime_tests --ignore=live_runtime_tests/test_running_personal_usage.py --ignore=live_runtime_tests/test_running_personal_mcp_execution.py --ignore=live_runtime_tests/test_running_personal_oauth_setup.py --ignore=live_runtime_tests/test_running_personal_oauth_policy.py --ignore=live_runtime_tests/test_running_personal_tools_policy.py --ignore=live_runtime_tests/test_running_user_catalogue.py --ignore=live_runtime_tests/test_running_user_profile.py --ignore=live_runtime_tests/test_running_filesystem.py --ignore=live_runtime_tests/test_running_filesystem_uploads.py --ignore=live_runtime_tests/test_running_filesystem_homes.py --ignore=live_runtime_tests/test_running_filesystem_s3.py --ignore=live_runtime_tests/test_running_provider_group_mappings.py --ignore=live_runtime_tests/test_running_portable_connector_drafts.py --ignore=live_runtime_tests/test_running_portable_tools.py --ignore=live_runtime_tests/test_running_skill_sources.py
+run_pytest development
 start_phase development_checks
 kubectl --context "${kube_context}" logs deployment/umbod-core --container api \
     | python3 "${script_directory}/check_telemetry_logs.py"
@@ -370,7 +370,7 @@ for attempt in $(seq 1 60); do
     sleep 1
 done
 start_phase "pytest_unmapped_identity"
-run_pytest -n 0 --tb=short live_runtime_tests/test_running_provider_group_mappings.py live_runtime_tests/test_running_portable_connector_drafts.py live_runtime_tests/test_running_agent_tokens.py live_runtime_tests/test_running_skill_sources.py
+run_pytest unmapped_identity
 bootstrap_signed_identity() {
     (cd "${app_directory}/api" && uv run --locked python -c '
 import os
@@ -389,7 +389,7 @@ bootstrap["seed_signed_group_mappings"](os.environ["UMBOD_TEST_API_BASE_URL"])
 start_phase signed_identity_bootstrap
 bootstrap_signed_identity all
 start_phase "pytest_signed_identity"
-run_pytest -n 0 --tb=short live_runtime_tests/test_running_personal_usage.py live_runtime_tests/test_running_mcp_administrator_hosting.py live_runtime_tests/test_running_user_profile.py live_runtime_tests/test_running_personal_access_tokens.py live_runtime_tests/test_running_personal_mcp_execution.py live_runtime_tests/test_running_portable_tools.py live_runtime_tests/test_running_personal_oauth_setup.py live_runtime_tests/test_running_personal_oauth_policy.py live_runtime_tests/test_running_personal_tools_policy.py live_runtime_tests/test_running_user_catalogue.py live_runtime_tests/test_running_filesystem.py live_runtime_tests/test_running_filesystem_uploads.py live_runtime_tests/test_running_filesystem_homes.py live_runtime_tests/test_running_filesystem_sharing.py live_runtime_tests/test_running_filesystem_s3.py live_runtime_tests/test_running_identity_directory.py
+run_pytest signed_identity
 check_core_logs() {
     local container_name
     for container_name in api api-b mcp mcp-b; do
@@ -441,7 +441,7 @@ for exposure in gateway codemode; do
     start_phase "${exposure}_bootstrap"
     bootstrap_signed_identity mappings
     start_phase "${exposure}_pytest"
-    UMBOD_TEST_PORTABLE_EXPOSURE="${exposure}" run_pytest -n 0 --tb=short live_runtime_tests/test_running_portable_tools.py
+    UMBOD_TEST_PORTABLE_EXPOSURE="${exposure}" run_pytest "${exposure}"
     start_phase "${exposure}_checks"
     check_core_logs
 done

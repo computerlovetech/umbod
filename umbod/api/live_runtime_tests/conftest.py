@@ -1,23 +1,27 @@
 import os
-from dataclasses import dataclass, field
 
 import pytest
 
-from umbod.config import defaults
+from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 
-@pytest.fixture
-def filesystem_preview_max_bytes() -> int:
-    return int(os.environ.get("UMBOD_TEST_FILESYSTEM_PREVIEW_MAX_BYTES", str(defaults.FILESYSTEM_PREVIEW_MAX_BYTES)))
+RUNTIME_STAGES = {
+    "live_development": "Development identity",
+    "live_unmapped_identity": "Signed identity before group mappings are seeded",
+    "live_signed_identity": "Signed identity with group mappings and flat tool exposure",
+    "live_gateway": "Signed identity with gateway tool exposure",
+    "live_codemode": "Signed identity with codemode tool exposure",
+}
 
 
-@dataclass(frozen=True)
-class RuntimeEndpoints:
-    api_base_url: str
-    otlp_base_url: str
-    mcp_url: str
-    admin_mcp_url: str
-    bearer_token: str = field(repr=False)
+def pytest_configure(config: pytest.Config) -> None:
+    for marker, description in RUNTIME_STAGES.items():
+        config.addinivalue_line("markers", f"{marker}: {description}")
+
+
+def pytest_itemcollected(item: pytest.Item) -> None:
+    if not any(mark.name in RUNTIME_STAGES for mark in item.iter_markers()):
+        raise pytest.UsageError(f"{item.nodeid} needs a live runtime stage marker")
 
 
 @pytest.fixture(scope="session")

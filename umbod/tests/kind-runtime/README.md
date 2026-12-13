@@ -21,14 +21,15 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 
 # Verification boundaries
 
+- [Live test stages](../../api/live_runtime_tests/conftest.py) — Required pytest markers select feature tests for each identity and tool exposure stage.
 - [Wall-time profiling](./run.sh) — Each run reports phase wall time and slow pytest cases; `--fast-readiness` compares shorter test-only readiness intervals.
 
 - [Repository runtime verification instructions](../../../AGENTS.md#apimcp-runtime) — Kind is required for API and MCP application changes.
 - [Test-only values](./values.yaml) — Fixtures, SDK credentials and bootstrap scripts stay outside published charts and application images.
-- [Upload and preview live coverage](../../api/live_runtime_tests/test_running_filesystem_uploads.py) — Shared browser/MCP preview configuration, read boundaries and unrestricted full downloads.
-- [Personal OAuth setup live coverage](../../api/live_runtime_tests/test_running_personal_oauth_setup.py) — Endpoint access, metadata-only readiness, and automatic client proposals.
+- [Upload and preview live coverage](../../api/live_runtime_tests/filesystem/test_uploads.py) — Shared browser/MCP preview configuration, read boundaries and unrestricted full downloads.
+- [Personal OAuth setup live coverage](../../api/live_runtime_tests/personal/test_oauth_setup.py) — Endpoint access, metadata-only readiness, and automatic client proposals.
 - [Private MCP fixture run](./run.sh) — From the repo root: `UMBOD_TEST_MCP_PRIVATE_NETWORK=true bash umbod/tests/kind-runtime/run.sh` exercises the RFC1918 fixture alias.
-- [Personal OAuth execution live coverage](../../api/live_runtime_tests/test_running_personal_mcp_execution.py) — Shared confidential registrations and owner isolation across workers.
-- [S3 live coverage](../../api/live_runtime_tests/test_running_filesystem_s3.py) — Real-network multipart, publication, worker independence and immutable object checks.
-- [Administrator MCP live coverage](../../api/live_runtime_tests/test_running_mcp_administrator_hosting.py) — Verified admin success, public exclusion and member denial; UMBOD_TEST_ADMIN_MCP_URL overrides the default separate endpoint.
-- [Analytics live coverage](../../api/live_runtime_tests/test_running_telemetry_analytics.py) — Administrator HTTP counts over ingested logs, exact filters, grouping and UTC buckets.
+- [Personal OAuth execution live coverage](../../api/live_runtime_tests/personal/test_mcp_execution.py) — Shared confidential registrations and owner isolation across workers.
+- [S3 live coverage](../../api/live_runtime_tests/filesystem/test_s3.py) — Real-network multipart, publication, worker independence and immutable object checks.
+- [Administrator MCP live coverage](../../api/live_runtime_tests/mcp/test_administrator_hosting.py) — Verified admin success, public exclusion and member denial; UMBOD_TEST_ADMIN_MCP_URL overrides the default separate endpoint.
+- [Analytics live coverage](../../api/live_runtime_tests/telemetry/test_telemetry_analytics.py) — Administrator HTTP counts over ingested logs, exact filters, grouping and UTC buckets.
