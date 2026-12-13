@@ -1,9 +1,11 @@
 import asyncio
 import json
+import os
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from umbod.config import load_server_app_config
 from umbod.core.telemetry.analytics import (
@@ -75,9 +77,20 @@ async def verify_analytics() -> None:
 
 
 def verify_backfill(archive: sqlite3.Connection, batch_id: int) -> None:
+    with TemporaryDirectory(prefix="umbod-backfill-") as cache:
+        environment = dict(os.environ, PYTHONPYCACHEPREFIX=cache)
+        environment.pop("PYTHONDONTWRITEBYTECODE", None)
+        run_backfill_commands(batch_id, environment)
+    assert archive.execute(
+        "SELECT event_name, activity_kind, raw_record_index FROM analytics_logs WHERE raw_batch_id = ?",
+        (batch_id,),
+    ).fetchall() == [("codex.skill_invocation", "skill_activation", 0)]
+
+
+def run_backfill_commands(batch_id: int, environment: dict[str, str]) -> None:
     command = ("umbod", "telemetry", "backfill", "--batch-id", str(batch_id))
     for mode, arguments in (("Preview", command), ("Apply", (*command, "--apply")), ("Apply", (*command, "--apply"))):
-        completed = subprocess.run(arguments, capture_output=True, text=True, timeout=20)
+        completed = subprocess.run(arguments, env=environment, capture_output=True, text=True, timeout=20)
         output = completed.stdout + completed.stderr
         selected_batch = f"{mode}: selected 1 batch(es)." in output
         assert completed.returncode == 0, (
@@ -85,10 +98,6 @@ def verify_backfill(archive: sqlite3.Connection, batch_id: int) -> None:
         )
         assert f"{mode} complete: 1 batch(es)." in output
         assert "runtime-fixture-skill" not in output and "skill.name" not in output
-    assert archive.execute(
-        "SELECT event_name, activity_kind, raw_record_index FROM analytics_logs WHERE raw_batch_id = ?",
-        (batch_id,),
-    ).fetchall() == [("codex.skill_invocation", "skill_activation", 0)]
 
 
 if __name__ == "__main__":
