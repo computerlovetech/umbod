@@ -1,5 +1,3 @@
-import os
-import ssl
 from uuid import uuid4
 
 import httpx
@@ -39,13 +37,11 @@ def test_check_access_reports_oauth_with_anonymous_initialization_rejected(runti
 ])
 def test_unsaved_discovery_reads_metadata_without_registration_or_inventory_changes(
     runtime_endpoints: RuntimeEndpoints, metadata_mode: str, automatic_registration: str,
-    methods: list[str], proposal_kind: str, proposal_method: str,
+    methods: list[str], proposal_kind: str, proposal_method: str, personal_provider: httpx.Client,
 ) -> None:
-    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    provider = personal_provider
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client, httpx.Client(
-        base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30,
-    ) as provider:
+    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
         before_inventory = {connector["connector_id"] for connector in client.get("/api/admin/connectors/mcp").json()["connectors"]}
         changed = provider.post("/control", json={"owner": "metadata", "mode": metadata_mode})
         assert changed.status_code == 200
@@ -78,12 +74,12 @@ def test_unsaved_discovery_reads_metadata_without_registration_or_inventory_chan
             assert provider.post("/control", json={"owner": "metadata", "mode": "normal"}).status_code == 200
 
 
-def test_default_scopes_are_approved_and_validated_before_publication_without_login(runtime_endpoints: RuntimeEndpoints) -> None:
-    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+def test_default_scopes_are_approved_and_validated_before_publication_without_login(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
+    provider = personal_provider
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client, httpx.Client(
-        base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30,
-    ) as provider:
+    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Controlled setup validation",
@@ -123,9 +119,10 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
             })
             assert approved.status_code == 200
             assert client.get(policy_url).json()["client"] == {"kind": "dynamic_public", "approved_issuers": [ISSUER]}
-            assert client.get(setup).json()["state"]["status"] == "required"
+            required = client.get(setup).json()
+            assert required["state"]["status"] == "required"
             assert client.put(admin + "/publication").status_code == 409
-            validated = client.post(setup + "/validation", json={"expected_revision": client.get(setup).json()["revision"]})
+            validated = client.post(setup + "/validation", json={"expected_revision": required["revision"]})
             assert validated.status_code == 200
             assert validated.json()["state"]["status"] == "validated"
             assert validated.json()["state"]["result"]["scope_source"] == "not_checked"

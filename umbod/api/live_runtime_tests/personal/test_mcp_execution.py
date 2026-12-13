@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from collections.abc import Iterator
 import json
 import os
-import ssl
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -28,10 +27,13 @@ def contract(connector_id: str, name: str) -> dict[str, Any]:
 
 @contextmanager
 def personal_clients(
-    endpoints: RuntimeEndpoints, client_configuration: dict[str, Any] | None = None,
-) -> Iterator[tuple[httpx.Client, httpx.Client, httpx.Client, str]]:
-    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx.Client(base_url=endpoints.api_base_url, headers={"Authorization": f"Bearer {endpoints.bearer_token}"}, timeout=90) as alice, httpx.Client(base_url=endpoints.api_base_url, headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}, timeout=90) as bob, httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30, follow_redirects=False) as fixture:
+    endpoints: RuntimeEndpoints, fixture: httpx.Client, client_configuration: dict[str, Any] | None = None,
+) -> Iterator[tuple[httpx.Client, httpx.Client, str]]:
+    with httpx.Client(
+        base_url=endpoints.api_base_url, headers={"Authorization": f"Bearer {endpoints.bearer_token}"}, timeout=90,
+    ) as alice, httpx.Client(
+        base_url=endpoints.api_base_url, headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}, timeout=90,
+    ) as bob:
         created = checked(alice.post("/api/admin/connectors/mcp/personal-oauth", json={"metadata": {"display_name": "Controlled personal runtime", "capability_description": "Controlled TLS interoperability", "public_path": "/mcp/proxies/runtime-" + uuid4().hex[:20]}, "configuration": {"endpoint_url": ISSUER + "/mcp", "oauth_configuration": {"requested_scopes": ["read"], "client": client_configuration if client_configuration is not None else {"kind": "preconfigured_public", "issuer_url": ISSUER, "client_id": "kind-personal-client"}}}}), 201)
         connector_id = created["connector_id"]
         admin = f"/api/admin/connectors/mcp/{connector_id}"
@@ -43,10 +45,12 @@ def personal_clients(
             for client in (alice, bob):
                 checked(client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}))
             assert checked(fixture.get("/control")) == before
-            yield alice, bob, fixture, connector_id
+            yield alice, bob, connector_id
         finally:
-            grant(alice, connector_id, "disabled")
-            grant(alice, connector_id, "disabled", connector=True)
+            patch_connector_grants(alice, "admin", {
+                "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
+                "capabilities": tool_grants(connector_id, "disabled"),
+            })
             checked(alice.delete(admin + "/publication"))
             checked(alice.delete(admin), 204)
 
@@ -59,8 +63,15 @@ def validate_setup(client: httpx.Client, connector_id: str) -> None:
     assert result["state"]["result"]["returned_scopes"] == []
 
 
+def tool_grants(connector_id: str, status: str) -> list[dict[str, str]]:
+    return [
+        {"connector_id": connector_id, "capability_kind": "tool", "capability_key": name, "permission_status": status}
+        for name in ("echo_owner", "exclusive_alice")
+    ]
+
+
 def grant(client: httpx.Client, connector_id: str, status: str, connector: bool = False) -> None:
-    body = {"connectors": [{"connector_id": connector_id, "permission_status": status}]} if connector else {"capabilities": [{"connector_id": connector_id, "capability_kind": "tool", "capability_key": name, "permission_status": status} for name in ("echo_owner", "exclusive_alice")]}
+    body = {"connectors": [{"connector_id": connector_id, "permission_status": status}]} if connector else {"capabilities": tool_grants(connector_id, status)}
     patch_connector_grants(client, "admin", body)
 
 
@@ -253,19 +264,22 @@ async def assert_legacy_policy_is_metadata(
     await assert_private_inventory(b, "bob", ("echo_owner",))
 
 
-def public_callback(endpoints: RuntimeEndpoints, path: str, query: str) -> httpx.Response:
-    return httpx.get(endpoints.api_base_url + path + "?" + query, follow_redirects=False, timeout=30)
+def public_callback(client: httpx.Client, path: str, query: str) -> httpx.Response:
+    client.cookies.clear()
+    return client.get(path + "?" + query)
 
 
 @pytest.mark.parametrize("metadata_mode", ("issuer_omitted", "issuer_false"))
 def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
-    runtime_endpoints: RuntimeEndpoints, metadata_mode: str,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, metadata_mode: str,
 ) -> None:
-    with personal_clients(runtime_endpoints) as (alice, _, fixture, connector_id):
-        checked(fixture.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
+    fixture = personal_provider
+    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id), httpx.Client(
+        base_url=runtime_endpoints.api_base_url, follow_redirects=False, timeout=30,
+    ) as anonymous:
+        before = checked(fixture.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
         try:
             personal = f"/api/me/connectors/mcp/{connector_id}"
-            before = checked(fixture.get("/control"))
             started = checked(alice.post(personal + "/oauth/attempts", json={}), 201)
             authorization = urlsplit(started["authorization_url"])
             expected_path = "/api/oauth/downstream-mcp/callback/issuer/" + hashlib.sha256(ISSUER.encode("utf-8")).hexdigest()
@@ -278,16 +292,16 @@ def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
             attempt_url = personal + "/oauth/attempts/" + started["attempt_id"]
             wrong_paths = ("/api/oauth/downstream-mcp/callback", "/api/oauth/downstream-mcp/callback/issuer/" + "0" * 64)
             for wrong_path in wrong_paths:
-                assert public_callback(runtime_endpoints, wrong_path, callback.query).status_code == 400
+                assert public_callback(anonymous, wrong_path, callback.query).status_code == 400
                 assert checked(alice.get(attempt_url))["status"] == "pending"
-            assert public_callback(runtime_endpoints, callback.path, callback.query + "&iss=" + ISSUER + "/").status_code == 400
+            assert public_callback(anonymous, callback.path, callback.query + "&iss=" + ISSUER + "/").status_code == 400
             assert checked(alice.get(attempt_url))["status"] == "pending"
             assert checked(fixture.get("/control"))["exchanges"] == before["exchanges"]
-            assert public_callback(runtime_endpoints, callback.path, callback.query).status_code == 200
+            assert public_callback(anonymous, callback.path, callback.query).status_code == 200
             assert checked(alice.get(attempt_url))["status"] == "completed"
             assert checked(alice.get(personal + "/authorization"))["state"] == "authorized"
             assert checked(fixture.get("/control"))["exchanges"] == before["exchanges"] + 1
-            assert public_callback(runtime_endpoints, callback.path, callback.query).status_code == 400
+            assert public_callback(anonymous, callback.path, callback.query).status_code == 400
             assert checked(fixture.get("/control"))["exchanges"] == before["exchanges"] + 1
             checked(alice.post(personal + "/authorization/refresh", json={}))
             assert checked(fixture.get("/control"))["refreshes"] == before["refreshes"] + 1
@@ -297,9 +311,10 @@ def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
 
 @pytest.mark.parametrize("mode,status", (("refresh_denied", 409), ("refresh_uncertain", 503)))
 def test_failed_refresh_requires_reconnect_without_provider_replay(
-    runtime_endpoints: RuntimeEndpoints, mode: str, status: int,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, mode: str, status: int,
 ) -> None:
-    with personal_clients(runtime_endpoints) as (alice, _, fixture, connector_id):
+    fixture = personal_provider
+    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id):
         try:
             checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
             authorize(alice, fixture, connector_id, "alice")
@@ -330,18 +345,17 @@ def test_failed_refresh_requires_reconnect_without_provider_replay(
     ("confidential_post", "client_secret_post"),
 ])
 async def test_dynamic_confidential_registration_is_shared_across_users_and_workers(
-    runtime_endpoints: RuntimeEndpoints, metadata_mode: str, method: str,
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client, metadata_mode: str, method: str,
 ) -> None:
-    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    fixture = personal_provider
     configuration = {"kind": "dynamic_confidential", "approved_issuers": [ISSUER], "token_endpoint_auth_method": method}
-    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as provider:
-        checked(provider.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
+    with httpx.Client(
+        base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"],
+        headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=90,
+    ) as alice_worker_b:
+        initial = checked(fixture.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
         try:
-            initial = checked(provider.get("/control"))
-            with personal_clients(runtime_endpoints, configuration) as (alice, bob, fixture, connector_id), httpx.Client(
-                base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"],
-                headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=90,
-            ) as alice_worker_b:
+            with personal_clients(runtime_endpoints, fixture, configuration) as (alice, bob, connector_id):
                 assert checked(fixture.get("/control")) == initial
                 personal = f"/api/me/connectors/mcp/{connector_id}"
                 policy = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"))
@@ -356,6 +370,8 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                 assert checked(fixture.get("/control"))["registrations"] == after_alice["registrations"]
                 discover(bob, connector_id)
                 bob_selection = checked(bob.get(personal))
+                alice_token = proxy_token(os.environ["UMBOD_TEST_MCP_B_URL"], runtime_endpoints.bearer_token, fixture)
+                bob_token = proxy_token(runtime_endpoints.mcp_url, os.environ["UMBOD_TEST_BEARER_TOKEN_B"], fixture)
                 for _ in range(100):
                     if checked(alice.get(personal + "/authorization"))["state"] == "expired":
                         break
@@ -372,8 +388,6 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                 assert after_refresh["registrations"] == after_alice["registrations"]
                 assert after_refresh["exchanges"] == before_refresh["exchanges"]
                 discover(alice, connector_id)
-                alice_token = proxy_token(os.environ["UMBOD_TEST_MCP_B_URL"], runtime_endpoints.bearer_token, fixture)
-                bob_token = proxy_token(runtime_endpoints.mcp_url, os.environ["UMBOD_TEST_BEARER_TOKEN_B"], fixture)
                 async with mcp_client(os.environ["UMBOD_TEST_MCP_B_URL"], alice_token) as a, mcp_client(runtime_endpoints.mcp_url, bob_token) as b:
                     name = await find_tool(a, "echo_owner")
                     assert await find_tool(b, "echo_owner") == name
@@ -401,17 +415,20 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                     checked(response)
                     assert "kind-personal-dcr-secret-" not in response.text
         finally:
-            checked(provider.post("/control", json={"owner": "alice", "mode": "normal"}))
-            checked(provider.post("/control", json={"owner": "metadata", "mode": "normal"}))
+            checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
+            checked(fixture.post("/control", json={"owner": "metadata", "mode": "normal"}))
 
 
 @pytest.mark.asyncio
-async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(runtime_endpoints: RuntimeEndpoints) -> None:
+async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
+    runtime_endpoints: RuntimeEndpoints, personal_provider: httpx.Client,
+) -> None:
     unauthorized_connectors = await asyncio.to_thread(
         httpx.get, runtime_endpoints.api_base_url + "/api/me/connectors/mcp",
     )
     assert unauthorized_connectors.status_code == 401
-    with personal_clients(runtime_endpoints) as (alice, bob, fixture, connector_id):
+    fixture = personal_provider
+    with personal_clients(runtime_endpoints, fixture) as (alice, bob, connector_id):
         initial_counters = checked(fixture.get("/control"))
         health_url = f"/api/me/connectors/mcp/{connector_id}/authorization"
         assert checked(alice.get(health_url)) == {"state": "not_authorized"}
