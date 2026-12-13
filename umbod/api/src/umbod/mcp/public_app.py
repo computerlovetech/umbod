@@ -65,8 +65,7 @@ from umbod_sdk.connectors.discovery import load_connector_plugins
 from umbod.mcp.agent_instructions import register_agent_instructions
 from umbod.mcp.agent_behaviour.composition import register_configured_agent_behaviour
 from umbod.mcp.agent_behaviour.reservations import ensure_connector_tool_name_available
-from umbod.mcp.connector_setup_contracts import CONNECTOR_SETUP_TOOL_NAMES
-from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES, PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_CHANGE_TOOL_NAMES
 from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.connectors.portable.execution import PortableToolExecution, PortableToolRuntimePool
@@ -77,7 +76,7 @@ from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.runtime_projection import DatabasePortableToolProjection
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
-from umbod.mcp.administrator.composition import register_configured_administrator_tools
+from umbod.hosting.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport, McpTransportAuthentication, UnauthenticatedMcpTransport, configured_mcp_transport_authentication, fastmcp_authentication_provider
 from umbod.core.agent_tokens import create_agent_credential_verifier
 from umbod.core.permissions.factories import create_group_instance_permission_reader
@@ -186,11 +185,9 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
 
     draft_validation: PortableDraftValidationRuntime | None = None
     shared_administrator = settings.mcp_administrator.hosting == 'shared'
-    reserved_builtin_names = PORTABLE_DRAFT_TOOL_NAMES if (
-        shared_administrator and settings.feature_toggles.mcp_administrator_enabled and auth_provider is not None
+    reserved_builtin_names = ADMINISTRATOR_SENSITIVE_TOOL_NAMES if (
+        shared_administrator and settings.feature_toggles.mcp_administrator_enabled
     ) else PORTABLE_DRAFT_CHANGE_TOOL_NAMES
-    if settings.mcp.packaged_local_mode:
-        reserved_builtin_names |= CONNECTOR_SETUP_TOOL_NAMES
 
     @asynccontextmanager
     async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, object]]:
@@ -198,7 +195,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
             if portable_pool is not None:
                 await stack.enter_async_context(portable_pool.lifespan())
             if draft_validation is not None:
-                await stack.enter_async_context(draft_validation.lifespan(True))
+                await stack.enter_async_context(draft_validation.lifespan(auth_provider is not None))
             yield {}
 
     middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, time.monotonic, telemetry.application_failures), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=reserved_builtin_names)]

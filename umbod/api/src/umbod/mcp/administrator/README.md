@@ -1,13 +1,11 @@
 ---
 type: Software Module
 title: Administrator MCP boundary
-description: Shared administrator tool composition and the dedicated administrator HTTP application.
+description: Shared administrator tool composition, authorization and operation contracts.
 ---
 
 # Files
 
-- [config.py](./config.py) — Administrator listener settings and reserved port validation.
-- [application.py](./application.py) — Dedicated MCP and HTTP factories.
 - [composition.py](./composition.py) — Administrator tools, request-scoped public MCP registry access and portable authoring for both hosting modes.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.

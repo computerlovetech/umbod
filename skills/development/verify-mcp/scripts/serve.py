@@ -81,7 +81,7 @@ from umbod.core.publishing.factories import create_connector_publishing_store  #
 from umbod.core.system_settings import create_system_settings_service_with_defaults  # noqa: E402
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings  # noqa: E402
 from umbod.logging import create_application_failure_signal  # noqa: E402
-from umbod.mcp.administrator.application import build_administrator_mcp  # noqa: E402
+from umbod.hosting.administrator import build_administrator_mcp  # noqa: E402
 from umbod.mcp.agent_behaviour.composition import register_agent_behaviour  # noqa: E402
 from umbod.mcp.listeners import create_mcp_signals  # noqa: E402
 from umbod.mcp.logging import McpAuditRecorder  # noqa: E402

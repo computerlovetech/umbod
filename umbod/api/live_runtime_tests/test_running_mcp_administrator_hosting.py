@@ -23,6 +23,51 @@ ADMINISTRATOR_REQUESTS = {
 
 
 @pytest.mark.asyncio
+async def test_another_administrator_can_review_and_register_downstream_setup(runtime_endpoints: RuntimeEndpoints) -> None:
+    if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
+        pytest.skip("Requires the verified-user runtime stage")
+    url = runtime_endpoints.admin_mcp_url
+    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    with httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
+        token = proxy_token(url, runtime_endpoints.bearer_token, identity)
+        async with mcp_client(url, token) as author:
+            metadata = {
+                "display_name": "Review test", "capability_description": "Review handoff",
+                "tool_name_prefix": "reviewtest", "public_path": f"/mcp/proxies/review-{uuid4().hex}",
+            }
+            endpoint = "https://review.example/mcp"
+            prepared = await author.call_tool("connector_prepare_setup", {"request": {
+                "operation": "prepare_downstream_mcp", "endpoint_url": endpoint, **metadata, "idempotency_key": str(uuid4()),
+            }})
+            assert prepared.structured_content is not None
+            proposal = prepared.structured_content["result"]
+            setup_id = proposal["setup_id"]
+            origin = proposal["review_url"].removesuffix(f"/setup/mcp/{setup_id}")
+            headers = {
+                "Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}', "Origin": origin,
+                "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
+            }
+            path = "/api/admin/connectors/mcp"
+            with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+                review = browser.get(f"{path}/setup/{setup_id}").raise_for_status().json()
+                assert review["endpoint_url"] == endpoint
+                created = browser.post(f"{path}/personal-oauth", headers={"X-Umbod-Setup-Id": setup_id}, json={
+                    "metadata": metadata, "configuration": {"endpoint_url": endpoint},
+                }).raise_for_status().json()
+                connector_id = created["connector_id"]
+                try:
+                    assert created["publication_status"] == "unpublished"
+                    status = await author.call_tool("connector_get_setup_status", {"request": {
+                        "operation": "read_setup", "setup_id": setup_id,
+                    }})
+                    assert status.structured_content is not None
+                    assert status.structured_content["result"]["status"] == "registered"
+                    assert status.structured_content["result"]["connector_id"] == connector_id
+                finally:
+                    browser.delete(f"{path}/{connector_id}").raise_for_status()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", sorted(ADMINISTRATOR_REQUESTS))
 async def test_verified_administrator_tools_remain_authorized_only_on_administrator_endpoint(
     runtime_endpoints: RuntimeEndpoints, tool_name: str,
@@ -32,7 +77,7 @@ async def test_verified_administrator_tools_remain_authorized_only_on_administra
         pytest.skip("Requires the verified-user runtime stage")
     request = ADMINISTRATOR_REQUESTS[tool_name]
     arguments: dict[str, Any] = {"request": request}
-    administrator_tools = set(ADMINISTRATOR_REQUESTS)
+    administrator_tools = set(ADMINISTRATOR_REQUESTS) | {"connector_prepare_setup", "connector_get_setup_status"}
     context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     with httpx.Client(
         base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30,

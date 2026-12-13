@@ -16,6 +16,7 @@ description: "Operator settings, validation and conversion into runtime applicat
 - [group_membership.py](./group_membership.py) — Loads provider mapping rules and registered Umbod group IDs for caller resolution.
 - [identity_policy.py](./identity_policy.py) — Shared local identity eligibility and filesystem managed-issuer selection.
 - [inspection.py](./inspection.py) — Redacted inspection.
+- [mcp_administrator.py](./mcp_administrator.py) — Administrator listener settings and reserved port validation.
 - [operator.py](./operator.py) — Operator settings, validated preview byte limits, public collector URLs and fail-closed filesystem backend combinations.
 - [personal_connection_policy.py](./personal_connection_policy.py) — Personal identity and OAuth policy resolution.
 - [secret_derivation.py](./secret_derivation.py) — Secret derivation.

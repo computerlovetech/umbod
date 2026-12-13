@@ -1,17 +1,15 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from functools import partial
 from secrets import token_urlsafe
 from time import time
 from uuid import UUID
 
 from fastmcp import FastMCP
-from fastmcp.server.dependencies import get_access_token
 
-from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
-from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.activation.factories import create_capability_activation_store
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import CallerContext
 from umbod.core.administrator import (
     AdministratorAccess,
     AdministratorChanges,
@@ -41,9 +39,8 @@ from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCa
 from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
-from umbod.core.connectors.portable.drafts import DatabaseDraftStore, PortableConnectorDrafts
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration
-from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL_EXPOSURE_MODES
 from umbod.core.connectors.portable.managed.factory import create_managed_portable_administration
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
@@ -69,23 +66,19 @@ from umbod.core.permissions.composition import (
     compose_native_permission_catalog,
 )
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.persistence import Database, PersistenceRuntime
+from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.signals import SignalPublisher
-from umbod.core.system_settings import create_system_settings_service_with_defaults
 from umbod.infrastructure import (
     create_filesystem_namespace_management, open_official_mcp_registry, open_portable_draft_validator,
 )
 from umbod.portable_runtime import open_admin_portable_runtime
 from umbod.config.connector_encryption import ConnectorCiphers
-from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.elicitation import McpConfirmation
-from umbod.mcp.portable_draft_contracts import STANDARD_SUBMISSION
-from umbod.mcp.portable_drafts import PortableDraftAccess, PortableDraftValidationRuntime, register_portable_drafts
-from umbod.mcp.connector_setup import register_connector_setup
+from umbod.mcp.portable_drafts import PortableDraftAccess, PortableDraftSettings, PortableDraftValidationRuntime, register_portable_drafts
+from umbod.mcp.connector_setup import ConnectorAuthoringVisibility, register_connector_setup
 from umbod.mcp.connector_setup_operations import ConnectorSetupOperations
-from umbod.mcp.portable_setup_submission import local_submission_presentation
-from umbod.mcp.settings import MCPAppSettings
+from umbod.mcp.portable_setup_submission import submission_presentation
 from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.tools import McpObservedToolRegistrar
 
@@ -95,6 +88,16 @@ from .group_operations import AdministratorGroupOperations
 from .operation_facade import AdministratorOperationFacade
 from .portable import PortableOperations
 from .operation_registration import register_administrator_operation_tools
+
+
+@dataclass(frozen=True)
+class AdministratorIdentityPolicy:
+    membership_claim: str
+    required_membership: str
+    directory_issuer: str
+    permission_group_claim: str
+    filesystem_issuer: str
+    resolve_author: Callable[[CallerContext], AdministratorDraftAuthor]
 
 
 class _PublicMcpRegistry:
@@ -146,55 +149,24 @@ def _build_portable_draft_validation(database: Database, validator: DraftSourceV
     )
 
 
-def _draft_administrator_is_authorized(settings: MCPAppSettings) -> bool:
-    if settings.mcp.packaged_local_mode:
-        token = get_access_token()
-        if token is None or token.token == settings.mcp.test_bearer_token:
-            return False
-    return current_administrator_is_authorized(
-        settings.admin_authentication.membership_claim,
-        settings.admin_authentication.required_membership,
-    )
-
-
-def _local_setup_enabled(settings: MCPAppSettings, server: FastMCP) -> bool:
-    return (
-        settings.mcp.packaged_local_mode and settings.mcp_administrator.hosting == "shared"
-        and local_development_identity_enabled(settings) and settings.mcp.auth_mode == "single_test_user"
-        and type(server.auth) is SingleTestUserOAuthProvider
-    )
-
-
-def _local_setup_administrator_is_authorized(settings: MCPAppSettings, server: FastMCP) -> bool:
-    if not _local_setup_enabled(settings, server):
-        return False
-    token = get_access_token()
-    auth = settings.admin_authentication
-    return (
-        auth.simulated_admin and token is not None
-        and token.claims.get("iss") == LOCAL_DEVELOPMENT_ISSUER
-        and token.claims.get("sub") == auth.simulated_user_id
-        and _draft_administrator_is_authorized(settings)
-    )
-
-
-async def register_configured_administrator_tools(
+async def register_administrator_tools(
     server: FastMCP,
     publisher: McpInvocationPublisher,
-    settings: MCPAppSettings,
     runtime: ConnectorRuntime,
-    persistence_runtime: PersistenceRuntime,
+    database: Database,
     *,
+    identity: AdministratorIdentityPolicy,
+    workspace_origin: str,
+    draft_settings: Callable[[], PortableDraftSettings],
+    portable_execution_available: Callable[[], bool],
     ciphers: ConnectorCiphers,
     application_failures: SignalPublisher[ApplicationFailure],
-) -> PortableDraftValidationRuntime | None:
-    if not settings.feature_toggles.mcp_administrator_enabled:
-        return None
+) -> PortableDraftValidationRuntime:
     registrar = McpObservedToolRegistrar(server, publisher)
-    await _register_administrator_operations(registrar, settings, runtime, persistence_runtime, ciphers=ciphers)
-    if server.auth is None:
-        return None
-    database = persistence_runtime.database
+    await _register_administrator_operations(
+        registrar, identity, runtime, database, ciphers=ciphers,
+        portable_execution_available=portable_execution_available,
+    )
     draft_validation = PortableDraftValidationRuntime(
         open_validator=partial(
             open_portable_draft_validator,
@@ -204,42 +176,37 @@ async def register_configured_administrator_tools(
         build_validation=partial(_build_portable_draft_validation, database),
         application_failures=application_failures,
     )
-    draft_settings = partial(create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings))
-    submission_presentation = STANDARD_SUBMISSION
-    if _local_setup_enabled(settings, server):
-        http_store = DatabasePortableHttpAuthenticationStore(
-            database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
-        )
-        setup_access = PortableDraftAccess(
-            server, draft_settings, partial(_local_setup_administrator_is_authorized, settings, server),
-            allow_local_development=True, application_failures=application_failures,
-        )
-        http_setup = HttpSetupService(database, http_store, clock=utc_now)
-        setup = ConnectorSetupOperations(
-            portable=http_setup, downstream=DownstreamSetupService(database, clock=utc_now), portable_access=setup_access.check_access,
-        )
-        register_connector_setup(
-            server, registrar, setup_access, setup.prepare, setup.status, settings.endpoints.site_base_url,
-        )
-        submission_presentation = local_submission_presentation(database, http_store)
-    register_portable_drafts(
-        server, registrar, database, draft_settings, draft_validation,
-        partial(_draft_administrator_is_authorized, settings),
-        allow_local_development=local_development_identity_enabled(settings),
-        application_failures=application_failures, submission_presentation=submission_presentation,
+    access = PortableDraftAccess(
+        server, draft_settings,
+        partial(current_administrator_is_authorized, identity.membership_claim, identity.required_membership),
+        resolve_author=identity.resolve_author, application_failures=application_failures,
     )
+    http_store = DatabasePortableHttpAuthenticationStore(
+        database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
+    )
+    setup = ConnectorSetupOperations(
+        portable=HttpSetupService(database, http_store, clock=utc_now),
+        downstream=DownstreamSetupService(database, clock=utc_now),
+        portable_access=access.check_access,
+    )
+    register_connector_setup(server, registrar, access, setup.prepare, setup.status, workspace_origin)
+    register_portable_drafts(
+        server, registrar, database, access, draft_validation,
+        submission_presentation=submission_presentation(database, http_store),
+    )
+    server.add_middleware(ConnectorAuthoringVisibility(access))
     return draft_validation
 
 
 async def _register_administrator_operations(
     registrar: McpObservedToolRegistrar,
-    settings: MCPAppSettings,
+    identity: AdministratorIdentityPolicy,
     runtime: ConnectorRuntime,
-    persistence_runtime: PersistenceRuntime,
+    database: Database,
     *,
     ciphers: ConnectorCiphers,
+    portable_execution_available: Callable[[], bool],
 ) -> None:
-    database = persistence_runtime.database
     group_permissions = await create_group_permission_store(database)
     openapi = await ConfiguredOpenApiConnectorStoreFactory(database).create()
     downstream = await create_downstream_mcp_stores(
@@ -269,8 +236,7 @@ async def _register_administrator_operations(
                 DatabasePortableHttpAuthenticationStore(
                     database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
                 ),
-                supported_deployment=settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
-                and settings.mcp.auth_mode != "none",
+                supported_deployment=portable_execution_available(),
             )
 
     permission_targets = compose_connector_permission_catalog(
@@ -299,28 +265,26 @@ async def _register_administrator_operations(
     namespaces = _DeferredNamespaceManagement(partial(
         create_filesystem_namespace_management,
         database=database,
-        issuer=filesystem_managed_issuer(settings),
+        issuer=identity.filesystem_issuer,
     ))
-    membership_claim = settings.admin_authentication.membership_claim
-    required_membership = settings.admin_authentication.required_membership
-    access = AdministratorAccess(required_membership)
+    access = AdministratorAccess(identity.required_membership)
     groups = create_group_management(database)
     facade = AdministratorOperationFacade(
         AdministratorDiscovery(
             access, CatalogConnectorInventory(native, openapi, downstream.definitions, publishing, portable_catalog),
             groups, permission_targets,
             DatabaseIdentityDirectory(database), namespaces, registry=_PublicMcpRegistry(),
-            issuer=settings.oidc.issuer_url,
-            permission_group_claim=settings.mcp.permission_group_claim,
+            issuer=identity.directory_issuer,
+            permission_group_claim=identity.permission_group_claim,
         ),
         AdministratorInspection(access, configuration, DatabaseAdministratorGrantReader(database)),
         AdministratorChanges(access, configuration, permissions, namespaces),
         AdministratorGroupOperations(
             access, groups,
             McpConfirmation(DatabaseApprovalNonceStore(database), time, partial(token_urlsafe, 24)),
-            membership_claim,
+            identity.membership_claim,
         ),
-        membership_claim,
+        identity.membership_claim,
         PortableOperations(access, database, portable_administration),
     )
-    register_administrator_operation_tools(registrar, facade, membership_claim, required_membership)
+    register_administrator_operation_tools(registrar, facade, identity.membership_claim, identity.required_membership)

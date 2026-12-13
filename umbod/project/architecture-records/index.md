@@ -30,3 +30,4 @@ Records are accepted unless marked **Proposed**. Two records share the number AD
 - [ADR-012: Permission-aware MCP tool visibility](./ADR-012-permission-aware-mcp-tool-visibility.md) — **Proposed.** Caller-specific discovery and partially authorized tools.
 - [ADR-014: Built-in tool responses and agent guidance](./ADR-014-built-in-mcp-response-guidance.md) — Response DTOs, content and metadata, extensions, confirmation, and elicitation.
 - [ADR-015: Self-describing built-in tool contracts](./ADR-015-self-describing-built-in-mcp-tool-contracts.md) — Input schemas, discovery descriptions, and client rendering compatibility.
+- [ADR-017: Keep Admin MCP independent of deployment](./ADR-017-deployment-independent-admin-mcp.md) — **Proposed.** One tool composition and equivalent administrator contracts across hosts.

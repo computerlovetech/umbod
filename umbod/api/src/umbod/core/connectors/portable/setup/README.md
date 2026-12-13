@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Portable HTTP setup
-description: Browser review of proposed target bindings for the single administrator of a packaged Local instance.
+description: Browser review of proposed target bindings for administrators of the same workspace.
 ---
 
 # Files

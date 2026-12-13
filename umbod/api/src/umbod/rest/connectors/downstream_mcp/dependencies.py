@@ -20,7 +20,7 @@ from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupService, P
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.downstream_mcp.errors import setup_conflict
 from umbod.rest.connectors.downstream_mcp.setup_routes import get_downstream_setup_service
-from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_local_setup_access
+from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_setup_access
 from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.core.identity import AggregateConnectorIdentityCatalog, ConnectorIdentity
 from umbod.core.publishing import ConnectorPublishingStore
@@ -69,7 +69,7 @@ async def get_registration_source(
 ) -> RegistrationSource:
     if "X-Umbod-Setup-Id" not in request.headers:
         return "standalone"
-    await require_local_setup_access(request, config, caller)
+    require_setup_access(request, config, caller)
     if len(request.headers.getlist("X-Umbod-Setup-Id")) != 1:
         raise HTTPException(422, detail={"code": "invalid_setup_id"})
     setup_id = parse_setup_id(setup_header)

@@ -11,6 +11,80 @@ rules:
         - '**/frontend/src/lib/components/admin/shared/Select.svelte'
     pattern-regex: '<select(?=[\s/>])'
 
+  - id: python.admin-mcp.host-independent-imports
+    languages: [python]
+    severity: ERROR
+    message: ADR-017 requires hosting to supply narrow dependencies. Keep hosting, application settings and authentication providers outside Admin MCP.
+    paths: &admin_mcp_sources
+      include:
+        - '**/api/src/umbod/mcp/administrator/**/*.py'
+        - '**/api/src/umbod/mcp/connector_setup*.py'
+        - '**/api/src/umbod/mcp/portable_draft*.py'
+        - '**/api/src/umbod/mcp/portable_setup*.py'
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: import $MODULE
+              - pattern: from $MODULE import $NAME
+              - pattern: from $MODULE import *
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: '^(?:umbod\.(?:hosting|mcp\.settings|mcp\.auth\.(?:local_test_auth|scoped_oauth))|fastmcp\.server\.auth\.providers)(?:\.|$)'
+      - pattern: from umbod import hosting
+      - pattern: from umbod.config import AppConfig
+      - pattern: from umbod.mcp.auth import MCPAuthProviderFactory
+      - pattern: from ..settings import MCPAppSettings
+
+  - id: python.admin-mcp.no-deployment-selection
+    languages: [python]
+    severity: ERROR
+    message: ADR-017 keeps deployment settings and provider selection out of Admin MCP tool definitions and composition.
+    paths: *admin_mcp_sources
+    pattern-either:
+      - pattern: $X.packaged_local_mode
+      - pattern: $X.mcp_administrator.hosting
+      - pattern: $X.auth_mode
+      - pattern: $X.connector_tool_exposure_mode
+      - pattern: local_development_identity_enabled(...)
+      - pattern: type($X.auth)
+      - pattern: isinstance($X.auth, ...)
+
+  - id: python.admin-mcp.unconditional-registration
+    languages: [python]
+    severity: ERROR
+    message: ADR-017 requires one unconditional Admin MCP tool composition. Apply feature and caller policies at discovery and invocation.
+    paths: *admin_mcp_sources
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              if $CONDITION:
+                  ...
+          - pattern-inside: |
+              if $CONDITION:
+                  return ...
+              ...
+      - pattern-either:
+          - pattern: $REGISTRAR.register_tool(...)
+          - patterns:
+              - pattern: $REGISTER(...)
+              - metavariable-regex:
+                  metavariable: $REGISTER
+                  regex: '^(?:[\w.]+\.)?register_(?:connector_setup|portable_drafts|\w*_?tools?)$'
+
+  - id: python.admin-mcp.single-composition-root
+    languages: [python]
+    severity: ERROR
+    message: ADR-017 requires hosts to use the complete Admin MCP composition. Register tool families only in administrator/composition.py.
+    paths:
+      include:
+        - '**/api/src/umbod/**/*.py'
+      exclude:
+        - '**/api/src/umbod/mcp/administrator/composition.py'
+    pattern-either:
+      - pattern: umbod.mcp.connector_setup.register_connector_setup(...)
+      - pattern: umbod.mcp.portable_drafts.register_portable_drafts(...)
+      - pattern: umbod.mcp.administrator.operation_registration.register_administrator_operation_tools(...)
+
   - id: python.metrics.infrastructure-only-prometheus
     languages: [python]
     severity: ERROR

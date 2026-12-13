@@ -10,7 +10,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [auth_settings.py](./auth_settings.py) — OIDC and OAuth client storage settings.
 - [filesystem_settings.py](./filesystem_settings.py) — MCP file size limits, content backend selection, and approval settings.
 - [__init__.py](./__init__.py) — Package exports.
-- [administrator/](./administrator/README.md) — Shared administrator tools and the dedicated administrator-only HTTP application.
+- [administrator/](./administrator/README.md) — Administrator tool composition, discovery and access policies.
 - [agent_instructions.py](./agent_instructions.py) — Agent setup guidance resource.
 - [agent_behaviour/](./agent_behaviour/README.md) — Authenticated current playbooks, user-requested diagnostics and durable self-report receipts.
 - [assets/](./assets/) — MCP assets.
@@ -32,10 +32,10 @@ description: "MCP application composition, capability exposure, authentication a
 - [portable_drafts.py](./portable_drafts.py) — Administrator draft authoring, offline validation, and submission in shared and dedicated hosting modes.
 - [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft, discovery, and submission schemas, receipts, and model-readable validation reports.
 - [portable_draft_names.py](./portable_draft_names.py) — Reserved names for portable authoring.
-- [connector_setup.py](./connector_setup.py) — Authenticated packaged Local setup tools and safe browser handoff results.
+- [connector_setup.py](./connector_setup.py) — Administrator setup tools, authoring visibility and browser handoff results.
 - [connector_setup_contracts.py](./connector_setup_contracts.py) — Typed operation requests and results with agent-facing recovery guidance.
 - [connector_setup_operations.py](./connector_setup_operations.py) — Dispatches preparation, status and recovery operations to setup services.
-- [portable_setup_submission.py](./portable_setup_submission.py) — Current active revision and eligible target IDs appended to the Local submission receipt.
+- [portable_setup_submission.py](./portable_setup_submission.py) — Current active revision and eligible target IDs appended to the portable submission receipt.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — Startup-scoped compatibility adapter for bounded HTTP bodies, preserving FastMCP authentication and sessions.
 - [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, and lifecycle ownership of persistence and the HTTP client shared by event polling and native data readers.

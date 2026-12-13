@@ -101,8 +101,8 @@ class HttpTransport implements Transport {
       throw new RangeError('Response maxBytes must be a positive integer');
     }
     const init = this.buildRequestInit(opts);
-    const configuration = await (this.config.configuration ?? publicConfigurationProvider).get();
-    const url = this.requestUrl(opts, configuration.apiBaseUrl);
+    const base = opts.privateSameOrigin ? '/api' : (await (this.config.configuration ?? publicConfigurationProvider).get()).apiBaseUrl;
+    const url = this.requestUrl(opts, base);
     const request = this.config.fetch ?? globalThis.fetch;
     let response: Response;
     try {

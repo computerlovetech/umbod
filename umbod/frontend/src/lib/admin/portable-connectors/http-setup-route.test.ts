@@ -9,7 +9,7 @@ const ready = { status: 'ready', connector_id: 'cf32c49b-75ad-4109-a3d5-f13eff60
 const signal = new AbortController().signal;
 
 function adapter(fetch: typeof globalThis.fetch): HttpSetupRoute {
-  const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp' });
+  const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: 'https://api.example.test/api', mcpBaseUrl: '/mcp' });
   return new HttpSetupRoute(browserTransport({ configuration, fetch }));
 }
 

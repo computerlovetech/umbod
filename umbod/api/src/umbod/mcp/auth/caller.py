@@ -64,6 +64,23 @@ def authentication_provenance_for_token(provider: object, token: object) -> Auth
     return authentication_provenance(effective_provider)
 
 
+def verified_author_context(provider: object, token: object) -> CallerContext:
+    caller = caller_context_from_access_token(token, authentication_provenance_for_token(provider, token))
+    provider = effective_oauth_provider(provider, token)
+    subject = caller.subject
+    if (
+        caller.authentication is AuthenticationProvenance.UPSTREAM_VERIFIED
+        and type(provider) in (GoogleProvider, ScopedGoogleProvider)
+        and isinstance(subject, SubjectIdentity)
+        and isinstance(subject.issuer, UnavailableIssuer)
+    ):
+        return CallerContext(
+            authentication=caller.authentication,
+            subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://accounts.google.com"), subject=subject.subject),
+        )
+    return caller
+
+
 def get_caller_context(server: Annotated[FastMCP, CurrentFastMCP()]) -> CallerContext:
     token = get_access_token()
     return caller_context_from_access_token(token, authentication_provenance_for_token(server.auth, token))

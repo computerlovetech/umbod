@@ -10,7 +10,7 @@ from umbod.core.callers import AuthenticationProvenance, CallerContext, Declared
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.setup import HttpSetupService, utc_now
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
-from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.authentication.deps import get_caller_context, is_verified_caller
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config
@@ -39,11 +39,14 @@ async def require_empty_body(request: Request) -> None:
         raise invalid_setup_request()
 
 
-def _is_local_administrator(caller: CallerContext, config: AppConfig) -> bool:
+def _is_workspace_caller(request: Request, caller: CallerContext, config: AppConfig) -> bool:
+    if is_verified_caller(caller):
+        return True
+    if "authorization" in request.headers or config.admin_authentication.jwt_header_name in request.headers:
+        return False
     subject = caller.subject
     return (
-        config.mcp.packaged_local_mode
-        and local_development_identity_enabled(config)
+        local_development_identity_enabled(config)
         and caller.authentication is AuthenticationProvenance.LOCAL_SIMULATION
         and isinstance(subject, SubjectIdentity)
         and subject.issuer == DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER)
@@ -57,8 +60,6 @@ def _require_workspace_request(request: Request, config: AppConfig) -> None:
         if origins != [config.endpoints.site_base_url]:
             raise setup_not_found()
     if request.headers.get("sec-fetch-site", "none") not in {"none", "same-origin"}:
-        raise setup_not_found()
-    if "authorization" in request.headers or config.admin_authentication.jwt_header_name in request.headers:
         raise setup_not_found()
     if request.scope["query_string"]:
         raise invalid_setup_request()
@@ -74,19 +75,19 @@ async def _authoring_enabled(settings: SystemSettingsAccess) -> bool:
         raise setup_unavailable() from None
 
 
-async def require_local_setup_access(
+def require_setup_access(
     request: Request,
     config: Annotated[AppConfig, Depends(get_app_config)],
     caller: Annotated[CallerContext, Depends(get_caller_context)],
 ) -> None:
-    if not _is_local_administrator(caller, config):
+    if not _is_workspace_caller(request, caller, config):
         raise setup_not_found()
     _require_workspace_request(request, config)
 
 
 async def require_http_setup_access(
     settings: SystemSettingsAccess,
-    access: Annotated[None, Depends(require_local_setup_access)],
+    access: Annotated[None, Depends(require_setup_access)],
 ) -> None:
     if not await _authoring_enabled(settings):
         raise setup_not_found()

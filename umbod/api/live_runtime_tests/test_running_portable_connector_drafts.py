@@ -232,8 +232,39 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert revoked["published"] and not revoked["ready"]
                 assert revoked["diagnostic"] == "missing_http_authentication"
                 assert admin.delete(f"{connector}/publication").status_code == 200
+                await _review_http_setup(author, receipt.structured_content, metadata)
             finally:
                 assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
+
+
+async def _review_http_setup(author: Client[Any], receipt: dict[str, Any], metadata: dict[str, str]) -> None:
+    prepared = await author.call_tool("connector_prepare_setup", {"request": {
+        "operation": "prepare_portable_http", "connector_id": receipt["connector_id"],
+        "expected_active_revision_id": receipt["active_revision_id"], "target_id": "tracker",
+        "idempotency_key": str(uuid4()), **metadata,
+    }})
+    assert prepared.structured_content is not None
+    proposal = prepared.structured_content["result"]
+    setup_id = proposal["setup_id"]
+    origin = proposal["review_url"].removesuffix(f"/setup/{setup_id}")
+    path = f"{_CATALOG}/http-setup/{setup_id}"
+    headers = {"Origin": origin, "Sec-Fetch-Site": "same-origin", "X-Umbod-Web-Request": "1"}
+    with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
+        browser.headers["Authorization"] = f'Bearer {os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}'
+        assert browser.get(path).status_code == 404
+        assert browser.post(f"{path}/cancel").status_code == 404
+        browser.headers["Authorization"] = f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'
+        review = browser.get(path)
+        assert checked(review)["status"] == "waiting_for_user"
+        assert review.headers["cache-control"] == "no-store"
+        assert browser.post(f"{path}/cancel", headers={"Origin": "https://foreign.example"}).status_code == 404
+        approved = browser.post(f"{path}/approve", json={**metadata, "bearer_token": "kind-review-only"})
+        assert checked(approved) == {"status": "ready", "connector_id": receipt["connector_id"]}
+    status = await author.call_tool("connector_get_setup_status", {"request": {
+        "operation": "read_setup", "setup_id": setup_id,
+    }})
+    assert status.structured_content is not None
+    assert status.structured_content["result"]["status"] == "ready"
 
 
 async def _find_listed_draft(client: Client[Any], draft_id: str) -> dict[str, Any]:

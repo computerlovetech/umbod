@@ -22,14 +22,14 @@ from umbod.core.mcp_registry import McpRegistry, RegistryEndpoint, RegistryPage,
 from umbod.core.persistence import Database
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.logging import create_application_failure_signal
-from umbod.mcp.administrator.application import build_administrator_app
+from umbod.hosting.administrator import build_administrator_app
 from umbod.mcp.logging import McpAuditRecorder
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply"}
+ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply", "connector_prepare_setup", "connector_get_setup_status"}
 CONNECTOR = {"connector_kind": "native", "connector_id": "existing"}
 INSPECT_MISSING = {
     "operation": "read_connector_configuration",

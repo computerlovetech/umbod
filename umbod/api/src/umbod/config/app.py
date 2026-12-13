@@ -27,7 +27,7 @@ from umbod.infrastructure import (
     TelemetryAnalyticsConfig,
     validate_telemetry_analytics_sqlite_path as validate_telemetry_analytics_sqlite_path,
 )
-from umbod.mcp.administrator.config import McpAdministratorConfig
+from umbod.config.mcp_administrator import McpAdministratorConfig
 from umbod.mcp.auth_settings import OAuthStorageConfig, OidcConfig
 from umbod.mcp.config import McpConfig
 from umbod.mcp.filesystem_settings import FilesystemRuntimeConfig

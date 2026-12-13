@@ -15,7 +15,6 @@ from umbod.core.connectors.portable.setup import (
 )
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.core.system_settings import SettingsStorageUnavailable
-from umbod.hosting.config import validate_site_origin
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
 from umbod.mcp.tools.errors import BuiltinToolRejected
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
@@ -28,6 +27,7 @@ from .connector_setup_contracts import (
     PrepareSetupInput, ReadyOutput, RegisteredOutput, SetupRequest, SetupStatusInput, SetupStatusOutput, WaitingOutput,
 )
 from .connector_setup_operations import ConnectorSetupResult
+from .portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 
 
 _STOP_CANCELLED = "Stop this setup. Do not start a replacement without a new user request."
@@ -160,7 +160,7 @@ _STATUS_DESCRIPTION = (
 )
 
 
-class SetupVisibility(Middleware):
+class ConnectorAuthoringVisibility(Middleware):
     def __init__(self, access: SetupAccess) -> None:
         self._access = access
 
@@ -169,10 +169,11 @@ class SetupVisibility(Middleware):
     ) -> Sequence[Tool]:
         tools = await call_next(context)
         if not self._access.has_author():
-            return [tool for tool in tools if tool.name not in CONNECTOR_SETUP_TOOL_NAMES]
+            hidden = CONNECTOR_SETUP_TOOL_NAMES | PORTABLE_DRAFT_TOOL_NAMES
+            return [tool for tool in tools if tool.name not in hidden]
         if await self._access.discoverable():
             return tools
-        return [_downstream_only(tool) for tool in tools]
+        return [_downstream_only(tool) for tool in tools if tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
 
 
 def _downstream_only(tool: Tool) -> Tool:
@@ -191,14 +192,13 @@ def _downstream_only(tool: Tool) -> Tool:
 def register_connector_setup(
     server: FastMCP, registrar: McpObservedToolRegistrar, access: SetupAccess,
     prepare: Callable[[PrepareSetupInput], Awaitable[ConnectorSetupResult]],
-    status: Callable[[SetupStatusInput], Awaitable[ConnectorSetupResult]], site_base_url: str,
+    status: Callable[[SetupStatusInput], Awaitable[ConnectorSetupResult]], workspace_origin: str,
 ) -> None:
-    workspace_origin = validate_site_origin(site_base_url)
     tools = (
         ConnectorSetupTool(
             PREPARE_SETUP,
             f"{_PREPARE_DESCRIPTION} Alternatively, set request.operation to prepare_portable_http for one unconfigured declared HTTP target on an unpublished portable connector. "
-            "From Local submission, copy connector_id, set expected_active_revision_id to active_revision_id and choose target_id from eligible_target_ids. "
+            "From the submission response, copy connector_id, set expected_active_revision_id to active_revision_id and choose target_id from eligible_target_ids. "
             "Include a public HTTPS origin, authentication_type (none or bearer) and a fresh UUID idempotency_key in request. "
             "For an unconfigured connector, prefill configuration with every known non-secret manifest setting as a string. Leave unknown fields for browser review. Never send secrets. "
             "This does not configure or publish the connector, grant access, or contact the service.",
@@ -212,4 +212,3 @@ def register_connector_setup(
     )
     for tool in tools:
         registrar.register_tool(tool, result_is_error=tool_result_is_error, operation_names=frozenset(), builtin_response=True)
-    server.add_middleware(SetupVisibility(access))

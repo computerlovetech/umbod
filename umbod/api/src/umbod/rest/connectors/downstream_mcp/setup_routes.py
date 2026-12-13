@@ -10,14 +10,14 @@ from umbod.core.connectors.downstream_mcp.setup import (
     ClosedDownstreamSetup, DownstreamSetupResult, DownstreamSetupService, PendingDownstreamSetup, RegisteredDownstreamSetup,
 )
 from umbod.proxies import Model
-from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_empty_body, require_local_setup_access
+from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_empty_body, require_setup_access
 from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
 DOWNSTREAM_SETUP_PREFIX = "/connectors/mcp/setup"
 router = APIRouter(
-    prefix=DOWNSTREAM_SETUP_PREFIX, tags=["downstream MCP setup"], dependencies=[Depends(require_local_setup_access)],
+    prefix=DOWNSTREAM_SETUP_PREFIX, tags=["downstream MCP setup"], dependencies=[Depends(require_setup_access)],
 )
 
 

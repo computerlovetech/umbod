@@ -124,9 +124,14 @@ def empty_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
 
 
-@pytest.fixture
-def workspace(service: SetupService, logs: MemoryAccessLogSink, empty_availability: None) -> Iterator[TestClient]:
-    with _workspace(_settings(packaged=True, administrator=True), service, logs, caller=None) as client:
+@pytest.fixture(params=[True, False], ids=["packaged", "development"])
+def workspace(
+    service: SetupService, logs: MemoryAccessLogSink, empty_availability: None, request: pytest.FixtureRequest,
+) -> Iterator[TestClient]:
+    with _workspace(_settings(packaged=request.param, administrator=True), service, logs, caller=None) as client:
+        enabled = client.patch("/api/admin/system-settings/portable-connectors", json={"enabled": True}, headers=_HEADERS)
+        assert enabled.status_code == 200
+        logs.records.clear()
         yield client
 
 
@@ -244,11 +249,11 @@ def test_setup_rechecks_authoring_switch(
 
 
 @pytest.mark.parametrize("packaged,administrator,subject", [
-    (False, True, None),
+    (False, False, None),
     (True, False, None),
     (True, True, "different-local-subject"),
 ])
-def test_setup_not_available_outside_packaged_local_administrator(
+def test_setup_denies_non_administrator_or_mismatched_simulation_identity(
     service: SetupService, logs: MemoryAccessLogSink, packaged: bool, administrator: bool, subject: str | None,
     empty_availability: None,
 ) -> None:

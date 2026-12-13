@@ -211,9 +211,8 @@ def _mount_admin_app(
     admin_router.include_router(telemetry_analytics_router)
     admin_router.include_router(openapi_connector_router)
     admin_router.include_router(oauth_router)
-    if settings.mcp.packaged_local_mode:
-        admin_router.include_router(downstream_setup_router)
-        admin_router.include_router(http_setup_router)
+    admin_router.include_router(downstream_setup_router)
+    admin_router.include_router(http_setup_router)
     admin_router.include_router(downstream_mcp_connector_router)
     admin_router.include_router(instance_configuration_router)
     admin_router.include_router(system_settings_router)

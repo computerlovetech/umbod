@@ -66,7 +66,7 @@ from umbod.core.system_settings import SettingsStorageUnavailable, SystemSetting
 from umbod.core.system_settings.models import UpdatePortableConnectorSettings
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.hosting.local_runtime import configure_local_runtime
-from umbod.mcp.administrator.application import build_administrator_app
+from umbod.hosting.administrator import build_administrator_app
 from umbod.mcp.agent_behaviour.reservations import connector_tool_name_available
 from umbod.mcp.auth.agent_tokens import create_public_agent_auth
 from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
@@ -213,6 +213,56 @@ async def _harness(
         await persistence.shutdown()
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_shared_and_dedicated_admin_discovery_contracts_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enabled: bool,
+) -> None:
+    async with _harness(monkeypatch) as dedicated, dedicated.connect("admin") as client:
+        await dedicated.set_enabled(enabled)
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        resources = {resource.uri: resource for resource in await client.list_resources()}
+        templates = {template.uriTemplate: template for template in await client.list_resource_templates()}
+
+    assert {"admin_discover", "admin_inspect", "admin_apply"} | _SETUP_TOOLS <= tools.keys()
+    assert _NAMES.intersection(tools) == (_NAMES if enabled else set())
+    async with _harness(monkeypatch, surface="separate_public") as public, public.connect("admin") as client:
+        await public.set_enabled(enabled)
+        public_tools = {tool.name for tool in await client.list_tools()}
+        public_resources = {resource.uri for resource in await client.list_resources()}
+        public_templates = {template.uriTemplate for template in await client.list_resource_templates()}
+
+    async with _harness(monkeypatch, surface="public") as shared, shared.connect("admin") as client:
+        await shared.set_enabled(enabled)
+        shared_tools = {tool.name: tool for tool in await client.list_tools()}
+        shared_resources = {resource.uri: resource for resource in await client.list_resources()}
+        shared_templates = {template.uriTemplate: template for template in await client.list_resource_templates()}
+
+    assert tools == {name: tool for name, tool in shared_tools.items() if name not in public_tools}
+    assert resources == {uri: resource for uri, resource in shared_resources.items() if uri not in public_resources}
+    assert templates == {uri: template for uri, template in shared_templates.items() if uri not in public_templates}
+
+    async with _packaged_setup_harness(monkeypatch, tmp_path) as (local, client, _):
+        await local.set_enabled(enabled)
+        local_tools = {tool.name: tool for tool in await client.list_tools() if tool.name in tools}
+        assert local_tools == tools
+
+
+@pytest.mark.parametrize("surface", ["administrator", "public"])
+async def test_setup_state_is_shared_across_administrators(
+    monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
+) -> None:
+    async with _harness(monkeypatch, surface=surface) as harness:
+        async with harness.connect("admin") as creator:
+            prepared = _payload(await creator.call_tool(_PREPARE_SETUP, {"request": _downstream_arguments()}))
+        query = {"request": {"operation": "read_setup", "setup_id": prepared["result"]["setup_id"]}}
+        async with harness.connect("other_subject") as administrator:
+            read = _payload(await administrator.call_tool(_SETUP_STATUS, query))
+            assert read["result"] == prepared["result"]
+        async with harness.connect("member") as member:
+            assert _SETUP_TOOLS.isdisjoint(tool.name for tool in await member.list_tools())
+            assert (await member.call_tool(_SETUP_STATUS, query, raise_on_error=False)).is_error
+
+
 async def _public_app(
     settings: MCPAppSettings, runtime: ConnectorRuntime, persistence: PersistenceRuntime,
     provider: AuthProvider, telemetry: McpTelemetryDependencies, *, with_proxy: bool,
@@ -270,9 +320,7 @@ async def test_shared_mcp_exposes_all_admin_tools_as_direct_tools(
     async with _harness(monkeypatch, surface="public", mode=mode) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
-        assert _NAMES | {"admin_discover", "admin_inspect", "admin_apply"} <= tools
-        assert _SETUP_TOOLS.isdisjoint(tools)
-        assert all(connector_tool_name_available("another_connector", name, additional_reserved_names=frozenset()) for name in _SETUP_TOOLS)
+        assert _NAMES | _SETUP_TOOLS | {"admin_discover", "admin_inspect", "admin_apply"} <= tools
         if mode != "flat":
             search = await client.call_tool("search_tools", {"query": "portable connector create draft"})
             assert all(name not in repr(search.content) for name in _NAMES)
@@ -282,7 +330,7 @@ async def test_public_mcp_does_not_expose_admin_tools_when_hosted_separately(mon
     async with _harness(monkeypatch, surface="separate_public") as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
-        assert not (_NAMES | {"admin_discover", "admin_inspect", "admin_apply"}) & tools
+        assert not (_NAMES | _SETUP_TOOLS | {"admin_discover", "admin_inspect", "admin_apply"}) & tools
         assert (await client.call_tool(_CREATE, {"source": "1"}, raise_on_error=False)).is_error
         assert await harness.authoring_state() == ([], [], [])
 

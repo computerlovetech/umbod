@@ -20,7 +20,7 @@ from umbod.hosting.listeners import (
 )
 from umbod.hosting.shutdown import ProcessShutdownDeadline
 from umbod.logging import configure_server_logging
-from umbod.mcp.administrator.application import build_administrator_app
+from umbod.hosting.administrator import build_administrator_app
 from umbod.mcp.public_app import (
     build_starlette_app_with_shared_persistence,
     create_runtime_context,

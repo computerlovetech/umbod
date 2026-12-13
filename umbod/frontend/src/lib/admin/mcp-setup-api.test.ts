@@ -6,7 +6,7 @@ import { browserTransport, HttpError, SchemaValidationError } from './infrastruc
 const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
 const url = `/api/admin/connectors/mcp/setup/${id}`;
 const signal = new AbortController().signal;
-const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp' });
+const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: 'https://api.example.test/api', mcpBaseUrl: '/mcp' });
 
 test('review and bodyless cancellation stay same-origin and reject unrelated proposals', async (): Promise<void> => {
   const waiting = { status: 'waiting_for_user', setup_id: id, endpoint_url: 'https://provider.test/mcp', display_name: 'Acme', capability_description: 'Search projects', tool_name_prefix: 'Project_Kit', public_path: '/mcp/proxies/work-tools', expires_at: '2030-10-10T12:00:00Z' };
@@ -48,5 +48,9 @@ test('only the two handoff creates carry a validated setup header, never the bod
   await expect(api.personalServers.create(personal)).rejects.toBeInstanceOf(HttpError);
   await expect(api.personalServers.create(personal, 'invalid')).rejects.toBeInstanceOf(SchemaValidationError);
   expect(fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-Umbod-Setup-Id'))).toEqual([id, id, null, null]);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/admin/connectors/mcp', '/api/admin/connectors/mcp/personal-oauth',
+    'https://api.example.test/api/admin/connectors/mcp', 'https://api.example.test/api/admin/connectors/mcp/personal-oauth'
+  ]);
   for (const [, init] of fetch.mock.calls) expect(init?.body).not.toContain(id);
 });

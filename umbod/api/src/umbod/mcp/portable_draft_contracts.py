@@ -108,7 +108,6 @@ class ValidationReportOutput(TypedDict):
 
 RECEIPT_OUTPUT = TypeAdapter(DraftReceipt)
 REPORT_OUTPUT = TypeAdapter(ValidationReportOutput)
-SUBMIT_OUTPUT = TypeAdapter(ManagedConnectorReceipt)
 DRAFT_HEAD_OUTPUT = TypeAdapter(DraftHeadOutput)
 DRAFT_PAGE_OUTPUT = TypeAdapter(DraftPageOutput)
 
@@ -147,15 +146,6 @@ def draft_page_result(page: DraftPage) -> ToolResult:
         next_after_draft_id=cursor if isinstance(cursor, UUID) else None,
     )
     return ToolResult(structured_content=DRAFT_PAGE_OUTPUT.dump_python(payload, mode="json"))
-
-
-async def submit_result(receipt: ManagedConnectorReceipt) -> ToolResult:
-    return ToolResult(structured_content=SUBMIT_OUTPUT.dump_python(receipt, mode="json"))
-
-
-STANDARD_SUBMISSION = SubmissionPresentation(
-    render=submit_result, output_schema=SUBMIT_OUTPUT.json_schema(), description_suffix="",
-)
 
 
 def receipt_result(receipt: DraftReceipt) -> ToolResult:

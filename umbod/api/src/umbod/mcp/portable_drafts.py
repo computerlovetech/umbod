@@ -1,26 +1,23 @@
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from importlib.resources import files
 from typing import Any, Protocol
 from uuid import UUID
 
 from fastmcp import FastMCP
-from fastmcp.server.auth.providers.google import GoogleProvider
 from fastmcp.server.dependencies import get_access_token, get_context
-from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.utilities.authorization import AuthContext
-from mcp.types import ListToolsRequest
 from pydantic import PrivateAttr
 from starlette.requests import Request
 
 from umbod.proxies import PydanticModel
-from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
+from umbod.core.callers import CallerContext
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, PortableDraftValidation
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthorRequired, DraftHeadChanged, DraftReadUnavailable,
-    DraftRevisionNotFound, DraftWriteUnconfirmed, InvalidDraftSource, PortableConnectorDrafts, require_draft_author,
+    DraftRevisionNotFound, DraftWriteUnconfirmed, InvalidDraftSource, PortableConnectorDrafts,
 )
 from umbod.core.connectors.portable.managed import (
     DatabaseManagedConnectorStore, ManagedSubmissionConflict, ManagedSubmissionInvalidRevision,
@@ -35,10 +32,8 @@ from umbod.core.persistence import Database
 from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import SettingsStorageUnavailable
-from umbod.mcp.auth.agent_tokens import effective_oauth_provider
-from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
+from umbod.mcp.auth.caller import verified_author_context
 from umbod.mcp.auth.group_scope import AllMcpGroups
-from umbod.mcp.auth.scoped_oauth import ScopedGoogleProvider
 from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 from umbod.mcp.responses.progress import operation_completed, operation_rejected_before_work, operation_started
@@ -51,27 +46,12 @@ from .portable_draft_contracts import (
     draft_head_result, draft_page_result, receipt_result, report_result,
 )
 from .portable_draft_names import (
-    CREATE_DRAFT, LIST_DRAFTS, PORTABLE_DRAFT_TOOL_NAMES, READ_DRAFT, SAVE_REVISION, SUBMIT_REVISION, VALIDATE_REVISION,
+    CREATE_DRAFT, LIST_DRAFTS, READ_DRAFT, SAVE_REVISION, SUBMIT_REVISION, VALIDATE_REVISION,
 )
 
 PORTABLE_AUTHORING_GUIDE_URI = "umbod://admin/portable-connectors/authoring"
 
 _AUTHOR_GUIDANCE = "Sign in to MCP with a verified administrator identity."
-
-
-def _verified_draft_caller(caller: CallerContext, provider: object) -> CallerContext:
-    subject = caller.subject
-    if (
-        caller.authentication is AuthenticationProvenance.UPSTREAM_VERIFIED
-        and type(provider) in (GoogleProvider, ScopedGoogleProvider)
-        and isinstance(subject, SubjectIdentity)
-        and isinstance(subject.issuer, UnavailableIssuer)
-    ):
-        return CallerContext(
-            authentication=caller.authentication,
-            subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://accounts.google.com"), subject=subject.subject),
-        )
-    return caller
 
 
 class PortableDraftSettings(Protocol):
@@ -81,12 +61,12 @@ class PortableDraftSettings(Protocol):
 class PortableDraftAccess:
     def __init__(
         self, server: FastMCP, settings: Callable[[], PortableDraftSettings], administrator_authorized: Callable[[], bool],
-        *, allow_local_development: bool, application_failures: SignalPublisher[ApplicationFailure],
+        *, resolve_author: Callable[[CallerContext], AdministratorDraftAuthor], application_failures: SignalPublisher[ApplicationFailure],
     ) -> None:
         self._server = server
         self._settings = settings
         self._administrator_authorized = administrator_authorized
-        self._allow_local_development = allow_local_development
+        self._resolve_author = resolve_author
         self._application_failures = application_failures
 
     def authorize(self, _context: AuthContext) -> bool:
@@ -117,11 +97,8 @@ class PortableDraftAccess:
             raise DraftAuthorRequired()
         if isinstance(token, GroupScopedAccessToken) and not isinstance(token.group_scope, AllMcpGroups):
             raise DraftAuthorRequired()
-        provenance = authentication_provenance_for_token(provider, token)
-        caller = _verified_draft_caller(
-            caller_context_from_access_token(token, provenance), effective_oauth_provider(provider, token),
-        )
-        return AdministratorDraftAuthor(require_draft_author(caller, allow_local_development=self._allow_local_development))
+        caller = verified_author_context(provider, token)
+        return self._resolve_author(caller)
 
     async def check_access(self) -> bool:
         return self.has_author() and await self._read_enabled()
@@ -153,19 +130,6 @@ class PortableDraftAccess:
         if not await self._enabled():
             raise _rejected("portable_drafts_disabled", "Portable connector drafts are unavailable. Rediscover tools once an administrator has enabled them.", RetryAdvice.NEVER)
         return caller
-
-
-class PortableDraftVisibility(Middleware):
-    def __init__(self, access: Callable[[], Awaitable[bool]], names: frozenset[str]) -> None:
-        self._access = access
-        self._names = names
-
-    async def on_list_tools(
-        self, context: MiddlewareContext[ListToolsRequest], call_next: CallNext[ListToolsRequest, Sequence[Tool]],
-    ) -> Sequence[Tool]:
-        tools = await call_next(context)
-        visible = await self._access()
-        return [tool for tool in tools if visible or tool.name not in self._names]
 
 
 class PortableDraftValidationRuntime:
@@ -262,15 +226,9 @@ class PortableDraftTool[Command: PydanticModel](Tool):
 
 def register_portable_drafts(
     server: FastMCP, registrar: McpObservedToolRegistrar, database: Database,
-    settings: Callable[[], PortableDraftSettings], validation: PortableDraftValidationRuntime,
-    administrator_authorized: Callable[[], bool], *,
-    allow_local_development: bool, application_failures: SignalPublisher[ApplicationFailure],
+    access: PortableDraftAccess, validation: PortableDraftValidationRuntime, *,
     submission_presentation: SubmissionPresentation,
 ) -> None:
-    access = PortableDraftAccess(
-        server, settings, administrator_authorized,
-        allow_local_development=allow_local_development, application_failures=application_failures,
-    )
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
     submission = PortableConnectorSubmit(drafts, validation.current, DatabaseManagedConnectorStore(database))
 
@@ -356,4 +314,3 @@ def register_portable_drafts(
     )
     for tool in tools:
         registrar.register_tool(tool, result_is_error=tool_result_is_error, operation_names=frozenset(), builtin_response=True)
-    server.add_middleware(PortableDraftVisibility(access.discoverable, PORTABLE_DRAFT_TOOL_NAMES))

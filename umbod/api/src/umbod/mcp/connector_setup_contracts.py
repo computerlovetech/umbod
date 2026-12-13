@@ -38,7 +38,7 @@ class SetupRequest[Command](SetupContract):
 class PreparePortableHttp(SetupContract):
     operation: Literal["prepare_portable_http"] = Field(description="Request browser review of one unconfigured HTTP target on an unpublished portable connector.")
     connector_id: Annotated[UUID, Field(description="Managed connector UUID returned by portable_connector_submit_revision.")]
-    expected_active_revision_id: Annotated[UUID, Field(description="Current active_revision_id reported on Local submission, not the revision_id in the historical submission receipt or the current draft head.")]
+    expected_active_revision_id: Annotated[UUID, Field(description="Current active_revision_id reported on submission, not the revision_id in the historical submission receipt or the current draft head.")]
     target_id: Annotated[str, Field(pattern=TARGET_ID_PATTERN, description="Exact target ID from eligible_target_ids for the connector's current active revision.")]
     origin: Annotated[PortableHttpOrigin, Field(
         max_length=262,

@@ -1,5 +1,53 @@
 [
   {
+    "name": "admin-mcp-host-dependencies",
+    "path": "api/src/umbod/mcp/administrator/composition.py",
+    "source": "from umbod.mcp.settings import MCPAppSettings as Settings\nimport umbod.hosting.config as hosting\nfrom umbod.config import AppConfig\nfrom umbod.mcp.auth import MCPAuthProviderFactory\nif settings.mcp.packaged_local_mode:\n    register_connector_setup(server)\nif settings.mcp_administrator.hosting == 'shared':\n    registrar.register_tool(tool)\n",
+    "expected": {"python.admin-mcp.host-independent-imports": {"1": 1, "2": 1, "3": 1, "4": 1}, "python.admin-mcp.no-deployment-selection": {"5": 1, "7": 1}, "python.admin-mcp.unconditional-registration": {"6": 1, "8": 1}}
+  },
+  {
+    "name": "admin-mcp-provider-selection",
+    "path": "api/src/umbod/mcp/portable_drafts.py",
+    "source": "from fastmcp.server.auth.providers.google import GoogleProvider\nallowed = isinstance(server.auth, GoogleProvider)\n",
+    "expected": {"python.admin-mcp.host-independent-imports": {"1": 1}, "python.admin-mcp.no-deployment-selection": {"2": 1}}
+  },
+  {
+    "name": "admin-mcp-injected-policy",
+    "path": "api/src/umbod/mcp/administrator/setup/tools.py",
+    "source": "register_connector_setup(server, access)\nif access.has_author():\n    inspect_setup()\n",
+    "expected": {}
+  },
+  {
+    "name": "admin-mcp-host-registers-subset",
+    "path": "api/src/umbod/hosting/application.py",
+    "source": "from umbod.mcp.connector_setup import register_connector_setup as setup\nfrom umbod.mcp.administrator.composition import register_configured_administrator_tools\nsetup(server)\nregister_configured_administrator_tools(server)\n",
+    "expected": {"python.admin-mcp.single-composition-root": {"3": 1}}
+  },
+  {
+    "name": "admin-mcp-browser-handoff",
+    "path": "api/src/umbod/rest/connectors/portable/setup_dependencies.py",
+    "source": "allowed = config.mcp.packaged_local_mode and local_development_identity_enabled(config)\n",
+    "expected": {}
+  },
+  {
+    "name": "admin-mcp-partial-registration-after-early-return",
+    "path": "api/src/umbod/mcp/administrator/composition.py",
+    "source": "def compose(server: Server) -> None:\n    register_administrator_operation_tools(server)\n    if server.auth is None:\n        return None\n    register_portable_drafts(server)\n",
+    "expected": {"python.admin-mcp.unconditional-registration": {"5": 1}}
+  },
+  {
+    "name": "admin-mcp-non-tool-registration",
+    "path": "api/src/umbod/mcp/administrator/operations.py",
+    "source": "if authorized:\n    register_group(group)\n",
+    "expected": {}
+  },
+  {
+    "name": "admin-mcp-host-adapter",
+    "path": "api/src/umbod/hosting/administrator.py",
+    "source": "from umbod.mcp.settings import MCPAppSettings\nif settings.mcp.packaged_local_mode:\n    configure_identity()\n",
+    "expected": {}
+  },
+  {
     "name": "core-concrete-http-imports",
     "path": "api/src/umbod/core/connectors/business.py",
     "source": "import httpx as client\nimport json, httpx2 as transport\nfrom httpx._client import AsyncClient\nfrom requests import Session as Client\nimport urllib.request as request\nfrom urllib.request import urlopen\nfrom urllib import parse, request as request_module\nimport urllib as url\nfrom urllib import *\nfrom urllib.parse import urlsplit\nfrom urllib import parse as urlparse\nimport urllib.parse as urls\nfrom umbod.core.network.http import AsyncHttpClient\nfrom httpx2 import *\nfrom urllib import (\n    parse,\n    request,\n)\nfrom .requests import Request\nfrom umbod.core import httpx\n",

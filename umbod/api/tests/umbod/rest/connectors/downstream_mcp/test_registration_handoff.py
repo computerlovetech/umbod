@@ -42,7 +42,7 @@ class Workspace:
     probe: ScriptedDownstreamMcpProbe
 
 
-@pytest.fixture
+@pytest.fixture(params=[True, False], ids=["packaged", "development"])
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> APISettings:
     deployment = tmp_path / "availability.json"
     deployment.write_text('{"connectors":[]}', encoding="utf-8")
@@ -50,7 +50,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
     return APISettings(
         rest={"metrics_enabled": False},
         runtime={"profile": "local", "auth": "dev"},
-        mcp={"packaged_local_mode": getattr(request, "param", True)},
+        mcp={"packaged_local_mode": request.param},
         endpoints={"site_base_url": _ORIGIN},
         admin_authentication={
             "mode": "simulation", "environment": "development", "simulated_admin": True,
@@ -105,6 +105,9 @@ def test_registration_associates_corrected_endpoint_without_publishing(
     workspace: Workspace, path: str, mode: str,
 ) -> None:
     client = workspace.client
+    review = client.get(f"{_PATH}/setup/{workspace.pending.setup_id}")
+    assert review.status_code == 200
+    assert review.json()["endpoint_url"] == "https://suggested.example.com/mcp"
     created = client.post(path, json=_payload(mode))
     assert created.status_code == 201
     body = created.json()
@@ -161,11 +164,7 @@ def test_invalid_setup_id_is_not_echoed_or_treated_as_standalone(workspace: Work
     assert not workspace.probe.commands
 
 
-@pytest.mark.parametrize("settings", [False], indirect=True)
-def test_non_local_admin_can_only_register_without_handoff(workspace: Workspace) -> None:
-    response = workspace.client.post(_PATH, json=_payload("shared"))
-    assert response.status_code == 404
-    assert not workspace.probe.commands
+def test_standalone_registration_leaves_pending_handoff_unchanged(workspace: Workspace) -> None:
     del workspace.client.headers["X-Umbod-Setup-Id"]
     assert workspace.client.post(_PATH, json=_payload("shared")).status_code == 201
     assert workspace.client.portal.call(workspace.service.status_by_id, workspace.pending.setup_id) == workspace.pending

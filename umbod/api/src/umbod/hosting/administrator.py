@@ -1,8 +1,10 @@
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
 from fastmcp import FastMCP
+from fastmcp.server.dependencies import get_access_token
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -10,10 +12,19 @@ from starlette.routing import Mount, Route
 
 from umbod.build_identity import UMBOD_RELEASE
 from umbod.config.connector_encryption import ConnectorCiphers
+from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
+from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
+from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, CallerContext
 from umbod.core.connectors.native.runtime import ConnectorRuntime
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DraftAuthorRequired, require_draft_author
+from umbod.core.connectors.portable.managed.exposure import PORTABLE_SHARED_TOOL_EXPOSURE_MODES
+from umbod.core.diagnostics import ApplicationFailure
+from umbod.core.signals import SignalPublisher
+from umbod.core.system_settings import create_system_settings_service_with_defaults
+from umbod.hosting.config import validate_site_origin
 from umbod.core.persistence import PersistenceRuntime
 from umbod.http_metadata import HttpMetadataStarlette
-from umbod.mcp.administrator.composition import register_configured_administrator_tools
+from umbod.mcp.administrator.composition import AdministratorIdentityPolicy, register_administrator_tools
 from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.auth.consent_screen import install_umbod_consent_screen
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
@@ -21,10 +32,67 @@ from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import McpAuditIdentityAdapter
 from umbod.mcp.middleware import McpAuditMiddleware, McpResponseMetadataMiddleware
 from umbod.mcp.middleware.protocol_metrics import McpProtocolMetricsMiddleware
+from umbod.mcp.connector_setup_contracts import CONNECTOR_SETUP_TOOL_NAMES
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
+from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.signals import McpInvocationPublisher
 from umbod.mcp.telemetry import McpTelemetryDependencies
+
+
+ADMINISTRATOR_SENSITIVE_TOOL_NAMES = PORTABLE_DRAFT_TOOL_NAMES | CONNECTOR_SETUP_TOOL_NAMES
+
+
+def _resolve_author(settings: MCPAppSettings, caller: CallerContext) -> AdministratorDraftAuthor:
+    author = require_draft_author(caller, allow_local_development=local_development_identity_enabled(settings))
+    if settings.mcp.packaged_local_mode:
+        token = get_access_token()
+        auth = settings.admin_authentication
+        if (
+            token is None or token.token == settings.mcp.test_bearer_token or not auth.simulated_admin
+            or author.issuer != LOCAL_DEVELOPMENT_ISSUER or author.subject != auth.simulated_user_id
+        ):
+            raise DraftAuthorRequired()
+    return AdministratorDraftAuthor(author)
+
+
+async def register_configured_administrator_tools(
+    server: FastMCP,
+    publisher: McpInvocationPublisher,
+    settings: MCPAppSettings,
+    runtime: ConnectorRuntime,
+    persistence_runtime: PersistenceRuntime,
+    *,
+    ciphers: ConnectorCiphers,
+    application_failures: SignalPublisher[ApplicationFailure],
+) -> PortableDraftValidationRuntime | None:
+    if not settings.feature_toggles.mcp_administrator_enabled:
+        return None
+    database = persistence_runtime.database
+    identity = AdministratorIdentityPolicy(
+        membership_claim=settings.admin_authentication.membership_claim,
+        required_membership=settings.admin_authentication.required_membership,
+        directory_issuer=settings.oidc.issuer_url,
+        permission_group_claim=settings.mcp.permission_group_claim,
+        filesystem_issuer=filesystem_managed_issuer(settings),
+        resolve_author=partial(_resolve_author, settings),
+    )
+
+    def portable_execution_available() -> bool:
+        return (
+            settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
+            and settings.mcp.auth_mode != "none"
+        )
+
+    return await register_administrator_tools(
+        server, publisher, runtime, database,
+        identity=identity, workspace_origin=validate_site_origin(settings.endpoints.site_base_url),
+        draft_settings=partial(
+            create_system_settings_service_with_defaults, database, defaults=ConfiguredSystemSettingsDefaults(settings),
+        ),
+        portable_execution_available=portable_execution_available,
+        ciphers=ciphers, application_failures=application_failures,
+    )
 
 
 async def build_administrator_mcp(
@@ -46,7 +114,7 @@ async def build_administrator_mcp(
         if draft_validation is None:
             yield {}
             return
-        async with draft_validation.lifespan(True):
+        async with draft_validation.lifespan(authentication is not None):
             yield {}
 
     mcp = FastMCP(
@@ -61,7 +129,7 @@ async def build_administrator_mcp(
                 recorder=telemetry.audit_recorder,
                 identity_source=McpAuditIdentityAdapter(),
                 exposure_mode=settings.mcp.connector_tool_exposure_mode,
-                sensitive_tool_names=PORTABLE_DRAFT_TOOL_NAMES,
+                sensitive_tool_names=ADMINISTRATOR_SENSITIVE_TOOL_NAMES,
             ),
         ],
     )
