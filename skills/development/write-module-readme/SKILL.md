@@ -27,7 +27,7 @@ Module READMEs expose a progressive source index with valid OKF metadata and sho
 1. Read references/guide.md fully before working; inspect sources and existing documentation for accurate relevance cues.
 2. Use the module template, or index template for explicit bundle navigation; replace placeholders and ground optional metadata in evidence.
 3. Preserve valid metadata, repair moved links, and remove empty headings, standalone explanations, source duplication, and forbidden body structures.
-4. Run all four README scripts and skill tests with the guide's requirements and absolute target repository argument; fix findings and rerun.
+4. After every edit, run `scripts/check_readme_bodies.py` for the 160-character limit, the other three checks and skill tests per the guide. Fix failures and rerun all checks.
 
 ## Decisions
 
@@ -53,4 +53,4 @@ Return:
 ## References
 
 - Read `references/guide.md` when authoring module knowledge, before task work; it contains templates, OKF rules, and required commands.
-- Run `scripts/check_readme_navigation.py` to validate navigation alongside all other guide checks.
+- Run `scripts/check_readme_navigation.py` to verify module reachability.
