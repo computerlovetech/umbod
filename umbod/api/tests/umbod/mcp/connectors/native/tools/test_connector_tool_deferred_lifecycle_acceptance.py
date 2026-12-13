@@ -19,7 +19,7 @@ from tests.mcp_fixtures import build_test_mcp
 
 
 @pytest.mark.asyncio
-async def test_gateway_mode_leaves_connector_prompts_and_resources_independently_exposed() -> None:
+async def test_deferred_mode_leaves_connector_prompts_and_resources_independently_exposed() -> None:
     runtime = _runtime(
         RuntimeOptions(
             prompt_mappings=[_prompt_mapping("knowledge_base", "summarize_article")],
@@ -29,7 +29,7 @@ async def test_gateway_mode_leaves_connector_prompts_and_resources_independently
     await _configure(runtime, "knowledge_base")
     await _publish(runtime, "knowledge_base")
     settings = MCPAppSettings(
-        mcp=MCPSettings(connector_tool_exposure_mode="gateway", _env_file=None),
+        mcp=MCPSettings(connector_tool_exposure_mode="deferred", _env_file=None),
         _env_file=None,
     )
     mcp = await build_test_mcp(settings, connector_runtime=runtime)
@@ -74,7 +74,7 @@ async def test_connector_tool_exposure_mode_changes_only_after_server_restart() 
 
     async with Client(running_mcp) as client:
         before_configuration_change = {tool.name for tool in await client.list_tools()}
-        settings.mcp.connector_tool_exposure_mode = "gateway"
+        settings.mcp.connector_tool_exposure_mode = "deferred"
         after_configuration_change = {tool.name for tool in await client.list_tools()}
 
     restarted_mcp = await _build_exposure_mcp(settings, builder)

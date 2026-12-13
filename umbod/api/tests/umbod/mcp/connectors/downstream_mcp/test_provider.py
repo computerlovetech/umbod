@@ -153,13 +153,13 @@ def _downstream(calls: list[str] | None=None, *, is_error: bool=False) -> FastMC
     return server
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('exposure', ['flat', 'gateway'])
+@pytest.mark.parametrize('exposure', ['direct', 'deferred'])
 async def test_permitted_downstream_invocation_evaluates_canonical_context_before_one_tools_call(exposure: str) -> None:
     events: list[str] = []
     calls: list[str] = []
     policy = RecordingInvocationPolicy(events)
     (provider, _, _, _, _) = await _provider({'weather': _downstream(calls)}, invocation_policy=policy)
-    if exposure == 'flat':
+    if exposure == 'direct':
         public = FastMCP('public', providers=[provider])
         async with Client(public) as client:
             result = await client.call_tool_mcp('weather_forecast', {'city': 'Copenhagen'})
@@ -279,7 +279,7 @@ async def test_list_uses_persisted_catalog_without_contacting_downstream() -> No
     assert tool.execution.task_support == 'optional'
 
 @pytest.mark.asyncio
-async def test_gateway_candidates_use_persisted_catalog_without_contacting_downstream() -> None:
+async def test_deferred_candidates_use_persisted_catalog_without_contacting_downstream() -> None:
     (provider, factory, _, _, _) = await _provider({'weather': _downstream()})
     candidates = await provider.eligible_search_candidates()
     assert factory.created == []
@@ -289,7 +289,7 @@ async def test_gateway_candidates_use_persisted_catalog_without_contacting_downs
     assert candidates[0].input_schema['required'] == ['city']
 
 @pytest.mark.asyncio
-async def test_gateway_execution_delegates_to_authorized_proxy() -> None:
+async def test_deferred_execution_delegates_to_authorized_proxy() -> None:
     (provider, factory, _, _, _) = await _provider({'weather': _downstream()})
     public = FastMCP('public')
 
@@ -658,7 +658,7 @@ async def test_proxy_uses_connector_id_when_display_name_is_empty() -> None:
     assert audit_sink.events[0].target.connector_name == 'weather'
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('dispatch', ('flat', 'gateway'))
+@pytest.mark.parametrize('dispatch', ('direct', 'deferred'))
 async def test_metrics_initialization_failure_preserves_listing_and_dispatch(dispatch: str) -> None:
     recorder = Mock(spec=McpMetricsRecorder)
     recorder.initialize_invocation.side_effect = RuntimeError('Recorder unavailable')
@@ -668,12 +668,12 @@ async def test_metrics_initialization_failure_preserves_listing_and_dispatch(dis
     await provider.native_capability_projection()
     assert [tool.name for tool in await provider.list_tools()] == ['weather_forecast']
     public = FastMCP('public', providers=[provider])
-    if dispatch == 'gateway':
+    if dispatch == 'deferred':
         @public.tool(name='execute_tool')
         async def execute_tool() -> ToolResult:
             return await provider.execute_tool('weather_forecast', {'city': 'Copenhagen'})
     async with Client(public) as client:
-        if dispatch == 'flat':
+        if dispatch == 'direct':
             result = await client.call_tool_mcp('weather_forecast', {'city': 'Copenhagen'})
         else:
             result = await client.call_tool_mcp('execute_tool', {})

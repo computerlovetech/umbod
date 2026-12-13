@@ -85,7 +85,7 @@ def _prepare_http(client: TestClient, publish_alpha: bool) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
 @pytest.mark.parametrize("publish_alpha", [True, False])
 async def test_catalogue_gateway_collision_suppresses_unrelated_tools_but_preserves_prompts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, publish_alpha: bool,
@@ -119,7 +119,7 @@ async def test_catalogue_gateway_collision_suppresses_unrelated_tools_but_preser
             capabilities = [capability for connector in response.json()["connectors"] for capability in connector["capabilities"]]
             assert any(capability["kind"] == "prompt" for capability in capabilities)
             tools = [capability for capability in capabilities if capability["kind"] == "tool"]
-            if mode == "flat":
+            if mode == "direct":
                 healthy = next(connector for connector in response.json()["connectors"] if connector["connector_id"] == "healthy")
                 assert any(capability["kind"] == "tool" for capability in healthy["capabilities"])
             else:
@@ -129,9 +129,9 @@ async def test_catalogue_gateway_collision_suppresses_unrelated_tools_but_preser
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
 @pytest.mark.parametrize("publish_alpha", [True, False])
-async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrelated_flat_tool(
+async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrelated_direct_tool(
     runtime_case: RuntimeCase, mode: str, publish_alpha: bool,
 ) -> None:
     application_failures = create_application_failure_signal()
@@ -171,7 +171,7 @@ async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrel
         ),
         connector_tool_exposure_mode=mode,
     )
-    if mode == "flat":
+    if mode == "direct":
         public.add_provider(provider)
         async with Client(public) as client:
             assert "healthy_echo" in {tool.name for tool in await client.list_tools()}

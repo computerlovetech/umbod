@@ -21,7 +21,7 @@ from live_runtime_tests.support.portable import (
     _CATALOG, _CREATE, _FIXTURE_DIRECTORY, _READ, _SAVE, _SETTINGS, _SUBMIT, _VALIDATE, failure_code,
 )
 
-pytestmark = [pytest.mark.live_signed_identity, pytest.mark.live_gateway, pytest.mark.live_codemode]
+pytestmark = [pytest.mark.live_signed_identity, pytest.mark.live_deferred, pytest.mark.live_codemode]
 
 
 _OPERATION = "hallo_world"
@@ -40,7 +40,7 @@ class PortableToolAccess:
 
     async def discovered_names(self) -> set[str]:
         listed = {tool.name for tool in await self.client.list_tools()}
-        if self.exposure == "flat":
+        if self.exposure == "direct":
             return listed
         assert not any(name.startswith(("portable.", "umbod_portable_")) for name in listed)
         matches = await self.search_matches()
@@ -86,7 +86,7 @@ class PortableToolAccess:
         if self.exposure == "codemode":
             binding = self.code_binding(name.rsplit(".", 1)[1])
             return await self.client.call_tool("execute_code", {"code": f"{binding}(arguments={arguments!r})"})
-        if self.exposure == "gateway":
+        if self.exposure == "deferred":
             return await self.client.call_tool("execute_tool", {"tool_name": name, "arguments": arguments}, raise_on_error=False)
         return await self.client.call_tool(name, arguments, raise_on_error=False)
 
@@ -214,7 +214,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
     member_token = os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN")
     if not member_token:
         pytest.skip("Requires the runner's signed identity phase")
-    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "flat")
+    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "direct")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
     admin_url, public_url = runtime_endpoints.admin_mcp_url, os.environ["UMBOD_TEST_MCP_B_URL"]
     admin_token, editor_token = runtime_endpoints.bearer_token, os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
@@ -281,8 +281,8 @@ async def _exercise_live_apply(
             "active_revision_id": candidate_id,
         }
 
-    if exposure == "flat":
-        await _assert_flat_refresh(public_url, proxy_token(public_url, admin_token, identity), tool_name, ungranted, apply_candidate)
+    if exposure == "direct":
+        await _assert_direct_refresh(public_url, proxy_token(public_url, admin_token, identity), tool_name, ungranted, apply_candidate)
     else:
         apply_candidate()
         await _assert_search_refresh(access, tool_name)
@@ -304,7 +304,7 @@ async def _exercise_live_apply(
     assert matching[0]["metadata"] == {"connector_kind": "portable", "connector_id": scoped_id}
 
 
-async def _assert_flat_refresh(
+async def _assert_direct_refresh(
     public_url: str, token: str, tool_name: str, ungranted: Client[Any], apply_candidate: Callable[[], None],
 ) -> None:
     handler = PortableToolChangeNotification()
@@ -351,7 +351,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
     if not member_token:
         pytest.skip("Requires the runner's signed identity phase")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "flat")
+    exposure = os.environ.get("UMBOD_TEST_PORTABLE_EXPOSURE", "direct")
     admin_token = runtime_endpoints.bearer_token
     other_admin_token = os.environ["UMBOD_TEST_BEARER_TOKEN_B"]
     mcp_url = runtime_endpoints.mcp_url
@@ -471,7 +471,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                     "action": "set", "description": _OVERRIDE_CAPABILITY_DESCRIPTION, "expected_revision": 0,
                 }))
                 assert override["effective_description"] == _OVERRIDE_CAPABILITY_DESCRIPTION
-                if exposure == "flat":
+                if exposure == "direct":
                     listed = {tool.name: tool for tool in await second_worker.list_tools()}
                     assert listed[tool_name].description == "Return a greeting."
                 else:
@@ -480,7 +480,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                     assert await member_tools.capability_description_visibility(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika") == (False, False)
                 restored = checked(second_api.put(description_url, json={"action": "clear", "expected_revision": 1}))
                 assert restored["effective_description"] == _BASE_CAPABILITY_DESCRIPTION
-                if exposure != "flat":
+                if exposure != "direct":
                     await admin_tools.wait_for_capability_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
                     await second_worker_tools.wait_for_capability_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
                     assert await second_worker_tools.capability_description_visibility(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika") == (False, False)

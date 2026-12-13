@@ -79,7 +79,7 @@ class MutatingApprovalPolicy:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["flat", "gateway", "codemode", "retained"])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode", "retained"])
 @pytest.mark.parametrize("change", ["unpublished", "disabled", "unconfigured", "revoked", "membership", "read_failure", "unchanged"])
 async def test_native_rechecks_admission_after_approval_before_any_connector_io(
     mode: str, change: str,
@@ -138,7 +138,7 @@ async def test_native_rechecks_admission_after_approval_before_any_connector_io(
         )],
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, policy),
-        connector_tool_exposure_mode="flat" if mode == "retained" else mode,
+        connector_tool_exposure_mode="direct" if mode == "retained" else mode,
     )
     denied = change != "unchanged"
     with authenticated_groups(groups):
@@ -149,9 +149,9 @@ async def test_native_rechecks_admission_after_approval_before_any_connector_io(
             assert bool(getattr(result, "is_error", False)) is denied
         else:
             async with Client(server) as client:
-                if mode == "flat":
+                if mode == "direct":
                     result = await client.call_tool("slack_list_channels", {}, raise_on_error=False)
-                elif mode == "gateway":
+                elif mode == "deferred":
                     result = await client.call_tool("execute_tool", {
                         "tool_name": "slack_list_channels", "arguments": {},
                     }, raise_on_error=False)

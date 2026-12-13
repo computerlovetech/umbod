@@ -84,7 +84,7 @@ class DownstreamHttpJourney:
         return StreamableHttpTransport('http://localhost/mcp', headers={'Authorization': f'Bearer {self.token}'}, httpx_client_factory=create_http_client)
 
 def _settings(token: str) -> AppConfig:
-    return AppConfig(rest={'metrics_enabled': False}, connector_store={'type': 'inmemory'}, mcp=McpConfig(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, permission_group_claim='groups', connector_tool_exposure_mode='flat', downstream_discovery_enabled=False, stateless_http=True), endpoints={'mcp_base_url': 'http://localhost'}, admin_authentication={'mode': 'simulation', 'simulated_admin': True}, connector_security={'configuration_secret': 'integration-configuration-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'})
+    return AppConfig(rest={'metrics_enabled': False}, connector_store={'type': 'inmemory'}, mcp=McpConfig(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, permission_group_claim='groups', connector_tool_exposure_mode='direct', downstream_discovery_enabled=False, stateless_http=True), endpoints={'mcp_base_url': 'http://localhost'}, admin_authentication={'mode': 'simulation', 'simulated_admin': True}, connector_security={'configuration_secret': 'integration-configuration-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'})
 
 async def _grant_permission(database: Database, connector_id: str) -> None:
     store = await create_group_permission_store(database)

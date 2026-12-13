@@ -63,7 +63,7 @@ class ConnectorToolRegistrationOptions(Model):
     connector_tool_runtime_state_store: SkipValidation[ConnectorToolRuntimeStateReader]
     signals: SkipValidation[McpSignals]
     execution_pipelines: SkipValidation[McpToolExecutionPipelineFactory]
-    connector_tool_exposure_mode: ConnectorToolExposureMode = "flat"
+    connector_tool_exposure_mode: ConnectorToolExposureMode = "direct"
     connector_code_execution_timeout_seconds: float = 30.0
     maximum_uploaded_file_bytes: int = Field(
         default=DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES,
@@ -92,11 +92,11 @@ async def register_connector_tools(
     connector_tool_mappings = cast(
         Sequence[ConnectorToolMapping], resolved_options.connector_tool_mappings
     )
-    if resolved_options.connector_tool_exposure_mode != "flat" and any(
+    if resolved_options.connector_tool_exposure_mode != "direct" and any(
         uploaded_file_parameter_name(mapping.operation) is not None
         for mapping in connector_tool_mappings
     ):
-        raise ValueError("UploadedFile connector tools are supported only in flat exposure mode")
+        raise ValueError("UploadedFile connector tools are supported only in direct exposure mode")
     error_formatter = resolved_options.error_formatter or ConnectorToolErrorFormatter()
     client_notifier = install_tool_list_changed_notifier(mcp)
     deployment_factory = connector_tool_deployment_factory(
@@ -197,7 +197,7 @@ def _registration_option_data(registration_options: Mapping[str, object]) -> dic
         "connector_publishing_store": None,
         "connector_tool_mappings": None,
         "error_formatter": None,
-        "connector_tool_exposure_mode": "flat",
+        "connector_tool_exposure_mode": "direct",
         "connector_code_execution_timeout_seconds": 30.0,
         "maximum_uploaded_file_bytes": DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES,
         **registration_options,

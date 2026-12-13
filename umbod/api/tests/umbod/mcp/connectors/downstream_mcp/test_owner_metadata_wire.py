@@ -21,7 +21,7 @@ async def _observe(public: FastMCP, subject: str, exposure: str) -> dict[str, An
     try:
         async with Client(public) as client:
             tools = await client.list_tools()
-            if exposure == "flat":
+            if exposure == "direct":
                 return {"tools": [tool.model_dump(mode="json") for tool in tools]}
             result = await client.call_tool("search_tools", {"query": "read"})
             return {"tools": [tool.model_dump(mode="json") for tool in tools], "search": result.structured_content}
@@ -30,7 +30,7 @@ async def _observe(public: FastMCP, subject: str, exposure: str) -> dict[str, An
 
 
 def _assert_owner(observation: dict[str, Any], subject: str, exposure: str) -> None:
-    if exposure == "flat":
+    if exposure == "direct":
         matches = observation["tools"]
         assert [tool["name"] for tool in matches] == ["Personal_read"]
         schema = matches[0]["input_schema"]
@@ -46,7 +46,7 @@ def _assert_owner(observation: dict[str, Any], subject: str, exposure: str) -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ("flat", "gateway", "codemode"))
+@pytest.mark.parametrize("exposure", ("direct", "deferred", "codemode"))
 async def test_wire_metadata_tracks_owner_a_b_a_without_cached_private_descriptors(runtime_case: RuntimeCase, exposure: str) -> None:
     public = await metadata_server(runtime_case, exposure)
     first = await _observe(public, "owner", exposure)
@@ -59,14 +59,14 @@ async def test_wire_metadata_tracks_owner_a_b_a_without_cached_private_descripto
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ("flat", "gateway", "codemode"))
+@pytest.mark.parametrize("exposure", ("direct", "deferred", "codemode"))
 async def test_concurrent_wire_metadata_is_owner_local_and_anonymous_has_no_inventory(runtime_case: RuntimeCase, exposure: str) -> None:
     public = await metadata_server(runtime_case, exposure)
     observations = await asyncio.gather(*(_observe(public, subject, exposure) for subject in ("owner", "bob", "", "no_inventory")))
     _assert_owner(observations[0], "owner", exposure)
     _assert_owner(observations[1], "bob", exposure)
     for observation in observations[2:]:
-        if exposure == "flat":
+        if exposure == "direct":
             assert observation["tools"] == []
         else:
             assert observation["search"]["matches"] == []
@@ -77,7 +77,7 @@ async def test_concurrent_wire_metadata_is_owner_local_and_anonymous_has_no_inve
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ("flat", "gateway", "codemode"))
+@pytest.mark.parametrize("exposure", ("direct", "deferred", "codemode"))
 @pytest.mark.parametrize("change", ("disable", "expiry"))
 async def test_later_public_discovery_rechecks_owner_availability(runtime_case: RuntimeCase, exposure: str, change: str) -> None:
     public = await metadata_server(runtime_case, exposure)
@@ -91,7 +91,7 @@ async def test_later_public_discovery_rechecks_owner_availability(runtime_case: 
     if change == "expiry":
         _assert_owner(observation, "owner", exposure)
         return
-    if exposure == "flat":
+    if exposure == "direct":
         assert observation["tools"] == []
     else:
         assert observation["search"]["matches"] == []

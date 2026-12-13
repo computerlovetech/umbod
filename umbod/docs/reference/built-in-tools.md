@@ -232,17 +232,21 @@ The portable revision REST endpoints require administrator access and a stable i
 
 If `POST /api/admin/connectors/portable/{connector_id}/revision/apply` times out or returns `portable_revision_apply_write_unconfirmed`, read the active pin before retrying. If it is the requested candidate, no retry is needed. If it is still the expected baseline, review current eligibility before retrying with the same exact IDs. If it is another revision or the read fails, stop and reconcile before attempting another write.
 
-For a connected flat-mode client, push delivery of `notifications/tools/list_changed` requires a stateful Streamable HTTP session (FastMCP legacy client mode in the integration test). Stateless clients must refresh discovery explicitly. In gateway or codemode, rerun `search_tools` to refresh the operation contract before using `execute_tool` or `execute_code`.
+For a connected direct-mode client, push delivery of `notifications/tools/list_changed` requires a stateful Streamable HTTP session (FastMCP legacy client mode in the integration test). Stateless clients must refresh discovery explicitly. In deferred or codemode, rerun `search_tools` to refresh the operation contract before using `execute_tool` or `execute_code`.
 
 ## Connector discovery and execution
 
+Set `UMBOD_MCP_TOOL_EXPOSURE` to `direct`, `deferred`, or `codemode`. The application and Docker Compose default to `direct`; the Helm chart defaults to `codemode`.
+
+Upgrading an existing deployment? Check the [required configuration changes](../self-host/operate.md#back-up-and-upgrade) before restarting.
+
 These are Umbod’s entry points for discovering and calling connected-app tools. They are distinct from the tools supplied by connectors. Their availability depends on the server’s connector tool exposure mode and does not grant access to a connector.
 
-| Exposure mode | Fixed tools |
-| --- | --- |
-| `flat` (default) | None. Accessible connector tools are listed directly. |
-| `gateway` | `search_tools`, `execute_tool` |
-| `codemode` | `search_tools`, `execute_code` |
+| Exposure mode | Setting | How the agent calls connector tools |
+| --- | --- | --- |
+| Direct | `direct` | Lists accessible connector tools and calls them by name. |
+| Deferred | `deferred` | Finds tools with `search_tools` and calls one with `execute_tool`. |
+| Codemode | `codemode` | Finds tools with `search_tools` and combines calls in Python with `execute_code`. |
 
 | Tool | Input and result |
 | --- | --- |

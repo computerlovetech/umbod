@@ -9,11 +9,11 @@ from umbod.mcp.connectors.native.tools.infrastructure.client_notifications impor
     ToolListChangedClientNotifier,
 )
 from umbod.mcp.connectors.native.tools.runtime.ports import ConnectorToolExposureStrategy
-from umbod.mcp.connectors.native.tools.deployment_modes.gateway.exposure import (
-    GatewayConnectorToolExposureStrategy,
+from umbod.mcp.connectors.native.tools.deployment_modes.deferred.exposure import (
+    DeferredConnectorToolExposureStrategy,
 )
-from umbod.mcp.connectors.native.tools.deployment_modes.gateway.tools import (
-    GATEWAY_SEARCH_DESCRIPTION,
+from umbod.mcp.connectors.native.tools.deployment_modes.deferred.tools import (
+    DEFERRED_SEARCH_DESCRIPTION,
     register_connector_execute_tool,
 )
 from umbod.mcp.connectors.native.tools.discovery.tools import register_connector_search_tool
@@ -22,14 +22,14 @@ from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorT
 from umbod.mcp.connectors.native.tools.discovery.search import InMemoryFuzzyConnectorToolSearch
 
 
-class GatewayConnectorToolDeploymentFactory:
+class DeferredConnectorToolDeploymentFactory:
     def create_exposure_strategy(
         self,
         mcp: FastMCP,
         invoker_factory: Callable[[ConnectorToolMapping], ConnectorToolInvoker],
         client_notifier: ToolListChangedClientNotifier,
     ) -> ConnectorToolExposureStrategy:
-        return GatewayConnectorToolExposureStrategy(client_notifier)
+        return DeferredConnectorToolExposureStrategy(client_notifier)
 
     def register_fixed_tools(
         self,
@@ -38,5 +38,5 @@ class GatewayConnectorToolDeploymentFactory:
         registrar: McpObservedToolRegistrar,
     ) -> None:
         setattr(mcp, "connector_tool_search", InMemoryFuzzyConnectorToolSearch())
-        register_connector_search_tool(mcp, GATEWAY_SEARCH_DESCRIPTION, registrar)
+        register_connector_search_tool(mcp, DEFERRED_SEARCH_DESCRIPTION, registrar, tag="deferred")
         register_connector_execute_tool(mcp, registrar)

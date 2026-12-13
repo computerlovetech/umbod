@@ -148,8 +148,8 @@ async def test_persisted_downstream_catalog_preserves_empty_input_schema() -> No
 
 
 @pytest.mark.asyncio
-async def test_flat_exposes_and_invokes_persisted_downstream_proxy_directly() -> None:
-    (mcp, recorder) = await _build_public_mcp('flat')
+async def test_direct_exposes_and_invokes_persisted_downstream_proxy_directly() -> None:
+    (mcp, recorder) = await _build_public_mcp('direct')
     async with Client(mcp) as client:
         names = [tool.name for tool in await client.list_tools()]
         assert recorder.created_connector_ids == []
@@ -162,8 +162,8 @@ async def test_flat_exposes_and_invokes_persisted_downstream_proxy_directly() ->
     assert recorder.arguments == [{'project_id': 7}]
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('exposure_mode', ['flat', 'gateway', 'codemode'])
-async def test_all_exposure_modes_expose_native_capabilities_without_leaking_gateway_tools(exposure_mode: str) -> None:
+@pytest.mark.parametrize('exposure_mode', ['direct', 'deferred', 'codemode'])
+async def test_all_exposure_modes_expose_native_capabilities_without_leaking_discovery_tools(exposure_mode: str) -> None:
     (mcp, _) = await _build_public_mcp(exposure_mode)
     async with Client(mcp) as client:
         tool_names = [tool.name for tool in await client.list_tools()]
@@ -179,12 +179,12 @@ async def test_all_exposure_modes_expose_native_capabilities_without_leaking_gat
     assert [item.uri_template for item in templates] == ['data://vikunja/{task_id}']
     assert fixed[0].text == 'fixed tasks'
     assert templated[0].text == 'task 42'
-    assert (PROXY_TOOL_NAME in tool_names) is (exposure_mode == 'flat')
+    assert (PROXY_TOOL_NAME in tool_names) is (exposure_mode == 'direct')
 
 @pytest.mark.asyncio
-async def test_flat_preserves_referenced_object_field_descriptions_for_mcp_clients() -> None:
+async def test_direct_preserves_referenced_object_field_descriptions_for_mcp_clients() -> None:
     input_schema = {'type': 'object', 'properties': {'draft': {'$ref': '#/$defs/UpdateVikunjaTaskDraft'}}, 'required': ['draft'], '$defs': {'UpdateVikunjaTaskDraft': {'type': 'object', 'properties': {'task_id': {'type': 'integer', 'description': 'Numeric Vikunja task ID to update.'}, 'title': {'anyOf': [{'type': 'string'}, {'type': 'null'}], 'description': 'New nonempty task title. Omit to leave unchanged.'}}, 'required': ['task_id']}}}
-    (mcp, _) = await _build_public_mcp('flat', input_schema)
+    (mcp, _) = await _build_public_mcp('direct', input_schema)
     async with Client(mcp) as client:
         tools = await client.list_tools()
     proxy_tool = next((tool for tool in tools if tool.name == PROXY_TOOL_NAME))
@@ -194,8 +194,8 @@ async def test_flat_preserves_referenced_object_field_descriptions_for_mcp_clien
     assert draft_schema['properties']['title']['description'] == 'New nonempty task title. Omit to leave unchanged.'
 
 @pytest.mark.asyncio
-async def test_gateway_discovers_and_executes_persisted_downstream_proxy() -> None:
-    (mcp, recorder) = await _build_public_mcp('gateway')
+async def test_deferred_discovers_and_executes_persisted_downstream_proxy() -> None:
+    (mcp, recorder) = await _build_public_mcp('deferred')
     async with Client(mcp) as client:
         names = [tool.name for tool in await client.list_tools()]
         search = await client.call_tool('search_tools', {'query': 'Vikunja tasks', 'connector_ids': ['unknown', CONNECTOR_ID]})

@@ -58,7 +58,7 @@ Verification must cover public interfaces and include:
 - Every discovery-affecting mutation publishes an atomic, sanitized event and updates affected shared runtime projections in all running instances through messaging without reconnecting clients or relying on a new discovery request to trigger refresh. Personal changes invalidate or reconcile any retained affected private metadata; workers are not required to load inventories for inactive owners.
 - Optional private inventory retention remains bounded as user count grows, and eviction cannot expose another owner's data or bypass expiry and invalidation.
 - Startup changes, replay, duplicate and obsolete events, failed reconciliation, checkpoint handling, deletion, restart and cancellation preserve the synchronization contract.
-- Root and scoped endpoints, flat, gateway and code-mode exposure preserve consistent identities and collision handling.
+- Root and scoped endpoints, direct, deferred and codemode exposure preserve consistent identities and collision handling.
 - Concurrent callers and personal inventories remain isolated. Retained tools and approval continuations recheck authority after revocation and inventory changes.
 - Protocol discovery timings and synchronization health are observable without tokens, private schemas, owner identifiers or unbounded tool-name metric labels.
 

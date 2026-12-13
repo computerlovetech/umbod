@@ -61,7 +61,7 @@ _GROUP = "agent-operators"
 _ALLOWED = ConnectorCapabilityRef("slack", "tool", "read")
 _DENIED = ConnectorCapabilityRef("slack", "tool", "write")
 _ADMIN = AdministratorPrincipal(memberships=("administrators",))
-ExposureMode = Literal["flat", "gateway", "codemode"]
+ExposureMode = Literal["direct", "deferred", "codemode"]
 
 
 @dataclass(frozen=True)
@@ -161,7 +161,7 @@ async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> 
 
 
 async def _discover(client: Client, mode: ExposureMode) -> set[str]:
-    if mode == "flat":
+    if mode == "direct":
         return {tool.name for tool in await client.list_tools()}
     result = await client.call_tool("search_tools", {"query": "channel"})
     assert result.structured_content is not None
@@ -169,9 +169,9 @@ async def _discover(client: Client, mode: ExposureMode) -> set[str]:
 
 
 async def _invoke(client: Client, mode: ExposureMode, name: str) -> bool:
-    if mode == "flat":
+    if mode == "direct":
         result = await client.call_tool(name, {})
-    elif mode == "gateway":
+    elif mode == "deferred":
         result = await client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
     else:
         result = await client.call_tool("execute_code", {"code": f"{name}()"}, raise_on_error=False)
@@ -180,7 +180,7 @@ async def _invoke(client: Client, mode: ExposureMode, name: str) -> bool:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
 async def test_agent_http_discovers_and_invokes_only_current_exact_native_grants(tmp_path: Path, mode: ExposureMode) -> None:
     async with _agent_session(tmp_path, mode, stateless=True) as session:
         assert await _discover(session.client, mode) == {"slack_read"}
@@ -206,7 +206,7 @@ async def test_agent_http_discovers_and_invokes_only_current_exact_native_grants
 
 @pytest.mark.asyncio
 async def test_agent_cannot_run_an_ask_tool_without_human_approval(tmp_path: Path) -> None:
-    async with _agent_session(tmp_path, "flat", stateless=True) as session:
+    async with _agent_session(tmp_path, "direct", stateless=True) as session:
         policy = DatabaseConnectorInvocationPolicyStore(session.database)
         await policy.compare_and_set_batch((ConnectorInvocationPolicyUpdate(
             key=ConnectorInvocationPolicyKey("native", "slack", "read"), mode="ask", expected_revision=0,
@@ -243,19 +243,19 @@ async def test_replaced_group_after_bearer_verification_cannot_authorize_stale_a
         return ReplacingGroupReader()
 
     monkeypatch.setattr("umbod.mcp.public_app.create_group_instance_permission_reader", replace_group_on_permission_read)
-    async with _agent_session(tmp_path, "gateway", stateless=True) as session:
+    async with _agent_session(tmp_path, "deferred", stateless=True) as session:
         if operation == "discovery":
             assert await session.client.list_tools() == []
         else:
             with pytest.raises(ToolError):
-                await _invoke(session.client, "gateway", "slack_write")
+                await _invoke(session.client, "deferred", "slack_write")
         assert replaced
         assert session.invocations == []
 
 
 @pytest.mark.asyncio
 async def test_revoked_agent_is_rejected_on_the_next_http_request_with_same_session(tmp_path: Path) -> None:
-    async with _agent_session(tmp_path, "flat", stateless=False) as session:
+    async with _agent_session(tmp_path, "direct", stateless=False) as session:
         headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
         authorized = {"Authorization": f"Bearer {session.token.get_secret_value()}"}
         initialized = await session.http.post("/mcp", headers={**headers, **authorized}, json={
@@ -280,7 +280,7 @@ async def test_revoked_agent_is_rejected_on_the_next_http_request_with_same_sess
 
 @pytest.mark.asyncio
 async def test_enabled_portable_submission_never_accepts_agent_credentials(tmp_path: Path) -> None:
-    async with _agent_session(tmp_path, "flat", stateless=False) as session:
+    async with _agent_session(tmp_path, "direct", stateless=False) as session:
         await create_system_settings_service(session.database).set_portable_connectors_enabled(
             "administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=True),
         )

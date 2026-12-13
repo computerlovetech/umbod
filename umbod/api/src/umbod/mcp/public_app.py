@@ -286,7 +286,7 @@ async def build_mcp_with_openapi_adapters(settings: MCPAppSettings, authenticati
             code_mode=settings.mcp.connector_tool_exposure_mode == 'codemode',
         )
         mcp.managed_portable_tool_provider = portable_provider
-        if settings.mcp.connector_tool_exposure_mode == 'flat':
+        if settings.mcp.connector_tool_exposure_mode == 'direct':
             mcp.add_provider(portable_provider)
         else:
             mcp.connector_tool_registry.add_gateway_provider(portable_provider)
@@ -344,13 +344,13 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
     mcp.downstream_mcp_tool_provider = provider
     mcp.middleware.insert(0, PersonalDiscoveryMiddleware(provider))
     mcp.add_middleware(PersonalToolReservationMiddleware(provider))
-    if settings.mcp.connector_tool_exposure_mode == 'flat':
+    if settings.mcp.connector_tool_exposure_mode == 'direct':
         mcp.add_provider(provider)
     else:
         mcp.add_provider(NativeCapabilityProviderView(provider))
         connector_tool_registry = getattr(mcp, 'connector_tool_registry', None)
         if connector_tool_registry is None:
-            raise RuntimeError('Connector tool registry is required for gateway exposure')
+            raise RuntimeError('Connector tool registry is required for deferred and codemode exposure')
         connector_tool_registry.add_gateway_provider(provider)
     connector_tool_registry = getattr(mcp, 'connector_tool_registry', None)
     notifier = connector_tool_registry.client_notifier if connector_tool_registry is not None else install_tool_list_changed_notifier(mcp)
@@ -364,7 +364,7 @@ def _default_connector_tool_runtime_state_store(runtime: ConnectorRuntime) -> In
         store.save_runtime_state(ConnectorToolRuntimeState(key=ConnectorToolRef(mapping.connector_id, mapping.operation_name), status='enabled'))
     return store
 
-async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRuntime, connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, connector_tool_exposure_mode: Literal['flat', 'gateway', 'codemode'], connector_code_execution_timeout_seconds: float, maximum_uploaded_file_bytes: int, *, reserved_tool_names: frozenset[str]) -> None:
+async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRuntime, connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, connector_tool_exposure_mode: Literal['direct', 'deferred', 'codemode'], connector_code_execution_timeout_seconds: float, maximum_uploaded_file_bytes: int, *, reserved_tool_names: frozenset[str]) -> None:
     for mapping in runtime.connector_tool_mappings:
         ensure_connector_tool_name_available(getattr(mapping, 'tool_name_prefix', '') or mapping.connector_id, mapping.operation_name, additional_reserved_names=reserved_tool_names)
     await register_connector_tools(mcp, connector_registrations=runtime.connector_registrations, connector_configuration_store=runtime.connector_configuration_store, connector_publishing_store=runtime.connector_publishing_store, connector_tool_mappings=runtime.connector_tool_mappings, capability_description_overrides=mcp.capability_description_overrides, connector_tool_runtime_state_store=connector_tool_runtime_state_store, signals=signals, execution_pipelines=execution_pipelines, connector_tool_exposure_mode=connector_tool_exposure_mode, connector_code_execution_timeout_seconds=connector_code_execution_timeout_seconds, maximum_uploaded_file_bytes=maximum_uploaded_file_bytes)

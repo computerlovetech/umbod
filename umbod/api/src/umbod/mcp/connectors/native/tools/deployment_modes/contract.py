@@ -13,7 +13,7 @@ from umbod.mcp.connectors.native.tools.runtime.ports import ConnectorToolExposur
 from umbod.mcp.connectors.native.tools.invocation.ports import ConnectorToolInvoker
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 
-ConnectorToolExposureMode = Literal["flat", "gateway", "codemode"]
+ConnectorToolExposureMode = Literal["direct", "deferred", "codemode"]
 
 
 class ConnectorToolDeploymentFactory(Protocol):

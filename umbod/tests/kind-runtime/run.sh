@@ -400,7 +400,7 @@ check_core_logs() {
 start_phase signed_identity_checks
 check_core_logs
 
-for exposure in gateway codemode; do
+for exposure in deferred codemode; do
     for forward_pid in "${api_forward_pid}" "${api_b_forward_pid}" "${mcp_forward_pid}" "${mcp_b_forward_pid}" "${admin_mcp_forward_pid}"; do
         kill "${forward_pid}" 2>/dev/null || true
         wait "${forward_pid}" 2>/dev/null || true

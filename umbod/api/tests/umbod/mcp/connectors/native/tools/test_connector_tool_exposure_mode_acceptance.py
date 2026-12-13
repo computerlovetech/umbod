@@ -39,15 +39,15 @@ class ConnectorToolMapping:
 class ConnectorToolExposureMcpBuilder:
 
     def __init__(self) -> None:
-        self._exposure_mode = 'flat'
+        self._exposure_mode = 'direct'
         self._code_execution_timeout_seconds = 30.0
         self._operation: Callable[..., dict[str, object]] = self._list_channels
         self._published = True
         self.token = jwt.encode({'email': 'engineer@example.com', 'groups': ['engineering']}, key='', algorithm='none')
         self._permissions: InMemoryGroupConnectorToolPermissions | None = None
 
-    def in_gateway_mode(self) -> 'ConnectorToolExposureMcpBuilder':
-        self._exposure_mode = 'gateway'
+    def in_deferred_mode(self) -> 'ConnectorToolExposureMcpBuilder':
+        self._exposure_mode = 'deferred'
         return self
 
     def in_codemode(self) -> 'ConnectorToolExposureMcpBuilder':
@@ -94,7 +94,7 @@ class ConnectorToolExposureMcpBuilder:
         return {'channels': [{'channel_id': 'C-PROJECT-ALPHA'}]}
 
 @pytest.mark.asyncio
-async def test_default_exposure_mode_preserves_flat_connector_tools() -> None:
+async def test_default_exposure_mode_preserves_direct_connector_tools() -> None:
     mcp = await ConnectorToolExposureMcpBuilder().build()
     async with Client(mcp) as client:
         tools = await client.list_tools()
@@ -105,8 +105,8 @@ async def test_default_exposure_mode_preserves_flat_connector_tools() -> None:
     assert not {'search_openapi_capabilities', 'describe_openapi_capability', 'execute_openapi_capability'}.intersection(tool_names)
 
 @pytest.mark.asyncio
-async def test_gateway_mode_exposes_gateway_tools_instead_of_connector_tools() -> None:
-    mcp = await ConnectorToolExposureMcpBuilder().in_gateway_mode().build()
+async def test_deferred_mode_exposes_deferred_tools_instead_of_connector_tools() -> None:
+    mcp = await ConnectorToolExposureMcpBuilder().in_deferred_mode().build()
     async with Client(mcp) as client:
         tools = await client.list_tools()
     tools_by_name = {tool.name: tool for tool in tools}
@@ -137,8 +137,8 @@ async def test_codemode_exposes_unified_openapi_discovery_without_openapi_execut
     assert 'execute_openapi_capability' not in names
 
 @pytest.mark.asyncio
-async def test_gateway_search_scope_preserves_legacy_fields_and_hides_unknown_ids() -> None:
-    mcp = await ConnectorToolExposureMcpBuilder().in_gateway_mode().build()
+async def test_deferred_search_scope_preserves_legacy_fields_and_hides_unknown_ids() -> None:
+    mcp = await ConnectorToolExposureMcpBuilder().in_deferred_mode().build()
     async with Client(mcp) as client:
         legacy = await client.call_tool('search_tools', {'query': 'readable channels'})
         scoped = await client.call_tool('search_tools', {'query': 'readable channels', 'connector_ids': ['unknown', 'slack']})
@@ -150,13 +150,13 @@ async def test_gateway_search_scope_preserves_legacy_fields_and_hides_unknown_id
     assert set(scoped.structured_content['matches'][0]) == {'tool_name', 'description', 'connector_id', 'operation_name', 'input_schema', 'relevance_score'}
 
 @pytest.mark.asyncio
-async def test_gateway_search_result_can_be_executed_by_flat_tool_name() -> None:
+async def test_deferred_search_result_can_be_executed_by_direct_tool_name() -> None:
     received_limits: list[int] = []
 
     def list_readable_channels(limit: int) -> dict[str, object]:
         received_limits.append(limit)
         return {'channels': [{'channel_id': 'C-PROJECT-ALPHA'}]}
-    builder = ConnectorToolExposureMcpBuilder().in_gateway_mode().with_operation(list_readable_channels)
+    builder = ConnectorToolExposureMcpBuilder().in_deferred_mode().with_operation(list_readable_channels)
     mcp = await builder.build()
     (search_result, execution_result) = await _search_and_execute(mcp)
     assert search_result.is_error is False

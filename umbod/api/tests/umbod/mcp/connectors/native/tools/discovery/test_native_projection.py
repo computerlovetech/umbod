@@ -74,7 +74,7 @@ async def test_initialized_native_list_and_search_do_not_read_configuration_or_d
     configuration = AsyncMock(wraps=InMemoryConnectorCurrentConfigurationStore())
     publication = AsyncMock(wraps=InMemoryConnectorPublishingStore())
     descriptions = AsyncMock(wraps=SystemConnectorCapabilityDescriptionOverrideStore())
-    mcp = await _build_mcp(configuration, publication, descriptions, "gateway")
+    mcp = await _build_mcp(configuration, publication, descriptions, "deferred")
     for reader in (
         configuration.get_current_configuration,
         publication.is_published,
@@ -96,7 +96,7 @@ async def test_native_reconcile_removes_unavailable_candidates_without_request_h
     publication = AsyncMock(wraps=InMemoryConnectorPublishingStore())
     mcp = await _build_mcp(
         InMemoryConnectorCurrentConfigurationStore(), publication,
-        SystemConnectorCapabilityDescriptionOverrideStore(), "gateway",
+        SystemConnectorCapabilityDescriptionOverrideStore(), "deferred",
     )
     registry = mcp.connector_tool_registry
     scope = UnrestrictedConnectorTools()
@@ -127,7 +127,7 @@ async def test_native_reconciliation_serializes_mapping_and_search_publication(
     published = AsyncMock(wraps=InMemoryConnectorPublishingStore())
     mcp = await _build_mcp(
         InMemoryConnectorCurrentConfigurationStore(), published,
-        SystemConnectorCapabilityDescriptionOverrideStore(), "flat",
+        SystemConnectorCapabilityDescriptionOverrideStore(), "direct",
     )
     registry = mcp.connector_tool_registry
     started = asyncio.Event()
@@ -170,13 +170,13 @@ async def test_native_reconciliation_serializes_mapping_and_search_publication(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("command", ["all", "connector", "runtime", "refresh"])
 @pytest.mark.parametrize("failure_source", ["publication", "descriptions"])
-async def test_native_read_failure_hides_flat_exposure_and_search_until_retry(
+async def test_native_read_failure_hides_direct_exposure_and_search_until_retry(
     command: str, failure_source: str,
 ) -> None:
     publication = AsyncMock(wraps=InMemoryConnectorPublishingStore())
     descriptions = AsyncMock(wraps=SystemConnectorCapabilityDescriptionOverrideStore())
     mcp = await _build_mcp(
-        InMemoryConnectorCurrentConfigurationStore(), publication, descriptions, "flat",
+        InMemoryConnectorCurrentConfigurationStore(), publication, descriptions, "direct",
     )
     registry = mcp.connector_tool_registry
     if failure_source == "publication":
@@ -198,11 +198,11 @@ async def test_native_read_failure_hides_flat_exposure_and_search_until_retry(
 
 
 @pytest.mark.asyncio
-async def test_cancelled_native_reconcile_preserves_flat_exposure_and_allows_retry() -> None:
+async def test_cancelled_native_reconcile_preserves_direct_exposure_and_allows_retry() -> None:
     published = AsyncMock(wraps=InMemoryConnectorPublishingStore())
     mcp = await _build_mcp(
         InMemoryConnectorCurrentConfigurationStore(), published,
-        SystemConnectorCapabilityDescriptionOverrideStore(), "flat",
+        SystemConnectorCapabilityDescriptionOverrideStore(), "direct",
     )
     registry = mcp.connector_tool_registry
     started = asyncio.Event()

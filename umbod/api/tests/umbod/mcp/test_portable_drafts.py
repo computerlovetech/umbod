@@ -162,7 +162,7 @@ class _GroupScopedTokenVerifier(StaticTokenVerifier):
 async def _harness(
     monkeypatch: pytest.MonkeyPatch, *,
     surface: Literal["administrator", "public", "proxy", "separate_public"] = "administrator",
-    mode: Literal["flat", "gateway", "codemode"] = "flat",
+    mode: Literal["direct", "deferred", "codemode"] = "direct",
     authentication: MCPAuthProvider | None = None,
     configured_settings: MCPAppSettings | None = None,
 ) -> AsyncIterator[_Harness]:
@@ -313,15 +313,15 @@ def _authoring_calls(source: str, draft_id: str, revision_id: str) -> dict[str, 
     }
 
 
-@pytest.mark.parametrize("mode", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
 async def test_shared_mcp_exposes_all_admin_tools_as_direct_tools(
-    mode: Literal["flat", "gateway", "codemode"], monkeypatch: pytest.MonkeyPatch,
+    mode: Literal["direct", "deferred", "codemode"], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with _harness(monkeypatch, surface="public", mode=mode) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         tools = {tool.name for tool in await client.list_tools()}
         assert _NAMES | _SETUP_TOOLS | {"admin_discover", "admin_inspect", "admin_apply"} <= tools
-        if mode != "flat":
+        if mode != "direct":
             search = await client.call_tool("search_tools", {"query": "portable connector create draft"})
             assert all(name not in repr(search.content) for name in _NAMES)
 

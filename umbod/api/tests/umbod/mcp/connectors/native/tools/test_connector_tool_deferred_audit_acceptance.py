@@ -30,8 +30,8 @@ class ConnectorToolMapping:
     operation: Callable[..., dict[str, Any]]
 
 @pytest.mark.asyncio
-async def test_gateway_execution_audits_outer_and_resolved_connector_identities() -> None:
-    (mcp, audit_stream) = await _audited_gateway()
+async def test_deferred_execution_audits_outer_and_resolved_connector_identities() -> None:
+    (mcp, audit_stream) = await _audited_deferred()
     async with Client(mcp) as client:
         await client.call_tool('execute_tool', {'tool_name': 'slack_list_readable_channels', 'arguments': {'limit': 5}})
     records = _records(audit_stream)
@@ -42,8 +42,8 @@ async def test_gateway_execution_audits_outer_and_resolved_connector_identities(
     assert all((record['attributes']['mcp.audit.activity_type'] == 'tool_invocation' for record in records))
 
 @pytest.mark.asyncio
-async def test_gateway_search_is_audit_visible_as_search_tools_invocation() -> None:
-    (mcp, audit_stream) = await _audited_gateway()
+async def test_deferred_search_is_audit_visible_as_search_tools_invocation() -> None:
+    (mcp, audit_stream) = await _audited_deferred()
     async with Client(mcp) as client:
         await client.call_tool('search_tools', {'query': 'channels'})
     records = _records(audit_stream)
@@ -52,7 +52,7 @@ async def test_gateway_search_is_audit_visible_as_search_tools_invocation() -> N
     assert records[0]['attributes']['mcp.tool.name'] == 'search_tools'
     assert records[0]['attributes']['mcp.audit.outcome'] == 'success'
 
-async def _audited_gateway() -> tuple[FastMCP, StringIO]:
+async def _audited_deferred() -> tuple[FastMCP, StringIO]:
     application_failures = create_application_failure_signal()
     configurations = InMemoryConnectorCurrentConfigurationStore()
     await configurations.save_current_configuration('slack', SlackAdminConfiguration(workspace_name='Computerlove', bot_token=SecretStr('xoxb-valid'), default_channel_id='C-PROJECT-ALPHA'))
@@ -60,7 +60,7 @@ async def _audited_gateway() -> tuple[FastMCP, StringIO]:
     await publications.publish_connector('slack')
     stream = StringIO()
     audit_recorder = McpAuditRecorder(StdoutMcpAuditEventSink(StructuredMcpAuditFormatter(), stream), 'test', application_failures=application_failures)
-    mcp = FastMCP(name='test', middleware=[McpAuditMiddleware(audit_recorder, McpAuditIdentityAdapter(), exposure_mode='gateway', sensitive_tool_names=frozenset())])
+    mcp = FastMCP(name='test', middleware=[McpAuditMiddleware(audit_recorder, McpAuditIdentityAdapter(), exposure_mode='deferred', sensitive_tool_names=frozenset())])
     signals = create_mcp_signals(create_default_mcp_tool_invocation_log_sink(), InMemoryMcpMetricsRecorder(), audit_recorder, application_failures=application_failures)
     await register_connector_tools(
         mcp,
@@ -71,7 +71,7 @@ async def _audited_gateway() -> tuple[FastMCP, StringIO]:
         connector_publishing_store=publications,
         connector_tool_runtime_state_store=enabled_native_tool_states(("slack", "list_readable_channels")),
         connector_tool_mappings=[ConnectorToolMapping('slack', 'list_readable_channels', 'List Slack channels.', lambda limit: {'channels': []})],
-        connector_tool_exposure_mode='gateway',
+        connector_tool_exposure_mode='deferred',
     )
     return (mcp, stream)
 

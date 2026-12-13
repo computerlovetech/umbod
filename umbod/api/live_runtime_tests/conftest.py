@@ -8,8 +8,8 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 RUNTIME_STAGES = {
     "live_development": "Development identity",
     "live_unmapped_identity": "Signed identity before group mappings are seeded",
-    "live_signed_identity": "Signed identity with group mappings and flat tool exposure",
-    "live_gateway": "Signed identity with gateway tool exposure",
+    "live_signed_identity": "Signed identity with group mappings and direct tool exposure",
+    "live_deferred": "Signed identity with deferred tool exposure",
     "live_codemode": "Signed identity with codemode tool exposure",
 }
 

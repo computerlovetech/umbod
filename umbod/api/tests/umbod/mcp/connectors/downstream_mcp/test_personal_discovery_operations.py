@@ -91,7 +91,7 @@ class PausedReadSession:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_count", (1, 40))
-@pytest.mark.parametrize("exposure", ("flat", "scoped", "gateway", "codemode"))
+@pytest.mark.parametrize("exposure", ("direct", "scoped", "deferred", "codemode"))
 async def test_public_discovery_reads_one_inventory_with_outer_authorization(runtime_case: RuntimeCase, tool_count: int, exposure: str, monkeypatch: pytest.MonkeyPatch) -> None:
     execution = await execution_case(runtime_case)
     execution.transport.inventories[runtime_case.query.key] = PersonalToolInventory(tools=tuple(approved_tool(f"read_{index}") for index in range(tool_count)))
@@ -102,7 +102,7 @@ async def test_public_discovery_reads_one_inventory_with_outer_authorization(run
     reader = CountingReader(owner.reader)
     owner.reader = reader
     public = FastMCP("personal-budget", middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])
-    if exposure in ("flat", "scoped"):
+    if exposure in ("direct", "scoped"):
         public.add_provider(provider)
     else:
         signals = invocation_signals(InMemoryMcpMetricsRecorder())
@@ -138,7 +138,7 @@ async def test_public_discovery_reads_one_inventory_with_outer_authorization(run
             assert len(sessions) == 1
             reader.queries.clear()
             sessions.clear()
-            if exposure in ("flat", "scoped"):
+            if exposure in ("direct", "scoped"):
                 tools = await client.list_tools()
                 assert len(tools) == tool_count
             else:
@@ -247,7 +247,7 @@ async def test_writer_can_disable_owner_while_discovery_snapshot_is_paused(runti
 
 
 @pytest.mark.asyncio
-async def test_gateway_search_reports_sanitized_snapshot_outage_and_retries(
+async def test_deferred_search_reports_sanitized_snapshot_outage_and_retries(
     runtime_case: RuntimeCase,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -255,7 +255,7 @@ async def test_gateway_search_reports_sanitized_snapshot_outage_and_retries(
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), InvocationLog())
     public = FastMCP("personal-outage", middleware=[PersonalDiscoveryMiddleware(provider), AuthMiddleware(auth=personal_tool_permission_check(lambda context: True)), PersonalToolReservationMiddleware(provider)])
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
-    await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], connector_tool_runtime_state_store=enabled_native_tool_states(), connector_tool_exposure_mode="gateway")
+    await register_connector_tools(public, signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=runtime_case.bundle.publishing, connector_tool_mappings=[], connector_tool_runtime_state_store=enabled_native_tool_states(), connector_tool_exposure_mode="deferred")
     cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)
 
     read_session = runtime_case.database.read_session

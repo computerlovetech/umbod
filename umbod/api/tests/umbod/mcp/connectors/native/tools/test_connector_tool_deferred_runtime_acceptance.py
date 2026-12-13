@@ -46,7 +46,7 @@ class RecordingToolListChangedHandler(MessageHandler):
         return True
 
 @dataclass
-class GatewayRuntime:
+class DeferredRuntime:
     mcp: FastMCP
     configurations: InMemoryConnectorCurrentConfigurationStore
     publications: ConnectorPublishingStoreService
@@ -91,7 +91,7 @@ async def _search_names(client: Client[Any]) -> set[str]:
     result = await client.call_tool('search_tools', {'query': 'readable channels'})
     return {match['tool_name'] for match in result.structured_content['matches']}
 
-async def _runtime(initially_eligible: bool, missing: str='') -> GatewayRuntime:
+async def _runtime(initially_eligible: bool, missing: str='') -> DeferredRuntime:
     configurations = InMemoryConnectorCurrentConfigurationStore()
     publications = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
     activations = InMemoryConnectorToolRuntimeStateStore()
@@ -106,11 +106,11 @@ async def _runtime(initially_eligible: bool, missing: str='') -> GatewayRuntime:
     def operation(limit: int) -> dict[str, Any]:
         invocations.append({'limit': limit})
         return {'channels': []}
-    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode='gateway', _env_file=None), _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode='deferred', _env_file=None), _env_file=None)
     mcp = await build_test_mcp(settings, None, connector_registrations=[{'id': 'slack', 'display_name': 'Slack', 'capability_description': 'Access connector capabilities.', 'description': 'Slack', 'configuration_schema': SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping('slack', 'list_readable_channels', 'List Slack channels readable by the configured account.', operation)], connector_tool_runtime_state_store=activations)
-    return GatewayRuntime(mcp, configurations, publications, activations, invocations)
+    return DeferredRuntime(mcp, configurations, publications, activations, invocations)
 
-async def _make_eligible(runtime: GatewayRuntime, change: str) -> None:
+async def _make_eligible(runtime: DeferredRuntime, change: str) -> None:
     if change == 'publication':
         await runtime.publications.publish_connector('slack')
     elif change == 'configuration':
@@ -120,7 +120,7 @@ async def _make_eligible(runtime: GatewayRuntime, change: str) -> None:
         runtime.activations.save_runtime_state(ConnectorToolRuntimeState(key=_ref(), status='enabled'))
         await runtime.reconcile()
 
-async def _make_ineligible(runtime: GatewayRuntime, change: str) -> None:
+async def _make_ineligible(runtime: DeferredRuntime, change: str) -> None:
     if change == 'publication':
         await runtime.publications.unpublish_connector('slack')
     elif change == 'configuration':

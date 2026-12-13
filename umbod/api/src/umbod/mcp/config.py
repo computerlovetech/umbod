@@ -11,7 +11,7 @@ class McpConfig(ConfigModel):
     port: int = defaults.MCP_PORT
     messaging_transport: Literal["http", "sql"] = "http"
     metrics_port: int = Field(default=defaults.MCP_METRICS_PORT, gt=0)
-    connector_tool_exposure_mode: Literal["flat", "gateway", "codemode"] = (
+    connector_tool_exposure_mode: Literal["direct", "deferred", "codemode"] = (
         defaults.MCP_TOOL_EXPOSURE_MODE
     )
     connector_code_execution_timeout_seconds: float = Field(

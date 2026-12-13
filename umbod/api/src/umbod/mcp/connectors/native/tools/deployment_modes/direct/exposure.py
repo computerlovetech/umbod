@@ -33,7 +33,7 @@ class FastMcpConnectorToolExposureLifecycle:
         self._mcp.local_provider.remove_tool(tool_name)
 
 
-class FlatConnectorToolExposureStrategy:
+class DirectConnectorToolExposureStrategy:
     def __init__(
         self,
         mcp: FastMCP,

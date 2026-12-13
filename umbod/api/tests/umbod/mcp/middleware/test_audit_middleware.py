@@ -88,7 +88,7 @@ def _middleware(sink: RecordingSink) -> McpAuditMiddleware:
     return McpAuditMiddleware(
         recorder=McpAuditRecorder(sink, "umbod", application_failures=create_application_failure_signal()),
         identity_source=FakeIdentitySource(),
-        exposure_mode="flat",
+        exposure_mode="direct",
         sensitive_tool_names=frozenset(),
     )
 
@@ -118,7 +118,7 @@ async def test_on_initialize_records_client_connection(caplog: pytest.LogCapture
     assert sink.events[0].outcome == McpAuditOutcome.SUCCESS
     assert sink.events[0].actor.authenticated_user_id == "user@example.com"
     record = next(record for record in caplog.records if record.msg == "MCP client initialized")
-    assert record.mcp_exposure_mode == "flat"
+    assert record.mcp_exposure_mode == "direct"
     assert record.mcp_authenticated is True
     assert record.mcp_session_present is True
 
@@ -140,7 +140,7 @@ async def test_on_list_tools_records_tool_discovery(caplog: pytest.LogCaptureFix
     assert sink.events[0].activity_type == McpAuditActivityType.TOOL_DISCOVERY
     assert sink.events[0].outcome == McpAuditOutcome.SUCCESS
     record = next(record for record in caplog.records if record.msg == "MCP tools listed")
-    assert record.mcp_exposure_mode == "flat"
+    assert record.mcp_exposure_mode == "direct"
     assert record.mcp_tool_count == 1
     assert record.mcp_authenticated is True
     assert record.mcp_session_present is True
@@ -161,7 +161,7 @@ class CanaryIdentitySource(FakeIdentitySource):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["initialize", "tools/list"])
-@pytest.mark.parametrize("exposure_mode", ["flat", "gateway", "codemode", "secret-canary-mode"])
+@pytest.mark.parametrize("exposure_mode", ["direct", "deferred", "codemode", "secret-canary-mode"])
 async def test_debug_output_keeps_privacy_and_does_not_change_audit_identity(
     method: str, exposure_mode: str, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -193,7 +193,7 @@ async def test_debug_output_keeps_privacy_and_does_not_change_audit_identity(
     expected: dict[str, object] = {
         "logger.name": "umbod.mcp.middleware.audit",
         "mcp_event": method,
-        "mcp_exposure_mode": exposure_mode if exposure_mode in {"flat", "gateway", "codemode"} else "other",
+        "mcp_exposure_mode": exposure_mode if exposure_mode in {"direct", "deferred", "codemode"} else "other",
         "mcp_authenticated": True,
         "mcp_session_present": True,
     }
@@ -312,7 +312,7 @@ async def test_fixed_tool_exception_is_audited_once_and_reraised(
 
 
 @pytest.mark.asyncio
-async def test_gateway_returned_error_is_audited_once_as_failure() -> None:
+async def test_deferred_returned_error_is_audited_once_as_failure() -> None:
     sink = RecordingSink()
     message = mt.CallToolRequestParams(name="execute_tool")
     result = ToolResult(content=[], is_error=True)
@@ -331,7 +331,7 @@ async def test_gateway_returned_error_is_audited_once_as_failure() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["execute_tool", "execute_code"])
 @pytest.mark.parametrize("category", list(McpToolInvocationFailureCategory))
-async def test_gateway_audit_preserves_nested_failure_classification_without_leaking_to_next_request(
+async def test_deferred_audit_preserves_nested_failure_classification_without_leaking_to_next_request(
     tool_name: str, category: McpToolInvocationFailureCategory,
 ) -> None:
     sink = RecordingSink()

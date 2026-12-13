@@ -92,8 +92,8 @@ def _counts(metrics: InMemoryMcpMetricsRecorder, metric_name: str) -> dict[tuple
 async def test_custom_receivers_are_isolated_and_extend_real_tool_execution(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    server, metrics, logs, stream = await _observed_server("gateway")
-    other_server, _, _, _ = await _observed_server("gateway")
+    server, metrics, logs, stream = await _observed_server("deferred")
+    other_server, _, _, _ = await _observed_server("deferred")
     received: list[McpToolInvocationCompleted] = []
     other_received: list[McpToolInvocationCompleted] = []
 
@@ -129,7 +129,7 @@ async def test_custom_receivers_are_isolated_and_extend_real_tool_execution(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode,tool_name,arguments,connector_names", [
-    ("gateway", "execute_tool", {"tool_name": "slack_first", "arguments": {"limit": 1}}, {"slack_first"}),
+    ("deferred", "execute_tool", {"tool_name": "slack_first", "arguments": {"limit": 1}}, {"slack_first"}),
     ("codemode", "execute_code", {"code": "slack_first(limit=1)\nslack_second(limit=2)"}, {"slack_first", "slack_second"}),
 ])
 async def test_fixed_execution_records_one_request_and_distinct_connector_completions(
@@ -158,7 +158,7 @@ async def test_fixed_execution_records_one_request_and_distinct_connector_comple
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode,tool_name,arguments,request_outcome", [
-    ("gateway", "execute_tool", {"tool_name": "slack_first", "arguments": {"limit": -1}}, "failure"),
+    ("deferred", "execute_tool", {"tool_name": "slack_first", "arguments": {"limit": -1}}, "failure"),
     ("codemode", "execute_code", {"code": "slack_first(limit=-1)"}, "failure"),
 ])
 async def test_connector_failure_is_counted_once_independently_of_outer_request(
@@ -200,8 +200,8 @@ async def test_codemode_failure_before_nested_call_records_only_request_failure(
 
 
 @pytest.mark.asyncio
-async def test_unknown_gateway_tool_records_request_failure_without_connector_completion() -> None:
-    server, metrics, logs, stream = await _observed_server("gateway")
+async def test_unknown_deferred_tool_records_request_failure_without_connector_completion() -> None:
+    server, metrics, logs, stream = await _observed_server("deferred")
     async with Client(server) as client:
         result = await client.call_tool("execute_tool", {"tool_name": "missing", "arguments": {}}, raise_on_error=False)
 
@@ -216,13 +216,18 @@ async def test_unknown_gateway_tool_records_request_failure_without_connector_co
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode,execute_name,version", [("gateway", "execute_tool", "1.0.0"), ("codemode", "execute_code", "2.0.0")])
-async def test_fixed_search_is_observed_and_registration_preserves_metadata(mode: str, execute_name: str, version: str) -> None:
+@pytest.mark.parametrize("mode,execute_name,version,search_tag", [
+    ("deferred", "execute_tool", "1.0.0", "deferred"),
+    ("codemode", "execute_code", "2.0.0", "gateway"),
+])
+async def test_fixed_search_is_observed_and_registration_preserves_metadata(
+    mode: str, execute_name: str, version: str, search_tag: str,
+) -> None:
     server, metrics, logs, stream = await _observed_server(mode)
     tools = {name: await server.get_tool(name) for name in (execute_name, "search_tools")}
     assert tools[execute_name].tags == {"connectors", mode}
     assert tools[execute_name].meta == {"version": version}
-    assert tools["search_tools"].tags == {"connectors", "gateway"}
+    assert tools["search_tools"].tags == {"connectors", search_tag}
     assert tools["search_tools"].meta == {"version": "1.0.0"}
     async with Client(server) as client:
         result = await client.call_tool("search_tools", {"query": "first"})

@@ -17,7 +17,7 @@ If you ran [`umbod local serve`](../self-host/local.md), use the MCP URL printed
 3. Copy the command and run it in a terminal.
 4. Restart the agent and open `/mcp`. In a team deployment, sign in with your Umbod account. In Local mode, authorize the connection instead.
 
-**Check:** the agent lists a tool your group has access to.
+**Check:** In Direct mode, the agent lists individual connector tools. In Deferred and Codemode, use `search_tools` to find a tool your group can access. See [how each mode runs tools](../reference/built-in-tools.md#connector-discovery-and-execution).
 
 The installer adds the Umbod MCP connection and the `run-diagnostics` skill. It needs no administrator rights and stores no credentials.
 

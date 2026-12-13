@@ -50,7 +50,7 @@ class McpAuditMiddleware(Middleware):
         self._recorder = recorder
         self._identity_source = identity_source
         self._sensitive_tool_names = sensitive_tool_names
-        self._exposure_mode = exposure_mode if exposure_mode in {"flat", "gateway", "codemode"} else "other"
+        self._exposure_mode = exposure_mode if exposure_mode in {"direct", "deferred", "codemode"} else "other"
 
     async def on_initialize(
         self,

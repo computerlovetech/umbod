@@ -8,7 +8,7 @@
 
 Shared MCP tool discovery reads an application-scoped, in-memory runtime catalog maintained by startup loading and event-driven reconciliation. Persistent stores remain the durable source of truth; the runtime catalog is a derived read model, not a second source of configuration.
 
-This contract applies consistently to native, OpenAPI, and shared downstream MCP tools. Flat and connector-scoped discovery, gateway search, code-mode discovery, name ownership and collision checks consume the same logical catalog. Connector-specific adapters may differ, but connector kind and exposure mode must not select a separate database-backed discovery pipeline.
+This contract applies consistently to native, OpenAPI, and shared downstream MCP tools. Direct and connector-scoped discovery, deferred search, codemode discovery, name ownership and collision checks consume the same logical catalog. Connector-specific adapters may differ, but connector kind and exposure mode must not select a separate database-backed discovery pipeline.
 
 Personal connector inventories are an explicit exception to the fully in-memory discovery contract. Owner-specific tool descriptors and connection availability may be read from persistence through a bounded, coherent, read-only snapshot per discovery operation. Personal discovery must not reserve the database writer slot or reload the owner's complete inventory for each returned tool. Shared connector metadata, namespace reservations and group-grant projections remain event-synchronized in memory; the exception must not introduce persistent shared-catalog discovery.
 

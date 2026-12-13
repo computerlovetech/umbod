@@ -24,7 +24,7 @@ from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorT
 CodeInput = Annotated[
     str,
     Field(
-        description="Python code that composes accessible connector tools by generated flat name."
+        description="Python code that composes accessible connector tools by generated name."
     ),
 ]
 

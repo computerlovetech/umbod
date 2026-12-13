@@ -15,9 +15,9 @@ from umbod.mcp.settings import MCPAppSettings, MCPSettings
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("mode", ["direct", "deferred", "codemode"])
 async def test_setup_resource_available_without_connectors_or_permissions(
-    mode: Literal["flat", "gateway", "codemode"],
+    mode: Literal["direct", "deferred", "codemode"],
 ) -> None:
     mcp = await build_test_mcp(
         MCPAppSettings(

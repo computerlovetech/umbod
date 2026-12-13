@@ -48,7 +48,7 @@ def test_config_show_summary_remains_backward_compatible(
     assert result["runtime"]["app_name"] == "cli-instance"
     assert result["mcp"] == {
         "auth_mode": "single_test_user",
-        "connector_tool_exposure_mode": "flat",
+        "connector_tool_exposure_mode": "direct",
     }
     assert result["oidc"] == {"provider": "google"}
 

@@ -27,7 +27,7 @@ class BorrowedDatabaseRuntime:
 @pytest.mark.parametrize(("selection_enabled", "oauth_enabled"), ((False, True), (True, False), (False, False)))
 async def test_disabled_personal_profile_keeps_private_namespace_reserved(runtime_case: RuntimeCase, selection_enabled: bool, oauth_enabled: bool) -> None:
     execution = await execution_case(runtime_case)
-    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode="flat", _env_file=None), _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode="direct", _env_file=None), _env_file=None)
     settings = settings.model_copy(update={"personal_connections": settings.personal_connections.model_copy(update={"enabled": selection_enabled, "oauth_enabled": oauth_enabled})})
     public = await build_mcp(
         settings, None,

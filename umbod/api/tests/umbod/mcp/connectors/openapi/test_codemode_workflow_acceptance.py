@@ -256,6 +256,6 @@ async def test_admin_to_codemode_execution_enforces_live_state() -> None:
         revoked_execution = await client.call_tool('execute_code', {'code': code})
         assert revoked_execution.structured_content['final_value']['code'] == 'capability_unavailable'
         assert len(outbound_factory.client.requests) == 1
-    for mode in ('flat', 'gateway'):
+    for mode in ('direct', 'deferred'):
         mode_names = await _tool_names(await _build_default(_settings(mode, token), persistence_runtime), token)
         assert not {'search_openapi_capabilities', 'describe_openapi_capability', 'execute_openapi_capability'}.intersection(mode_names)

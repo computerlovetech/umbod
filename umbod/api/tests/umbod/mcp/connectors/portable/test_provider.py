@@ -179,7 +179,7 @@ _DESCRIPTORS = tuple(
     )
     for name in _OPERATIONS
 )
-type Exposure = Literal["flat", "gateway", "codemode"]
+type Exposure = Literal["direct", "deferred", "codemode"]
 
 
 class _Runtime:
@@ -415,7 +415,7 @@ async def _session(
     stateless: bool = True,
     scoped_message: Callable[[], bool] = lambda: False,
     ungranted_message: Callable[[], bool] = lambda: False,
-    exposure: Exposure = "flat",
+    exposure: Exposure = "direct",
     anonymous: bool = False,
     mode: Literal["auto", "legacy"] = "auto",
     elicitation_handler: ElicitationHandler | None = None,
@@ -553,20 +553,20 @@ async def _set_policy(
 
 def _tool_call(
     session: _Session,
-    exposure: Literal["flat", "gateway"],
+    exposure: Literal["direct", "deferred"],
     operation: str,
     arguments: dict[str, JsonValue],
 ) -> tuple[str, dict[str, JsonValue]]:
     name = session.public_name(operation)
-    if exposure == "gateway":
+    if exposure == "deferred":
         return "execute_tool", {"tool_name": name, "arguments": arguments}
     return name, arguments
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ["flat", "gateway"])
+@pytest.mark.parametrize("exposure", ["direct", "deferred"])
 async def test_modern_portable_ask_seals_exact_call_and_dispatches_once(
-    monkeypatch: pytest.MonkeyPatch, exposure: Literal["flat", "gateway"],
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"],
 ) -> None:
     async with _session(monkeypatch, "connector", exposure=exposure) as session:
         operation = "read-item"
@@ -604,9 +604,9 @@ async def test_modern_portable_ask_seals_exact_call_and_dispatches_once(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ["flat", "gateway"])
+@pytest.mark.parametrize("exposure", ["direct", "deferred"])
 async def test_invalid_portable_arguments_are_rejected_before_approval(
-    monkeypatch: pytest.MonkeyPatch, exposure: Literal["flat", "gateway"],
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"],
 ) -> None:
     async with _session(monkeypatch, "connector", exposure=exposure) as session:
         operation = "read-item"
@@ -673,11 +673,11 @@ async def _withdraw_invocation(session: _Session, operation: str, revision: int,
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("exposure", "response"), [
-    ("gateway", "accept"), ("gateway", "decline"), ("gateway", "grant"),
-    ("gateway", "policy"), ("codemode", "accept"), ("codemode", "grant"),
+    ("deferred", "accept"), ("deferred", "decline"), ("deferred", "grant"),
+    ("deferred", "policy"), ("codemode", "accept"), ("codemode", "grant"),
 ])
 async def test_legacy_portable_ask_honors_elicitation_and_readmits(
-    monkeypatch: pytest.MonkeyPatch, exposure: Literal["gateway", "codemode"], response: str,
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["deferred", "codemode"], response: str,
 ) -> None:
     observed_messages: list[str] = []
     operation = "hallo_world"
@@ -700,7 +700,7 @@ async def test_legacy_portable_ask_honors_elicitation_and_readmits(
             outcome = code_result["nested_calls"][0]["outcome"]
             assert outcome == ("success" if response == "accept" else "failure")
         else:
-            name, arguments = _tool_call(session, "gateway", operation, {})
+            name, arguments = _tool_call(session, "deferred", operation, {})
             result = await session.client.call_tool(name, arguments, raise_on_error=False)
             assert result.is_error is (response != "accept")
         assert len(observed_messages) == 1
@@ -1046,7 +1046,7 @@ async def test_ask_continuation_does_not_authorize_a_new_pin(
     ("grant", "caller", "authoring_enabled"),
     [("exact", "member", False), ("exact", "member", True), ("connector", "member", False), ("connector", "agent", False)],
 )
-async def test_flat_tools_use_exact_or_connector_grants_independent_of_authoring(
+async def test_direct_tools_use_exact_or_connector_grants_independent_of_authoring(
     monkeypatch: pytest.MonkeyPatch,
     grant: Literal["exact", "connector"],
     caller: Literal["member", "agent"],
@@ -1073,14 +1073,14 @@ async def test_flat_tools_use_exact_or_connector_grants_independent_of_authoring
             assert session.guest.invocations == ["hallo_world"]
 
 
-async def _gateway_matches(session: _Session) -> set[str]:
+async def _search_matches(session: _Session) -> set[str]:
     result = await session.client.call_tool("search_tools", {"query": "hallo_world", "connector_ids": [session.permission_id]})
     assert result.structured_content is not None
     return {item["tool_name"] for item in result.structured_content["matches"]}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ["gateway", "codemode"])
+@pytest.mark.parametrize("exposure", ["deferred", "codemode"])
 async def test_capability_description_override_only_changes_reconciled_granted_discovery(
     monkeypatch: pytest.MonkeyPatch, exposure: Exposure,
 ) -> None:
@@ -1134,21 +1134,21 @@ async def test_capability_description_override_only_changes_reconciled_granted_d
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("grant", "caller"), [("exact", "member"), ("connector", "member"), ("exact", "oidc")])
-async def test_gateway_search_and_execution_use_the_same_portable_grants(
+async def test_deferred_search_and_execution_use_the_same_portable_grants(
     monkeypatch: pytest.MonkeyPatch, grant: Literal["exact", "connector"], caller: Literal["member", "oidc"],
 ) -> None:
-    async with _session(monkeypatch, grant, caller, exposure="gateway") as session:
+    async with _session(monkeypatch, grant, caller, exposure="deferred") as session:
         listed = {tool.name: tool for tool in await session.client.list_tools()}
         assert not any(name.startswith("portable.") for name in listed)
         assert "Greeting" in listed["search_tools"].description
-        assert session.public_name("hallo_world") in await _gateway_matches(session)
+        assert session.public_name("hallo_world") in await _search_matches(session)
         assert not session.guest.prepared_sources
         result = await session.client.call_tool("execute_tool", {
             "tool_name": session.public_name("hallo_world"), "arguments": {},
         })
         assert result.structured_content == {"result": "Hallo, world!"}
         if grant == "exact":
-            assert session.public_name("sibling") not in await _gateway_matches(session)
+            assert session.public_name("sibling") not in await _search_matches(session)
             with pytest.raises(ToolError):
                 await session.client.call_tool("execute_tool", {
                     "tool_name": session.public_name("sibling"), "arguments": {},
@@ -1272,11 +1272,11 @@ async def test_reserved_alias_cannot_dispatch_to_a_competing_tool(monkeypatch: p
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ["gateway", "codemode"])
+@pytest.mark.parametrize("exposure", ["deferred", "codemode"])
 async def test_anonymous_wrappers_do_not_expose_published_portable_tools(monkeypatch: pytest.MonkeyPatch, exposure: Exposure) -> None:
     async with _session(monkeypatch, "connector", exposure=exposure, anonymous=True) as session:
         name = session.public_name("hallo_world")
-        assert name not in await _gateway_matches(session)
+        assert name not in await _search_matches(session)
         if exposure == "codemode":
             result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
             assert result["outcome"] == "failure"
@@ -1304,18 +1304,18 @@ async def test_code_mode_readmits_on_each_nested_call(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
-async def test_gateway_denies_known_name_before_cached_grant_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    async with _session(monkeypatch, "exact", exposure="gateway") as session:
+async def test_deferred_denies_known_name_before_cached_grant_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _session(monkeypatch, "exact", exposure="deferred") as session:
         name = session.public_name("hallo_world")
-        assert name in await _gateway_matches(session)
+        assert name in await _search_matches(session)
         await _revoke_exact_tool_grant(session, "hallo_world")
 
-        assert name in await _gateway_matches(session)
+        assert name in await _search_matches(session)
         with pytest.raises(ToolError, match="Portable tool is not available"):
             await session.client.call_tool("execute_tool", {"tool_name": name, "arguments": {}})
         assert not session.guest.prepared_sources
         await session.refresh_permissions()
-        assert name not in await _gateway_matches(session)
+        assert name not in await _search_matches(session)
 
 
 @pytest.mark.asyncio
@@ -1337,7 +1337,7 @@ async def test_stale_discovery_cannot_admit_a_revoked_member(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("withdrawal", ["unpublish", "disable", "configuration"])
-@pytest.mark.parametrize("exposure", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("exposure", ["direct", "deferred", "codemode"])
 async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdrawn(
     monkeypatch: pytest.MonkeyPatch,
     withdrawal: str,
@@ -1359,7 +1359,7 @@ async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdra
                 session.database
             ).replace_configuration(session.connector_id, {})
 
-        names = {tool.name for tool in await session.client.list_tools()} if exposure == "flat" else await _gateway_matches(session)
+        names = {tool.name for tool in await session.client.list_tools()} if exposure == "direct" else await _search_matches(session)
         assert name in names
         if exposure == "codemode":
             result = await session.execute_code(f"{session.code_name('hallo_world')}(arguments={{}})")
@@ -1368,7 +1368,7 @@ async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdra
         else:
             tool_name, arguments = (
                 ("execute_tool", {"tool_name": name, "arguments": {}})
-                if exposure == "gateway"
+                if exposure == "deferred"
                 else (name, {})
             )
             with pytest.raises(ToolError, match="Portable tool is not available"):
@@ -1441,7 +1441,7 @@ async def test_withdrawal_during_source_preparation_prevents_handler_execution(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ["flat", "codemode"])
+@pytest.mark.parametrize("exposure", ["direct", "codemode"])
 async def test_oidc_membership_withdrawal_during_preparation_prevents_handler_execution(
     monkeypatch: pytest.MonkeyPatch, exposure: Exposure,
 ) -> None:
@@ -1480,7 +1480,7 @@ async def test_connector_scoped_request_cannot_discover_or_call_a_portable_tool(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("exposure", ["direct", "deferred", "codemode"])
 async def test_stateful_session_checks_the_scope_of_each_http_message(
     monkeypatch: pytest.MonkeyPatch, exposure: Exposure,
 ) -> None:
@@ -1494,9 +1494,9 @@ async def test_stateful_session_checks_the_scope_of_each_http_message(
             name = session.public_name("hallo_world")
 
             async def discovered_names() -> set[str]:
-                if exposure == "flat":
+                if exposure == "direct":
                     return {tool.name for tool in await session.client.list_tools()}
-                return await _gateway_matches(session)
+                return await _search_matches(session)
 
             assert name in await discovered_names()
             if exposure == "codemode":
@@ -1515,7 +1515,7 @@ async def test_stateful_session_checks_the_scope_of_each_http_message(
                 assert not result["nested_calls"]
             else:
                 tool_name, arguments = _tool_call(session, exposure, "hallo_world", {})
-                denial = "not found or not authorized" if exposure == "flat" else "Unknown tool"
+                denial = "not found or not authorized" if exposure == "direct" else "Unknown tool"
                 with pytest.raises(ToolError, match=denial):
                     await session.client.call_tool(tool_name, arguments)
             assert not session.guest.invocations
@@ -1532,11 +1532,11 @@ async def test_stateful_code_mode_binds_the_current_messages_verified_group_clai
         async with _session(monkeypatch, "exact", stateless=False, ungranted_message=current_ungranted, exposure="codemode") as session:
             name = session.public_name("hallo_world")
             call = f"{session.code_name('hallo_world')}(arguments={{}})"
-            assert name in await _gateway_matches(session)
+            assert name in await _search_matches(session)
             assert (await session.execute_code(call))["outcome"] == "success"
 
             ungranted = True
-            assert name not in await _gateway_matches(session)
+            assert name not in await _search_matches(session)
             result = await session.execute_code(call)
             assert result["outcome"] == "failure"
             assert not result["nested_calls"]

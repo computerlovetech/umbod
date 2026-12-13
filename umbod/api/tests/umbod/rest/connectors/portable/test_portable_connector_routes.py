@@ -400,7 +400,7 @@ def test_http_authentication_routes_require_verified_administrator(unseeded_admi
 def test_http_authentication_block_publication_but_not_offline_configuration_check(
     portable_http_admin: PortableAdmin, settings: APISettings,
 ) -> None:
-    settings.mcp.connector_tool_exposure_mode = "flat"
+    settings.mcp.connector_tool_exposure_mode = "direct"
     admin = portable_http_admin
     headers = _headers("umbod-admins")
 
@@ -416,7 +416,7 @@ def test_http_authentication_block_publication_but_not_offline_configuration_che
 def test_publication_guard_rejects_authentication_revoked_between_preparation_and_write(
     portable_http_admin: PortableAdmin, settings: APISettings, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings.mcp.connector_tool_exposure_mode = "flat"
+    settings.mcp.connector_tool_exposure_mode = "direct"
     admin = portable_http_admin
     headers = _headers("umbod-admins")
     authentication_url = f"{admin.connector_url}/http-authentication/issues"
@@ -838,9 +838,9 @@ def test_policy_can_be_staged_independently_and_conflict_rolls_back_activation(s
         assert confirmed.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1)]
 
 
-@pytest.mark.parametrize("exposure", ["flat", "gateway", "codemode"])
+@pytest.mark.parametrize("exposure", ["direct", "deferred", "codemode"])
 def test_publication_requires_saved_configuration_and_preserves_disabled_default(
-    portable_admin: PortableAdmin, settings: APISettings, exposure: Literal["flat", "gateway", "codemode"],
+    portable_admin: PortableAdmin, settings: APISettings, exposure: Literal["direct", "deferred", "codemode"],
 ) -> None:
     settings.mcp.connector_tool_exposure_mode = exposure
     client = portable_admin.client

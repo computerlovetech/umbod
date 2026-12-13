@@ -48,10 +48,10 @@ async def _search(mcp: Any) -> list[dict[str, object]]:
 
 
 @pytest.mark.asyncio
-async def test_gateway_search_excludes_tool_not_authorized_for_authenticated_group() -> None:
+async def test_deferred_search_excludes_tool_not_authorized_for_authenticated_group() -> None:
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     permissions.replace_group_permissions({"engineering": ()}, {"engineering": ()})
-    builder = ConnectorToolExposureMcpBuilder().in_gateway_mode().with_permissions(permissions)
+    builder = ConnectorToolExposureMcpBuilder().in_deferred_mode().with_permissions(permissions)
     mcp = await builder.build()
 
     with authenticated_groups(("engineering",)):
@@ -61,7 +61,7 @@ async def test_gateway_search_excludes_tool_not_authorized_for_authenticated_gro
 
 
 @pytest.mark.asyncio
-async def test_gateway_manifest_is_request_local_without_cross_principal_leakage() -> None:
+async def test_deferred_manifest_is_request_local_without_cross_principal_leakage() -> None:
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     permissions.replace_group_permissions(
         {"engineering": ("slack",), "guests": ()},
@@ -72,7 +72,7 @@ async def test_gateway_manifest_is_request_local_without_cross_principal_leakage
     )
     mcp = (
         await ConnectorToolExposureMcpBuilder()
-        .in_gateway_mode()
+        .in_deferred_mode()
         .with_permissions(permissions)
         .build()
     )
@@ -89,7 +89,7 @@ async def test_gateway_manifest_is_request_local_without_cross_principal_leakage
 
 
 @pytest.mark.asyncio
-async def test_gateway_direct_execution_denies_tool_not_authorized_for_authenticated_group() -> None:
+async def test_deferred_direct_execution_denies_tool_not_authorized_for_authenticated_group() -> None:
     executed: list[bool] = []
 
     def operation() -> dict[str, object]:
@@ -100,7 +100,7 @@ async def test_gateway_direct_execution_denies_tool_not_authorized_for_authentic
     permissions.replace_group_permissions({"engineering": ()}, {"engineering": ()})
     builder = (
         ConnectorToolExposureMcpBuilder()
-        .in_gateway_mode()
+        .in_deferred_mode()
         .with_operation(operation)
         .with_permissions(permissions)
     )
@@ -117,9 +117,9 @@ async def test_gateway_direct_execution_denies_tool_not_authorized_for_authentic
 
 
 @pytest.mark.asyncio
-async def test_gateway_permission_grant_becomes_searchable_and_executable_without_restart() -> None:
+async def test_deferred_permission_grant_becomes_searchable_and_executable_without_restart() -> None:
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
-    builder = ConnectorToolExposureMcpBuilder().in_gateway_mode().with_permissions(permissions)
+    builder = ConnectorToolExposureMcpBuilder().in_deferred_mode().with_permissions(permissions)
     mcp = await builder.build()
     with authenticated_groups(("engineering",)):
         assert await _search(mcp) == []
@@ -139,13 +139,13 @@ async def test_gateway_permission_grant_becomes_searchable_and_executable_withou
 
 
 @pytest.mark.asyncio
-async def test_gateway_permission_revoke_removes_search_and_denies_previously_discovered_name() -> None:
+async def test_deferred_permission_revoke_removes_search_and_denies_previously_discovered_name() -> None:
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     permissions.replace_group_permissions(
         {"engineering": ("slack",)},
         {"engineering": (ConnectorToolPermission("slack", "list_readable_channels"),)},
     )
-    builder = ConnectorToolExposureMcpBuilder().in_gateway_mode().with_permissions(permissions)
+    builder = ConnectorToolExposureMcpBuilder().in_deferred_mode().with_permissions(permissions)
     mcp = await builder.build()
     with authenticated_groups(("engineering",)):
         assert {match["tool_name"] for match in await _search(mcp)} == {"slack_list_readable_channels"}

@@ -21,7 +21,7 @@ from umbod.core.connectors.native.runtime.tools import ConcreteConnectorToolMapp
 from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationPolicy, DirectInvocationDecision
 from umbod.mcp.connectors.native.tools import register_connector_tools
 from umbod.mcp.logging import create_default_mcp_tool_invocation_log_sink
-from umbod.mcp.connectors.native.tools.deployment_modes.flat.exposure import FastMcpConnectorToolExposureLifecycle
+from umbod.mcp.connectors.native.tools.deployment_modes.direct.exposure import FastMcpConnectorToolExposureLifecycle
 from umbod.mcp.connectors.native.tools.file_app import ConnectorFileAppRegistration, FastMcpConnectorFileToolRegistrar
 from umbod.mcp.connectors.native.tools.file_input import DEFAULT_MAXIMUM_UPLOADED_FILE_BYTES, StrictUploadedFilePayloadAdapter, UploadedFilePayloadConverter, UploadedFileWirePayload
 from umbod_sdk.connectors.plugin_api import Connector, UploadedFile

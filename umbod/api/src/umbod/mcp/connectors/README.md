@@ -31,4 +31,4 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 
 # Portable
 
-- [Managed tools](./portable/README.md) — Pinned portable tools exposed through authenticated flat MCP and gateway search and execution.
+- [Managed tools](./portable/README.md) — Pinned portable tools exposed through authenticated direct listing, deferred execution and codemode.

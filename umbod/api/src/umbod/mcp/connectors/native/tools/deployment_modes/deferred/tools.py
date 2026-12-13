@@ -17,12 +17,12 @@ from umbod.mcp.connectors.native.tools.infrastructure.dependencies import (
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 
 ExecuteToolName = Annotated[
-    str, Field(description="Generated flat-mode name of the connector tool to execute.")
+    str, Field(description="Generated name of the connector tool to execute.")
 ]
 ExecuteArguments = Annotated[
     dict[str, Any], Field(description="Arguments passed to the connector tool.")
 ]
-GATEWAY_SEARCH_DESCRIPTION = (
+DEFERRED_SEARCH_DESCRIPTION = (
     "Search connector tools currently accessible to the authenticated user."
 )
 
@@ -41,7 +41,7 @@ def register_connector_execute_tool(mcp: FastMCP, registrar: McpObservedToolRegi
         execute_tool,
         auth=agent_platform_tool_auth(mcp),
         name="execute_tool",
-        description="Execute an accessible connector tool by its generated flat-mode name.",
-        tags={"connectors", "gateway"},
+        description="Execute an accessible connector tool by its generated name.",
+        tags={"connectors", "deferred"},
         meta={"version": "1.0.0"},
     )

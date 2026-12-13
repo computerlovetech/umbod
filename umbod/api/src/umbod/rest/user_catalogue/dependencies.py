@@ -145,7 +145,7 @@ async def get_user_catalogue(
         )
         sources.append(SharedCatalogueSource(catalog, availability, descriptions))
     names: dict[CapabilityNameKey, str] = {}
-    gateway = settings.mcp.connector_tool_exposure_mode in ("gateway", "codemode")
+    gateway = settings.mcp.connector_tool_exposure_mode in ("deferred", "codemode")
     for binding in native_capabilities:
         identity = binding.identity
         if identity.capability_kind == "tool" and (gateway or await publishing.is_published(identity.connector_id)):

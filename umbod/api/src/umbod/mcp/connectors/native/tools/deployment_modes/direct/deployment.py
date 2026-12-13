@@ -11,15 +11,15 @@ from umbod.mcp.connectors.native.tools.infrastructure.client_notifications impor
 from umbod.mcp.connectors.native.tools.definition.registrar import FastMcpConnectorToolRegistrar
 from umbod.mcp.connectors.native.tools.file_app import ConnectorFileAppRegistration
 from umbod.mcp.connectors.native.tools.runtime.ports import ConnectorToolExposureStrategy
-from umbod.mcp.connectors.native.tools.deployment_modes.flat.exposure import (
+from umbod.mcp.connectors.native.tools.deployment_modes.direct.exposure import (
     FastMcpConnectorToolExposureLifecycle,
-    FlatConnectorToolExposureStrategy,
+    DirectConnectorToolExposureStrategy,
 )
 from umbod.mcp.connectors.native.tools.invocation.ports import ConnectorToolInvoker
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 
 
-class FlatConnectorToolDeploymentFactory:
+class DirectConnectorToolDeploymentFactory:
     def __init__(self, maximum_uploaded_file_bytes: int) -> None:
         self._maximum_uploaded_file_bytes = maximum_uploaded_file_bytes
 
@@ -30,7 +30,7 @@ class FlatConnectorToolDeploymentFactory:
         client_notifier: ToolListChangedClientNotifier,
     ) -> ConnectorToolExposureStrategy:
         file_app_registrations: dict[str, ConnectorFileAppRegistration] = {}
-        return FlatConnectorToolExposureStrategy(
+        return DirectConnectorToolExposureStrategy(
             mcp,
             FastMcpConnectorToolRegistrar(
                 self._maximum_uploaded_file_bytes,

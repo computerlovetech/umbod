@@ -90,7 +90,7 @@ async def _post(client: httpx.AsyncClient, path: str, payload: dict[str, Any]) -
     return parsed
 
 @pytest.mark.asyncio
-async def test_proxy_request_scope_does_not_leak_into_flat_root_tools_list(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(monkeypatch: pytest.MonkeyPatch) -> None:
     persistence_runtime = await prepared_inmemory_runtime()
     await _persist_catalog(persistence_runtime.database)
     diagnostics = create_agent_behaviour_service(persistence_runtime.database)
@@ -98,7 +98,7 @@ async def test_proxy_request_scope_does_not_leak_into_flat_root_tools_list(monke
     await diagnostics.publish_configuration(PublishConfiguration(
         expected_revision=defaults.revision, reporting_enabled=True, patterns=defaults.patterns, playbooks=defaults.playbooks,
     ))
-    settings = MCPAppSettings(mcp=MCPSettings(metrics_enabled=False, connector_tool_exposure_mode='flat', downstream_discovery_enabled=False, stateless_http=True, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(metrics_enabled=False, connector_tool_exposure_mode='direct', downstream_discovery_enabled=False, stateless_http=True, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=True, api_base_url=None, persistence_runtime=persistence_runtime)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
@@ -228,7 +228,7 @@ class DownstreamApprovalHarness:
 async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarness]:
     persistence_runtime = await prepared_inmemory_runtime()
     await _persist_catalog(persistence_runtime.database)
-    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode='flat', downstream_discovery_enabled=False, stateless_http=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'acceptance-approval-state-key-with-sufficient-entropy'}, _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode='direct', downstream_discovery_enabled=False, stateless_http=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'acceptance-approval-state-key-with-sufficient-entropy'}, _env_file=None)
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     mutation_adapter = DatabaseConnectorToolConfigurationMutationAdapter(persistence_runtime.database)
     ask_result = await mutation_adapter.apply(ConnectorToolConfigurationMutation(connector_kind='downstream_mcp', connector_id=CONNECTOR_ID, policy_changes=(ConnectorToolInvocationPolicyChange(operation_name='search_tools', mode='ask', expected_revision=0),)))
@@ -274,7 +274,7 @@ async def test_persisted_ask_changed_to_direct_executes_once_without_elicitation
 
 @pytest.mark.asyncio
 async def test_separate_runtime_contexts_keep_injected_execution_factories_isolated() -> None:
-    settings = MCPAppSettings(mcp=MCPSettings(metrics_enabled=False, connector_tool_exposure_mode='flat', downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(metrics_enabled=False, connector_tool_exposure_mode='direct', downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     recorders = (ExecutionRecorder(), ExecutionRecorder())
     contexts: list[PublicAppRuntimeContext] = []
     try:

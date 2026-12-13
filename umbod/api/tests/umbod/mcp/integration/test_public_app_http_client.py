@@ -73,7 +73,7 @@ def _echo_connector() -> Connector:
         return f'Echo resource: {message}'
     return connector
 
-async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['flat', 'gateway', 'codemode']='flat') -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
+async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode']='direct') -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
     token = jwt.encode({'email': 'agent@example.com', 'groups': ['agents']}, key='', algorithm='none')
     settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, stateless_http=True, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
     persistence_runtime = create_inmemory_runtime()
@@ -216,35 +216,35 @@ async def test_development_mode_handles_sequential_requests_without_session_id(r
     assert result.is_error is False
     assert result.structured_content == {'message': 'stateless'}
 
-@pytest.mark.parametrize('exposure_mode', ['flat', 'gateway', 'codemode'])
+@pytest.mark.parametrize('exposure_mode', ['direct', 'deferred', 'codemode'])
 @pytest.mark.asyncio
-async def test_authenticated_agent_discovers_and_invokes_tool_in_exposure_mode(runtime_resources: AsyncExitStack, exposure_mode: Literal['flat', 'gateway', 'codemode']) -> None:
+async def test_authenticated_agent_discovers_and_invokes_tool_in_exposure_mode(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode']) -> None:
     (app, token, _context, _publishing_store) = await _build_public_app(runtime_resources, exposure_mode)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
             tool_names = set(tools)
-            if exposure_mode == 'flat':
+            if exposure_mode == 'direct':
                 result = await client.call_tool('echo_echo_message', {'message': exposure_mode})
-            elif exposure_mode == 'gateway':
+            elif exposure_mode == 'deferred':
                 search = await client.call_tool('search_tools', {'query': 'echo message'})
                 result = await client.call_tool('execute_tool', {'tool_name': 'echo_echo_message', 'arguments': {'message': exposure_mode}})
             else:
                 search = await client.call_tool('search_tools', {'query': 'echo message'})
                 result = await client.call_tool('execute_code', {'code': 'echo_echo_message(message="codemode")'})
-    if exposure_mode == 'flat':
+    if exposure_mode == 'direct':
         assert 'echo_echo_message' in tool_names
         assert 'search_tools' not in tool_names
         assert tools['echo_echo_message'].input_schema['required'] == ['message']
         assert result.is_error is False
-        assert result.structured_content == {'message': 'flat'}
+        assert result.structured_content == {'message': 'direct'}
     else:
         assert 'echo_echo_message' not in tool_names
         assert 'search_tools' in tool_names
         assert search.structured_content['matches'][0]['tool_name'] == 'echo_echo_message'
-        if exposure_mode == 'gateway':
+        if exposure_mode == 'deferred':
             assert 'execute_tool' in tool_names
-            assert result.structured_content == {'message': 'gateway'}
+            assert result.structured_content == {'message': 'deferred'}
         else:
             assert 'execute_code' in tool_names
             assert result.structured_content['outcome'] == 'success'

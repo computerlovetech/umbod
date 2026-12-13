@@ -8,7 +8,7 @@ from umbod.mcp.connectors.native.tools.infrastructure.client_notifications impor
 from umbod.mcp.connectors.native.tools.runtime.ports import RuntimeReconciliationResult
 
 
-class GatewayConnectorToolExposureStrategy:
+class DeferredConnectorToolExposureStrategy:
     def __init__(self, client_notifier: ToolListChangedClientNotifier) -> None:
         self._client_notifier = client_notifier
         self._visible_tool_names_by_connector_id: dict[str, set[str]] = {}

@@ -41,7 +41,7 @@ class CodeModeConnectorToolDeploymentFactory:
         registrar: McpObservedToolRegistrar,
     ) -> None:
         setattr(mcp, "connector_tool_search", InMemoryFuzzyConnectorToolSearch())
-        register_connector_search_tool(mcp, CODEMODE_SEARCH_DESCRIPTION, registrar)
+        register_connector_search_tool(mcp, CODEMODE_SEARCH_DESCRIPTION, registrar, tag="gateway")
         register_connector_code_mode_tool(
             mcp,
             registrar,

@@ -125,7 +125,7 @@ class RejectingOpenApiExecutor:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("exposure", ("flat", "gateway", "codemode"))
+@pytest.mark.parametrize("exposure", ("direct", "deferred", "codemode"))
 @pytest.mark.parametrize("is_error", (False, True), ids=("success", "downstream_validation_error"))
 async def test_personal_exposure_modes_preserve_downstream_outcome_and_telemetry(runtime_case: RuntimeCase, exposure: str, is_error: bool) -> None:
     execution = await execution_case(runtime_case)
@@ -135,7 +135,7 @@ async def test_personal_exposure_modes_preserve_downstream_outcome_and_telemetry
     execution.transport.results[(runtime_case.query.key, "read")] = PersonalToolResult(result=payload)
     provider = await provider_for(execution, PermitAllConnectorInvocationPolicy(), log)
     public = FastMCP("personal", providers=[provider])
-    if exposure == "gateway":
+    if exposure == "deferred":
         @public.tool(name="execute_personal")
         async def execute_personal() -> ToolResult:
             return await provider.execute_tool("Personal_read", {"value": "same"})
@@ -151,7 +151,7 @@ async def test_personal_exposure_modes_preserve_downstream_outcome_and_telemetry
                 assert result.outcome == "success"
                 assert result.final_value == {"owner": "owner"}
         else:
-            result = await client.call_tool_mcp("execute_personal" if exposure == "gateway" else "Personal_read", {} if exposure == "gateway" else {"value": "same"})
+            result = await client.call_tool_mcp("execute_personal" if exposure == "deferred" else "Personal_read", {} if exposure == "deferred" else {"value": "same"})
             assert result.is_error is is_error
             assert result.structured_content == payload["structuredContent"]
             assert result.content[0].text == message

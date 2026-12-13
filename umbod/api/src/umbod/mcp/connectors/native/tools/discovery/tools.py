@@ -111,14 +111,16 @@ class ConnectorSearchManifestTransform(Transform):
         )
 
 
-def register_connector_search_tool(mcp: FastMCP, description: str, registrar: McpObservedToolRegistrar) -> None:
+def register_connector_search_tool(
+    mcp: FastMCP, description: str, registrar: McpObservedToolRegistrar, *, tag: str,
+) -> None:
     scoped_description = f"{description}{_SCOPE_DESCRIPTION}"
     registrar.register(
         search_tools,
         auth=agent_platform_tool_auth(mcp),
         name="search_tools",
         description=scoped_description,
-        tags={"connectors", "gateway"},
+        tags={"connectors", tag},
         meta={"version": "1.0.0"},
     )
     mcp.add_transform(ConnectorSearchManifestTransform(scoped_description, 1000))

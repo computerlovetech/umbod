@@ -9,7 +9,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.connector_plugins import SlackAdminConfiguration
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
-from tests.umbod.mcp.connectors.native.tools.test_connector_tool_gateway_runtime_acceptance import ConnectorToolMapping, _configuration
+from tests.umbod.mcp.connectors.native.tools.test_connector_tool_deferred_runtime_acceptance import ConnectorToolMapping, _configuration
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, RejectingOpenApiExecutor, provider_for
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
@@ -32,7 +32,7 @@ __all__ = ["runtime_case"]
 @pytest.mark.asyncio
 @pytest.mark.parametrize("withdrawal", ("identity", "disconnect", "publication", "inventory"))
 @pytest.mark.parametrize("operation", ("read", "never_discovered"))
-async def test_gateway_rejects_native_collision_before_execution(runtime_case: RuntimeCase, withdrawal: str, operation: str) -> None:
+async def test_deferred_rejects_native_collision_before_execution(runtime_case: RuntimeCase, withdrawal: str, operation: str) -> None:
     execution = await execution_case(runtime_case)
     if withdrawal == "identity":
         execution.contexts.contexts.clear()
@@ -56,7 +56,7 @@ async def test_gateway_rejects_native_collision_before_execution(runtime_case: R
         alternate_calls.append(value)
         return {"owner": "shared"}
 
-    public = await build_test_mcp(MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode="gateway", _env_file=None), _env_file=None), None, connector_registrations=[{"id": "Personal", "display_name": "Alternate", "capability_description": "Alternate", "description": "Alternate", "configuration_schema": SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping("Personal", operation, "Alternate", alternate_native_source)], connector_tool_runtime_state_store=activations)
+    public = await build_test_mcp(MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode="deferred", _env_file=None), _env_file=None), None, connector_registrations=[{"id": "Personal", "display_name": "Alternate", "capability_description": "Alternate", "description": "Alternate", "configuration_schema": SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping("Personal", operation, "Alternate", alternate_native_source)], connector_tool_runtime_state_store=activations)
     registry = cast(RuntimeConnectorToolRegistry, public.connector_tool_registry)
     registry.add_gateway_provider(provider)
     assert await provider.owns_tool(f"Personal_{operation}")
@@ -74,7 +74,7 @@ async def test_gateway_rejects_native_collision_before_execution(runtime_case: R
 @pytest.mark.parametrize("withdrawal", ("available", "identity", "disconnect", "publication", "inventory"))
 @pytest.mark.parametrize("scope", ("", "personal"))
 @pytest.mark.parametrize("operation", ("read", "never_discovered"))
-async def test_flat_reserved_name_never_executes_or_lists_alternate_component(runtime_case: RuntimeCase, withdrawal: str, scope: str, operation: str) -> None:
+async def test_direct_reserved_name_never_executes_or_lists_alternate_component(runtime_case: RuntimeCase, withdrawal: str, scope: str, operation: str) -> None:
     execution = await execution_case(runtime_case)
     if withdrawal == "identity":
         execution.contexts.contexts.clear()

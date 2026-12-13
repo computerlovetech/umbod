@@ -39,8 +39,9 @@ Umbod keeps its state in two places. Back them up together, because one is usele
 To upgrade:
 
 1. Back up the database and the file contents.
-2. Rerun the `helm upgrade --install` command from [Install](install.md#4-install) with the new `--version`. Keep the same secret and values file.
-3. Rerun the [checks](install.md#5-check).
+2. Check `core.mcp.env.UMBOD_MCP_TOOL_EXPOSURE` in your Helm values or `UMBOD_MCP_TOOL_EXPOSURE` in your environment. Replace `flat` with `direct` and `gateway` with `deferred`. The old values prevent startup. If you use `codemode` or leave the setting unset, no change is needed. See [tool exposure modes](../reference/built-in-tools.md#connector-discovery-and-execution).
+3. Rerun the `helm upgrade --install` command from [Install](install.md#4-install) with the new `--version`. Keep the same secret and use the updated values file.
+4. Rerun the [checks](install.md#5-check).
 
 Umbod does not migrate the database between incompatible versions. Rehearse an upgrade on a copy first.
 

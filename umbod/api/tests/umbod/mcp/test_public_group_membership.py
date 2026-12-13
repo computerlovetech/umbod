@@ -194,7 +194,7 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
     persistence: PersistenceRuntime, entra_settings: AppConfig, monkeypatch: pytest.MonkeyPatch, auth_debug: bool,
 ) -> None:
     settings = entra_settings.model_copy(update={"mcp": entra_settings.mcp.model_copy(update={
-        "auth_debug_enabled": auth_debug, "connector_tool_exposure_mode": "flat",
+        "auth_debug_enabled": auth_debug, "connector_tool_exposure_mode": "direct",
     })})
     await _publish_shared_connector(settings, persistence)
     await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
@@ -306,7 +306,7 @@ async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group
     scope: McpGroupScope, allowed: set[str],
 ) -> None:
     settings = entra_settings.model_copy(update={"mcp": entra_settings.mcp.model_copy(update={
-        "connector_tool_exposure_mode": "flat",
+        "connector_tool_exposure_mode": "direct",
     })})
     groups = create_group_management(persistence.database)
     for group_id in ("internal", "admin", "publishing"):

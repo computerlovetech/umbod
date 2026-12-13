@@ -9,10 +9,10 @@ Apply these instructions when the user asks to set up Umbod for their agent.
 Reading this resource does not itself change any files. Use your local file
 tools to install the guidance; Umbod does not edit the agent's files.
 
-1. Verify the Umbod connection by listing its tools. Umbod can expose a gateway
-   (search_tools and execute_tool), code mode (search_tools and execute_code), or
-   individual app tools directly. Use the tools actually advertised by this
-   connection; do not treat the absence of gateway tools in direct mode as a
+1. Verify the Umbod connection by listing its tools. Umbod can use direct mode
+   (individual app tools), deferred mode (search_tools and execute_tool), or
+   codemode (search_tools and execute_code). Use the tools advertised by this
+   connection; do not treat the absence of search_tools in direct mode as a
    connection failure. If listing fails, report the connection problem and do
    not claim setup succeeded.
 2. Identify the user-scoped instruction file that your harness actually loads
