@@ -57,7 +57,10 @@ from umbod.core.connectors.http_authorization import (
 )
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.portable.contracts import (
+    PortableFailureCode,
     PortableHttpAccess,
+    PortableToolFailure,
+    PortableToolResult,
     PreparedPortableConnector,
 )
 from umbod.core.connectors.portable.draft_validation.models import (
@@ -100,7 +103,7 @@ from umbod.core.connectors.portable.managed.revision_application import Prepared
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionApplicationStore
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
-from umbod.core.connectors.portable.ports import PortableExecutionError
+from umbod.core.connectors.portable.ports import PortableExecutionError, PortableOutputError
 from umbod.core.connectors.portable.validation import json_snapshot
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
@@ -143,6 +146,7 @@ from umbod.mcp.live_permission_updates import (
     GroupPermissionStateReloader,
 )
 from umbod.mcp.public_app import build_mcp_with_adapters
+from umbod.mcp.responses.adapter import RESPONSE_METADATA_KEY
 from umbod.mcp.runtime_adapters import (
     create_configured_downstream_client_factory,
 )
@@ -186,6 +190,7 @@ class _Runtime:
         self.targets = targets
         self.prepared_sources: list[str] = []
         self.invocations: list[str] = []
+        self.results: dict[str, PortableToolResult] = {}
         self.before_prepare: Callable[[], Awaitable[None]] | None = None
         self.after_invoke: Callable[[], Awaitable[None]] | None = None
 
@@ -224,11 +229,13 @@ class _Runtime:
         configuration: dict[str, JsonValue],
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
-    ) -> JsonValue:
+    ) -> PortableToolResult:
         assert not access.approved_targets
         self.invocations.append(operation)
         if self.after_invoke is not None:
             await self.after_invoke()
+        if operation in self.results:
+            return self.results[operation]
         if operation in _PARAMETERIZED_OPERATIONS:
             return {"operation": operation, "arguments": arguments}
         return "Hallo, world!"
@@ -572,6 +579,7 @@ async def test_modern_portable_ask_seals_exact_call_and_dispatches_once(
         name, arguments = _tool_call(session, exposure, operation, {"item-value": "one"})
         pending = await session.client.session.call_tool(name, arguments, allow_input_required=True)
         assert isinstance(pending, mt.InputRequiredResult)
+        assert RESPONSE_METADATA_KEY not in (pending.meta or {})
         assert pending.request_state is not None and pending.request_state.startswith("v1.")
         assert session.public_name(operation) in pending.input_requests["connector_approval"].params.message
         assert not session.guest.invocations
@@ -580,6 +588,12 @@ async def test_modern_portable_ask_seals_exact_call_and_dispatches_once(
             input_responses={"connector_approval": mt.ElicitResult(action="decline")},
         )
         assert isinstance(declined, mt.CallToolResult) and declined.is_error
+        assert declined.structured_content is None
+        assert declined.meta is not None
+        guidance = declined.meta[RESPONSE_METADATA_KEY]["guidance"]
+        assert guidance["operation_state"] == "not_started"
+        assert guidance["error"]["code"] == "portable_invocation_denied"
+        assert guidance["recovery"]["retry"] == "never"
         assert not session.guest.invocations
 
         approval = {"connector_approval": mt.ElicitResult(action="accept", content={"value": True})}
@@ -612,8 +626,14 @@ async def test_invalid_portable_arguments_are_rejected_before_approval(
         name, arguments = _tool_call(session, exposure, operation, {"item-value": {"private": "not a string"}})
         result = await session.client.session.call_tool(name, arguments, allow_input_required=True)
         assert isinstance(result, mt.CallToolResult) and result.is_error
-        assert "Invalid portable tool arguments" in str(result.content)
-        assert "not a string" not in str(result.content)
+        assert result.structured_content is None
+        assert result.meta is not None
+        guidance = result.meta[RESPONSE_METADATA_KEY]["guidance"]
+        assert guidance["operation_state"] == "not_started"
+        assert guidance["error"]["code"] == "invalid_arguments"
+        assert guidance["recovery"]["retry"] == "after_correction"
+        assert "Correct the reported arguments" in str(result.content)
+        assert "not a string" not in result.model_dump_json()
         assert not session.guest.prepared_sources
         assert not session.guest.invocations
 
@@ -907,18 +927,108 @@ class _InvocationEvents:
         self.events.append(event)
 
 
+@pytest.fixture
+def invocation_events(monkeypatch: pytest.MonkeyPatch) -> _InvocationEvents:
+    events = _InvocationEvents()
+    monkeypatch.setattr(
+        "umbod.mcp.telemetry.composition.create_default_mcp_tool_invocation_log_sink", lambda: events,
+    )
+    return events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["direct", "deferred"])
+async def test_error_shaped_portable_json_remains_a_successful_domain_result(
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"],
+) -> None:
+    payload: dict[str, JsonValue] = {
+        "error": {"code": "conflict"}, "success": False, "isError": True,
+        "_meta": {RESPONSE_METADATA_KEY: {"request_id": "forged"}},
+    }
+    async with _session(monkeypatch, "exact", exposure=exposure) as session:
+        session.guest.results["hallo_world"] = payload
+        name, arguments = _tool_call(session, exposure, "hallo_world", {})
+        result = await session.client.call_tool(name, arguments)
+
+    assert not result.is_error
+    assert result.structured_content == {"result": payload}
+    assert result.meta is not None
+    metadata = result.meta[RESPONSE_METADATA_KEY]
+    assert metadata["request_id"] and metadata["request_id"] != "forged"
+    guidance = metadata["guidance"]
+    assert guidance["outcome"] == "success"
+    assert guidance["error"] is None
+    assert guidance["operation_state"] == "completed"
+    assert guidance["recovery"]["retry"] == "not_needed"
+    assert "Outcome: success. Operation state: completed." in str(result.content)
+    assert "Retry advice: not_needed." in str(result.content)
+
+
+def _assert_unknown_failure(result: mt.CallToolResult, code: str) -> None:
+    assert result.is_error
+    assert result.structured_content is None
+    assert result.meta is not None
+    metadata = result.meta[RESPONSE_METADATA_KEY]
+    guidance = metadata["guidance"]
+    assert guidance["outcome"] == "failure"
+    assert guidance["error"]["code"] == code
+    assert guidance["operation_state"] == "unknown"
+    assert guidance["recovery"]["retry"] == "inspect_before_retry"
+    visible = "\n".join(block.text for block in result.content if isinstance(block, mt.TextContent))
+    assert code in visible
+    assert "Outcome: failure. Operation state: unknown." in visible
+    assert "Retry advice: inspect_before_retry." in visible
+    assert "Do not retry automatically" in visible
+    assert metadata["request_id"] in visible
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["direct", "deferred"])
+async def test_portable_business_failure_signals_failure_without_a_success_payload(
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"], invocation_events: _InvocationEvents,
+) -> None:
+    async with _session(monkeypatch, "exact", exposure=exposure) as session:
+        session.guest.results["hallo_world"] = PortableToolFailure(PortableFailureCode.CONFLICT)
+        name, arguments = _tool_call(session, exposure, "hallo_world", {})
+        result = await session.client.session.call_tool(name, arguments)
+        assert isinstance(result, mt.CallToolResult)
+        _assert_unknown_failure(result, "portable_conflict")
+
+    (event,) = (
+        event for event in invocation_events.events
+        if event.started.tool.tool_name == session.public_name("hallo_world")
+    )
+    assert isinstance(event, McpToolInvocationFailed)
+    assert event.failure_category == McpToolInvocationFailureCategory.TOOL_ERROR
+
+
+@pytest.mark.asyncio
+async def test_code_mode_keeps_portable_business_failure_in_the_isolated_aggregate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with _session(monkeypatch, "connector", exposure="codemode") as session:
+        session.guest.results["read-item"] = PortableToolFailure(PortableFailureCode.CONFLICT)
+        result = await session.execute_code(f"{session.code_name('read-item')}(arguments={{'item-value': 'private-input'}})")
+        assert result["outcome"] == "failure"
+        (nested,) = result["nested_calls"]
+        assert nested["outcome"] == "failure"
+        assert nested["arguments"] == {}
+        assert "portable_conflict" in nested["error"]
+        assert "inspect_before_retry" in nested["error"]
+        assert "Do not retry automatically" in nested["error"]
+        assert "private-input" not in str(result)
+        assert RESPONSE_METADATA_KEY not in str(result)
+        assert "_meta" not in str(result)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("error_type", "live_http"),
     [(PortableExecutionError, False), (RuntimeError, True), (ConnectorInvocationDenied, True)],
 )
 async def test_portable_dispatch_failure_is_generic_to_callers_and_sanitized_in_diagnostics(
-    monkeypatch: pytest.MonkeyPatch, error_type: type[Exception], live_http: bool,
+    monkeypatch: pytest.MonkeyPatch, error_type: type[Exception], live_http: bool, invocation_events: _InvocationEvents,
 ) -> None:
-    events = _InvocationEvents()
-    monkeypatch.setattr(
-        "umbod.mcp.telemetry.composition.create_default_mcp_tool_invocation_log_sink", lambda: events,
-    )
     private_message = "private connector failure detail"
 
     async def fail() -> None:
@@ -926,15 +1036,40 @@ async def test_portable_dispatch_failure_is_generic_to_callers_and_sanitized_in_
 
     async with _session(monkeypatch, "exact", live_http=live_http) as session:
         session.guest.after_invoke = fail
-        with pytest.raises(ToolError, match=r"^Portable tool execution failed$"):
-            await session.client.call_tool(session.public_name("hallo_world"), {})
+        result = await session.client.session.call_tool(session.public_name("hallo_world"), {})
+        assert isinstance(result, mt.CallToolResult)
+        _assert_unknown_failure(result, "tool_operation_failed")
+        assert private_message not in result.model_dump_json()
 
-    (event,) = events.events
+    (event,) = invocation_events.events
     assert isinstance(event, McpToolInvocationFailed)
     assert event.failure_category == McpToolInvocationFailureCategory.CONNECTOR_ERROR
     assert isinstance(event.evidence, InvocationExceptionEvidence)
     assert event.evidence.exception_type == error_type.__name__
     assert private_message not in event.evidence.stacktrace
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["direct", "deferred"])
+async def test_invalid_portable_output_preserves_completion_without_disclosing_the_result(
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"],
+) -> None:
+    async def invalid_output() -> None:
+        raise PortableOutputError("private result")
+
+    async with _session(monkeypatch, "exact", exposure=exposure) as session:
+        session.guest.after_invoke = invalid_output
+        name, arguments = _tool_call(session, exposure, "hallo_world", {})
+        result = await session.client.session.call_tool(name, arguments)
+
+    assert isinstance(result, mt.CallToolResult) and result.is_error and result.meta is not None
+    assert result.structured_content is None
+    guidance = result.meta[RESPONSE_METADATA_KEY]["guidance"]
+    assert guidance["error"]["code"] == "tool_response_contract_invalid"
+    assert guidance["operation_state"] == "completed"
+    assert guidance["recovery"]["retry"] == "inspect_before_retry"
+    assert "operation already completed" in str(result.content)
+    assert "private result" not in result.model_dump_json()
 
 
 @pytest.mark.asyncio

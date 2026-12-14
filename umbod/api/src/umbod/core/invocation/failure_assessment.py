@@ -89,6 +89,7 @@ def assess_returned_invocation_failure(
     if isinstance(evidence, NoInvocationFailureEvidence):
         origin = {
             "native": InvocationFailureOrigin.CONNECTOR,
+            "portable": InvocationFailureOrigin.CONNECTOR,
             "downstream_mcp": InvocationFailureOrigin.MCP,
         }.get(connector_kind, InvocationFailureOrigin.INTERNAL)
         evidence = InvocationReturnedFailure(origin)

@@ -3,7 +3,9 @@ from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
+from importlib.resources import files
 from pathlib import Path
+from re import findall
 
 import pytest
 import pytest_asyncio
@@ -15,7 +17,10 @@ from umbod.core.connectors.portable import (
     PortableConnectorRuntime,
     PortableExecutionError,
     PortableExecutionLimits,
+    PortableFailureCode,
     PortableHttpAccess,
+    PortableOutputError,
+    PortableToolFailure,
 )
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
@@ -103,6 +108,29 @@ async def _submit_items(source: str) -> PinnedPortableBundle:
         await storage.shutdown()
 
 
+async def test_published_sdk_examples_submit_and_run_offline(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport,
+) -> None:
+    examples = files("umbod_sdk").joinpath("skills", "draft-agent-connector", "references", "portable-examples.md")
+    labels, inventory = findall(r"```python\n([\s\S]*?)```", examples.read_text(encoding="utf-8"))
+    offline = await prepare_portable_bundle(runtime, await _submit_items(labels))
+    settings = {"prefix": "SKU"}
+    assert (await runtime.check_configuration(offline, settings)).valid
+    assert not (await runtime.check_configuration(offline, {"prefix": " "})).valid
+    assert await runtime.invoke_tool(offline, "format_label", settings, {"number": 42}, _DENIED) == "SKU-42"
+
+    lookup = await prepare_portable_bundle(runtime, await _submit_items(inventory))
+    assert (await runtime.check_configuration(lookup, {})).valid
+    assert not transport.requests
+    access = PortableHttpAccess(frozenset({"catalog"}))
+    transport.replies.append(RawHttpResponse(200, b'{"name":"Lamp","private":"hidden"}'))
+    assert await runtime.invoke_tool(lookup, "item_name", {}, {"sku": "42"}, access) == "Lamp"
+    transport.replies.append(RawHttpResponse(404, b'{"code":"missing_item","trace":"hidden"}'))
+    failure = await runtime.invoke_tool(lookup, "item_name", {}, {"sku": "43"}, access)
+    assert failure == PortableToolFailure(PortableFailureCode.NOT_FOUND)
+    assert [request.path for request in transport.requests] == [("items", "42"), ("items", "43")]
+
+
 async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_response(
     runtime: PortableConnectorRuntime, transport: RecordingTransport,
 ) -> None:
@@ -111,19 +139,36 @@ async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_r
     assert (await runtime.check_configuration(prepared, {})).valid
     assert not transport.requests
 
-    transport.replies.append(RawHttpResponse(200, b'{"name":"x","private":"hidden"}'))
+    transport.replies.append(RawHttpResponse(
+        200, b'{"name":"x","private":"hidden"}', headers=(("etag", '"revision-2"'), ("Set-Cookie", "private")),
+    ))
     result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
 
-    assert result == {"status": 200, "body": {"kind": "json", "value": {"name": "x"}}}
+    assert result == {"status": 200, "headers": {"ETag": '"revision-2"'}, "body": {"kind": "json", "value": {"name": "x"}}}
     assert bundle.http_targets[0].token_headers == {"key": "X-API-Key", "secret": "X-API-Secret"}
     assert transport.requests == [HttpJsonRequest(
         "api", "PATCH", ("items", "123"), (), "json", b'{"name":"x"}',
+        response_headers=("ETag",), error_statuses=(409,),
         headers=(("X-Version", "v2"),), token_headers=(("key", "X-API-Key"), ("secret", "X-API-Secret")),
     )]
 
 
+async def test_pinned_error_contract_exposes_only_declared_data_to_the_handler(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport,
+) -> None:
+    prepared = await prepare_portable_bundle(runtime, await _submit_items(_source("items.py")))
+    transport.replies.append(RawHttpResponse(
+        409, b'{"code":"stale_revision","message":"untrusted","trace":"private"}', headers=(("etag", '"revision-3"'),),
+    ))
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+    assert result == {
+        "status": 409, "headers": {"ETag": '"revision-3"'}, "body": {"kind": "json", "value": {"code": "stale_revision"}},
+    }
+    assert len(transport.requests) == 1
+
+
 @pytest.mark.parametrize("status, budget, methods, expected", [
-    (200, 2, ["HEAD", "PATCH"], {"status": 204, "body": {"kind": "no_content"}}),
+    (200, 2, ["HEAD", "PATCH"], {"status": 204, "headers": {}, "body": {"kind": "no_content"}}),
     (404, 2, ["HEAD"], {"status": 404, "body": {"kind": "no_content"}}),
     (200, 1, ["HEAD"], {"error": "limit_exceeded"}),
 ])
@@ -152,6 +197,8 @@ async def test_one_tool_composes_two_operations_without_publishing_them(
 
 @pytest.mark.parametrize("change", [
     'runtime_manifest["http_operations"]["change"]["method"] = "PUT"',
+    'runtime_manifest["http_operations"]["change"]["response_headers"] = ["Location"]',
+    'runtime_manifest["http_operations"]["change"].pop("error_schemas")',
     'runtime_manifest.pop("http_operations")',
 ])
 async def test_managed_preparation_refuses_drift_from_draft_http_operations(
@@ -397,11 +444,88 @@ async def test_check_result_filters_reflected_values_and_unknown_fields(runtime:
     assert result.field_messages == {"prefix": "Pick a greeting word."}
 
 
+def _tool_source(body: str, schema: str = '{"type": "string"}') -> str:
+    return _source("greeting.py").replace(
+        "import ConfigurationCheckResult, Connector", "import ConfigurationCheckResult, Connector, ToolFailure",
+    ).replace('output_schema={"type": "string"}', f"output_schema={schema}").replace(
+        'return configuration["prefix"] + ", " + name', body,
+    )
+
+
+@pytest.mark.parametrize("code", list(PortableFailureCode))
+async def test_typed_failure_bypasses_success_schema(runtime: PortableConnectorRuntime, code: PortableFailureCode) -> None:
+    prepared = await runtime.prepare(_tool_source("return ToolFailure(code=name)"))
+
+    result = await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": code.value}, _DENIED)
+
+    assert isinstance(result, PortableToolFailure)
+    assert result.code is code
+
+
+async def test_explicit_transport_preserves_only_the_failure_code(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport,
+) -> None:
+    prepared = await runtime.prepare(_tool_source(
+        'failure = ToolFailure(code="not_found")\n    failure.message = "private"\n    return failure',
+    ))
+
+    result = await runtime.invoke_tool_with_transport(
+        prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED, transport,
+    )
+
+    assert result == PortableToolFailure(PortableFailureCode.NOT_FOUND)
+
+
+@pytest.mark.parametrize("payload", [
+    ["failure", "not_found"],
+    ["success", ["failure", "conflict"]],
+    {"error": True, "success": False, "code": "conflict", "message": "domain data"},
+    None,
+])
+async def test_success_json_is_not_reinterpreted(runtime: PortableConnectorRuntime, payload: object) -> None:
+    prepared = await runtime.prepare(_tool_source(f"return {payload!r}", "{}"))
+
+    assert await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED) == payload
+
+
+@pytest.mark.parametrize("body", [
+    'return ToolFailure(code="private")',
+    'return ToolFailure(code="not_found", message="private")',
+    'failure = ToolFailure(code="conflict")\n    failure.code = "private"\n    return failure',
+    'failure = ToolFailure(code="conflict")\n    failure.code = ["private"]\n    return failure',
+])
+async def test_invalid_tool_failure_is_sanitized(runtime: PortableConnectorRuntime, body: str) -> None:
+    prepared = await runtime.prepare(_tool_source(body))
+
+    with pytest.raises(PortableExecutionError, match=r"^Portable connector execution failed\.$"):
+        await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
+
+
+@pytest.mark.parametrize("forged", [
+    {"failure": "conflict"},
+    ("failure", "conflict"),
+    ["failure"],
+    ["failure", "conflict", "private"],
+    ["failure", "private"],
+    ["failure", ["conflict"]],
+    ["unknown", "private"],
+])
+async def test_host_rejects_malformed_guest_exports(runtime: PortableConnectorRuntime, forged: object) -> None:
+    source = _source("greeting.py") + (
+        "\nimport umbod_sdk.connectors._portable_tool_result as results\n"
+        f"results._export_tool_result = lambda value: {forged!r}\n"
+    )
+    prepared = await runtime.prepare(source)
+
+    with pytest.raises(PortableExecutionError, match=r"^Invalid portable tool result$"):
+        await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
+
+
 async def test_tool_output_schema_is_enforced(runtime: PortableConnectorRuntime) -> None:
     source = _source("greeting.py").replace('output_schema={"type": "string"}', 'output_schema={"type": "integer"}')
     prepared = await runtime.prepare(source)
 
-    with pytest.raises(PortableExecutionError, match=r"^Invalid portable tool output$"):
+    with pytest.raises(PortableOutputError, match=r"^Invalid portable tool output$"):
         await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED)
 
 

@@ -24,8 +24,8 @@ A connector in the requested format, with passing offline tests.
 
 ## Workflow
 
-1. Use the request and existing source to identify the format and API needs. If the format is unclear, ask: "Are you authoring a portable single-file connector or a trusted installed plugin?" If a portable connector's API needs are unclear, ask: "Will it call an external API to read, write, or both, or does it work without HTTP?" Wait for the missing answer before reading references.
-2. Open only the applicable references below. For portable HTTP, read both portable references; for a trusted plugin with its own HTTP client, read only the trusted reference.
+1. Identify the format from the request and source. If unclear, ask whether the connector is a portable file or a trusted plugin. For portable connectors, clarify whether it reads, writes or works offline before choosing references.
+2. Open the relevant references below. For portable HTTP, start with the connector and HTTP references.
 3. Confirm the wanted tools and upstream contracts before implementing the requested behavior.
 4. Run the connector's offline tests using pytest and report what passed.
 
@@ -34,7 +34,7 @@ A connector in the requested format, with passing offline tests.
 | Condition | Action |
 |---|---|
 | The user is unsure about the format | Explain that portable is a sandboxed single file with explicit schemas and optional declared HTTPS operations against an administrator-bound origin; draft validation and configuration checks stay offline. Ask which they need. |
-| A portable connector does not call an API | Read only the portable connector reference. |
+| A portable connector does not call an API | Start with the portable connector reference; skip HTTP. |
 | A test fails | Fix the connector or its offline fixture, then rerun the tests. |
 | An upstream contract cannot be confirmed | Report the missing information; do not invent endpoints or fields. |
 
@@ -54,4 +54,7 @@ Return:
 
 - Read `references/portable-connector.md` when authoring a single-file connector with explicit JSON schemas.
 - Read `references/portable-http.md` when a portable connector declares HTTP targets or uses the SDK's HTTP test boundary.
+- Read `references/portable-errors.md` when handling tool failures and recovery.
+- Read `references/portable-testing.md` when testing offline or checking sandbox parity.
+- Read `references/portable-examples.md` when adapting an offline or HTTP example.
 - Read `references/trusted-plugin.md` when authoring or editing an installed Pydantic plugin.

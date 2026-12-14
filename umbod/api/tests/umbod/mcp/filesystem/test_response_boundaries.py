@@ -14,7 +14,7 @@ from umbod.core.responses import ToolFailureMetadata
 from umbod.infrastructure import create_access_control_driver, create_namespace_driver
 from umbod.mcp.filesystem.deletion import FilesystemDeleteFileTool
 from umbod.mcp.filesystem.errors import filesystem_operation
-from umbod.mcp.responses.adapter import BuiltinToolResponseAdapter, RESPONSE_METADATA_KEY
+from umbod.mcp.responses.adapter import GuidedToolResponseAdapter, RESPONSE_METADATA_KEY
 from umbod.mcp.tools.errors import BuiltinToolError
 
 from .conftest import FilesystemMcp
@@ -44,7 +44,7 @@ async def test_primary_read_completion_survives_response_preparation_failure(
         else:
             arguments = {"parent_id": root}
         preparation = Mock(side_effect=RuntimeError("SECRET response failure"))
-        monkeypatch.setattr(BuiltinToolResponseAdapter, "prepare", preparation)
+        monkeypatch.setattr(GuidedToolResponseAdapter, "prepare", preparation)
         result = await client.call_tool(tool_name, arguments, raise_on_error=False)
     assert result.is_error
     metadata = ToolFailureMetadata.model_validate(result.meta[RESPONSE_METADATA_KEY])

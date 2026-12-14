@@ -9,7 +9,7 @@ from mcp.types import CallToolRequestParams, CallToolResult
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.http_metadata import request_id_context
 from umbod.mcp.middleware.response_metadata import McpResponseMetadataMiddleware
-from umbod.mcp.responses.adapter import RESPONSE_METADATA_KEY, BuiltinToolResult
+from umbod.mcp.responses.adapter import RESPONSE_METADATA_KEY, GuidedToolResult
 from umbod.mcp.signals import (
     McpInvocationPublisher,
     McpToolInvocationCompleted,
@@ -55,7 +55,7 @@ async def test_builtin_opt_in_preserves_schemas_and_success_payload(
 
     result = await tool.run({"value": 4})
 
-    assert isinstance(result, BuiltinToolResult)
+    assert isinstance(result, GuidedToolResult)
     assert result.structured_content == {"value": 4}
     assert result.meta[RESPONSE_METADATA_KEY]["guidance"]["outcome"] == "success"
     assert tool.parameters == delegate.parameters
@@ -109,7 +109,7 @@ async def test_default_connector_result_is_unchanged_and_forged_metadata_gets_on
     )
     direct = await tool.run({})
     assert direct is returned
-    assert not isinstance(direct, BuiltinToolResult)
+    assert not isinstance(direct, GuidedToolResult)
 
     async def call_next(
         context: MiddlewareContext[CallToolRequestParams],

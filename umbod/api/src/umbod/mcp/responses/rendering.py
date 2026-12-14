@@ -49,7 +49,7 @@ def serialized_payload_content(
         try:
             parsed = json.loads(block.text)
             candidate = json.dumps(parsed, ensure_ascii=True, allow_nan=False, sort_keys=True)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, RecursionError):
             continue
         if candidate == serialized:
             return []

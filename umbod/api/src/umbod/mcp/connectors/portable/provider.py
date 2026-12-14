@@ -9,6 +9,7 @@ from fastmcp.tools.base import Tool
 from mcp.types import TextContent
 from pydantic import JsonValue
 
+from umbod.core.connectors.portable import PortableToolFailure
 from umbod.core.connectors.portable.managed.runtime_projection import (
     DatabasePortableToolProjection,
     PortableToolDescriptor,
@@ -16,6 +17,7 @@ from umbod.core.connectors.portable.managed.runtime_projection import (
 )
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
 from umbod.core.identity.portable import portable_permission_id
+from umbod.core.responses import ToolResponseMetadataFactory
 from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.portable.code_names import portable_code_function
 from umbod.mcp.connectors.portable.execution import (
@@ -28,6 +30,8 @@ from umbod.mcp.connectors.portable.permissions import (
     PortableToolGrants,
 )
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
+from umbod.mcp.connectors.portable.responses import portable_failure_details
+from umbod.mcp.responses.adapter import GuidedToolResponseAdapter
 
 
 class PortableToolVisibility:
@@ -55,6 +59,7 @@ class ManagedPortableTool(Tool):
         descriptor: PortableToolDescriptor,
         visibility: PortableToolVisibility,
         execution: PortableToolExecution,
+        response_factory: ToolResponseMetadataFactory,
     ) -> None:
         tool = descriptor.tool
         super().__init__(
@@ -67,15 +72,27 @@ class ManagedPortableTool(Tool):
         )
         self._visibility = visibility
         self._execution = execution
+        self._response_factory = response_factory
 
     def is_visible(self) -> bool:
         ref = self._operation.permission_ref
         return self._visibility.capture().allows(ref.connector_id, ref.capability_key)
 
     async def run(self, arguments: dict[str, JsonValue]) -> ToolResult:
-        result = await self._execution.invoke(self._operation, arguments)
-        if isinstance(result, InputRequiredToolResult):
-            return result
+        adapter = GuidedToolResponseAdapter(self._response_factory, self)
+
+        async def invoke(values: dict[str, JsonValue]) -> ToolResult:
+            result = await self._execution.invoke(self._operation, values)
+            if isinstance(result, InputRequiredToolResult):
+                return result
+            if isinstance(result, PortableToolFailure):
+                return adapter.reported_failure(portable_failure_details(result))
+            return self._success(result)
+
+        return await adapter.invoke(invoke, arguments)
+
+    @staticmethod
+    def _success(result: JsonValue) -> ToolResult:
         text = (
             result
             if isinstance(result, str)
@@ -94,12 +111,14 @@ class ManagedPortableToolProvider(Provider):
         visibility: PortableToolVisibility,
         execution: PortableToolExecution,
         *,
+        response_factory: ToolResponseMetadataFactory,
         code_mode: bool,
     ) -> None:
         super().__init__()
         self._projection = projection
         self._visibility = visibility
         self._execution = execution
+        self._response_factory = response_factory
         self._code_mode = code_mode
         self._tools: dict[str, PortableToolDescriptor] = {}
 
@@ -129,9 +148,12 @@ class ManagedPortableToolProvider(Provider):
 
     async def _list_tools(self) -> Sequence[Tool]:
         return tuple(
-            ManagedPortableTool(name, descriptor, self._visibility, self._execution)
+            self._tool(name, descriptor)
             for name, descriptor in self._visible_tools()
         )
+
+    def _tool(self, name: str, descriptor: PortableToolDescriptor) -> ManagedPortableTool:
+        return ManagedPortableTool(name, descriptor, self._visibility, self._execution, self._response_factory)
 
     async def eligible_search_candidates(self) -> list[ConnectorToolSearchCandidate]:
         return [
@@ -162,4 +184,4 @@ class ManagedPortableToolProvider(Provider):
         descriptor = self._tools.get(tool_name)
         if descriptor is None:
             raise ToolError("Portable tool is not available")
-        return await ManagedPortableTool(tool_name, descriptor, self._visibility, self._execution).run(dict(arguments))
+        return await self._tool(tool_name, descriptor).run(dict(arguments))

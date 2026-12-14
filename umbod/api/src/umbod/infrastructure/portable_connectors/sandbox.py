@@ -15,6 +15,7 @@ from pydantic_monty import (
     ResourceLimits,
 )
 
+from umbod.core.connectors.portable import PortableFailureCode, PortableToolFailure
 from umbod.core.connectors.portable.ports import (
     HttpDispatch,
     PortableExecutionError,
@@ -27,6 +28,7 @@ PORTABLE_SDK_MOUNT_FILES = {
     "__init__.py": "declaration.py",
     "http.py": "http.py",
     "_portable_check_result.py": "_portable_check_result.py",
+    "_portable_tool_result.py": "_portable_tool_result.py",
 }
 PORTABLE_LIMITS: ResourceLimits = {
     "max_feed_duration_secs": 5,
@@ -38,6 +40,10 @@ _INVOKE = (
     "from umbod_http_binding import dispatch as _umbod_dispatch\n"
     "from umbod_sdk.connectors.http import HttpContext as _UmbodHttpContext\n"
     "_umbod_result = await connector._handler(_umbod_handler_id)(context=_UmbodHttpContext(dispatch=_umbod_dispatch), **_umbod_arguments)\n"
+)
+_EXPORT_TOOL_RESULT = (
+    "from umbod_sdk.connectors._portable_tool_result import _export_tool_result\n"
+    "_export_tool_result(_umbod_result)"
 )
 _EXPORT_CONFIGURATION_CHECK = (
     "from umbod_sdk.connectors._portable_check_result import _export_configuration_check_result\n"
@@ -94,6 +100,16 @@ class MontyPortableSandbox:
             raise PortableExecutionError("Could not load or release portable connector session") from None
 
 
+def _decode_tool_result(value: object) -> object:
+    if type(value) is list and len(value) == 2 and type(value[0]) is str:
+        tag, payload = value
+        if tag == "success":
+            return payload
+        if tag == "failure" and type(payload) is str and payload in PortableFailureCode:
+            return PortableToolFailure(PortableFailureCode(payload))
+    raise PortableExecutionError("Invalid portable tool result")
+
+
 class _MontyPortableSession:
     def __init__(self, session: AsyncMontySession) -> None:
         self._session = session
@@ -102,10 +118,11 @@ class _MontyPortableSession:
         return await self._feed("connector.manifest()", inputs={})
 
     async def run(self, handler_id: str, arguments: dict[str, JsonValue]) -> object:
-        return await self._feed(
-            _INVOKE + "_umbod_result",
+        result = await self._feed(
+            _INVOKE + _EXPORT_TOOL_RESULT,
             inputs={"_umbod_handler_id": handler_id, "_umbod_arguments": arguments},
         )
+        return _decode_tool_result(result)
 
     async def run_configuration_check(self, handler_id: str, arguments: dict[str, JsonValue]) -> object:
         return await self._feed(

@@ -102,6 +102,12 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
                 content, = await author.read_resource(str(guide.uri))
                 assert isinstance(content, TextResourceContents)
                 assert content.mime_type == "text/markdown" and "umbod_sdk.connectors" in content.text
+                for topic in ("sdk", "http", "errors", "testing", "examples"):
+                    uri = f"umbod://admin/portable-connectors/{topic}"
+                    assert uri in content.text
+                    page, = await author.read_resource(uri)
+                    assert isinstance(page, TextResourceContents)
+                    assert page.mime_type == "text/markdown" and page.text.startswith("# ")
 
                 created = await author.call_tool(_CREATE, {"source": "def invalid(:\n"})
                 assert not created.is_error

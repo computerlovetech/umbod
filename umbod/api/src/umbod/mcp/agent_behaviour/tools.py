@@ -7,7 +7,7 @@ from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.core.agent_behaviour import AgentBehaviourError, AgentBehaviourService, DiagnosticReceipt, StorageUnavailable, SubmitDiagnosticReport
 from umbod.core.responses import OperationState, RetryAdvice, ToolErrorDetails, ToolResponseMetadataFactory
 from umbod.http_metadata import current_request_id
-from umbod.mcp.responses.adapter import BuiltinToolResult, RESPONSE_METADATA_KEY
+from umbod.mcp.responses.adapter import GuidedToolResult, RESPONSE_METADATA_KEY
 from umbod.mcp.responses.progress import operation_completed, operation_started
 from umbod.mcp.responses.rendering import render_failure_guidance
 
@@ -37,7 +37,7 @@ CORRECTIONS = {
 }
 
 
-def diagnostic_failure(code: str, uncertain: bool) -> BuiltinToolResult:
+def diagnostic_failure(code: str, uncertain: bool) -> GuidedToolResult:
     instruction = EXACT_RETRY if uncertain else CORRECTIONS.get(code, "Correct the submission before retrying.")
     known_retry = RetryAdvice.NEVER if code == "reporting_disabled" else RetryAdvice.AFTER_CORRECTION
     metadata = ToolResponseMetadataFactory(UMBOD_RELEASE, UMBOD_REVISION).failure(
@@ -47,7 +47,7 @@ def diagnostic_failure(code: str, uncertain: bool) -> BuiltinToolResult:
         retry=RetryAdvice.INSPECT_BEFORE_RETRY if uncertain else known_retry,
         instructions=(instruction,), notices=(),
     )
-    return BuiltinToolResult(content=render_failure_guidance(metadata), is_error=True,
+    return GuidedToolResult(content=render_failure_guidance(metadata), is_error=True,
                              meta={RESPONSE_METADATA_KEY: metadata.model_dump(mode="json")})
 
 

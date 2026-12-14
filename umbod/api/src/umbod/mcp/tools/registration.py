@@ -185,11 +185,11 @@ class McpObservedToolRegistrar:
         result_is_error: Callable[[ToolResult], bool],
         operation_names: frozenset[str], **options: Unpack[ToolResponseOptions],
     ) -> ObservedFunctionTool:
-        from umbod.mcp.responses.adapter import BuiltinToolResponseAdapter, UnmodifiedToolResponseAdapter
+        from umbod.mcp.responses.adapter import GuidedToolResponseAdapter, UnmodifiedToolResponseAdapter
         from umbod.mcp.responses.validation import BuiltinArgumentErrorsTool
 
         builtin_response = options.get("builtin_response", False)
-        response_adapter = BuiltinToolResponseAdapter(self._response_factory, delegate) if builtin_response else UnmodifiedToolResponseAdapter()
+        response_adapter = GuidedToolResponseAdapter(self._response_factory, delegate) if builtin_response else UnmodifiedToolResponseAdapter()
         observed_delegate = BuiltinArgumentErrorsTool(delegate) if builtin_response else delegate
         tool = ObservedFunctionTool(observed_delegate, self._publisher, result_is_error, operation_names, response_adapter)
         self._registry.add_tool(tool)

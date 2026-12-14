@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -7,7 +8,8 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from umbod_sdk.connectors.api.http_headers import (
-    MAX_HEADERS, validate_header_name, validate_header_value, validate_token_header_name, validate_token_slot,
+    MAX_HEADERS, validate_header_name, validate_header_value, validate_response_headers,
+    validate_token_header_name, validate_token_slot,
 )
 from umbod_sdk.connectors.api.http_path import checked_path
 from umbod_sdk.connectors.declaration import is_http_target_id
@@ -17,19 +19,21 @@ WRITE_METHODS = JSON_METHODS | {"DELETE"}
 OPERATION_METHODS = WRITE_METHODS | {"GET", "HEAD"}
 MAX_QUERY_PAIRS = 32
 MAX_TOKEN_SLOTS = 16
+MAX_ERROR_SCHEMAS = 16
 
 
 @dataclass(frozen=True, repr=False)
 class ResolvedHeaders:
     pairs: tuple[tuple[str, str], ...]
     token_headers: tuple[tuple[str, str], ...]
+    response_headers: tuple[str, ...]
 
 
 class QueryLimitExceeded(ValueError):
     pass
 
 
-_FIELDS = {"target", "method", "path", "headers", "query_schema", "request_schema", "response_schema"}
+_FIELDS = {"target", "method", "path", "headers", "response_headers", "query_schema", "request_schema", "response_schema", "error_schemas"}
 _SCALAR_TYPES = {"string", "integer", "number", "boolean", "null"}
 _SCALAR_KEYS = {"type", "enum", "const"}
 _OBJECT_KEYS = {"type", "properties", "required", "additionalProperties"}
@@ -84,18 +88,21 @@ def _validate_operation(operation: dict[str, Any], targets: Mapping[str, str]) -
         raise ValueError("Expected a declared target and supported method")
     if "request_schema" in operation and method not in JSON_METHODS:
         raise ValueError("Only POST, PUT and PATCH support a JSON request schema")
-    if method == "HEAD" and "response_schema" in operation:
+    if method == "HEAD" and ("response_schema" in operation or "error_schemas" in operation):
         raise ValueError("HEAD requires status-only responses")
     _validate_template(operation.get("path"))
     if "headers" in operation:
         _validate_headers(operation["headers"])
+    if "response_headers" in operation:
+        names = operation["response_headers"]
+        if type(names) is not list or not names:
+            raise ValueError("Expected a nonempty response header list")
+        validate_response_headers(tuple(names))
     for key in ("query_schema", "request_schema", "response_schema"):
         if key in operation:
-            schema = operation[key]
-            if len(json.dumps(schema, ensure_ascii=False, allow_nan=False).encode()) > 16384:
-                raise ValueError("HTTP schema too large")
-            Draft202012Validator.check_schema(schema)
-            _validate_shape(schema)
+            _validate_schema(operation[key])
+    if "error_schemas" in operation:
+        _validate_error_schemas(operation["error_schemas"])
     if "query_schema" in operation:
         query = operation["query_schema"]
         if query["type"] != "object" or not all(
@@ -103,6 +110,22 @@ def _validate_operation(operation: dict[str, Any], targets: Mapping[str, str]) -
             for name, item in query["properties"].items()
         ):
             raise ValueError("Expected a query object of strings or string arrays")
+
+
+def _validate_error_schemas(schemas: object) -> None:
+    if type(schemas) is not dict or not 1 <= len(schemas) <= MAX_ERROR_SCHEMAS:
+        raise ValueError(f"Expected 1 to {MAX_ERROR_SCHEMAS} HTTP error schemas")
+    for status, schema in schemas.items():
+        if type(status) is not str or not re.fullmatch(r"[45][0-9]{2}", status):
+            raise ValueError("Expected an exact HTTP error status")
+        _validate_schema(schema)
+
+
+def _validate_schema(schema: object) -> None:
+    if len(json.dumps(schema, ensure_ascii=False, allow_nan=False).encode()) > 16384:
+        raise ValueError("HTTP schema too large")
+    Draft202012Validator.check_schema(schema)
+    _validate_shape(schema)
 
 
 def _checked_headers(headers: object) -> dict[str, Any]:
@@ -146,7 +169,8 @@ def _validate_header_schema(schema: object) -> None:
         raise ValueError("Unsupported header schema")
 
 
-def _resolve_headers(declarations: dict[str, Any], supplied: object) -> ResolvedHeaders:
+def _resolve_headers(operation: dict[str, Any], supplied: object) -> ResolvedHeaders:
+    declarations = operation.get("headers", {})
     values: dict[str, str] = {}
     for name, value in _checked_headers(supplied).items():
         validate_header_name(name)
@@ -169,7 +193,7 @@ def _resolve_headers(declarations: dict[str, Any], supplied: object) -> Resolved
         pairs.append((name, value))
     if values:
         raise ValueError("Unexpected header")
-    return ResolvedHeaders(tuple(pairs), tuple(sorted(token_headers)))
+    return ResolvedHeaders(tuple(pairs), tuple(sorted(token_headers)), tuple(operation.get("response_headers", ())))
 
 
 def _validate_template(path: object) -> None:
@@ -223,7 +247,7 @@ def resolve_operation(
         fields["response_schema"] = operation["response_schema"]
     if "request_schema" in operation:
         fields.update(request_schema=operation["request_schema"], json_body=call["json_body"])
-    return fields, _resolve_headers(operation.get("headers", {}), call.get("headers", {}))
+    return fields, _resolve_headers(operation, call.get("headers", {}))
 
 
 def _query_pairs(operation: dict[str, Any], query: object) -> list[list[str]]:

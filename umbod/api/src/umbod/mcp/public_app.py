@@ -40,7 +40,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import Literal
-from umbod.build_identity import UMBOD_RELEASE
+from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.http_metadata import HttpMetadataStarlette
 from fastmcp import FastMCP
 from fastmcp.server.auth import AuthContext
@@ -140,6 +140,7 @@ from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PostgreSQLConn
 from umbod.logging import flush_logging
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.skills import PublishedSkillCatalogProvider
+from umbod.core.responses import ToolResponseMetadataFactory
 from umbod.core.skills import DatabasePublishedSkillReader
 from umbod.mcp.usage import McpUsageRuntime, create_mcp_usage_runtime
 from umbod.mcp.messaging import McpHttpClientDisabled, McpMessagingAdapterFactory, RuntimeProjectionHealth, RuntimeProjectionSynchronizer
@@ -264,6 +265,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
         portable_provider = ManagedPortableToolProvider(
             DatabasePortableToolProjection(persistence_runtime.database, portable_http_authentication),
             portable_visibility, portable_execution,
+            response_factory=ToolResponseMetadataFactory(UMBOD_RELEASE, UMBOD_REVISION),
             code_mode=settings.mcp.connector_tool_exposure_mode == 'codemode',
         )
         mcp.managed_portable_tool_provider = portable_provider

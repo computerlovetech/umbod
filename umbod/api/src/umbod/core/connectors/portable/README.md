@@ -11,7 +11,7 @@ description: Shared administrator drafts, exact-revision managed submissions, an
 - [managed/](./managed/README.md) — Administrator-owned submission, pinned source, and readiness for portable tools.
 - [setup/](./setup/README.md) — Review settings and HTTP target changes together in the browser without passing credentials through MCP.
 - [runtime.py](./runtime.py) — Offline preparation and sandboxed invocation with a host-injected HTTP transport.
-- [contracts.py](./contracts.py) — Version 2 manifest, prepared connector snapshot, host grants, and execution limits. An empty target mapping declares no HTTP access.
+- [contracts.py](./contracts.py) — Version 2 manifest, prepared connector snapshot, host grants, execution limits, and typed tool results with allowlisted failure codes.
 - [ports.py](./ports.py) — Isolated sandbox session and HTTP callback contracts.
 - [validation.py](./validation.py) — Manifest and invocation validation with no network schema retrieval.
 - [check_result.py](./check_result.py) — Validates offline check output and filters connector-authored feedback before it reaches administrators.

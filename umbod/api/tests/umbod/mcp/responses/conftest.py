@@ -5,7 +5,7 @@ from fastmcp.tools import FunctionTool, ToolResult
 
 from tests.support.signals import InMemorySignalFailureHandler
 from umbod.core.responses import ToolResponseMetadataFactory
-from umbod.mcp.responses.adapter import BuiltinToolResponseAdapter
+from umbod.mcp.responses.adapter import GuidedToolResponseAdapter
 from umbod.mcp.signals import (
     McpInvocationActor,
     McpInvocationContext,
@@ -19,12 +19,12 @@ from umbod.mcp.signals import (
 
 
 @pytest.fixture
-def adapter() -> BuiltinToolResponseAdapter:
+def adapter() -> GuidedToolResponseAdapter:
     async def invoke(value: int) -> ToolResult:
         return ToolResult(structured_content={"value": value})
 
     delegate = FunctionTool.from_function(invoke)
-    return BuiltinToolResponseAdapter(
+    return GuidedToolResponseAdapter(
         ToolResponseMetadataFactory("release", "revision"), delegate
     )
 

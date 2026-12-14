@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from importlib.resources import files
 from json import loads
 from pathlib import Path
 from typing import Any, Literal, Never
@@ -102,7 +103,16 @@ _INSPECT_SETUP = "connector_inspect_setup"
 _SETUP_TOOLS = {_PREPARE_SETUP, _SETUP_STATUS, _INSPECT_SETUP}
 _LOCAL_OAUTH_TOKEN = "test-issued-local-oauth-token"
 _NAMES = {_CREATE, _SAVE, _VALIDATE, _SUBMIT, _LIST, _READ}
-_AUTHORING_GUIDE = "umbod://admin/portable-connectors/authoring"
+_AUTHORING_BASE = "umbod://admin/portable-connectors"
+_AUTHORING_GUIDE = f"{_AUTHORING_BASE}/authoring"
+_SDK_REFERENCES = {
+    "sdk": "portable-connector.md",
+    "http": "portable-http.md",
+    "errors": "portable-errors.md",
+    "testing": "portable-testing.md",
+    "examples": "portable-examples.md",
+}
+_AUTHORING_RESOURCES = {_AUTHORING_GUIDE} | {f"{_AUTHORING_BASE}/{topic}" for topic in _SDK_REFERENCES}
 _ISSUER = "https://private-identity.example"
 _AUTHOR = "private-author-subject"
 _CLIENT_ID = "private-agent-client"
@@ -420,11 +430,25 @@ async def test_administrator_discovers_and_reads_portable_authoring_guide(
         assert content.mime_type == "text/markdown"
         assert "umbod_sdk.connectors" in content.text
         assert all(f"`{name}`" in content.text for name in _NAMES)
+        directory = files("umbod_sdk").joinpath("skills", "draft-agent-connector", "references")
+        for topic, filename in _SDK_REFERENCES.items():
+            uri = f"{_AUTHORING_BASE}/{topic}"
+            assert uri in content.text
+            resource = next(entry for entry in resources if str(entry.uri) == uri)
+            assert resource.mime_type == "text/markdown" and resource.description
+            page, = await client.read_resource(uri)
+            assert isinstance(page, TextResourceContents) and page.mime_type == "text/markdown"
+            assert ".md)" not in page.text
+            markdown = page.text
+            for key, target in _SDK_REFERENCES.items():
+                markdown = markdown.replace(f"]({_AUTHORING_BASE}/{key})", f"]({target})")
+            assert markdown == directory.joinpath(filename).read_text(encoding="utf-8")
 
         await harness.set_enabled(False)
-        assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
-        with pytest.raises(MCPError, match="not found"):
-            await client.read_resource(_AUTHORING_GUIDE)
+        assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
+        for uri in _AUTHORING_RESOURCES:
+            with pytest.raises(MCPError, match="not found"):
+                await client.read_resource(uri)
 
 
 @pytest.mark.parametrize(("surface", "token"), [
@@ -436,9 +460,10 @@ async def test_authoring_guide_is_unavailable_outside_verified_administrator_acc
 ) -> None:
     async with _harness(monkeypatch, surface=surface) as harness, harness.connect(token) as client:
         await harness.set_enabled(True)
-        assert all(str(resource.uri) != _AUTHORING_GUIDE for resource in await client.list_resources())
-        with pytest.raises(MCPError, match="not found"):
-            await client.read_resource(_AUTHORING_GUIDE)
+        assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
+        for uri in _AUTHORING_RESOURCES:
+            with pytest.raises(MCPError, match="not found"):
+                await client.read_resource(uri)
 
 
 async def test_same_administrator_session_observes_portable_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:

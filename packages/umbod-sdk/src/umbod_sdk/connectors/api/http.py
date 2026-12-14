@@ -12,6 +12,7 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
+from umbod_sdk.connectors.api.http_headers import project_response_headers
 from umbod_sdk.connectors.api.http_operations import (
     JSON_METHODS, MAX_QUERY_PAIRS, OPERATION_METHODS, WRITE_METHODS, QueryLimitExceeded,
     ResolvedHeaders, project_response, resolve_operation, validate_http_operations,
@@ -48,6 +49,8 @@ class HttpRequest:
     response_mode: str
     headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True, repr=False)
     token_headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
+    response_headers: tuple[str, ...] = field(default=(), kw_only=True)
+    error_statuses: tuple[int, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ HttpPostRequest = HttpJsonRequest
 class RawHttpResponse:
     status: int
     body: bytes
+    headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True, repr=False)
 
 
 class HttpTransport(Protocol):
@@ -99,25 +103,30 @@ class HttpRequestBoundary:
         try:
             if not isinstance(request, Mapping):
                 raise _BoundaryError("invalid_request")
+            error_schemas: dict[int, dict[str, Any]] = {}
             if self._operations:
                 name = request.get("operation")
                 if not isinstance(name, str) or name not in self._operations:
                     raise _BoundaryError("policy_denied")
+                operation = self._operations[name]
+                error_schemas = {int(key): schema for key, schema in operation.get("error_schemas", {}).items()}
                 try:
-                    request, headers = resolve_operation(self._operations[name], request)
+                    request, headers = resolve_operation(operation, request)
                 except QueryLimitExceeded:
                     raise _BoundaryError("limit_exceeded") from None
                 except (ValueError, TypeError, RecursionError):
                     raise _BoundaryError("invalid_request") from None
             else:
                 request = dict(request)
-                headers = ResolvedHeaders((), ())
-            outgoing = _prepare_request(request, headers, named=bool(self._operations))
+                headers = ResolvedHeaders((), (), ())
+            outgoing = _prepare_request(
+                request, headers, named=bool(self._operations), error_statuses=tuple(sorted(error_schemas)),
+            )
             if outgoing.target not in self._declared_targets:
                 raise _BoundaryError("unknown_target")
             decode_body = _body_decoder(outgoing, request, project=bool(self._operations))
             response = await self._send(_attach_request_body(outgoing, request))
-            return _response_result(response, decode_body)
+            return _response_result(response, decode_body, outgoing.response_headers, error_schemas)
         except _BoundaryError as error:
             return {"error": error.code}
 
@@ -133,7 +142,7 @@ class HttpRequestBoundary:
 
 
 def _prepare_request(
-    fields: Mapping[object, object], headers: ResolvedHeaders, *, named: bool
+    fields: Mapping[object, object], headers: ResolvedHeaders, *, named: bool, error_statuses: tuple[int, ...]
 ) -> HttpRequest:
     mode = fields.get("response_mode")
     target = fields.get("target")
@@ -154,7 +163,8 @@ def _prepare_request(
         raise _BoundaryError("invalid_request")
     return HttpRequest(
         target, method, _path(fields["path"]), _query(fields["query"]), mode,
-        headers=headers.pairs, token_headers=headers.token_headers,
+        headers=headers.pairs, token_headers=headers.token_headers, response_headers=headers.response_headers,
+        error_statuses=error_statuses,
     )
 
 
@@ -175,7 +185,8 @@ def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) 
         raise _BoundaryError("request_contract_mismatch") from None
     return HttpJsonRequest(
         request.target, request.method, request.path, request.query, request.response_mode, body,
-        headers=request.headers, token_headers=request.token_headers,
+        headers=request.headers, token_headers=request.token_headers, response_headers=request.response_headers,
+        error_statuses=request.error_statuses,
     )
 
 
@@ -294,7 +305,8 @@ def _copy_json(value: object) -> Any:
 
 
 def _response_result(
-    response: RawHttpResponse, decode_body: Callable[[RawHttpResponse], dict[str, Any]]
+    response: RawHttpResponse, decode_body: Callable[[RawHttpResponse], dict[str, Any]],
+    response_headers: tuple[str, ...], error_schemas: Mapping[int, dict[str, Any]],
 ) -> dict[str, Any]:
     if not isinstance(response, RawHttpResponse) or not isinstance(
         response.status, int
@@ -305,12 +317,19 @@ def _response_result(
         raise _BoundaryError("invalid_response")
     if 300 <= status <= 399:
         raise _BoundaryError("redirect_disallowed")
-    body = (
-        _no_content(response)
-        if status in (204, 205) or status >= 400
-        else decode_body(response)
-    )
-    return {"status": status, "body": body}
+    if status in error_schemas:
+        body = _json_body(response, validator=_schema_validator(error_schemas[status]), project=True)
+    elif status in (204, 205) or status >= 400:
+        body = _no_content(response)
+    else:
+        body = decode_body(response)
+    result: dict[str, Any] = {"status": status, "body": body}
+    if response_headers:
+        try:
+            result["headers"] = project_response_headers(response_headers, response.headers)
+        except (TypeError, ValueError):
+            raise _BoundaryError("invalid_response") from None
+    return result
 
 
 def _no_content(_response: RawHttpResponse) -> dict[str, Any]:

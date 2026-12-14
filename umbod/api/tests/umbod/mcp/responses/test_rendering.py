@@ -14,7 +14,7 @@ from umbod.core.responses import (
     ToolNotice,
     ToolResponseMetadataFactory,
 )
-from umbod.mcp.responses.adapter import RESPONSE_METADATA_KEY, BuiltinToolResponseAdapter
+from umbod.mcp.responses.adapter import RESPONSE_METADATA_KEY, GuidedToolResponseAdapter
 from umbod.mcp.responses.rendering import render_response_guidance, serialized_payload_content
 
 
@@ -53,6 +53,13 @@ def test_failure_text_projects_every_recovery_instruction_and_issue(
     assert "revision" in rendered
 
 
+def test_deeply_nested_json_like_string_remains_valid_success_text() -> None:
+    text = "[" * 5000
+    payload = {"result": text}
+    blocks = serialized_payload_content([TextContent(type="text", text=text)], payload)
+    assert json.loads(blocks[0].text) == payload
+
+
 def test_success_notice_and_outcome_are_model_visible() -> None:
     metadata = ToolResponseMetadataFactory("release", "revision").success(
         "request-reference",
@@ -82,7 +89,7 @@ def test_missing_or_different_serialized_success_payload_is_added(text: str) -> 
 
 @pytest.mark.asyncio
 async def test_client_metadata_is_preserved_without_becoming_guidance(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     original = ToolResult(
         content="Approved result.", structured_content={"value": 4},
@@ -104,7 +111,7 @@ async def test_client_metadata_is_preserved_without_becoming_guidance(
 
 @pytest.mark.asyncio
 async def test_native_protocol_error_passes_through_by_identity(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     error = MCPError(code=-32602, message="Protocol rejection.")
 
@@ -119,7 +126,7 @@ async def test_native_protocol_error_passes_through_by_identity(
 
 @pytest.mark.asyncio
 async def test_payload_serialization_failure_retains_completion_and_does_not_repeat_execution(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     executions: list[str] = []
 
@@ -145,7 +152,7 @@ async def test_payload_serialization_failure_retains_completion_and_does_not_rep
 
 @pytest.mark.asyncio
 async def test_general_renderer_failure_uses_independent_safe_failure_projection(
-    adapter: BuiltinToolResponseAdapter, monkeypatch: pytest.MonkeyPatch,
+    adapter: GuidedToolResponseAdapter, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     executions: list[str] = []
 

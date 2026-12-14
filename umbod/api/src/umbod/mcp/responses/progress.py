@@ -20,7 +20,7 @@ class OperationProgress:
         self.state = OperationState.COMPLETED
 
 
-_current_progress: ContextVar[Optional[OperationProgress]] = ContextVar("builtin_operation_progress", default=None)
+_current_progress: ContextVar[Optional[OperationProgress]] = ContextVar("guided_operation_progress", default=None)
 
 
 @contextmanager

@@ -72,6 +72,142 @@ def test_declared_headers_reach_transport_without_exposing_values_in_repr(method
     assert "private" not in repr(request)
 
 
+@pytest.mark.parametrize("names", [
+    [], None, "ETag", {"Link": True}, [1], ["Set-Cookie"], ["Authorization"], ["LinK"],
+    ["ETag", "etag"], ["Link"] * 17,
+])
+def test_invalid_response_header_declarations_are_rejected(names: object) -> None:
+    with pytest.raises(ValueError, match="HTTP operation"):
+        _boundary(RecordingTransport(RawHttpResponse(204, b"")), _operation("GET") | {"response_headers": names})
+
+
+def test_json_write_projects_only_pinned_response_headers_and_body_fields() -> None:
+    names = ["LINK", "Retry-After", "eTag", "Location", "X-Total-Count"]
+    operation = _operation("PATCH") | {"response_headers": names, "response_schema": _object(id={"type": "integer"})}
+    headers = (("Link", "x" * 4096), ("ETAG", "v2"), ("Set-Cookie", "secret"), ("Set-Cookie", "bad\n"))
+    transport = RecordingTransport(RawHttpResponse(200, b'{"id":42,"private":true}', headers=headers))
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    declared = tuple(names)
+    names.clear()
+    result = asyncio.run(context.call("ticket", path={"id": "42"}, query={}, json_body={"ticket": {"state": "open"}}))
+    assert transport.requests[0].response_headers == declared
+    assert result == {
+        "status": 200, "body": {"kind": "json", "value": {"id": 42}},
+        "headers": {"LINK": "x" * 4096, "eTag": "v2"},
+    }
+
+
+@pytest.mark.parametrize(("method", "status"), [
+    ("GET", 200), ("HEAD", 200), ("GET", 204), ("GET", 205), ("GET", 429), ("GET", 503),
+])
+def test_declared_headers_are_available_without_a_body(method: str, status: int) -> None:
+    operation = _operation(method) | {"response_headers": ["Retry-After"]}
+    if status != 200:
+        operation["response_schema"] = _object()
+    transport = RecordingTransport(RawHttpResponse(status, b"private", headers=(("retry-after", "60"),)))
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    result = asyncio.run(context.call("ticket", path={"id": "42"}, query={}))
+    assert result == {"status": status, "body": {"kind": "no_content"}, "headers": {"Retry-After": "60"}}
+
+
+@pytest.mark.parametrize("headers", [
+    (("Link", "one"), ("LINK", "two")), (("Link", "x" * 4097),),
+    (("Link", "bad\r\n"),), (("Link", "\t"),), (("Link", "\x7f"),), (("Link", "é"),),
+])
+def test_unsafe_selected_headers_fail_without_exposing_values(headers: tuple[tuple[str, str], ...]) -> None:
+    transport = RecordingTransport(RawHttpResponse(200, b"", headers=headers))
+    context = HttpContext(dispatch=_boundary(transport, _operation("GET") | {"response_headers": ["Link"]}).dispatch)
+    assert asyncio.run(context.call("ticket", path={"id": "42"}, query={})) == {"error": "invalid_response"}
+
+
+def test_transport_with_non_string_header_name_returns_invalid_response() -> None:
+    transport = RecordingTransport(RawHttpResponse(200, b"", headers=((123, "value"),)))
+    boundary = _boundary(transport, _operation("GET") | {"response_headers": ["Link"]})
+    call = {"operation": "ticket", "path": {"id": "42"}, "query": {}}
+    assert asyncio.run(boundary.dispatch(call)) == {"error": "invalid_response"}
+
+
+def test_only_declared_operations_receive_a_headers_map_even_when_no_fields_match() -> None:
+    transport = RecordingTransport(RawHttpResponse(200, b"", headers=(("Link", "private"),)))
+    raw = HttpRequestBoundary(targets={"api": "Tickets"}, transport=transport)
+    request = {"target": "api", "method": "GET", "path": ["tickets"], "query": [], "response_mode": "status"}
+    expected = {"status": 200, "body": {"kind": "no_content"}}
+    assert asyncio.run(raw.dispatch(request | {"response_headers": ["Link"]})) == {"error": "invalid_request"}
+    assert asyncio.run(raw.dispatch(request)) == expected
+    call = {"operation": "ticket", "path": {"id": "42"}, "query": {}}
+    assert asyncio.run(_boundary(transport, _operation("GET")).dispatch(call)) == expected
+    declared = _boundary(transport, _operation("GET") | {"response_headers": ["ETag"]})
+    assert asyncio.run(declared.dispatch(call)) == expected | {"headers": {}}
+
+
+@pytest.mark.parametrize("schemas", [
+    None, [], {}, {"40": _object()}, {"399": _object()}, {"600": _object()}, {"4xx": _object()}, {"404 ": _object()},
+    {"0404": _object()}, {"4０4": _object()}, {"404": {"type": "object"}}, {"404": {"$ref": "#"}},
+    {"404": {"type": "string", "const": "x" * 16384}}, {str(i): _object() for i in range(400, 417)},
+])
+def test_invalid_error_schemas_are_rejected(schemas: object) -> None:
+    with pytest.raises(ValueError, match="HTTP operation"):
+        _boundary(RecordingTransport(RawHttpResponse(204, b"")), _operation("GET") | {"error_schemas": schemas})
+
+
+def test_head_cannot_declare_error_bodies() -> None:
+    with pytest.raises(ValueError, match="HTTP operation"):
+        _boundary(RecordingTransport(RawHttpResponse(204, b"")), _operation("HEAD") | {"error_schemas": {"404": _object()}})
+
+
+def test_error_schema_size_limit_is_per_status() -> None:
+    schemas = {str(i): {"type": "string", "const": "x" * 1100} for i in range(400, 416)}
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    context = HttpContext(dispatch=_boundary(transport, _operation("GET") | {"error_schemas": schemas}).dispatch)
+    asyncio.run(context.call("ticket", path={"id": "42"}, query={}))
+    assert transport.requests[0].error_statuses == tuple(range(400, 416))
+
+
+@pytest.mark.parametrize("method", ["GET", "PATCH"])
+def test_error_body_is_selected_and_projected_by_pinned_status(method: str) -> None:
+    schemas = {"599": _object(errors={"type": "array", "items": _object(code={"type": "string"})}), "400": _object()}
+    operation = _operation(method) | {"error_schemas": schemas, "response_headers": ["Retry-After"]}
+    if method == "GET":
+        operation["response_schema"] = _object(id={"type": "integer"})
+    body = b'{"errors":[{"code":"busy","secret":true}],"private":1}'
+    transport = RecordingTransport(RawHttpResponse(599, body, headers=(("retry-after", "5"), ("Set-Cookie", "private"))))
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    schemas.clear()
+    options = {"json_body": {"ticket": {"state": "open"}}} if method == "PATCH" else {}
+    result = asyncio.run(context.call("ticket", path={"id": "42"}, query={}, **options))
+    assert transport.requests[0].error_statuses == (400, 599)
+    assert result == {
+        "status": 599, "body": {"kind": "json", "value": {"errors": [{"code": "busy"}]}},
+        "headers": {"Retry-After": "5"},
+    }
+
+
+@pytest.mark.parametrize(("status", "body", "expected"), [
+    (400, b"private", {"error": "invalid_response"}),
+    (400, b'{"code":"private"}', {"error": "response_contract_mismatch"}),
+    pytest.param(400, b"x" * (1024 * 1024 + 1), {"error": "limit_exceeded"}, id="oversized"),
+    (401, b"private", {"status": 401, "body": {"kind": "no_content"}}),
+    (302, b"private", {"error": "redirect_disallowed"}),
+    (200, b"private", {"status": 200, "body": {"kind": "no_content"}}),
+])
+def test_only_matching_error_bodies_are_decoded(status: int, body: bytes, expected: dict[str, Any]) -> None:
+    operation = _operation("GET") | {"error_schemas": {"400": _object(code={"type": "integer"})}}
+    transport = RecordingTransport(RawHttpResponse(status, body))
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    assert asyncio.run(context.call("ticket", path={"id": "42"}, query={})) == expected
+
+
+def test_raw_requests_cannot_opt_in_to_error_bodies() -> None:
+    transport = RecordingTransport(RawHttpResponse(409, b'{"private":true}'))
+    boundary = HttpRequestBoundary(targets={"api": "Tickets"}, transport=transport)
+    request = {"target": "api", "method": "GET", "path": ["tickets"], "query": [], "response_mode": "status"}
+    for override in ({"error_schemas": {"409": _object()}}, {"error_statuses": [409]}):
+        assert asyncio.run(boundary.dispatch(request | override)) == {"error": "invalid_request"}
+    assert not transport.requests
+    assert asyncio.run(boundary.dispatch(request)) == {"status": 409, "body": {"kind": "no_content"}}
+    assert transport.requests[0].error_statuses == ()
+
+
 def test_token_headers_are_scoped_to_target_and_opted_in_operations() -> None:
     transport = RecordingTransport(RawHttpResponse(204, b""))
     protected = _operation("GET") | {"headers": {"X-Client": {"source": "token"}}}
@@ -261,8 +397,9 @@ def test_invalid_declaration_is_rejected_before_use(override: dict[str, Any]) ->
 
 
 @pytest.mark.parametrize("override", [
-    {"operation": "unknown"}, {"method": "GET"}, {"target": "api"}, {"response_schema": {}},
+    {"operation": "unknown"}, {"response_headers": ["Link"]}, {"method": "GET"}, {"target": "api"}, {"response_schema": {}},
     {"headers": {"X-View": "full"}}, {"token_header": "X-API-Key"},
+    {"error_schemas": {"409": _object()}}, {"error_statuses": [409]},
     {"path": {}}, {"path": {"id": "../other"}}, {"path": {"id": "a%2fb"}}, {"path": {"id": "42", "x": "x"}},
     {"query": {"extra": "x"}}, {"query": {}}, {"query": {"view": ["mine"]}},
     {"json_body": {"ticket": {"state": "open", "extra": True}}}, {"json_body": {"ticket": {"state": "closed"}}},

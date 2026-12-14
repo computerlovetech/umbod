@@ -7,7 +7,7 @@ from mcp.types import CallToolRequestParams, CallToolResult, TextContent
 
 from umbod.build_identity import UMBOD_RELEASE, UMBOD_REVISION
 from umbod.http_metadata import current_request_id, request_id_context
-from umbod.mcp.responses.adapter import BuiltinToolResult, RESPONSE_METADATA_KEY
+from umbod.mcp.responses.adapter import GuidedToolResult, RESPONSE_METADATA_KEY
 
 
 class McpResponseMetadataMiddleware(Middleware):
@@ -24,7 +24,7 @@ class McpResponseMetadataMiddleware(Middleware):
                 result = ToolResult(content=[TextContent(type="text", text=str(error))], is_error=True)
             if isinstance(result, InputRequiredToolResult):
                 return result
-            metadata = result.meta[RESPONSE_METADATA_KEY] if isinstance(result, BuiltinToolResult) else {
+            metadata = result.meta[RESPONSE_METADATA_KEY] if isinstance(result, GuidedToolResult) else {
                 "server_version": UMBOD_RELEASE,
                 "server_revision": UMBOD_REVISION,
                 "request_id": request_id,
@@ -34,7 +34,7 @@ class McpResponseMetadataMiddleware(Middleware):
                 response = wire_result.model_copy(update={
                     "meta": {**(wire_result.meta or {}), RESPONSE_METADATA_KEY: metadata},
                 })
-                if response.is_error and not isinstance(result, BuiltinToolResult):
+                if response.is_error and not isinstance(result, GuidedToolResult):
                     response = response.model_copy(update={
                         "content": [*response.content, self._error_context(request_id)],
                     })

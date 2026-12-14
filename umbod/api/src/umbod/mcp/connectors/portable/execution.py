@@ -10,10 +10,12 @@ from fastmcp.exceptions import ToolError, ValidationError
 from fastmcp.server.auth import AccessToken
 from fastmcp.server.dependencies import get_context
 from fastmcp.tools import InputRequiredToolResult
+from mcp.shared.exceptions import MCPError
 from pydantic import JsonValue
 from umbod_sdk.connectors.api.http import HttpPolicyDenied, HttpTransport
 
 from umbod.core.capabilities import CapabilityIdentity
+from umbod.core.connectors.portable import PortableToolFailure, PortableToolResult
 from umbod.core.connectors.portable.contracts import (
     PortableHttpAccess,
     PreparedPortableConnector,
@@ -38,7 +40,7 @@ from umbod.core.connectors.portable.managed.runtime_projection import (
     read_portable_admission,
 )
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
-from umbod.core.connectors.portable.ports import PortableExecutionError
+from umbod.core.connectors.portable.ports import PortableExecutionError, PortableOutputError
 from umbod.core.connectors.portable.validation import checked_result, enforce_schema, snapshot_object
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, capture_invocation_exception
@@ -55,6 +57,7 @@ from umbod.core.invocation.tools.execution import (
 )
 from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.persistence import Database
+from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.mcp.connectors.native.approval import (
     ModernConnectorApprovalRequired,
     require_supported_connector_approval_protocol,
@@ -62,7 +65,9 @@ from umbod.mcp.connectors.native.approval import (
 from umbod.mcp.connectors.portable.http_execution import AdmittedPortableHttpsTransport
 from umbod.mcp.connectors.portable.permissions import PersistedPortableToolAuthority
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
+from umbod.mcp.responses.progress import operation_completed, operation_started
 from umbod.mcp.signals.execution import McpToolExecutionPipelineFactory
+from umbod.mcp.tools.errors import GuidedToolError, ToolResponseContractError
 
 
 class OfflinePortableToolRuntime(ManagedPortablePreparationRuntime, Protocol):
@@ -73,7 +78,7 @@ class OfflinePortableToolRuntime(ManagedPortablePreparationRuntime, Protocol):
         configuration: dict[str, JsonValue],
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
-    ) -> JsonValue: ...
+    ) -> PortableToolResult: ...
 
     async def invoke_tool_with_transport(
         self,
@@ -83,7 +88,7 @@ class OfflinePortableToolRuntime(ManagedPortablePreparationRuntime, Protocol):
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
         transport: HttpTransport,
-    ) -> JsonValue: ...
+    ) -> PortableToolResult: ...
 
 
 type OfflinePortableToolRuntimeFactory = Callable[
@@ -160,17 +165,30 @@ class PortableToolExecution:
 
     async def invoke(
         self, operation: PortableOperation, arguments: dict[str, JsonValue]
-    ) -> JsonValue | InputRequiredToolResult:
+    ) -> PortableToolResult | InputRequiredToolResult:
         try:
             return await self._execute(operation, arguments)
         except ModernConnectorApprovalRequired as approval:
             return approval.result
         except _PortableAdmissionDenied:
-            raise ToolError("Portable tool is not available") from None
+            raise GuidedToolError(
+                "Portable tool is not available",
+                details=ToolErrorDetails(code="portable_unavailable", message="Portable tool is not available. Check access and configuration.", issues=()),
+                retry=RetryAdvice.NEVER,
+            ) from None
         except ConnectorInvocationDenied:
-            raise ToolError("Connector invocation denied") from None
+            raise GuidedToolError(
+                "Connector invocation denied",
+                details=ToolErrorDetails(code="portable_invocation_denied", message="Connector invocation denied. Check the approval policy.", issues=()),
+                retry=RetryAdvice.NEVER,
+            ) from None
         except _PortableArgumentsInvalid:
             raise ValidationError("Invalid portable tool arguments") from None
+        except PortableOutputError:
+            operation_completed()
+            raise ToolResponseContractError() from None
+        except MCPError:
+            raise
         except Exception:
             failure = ToolError("Portable tool execution failed")
         try:
@@ -180,7 +198,7 @@ class PortableToolExecution:
 
     async def _execute(
         self, operation: PortableOperation, arguments: dict[str, JsonValue]
-    ) -> JsonValue:
+    ) -> PortableToolResult:
         runtime = self._pool.runtime
         token = self._caller.current_token()
         if token is None or isinstance(runtime, PortableToolIneligible):
@@ -206,7 +224,7 @@ class PortableToolExecution:
             raise ConnectorInvocationDenied("Connector invocation continuation requires Ask policy")
         pipeline = self._execution_pipelines.create(identity.connector_id, _portable_result_is_error)
 
-        async def prepare() -> PreparedToolExecution[JsonValue]:
+        async def prepare() -> PreparedToolExecution[PortableToolResult]:
             validated = _validate_portable_arguments(initial.tool, arguments)
             if self._caller.current_token() is not token:
                 raise _PortableAdmissionDenied()
@@ -230,7 +248,7 @@ class PortableToolExecution:
         operation: PortableOperation,
         initial: _PortableInvocationAdmission,
         arguments: dict[str, JsonValue],
-    ) -> JsonValue:
+    ) -> PortableToolResult:
         connector = await self._prepare(runtime, operation, initial.tool)
         if connector is _PortableBundleAdmission.DENIED:
             raise _PortableAdmissionDenied()
@@ -253,8 +271,18 @@ class PortableToolExecution:
                     operation.connector_id, final.http, self._http_authentication, revalidate,
                 )
                 access = PortableHttpAccess(frozenset(final.http.configured))
-                return checked_result(await runtime.invoke_tool_with_transport(*parameters, access, transport))
-            return checked_result(await runtime.invoke_tool(*parameters, OFFLINE_PORTABLE_HTTP_ACCESS))
+                operation_started()
+                result = await runtime.invoke_tool_with_transport(*parameters, access, transport)
+            else:
+                operation_started()
+                result = await runtime.invoke_tool(*parameters, OFFLINE_PORTABLE_HTTP_ACCESS)
+            if isinstance(result, PortableToolFailure):
+                return result
+            operation_completed()
+            return checked_result(result)
+        except PortableOutputError as error:
+            capture_invocation_exception(error, InvocationFailureOrigin.CONNECTOR)
+            raise
         except (
             PortableExecutionError,
             ModernConnectorApprovalRequired,
@@ -316,7 +344,7 @@ def _validate_portable_arguments(
 
 
 def _portable_result_is_error(result: object) -> bool:
-    return False
+    return isinstance(result, PortableToolFailure)
 
 
 class _PortableBundleAdmission(Enum):

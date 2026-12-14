@@ -3,6 +3,8 @@ import re
 from umbod_sdk.connectors.declaration import is_http_target_id
 
 MAX_HEADERS = 16
+_RESPONSE_NAMES = frozenset({"link", "retry-after", "etag", "location", "x-total-count"})
+_RESPONSE_VALUE = re.compile(r"[ -~]{0,4096}")
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,63}")
 _VALUE = re.compile(r"[!-~](?:[ -~]{0,510}[!-~])?")
 _RESERVED = frozenset({
@@ -13,6 +15,36 @@ _RESERVED = frozenset({
 })
 _RESERVED_PREFIXES = ("content-", "proxy-", "sec-", "x-forwarded-", "x-original-", "x-rewrite-")
 _CREDENTIAL = re.compile(r"auth|token|secret|password|credential|api-?key|(?:^|-)key(?:-|$)|signature", re.IGNORECASE)
+
+
+def validate_response_headers(names: tuple[str, ...]) -> None:
+    if type(names) is not tuple or len(names) > MAX_HEADERS:
+        raise ValueError("Expected at most 16 response headers")
+    seen: set[str] = set()
+    for name in names:
+        if type(name) is not str or not name.isascii() or name.lower() not in _RESPONSE_NAMES:
+            raise ValueError("Unsupported HTTP response header")
+        if name.lower() in seen:
+            raise ValueError("Duplicate HTTP response header")
+        seen.add(name.lower())
+
+
+def project_response_headers(
+    names: tuple[str, ...], headers: tuple[tuple[str, str], ...]
+) -> dict[str, str]:
+    validate_response_headers(names)
+    selected = {name.lower(): name for name in names}
+    result: dict[str, str] = {}
+    for name, value in headers:
+        if type(name) is not str:
+            raise ValueError("Invalid HTTP response header name")
+        if not name.isascii() or name.lower() not in selected:
+            continue
+        declared = selected[name.lower()]
+        if declared in result or type(value) is not str or not _RESPONSE_VALUE.fullmatch(value):
+            raise ValueError("Invalid HTTP response header")
+        result[declared] = value
+    return result
 
 
 def validate_token_slot(value: str) -> None:

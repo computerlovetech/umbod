@@ -10,11 +10,15 @@ class ToolAuthorizationDenied(ToolError):
         super().__init__(message, log_level=WARNING)
 
 
-class BuiltinToolError(ToolError):
+class GuidedToolError(ToolError):
     def __init__(self, message: str, *, details: ToolErrorDetails, retry: RetryAdvice) -> None:
         super().__init__(message)
         self.details = details
         self.retry = retry
+
+
+class BuiltinToolError(GuidedToolError):
+    pass
 
 
 class BuiltinToolRejected(BuiltinToolError):

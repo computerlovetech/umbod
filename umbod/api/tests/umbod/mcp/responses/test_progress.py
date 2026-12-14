@@ -7,7 +7,7 @@ from fastmcp.tools import ToolResult
 from umbod.core.responses import OperationState
 from umbod.mcp.responses.adapter import (
     RESPONSE_METADATA_KEY,
-    BuiltinToolResponseAdapter,
+    GuidedToolResponseAdapter,
 )
 from umbod.mcp.responses.progress import (
     operation_completed,
@@ -32,7 +32,7 @@ def test_nested_progress_scopes_restore_outer_state() -> None:
 
 @pytest.mark.asyncio
 async def test_nested_adapter_invocations_do_not_complete_the_outer_operation(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     inner_results: list[ToolResult] = []
 
@@ -55,7 +55,7 @@ async def test_nested_adapter_invocations_do_not_complete_the_outer_operation(
 
 @pytest.mark.asyncio
 async def test_concurrent_invocations_have_isolated_progress(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     completed = asyncio.Event()
     started = asyncio.Event()

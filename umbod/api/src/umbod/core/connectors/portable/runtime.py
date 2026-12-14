@@ -10,8 +10,15 @@ from umbod_sdk.connectors.api.http_scope import HttpInvocation
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from .check_result import checked_configuration_result
-from .contracts import PortableExecutionLimits, PortableHttpAccess, PortableManifest, PreparedPortableConnector
-from .ports import HttpDispatch, PortableExecutionError, PortableExecutionTimeout, PortableSandbox, PortableSession
+from .contracts import (
+    PortableExecutionLimits,
+    PortableHttpAccess,
+    PortableManifest,
+    PortableToolFailure,
+    PortableToolResult,
+    PreparedPortableConnector,
+)
+from .ports import HttpDispatch, PortableExecutionError, PortableExecutionTimeout, PortableOutputError, PortableSandbox, PortableSession
 from .validation import (
     check_manifest_handlers,
     checked_result,
@@ -68,7 +75,7 @@ class PortableConnectorRuntime:
         configuration: dict[str, JsonValue],
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
-    ) -> JsonValue:
+    ) -> PortableToolResult:
         return await self.invoke_tool_with_transport(
             connector, operation, configuration, arguments, access, self._transport,
         )
@@ -81,7 +88,7 @@ class PortableConnectorRuntime:
         arguments: dict[str, JsonValue],
         access: PortableHttpAccess,
         transport: HttpTransport,
-    ) -> JsonValue:
+    ) -> PortableToolResult:
         async with self._deadline() as check_deadline:
             manifest = connector.manifest
             tool = tool_for(manifest, operation)
@@ -90,13 +97,20 @@ class PortableConnectorRuntime:
             if {"configuration", "context"}.intersection(arguments):
                 raise PortableExecutionError("Invalid portable tool arguments")
             enforce_schema(tool["input_schema"], arguments, "Invalid portable tool arguments")
-            value = checked_result(await self._invoke(
+            result = await self._invoke(
                 connector, tool["handler_id"], {**arguments, "configuration": configuration}, access,
                 check_deadline, transport,
-            ))
-            if "output_schema" in tool:
-                enforce_schema(tool["output_schema"], value, "Invalid portable tool output")
-            return value
+            )
+            if isinstance(result, PortableToolFailure):
+                return result
+            try:
+                value = checked_result(result)
+                if "output_schema" in tool:
+                    enforce_schema(tool["output_schema"], value, "Invalid portable tool output")
+                return value
+            except PortableExecutionError:
+                failure = PortableOutputError("Invalid portable tool output")
+            raise failure
 
     async def _invoke(
         self,
@@ -114,12 +128,17 @@ class PortableConnectorRuntime:
             return await active_dispatch(request)
 
         async with self._verified_session(connector, dispatch, check_deadline) as session:
-            async with self._http_scope(manifest, access, transport) as invocation_dispatch:
-                active_dispatch = invocation_dispatch
-                try:
-                    return await session.run(handler_id, arguments)
-                finally:
-                    active_dispatch = _closed_dispatch
+            try:
+                async with self._http_scope(manifest, access, transport) as invocation_dispatch:
+                    active_dispatch = invocation_dispatch
+                    try:
+                        return await session.run(handler_id, arguments)
+                    finally:
+                        active_dispatch = _closed_dispatch
+            except ExceptionGroup as errors:
+                if len(errors.exceptions) == 1 and isinstance(errors.exceptions[0], PortableExecutionError):
+                    raise errors.exceptions[0] from None
+                raise
 
     @asynccontextmanager
     async def _verified_session(

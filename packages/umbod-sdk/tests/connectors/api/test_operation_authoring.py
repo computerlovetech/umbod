@@ -7,6 +7,7 @@ import pytest
 from pydantic_monty import AsyncMonty, ExternalModule, MountDir
 
 from umbod_sdk.connectors import Connector
+from umbod_sdk.connectors.api.http import HttpRequest, HttpRequestBoundary, RawHttpResponse
 from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
 from umbod_sdk.connectors.http import HttpContext
 from umbod_sdk.connectors.proxies import Model
@@ -19,15 +20,30 @@ async def _echo(request: dict[str, Any]) -> dict[str, Any]:
     return request
 
 
-def test_operation_manifest_and_call_match_in_cpython_and_monty(sdk_mount: MountDir) -> None:
+class RenameTransport:
+    def __init__(self, status: int) -> None:
+        self.status = status
+
+    async def send(self, request: HttpRequest) -> RawHttpResponse:
+        return RawHttpResponse(self.status, b'{"code":"taken","secret":true}', headers=(("etag", "v2"), ("Set-Cookie", "private")))
+
+
+@pytest.mark.parametrize(("use_boundary", "status"), [(False, 204), (True, 204), (True, 409)])
+def test_operation_manifest_and_call_match_in_cpython_and_monty(
+    sdk_mount: MountDir, use_boundary: bool, status: int,
+) -> None:
     namespace = run_path(str(CONNECTOR_FILE))
     manifest = namespace["connector"].manifest()
     assert manifest["manifest_version"] == 2
     assert manifest["http_operations"] == namespace["operations"]
 
     async def verify() -> None:
-        local = await namespace["rename"](configuration={}, context=HttpContext(dispatch=_echo))
-        modules = {"http_binding": ExternalModule({"dispatch": _echo})}
+        boundary = HttpRequestBoundary(
+            targets=manifest["http_targets"], operations=manifest["http_operations"], transport=RenameTransport(status),
+        )
+        dispatch = boundary.dispatch if use_boundary else _echo
+        local = await namespace["rename"](configuration={}, context=HttpContext(dispatch=dispatch))
+        modules = {"http_binding": ExternalModule({"dispatch": dispatch})}
         async with AsyncMonty() as pool, pool.checkout(external_modules=modules) as session:
             await session.feed_run("import umbod_sdk.connectors.http", mount=sdk_mount, cwd="/sdk")
             await session.feed_run(CONNECTOR_FILE.read_text())
@@ -37,6 +53,10 @@ def test_operation_manifest_and_call_match_in_cpython_and_monty(sdk_mount: Mount
                 "context = HttpContext(dispatch=dispatch)\n"
                 "await rename(configuration={}, context=context)"
             )
+        if use_boundary:
+            body = {"kind": "json", "value": {"code": "taken"}} if status == 409 else {"kind": "no_content"}
+            assert local == sandbox == {"status": status, "body": body, "headers": {"ETag": "v2"}}
+            return
         assert local == sandbox == {
             "operation": "change",
             "path": {"id": "123"},
@@ -104,6 +124,8 @@ def test_call_preserves_repeated_query_values_and_body_presence(options: dict[st
         {"headers": {"X-View": ["short"]}},
         {"headers": {1: "short"}},
         {"token_header": "X-API-Key"},
+        {"error_schemas": {"404": {"type": "string"}}},
+        {"error_statuses": [404]},
         {"json_body": {"value": float("nan")}},
         {"json_body": b"bytes"},
     ],

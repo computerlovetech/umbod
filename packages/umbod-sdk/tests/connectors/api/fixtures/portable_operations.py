@@ -13,6 +13,15 @@ operations = {
             "X-Version": {"type": "string", "const": "1"},
             "X-View": {"type": "string", "enum": ["short", "full"]},
         },
+        "response_headers": ["ETag"],
+        "error_schemas": {
+            "409": {
+                "type": "object",
+                "properties": {"code": {"type": "string"}},
+                "required": ["code"],
+                "additionalProperties": False,
+            },
+        },
         "request_schema": {
             "type": "object",
             "properties": {"name": {"type": "string"}},

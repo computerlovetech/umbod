@@ -1,6 +1,5 @@
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
-from importlib.resources import files
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -40,6 +39,7 @@ from umbod.mcp.responses.progress import operation_completed, operation_rejected
 from umbod.mcp.tools.errors import BuiltinToolAuthorizationDenied, BuiltinToolRejected
 from umbod.mcp.tools.registration import McpObservedToolRegistrar, tool_result_is_error
 
+from .portable_authoring import PORTABLE_AUTHORING_GUIDE_URI, register_portable_authoring_resources
 from .portable_draft_contracts import (
     DRAFT_HEAD_OUTPUT, DRAFT_PAGE_OUTPUT, RECEIPT_OUTPUT, REPORT_OUTPUT, SOURCE_GUIDANCE,
     CreateDraftInput, ListDraftsInput, ReadDraftInput, SaveRevisionInput, SubmissionPresentation, SubmitRevisionInput, ValidateRevisionInput,
@@ -48,8 +48,6 @@ from .portable_draft_contracts import (
 from .portable_draft_names import (
     CREATE_DRAFT, LIST_DRAFTS, READ_DRAFT, SAVE_REVISION, SUBMIT_REVISION, VALIDATE_REVISION,
 )
-
-PORTABLE_AUTHORING_GUIDE_URI = "umbod://admin/portable-connectors/authoring"
 
 _AUTHOR_GUIDANCE = "Sign in to MCP with a verified administrator identity."
 
@@ -232,16 +230,7 @@ def register_portable_drafts(
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
     submission = PortableConnectorSubmit(drafts, validation.current, DatabaseManagedConnectorStore(database))
 
-    @server.resource(
-        PORTABLE_AUTHORING_GUIDE_URI,
-        name="portable_connector_authoring",
-        title="Portable connector authoring with the Umbod SDK",
-        description="How to author and test a portable connector with the Umbod SDK, then draft, validate, and submit it.",
-        mime_type="text/markdown",
-        auth=access.authorize_resource,
-    )
-    def portable_connector_authoring() -> str:
-        return files(__package__).joinpath("assets", "portable-connector-authoring.md").read_text(encoding="utf-8")
+    register_portable_authoring_resources(server, access.authorize_resource)
 
     async def list_drafts(caller: AdministratorDraftAuthor, command: ListDraftsInput) -> ToolResult:
         operation_started()

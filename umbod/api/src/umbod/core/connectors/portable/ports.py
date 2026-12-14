@@ -12,6 +12,10 @@ class PortableExecutionError(RuntimeError):
     pass
 
 
+class PortableOutputError(PortableExecutionError):
+    pass
+
+
 class PortableExecutionTimeout(PortableExecutionError):
     pass
 

@@ -25,6 +25,15 @@ connector = Connector(
                 "required": ["name"],
                 "additionalProperties": False,
             },
+            "response_headers": ["ETag"],
+            "error_schemas": {
+                "409": {
+                    "type": "object",
+                    "properties": {"code": {"type": "string", "enum": ["stale_revision"]}},
+                    "required": ["code"],
+                    "additionalProperties": False,
+                },
+            },
             "response_schema": {
                 "type": "object",
                 "properties": {"name": {"type": "string"}},

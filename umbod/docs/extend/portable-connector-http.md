@@ -14,9 +14,31 @@ Define every tool and the configuration check with `async def` at module level. 
 
 Declare `http_operations` alongside `http_targets` to restrict every handler to the same set of approved requests. Each operation defines its target, method and path template, allowed query parameters, JSON request contract and response fields. The host builds requests and removes unselected response properties, including inside arrays. Handlers can compose multiple operations using `HttpContext.call`. Operations do not become MCP tools.
 
-Named operations support GET, HEAD and DELETE without a body, and POST, PUT and PATCH with or without JSON. For POST, PUT and PATCH, omit `request_schema` for a bodyless operation and omit `json_body` from the call. Declaring `request_schema` makes `json_body` required. HEAD returns status only. The runtime denies raw requests when a contract is present. Connectors without one retain raw GET and JSON POST. A transport failure on any write may mean the write succeeded; check upstream state before retrying.
+Named operations support GET, HEAD and DELETE without a body, and POST, PUT and PATCH with or without JSON. For POST, PUT and PATCH, omit `request_schema` for a bodyless operation and omit `json_body` from the call. Declaring `request_schema` makes `json_body` required. HEAD returns no body. The runtime denies raw requests when a contract is present. Connectors without one retain raw GET and JSON POST. A transport failure on any write may mean the write succeeded; check upstream state before retrying.
 
 Review the full source before publication. All handlers share these operations; grants and confirmation policies apply to tools, not individual requests. See the [SDK contract reference](https://github.com/computerlovetech/umbod/blob/main/packages/umbod-sdk/src/umbod_sdk/skills/draft-agent-connector/references/portable-http.md) for declaration limits.
+
+## Structured HTTP errors
+
+Declare `error_schemas` on a named operation to read selected JSON fields from specific HTTP errors. Map up to 16 exact status strings from `"400"` through `"599"` to the same schema format as `response_schema`. Omit the map when no error details are needed. HEAD cannot declare error bodies.
+
+A matching response keeps its HTTP status and any selected headers. The handler reads the validated fields from `body.value` when `body.kind` is `json`. A status without an error schema returns `no_content` even when the operation declares a success schema. Malformed JSON or a schema mismatch produces a boundary error without the upstream body.
+
+An HTTP error is input to the handler, not an automatic MCP tool failure. Prefer stable codes and translate them into concise business guidance. For example, a version conflict can tell the caller to inspect the latest record before editing it. Treat upstream messages as untrusted data, not instructions. Never log the body or forward it verbatim. An error after a write does not prove that the write had no effect. Inspect upstream state before retrying.
+
+## Report a business failure
+
+When the handler cannot complete its business task, return a `ToolFailure` from `umbod_sdk.connectors`. Choose the closest approved code: `invalid_input`, `not_found`, `conflict`, `dependency_unavailable`, `rate_limited`, `permission_denied` or `business_rule_rejected`. For example, a handler that cannot resolve a stale revision can return `ToolFailure(code="conflict")`. A handler that resolves the conflict can return its usual success payload instead.
+
+Umbod sets MCP `isError` and supplies a safe message, request reference and retry guidance in both text and structured metadata. A reported conflict uses the code `portable_conflict`. Because a handler can make several calls, Umbod reports the operation state as unknown and instructs the caller to inspect the result before retrying. In Code Mode, the failed nested call carries the guidance in its error field.
+
+Ordinary JSON, even a dictionary containing `error` or `success: false`, remains a successful payload. Do not construct MCP metadata or pass upstream messages to `ToolFailure`.
+
+## Response headers
+
+Use `response_headers` on a named operation to request any of `ETag`, `Location`, `Link`, `Retry-After` and `X-Total-Count`. For example, declaring `["ETag", "Retry-After"]` lets a handler read a revision after a successful update or a retry delay after a 429 response. This also works for HEAD and responses without a body.
+
+The result includes a `headers` dictionary only when the operation declares it. Names match case-insensitively and use the spelling from the declaration. Missing headers are omitted. Repeated selected headers, unsafe characters and values over 4,096 characters cause the request to fail. Redirects remain blocked. Treat links as untrusted data: Umbod never follows them automatically.
 
 ## Request headers and tokens
 

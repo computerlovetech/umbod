@@ -172,25 +172,13 @@ These SDK contracts are separate from Umbod's built-in filesystem tools. For per
 
 ## Portable connector manifests
 
-The same `Connector` constructor accepts a JSON Schema dictionary as `configuration` for portable declarations. Use `manifest()` to export the versioned JSON contract, including configuration and tool schemas and local handler IDs. Portable tools must declare `name` and `input_schema` explicitly and put parameter metadata in the schema. A configuration check is still required. Portable manifests do not include prompts, resources, icons, or extensions.
+For portable connectors, start with the [SDK reference](src/umbod_sdk/skills/draft-agent-connector/references/portable-connector.md) or [complete examples](src/umbod_sdk/skills/draft-agent-connector/references/portable-examples.md). The installed skill and administrator MCP serve the same reference files. Open `umbod://admin/portable-connectors/authoring` in MCP for the index and submission workflow.
 
-Import `ConfigurationCheckResult` from `umbod_sdk.connectors` for portable checks. Return `ConfigurationCheckResult.valid()` on success, or `ConfigurationCheckResult.invalid(message=..., field_messages=...)` on failure. Both details are optional; `field_messages` maps configuration field names to author-supplied feedback. Raw booleans and dictionaries are not check results. Do not include credentials or other sensitive values in feedback.
+Installed plugins use a Pydantic `Model` with `registration()`; portable connectors use explicit JSON Schemas with `manifest()`.
 
-Installed plugins still use a Pydantic `Model` with `registration()`. The native Pydantic `ConfigurationCheckResult` is unchanged. Monty uses a lightweight result with the same factories and fields, not Pydantic methods. A JSON Schema configuration is for `manifest()` only. Manifest export checks schema declarations, not configuration values or tool calls. Umbod supports managed portable connectors, but draft validation and configuration checks remain offline.
-
-## Portable HTTP requests
-
-Portable connectors can declare named `http_targets` with descriptions and receive an `HttpContext` as the injected `context` keyword in tools and configuration checks. A declaration with targets exports manifest version 2; connectors without targets still export version 1. Target declarations contain no destination URLs, credentials, or grants. Published tools can use live HTTPS GET and POST after an administrator sets the target's public HTTPS origin and authentication in the connector's Configuration. These fields are supplied by Umbod, not the author. Relative paths resolve under that origin, with no separate method or path permissions.
-
-Await `context.request` for a relative GET with path segments, ordered query pairs, and a required `response_schema`. For checks that only need the HTTP status, use `context.request_status`, which never returns a body. JSON bodies are decoded and validated before the handler sees them. A schema mismatch returns `response_contract_mismatch` without the upstream payload. Non-redirect HTTP errors return their status without the upstream body. The REST response schema is separate from the tool's `output_schema`. It uses JSON Schema Draft 2020-12 with in-document references only, a 16 KiB schema limit, and no `pattern` or `patternProperties`.
-
-Use `context.post` for JSON-in/JSON-out requests or `context.post_status` when only the response status matters. Both require `json_body` and `request_schema`. The boundary validates the body against the same restricted JSON Schema dialect, then passes at most 1 MiB of UTF-8 JSON bytes to the transport as `HttpPostRequest.body`.
-
-The boundary never retries POST. A transport failure or timeout returns `outcome_unknown`, and cancellation propagates. Transports should raise `HttpPolicyDenied` only when they rejected the request before sending it. An upstream write may already have happened, even if the response schema failed or the invocation was cancelled. Check upstream state before repeating a write.
-
-For offline tests, pass the authored target declarations and a fake `HttpTransport` to `HttpRequestBoundary`, then use `HttpContext` with that boundary's dispatcher. The SDK rejects undeclared targets; Umbod enforces HTTP configuration and tool eligibility separately. The fake records requests and supplies raw replies; the boundary still validates them. Base fixtures on an authoritative API contract or redacted real responses, and test a missing or incorrectly typed field as well as a valid reply. `HttpInvocation` owns the dispatcher for invocations that can be cancelled, including an async Monty host callback.
-
-The SDK does not open sockets, import `httpx2`, enforce outbound grants, or provide a production connector runner.
+- [HTTP contracts and credentials](src/umbod_sdk/skills/draft-agent-connector/references/portable-http.md)
+- [Tool failures and recovery](src/umbod_sdk/skills/draft-agent-connector/references/portable-errors.md)
+- [Offline testing and sandbox compatibility](src/umbod_sdk/skills/draft-agent-connector/references/portable-testing.md)
 
 ## Declaring plugin discovery metadata
 

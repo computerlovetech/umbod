@@ -9,7 +9,7 @@ import pytest
 from jsonschema.exceptions import SchemaError
 from pydantic_monty import Monty, MontySession, MountDir
 
-from umbod_sdk.connectors import ConfigurationCheckResult, Connector
+from umbod_sdk.connectors import ConfigurationCheckResult, Connector, ToolFailure
 from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
 from umbod_sdk.connectors.http import HttpContext
 
@@ -115,6 +115,39 @@ def test_mounted_check_export_rejects_non_sdk_results(monty_session: MontySessio
     )
 
     assert result is None
+
+
+@pytest.mark.parametrize("code", [
+    "invalid_input",
+    "not_found",
+    "conflict",
+    "dependency_unavailable",
+    "rate_limited",
+    "permission_denied",
+    "business_rule_rejected",
+])
+def test_failure_codes_in_cpython_and_monty(monty_session: MontySession, code: str) -> None:
+    failure = ToolFailure(code=code)
+    result = monty_session.feed_run(
+        "from umbod_sdk.connectors import ToolFailure\n"
+        "from umbod_sdk.connectors._portable_tool_result import _export_tool_result\n"
+        "_export_tool_result(ToolFailure(code=code))",
+        inputs={"code": code},
+    )
+
+    assert failure.code == code
+    assert result == ["failure", code]
+
+
+@pytest.mark.parametrize("code", ["unknown", "NOT_FOUND", " conflict", "", 0, ["not_found"]])
+def test_tool_failure_rejects_invalid_codes(code: Any) -> None:
+    with pytest.raises(ValueError, match="^Invalid portable tool failure code$"):
+        ToolFailure(code=code)
+
+
+def test_tool_failure_rejects_custom_message() -> None:
+    with pytest.raises(TypeError, match="message"):
+        ToolFailure(code="conflict", message="private")
 
 
 def test_connector_metadata_is_readable_in_cpython_and_monty(

@@ -8,15 +8,16 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from unicodedata import category
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote_to_bytes, urlencode
 
 import h11
 from umbod_sdk.connectors.api.http import HttpJsonRequest, HttpPolicyDenied, HttpRequest, HttpTransport, RawHttpResponse
 
 from umbod_sdk.connectors.api.http_headers import (
-    MAX_HEADERS, validate_header_name, validate_header_value, validate_token_header_name, validate_token_slot,
+    MAX_HEADERS, project_response_headers, validate_header_name, validate_header_value, validate_response_headers,
+    validate_token_header_name, validate_token_slot,
 )
-from umbod_sdk.connectors.api.http_operations import JSON_METHODS, OPERATION_METHODS
+from umbod_sdk.connectors.api.http_operations import JSON_METHODS, MAX_ERROR_SCHEMAS, OPERATION_METHODS
 
 from umbod.core.connectors.http_authorization import (
     TrustedAuthorization,
@@ -114,7 +115,7 @@ class BoundPortableHttpsTransport(HttpTransport):
             message = h11.Request(method=request.method, target=target.value, headers=headers.items())
             writer.write(_encode_request(protocol, message, body))
             await writer.drain()
-            return await _read_response(reader, protocol, request.response_mode, credentials)
+            return await _read_response(reader, protocol, request, credentials)
         finally:
             writer.transport.abort()
 
@@ -146,6 +147,7 @@ def _request_body(request: HttpRequest) -> bytes:
 
 def _validate_headers(request: HttpRequest) -> None:
     try:
+        validate_response_headers(request.response_headers)
         if type(request.headers) is not tuple or type(request.token_headers) is not tuple:
             raise ValueError
         if len(request.headers) + len(request.token_headers) > MAX_HEADERS:
@@ -213,10 +215,19 @@ def _encode_request(protocol: h11.Connection, message: h11.Request, body: bytes)
     return start + data + (protocol.send(h11.EndOfMessage()) or b"")
 
 
-def _validate_request_target(request: HttpRequest) -> _ValidatedRequestTarget | _RequestTargetDenied:
+def _valid_response_contract(request: HttpRequest) -> bool:
     if type(request.response_mode) is not str or request.response_mode not in ("json", "status"):
-        return _RequestTargetDenied.INVALID
-    if request.method == "HEAD" and request.response_mode != "status":
+        return False
+    statuses = request.error_statuses
+    if type(statuses) is not tuple or len(statuses) > MAX_ERROR_SCHEMAS:
+        return False
+    if request.method == "HEAD":
+        return request.response_mode == "status" and not statuses
+    return all(type(code) is int and 400 <= code <= 599 for code in statuses) and tuple(sorted(set(statuses))) == statuses
+
+
+def _validate_request_target(request: HttpRequest) -> _ValidatedRequestTarget | _RequestTargetDenied:
+    if not _valid_response_contract(request):
         return _RequestTargetDenied.INVALID
     if not isinstance(request.path, (tuple, list)) or not all(_is_path_segment(segment) for segment in request.path):
         return _RequestTargetDenied.INVALID
@@ -250,11 +261,47 @@ def _is_path_segment(segment: str) -> bool:
     )
 
 
+def _check_credential_echo(value: str, credentials: tuple[bytes, ...]) -> None:
+    encoded = value.encode("utf-8")
+    for _ in range(5):
+        if any(secret in encoded for secret in credentials):
+            raise ValueError
+        if b"%" not in encoded:
+            return
+        decoded = unquote_to_bytes(encoded)
+        if decoded == encoded:
+            return
+        encoded = decoded
+    raise ValueError
+
+
+def _selected_headers(
+    names: tuple[str, ...], headers: Iterable[tuple[bytes, bytes]], credentials: tuple[str, ...],
+) -> tuple[tuple[str, str], ...]:
+    if not names:
+        return ()
+    selected = {name.lower().encode("ascii") for name in names}
+    fields = tuple((name.decode("ascii"), value.decode("ascii")) for name, value in headers if name in selected)
+    projected = project_response_headers(names, fields)
+    if credentials:
+        secrets = tuple(secret.encode("ascii") for secret in credentials)
+        for value in projected.values():
+            _check_credential_echo(value, secrets)
+    return tuple(projected.items())
+
+
+def _expects_json(request: HttpRequest, status: int) -> bool:
+    if status >= 400:
+        return status in request.error_statuses
+    return request.response_mode == "json" and status not in (204, 205)
+
+
 async def _read_response(
-    reader: asyncio.StreamReader, protocol: h11.Connection, response_mode: str, credentials: tuple[str, ...],
+    reader: asyncio.StreamReader, protocol: h11.Connection, request: HttpRequest, credentials: tuple[str, ...],
 ) -> RawHttpResponse:
     received = 0
     status = 0
+    headers: tuple[tuple[str, str], ...] = ()
     body = bytearray()
     while True:
         event = protocol.next_event()
@@ -268,15 +315,18 @@ async def _read_response(
             status = event.status_code
             if not 200 <= status <= 599:
                 raise ValueError
-            if response_mode == "status" or status in (204, 205) or status >= 300:
+            if 300 <= status < 400:
                 return RawHttpResponse(status, b"")
+            headers = _selected_headers(request.response_headers, event.headers, credentials)
+            if not _expects_json(request, status):
+                return RawHttpResponse(status, b"", headers=headers)
             _check_response_headers(event.headers)
         elif isinstance(event, h11.Data):
             if len(body) + len(event.data) > _MAX_BODY_BYTES:
                 raise ValueError
             body.extend(event.data)
         elif isinstance(event, h11.EndOfMessage):
-            return RawHttpResponse(status, _checked_body(bytes(body), credentials))
+            return RawHttpResponse(status, _checked_body(bytes(body), credentials), headers=headers)
         elif not isinstance(event, h11.InformationalResponse) or event.status_code == 101:
             raise ValueError
 
@@ -298,6 +348,7 @@ def _checked_body(body: bytes, credentials: tuple[str, ...]) -> bytes:
         if any(value.encode("ascii") in body for value in credentials):
             raise ValueError from None
         return body
+    secrets = tuple(secret.encode("ascii") for secret in credentials)
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
@@ -306,8 +357,7 @@ def _checked_body(body: bytes, credentials: tuple[str, ...]) -> bytes:
         elif isinstance(item, list):
             pending.extend(item)
         elif isinstance(item, str):
-            if any(value in item for value in credentials):
-                raise ValueError
+            _check_credential_echo(item, secrets)
         elif json.dumps(item) in credentials:
             raise ValueError
     return body

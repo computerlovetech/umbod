@@ -14,6 +14,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [agent_instructions.py](./agent_instructions.py) — Agent setup guidance resource.
 - [agent_behaviour/](./agent_behaviour/README.md) — Authenticated current playbooks, user-requested diagnostics and durable self-report receipts.
 - [assets/](./assets/) — MCP assets.
+- [portable_authoring.py](./portable_authoring.py) — Administrator MCP resource index and linked references from the installed SDK.
 - [Portable connector authoring guide](./assets/portable-connector-authoring.md) — SDK workflow served as an administrator MCP resource.
 - [auth/](./auth/README.md) — Provider composition, explicit transport authentication and caller capture.
 - [authorization.py](./authorization.py) — FastMCP permission bridge.

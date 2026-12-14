@@ -13,8 +13,8 @@ from umbod.core.responses import RetryAdvice, ToolErrorDetails
 from umbod.http_metadata import current_request_id, request_id_context
 from umbod.mcp.responses.adapter import (
     RESPONSE_METADATA_KEY,
-    BuiltinToolResponseAdapter,
-    BuiltinToolResult,
+    GuidedToolResponseAdapter,
+    GuidedToolResult,
 )
 from umbod.mcp.responses.progress import operation_completed, operation_started
 from umbod.mcp.tools.errors import (
@@ -26,7 +26,7 @@ from umbod.mcp.tools.errors import (
 
 
 def test_prepare_detaches_projection_failure_and_ambient_exception(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     class FailingWireResult(ToolResult):
         def to_mcp_result(self) -> CallToolResult:
@@ -45,7 +45,7 @@ def test_prepare_detaches_projection_failure_and_ambient_exception(
 
 
 def test_prepare_propagates_wire_conversion_cancellation_by_identity(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     cancellation = asyncio.CancelledError()
 
@@ -61,7 +61,7 @@ def test_prepare_propagates_wire_conversion_cancellation_by_identity(
 
 @pytest.mark.asyncio
 async def test_success_preserves_raw_wire_fields_without_mutating_source(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     raw = CallToolResult.model_validate(
         {
@@ -86,7 +86,7 @@ async def test_success_preserves_raw_wire_fields_without_mutating_source(
         result = await adapter.invoke(invoke, {"value": 4})
     wire = result.to_mcp_result()
 
-    assert isinstance(result, BuiltinToolResult)
+    assert isinstance(result, GuidedToolResult)
     assert isinstance(wire, CallToolResult)
     actual = wire.model_dump(mode="json", by_alias=True)
     expected = {
@@ -130,7 +130,7 @@ async def test_success_preserves_raw_wire_fields_without_mutating_source(
     ],
 )
 async def test_typed_rejections_before_admission_are_not_started(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
     error_type: type[Exception],
     retry: str,
 ) -> None:
@@ -173,7 +173,7 @@ async def test_typed_rejections_before_admission_are_not_started(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("completed", [False, True])
 async def test_typed_argument_rejection_after_admission_retains_conservative_state_and_retry(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
     completed: bool,
 ) -> None:
     details = ToolErrorDetails(
@@ -200,7 +200,7 @@ async def test_typed_argument_rejection_after_admission_retains_conservative_sta
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wrapped", [False, True])
 async def test_argument_validation_before_admission_exposes_only_approved_paths_and_codes(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
     wrapped: bool,
 ) -> None:
     failure = ModelValidationError.from_exception_data(
@@ -265,7 +265,7 @@ async def test_argument_validation_before_admission_exposes_only_approved_paths_
 @pytest.mark.parametrize("completed", [False, True])
 @pytest.mark.parametrize("wrapped", [False, True])
 async def test_validation_after_admission_is_not_an_argument_rejection(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
     completed: bool,
     wrapped: bool,
 ) -> None:
@@ -295,7 +295,7 @@ async def test_validation_after_admission_is_not_an_argument_rejection(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("started", [False, True])
 async def test_unknown_exception_is_sanitized_and_conservative(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
     started: bool,
 ) -> None:
     async def invoke(arguments: dict[str, Any]) -> ToolResult:
@@ -317,7 +317,7 @@ async def test_unknown_exception_is_sanitized_and_conservative(
 
 @pytest.mark.asyncio
 async def test_body_returned_error_preserves_payload_but_never_invites_blind_retry(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     returned = ToolResult(
         content="Approved failure.",
@@ -347,7 +347,7 @@ async def test_body_returned_error_preserves_payload_but_never_invites_blind_ret
     "error", [AuthorizationError("denied"), asyncio.CancelledError()]
 )
 async def test_authorization_and_cancellation_pass_through_by_identity(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
     error: BaseException,
 ) -> None:
     calls: list[str] = []
@@ -366,7 +366,7 @@ async def test_authorization_and_cancellation_pass_through_by_identity(
 
 @pytest.mark.asyncio
 async def test_input_required_result_passes_through_by_identity(
-    adapter: BuiltinToolResponseAdapter,
+    adapter: GuidedToolResponseAdapter,
 ) -> None:
     returned = InputRequiredToolResult(InputRequiredResult(request_state="pending"))
 

@@ -1,13 +1,13 @@
-# ADR-014: Built-In MCP Responses With Explicit Agent Guidance
+# ADR-014: Built-In and Portable MCP Responses With Explicit Agent Guidance
 
 - **Status:** Accepted
 - **Date:** 2026-11-02
-- **Scope:** Built-in filesystem and administrator MCP tools; connector-tool adoption is deferred
+- **Scope:** Built-in filesystem and administrator MCP tools and portable connector tools. Native and downstream MCP connector adoption remains deferred.
 - **Implementation status:** Initial `schema_version: 1` contract implemented with shared guidance, rendering, and separate extension boundaries; see [application diagnostics](../../docs/self-host/troubleshooting.md).
 
 ## Decision
 
-Construct typed outcomes in the transport-neutral [responses core module](../../api/src/umbod/core/responses/README.md); present them through the [MCP adapter](../../api/src/umbod/mcp/responses/README.md). Separate domain payloads, agent guidance, and client metadata. This covers all 13 filesystem and both administrator tools, including connector configuration, and is mandatory for every built-in MCP tool created going forward. Connector-provided tools remain excluded pending a separate adoption decision.
+Construct typed outcomes in the transport-neutral [responses core module](../../api/src/umbod/core/responses/README.md); present them through the [MCP adapter](../../api/src/umbod/mcp/responses/README.md). Separate domain payloads, agent guidance, and client metadata. This covers all 13 filesystem and both administrator tools, including connector configuration, and is mandatory for every built-in MCP tool created going forward. Portable connector tools use the same response contract at the Umbod MCP boundary. This does not extend built-in discovery requirements to connectors.
 
 - **Success:** retain the existing payload in `structuredContent`, conforming to its advertised `outputSchema`. Retain model-readable `content`; follow MCP's recommendation to also provide serialized structured output in text for compatibility.
 - **Tool failure:** set `isError: true` and provide concise text explaining the failure and corrective action. Never fabricate a successful payload. Protocol errors remain JSON-RPC errors; input-required responses are neither success nor failure.
@@ -31,7 +31,17 @@ Umbod uses immutable DTOs, safe diagnostics, progress markers, and built-in opt-
 4. Use the core guidance DTO; derive text and structured guidance from that object. Protocol objects/rendering belong in the MCP adapter. Response construction must not depend on optional signal receivers.
 5. Use `schema_version: 1` for the initial nested contract. Increment it for incompatible changes after publication, not for revisions of an unreleased draft. No earlier response layout is supported.
 
-### Confirmation and elicitation
+## Portable connector responses
+
+Apply the same guidance DTOs, metadata factory, request correlation and renderer to portable business tools. Preserve ordinary JSON result payloads, including objects with keys such as `error` or `success`. Never classify a tool by inspecting arbitrary payload fields, HTTP status codes or individual calls within a handler. A handler can recover from an upstream error and complete successfully.
+
+A handler may explicitly return a typed failure from the SDK. Only approved failure codes cross the sandbox boundary; Umbod supplies the safe message and recovery guidance. Do not accept connector-supplied MCP envelopes, operation state, retry advice, request IDs, exception text or raw upstream messages as guidance. Invalid outcomes fail closed. No failure produces a successful domain payload.
+
+Mark admission at business execution, after authorization and any required confirmation. A failure before admission is `not_started` when supported by validation or denial evidence. After admission, use `unknown` unless completion is established. Mark a successful handler return before subsequent output processing can fail. A portable failure cannot prove a prior write was rolled back. Preserve input-required results and cancellations unchanged. Do not adapt native or downstream responses through this path.
+
+Direct and deferred execution use the same portable response adapter and connector observation pipeline. Code Mode preserves its aggregate contract: a failed nested portable call carries the rendered guidance in its error field, not the MCP metadata or the raw exception. Successful nested calls retain their domain payloads.
+
+## Confirmation and elicitation
 
 Follow [filesystem_delete_file](../../api/src/umbod/mcp/filesystem/deletion/tool.py) and its [approval adapter](../../api/src/umbod/mcp/filesystem/deletion/approval.py):
 
@@ -51,11 +61,11 @@ Follow [filesystem_delete_file](../../api/src/umbod/mcp/filesystem/deletion/tool
 
 Payload compatibility is preserved, while agent-critical instructions remain available without custom client support. Text duplicates some structured information and consumes context; deriving both views from one DTO is an ongoing obligation. Keep missing and inaccessible nodes indistinguishable and exclude credentials, hidden destinations, arbitrary keys, and raw exceptions.
 
-Test schema preservation, text/metadata agreement without `_meta` visibility, extension visibility, post-mutation failures, connector non-adoption, and approval without premature mutation/success. Extend the [response tests](../../api/tests/umbod/mcp/responses/) and [approval tests](../../api/tests/umbod/mcp/filesystem/test_deletion_approval.py); these verify the shared contract and rendering.
+Test schema preservation, text/metadata agreement without `_meta` visibility, extension visibility, post-mutation failures, portable business failures, native and downstream non-adoption, and approval without premature mutation/success. Extend the [response tests](../../api/tests/umbod/mcp/responses/) and [approval tests](../../api/tests/umbod/mcp/filesystem/test_deletion_approval.py); these verify the shared contract and rendering.
 
 ## Confidence and reevaluation
 
-Protocol mechanisms and current implementation boundaries are documented; a cross-client compatibility matrix has not been established. Reevaluate through a new ADR if connector adoption, host behavior, metadata evolution, or confirmation requirements cannot preserve these boundaries.
+Protocol mechanisms and current implementation boundaries are documented; a cross-client compatibility matrix has not been established. Reevaluate through a new ADR if wider connector adoption, host behavior, metadata evolution, or confirmation requirements cannot preserve these boundaries.
 
 ## Supporting material
 

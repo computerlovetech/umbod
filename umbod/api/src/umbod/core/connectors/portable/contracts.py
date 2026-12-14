@@ -1,6 +1,27 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
 from json import loads
 from typing import Any, Literal, NotRequired, TypedDict
+
+from pydantic import JsonValue
+
+
+class PortableFailureCode(StrEnum):
+    INVALID_INPUT = "invalid_input"
+    NOT_FOUND = "not_found"
+    CONFLICT = "conflict"
+    DEPENDENCY_UNAVAILABLE = "dependency_unavailable"
+    RATE_LIMITED = "rate_limited"
+    PERMISSION_DENIED = "permission_denied"
+    BUSINESS_RULE_REJECTED = "business_rule_rejected"
+
+
+@dataclass(frozen=True, slots=True)
+class PortableToolFailure:
+    code: PortableFailureCode
+
+
+type PortableToolResult = JsonValue | PortableToolFailure
 
 
 class PortableTool(TypedDict):

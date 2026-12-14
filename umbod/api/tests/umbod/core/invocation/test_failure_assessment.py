@@ -142,6 +142,7 @@ def test_non_rejection_raised_failure_preserves_recorded_evidence(evidence: Reco
     ("connector_kind", "origin"),
     [
         ("native", InvocationFailureOrigin.CONNECTOR),
+        ("portable", InvocationFailureOrigin.CONNECTOR),
         ("downstream_mcp", InvocationFailureOrigin.MCP),
         ("unknown", InvocationFailureOrigin.INTERNAL),
         ("", InvocationFailureOrigin.INTERNAL),

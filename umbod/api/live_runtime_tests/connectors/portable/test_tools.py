@@ -179,14 +179,16 @@ async def _save_exact_apply_candidate(
     editor: Client[Any], original: dict[str, str], source: str,
 ) -> tuple[str, str]:
     revised = (
-        source.replace('name="Hallo World"', 'name="Hallo World revised"')
+        source.replace('import ConfigurationCheckResult, Connector', 'import ConfigurationCheckResult, Connector, ToolFailure')
+        .replace('name="Hallo World"', 'name="Hallo World revised"')
         .replace('description="Return a greeting."', 'description="Return a personal greeting."')
         .replace('input_schema={"type": "object", "additionalProperties": False}',
                  'input_schema={"type": "object", "properties": {"recipient": {"type": "string"}}, '
                  '"required": ["recipient"], "additionalProperties": False}')
         .replace('output_schema={"type": "string"}', 'output_schema={"type": "string", "minLength": 8}')
         .replace('async def hallo_world(*, configuration:', 'async def hallo_world(*, recipient: str, configuration:')
-        .replace('return "Hallo, world!"', 'return "Hej, " + recipient + "!"')
+        .replace('-> str:', '-> str | ToolFailure:')
+        .replace('return "Hallo, world!"', 'return ToolFailure(code="conflict") if recipient == "conflict" else "Hej, " + recipient + "!"')
         .replace('"enum": ["ready", "offline"]}},', '"enum": ["ready", "offline"]}, "language": {"type": "string"}},')
     )
     selected = await editor.call_tool(_SAVE, {
@@ -338,8 +340,16 @@ async def _assert_direct_refresh(
         assert new.input_schema["required"] == ["recipient"] and new.output_schema is None
         result = await consumer.call_tool(tool_name, {"recipient": "Umbod"})
         assert result.structured_content == {"result": "Hej, Umbod!"}
+        conflict = await consumer.call_tool(tool_name, {"recipient": "conflict"}, raise_on_error=False)
+        assert failure_code(conflict) == "portable_conflict"
+        assert conflict.structured_content is None
+        assert any(isinstance(block, TextContent) and "Do not retry automatically" in block.text for block in conflict.content)
         invalid_output = await consumer.call_tool(tool_name, {"recipient": "x"}, raise_on_error=False)
-        assert invalid_output.is_error and not invalid_output.structured_content
+        assert failure_code(invalid_output) == "tool_response_contract_invalid"
+        assert invalid_output.meta is not None
+        guidance = invalid_output.meta["computerlove.tech/umbod"]["guidance"]
+        assert guidance["operation_state"] == "completed"
+        assert guidance["recovery"]["retry"] == "inspect_before_retry"
         assert tool_name not in {tool.name for tool in await ungranted.list_tools()}
         denied = await ungranted.call_tool(tool_name, {"recipient": "Umbod"}, raise_on_error=False)
         assert denied.is_error and not denied.structured_content

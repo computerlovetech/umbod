@@ -12,4 +12,4 @@ description: Immutable response guidance, schema-version-1 identity metadata, re
 
 # Related links
 
-- [ADR-014](../../../../../project/architecture-records/ADR-014-built-in-mcp-response-guidance.md) — Built-in response guidance, metadata separation, extension visibility, and confirmation boundaries.
+- [ADR-014](../../../../../project/architecture-records/ADR-014-built-in-mcp-response-guidance.md) — Built-in and portable response guidance, metadata separation, extension visibility, and confirmation boundaries.

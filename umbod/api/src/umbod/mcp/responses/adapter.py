@@ -16,7 +16,7 @@ from umbod.core.responses import (
 )
 from umbod.http_metadata import current_request_id, request_id_context
 from umbod.mcp.tools.errors import (
-    BuiltinToolArgumentError, BuiltinToolAuthorizationDenied, BuiltinToolError,
+    BuiltinToolArgumentError, BuiltinToolAuthorizationDenied, GuidedToolError,
     ToolAuthorizationDenied, ToolResponseContractError,
 )
 
@@ -30,8 +30,12 @@ from .rendering import render_failure_guidance, render_response_guidance, serial
 RESPONSE_METADATA_KEY = "computerlove.tech/umbod"
 
 
-class BuiltinToolResult(ToolResult):
-    pass
+class GuidedToolResult(ToolResult):
+    def failure_guidance(self) -> str:
+        if not self.is_error or not self.meta:
+            raise ToolResponseContractError()
+        metadata = ToolFailureMetadata.model_validate(self.meta[RESPONSE_METADATA_KEY])
+        return "\n".join(block.text for block in render_failure_guidance(metadata))
 
 
 class UnmodifiedToolResponseAdapter:
@@ -48,7 +52,7 @@ class UnmodifiedToolResponseAdapter:
         pass
 
 
-class BuiltinToolResponseAdapter:
+class GuidedToolResponseAdapter:
     def __init__(self, factory: ToolResponseMetadataFactory, tool: Tool) -> None:
         self._factory = factory
         self._tool = tool
@@ -67,7 +71,7 @@ class BuiltinToolResponseAdapter:
                     return result
                 if not result.is_error:
                     self.completed()
-                if isinstance(result, BuiltinToolResult):
+                if isinstance(result, GuidedToolResult):
                     return result
                 return self.prepare(result, arguments)
             except (AuthorizationError, MCPError):
@@ -75,10 +79,10 @@ class BuiltinToolResponseAdapter:
             except Exception as error:
                 return self.prepare_failure(error, arguments)
 
-    def prepare_failure(self, error: Exception, arguments: dict[str, Any]) -> BuiltinToolResult:
+    def prepare_failure(self, error: Exception, arguments: dict[str, Any]) -> GuidedToolResult:
         state = operation_state()
         details, retry, notices = self._failure(error, state)
-        if not isinstance(error, (BuiltinToolArgumentError, BuiltinToolAuthorizationDenied, BuiltinToolError, ModelValidationError, ValidationError, ToolAuthorizationDenied)):
+        if not isinstance(error, (BuiltinToolArgumentError, BuiltinToolAuthorizationDenied, GuidedToolError, ModelValidationError, ValidationError, ToolAuthorizationDenied)):
             if state == OperationState.NOT_STARTED:
                 state = OperationState.UNKNOWN
         if state != OperationState.NOT_STARTED and retry not in {RetryAdvice.NEVER, RetryAdvice.INSPECT_BEFORE_RETRY}:
@@ -90,7 +94,7 @@ class BuiltinToolResponseAdapter:
         return self._failure_result(metadata)
 
     def prepare(self, result: ToolResult, arguments: dict[str, Any]) -> ToolResult:
-        if isinstance(result, (InputRequiredToolResult, BuiltinToolResult)):
+        if isinstance(result, (InputRequiredToolResult, GuidedToolResult)):
             return result
         request_id = current_request_id() or uuid4().hex
         state = operation_state()
@@ -105,7 +109,7 @@ class BuiltinToolResponseAdapter:
 
     def _adapt_result(
         self, result: ToolResult, arguments: dict[str, Any], request_id: str, state: OperationState,
-    ) -> BuiltinToolResult:
+    ) -> GuidedToolResult:
         if result.is_error:
             details = ToolErrorDetails(
                 code="tool_returned_failure", message="The tool reported a failure. Inspect its state before retrying.", issues=(),
@@ -119,8 +123,17 @@ class BuiltinToolResponseAdapter:
             metadata = self._factory.success(request_id, notices=())
         return self._attach(result, metadata)
 
-    def _failure_result(self, metadata: ToolFailureMetadata) -> BuiltinToolResult:
-        return BuiltinToolResult(
+    def reported_failure(self, details: ToolErrorDetails) -> GuidedToolResult:
+        state = operation_state()
+        metadata = self._factory.failure(
+            current_request_id() or uuid4().hex, error=details,
+            operation_state=OperationState.UNKNOWN if state == OperationState.NOT_STARTED else state,
+            retry=RetryAdvice.INSPECT_BEFORE_RETRY, notices=(), instructions=(),
+        )
+        return self._failure_result(metadata)
+
+    def _failure_result(self, metadata: ToolFailureMetadata) -> GuidedToolResult:
+        return GuidedToolResult(
             content=render_failure_guidance(metadata),
             is_error=True,
             meta={RESPONSE_METADATA_KEY: metadata.model_dump(mode="json")},
@@ -132,7 +145,7 @@ class BuiltinToolResponseAdapter:
     def _failure(self, error: Exception, state: OperationState) -> tuple[ToolErrorDetails, RetryAdvice, tuple[ToolNotice, ...]]:
         if isinstance(error, BuiltinToolArgumentError):
             return error.details, error.retry, error.notices
-        if isinstance(error, (BuiltinToolAuthorizationDenied, BuiltinToolError)):
+        if isinstance(error, (BuiltinToolAuthorizationDenied, GuidedToolError)):
             return error.details, error.retry, ()
         if isinstance(error, ToolResponseContractError):
             return ToolErrorDetails(
@@ -159,7 +172,7 @@ class BuiltinToolResponseAdapter:
         details = ToolErrorDetails(code="invalid_arguments", message="Invalid tool arguments.", issues=diagnostics.issues)
         return details, RetryAdvice.AFTER_CORRECTION, argument_notices(diagnostics.truncated)
 
-    def _attach(self, result: ToolResult, metadata: ToolResponseMetadata) -> BuiltinToolResult:
+    def _attach(self, result: ToolResult, metadata: ToolResponseMetadata) -> GuidedToolResult:
         wire = result.to_mcp_result()
         if not isinstance(wire, CallToolResult):
             wire = CallToolResult(
@@ -174,4 +187,4 @@ class BuiltinToolResponseAdapter:
             "content": content,
             "meta": {**(wire.meta or {}), RESPONSE_METADATA_KEY: metadata.model_dump(mode="json")},
         })
-        return BuiltinToolResult.from_mcp_result(response)
+        return GuidedToolResult.from_mcp_result(response)

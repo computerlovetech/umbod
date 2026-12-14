@@ -253,9 +253,12 @@ async def test_json_request_writes_byte_length_and_host_authorization(
     assert writer.aborted
 
 
-@pytest.mark.parametrize("body", [b'"host-only-\\u0074oken"', b'"second-\\u0074oken"'])
+@pytest.mark.parametrize("body, etag", [
+    (b'"host-only-\\u0074oken"', b'"safe"'), (b'"second-\\u0074oken"', b'"safe"'),
+    (b'"safe"', b'"host-only-token"'), (b'"safe"', b'"second-token"'),
+])
 @pytest.mark.asyncio
-async def test_mapped_tokens_are_injected_only_on_the_wire(network: ControlledNetwork, body: bytes) -> None:
+async def test_mapped_tokens_are_injected_only_on_the_wire(network: ControlledNetwork, body: bytes, etag: bytes) -> None:
     async def authorize_header() -> TrustedHeaderAuthorization:
         return TrustedHeaderAuthorization(tokens={
             "X-API-Key": SecretStr(_CREDENTIAL), "X-API-Secret": SecretStr("second-token"),
@@ -267,10 +270,10 @@ async def test_mapped_tokens_are_injected_only_on_the_wire(network: ControlledNe
             "X-API-Key": {"source": "token"}, "X-API-Secret": {"source": "token", "slot": "secret"},
             "X-Version": {"type": "string", "const": "v1"},
             "X-Request-ID": {"type": "string"},
-        }, "response_schema": {"type": "string"}},
+        }, "response_headers": ["ETag"], "response_schema": {"type": "string"}},
     })
     request = {"operation": "list", "path": {}, "query": {}, "headers": {"X-Request-ID": "abc"}}
-    network.response = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+    network.response = b"HTTP/1.1 200 OK\r\nETag: %s\r\nContent-Length: %d\r\n\r\n%s" % (etag, len(body), body)
     assert await boundary.dispatch(request) == {"error": "transport_error"}
     [writer] = network.writers
     [wire] = writer.writes
@@ -391,6 +394,71 @@ async def test_resolution_is_fresh_and_any_nonpublic_answer_blocks_connection(
     assert len(network.attempts) == 1
 
 
+@pytest.mark.parametrize("names", [("Set-Cookie",), ("ETag", "etag"), ("Authorization",)])
+@pytest.mark.asyncio
+async def test_disallowed_response_headers_fail_before_dns(
+    names: tuple[str, ...], transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(HttpRequest("api", "GET", (), (), "status", response_headers=names))
+    assert not network.lookups
+
+
+@pytest.mark.parametrize("method, status", [("HEAD", 200), ("GET", 204), ("GET", 429), ("GET", 503)])
+@pytest.mark.asyncio
+async def test_selected_headers_are_available_without_response_body(
+    method: str, status: int, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = (
+        b"HTTP/1.1 103 Early Hints\r\nLink: <ignored>\r\n\r\n"
+        b"HTTP/1.1 %d Response\r\nrETry-AfTer: 60\r\nSet-Cookie: private\r\nX-Other: \xff\r\n\r\n" % status
+    )
+    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport, operations={
+        "check": {"method": method, "target": "api", "path": ["items"], "response_headers": ["Retry-After", "Link"]},
+    })
+    assert await boundary.dispatch({"operation": "check", "path": {}, "query": {}}) == {
+        "status": status, "headers": {"Retry-After": "60"}, "body": {"kind": "no_content"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_json_response_exposes_only_selected_final_headers(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = (
+        b'HTTP/1.1 201 Created\r\nETag: W/"abc"\r\nLocation: /records/1\r\nSet-Cookie: private\r\n'
+        b'Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nLink: <ignored>\r\n\r\n'
+    )
+    request = HttpRequest("api", "GET", (), (), "json", response_headers=("ETag", "Link"))
+    assert await transport.send(request) == RawHttpResponse(201, b"{}", headers=(("ETag", 'W/"abc"'),))
+
+
+@pytest.mark.parametrize("header", [
+    b"Location: /host-only-token", b"Location: /host%2Donly-token", b"Location: /first\r\nLOCATION: /second",
+    b"Location: /host%252Donly-token", b"Location: /%25252525252F",
+    b"Location: /\xff", b"Location: /" + b"a" * 4096,
+])
+@pytest.mark.asyncio
+async def test_selected_headers_fail_closed_without_exposing_response_data(
+    header: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = b"HTTP/1.1 200 OK\r\n" + header + b"\r\n\r\n"
+    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport, operations={
+        "lookup": {"method": "GET", "target": "api", "path": ["items"], "response_headers": ["Location"]},
+    })
+    assert await boundary.dispatch({"operation": "lookup", "path": {}, "query": {}}) == {"error": "transport_error"}
+
+
+@pytest.mark.asyncio
+async def test_declared_location_does_not_expose_redirects(transport: HttpTransport, network: ControlledNetwork) -> None:
+    network.response = b"HTTP/1.1 302 Found\r\nLocation: https://other.example.test/private\r\n\r\n"
+    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport, operations={
+        "create": {"method": "POST", "target": "api", "path": ["items"], "response_headers": ["Location"]},
+    })
+    assert await boundary.dispatch({"operation": "create", "path": {}, "query": {}}) == {"error": "redirect_disallowed"}
+    assert len(network.attempts) == 1
+
+
 @pytest.mark.asyncio
 async def test_redirect_is_not_followed_and_only_status_reaches_sdk_boundary(
     transport: HttpTransport, network: ControlledNetwork,
@@ -420,6 +488,59 @@ async def test_no_content_and_error_statuses_do_not_expose_upstream_body(
     assert network.writers[0].aborted
 
 
+@pytest.mark.parametrize("method, statuses", [
+    ("GET", (399,)), ("GET", (600,)), ("GET", (400, 400)), ("GET", tuple(range(400, 417))), ("HEAD", (404,)),
+])
+@pytest.mark.asyncio
+async def test_invalid_error_statuses_are_denied_before_dns(
+    method: str, statuses: tuple[int, ...], transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(HttpRequest("api", method, (), (), "status", error_statuses=statuses))
+    assert not network.lookups
+
+
+@pytest.mark.parametrize("status", [200, 409, 422, 429, 503])
+@pytest.mark.asyncio
+async def test_only_declared_error_statuses_expose_validated_json_for_status_only_writes(
+    status: int, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    body = b'{"reason":{"code":"busy","details":"private"},"trace":"hidden"}'
+    network.response = b"HTTP/1.1 %d Response\r\nRetry-After: 30\r\nContent-Length: %d\r\n\r\n%s" % (status, len(body), body)
+    schema = {
+        "type": "object", "additionalProperties": False, "required": ["reason"],
+        "properties": {"reason": {
+            "type": "object", "additionalProperties": False, "required": ["code"], "properties": {"code": {"type": "string"}},
+        }},
+    }
+    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport, operations={
+        "update": {
+            "method": "POST", "target": "api", "path": ["items"], "response_headers": ["Retry-After"],
+            "error_schemas": {"429": schema, "503": schema},
+        },
+    })
+    result = await boundary.dispatch({"operation": "update", "path": {}, "query": {}})
+    expected = {"kind": "json", "value": {"reason": {"code": "busy"}}} if status in (429, 503) else {"kind": "no_content"}
+    assert result == {"status": status, "headers": {"Retry-After": "30"}, "body": expected}
+    assert len(network.attempts) == 1
+
+
+@pytest.mark.parametrize("echo", [b"host%2Donly-token", b"host%252Donly-token"])
+@pytest.mark.asyncio
+async def test_error_message_cannot_return_encoded_credentials(
+    echo: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    body = b'{"message":"Invalid token: ' + echo + b'"}'
+    network.response = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport, operations={
+        "read": {"method": "GET", "target": "api", "path": ["items"], "error_schemas": {"401": {
+            "type": "object", "additionalProperties": False, "properties": {"message": {"type": "string"}},
+        }}},
+    })
+    assert await boundary.dispatch({"operation": "read", "path": {}, "query": {}}) == {"error": "transport_error"}
+
+
+@pytest.mark.parametrize("status", [200, 422])
 @pytest.mark.parametrize("response", [
     b"Content-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
     b"Content-Encoding: identity\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
@@ -432,12 +553,12 @@ async def test_no_content_and_error_statuses_do_not_expose_upstream_body(
 ], ids=["compressed", "duplicate-encoding", "declared-oversize", "chunked-oversize", "wire-oversize", "truncated", "echo", "escaped-echo"])
 @pytest.mark.asyncio
 async def test_unsafe_responses_are_rejected_without_exposing_upstream_data(
-    response: bytes, transport: HttpTransport, network: ControlledNetwork,
+    response: bytes, status: int, transport: HttpTransport, network: ControlledNetwork,
 ) -> None:
-    network.response = b"HTTP/1.1 200 OK\r\n" + response
+    network.response = b"HTTP/1.1 %d Response\r\n" % status + response
 
     with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$") as failure:
-        await transport.send(HttpRequest("api", "GET", (), (), "json"))
+        await transport.send(HttpRequest("api", "GET", (), (), "json", error_statuses=(422,)))
 
     assert failure.value.__context__ is None
     assert network.writers[0].aborted

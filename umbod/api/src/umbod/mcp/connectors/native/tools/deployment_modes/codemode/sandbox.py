@@ -11,6 +11,7 @@ from fastmcp.tools import ToolResult
 from pydantic import JsonValue, TypeAdapter
 
 from umbod.proxies import Model
+from umbod.mcp.responses.adapter import GuidedToolResult
 from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
     ConnectorToolAuthorizationScope,
 )
@@ -200,6 +201,8 @@ class FastMcpMontyCodeModeAdapter:
 
 
 def _connector_call_outcome(tool_name: str, result: ToolResult) -> NestedConnectorCall:
+    if isinstance(result, GuidedToolResult) and result.is_error:
+        return FailedNestedConnectorCall(tool_name=tool_name, arguments={}, error=result.failure_guidance())
     if isinstance(result, ConnectorToolRecoveryResult):
         return FailedNestedConnectorCall(
             tool_name=tool_name,

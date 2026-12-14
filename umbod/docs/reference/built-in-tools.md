@@ -189,6 +189,8 @@ Omitted settings stay unchanged; omitted or empty `operations` reads current sta
 
 These tools are available to verified administrators on the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) in separate hosting mode, or on the regular MCP endpoint in shared hosting mode, when portable connector authoring is enabled. In shared mode, sign in with access to all groups rather than selecting specific groups. Drafts and their source are shared with all instance administrators. Drafts made before shared authoring are not listed or editable; existing connectors keep their submitted revision. Do not put secrets in draft source.
 
+Read `umbod://admin/portable-connectors/authoring` for the draft workflow and links to the SDK, HTTP, error handling, testing and example resources. They use the same references as the installed `draft-agent-connector` skill.
+
 | Tool | Purpose |
 | --- | --- |
 | `portable_connector_list_drafts` | Find shared drafts without source. Pass `next_after_draft_id` as `after_draft_id` for the next page. |
