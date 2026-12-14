@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { nullishOptional } from '../../infrastructure/schema.js';
+import { approvedHttpTargetSchema } from './http-authentication.js';
+import { allowedAuthentication, httpAuthenticationTypeSchema, httpsOriginSchema, includesRequiredScopes, scopesSchema, slotSchema, targetRequirements, tokenEndpointSchema } from '#lib/portable-http.js';
 
 const revisionId = z.uuidv4();
 
@@ -17,6 +20,52 @@ export const portableRevisionPairSchema = z.strictObject({
   candidate_revision_id: revisionId,
   expected_active_revision_id: revisionId
 });
+
+const reviewId = z.string().regex(/^[0-9a-f]{64}$/);
+const dependencyTarget = z.strictObject({
+  target_id: slotSchema,
+  description: z.string(),
+  ...targetRequirements,
+  token_endpoint: tokenEndpointSchema.nullish(),
+  approved_scopes: scopesSchema.optional(),
+  action: z.enum(['retain', 'configure', 'remove']),
+  origin: httpsOriginSchema.nullable(),
+  authentication_type: httpAuthenticationTypeSchema.nullable()
+}).refine((target) => {
+  const { action, origin, authentication_type, token_endpoint, approved_scopes } = target;
+  if ((origin === null) !== (authentication_type === null)) return false;
+  if (authentication_type === 'oauth2' ? !token_endpoint || !approved_scopes : token_endpoint || approved_scopes?.length) return false;
+  const allowed = allowedAuthentication(target);
+  if (!allowed.length || action !== 'retain') return allowed.length > 0;
+  return !!authentication_type && allowed.includes(authentication_type) &&
+    (authentication_type !== 'oauth2' || includesRequiredScopes(target, approved_scopes ?? []));
+});
+
+const operationRequest = z.strictObject({
+  method: z.enum(['GET', 'HEAD', 'DELETE', 'POST', 'PUT', 'PATCH']),
+  target: slotSchema,
+  path: z.string().startsWith('/')
+});
+const operationChange = z.strictObject({
+  name: z.string().min(1),
+  before: operationRequest.nullable(),
+  after: operationRequest.nullable()
+}).refine(({ before, after }) => !!before || !!after);
+
+const dependencies = z.strictObject({
+  review_id: reviewId,
+  raw_http: z.boolean(),
+  operations: z.array(operationChange).refine((changes) => new Set(changes.map(({ name }) => name)).size === changes.length),
+  targets: z.array(dependencyTarget).refine((targets) => new Set(targets.map(({ target_id }) => target_id)).size === targets.length)
+});
+
+export const portableRevisionApplySchema = z.union([
+  portableRevisionPairSchema,
+  portableRevisionPairSchema.extend({
+    review_id: reviewId,
+    http_authentication: z.record(slotSchema, approvedHttpTargetSchema)
+  })
+]);
 
 type JsonValue = z.infer<ReturnType<typeof z.json>>;
 
@@ -73,6 +122,7 @@ export const portableRevisionReportSchema = z.strictObject({
     schema_changed: z.boolean(),
     saved_configuration: z.enum(['not_required', 'retained', 'unsaved', 'rejected', 'not_checkable'])
   }),
+  dependencies: nullishOptional(dependencies),
   blockers: z.array(blocker),
   prompts: z.literal('unsupported'),
   resources: z.literal('unsupported'),
@@ -110,5 +160,7 @@ export const portableRevisionReceiptSchema = z.strictObject({
 export type PortableActiveRevision = z.infer<typeof portableActiveRevisionSchema>;
 export type PortableRevisionStatus = z.infer<typeof portableRevisionStatusSchema>;
 export type PortableRevisionPair = Readonly<z.infer<typeof portableRevisionPairSchema>>;
+export type PortableRevisionApply = z.infer<typeof portableRevisionApplySchema>;
+export type PortableRevisionDependencies = z.infer<typeof dependencies>;
 export type PortableRevisionReport = z.infer<typeof portableRevisionReportSchema>;
 export type PortableRevisionReceipt = z.infer<typeof portableRevisionReceiptSchema>;

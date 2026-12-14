@@ -1,3 +1,4 @@
+import { httpTargetInput } from '#lib/admin/portable-connectors/domain/http-authentication.js';
 import { httpSetupApprovalSchema, type HttpSetupReview } from '#lib/admin/portable-connectors/domain/http-setup.js';
 import { TargetDraft, type Destination } from './target-draft.svelte.js';
 import type { HttpSetup, HttpSetupResult } from '#lib/admin/portable-connectors/http-setup-port.js';
@@ -81,9 +82,15 @@ export class HttpSetupState {
     this.#submitted = true;
     const configuration = this.#configuration.validate(this.fields);
     for (const target of this.targets) target.validate();
+    if (this.targets.some((target) => !target.valid)) {
+      if (this.targets.some((target) => target.authenticationType === 'oauth2' && !target.valid)) {
+        this.#notice = 'Check the OAuth2 endpoint, scopes, client ID and client secret.';
+      }
+      return;
+    }
     const approval = httpSetupApprovalSchema.safeParse({
       configuration,
-      http_targets: Object.fromEntries(this.targets.map((target) => [target.proposal.target_id, target.approval]))
+      http_targets: Object.fromEntries(this.targets.map((target) => [target.proposal.target_id, httpTargetInput(target)]))
     });
     if (!approval.success) return;
     for (const target of this.targets) target.clearToken();

@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from inspect import iscoroutinefunction, signature
 from pathlib import Path
-from typing import Any, TypedDict, Unpack, cast, overload
+from typing import Any, Literal, NotRequired, TypedDict, Unpack, cast, overload
 
 from pydantic_core import PydanticUndefined
 
@@ -159,8 +159,14 @@ class _ConnectorExtensionOptions(_ConnectorIconOptions):
     extension: Mapping[str, object]
 
 
+class _HttpTarget(TypedDict):
+    description: str
+    authentication: NotRequired[Literal["none", "bearer", "oauth2"]]
+    scopes: NotRequired[list[str]]
+
+
 class _PortableConnectorOptions(TypedDict, total=False):
-    http_targets: dict[str, str]
+    http_targets: Mapping[str, str | _HttpTarget]
     http_operations: dict[str, dict[str, Any]]
 
 

@@ -8,6 +8,7 @@ description: Workspace routes, shared UI, and feature state.
 
 - [Routes](routes/README.md) — Pages and navigation.
 - [Components](lib/components/README.md) — Shared UI.
+- [Portable HTTP fields](lib/portable-http.ts) — Shared validation for HTTPS origins, credential slots and token entry.
 - [Administration](lib/admin/README.md) — Admin state and APIs.
 - [Agent behaviour](lib/agent-behaviour/README.md) — Atomic definition editing and original diagnostic report snapshots.
 - [Workspace](lib/workspace/README.md) — Workspace composition.

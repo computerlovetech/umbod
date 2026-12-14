@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from pydantic import SecretStr
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.portable_revision_application import (
@@ -21,12 +22,19 @@ from tests.support.portable_revision_application import (
     mark_configuration_ready,
     prepare_apply_scenario,
 )
+from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import ValidationOutcome
 from umbod.core.connectors.portable.drafts import DraftReceipt, NoDraftValidation
 from umbod.core.connectors.portable.drafts.schema import (
     DRAFT_TABLE, REVISION_TABLE, SHARED_DRAFT_ID, SHARED_DRAFT_TABLE, DraftKey, DraftRow, RevisionKey, RevisionRow,
 )
+from umbod.core.connectors.portable.managed.http_authentication import (
+    BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthenticationKey,
+)
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader
+from umbod.core.connectors.portable.managed.readiness import prepare_portable_bundle
 from umbod.core.connectors.portable.managed.revision_application import RevisionApplyError, RevisionApplyErrorCode, RevisionApplySnapshot
+from umbod.core.connectors.portable.managed.revision_dependencies import OperationChange, OperationRequest, RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_application_store import DatabaseRevisionReviewStore
 from umbod.core.connectors.portable.managed.revision_comparison import ToolPolicyBlocker
 from umbod.core.connectors.portable.managed.revision_inspection import PortableRevisionInspection
@@ -45,6 +53,8 @@ from umbod.core.invocation.policy_store import (
     DatabaseConnectorInvocationPolicyStore,
 )
 from umbod.core.messaging import DatabaseEventStream
+from umbod.core.system_settings.models import UpdatePortableConnectorSettings
+from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.core.persistence import (
     DatabaseSession, DeleteQuery, Equals, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError,
     ReadSession, TransactionMode, UpsertCommand,
@@ -69,15 +79,233 @@ async def _enabled() -> bool:
 
 def _review(scenario: RevisionApplyScenario) -> PortableRevisionReview:
     return PortableRevisionReview(
-        DatabaseRevisionReviewStore(scenario.database), PortableRevisionInspection(scenario.drafts, scenario.validation), _enabled,
+        DatabaseRevisionReviewStore(scenario.database, scenario.http), PortableRevisionInspection(scenario.drafts, scenario.validation), _enabled,
     )
+
+
+def _declare_http(scenario: RevisionApplyScenario, source: str, *, raw: bool) -> None:
+    scenario.runtime.manifests[source] = scenario.runtime.manifests[source].model_copy(update={
+        "http_targets": {"tracker": "Read issues"},
+        "http_operations": {} if raw else {"lookup": {
+            "target": "tracker", "method": "GET", "path": ["issues"],
+            "headers": {"X-API-Key": {"source": "token"}},
+        }},
+    })
+
+
+@pytest.mark.parametrize("new_scope", [True, False])
+async def test_oauth_revision_reconciles_required_scopes_without_exposing_credentials(
+    scenario: RevisionApplyScenario, new_scope: bool,
+) -> None:
+    required = ["issues.write"] if new_scope else ["issues.read"]
+    for source, requirement in (
+        (BASELINE_SOURCE, {"authentication": "bearer"}),
+        (CANDIDATE_SOURCE, {"authentication": "oauth2", "scopes": required}),
+    ):
+        scenario.runtime.manifests[source] = scenario.runtime.manifests[source].model_copy(update={
+            "http_targets": {"tracker": {"description": "Issues", **requirement}},
+        })
+    _, original, command = await prepare_apply_scenario(scenario)
+    key = PortableHttpAuthenticationKey(command.connector_id, original.revision_id, "tracker")
+    credentials = OAuth2PortableHttp(
+        origin="https://issues.example", authentication_type="oauth2", token_endpoint="https://login.example/token",
+        client_id="private-client", client_secret=SecretStr("previous-secret"), scopes=["issues.read"],
+    )
+    await scenario.http.put(key, credentials)
+    events = await DatabaseEventStream(scenario.database).list_after(0, 20)
+    assert events[-1].event.metadata["http_provider.tracker"] == "oauth2"
+    assert all(value not in repr(events) for value in ("private-client", "previous-secret", "login.example"))
+    previous = (await scenario.http.read(command.connector_id)).configured["tracker"]
+    plan = (await _review(scenario).inspect(EDITOR, command)).dependencies
+    assert isinstance(plan, RevisionDependencies)
+    target, = plan.targets
+    assert target.action == ("configure" if new_scope else "retain")
+    assert target.token_endpoint == credentials.token_endpoint and target.approved_scopes == credentials.scopes
+    assert target.scopes == required and target.authentication == "oauth2"
+    assert "private-client" not in repr(plan) and "previous-secret" not in repr(plan)
+    reviewed = replace(command, review_id=plan.review_id)
+    if new_scope:
+        with pytest.raises(RevisionApplyError) as failure:
+            await scenario.application.apply(EDITOR, replace(reviewed, http_authentication={"tracker": credentials}))
+        assert failure.value.code == RevisionApplyErrorCode.INCOMPATIBLE
+        credentials = credentials.model_copy(update={"scopes": required, "client_secret": SecretStr("new-secret")})
+        reviewed = replace(reviewed, http_authentication={"tracker": credentials})
+    await scenario.application.apply(EDITOR, reviewed)
+    current = await scenario.http.read(command.connector_id)
+    assert current.ready and current.active_revision_id == command.candidate_revision_id
+    version = current.configured["tracker"].version
+    assert version != previous.version
+    assert await scenario.http.oauth2_for(replace(key, expected_active_revision_id=current.active_revision_id), version) == credentials
+
+
+async def test_review_and_apply_named_to_raw_requires_explicit_new_binding(scenario: RevisionApplyScenario) -> None:
+    _declare_http(scenario, BASELINE_SOURCE, raw=False)
+    _declare_http(scenario, CANDIDATE_SOURCE, raw=True)
+    _, original, command = await prepare_apply_scenario(scenario)
+    key = PortableHttpAuthenticationKey(command.connector_id, original.revision_id, "tracker")
+    await scenario.http.put(key, HeaderTokenPortableHttp(
+        origin="https://issues.example", authentication_type="header_token", header_tokens={"default": SecretStr("previous")},
+    ))
+    report = await _review(scenario).inspect(EDITOR, command)
+    plan = report.dependencies
+    assert isinstance(plan, RevisionDependencies) and plan.raw_http
+    assert plan.operations == (OperationChange("lookup", OperationRequest("GET", "tracker", "/issues"), None),)
+    assert plan.targets[0].action == "configure" and not plan.targets[0].token_headers
+    reviewed = replace(command, review_id=plan.review_id)
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, reviewed)
+    assert failure.value.code == RevisionApplyErrorCode.INCOMPATIBLE
+    assert (await scenario.http.read(command.connector_id)).active_revision_id == original.revision_id
+    replacement = BearerPortableHttp(
+        origin="https://new.example", authentication_type="bearer", bearer_token=SecretStr("replacement"),
+    )
+    await scenario.application.apply(EDITOR, replace(reviewed, http_authentication={"tracker": replacement}))
+    active = await scenario.http.read(command.connector_id)
+    assert active.ready and active.active_revision_id == command.candidate_revision_id
+    assert active.configured["tracker"].authentication.origin == replacement.origin
+    assert await scenario.http.bearer_token_for(
+        PortableHttpAuthenticationKey(command.connector_id, active.active_revision_id, "tracker"), active.configured["tracker"].version,
+    ) == replacement.bearer_token
+
+
+@pytest.mark.parametrize("remove", [True, False])
+async def test_reconcile_named_dependencies_atomically(scenario: RevisionApplyScenario, remove: bool) -> None:
+    _declare_http(scenario, BASELINE_SOURCE, raw=False)
+    if not remove:
+        _declare_http(scenario, CANDIDATE_SOURCE, raw=False)
+    _, original, command = await prepare_apply_scenario(scenario)
+    key = PortableHttpAuthenticationKey(command.connector_id, original.revision_id, "tracker")
+    authentication = HeaderTokenPortableHttp(
+        origin="https://issues.example", authentication_type="header_token", header_tokens={"default": SecretStr("stored-token")},
+    )
+    await scenario.http.put(key, authentication)
+    before = await scenario.http.read(command.connector_id)
+    report = await _review(scenario).inspect(EDITOR, command)
+    assert "stored-token" not in repr(report)
+    plan = report.dependencies
+    assert isinstance(plan, RevisionDependencies)
+    assert plan.targets[0].action == ("remove" if remove else "retain")
+    assert not plan.raw_http
+    stream = DatabaseEventStream(scenario.database)
+    checkpoint = (await stream.list_after(0, 20))[-1].sequence
+    await scenario.application.apply(EDITOR, replace(command, review_id=plan.review_id))
+    assert len(await stream.list_after(checkpoint, 20)) == 1
+    active = await scenario.http.read(command.connector_id)
+    assert active.ready and active.active_revision_id == command.candidate_revision_id
+    bundle = await DatabasePinnedPortableSourceReader(scenario.database).read_pinned_bundle(command.connector_id)
+    assert (await prepare_portable_bundle(scenario.runtime, bundle)).source == CANDIDATE_SOURCE
+    if remove:
+        assert not active.targets and not active.configured
+        assert not bundle.inventory.token_headers and not bundle.inventory.http_operations_sha256
+    else:
+        assert active.configured["tracker"].version != before.configured["tracker"].version
+        assert bundle.inventory.token_headers == {"tracker": {"default": "X-API-Key"}}
+        assert await scenario.http.header_tokens_for(
+            PortableHttpAuthenticationKey(command.connector_id, active.active_revision_id, "tracker"),
+            active.configured["tracker"].version, active.targets[0].token_headers,
+        ) == authentication.header_tokens
+
+
+async def test_runtime_cannot_drop_reviewed_operation_restrictions(
+    scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _declare_http(scenario, CANDIDATE_SOURCE, raw=False)
+    _, original, command = await prepare_apply_scenario(scenario)
+    plan = (await _review(scenario).inspect(EDITOR, command)).dependencies
+    assert isinstance(plan, RevisionDependencies)
+    prepare = scenario.runtime.prepare
+
+    async def prepare_raw(source: str) -> PreparedPortableConnector:
+        prepared = await prepare(source)
+        manifest = prepared.manifest
+        del manifest["http_operations"]
+        return PreparedPortableConnector(source, bytes.fromhex(prepared.source_sha256), json_snapshot(manifest))
+
+    monkeypatch.setattr(scenario.runtime, "prepare", prepare_raw)
+    authentication = HeaderTokenPortableHttp(
+        origin="https://issues.example", authentication_type="header_token", header_tokens={"default": SecretStr("new-token")},
+    )
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, replace(command, review_id=plan.review_id, http_authentication={"tracker": authentication}))
+    assert failure.value.code == RevisionApplyErrorCode.INVALID
+    assert not scenario.runtime.checked
+    current = await scenario.http.read(command.connector_id)
+    assert current.active_revision_id == original.revision_id and not current.targets
+
+
+@pytest.mark.parametrize("during_validation", [True, False])
+async def test_rotation_invalidates_dependency_review(scenario: RevisionApplyScenario, during_validation: bool) -> None:
+    for source in (BASELINE_SOURCE, CANDIDATE_SOURCE):
+        _declare_http(scenario, source, raw=True)
+    _, original, command = await prepare_apply_scenario(scenario)
+    key = PortableHttpAuthenticationKey(command.connector_id, original.revision_id, "tracker")
+    authentication = BearerPortableHttp(
+        origin="https://issues.example", authentication_type="bearer", bearer_token=SecretStr("first"),
+    )
+    await scenario.http.put(key, authentication)
+    plan = (await _review(scenario).inspect(EDITOR, command)).dependencies
+    assert isinstance(plan, RevisionDependencies)
+
+    async def rotate() -> None:
+        await scenario.http.put(key, authentication.model_copy(update={"bearer_token": SecretStr("second")}))
+
+    if during_validation:
+        scenario.runtime.after_check = rotate
+    else:
+        await rotate()
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, replace(command, review_id=plan.review_id))
+    assert failure.value.code == RevisionApplyErrorCode.STATE_CHANGED
+    current = await scenario.http.read(command.connector_id)
+    assert current.active_revision_id == original.revision_id
+    assert await scenario.http.bearer_token_for(key, current.configured["tracker"].version) == SecretStr("second")
+
+
+async def test_disabling_authoring_during_validation_prevents_switch(scenario: RevisionApplyScenario) -> None:
+    _, original, command = await prepare_apply_scenario(scenario)
+
+    async def disable() -> None:
+        await DatabaseSystemSettingsStore(scenario.database).update(UpdatePortableConnectorSettings(portable_connectors_enabled=False))
+
+    scenario.runtime.after_check = disable
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, command)
+    assert failure.value.code == RevisionApplyErrorCode.DRAFTS_DISABLED
+    assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
+
+
+@pytest.mark.parametrize("during_validation", [True, False])
+async def test_configure_then_revoke_invalidates_missing_binding_review(
+    scenario: RevisionApplyScenario, during_validation: bool,
+) -> None:
+    for source in (BASELINE_SOURCE, CANDIDATE_SOURCE):
+        _declare_http(scenario, source, raw=True)
+    _, original, command = await prepare_apply_scenario(scenario)
+    plan = (await _review(scenario).inspect(EDITOR, command)).dependencies
+    assert isinstance(plan, RevisionDependencies) and plan.targets[0].action == "configure"
+    key = PortableHttpAuthenticationKey(command.connector_id, original.revision_id, "tracker")
+    binding = BearerPortableHttp(origin="https://issues.example", authentication_type="bearer", bearer_token=SecretStr("temporary"))
+
+    async def revoke() -> None:
+        await scenario.http.put(key, binding)
+        await scenario.http.delete(key)
+
+    if during_validation:
+        scenario.runtime.after_check = revoke
+    else:
+        await revoke()
+    with pytest.raises(RevisionApplyError) as failure:
+        await scenario.application.apply(EDITOR, replace(command, review_id=plan.review_id, http_authentication={"tracker": binding}))
+    assert failure.value.code == RevisionApplyErrorCode.STATE_CHANGED
+    current = await scenario.http.read(command.connector_id)
+    assert current.active_revision_id == original.revision_id and not current.configured
 
 
 async def test_status_uses_one_read_session(
     scenario: RevisionApplyScenario, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, command = await prepare_apply_scenario(scenario)
-    store = DatabaseRevisionReviewStore(scenario.database)
+    store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
     open_session = scenario.database.read_session
     session_count = 0
 
@@ -98,7 +326,7 @@ async def test_status_uses_one_read_session(
 @pytest.mark.parametrize("condition", ["private", "already_active"])
 async def test_status_requires_a_shared_pin(scenario: RevisionApplyScenario, condition: str) -> None:
     _, original, command = await prepare_apply_scenario(scenario)
-    store = DatabaseRevisionReviewStore(scenario.database)
+    store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
     if condition == "private":
         async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.delete(SHARED_DRAFT_TABLE, DeleteQuery(Equals(SHARED_DRAFT_ID, str(original.draft_id))))
@@ -119,7 +347,7 @@ async def test_status_distinguishes_a_malformed_head_from_no_candidate(scenario:
     async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.upsert(DRAFT_TABLE, UpsertCommand(key=key, row=broken))
 
-    store = DatabaseRevisionReviewStore(scenario.database)
+    store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
     with pytest.raises(RevisionApplyError) as failure:
         await store.read_status(command.connector_id, authoring_enabled=True)
 
@@ -141,7 +369,7 @@ async def test_status_distinguishes_storage_failure_from_no_candidate(
 
     monkeypatch.setattr(scenario.database, "read_session", unavailable)
     with pytest.raises(RevisionApplyError) as failure:
-        await DatabaseRevisionReviewStore(scenario.database).read_status(command.connector_id, authoring_enabled=True)
+        await DatabaseRevisionReviewStore(scenario.database, scenario.http).read_status(command.connector_id, authoring_enabled=True)
 
     assert failure.value.code == RevisionApplyErrorCode.UNAVAILABLE
     assert failure.value.__context__ is None
@@ -153,7 +381,7 @@ type RevisionRead = Literal["status", "review", "apply"]
 async def _read_revision(
     scenario: RevisionApplyScenario, operation: RevisionRead, connector_id: UUID,
 ) -> PortableRevisionStatus | RevisionReviewSnapshot | RevisionApplySnapshot:
-    review = DatabaseRevisionReviewStore(scenario.database)
+    review = DatabaseRevisionReviewStore(scenario.database, scenario.http)
     match operation:
         case "status":
             return await review.read_status(connector_id, authoring_enabled=True)
@@ -277,7 +505,7 @@ async def test_review_and_apply_do_not_treat_a_corrupt_policy_as_direct(scenario
         await session.upsert(CONNECTOR_INVOCATION_POLICY_TABLE, UpsertCommand(key=key, row=row))
 
     with pytest.raises(RevisionApplyError) as review_failure:
-        await DatabaseRevisionReviewStore(scenario.database).read_review_snapshot(command.connector_id)
+        await DatabaseRevisionReviewStore(scenario.database, scenario.http).read_review_snapshot(command.connector_id)
     with pytest.raises(RevisionApplyError) as apply_failure:
         await scenario.application.apply(EDITOR, command)
 
@@ -294,7 +522,7 @@ async def test_only_apply_snapshot_verifies_the_pinned_source_bytes(scenario: Re
     async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.upsert(REVISION_TABLE, UpsertCommand(key=key, row=damaged))
 
-    review = DatabaseRevisionReviewStore(scenario.database)
+    review = DatabaseRevisionReviewStore(scenario.database, scenario.http)
     status = await review.read_status(command.connector_id, authoring_enabled=True)
     assert status.active_revision_id == original.revision_id
     assert (await review.read_review_snapshot(command.connector_id)).application.active_pin.revision == original
@@ -383,7 +611,7 @@ async def test_review_snapshot_reads_all_tool_policies_in_the_snapshot_session(
             yield session
 
     monkeypatch.setattr(scenario.database, "read_session", count_sessions)
-    snapshot = await DatabaseRevisionReviewStore(scenario.database).read_review_snapshot(command.connector_id)
+    snapshot = await DatabaseRevisionReviewStore(scenario.database, scenario.http).read_review_snapshot(command.connector_id)
 
     assert session_count == 1
     assert [policy.key.operation_name for policy in snapshot.policies] == ["disabled", "greet"]

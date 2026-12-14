@@ -192,6 +192,35 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                 assert admin.put(f"{connector}/publication").status_code == 200
                 try:
                     assert checked(admin.get(f"{connector}/runtime"))["ready"]
+                    saved = await author.call_tool(_SAVE, {
+                        "draft_id": created.structured_content["draft_id"], "expected_revision_id": receipt["revision_id"],
+                        "source": source.replace(
+                            '"request_encoding": "form"', '"request_encoding": "multipart", "file_fields": {"image": "image/png"}',
+                        ).replace(
+                            'form_body={"name": "x"}',
+                            'multipart_body={"fields": {"name": "x"}, "files": {"image": {"filename": "x.png", "base64": "AA=="}}}',
+                        ),
+                    })
+                    assert saved.structured_content is not None
+                    pair = {
+                        "expected_active_revision_id": receipt["revision_id"],
+                        "candidate_revision_id": saved.structured_content["revision_id"],
+                    }
+                    report = checked(admin.post(f"{connector}/revision/inspect", json=pair))
+                    dependencies = report["dependencies"]
+                    change, = dependencies["operations"]
+                    assert change["name"] == "change"
+                    assert change["before"] == change["after"] == {"target": "api", "method": "PATCH", "path": "/items/{id}"}
+                    assert dependencies["targets"][0]["action"] == "retain"
+                    applied = checked(admin.post(f"{connector}/revision/apply", json={
+                        **pair, "review_id": dependencies["review_id"], "http_authentication": {},
+                    }))
+                    assert applied["active_revision_id"] == pair["candidate_revision_id"]
+                    updated = checked(admin.get(authentication))
+                    assert updated["active_revision_id"] == pair["candidate_revision_id"]
+                    assert updated["targets"][0]["token_headers"] == slots
+                    assert checked(admin.get(f"{connector}/runtime"))["ready"]
+                    assert all(value not in str((updated, report, applied)) for value in tokens.values())
                 finally:
                     assert admin.delete(f"{connector}/publication").status_code == 200
             finally:
@@ -210,6 +239,9 @@ async def test_portable_http_target_binding_is_required_to_publish(
     ).replace(
         '    result = await context.request_status("tracker", path=["projects", configuration["project"]], query=[])\n'
         '    if result.get("status") == 200:', '    if configuration.get("project"):',
+    ).replace(
+        '"tracker": "Read and create project issues"',
+        '"tracker": {"description": "Read and create project issues", "authentication": "bearer"}',
     )
     with (
         httpx.Client(base_url=runtime_endpoints.api_base_url,
@@ -237,7 +269,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
                     "active_revision_id": revision_id,
                     "targets": [{
                         "target_id": "tracker", "description": "Read and create project issues",
-                        "token_headers": {}, "authentication": None,
+                        "token_headers": {}, "authentication_requirement": "bearer", "scopes": [], "authentication": None,
                     }],
                 }
                 saved = checked(admin.put(f"{connector}/configuration", json={"configuration": {"project": "kind"}}))
@@ -263,10 +295,19 @@ async def test_portable_http_target_binding_is_required_to_publish(
 
                 assert admin.put(target_url, json={
                     "expected_active_revision_id": revision_id, **metadata, "authentication_type": "none",
-                }).status_code == 204
-                assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == {
-                    **metadata, "authentication_type": "none",
+                }).status_code == 422
+                assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == metadata
+                provider = {
+                    "origin": metadata["origin"], "authentication_type": "oauth2",
+                    "token_endpoint": "https://login.example/oauth/token", "scopes": ["issues.read"],
                 }
+                client = {"client_id": "kind-private-client", "client_secret": "kind-private-secret"}
+                assert admin.put(target_url, json={
+                    "expected_active_revision_id": revision_id, **provider, **client,
+                }).status_code == 204
+                updated = checked(admin.get(authentication_url))
+                assert updated["active_revision_id"] == revision_id and updated["targets"][0]["authentication"] == provider
+                assert all(value not in str(updated) for value in client.values())
                 assert checked(admin.get(f"{connector}/runtime"))["ready"]
                 assert admin.delete(target_url, params={"expected_active_revision_id": revision_id}).status_code == 204
                 revoked = checked(admin.get(f"{connector}/runtime"))

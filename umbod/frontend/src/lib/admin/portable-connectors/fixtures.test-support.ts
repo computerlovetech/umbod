@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { portableRevisionReportSchema, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from './domain/revision.js';
+import type { portableRevisionReportSchema, PortableRevisionDependencies, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from './domain/revision.js';
 import type { PortableConnectorConfiguration, PortableConnectorSummary } from './domain/schemas.js';
 
 export const submittedConnector: PortableConnectorSummary = {
@@ -50,6 +50,29 @@ export const revisionReport: PortableRevisionReport = {
   prompts: 'unsupported',
   resources: 'unsupported',
   runtime_checks: 'not_run'
+};
+
+export const revisionDependencies: PortableRevisionDependencies = {
+  review_id: 'a1'.repeat(32),
+  raw_http: false,
+  operations: [
+    { name: 'create_item', before: null, after: { method: 'POST', target: 'tracker', path: '/items' } },
+    { name: 'list_items', before: { method: 'GET', target: 'tracker', path: '/items' }, after: null },
+    {
+      name: 'read_item', before: { method: 'GET', target: 'tracker', path: '/items/{id}' },
+      after: { method: 'DELETE', target: 'tracker', path: '/items/{id}' }
+    }
+  ],
+  targets: [
+    { target_id: 'archive', description: 'Old records', token_headers: {}, action: 'remove',
+      origin: 'https://old.example', authentication_type: 'none' },
+    { target_id: 'project', description: 'Project records', token_headers: { key: 'X-Key', client: 'X-Client' }, action: 'configure',
+      origin: 'https://previous.example', authentication_type: 'bearer' },
+    { target_id: 'search', description: 'Search records', token_headers: {}, action: 'retain',
+      origin: 'https://search.example', authentication_type: 'bearer' },
+    { target_id: 'tracker', description: 'Tracker records', token_headers: {}, action: 'configure',
+      origin: null, authentication_type: null }
+  ]
 };
 
 export const unchangedRejectedRevisionReport = {

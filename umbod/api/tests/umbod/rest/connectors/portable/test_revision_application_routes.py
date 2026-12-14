@@ -1,4 +1,5 @@
 import json
+import re
 from asyncio import CancelledError
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -20,7 +21,11 @@ from tests.umbod.rest.connectors.portable.test_portable_connector_routes import 
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.portable.contracts import PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation import DraftValidationUnavailable, ValidationChecks, ValidationOutcome
-from umbod.core.connectors.portable.managed.revision_application import ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor
+from umbod.core.connectors.portable.managed.http_authentication import HeaderTokenPortableHttp
+from umbod.core.connectors.portable.managed.revision_application import (
+    AppliedPortableRevision, ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
+)
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.system_settings import SettingsStorageUnavailable, create_system_settings_service
@@ -29,7 +34,7 @@ from umbod.core.system_settings.ports import SettingsNotConfigured
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.infrastructure import portable_connectors
 from umbod.rest.authentication.deps import get_caller_context
-from umbod.rest.connectors.portable.dependencies import PortableRevisionAuthoring
+from umbod.rest.connectors.portable.dependencies import PortableRevisionAuthoring, get_portable_revision_application
 from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
 from umbod.portable_runtime import AdminPortableRuntime, BoundedDraftValidator
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -99,6 +104,7 @@ def _revision_client(
             "simulated_admin": True, "simulated_user_id": "revision-admin",
         },
         endpoints={"site_base_url": "https://site.example.com"},
+        connector_security={"configuration_secret": "test-revision-secret"},
     )
     persistence = create_inmemory_runtime()
     runtime = revision_runtime
@@ -258,6 +264,113 @@ def test_apply_rejects_malformed_body(
 
     assert denied.status_code == 422
     assert denied.json() == {"detail": {"code": "invalid_portable_request"}}
+
+
+@pytest.mark.parametrize("requirement,metadata,credentials", [
+    ("unspecified", {"authentication_type": "bearer"}, {"bearer_token": "private-token"}),
+    ("oauth2", {"authentication_type": "oauth2", "token_endpoint": "https://auth.example/token", "scopes": ["issues:read"]},
+     {"client_id": "private-client", "client_secret": "private-token"}),
+])
+def test_inspect_then_apply_configures_new_http_target_without_returning_credentials(
+    local_admin_client: tuple[TestClient, ApplyPortableRevision], revision_runtime: RevisionTestRuntime,
+    requirement: str, metadata: dict[str, object], credentials: dict[str, str],
+) -> None:
+    client, command = local_admin_client
+    candidate = revision_runtime.manifests[CANDIDATE_SOURCE]
+    scopes = metadata.get("scopes", [])
+    declaration = {"description": "Find issues", "authentication": requirement, "scopes": scopes}
+    revision_runtime.manifests[CANDIDATE_SOURCE] = candidate.model_copy(update={
+        "http_targets": {"issues": "Find issues" if requirement == "unspecified" else declaration},
+    })
+    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+
+    inspection = client.post(f"{_revision_endpoint(command)}/inspect", json=_body(command))
+
+    assert inspection.status_code == 200
+    dependencies = inspection.json()["dependencies"]
+    review_id = dependencies["review_id"]
+    assert re.fullmatch("[a-f0-9]{64}", review_id)
+    target = {"target_id": "issues", "description": "Find issues", "token_headers": {}, "scopes": scopes}
+    assert dependencies == {
+        "review_id": review_id,
+        "raw_http": True,
+        "operations": [],
+        "targets": [{
+            **target, "authentication": requirement, "action": "configure", "origin": None,
+            "authentication_type": None, "token_endpoint": None, "approved_scopes": [],
+        }],
+    }
+
+    metadata = {"origin": "https://issues.example", **metadata}
+    applied = client.post(_endpoint(command), json={
+        **_body(command), "review_id": review_id,
+        "http_authentication": {"issues": {**metadata, **credentials}},
+    })
+
+    assert applied.status_code == 200
+    assert all(value not in applied.text for value in credentials.values())
+    authentication = client.get(f"/api/admin/connectors/portable/{command.connector_id}/http-authentication")
+    assert authentication.json() == {
+        "active_revision_id": str(command.candidate_revision_id),
+        "targets": [{**target, "authentication_requirement": requirement, "authentication": metadata}],
+    }
+
+
+@pytest.mark.parametrize("operation,fields", [
+    ("inspect", {"review_id": "a" * 64}),
+    ("inspect", {"http_authentication": {}}),
+    ("apply", {"review_id": "A" * 64}),
+    ("apply", {"http_authentication": {"issues": {
+        "origin": "https://issues.example", "authentication_type": "oauth2",
+        "client_id": "client", "client_secret": "private-token", "token_endpoint": "http://auth.example/token", "scopes": [],
+    }}}),
+    ("apply", {"http_authentication": {"issues": {
+        "origin": "https://issues.example", "authentication_type": "bearer", "bearer_token": "private-token\n",
+    }}}),
+    ("apply", {"http_authentication": {"issues": {
+        "origin": "https://issues.example", "authentication_type": "header_token",
+        "header_tokens": {"access": "private-token"}, "expected_active_revision_id": str(uuid4()),
+    }}}),
+])
+def test_revision_rejects_invalid_review_fields_without_exposing_credentials(
+    local_admin_client: tuple[TestClient, ApplyPortableRevision], operation: str,
+    fields: dict[str, object], caplog: pytest.LogCaptureFixture,
+) -> None:
+    client, command = local_admin_client
+    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+
+    response = client.post(f"{_revision_endpoint(command)}/{operation}", json={**_body(command), **fields})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_portable_request"}}
+    assert "private-token" not in caplog.text
+
+
+def test_apply_accepts_all_target_token_slots(local_admin_client: tuple[TestClient, ApplyPortableRevision]) -> None:
+    client, command = local_admin_client
+    token = "x" * 4096
+    slots = {f"slot_{i}": token for i in range(16)}
+    targets = {
+        f"target_{i}": {"origin": "https://issues.example", "authentication_type": "header_token", "header_tokens": slots}
+        for i in range(16)
+    }
+    received: list[ApplyPortableRevision] = []
+
+    class RecordingApplication:
+        async def apply(self, author: AdministratorDraftAuthor, command: ApplyPortableRevision) -> AppliedPortableRevision:
+            received.append(command)
+            return AppliedPortableRevision(command.connector_id, command.expected_active_revision_id, command.candidate_revision_id)
+
+    _admin_app(client).dependency_overrides[get_portable_revision_application] = RecordingApplication
+    applied = client.post(_endpoint(command), json={**_body(command), "review_id": "b" * 64, "http_authentication": targets})
+
+    assert applied.status_code == 200
+    assert token not in applied.text
+    assert received[0].review_id == "b" * 64
+    assert received[0].http_authentication.keys() == targets.keys()
+    for authentication in received[0].http_authentication.values():
+        assert isinstance(authentication, HeaderTokenPortableHttp)
+        assert {name: value.get_secret_value() for name, value in authentication.header_tokens.items()} == slots
 
 
 def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tuple[TestClient, ApplyPortableRevision]) -> None:
@@ -543,12 +656,25 @@ def test_inspect_rejection_uses_sanitized_error_envelope(
     assert response.json() == {"detail": {"code": code}}
 
 
+@pytest.mark.parametrize("operation", ["inspect", "apply"])
+def test_revision_rejects_oversized_pair_without_credentials(
+    local_admin_client: tuple[TestClient, ApplyPortableRevision], operation: str,
+) -> None:
+    client, command = local_admin_client
+    assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
+    content = json.dumps(_body(command)).ljust(1025)
+
+    response = client.post(f"{_revision_endpoint(command)}/{operation}", content=content)
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_portable_request"}}
+
+
 @pytest.mark.parametrize("content", [
     '{"candidate_revision_id":"invalid"}',
     '{"candidate_revision_id":1,"candidate_revision_id":2}',
-    " " * 1025,
 ])
-def test_inspect_rejects_malformed_or_oversized_body(
+def test_inspect_rejects_malformed_body(
     admin_client: tuple[TestClient, ApplyPortableRevision], content: str,
 ) -> None:
     client, command = admin_client

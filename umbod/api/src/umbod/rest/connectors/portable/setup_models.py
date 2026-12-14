@@ -2,30 +2,16 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, WithJsonSchema
+from pydantic import ConfigDict, Field
 from pydantic_core import ErrorDetails
 
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
 from umbod.core.connectors.portable.managed.configuration_schema import MAX_HTTP_TARGETS
-from umbod.core.connectors.portable.managed.http_authentication import (
-    BearerPortableHttp,
-    HeaderTokenPortableHttp,
-    UnauthenticatedPortableHttp,
-)
 from umbod.core.connectors.portable.setup import AttentionReason, NeedsAttention, Ready, WaitingForUser
 from umbod.core.connectors.portable.setup.models import ConfigurationInput, HttpTargetReview
 from umbod.proxies import Model
 
-
-_TargetAuthentication = Annotated[
-    UnauthenticatedPortableHttp | BearerPortableHttp | HeaderTokenPortableHttp,
-    Field(discriminator="authentication_type"),
-    WithJsonSchema({"oneOf": [
-        UnauthenticatedPortableHttp.model_json_schema(),
-        BearerPortableHttp.model_json_schema(),
-        HeaderTokenPortableHttp.model_json_schema(),
-    ]}),
-]
+from .models import TargetAuthentication
 
 
 class SetupApproval(Model):
@@ -33,11 +19,11 @@ class SetupApproval(Model):
 
     configuration: ConfigurationInput = Field(repr=False)
     http_targets: dict[
-        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], _TargetAuthentication,
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], TargetAuthentication,
     ] = Field(max_length=MAX_HTTP_TARGETS, repr=False)
 
 
-_APPROVAL_FIELDS = frozenset({"origin", "authentication_type", "bearer_token", "header_tokens"})
+_APPROVAL_FIELDS = frozenset({"origin", "authentication_type", "bearer_token", "header_tokens", "token_endpoint", "client_id", "client_secret", "scopes"})
 _DISCRIMINATOR_ERRORS = frozenset({"union_tag_invalid", "union_tag_not_found"})
 
 
@@ -49,7 +35,7 @@ def approval_error_details(issues: list[ErrorDetails], known_targets: set[str]) 
                 fields.add(("configuration",))
             case ("http_targets", str(target_id)) if target_id in known_targets and issue["type"] in _DISCRIMINATOR_ERRORS:
                 fields.add(("http_targets", target_id, "authentication_type"))
-            case ("http_targets", str(target_id), "none" | "bearer" | "header_token", str(field), *_) if target_id in known_targets and field in _APPROVAL_FIELDS:
+            case ("http_targets", str(target_id), "none" | "bearer" | "header_token" | "oauth2", str(field), *_) if target_id in known_targets and field in _APPROVAL_FIELDS:
                 fields.add(("http_targets", target_id, field))
     return [{"loc": ["body", *field]} for field in sorted(fields)]
 

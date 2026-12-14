@@ -21,7 +21,10 @@ description: Public connector authoring contracts, capability metadata and plugi
 - [uploaded_file.py](./uploaded_file.py) — File input contract.
 - [api](./api/) — Connector definitions, parameters and registration.
 - [manifest.py](./api/manifest.py) — Host-side validation of explicit schemas and portable manifests.
-- [HTTP request boundary](./api/http.py) — Validates relative requests, encodes JSON and form bodies and checks upstream responses.
+- [HTTP request boundary](./api/http.py) — Validates relative requests, builds JSON, form, binary and multipart bodies and checks upstream responses.
+- [Binary transfers](./api/http_binary.py) — Media type checks and bounded Base64 decoding.
+- [Multipart uploads](./api/http_multipart.py) — File field validation and multipart body assembly.
+- [HTTP errors](./api/http_errors.py) — Shared validation error for the HTTP boundary.
 - [HTTP operations](./api/http_operations.py) — Validates named contracts, resolves calls and projects response fields.
 - [HTTP headers](./api/http_headers.py) — Validates request headers and administrator token mappings, and projects allowlisted response headers.
 - [HTTP paths](./api/http_path.py) — Shared path segment validation for declarations and requests.
@@ -29,4 +32,6 @@ description: Public connector authoring contracts, capability metadata and plugi
 
 # Related guidance
 
+- [Portable HTTP](../skills/draft-agent-connector/references/portable-http.md) — Named operation contracts, bounded transfers, credentials and response handling.
+- [Offline testing](../skills/draft-agent-connector/references/portable-testing.md) — Fake transport assertions and CPython/Monty parity.
 - [Connector authoring skill](../skills/draft-agent-connector/SKILL.md) — Authoring workflow and contract reference.

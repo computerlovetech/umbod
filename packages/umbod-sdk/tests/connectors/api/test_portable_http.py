@@ -34,7 +34,7 @@ class RecordedTransport:
         return reply
 
 
-def _connector(*, http_targets: dict[str, str], input_schema: dict[str, Any]) -> Connector:
+def _connector(*, http_targets: dict[str, Any], input_schema: dict[str, Any]) -> Connector:
     connector = Connector(
         id="http_declaration",
         name="HTTP declaration",
@@ -66,6 +66,52 @@ def test_http_manifest_uses_version_two_without_destination_or_credentials() -> 
     assert "http_operations" not in manifest
     manifest["http_targets"].clear()
     assert connector.manifest()["http_targets"] == TARGETS
+
+
+def test_explicit_target_authentication_is_canonical_and_isolated() -> None:
+    scopes = ["items:write", "A.b_c-0/read"]
+    targets = {
+        "api": {"description": " Manage items ", "authentication": "oauth2", "scopes": scopes},
+        "public": {"description": "Read public data", "authentication": "none"},
+        "private": {"description": "Read private data", "authentication": "bearer"},
+        "legacy": {"description": "Read data"},
+    }
+    connector = _connector(http_targets=targets, input_schema={})
+    scopes.clear()
+    connector.manifest()["http_targets"]["api"]["scopes"].clear()
+
+    assert connector.manifest()["http_targets"] == {
+        "api": {"description": "Manage items", "authentication": "oauth2", "scopes": ["A.b_c-0/read", "items:write"]},
+        "public": targets["public"],
+        "private": targets["private"],
+        "legacy": "Read data",
+    }
+
+
+@pytest.mark.parametrize("options", [
+    {"authentication": "unspecified"}, {"authentication": None}, {"authentication": "header_token"},
+    {"authentication": "oauth2", "token_url": "https://example.org"},
+    {"scopes": []}, {"authentication": "bearer", "scopes": ["read"]},
+    *({"authentication": "oauth2", "scopes": value} for value in [
+        "read", [1], [""], ["a b"], ["read\n"], ["é"], ["read", "read"], ["a" * 129], [str(i) for i in range(33)],
+    ]),
+])
+def test_invalid_authentication_declaration_is_rejected(options: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="HTTP target"):
+        _connector(http_targets={"api": {"description": "Read data", **options}}, input_schema={})
+
+
+@pytest.mark.parametrize("authentication", ["none", "bearer", "oauth2"])
+def test_explicit_authentication_rejects_custom_token_headers(authentication: str) -> None:
+    manifest = _connector(
+        http_targets={"api": {"description": "Read data", "authentication": authentication}}, input_schema={},
+    ).manifest()
+    manifest["http_operations"] = {"read": {
+        "target": "api", "method": "GET", "path": ["items"], "headers": {"X-Key": {"source": "token"}},
+    }}
+
+    with pytest.raises(ValueError, match="token headers"):
+        validate_manifest_schemas(manifest)
 
 
 def test_empty_http_targets_use_version_two() -> None:

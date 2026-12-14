@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import AfterValidator, ConfigDict, Field, SecretStr
 
 from umbod_sdk.connectors.api.http_headers import validate_token_slot
+from umbod_sdk.connectors.declaration import normalize_oauth_scopes
 
 from umbod.core.connectors.http_authorization import is_bearer_token68
 from umbod.proxies import Model
@@ -61,7 +62,24 @@ PortableHeaderToken = Annotated[
     SecretStr, AfterValidator(validate_header_token),
     Field(json_schema_extra={"minLength": 1, "maxLength": MAX_PORTABLE_TOKEN_LENGTH, "pattern": "^[!-~]+$"}),
 ]
-PortableHttpAuthenticationType = Literal["none", "bearer", "header_token"]
+PortableHttpAuthenticationType = Literal["none", "bearer", "header_token", "oauth2"]
+
+
+def canonical_token_endpoint(value: str) -> str:
+    matched = re.fullmatch(r"(https://[a-z0-9.-]+)(/[a-z0-9._~/-]*)", value, re.ASCII | re.IGNORECASE)
+    if matched is None:
+        raise ValueError("Invalid OAuth2 token endpoint")
+    origin = canonical_http_origin(matched[1])
+    path = matched[2]
+    if origin.endswith((".localhost", ".local", ".internal", ".home.arpa")):
+        raise ValueError("Invalid OAuth2 token endpoint")
+    if "//" in path or any(segment in {".", ".."} for segment in path.split("/")):
+        raise ValueError("Invalid OAuth2 token endpoint")
+    return origin + path
+
+
+PortableTokenEndpoint = Annotated[str, Field(max_length=2048), AfterValidator(canonical_token_endpoint)]
+PortableOAuth2Scopes = Annotated[list[str], Field(max_length=32), AfterValidator(normalize_oauth_scopes)]
 
 
 def _validated_slot(slot: str) -> str:
@@ -69,40 +87,74 @@ def _validated_slot(slot: str) -> str:
     return slot
 
 
-def accepts_authentication(token_headers: dict[str, str], authentication_type: PortableHttpAuthenticationType) -> bool:
-    return bool(token_headers) == (authentication_type == "header_token")
+def accepts_authentication(target: ManagedHttpTargetDeclaration, authentication_type: PortableHttpAuthenticationType) -> bool:
+    if target.token_headers:
+        return authentication_type == "header_token"
+    return authentication_type in {
+        "unspecified": {"none", "bearer", "oauth2"},
+        "none": {"none"},
+        "bearer": {"bearer", "oauth2"},
+        "oauth2": {"oauth2"},
+    }[target.authentication]
 
 
-class PortableHttpAuthenticationMetadata(Model):
+class _PortableHttpBinding(Model):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True, hide_input_in_errors=True)
 
     origin: PortableHttpOrigin
     authentication_type: PortableHttpAuthenticationType
 
 
-class UnauthenticatedPortableHttp(PortableHttpAuthenticationMetadata):
+class PortableHttpAuthenticationMetadata(_PortableHttpBinding):
+    token_endpoint: PortableTokenEndpoint | None = None
+    scopes: PortableOAuth2Scopes = Field(default_factory=list)
+
+
+class UnauthenticatedPortableHttp(_PortableHttpBinding):
     authentication_type: Literal["none"]
 
 
-class BearerPortableHttp(PortableHttpAuthenticationMetadata):
+class BearerPortableHttp(_PortableHttpBinding):
     authentication_type: Literal["bearer"]
     bearer_token: PortableBearerToken
 
 
-class HeaderTokenPortableHttp(PortableHttpAuthenticationMetadata):
+class OAuth2PortableHttp(_PortableHttpBinding):
+    authentication_type: Literal["oauth2"]
+    token_endpoint: PortableTokenEndpoint
+    client_id: str = Field(min_length=1, max_length=256, pattern=r"^[!-9;-~]+$", repr=False)
+    client_secret: PortableHeaderToken = Field(repr=False)
+    scopes: PortableOAuth2Scopes
+
+
+class HeaderTokenPortableHttp(_PortableHttpBinding):
     authentication_type: Literal["header_token"]
     header_tokens: dict[Annotated[str, AfterValidator(_validated_slot)], PortableHeaderToken] = Field(
         min_length=1, max_length=MAX_PORTABLE_TOKEN_SLOTS, repr=False,
     )
 
 
-type PortableHttpAuthentication = UnauthenticatedPortableHttp | BearerPortableHttp | HeaderTokenPortableHttp
+type PortableHttpAuthentication = UnauthenticatedPortableHttp | BearerPortableHttp | HeaderTokenPortableHttp | OAuth2PortableHttp
 
 
-def accepts_credentials(token_headers: dict[str, str], authentication: PortableHttpAuthentication) -> bool:
+def authentication_metadata(authentication: PortableHttpAuthentication) -> PortableHttpAuthenticationMetadata:
+    return PortableHttpAuthenticationMetadata.model_validate(authentication, from_attributes=True)
+
+
+def accepts_metadata(target: ManagedHttpTargetDeclaration, metadata: PortableHttpAuthenticationMetadata) -> bool:
+    if not accepts_authentication(target, metadata.authentication_type):
+        return False
+    if metadata.authentication_type == "oauth2":
+        return metadata.token_endpoint is not None and set(target.scopes).issubset(metadata.scopes)
+    return not target.scopes and metadata.token_endpoint is None and not metadata.scopes
+
+
+def accepts_credentials(target: ManagedHttpTargetDeclaration, authentication: PortableHttpAuthentication) -> bool:
+    if not accepts_metadata(target, authentication_metadata(authentication)):
+        return False
     if isinstance(authentication, HeaderTokenPortableHttp):
-        return bool(token_headers) and authentication.header_tokens.keys() == token_headers.keys()
-    return not token_headers
+        return authentication.header_tokens.keys() == target.token_headers.keys()
+    return True
 
 
 class PortableHttpAuthenticationErrorCode(StrEnum):

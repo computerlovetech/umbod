@@ -1,3 +1,4 @@
+import base64
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -12,7 +13,10 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
+from umbod_sdk.connectors.api.http_binary import MAX_BODY_BYTES as _MAX_BODY_BYTES, decode_binary, matches_content_type
+from umbod_sdk.connectors.api.http_errors import HttpBoundaryError as _BoundaryError
 from umbod_sdk.connectors.api.http_headers import project_response_headers
+from umbod_sdk.connectors.api.http_multipart import encode_multipart
 from umbod_sdk.connectors.api.http_operations import (
     BODY_METHODS, MAX_QUERY_PAIRS, OPERATION_METHODS, WRITE_METHODS, QueryLimitExceeded,
     ResolvedHeaders, project_response, resolve_operation, validate_http_operations,
@@ -21,7 +25,9 @@ from umbod_sdk.connectors.api.http_path import checked_path
 from umbod_sdk.connectors.declaration import is_http_target_id
 
 __all__ = [
+    "HttpBinaryRequest",
     "HttpFormRequest",
+    "HttpMultipartRequest",
     "HttpJsonRequest",
     "HttpPolicyDenied",
     "HttpPostRequest",
@@ -35,7 +41,6 @@ _REQUEST_FIELDS = frozenset({"target", "method", "path", "query", "response_mode
 _MAX_FORM_PAIRS = 64
 _RAW_METHODS = frozenset({"GET", "POST"})
 _MAX_QUERY_BYTES = 4 * 1024
-_MAX_BODY_BYTES = 1024 * 1024
 _MAX_SCHEMA_BYTES = 16 * 1024
 _UNSUPPORTED_SCHEMA_KEYWORDS = frozenset({"pattern", "patternProperties"})
 _DIALECT = "https://json-schema.org/draft/2020-12/schema"
@@ -68,9 +73,22 @@ class HttpFormRequest(HttpRequest):
 
 
 @dataclass(frozen=True)
+class HttpBinaryRequest(HttpRequest):
+    body: bytes = field(repr=False)
+    media_type: str
+
+
+@dataclass(frozen=True)
+class HttpMultipartRequest(HttpRequest):
+    body: bytes = field(repr=False)
+    boundary: str
+
+
+@dataclass(frozen=True)
 class RawHttpResponse:
     status: int
-    body: bytes
+    body: bytes = field(repr=False)
+    content_type: str = field(default="", kw_only=True, repr=False)
     headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True, repr=False)
 
 
@@ -82,19 +100,13 @@ class HttpPolicyDenied(RuntimeError):
     pass
 
 
-class _BoundaryError(ValueError):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
 class _BoundaryOptions(TypedDict, total=False):
     operations: dict[str, dict[str, Any]]
 
 
 class HttpRequestBoundary:
     def __init__(
-        self, *, targets: Mapping[str, str], transport: HttpTransport,
+        self, *, targets: Mapping[str, object], transport: HttpTransport,
         **options: Unpack[_BoundaryOptions],
     ) -> None:
         if options.keys() - {"operations"}:
@@ -152,20 +164,19 @@ def _prepare_request(
 ) -> HttpRequest:
     mode = fields.get("response_mode")
     target = fields.get("target")
-    if not isinstance(mode, str) or mode not in ("json", "status"):
+    modes = ("json", "status", "binary") if named else ("json", "status")
+    if not isinstance(mode, str) or mode not in modes:
         raise _BoundaryError("invalid_request")
-    expected = (
-        _REQUEST_FIELDS | {"response_schema"} if mode == "json" else _REQUEST_FIELDS
-    )
     method = fields.get("method")
     methods = OPERATION_METHODS if named else _RAW_METHODS
     if type(method) is not str or method not in methods:
         raise _BoundaryError("invalid_request")
-    if method in BODY_METHODS and (not named or "request_schema" in fields):
-        body_field = "form_body" if named and "form_body" in fields else "json_body"
-        expected = expected | {body_field, "request_schema"}
-    if set(fields) != expected:
-        raise _BoundaryError("invalid_request")
+    if not named:
+        expected = _REQUEST_FIELDS | {"response_schema"} if mode == "json" else _REQUEST_FIELDS
+        if method in BODY_METHODS:
+            expected = expected | {"json_body", "request_schema"}
+        if set(fields) != expected:
+            raise _BoundaryError("invalid_request")
     if not isinstance(target, str) or not is_http_target_id(target):
         raise _BoundaryError("invalid_request")
     return HttpRequest(
@@ -175,7 +186,13 @@ def _prepare_request(
     )
 
 
-def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) -> HttpRequest:
+def _attach_request_body(request: HttpRequest, fields: Mapping[str, Any]) -> HttpRequest:
+    if "binary_body" in fields:
+        body = decode_binary(fields["binary_body"], _MAX_BODY_BYTES)
+        return HttpBinaryRequest(**vars(request), body=body, media_type=fields["request_media_type"])
+    if "multipart_body" in fields:
+        body, boundary = encode_multipart(fields["multipart_body"], fields["file_fields"], fields.get("request_schema", {}))
+        return HttpMultipartRequest(**vars(request), body=body, boundary=boundary)
     if "request_schema" not in fields:
         return request
     validator = _schema_validator(fields["request_schema"])
@@ -196,11 +213,7 @@ def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) 
         validator.validate(payload)
     except ArithmeticError, RecursionError, Unresolvable, ValidationError, ValueError:
         raise _BoundaryError("request_contract_mismatch") from None
-    return request_type(
-        request.target, request.method, request.path, request.query, request.response_mode, body,
-        headers=request.headers, token_headers=request.token_headers, response_headers=request.response_headers,
-        error_statuses=request.error_statuses,
-    )
+    return request_type(**vars(request), body=body)
 
 
 def _encode_form(payload: object) -> bytes:
@@ -267,10 +280,12 @@ def _query(value: object) -> tuple[tuple[str, str], ...]:
 
 
 def _body_decoder(
-    request: HttpRequest, fields: Mapping[object, object], *, project: bool
+    request: HttpRequest, fields: Mapping[str, Any], *, project: bool
 ) -> Callable[[RawHttpResponse], dict[str, Any]]:
     if request.response_mode == "status":
         return _no_content
+    if request.response_mode == "binary":
+        return partial(_binary_body, media_type=fields["response_media_type"])
     validator = _schema_validator(fields["response_schema"])
     return partial(_json_body, validator=validator, project=project)
 
@@ -378,6 +393,20 @@ def _response_result(
 
 def _no_content(_response: RawHttpResponse) -> dict[str, Any]:
     return {"kind": "no_content"}
+
+
+def _binary_body(response: RawHttpResponse, *, media_type: str) -> dict[str, Any]:
+    body = response.body
+    if type(body) is not bytes:
+        raise _BoundaryError("invalid_response")
+    if len(body) > _MAX_BODY_BYTES:
+        raise _BoundaryError("limit_exceeded")
+    if not matches_content_type(response.content_type, media_type):
+        raise _BoundaryError("response_contract_mismatch")
+    return {
+        "kind": "binary", "value": base64.b64encode(body).decode("ascii"),
+        "media_type": media_type, "size": len(body),
+    }
 
 
 def _json_body(

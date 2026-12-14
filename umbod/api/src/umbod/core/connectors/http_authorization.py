@@ -2,7 +2,7 @@ import re
 from collections.abc import Mapping
 from typing import Literal
 
-from pydantic import ConfigDict, SecretStr
+from pydantic import ConfigDict, Field, SecretStr
 
 from umbod.proxies import Model
 
@@ -20,6 +20,7 @@ class TrustedBearerAuthorization(Model):
 
     kind: Literal["bearer"] = "bearer"
     token: SecretStr
+    protected_values: tuple[SecretStr, ...] = Field(default_factory=tuple, exclude=True, repr=False)
 
 
 class TrustedHeaderAuthorization(Model):

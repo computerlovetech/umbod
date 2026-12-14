@@ -1,16 +1,17 @@
 import asyncio
 import socket
 import ssl
-from dataclasses import dataclass
+from base64 import b64encode
 from pathlib import Path
 from typing import cast
 
-import anyio
 import pytest
 from pydantic import SecretStr
 from umbod_sdk.connectors.api.http import (
+    HttpBinaryRequest,
     HttpFormRequest,
     HttpJsonRequest,
+    HttpMultipartRequest,
     HttpPolicyDenied,
     HttpRequest,
     HttpRequestBoundary,
@@ -18,6 +19,7 @@ from umbod_sdk.connectors.api.http import (
     RawHttpResponse,
 )
 
+from tests.support.portable_https import ControlledNetwork
 from umbod.core.connectors.http_authorization import (
     NoTrustedAuthorization,
     TrustedAuthorization,
@@ -31,82 +33,15 @@ from umbod.infrastructure.portable_connectors.offline import open_portable_tool_
 
 _HOST = "api.example.test"
 _CREDENTIAL = "host-only-token"
+_BOUNDARY = "a1" * 24
 _PUBLIC_IPV4 = "8.8.8.8"
 _PUBLIC_IPV6 = "2606:4700:4700::1111"
 
 
-class WireWriter:
-    def __init__(self) -> None:
-        self.transport = self
-        self.writes: list[bytes] = []
-        self.sent = asyncio.Event()
-        self.aborted = False
-
-    def write(self, data: bytes) -> None:
-        self.writes.append(data)
-
-    async def drain(self) -> None:
-        self.sent.set()
-
-    def abort(self) -> None:
-        self.aborted = True
-
-
-@dataclass(frozen=True)
-class ConnectionAttempt:
-    address: str
-    port: int
-    hostname: str
-    family: socket.AddressFamily
-    flags: int
-    tls: ssl.SSLContext
-
-
-class ControlledNetwork:
-    def __init__(self) -> None:
-        self.answers = (_PUBLIC_IPV4,)
-        self.lookups: list[tuple[str, int, int]] = []
-        self.attempts: list[ConnectionAttempt] = []
-        self.writers: list[WireWriter] = []
-        self.response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
-        self.stall_lookup = False
-        self.stall_response = False
-        self.fail_connection = False
-        self.request_sent = asyncio.Event()
-
-    async def resolve(self, host: str, port: int, *, type: int) -> list[tuple[int, int, int, str, tuple[str, int]]]:
-        self.lookups.append((host, port, type))
-        if self.stall_lookup:
-            await asyncio.Event().wait()
-        return [(socket.AF_INET, type, 0, "", (address, port)) for address in self.answers]
-
-    async def connect(
-        self, address: str, port: int, *, ssl: ssl.SSLContext, server_hostname: str,
-        family: socket.AddressFamily, flags: int,
-    ) -> tuple[asyncio.StreamReader, WireWriter]:
-        self.attempts.append(ConnectionAttempt(address, port, server_hostname, family, flags, ssl))
-        if self.fail_connection:
-            raise OSError(f"Failed: https://{_HOST}/private?token={_CREDENTIAL}")
-        writer = WireWriter()
-        writer.sent = self.request_sent
-        self.writers.append(writer)
-        reader = asyncio.StreamReader()
-        if not self.stall_response:
-            reader.feed_data(self.response)
-            reader.feed_eof()
-        return reader, writer
-
-
-@pytest.fixture
-def network(monkeypatch: pytest.MonkeyPatch) -> ControlledNetwork:
-    network = ControlledNetwork()
-    monkeypatch.setattr(anyio, "getaddrinfo", network.resolve)
-    monkeypatch.setattr(asyncio, "open_connection", network.connect)
-    return network
-
-
 async def authorize() -> TrustedBearerAuthorization:
-    return TrustedBearerAuthorization(token=SecretStr(_CREDENTIAL))
+    return TrustedBearerAuthorization(
+        token=SecretStr(_CREDENTIAL), protected_values=(SecretStr("oauth-client"), SecretStr("oauth-secret")),
+    )
 
 
 @pytest.fixture
@@ -263,6 +198,90 @@ async def test_form_write_uses_the_declared_media_type_even_for_an_empty_form(
     assert body == encoded
 
 
+@pytest.mark.parametrize("payload", [b"", b"\x00\x01\xff", b"\xff" * 1048576], ids=["empty", "binary", "limit"])
+@pytest.mark.asyncio
+async def test_chunked_binary_download_can_be_forwarded_without_reencoding_on_the_wire(
+    payload: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    boundary = HttpRequestBoundary(targets={"api": "Documents"}, transport=transport, operations={
+        "download": {
+            "method": "GET", "target": "api", "path": ["source"], "response_media_type": "application/pdf",
+            "response_headers": ["ETag"],
+        },
+        "upload": {
+            "method": "PUT", "target": "api", "path": ["copy"], "request_encoding": "binary",
+            "request_media_type": "application/pdf",
+        },
+    })
+    chunk = b"%x\r\n%s\r\n" % (len(payload), payload) if payload else b""
+    network.response = (
+        b"HTTP/1.1 103 Early Hints\r\nContent-Type: text/plain\r\n\r\n"
+        b'HTTP/1.1 200 OK\r\nContent-Type: Application/PDF; version="1.7"\r\nETag: "abc"\r\n'
+        b"Transfer-Encoding: chunked\r\nContent-Encoding: identity\r\n\r\n"
+        + chunk + b"0\r\nContent-Type: text/plain\r\n\r\n"
+    )
+    result = await boundary.dispatch({"operation": "download", "path": {}, "query": {}})
+    assert result == {
+        "status": 200, "headers": {"ETag": '"abc"'},
+        "body": {"kind": "binary", "media_type": "application/pdf", "size": len(payload),
+                 "value": b64encode(payload).decode("ascii")},
+    }
+    network.response = b"HTTP/1.1 204 No Content\r\n\r\n"
+    assert await boundary.dispatch({
+        "operation": "upload", "path": {}, "query": {}, "binary_body": result["body"]["value"],
+    }) == {"status": 204, "body": {"kind": "no_content"}}
+    [download, upload] = network.writers
+    assert download.aborted and upload.aborted
+    [wire] = upload.writes
+    assert wire == (
+        b"PUT /copy HTTP/1.1\r\nHost: api.example.test\r\nAuthorization: Bearer host-only-token\r\n"
+        b"Accept-Encoding: identity\r\nConnection: close\r\nContent-Type: application/pdf\r\n"
+        b"Content-Length: %d\r\n\r\n" % len(payload) + payload
+    )
+
+
+@pytest.mark.asyncio
+async def test_multipart_upload_frames_utf8_fields_and_raw_files_with_host_boundary(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    boundary = HttpRequestBoundary(targets={"api": "Documents"}, transport=transport, operations={
+        "upload": {
+            "method": "POST", "target": "api", "path": ["documents"], "request_encoding": "multipart",
+            "file_fields": {"document": "application/pdf", "extra": "application/octet-stream"},
+            "request_schema": {
+                "type": "object", "additionalProperties": False,
+                "properties": {"tag": {"type": "array", "items": {"type": "string"}}},
+            },
+        },
+    })
+    result = await boundary.dispatch({
+        "operation": "upload", "path": {}, "query": {},
+        "multipart_body": {
+            "fields": {"tag": ["café", "b"]},
+            "files": {"document": {"filename": "a.pdf", "base64": "AAH/"}, "extra": {"filename": "b", "base64": ""}},
+        },
+    })
+    assert result == {"status": 200, "body": {"kind": "no_content"}}
+    [writer] = network.writers
+    [wire] = writer.writes
+    headers, body = wire.split(b"\r\n\r\n", 1)
+    [content_type] = [line for line in headers.split(b"\r\n") if line.lower().startswith(b"content-type:")]
+    prefix = b"Content-Type: multipart/form-data; boundary="
+    assert content_type.startswith(prefix)
+    delimiter = b"--" + content_type.removeprefix(prefix)
+    assert f"Content-Length: {len(body)}".encode("ascii") in headers.split(b"\r\n")
+    assert body.split(delimiter) == [
+        b"",
+        b'\r\nContent-Disposition: form-data; name="tag"\r\n\r\ncaf\xc3\xa9\r\n',
+        b'\r\nContent-Disposition: form-data; name="tag"\r\n\r\nb\r\n',
+        b'\r\nContent-Disposition: form-data; name="document"; filename="a.pdf"\r\n'
+        b'Content-Type: application/pdf\r\n\r\n\x00\x01\xff\r\n',
+        b'\r\nContent-Disposition: form-data; name="extra"; filename="b"\r\n'
+        b'Content-Type: application/octet-stream\r\n\r\n\r\n',
+        b"--\r\n",
+    ]
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
 @pytest.mark.asyncio
 async def test_json_request_writes_byte_length_and_host_authorization(
@@ -351,6 +370,65 @@ async def test_transport_denies_invalid_headers_before_dns(
     with pytest.raises(HttpPolicyDenied):
         await transport.send(HttpRequest("api", "GET", (), (), "status", headers=headers))
     assert not network.lookups
+
+
+class DerivedBinaryRequest(HttpBinaryRequest):
+    pass
+
+
+class DerivedMultipartRequest(HttpMultipartRequest):
+    pass
+
+
+def _multipart_wire(boundary: str, data: bytes) -> bytes:
+    delimiter = b"--" + boundary.encode("ascii")
+    return (
+        delimiter + b'\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
+        b"Content-Type: application/pdf\r\n\r\n" + data + b"\r\n" + delimiter + b"--\r\n"
+    )
+
+
+@pytest.mark.parametrize("boundary", ["A" * 48, "0" * 47, "g" * 48, "0" * 49, "0" * 40 + "\r\nX: bad"])
+@pytest.mark.asyncio
+async def test_multipart_boundary_must_be_host_format_before_dns(
+    boundary: str, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    request = HttpMultipartRequest("api", "POST", (), (), "status", _multipart_wire(boundary, b"x"), boundary)
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(request)
+    assert not network.lookups
+
+
+@pytest.mark.parametrize("request_value", [
+    HttpRequest("api", "HEAD", (), (), "binary"),
+    HttpBinaryRequest("api", "GET", (), (), "status", b"", "application/pdf"),
+    HttpBinaryRequest("api", "PUT", (), (), "status", b"", "application/pdf\r\nHost: injected"),
+    HttpBinaryRequest("api", "PUT", (), (), "status", b"", "multipart/form-data"),
+    HttpBinaryRequest("api", "PUT", (), (), "status", b"", cast(str, b"application/pdf")),
+    HttpBinaryRequest("api", "PUT", (), (), "status", b"x" * 1048577, "application/pdf"),
+    HttpBinaryRequest("api", "PUT", (), (), "status", cast(bytes, bytearray()), "application/pdf"),
+    DerivedBinaryRequest("api", "PUT", (), (), "status", b"", "application/pdf"),
+    HttpMultipartRequest("api", "DELETE", (), (), "status", _multipart_wire(_BOUNDARY, b""), _BOUNDARY),
+    HttpMultipartRequest("api", "POST", (), (), "status", b"", _BOUNDARY),
+    HttpMultipartRequest("api", "POST", (), (), "status", _multipart_wire("b" * 48, b""), _BOUNDARY),
+    HttpMultipartRequest("api", "POST", (), (), "status", b"x", cast(str, b"abc")),
+    HttpMultipartRequest("api", "POST", (), (), "status", _multipart_wire(_BOUNDARY, b"x" * 1048576), _BOUNDARY),
+    HttpMultipartRequest("api", "POST", (), (), "status", cast(bytes, bytearray(_multipart_wire(_BOUNDARY, b""))), _BOUNDARY),
+    DerivedMultipartRequest("api", "POST", (), (), "status", _multipart_wire(_BOUNDARY, b""), _BOUNDARY),
+], ids=[
+    "head-download", "get-binary", "content-type-injection", "multipart-as-binary", "bytes-media-type",
+    "oversized-binary", "mutable-binary", "derived-binary", "delete-multipart", "empty-multipart",
+    "mismatched-boundary", "bytes-boundary", "oversized-multipart", "mutable-multipart", "derived-multipart",
+])
+@pytest.mark.asyncio
+async def test_invalid_transfers_are_denied_before_dns(
+    request_value: HttpRequest, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    with pytest.raises(HttpPolicyDenied, match=r"^Portable HTTPS request denied$") as failure:
+        await transport.send(request_value)
+    assert failure.value.__context__ is None
+    assert not network.lookups
+    assert not network.attempts
 
 
 class DerivedRequest(HttpRequest):
@@ -513,13 +591,14 @@ async def test_redirect_is_not_followed_and_only_status_reaches_sdk_boundary(
     assert network.writers[0].aborted
 
 
+@pytest.mark.parametrize("mode", ["json", "binary"])
 @pytest.mark.parametrize("status", [b"204 No Content", b"205 Reset Content", b"404 Not Found", b"500 Internal Server Error"])
 @pytest.mark.asyncio
 async def test_no_content_and_error_statuses_do_not_expose_upstream_body(
-    status: bytes, transport: HttpTransport, network: ControlledNetwork,
+    status: bytes, mode: str, transport: HttpTransport, network: ControlledNetwork,
 ) -> None:
     network.response = b"HTTP/1.1 " + status + b"\r\nContent-Length: 12\r\n\r\nprivate body"
-    response = await transport.send(HttpRequest("api", "GET", (), (), "json"))
+    response = await transport.send(HttpRequest("api", "GET", (), (), mode))
 
     assert response == RawHttpResponse(int(status[:3]), b"")
     assert network.writers[0].aborted
@@ -562,7 +641,7 @@ async def test_only_declared_error_statuses_expose_validated_json_for_status_onl
     assert len(network.attempts) == 1
 
 
-@pytest.mark.parametrize("echo", [b"host%2Donly-token", b"host%252Donly-token"])
+@pytest.mark.parametrize("echo", [b"host%2Donly-token", b"host%252Donly-token", b"oauth%2Dclient", b"oauth-secret"])
 @pytest.mark.asyncio
 async def test_error_message_cannot_return_encoded_credentials(
     echo: bytes, transport: HttpTransport, network: ControlledNetwork,
@@ -577,7 +656,105 @@ async def test_error_message_cannot_return_encoded_credentials(
     assert await boundary.dispatch({"operation": "read", "path": {}, "query": {}}) == {"error": "transport_error"}
 
 
-@pytest.mark.parametrize("status", [200, 422])
+@pytest.mark.asyncio
+async def test_binary_download_projects_declared_errors_as_json(transport: HttpTransport, network: ControlledNetwork) -> None:
+    body = b'{"reason":"missing","debug":"private"}'
+    network.response = (
+        b"HTTP/1.1 422 Error\r\nContent-Type: application/json\r\nRetry-After: 30\r\n"
+        b"Content-Length: %d\r\n\r\n%s" % (len(body), body)
+    )
+    boundary = HttpRequestBoundary(targets={"api": "Documents"}, transport=transport, operations={
+        "read": {
+            "method": "GET", "target": "api", "path": ["documents"], "response_media_type": "application/pdf",
+            "response_headers": ["Retry-After"],
+            "error_schemas": {"422": {
+                "type": "object", "additionalProperties": False, "properties": {"reason": {"type": "string"}},
+            }},
+        },
+    })
+    assert await boundary.dispatch({"operation": "read", "path": {}, "query": {}}) == {
+        "status": 422, "headers": {"Retry-After": "30"}, "body": {"kind": "json", "value": {"reason": "missing"}},
+    }
+
+
+@pytest.mark.parametrize("content_type", [
+    b"", b"Content-Type: text/plain\r\n", b"Content-Type: application/pdf\r\nContent-Type: application/pdf\r\n",
+    b"Content-Type: application/pdf; bad=\xff\r\n",
+])
+@pytest.mark.asyncio
+async def test_binary_success_requires_a_single_matching_final_content_type(
+    content_type: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = b"HTTP/1.1 200 OK\r\n" + content_type + b"Content-Length: 7\r\n\r\nprivate"
+    boundary = HttpRequestBoundary(targets={"api": "Documents"}, transport=transport, operations={
+        "read": {"method": "GET", "target": "api", "path": ["documents"], "response_media_type": "application/pdf"},
+    })
+    assert await boundary.dispatch({"operation": "read", "path": {}, "query": {}}) == {
+        "error": "response_contract_mismatch",
+    }
+
+
+@pytest.mark.parametrize("echo", [
+    b"\xffhost-only-token\x00", b"\xffhost%252Donly-token", b"\x00oauth%2Dclient\xff",
+    b64encode(b"oauth-secret"), b64encode(b"oauth-client"), b64encode(b"host-only-token"),
+    b"%5Cu0068ost-only-token", b"\\u002568ost-only-token",
+    b'{"value":"\\u0068ost%2Donly-token"}', b'{"\\u006fauth-secret":1}',
+    b'{"value":"\\u0068ost-only-token","value":""}',
+])
+@pytest.mark.asyncio
+async def test_binary_download_checks_for_credential_reflection_across_chunks(
+    echo: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"5\r\n%s\r\n%x\r\n%s\r\n0\r\n\r\n" % (echo[:5], len(echo) - 5, echo[5:])
+    )
+    with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$") as failure:
+        await transport.send(HttpRequest("api", "GET", (), (), "binary"))
+    assert failure.value.__context__ is None
+    assert network.writers[0].aborted
+
+
+@pytest.mark.asyncio
+async def test_binary_download_blocks_encoded_credentials_in_selected_headers(
+    transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    network.response = (
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: 0\r\n"
+        b'ETag: "%s"\r\n\r\n' % b64encode(b"oauth-secret")
+    )
+    with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$"):
+        await transport.send(HttpRequest("api", "GET", (), (), "binary", response_headers=("ETag",)))
+
+
+@pytest.mark.parametrize("response,error", [
+    (b"HTTP/1.1 307 Temporary Redirect\r\nLocation: https://other.example.test\r\n\r\n", "redirect_disallowed"),
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\nprivate", "outcome_unknown"),
+    (b"", "outcome_unknown"),
+])
+@pytest.mark.asyncio
+async def test_binary_write_never_replays_or_discloses_payloads_on_failure(
+    response: bytes, error: str, transport: HttpTransport, network: ControlledNetwork, caplog: pytest.LogCaptureFixture,
+) -> None:
+    network.response = response
+    boundary = HttpRequestBoundary(targets={"api": "Documents"}, transport=transport, operations={
+        "upload": {
+            "method": "PATCH", "target": "api", "path": ["documents"], "request_encoding": "binary",
+            "request_media_type": "application/pdf", "response_media_type": "application/pdf",
+        },
+    })
+    encoded = b64encode(b"private-upload").decode("ascii")
+    assert await boundary.dispatch({
+        "operation": "upload", "path": {}, "query": {}, "binary_body": encoded,
+    }) == {"error": error}
+    assert len(network.attempts) == 1
+    [writer] = network.writers
+    [wire] = writer.writes
+    assert wire.endswith(b"private-upload") and writer.aborted
+    assert all(value not in caplog.text for value in ("private", encoded, _CREDENTIAL))
+
+
+@pytest.mark.parametrize("mode,status", [("json", 200), ("json", 422), ("binary", 200)])
 @pytest.mark.parametrize("response", [
     b"Content-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
     b"Content-Encoding: identity\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}",
@@ -590,12 +767,12 @@ async def test_error_message_cannot_return_encoded_credentials(
 ], ids=["compressed", "duplicate-encoding", "declared-oversize", "chunked-oversize", "wire-oversize", "truncated", "echo", "escaped-echo"])
 @pytest.mark.asyncio
 async def test_unsafe_responses_are_rejected_without_exposing_upstream_data(
-    response: bytes, status: int, transport: HttpTransport, network: ControlledNetwork,
+    response: bytes, mode: str, status: int, transport: HttpTransport, network: ControlledNetwork,
 ) -> None:
     network.response = b"HTTP/1.1 %d Response\r\n" % status + response
 
     with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$") as failure:
-        await transport.send(HttpRequest("api", "GET", (), (), "json", error_statuses=(422,)))
+        await transport.send(HttpRequest("api", "GET", (), (), mode, error_statuses=(422,)))
 
     assert failure.value.__context__ is None
     assert network.writers[0].aborted

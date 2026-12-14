@@ -15,7 +15,7 @@ from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
 from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
-from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
+from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, SetupResult, WaitingForUser, utc_now
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
 from umbod.rest.authentication.deps import get_caller_context
@@ -43,8 +43,14 @@ class SetupService:
             connector_name="Listings",
             active_revision_id=uuid4(),
             http_targets=(
-                HttpTargetReview("listings", "List homes", {}, "https://old.example", "bearer", "replace"),
-                HttpTargetReview("maps", "Show maps", {}, "https://maps.example", "none", "configure"),
+                HttpTargetReview(
+                    target_id="listings", description="List homes", origin="https://old.example",
+                    authentication_type="bearer", action="replace",
+                ),
+                HttpTargetReview(
+                    target_id="maps", description="Show maps", origin="https://maps.example",
+                    authentication_type="none", action="configure",
+                ),
             ),
         )
         self.calls: list[tuple[str, UUID]] = []
@@ -153,11 +159,11 @@ def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, ser
         "http_targets": [
             {
                 "target_id": "listings", "description": "List homes", "token_headers": {}, "origin": "https://old.example",
-                "authentication_type": "bearer", "action": "replace",
+                "authentication": "unspecified", "scopes": [], "authentication_type": "bearer", "action": "replace",
             },
             {
                 "target_id": "maps", "description": "Show maps", "token_headers": {}, "origin": "https://maps.example",
-                "authentication_type": "none", "action": "configure",
+                "authentication": "unspecified", "scopes": [], "authentication_type": "none", "action": "configure",
             },
         ],
         "expires_at": pending.expires_at.isoformat().replace("+00:00", "Z"),
@@ -198,7 +204,9 @@ def test_setup_exposes_declared_header_but_never_the_approved_token(
     workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
 ) -> None:
     assert isinstance(service.result, WaitingForUser)
-    target = replace(service.result.http_targets[0], token_headers={"key": "X-API-Key", "account": "X-Account"}, authentication_type="header_token")
+    target = service.result.http_targets[0].model_copy(update={
+        "token_headers": {"key": "X-API-Key", "account": "X-Account"}, "authentication_type": "header_token",
+    })
     service.result = replace(service.result, http_targets=(target,))
     assert workspace.get(_PATH).json()["http_targets"][0]["token_headers"] == target.token_headers
     body = {"origin": target.origin, "authentication_type": "header_token", "header_tokens": {"key": _SECRET, "account": "account-secret"}}
@@ -210,6 +218,25 @@ def test_setup_exposes_declared_header_but_never_the_approved_token(
     assert isinstance(approved, HeaderTokenPortableHttp)
     assert approved.header_tokens["key"].get_secret_value() == _SECRET
     assert _SECRET not in response.text + repr(logs.records)
+
+
+def test_setup_accepts_oauth2_client_credentials_only_in_browser_approval(
+    workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
+) -> None:
+    body = {
+        "origin": "https://api.example", "authentication_type": "oauth2", "token_endpoint": "https://auth.example/token",
+        "client_id": "private-client", "client_secret": _SECRET, "scopes": ["issues:read"],
+    }
+    response = workspace.post(
+        f"{_PATH}/approve", json={"configuration": {}, "http_targets": {"listings": body}}, headers=_HEADERS,
+    )
+
+    assert response.status_code == 200
+    approved = service.approvals[0][0]["listings"]
+    assert isinstance(approved, OAuth2PortableHttp)
+    assert approved.client_secret.get_secret_value() == _SECRET
+    for private in (_SECRET, "private-client", "auth.example"):
+        assert private not in response.text + repr(logs.records)
 
 
 def test_settings_only_approval_uses_empty_targets(workspace: TestClient, service: SetupService) -> None:
@@ -232,6 +259,8 @@ def test_setup_reports_configuration_changed(workspace: TestClient, service: Set
 
 
 @pytest.mark.parametrize("target,field", [
+    ({"origin": "https://api.example", "authentication_type": "oauth2", "client_secret": _SECRET, "client_id": "id",
+      "token_endpoint": f"https://token.example/path?secret={_SECRET}", "scopes": []}, "token_endpoint"),
     ({"origin": "https://bad.example/private", "authentication_type": "bearer", "bearer_token": _SECRET}, "origin"),
     ({"origin": "https://api.example", "authentication_type": "none", "bearer_token": _SECRET}, "bearer_token"),
     ({"origin": "https://api.example", "authentication_type": "bearer"}, "bearer_token"),

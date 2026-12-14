@@ -19,6 +19,8 @@ from umbod.core.connectors.portable.draft_validation.models import (
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts,
 )
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
+from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
 from umbod.core.connectors.portable.managed.readiness_ports import SavedConfigurationGeneration
@@ -108,6 +110,8 @@ class RevisionTestRuntime:
             "configuration_check_handler_id": "configuration_check",
             "tools": [],
         }
+        if manifest.http_operations:
+            prepared["http_operations"] = manifest.http_operations
         for tool in manifest.tools:
             prepared["tools"].append({
                 "handler_id": f"tool:{tool.operation_name}", "operation_name": tool.operation_name,
@@ -137,7 +141,10 @@ class RevisionApplyScenario:
         )
         self.catalog = DatabaseManagedConnectorCatalogStore(database)
         self.readiness = DatabaseManagedPortableReadinessStore(database)
-        self.store = DatabaseRevisionApplicationStore(database)
+        self.http = DatabasePortableHttpAuthenticationStore(
+            database, AuthenticatedTextCipher("revision-tests"), bearer_encryption_available=True,
+        )
+        self.store = DatabaseRevisionApplicationStore(database, self.http)
         self.application = PortableRevisionApplication(
             self.store, PortableRevisionInspection(self.drafts, self.validation), runtime,
         )

@@ -1,16 +1,20 @@
-from pydantic import TypeAdapter, ValidationError
+from operator import not_
+
+from pydantic import Field, TypeAdapter, ValidationError
 
 from umbod.core.capabilities.descriptions import CapabilityDescription
 from umbod.core.persistence import AllFields, Equals, Query, ReadSession, Unordered
 
 from ..draft_validation.models import PortableToolDescription
 from .catalog_models import ManagedToolInventory, ManagedToolInventoryAvailable, ManagedToolInventoryUnavailable
+from .models import InactiveConnectorSnapshot, ManagedHttpRequirement
 from .schema import (
     CAPABILITY_DESCRIPTION_CONNECTOR_ID,
     MANAGED_CAPABILITY_DESCRIPTION_TABLE,
     MANAGED_TOOL_CATALOG_CONNECTOR_ID,
     MANAGED_TOOL_CATALOG_TABLE,
     ManagedCapabilityDescriptionRow,
+    ManagedToolCatalogRow,
     ManagedToolDescriptions,
 )
 from .runtime_schema import portable_runtime_schema_supported
@@ -29,13 +33,31 @@ def runtime_inventory_tools(inventory: ManagedToolInventory) -> tuple[PortableTo
     return inventory.tools
 
 
+class _PinnedToolDescriptions(ManagedToolDescriptions):
+    http_requirements: dict[str, ManagedHttpRequirement] = Field(default_factory=dict, max_length=16, exclude_if=not_)
+
+
+def tool_catalog_row(connector_id: str, snapshot: InactiveConnectorSnapshot) -> ManagedToolCatalogRow:
+    return ManagedToolCatalogRow.from_descriptions(
+        connector_id, _PinnedToolDescriptions(
+            tools=list(snapshot.tools), http_operations_sha256=snapshot.http_operations_sha256,
+            token_headers={target.target_id: target.token_headers for target in snapshot.http_targets if target.token_headers},
+            http_requirements={
+                target.target_id: ManagedHttpRequirement(authentication=target.authentication, scopes=target.scopes)
+                for target in snapshot.http_targets if target.authentication != "unspecified"
+            },
+        ),
+    )
+
+
 def interpret_tool_inventory(value: object) -> ManagedToolInventory:
     try:
-        descriptions = ManagedToolDescriptions.model_validate(value)
+        descriptions = _PinnedToolDescriptions.model_validate(value)
     except ValidationError:
         return ManagedToolInventoryUnavailable.NOT_SAVED
     return ManagedToolInventoryAvailable(
         tuple(descriptions.tools), descriptions.http_operations_sha256, descriptions.token_headers,
+        descriptions.http_requirements,
     )
 
 

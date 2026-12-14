@@ -2,13 +2,15 @@ from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import ConfigDict, Field
 
 from umbod.core.connectors.setup import AttentionReason as AttentionReason, NeedsAttention, SetupFailure, SetupReceipt
+from umbod.proxies import Model
 
 from ..managed.catalog_models import ManagedConfigurationField
 from ..managed.configuration_schema import CONFIGURATION_FIELD_PATTERN, MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH
-from ..managed.http_authentication import PortableHttpAuthenticationType
+from ..managed.http_authentication import PortableHttpAuthenticationType, PortableHttpOrigin
+from ..managed.models import ManagedHttpTargetDeclaration
 
 
 ConfigurationInput = Annotated[
@@ -37,12 +39,15 @@ class PrepareHttpSetup:
     configuration: dict[str, str] = field(repr=False)
 
 
-@dataclass(frozen=True, slots=True)
-class HttpTargetReview:
-    target_id: str
-    description: str
-    token_headers: dict[str, str]
-    origin: str
+class ProposedAuthentication(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True, hide_input_in_errors=True)
+
+    origin: PortableHttpOrigin
+    authentication_type: PortableHttpAuthenticationType
+
+
+class HttpTargetReview(ManagedHttpTargetDeclaration):
+    origin: PortableHttpOrigin
     authentication_type: PortableHttpAuthenticationType
     action: Literal["configure", "replace"]
 

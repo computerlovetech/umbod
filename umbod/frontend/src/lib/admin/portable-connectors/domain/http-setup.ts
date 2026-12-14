@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { portableConnectorFieldSchema, portableConfigurationInputSchema } from './schemas.js';
-import { approvedHttpTargetSchema, httpAuthenticationTypeSchema, httpsOriginSchema, slotSchema, tokenHeadersSchema } from './http-authentication.js';
+import { approvedHttpTargetSchema } from './http-authentication.js';
+import { allowedAuthentication, httpAuthenticationTypeSchema, httpsOriginSchema, slotSchema, targetRequirements } from '#lib/portable-http.js';
 
 export const httpSetupIdSchema = z.uuid();
 
@@ -8,10 +9,10 @@ const proposedTarget = z.strictObject({
   target_id: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
   description: z.string(),
   origin: httpsOriginSchema,
-  token_headers: tokenHeadersSchema,
+  ...targetRequirements,
   authentication_type: httpAuthenticationTypeSchema,
   action: z.enum(['configure', 'replace'])
-}).refine(({ token_headers, authentication_type }) => (Object.keys(token_headers).length > 0) === (authentication_type === 'header_token'));
+}).refine((target) => allowedAuthentication(target).includes(target.authentication_type));
 
 export const httpSetupReviewSchema = z.discriminatedUnion('status', [
   z.strictObject({
@@ -37,7 +38,7 @@ export const httpSetupApprovalSchema = portableConfigurationInputSchema.extend({
 
 export const approvalLocationSchema = z.union([
   z.tuple([z.literal('body'), z.literal('configuration')]),
-  z.tuple([z.literal('body'), z.literal('http_targets'), proposedTarget.shape.target_id, z.enum(['origin', 'authentication_type', 'bearer_token', 'header_tokens'])]),
+  z.tuple([z.literal('body'), z.literal('http_targets'), proposedTarget.shape.target_id, z.enum(['origin', 'authentication_type', 'bearer_token', 'header_tokens', 'token_endpoint', 'client_id', 'client_secret', 'scopes'])]),
   z.tuple([z.literal('body'), z.literal('http_targets'), proposedTarget.shape.target_id, z.literal('header_tokens'), slotSchema])
 ]);
 

@@ -11,6 +11,7 @@ from umbod.core.connectors.portable.drafts import (
 )
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_CONNECTOR_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE,
     MANAGED_HTTP_TARGET_TABLE, ManagedActiveRevision, ManagedConnectorRow, ManagedHttpAuthenticationRow,
@@ -85,7 +86,12 @@ async def test_only_current_connector_and_revision_bindings_exclude_targets(
     assert result == PortableSetupSnapshot(
         active_revision_id=receipt.revision_id, published=False, configuration_saved=True,
         fields=(ManagedConfigurationField("team", "Team", True, 0, 20, ()),),
-        target_ids=("accounts", "listings", "reports"), bound_target_ids=frozenset({"listings"}), token_headers={"reports": {"key": "X-API-Key", "account": "X-Account"}},
+        http_targets=(
+            ManagedHttpTargetDeclaration(target_id="accounts", description="accounts"),
+            ManagedHttpTargetDeclaration(target_id="listings", description="listings"),
+            ManagedHttpTargetDeclaration(target_id="reports", description="reports", token_headers={"key": "X-API-Key", "account": "X-Account"}),
+        ),
+        bound_target_ids=frozenset({"listings"}),
     )
     assert result.eligible_target_ids == ("accounts", "reports")
 

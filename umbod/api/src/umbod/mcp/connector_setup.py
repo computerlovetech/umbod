@@ -242,7 +242,7 @@ def register_connector_setup(
             f"{_PREPARE_DESCRIPTION} Alternatively, use request.operation configure for an unpublished portable connector. "
             "Copy request.connector from connector_inspect_setup (connector_kind portable and exact portable:<UUID> connector_id). "
             "Set request.expected_revision to active_revision_id. Prefill configuration.settings with known non-secret strings or just changed fields. "
-            "Use configuration.http_targets for up to 16 distinct targets with target_id, public HTTPS origin and authentication_type header_token for mapped targets, otherwise none or bearer. "
+            "Use configuration.http_targets for up to 16 distinct targets with target_id, public HTTPS origin and authentication_type header_token for mapped targets, otherwise a compatible none, bearer or oauth2 provider. Leave OAuth endpoints and credentials for browser review. "
             "Use action configure for eligible_target_ids (default), or replace only for explicitly requested changes to replaceable_target_ids. "
             "Omitted settings and bindings are preserved. Omit http_targets for settings-only setup. "
             "This does not configure or publish the connector, grant access, or contact the service.",

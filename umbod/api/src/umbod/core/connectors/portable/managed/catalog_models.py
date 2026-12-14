@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from ..draft_validation.models import PortableToolDescription
+from .models import ManagedHttpRequirement, ManagedHttpTargetDeclaration
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +38,14 @@ class ManagedToolInventoryAvailable:
     tools: tuple[PortableToolDescription, ...]
     http_operations_sha256: str = ""
     token_headers: dict[str, dict[str, str]] = field(default_factory=dict)
+    http_requirements: dict[str, ManagedHttpRequirement] = field(default_factory=dict)
+
+    def http_target(self, target_id: str, description: str) -> ManagedHttpTargetDeclaration:
+        requirement = self.http_requirements.get(target_id, ManagedHttpRequirement())
+        return ManagedHttpTargetDeclaration(
+            target_id=target_id, description=description, token_headers=self.token_headers.get(target_id, {}),
+            authentication=requirement.authentication, scopes=requirement.scopes,
+        )
 
 
 class ManagedToolInventoryUnavailable(Enum):

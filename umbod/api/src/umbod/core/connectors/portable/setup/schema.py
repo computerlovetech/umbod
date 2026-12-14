@@ -9,11 +9,10 @@ from umbod.core.persistence import (
 from umbod.proxies import Model
 
 from ..managed.configuration_schema import MAX_HTTP_TARGETS
-from ..managed.http_authentication import PortableHttpAuthenticationMetadata
-from .models import AttentionReason
+from .models import AttentionReason, ProposedAuthentication
 
 
-class PendingTarget(PortableHttpAuthenticationMetadata):
+class PendingTarget(ProposedAuthentication):
     target_id: str
     action: Literal["configure", "replace"]
     generation: str

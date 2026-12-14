@@ -1,8 +1,9 @@
 import { expect, test } from 'vitest';
+import { approvedHttpTargetSchema, portableHttpAuthenticationSchema } from './domain/http-authentication.js';
 import { portableRevisionReportSchema } from './domain/revision.js';
 import type { PortableConnectorRuntime, PortableConnectorTools } from './domain/schemas.js';
-import type { Transport, TransportRequest } from '../infrastructure/transport.js';
-import { availableRevision, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from './fixtures.test-support.js';
+import { HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
+import { availableRevision, revisionDependencies, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from './fixtures.test-support.js';
 import { PortableConnectorsRoute } from './http-route.js';
 
 test('uses the portable catalog and configuration operations with validated wire bodies', async (): Promise<void> => {
@@ -47,6 +48,34 @@ test('deletes the connector resource and expects an empty 204 response', async (
   };
   const { signal } = new AbortController();
   await expect(new PortableConnectorsRoute({ request }).delete('connector/id', signal)).resolves.toBeUndefined();
+});
+
+test('validates OAuth2 metadata separately from Basic client credentials and author requirements', (): void => {
+  const metadata = { origin: 'https://tracker.example', authentication_type: 'oauth2',
+    token_endpoint: 'https://issuer.example/oauth2/token', scopes: ['read', 'files:write'] };
+  const target = { target_id: 'tracker', description: 'Records', authentication_requirement: 'oauth2',
+    scopes: ['read'], authentication: metadata, token_headers: {} };
+  const payload = { active_revision_id: revisionPair.expected_active_revision_id, targets: [target] };
+  expect(portableHttpAuthenticationSchema.parse(payload)).toEqual(payload);
+  for (const invalid of [
+    { authentication: { ...metadata, client_id: 'private' } },
+    { authentication: { ...metadata, client_secret: 'private' } },
+    { scopes: ['missing'] }, { token_headers: { key: 'X-Key' } }, { authentication_requirement: 'none' }
+  ]) {
+    expect(portableHttpAuthenticationSchema.safeParse({ ...payload, targets: [{ ...target, ...invalid }] }).success).toBe(false);
+  }
+  const input = { ...metadata, client_id: 'id', client_secret: 'secret' };
+  expect(approvedHttpTargetSchema.parse(input)).toEqual(input);
+  for (const token_endpoint of ['http://issuer.example/token', 'https://issuer.example:443/token', 'https://issuer.example/token?',
+    'https://issuer.example/token#', 'https://user@issuer.example/token', 'https://127.0.0.1/token', 'https://issuer.internal/token',
+    'https://issuer.example/../token', 'https://issuer.example/%2e/token', 'https://issuer.example//token']) {
+    expect(approvedHttpTargetSchema.safeParse({ ...input, token_endpoint }).success).toBe(false);
+  }
+  for (const invalid of [
+    { scopes: ['read', 'read'] }, { scopes: ['bad scope'] }, { scopes: ['a'.repeat(129)] },
+    { scopes: Array.from({ length: 33 }, (_, index) => String(index)) },
+    { client_id: 'id:secret' }, { client_secret: '' }, { client_authentication: 'post' }
+  ]) expect(approvedHttpTargetSchema.safeParse({ ...input, ...invalid }).success).toBe(false);
 });
 
 test('reads HTTP authentication metadata and uses revision-guarded PUT and DELETE with empty acknowledgments', async (): Promise<void> => {
@@ -270,6 +299,72 @@ test('reads exact Portable revision metadata and submits the same strict pair an
     { method: 'POST', path: `${root}/inspect`, signal },
     { method: 'POST', path: `${root}/apply`, signal }
   ]);
+});
+
+test('credential writes block redirects and expose only approved conflict codes', async (): Promise<void> => {
+  const token = 'never-echo-token';
+  const transport: Transport = {
+    request: <T>(request: TransportRequest<T>): Promise<T> => {
+      expect(request.redirect).toBe('error');
+      return Promise.reject(new HttpError(409, token, { detail: { code: 'portable_revision_apply_state_changed', input: token }, token }));
+    }
+  };
+  const api = new PortableConnectorsRoute(transport);
+  const { signal } = new AbortController();
+  const id = submittedConnector.connector_id;
+  const binding = { origin: 'https://tracker.example', authentication_type: 'bearer' as const, bearer_token: token };
+  const expected = { status: 409, statusText: '', body: { detail: { code: 'portable_revision_apply_state_changed' } } };
+  await expect(api.applyRevision(id, {
+    ...revisionPair, review_id: revisionDependencies.review_id, http_authentication: { tracker: binding }
+  }, signal)).rejects.toMatchObject(expected);
+  await expect(api.saveHttpAuthentication(id, 'tracker', {
+    ...binding, expected_active_revision_id: revisionPair.expected_active_revision_id
+  }, signal)).rejects.toMatchObject(expected);
+});
+
+test('validates dependency evidence and sends only the reviewed pair, digest and complete credentials without redirects', async (): Promise<void> => {
+  const { signal } = new AbortController();
+  const report = { ...revisionReport, dependencies: revisionDependencies };
+  const input = {
+    ...revisionPair, review_id: revisionDependencies.review_id,
+    http_authentication: {
+      project: { origin: 'https://project.example', authentication_type: 'header_token', header_tokens: { key: 'secret', client: 'id' } },
+      tracker: { origin: 'https://tracker.example', authentication_type: 'none' }
+    }
+  } as const;
+  const route = new PortableConnectorsRoute({
+    request: <T>(request: TransportRequest<T>): Promise<T> => {
+      if (!request.outputSchema || request.requestBody?.kind !== 'json') throw new Error('Expected validated JSON');
+      const { schema, value } = request.requestBody;
+      if (request.path.endsWith('/inspect')) {
+        expect(schema.safeParse(input).success).toBe(false);
+        return Promise.resolve(request.outputSchema.parse(report));
+      }
+      expect(request.redirect).toBe('error');
+      expect(schema.parse(value)).toEqual(input);
+      expect(schema.safeParse({ ...revisionPair, review_id: input.review_id }).success).toBe(false);
+      expect(schema.safeParse({ ...revisionPair, http_authentication: {} }).success).toBe(false);
+      expect(schema.safeParse({ ...input, http_authentication: {
+        tracker: { ...input.http_authentication.tracker, bearer_token: 'unexpected' }
+      } }).success).toBe(false);
+      return Promise.resolve(request.outputSchema.parse(revisionReceipt));
+    }
+  });
+  const id = submittedConnector.connector_id;
+  await expect(route.inspectRevision(id, revisionPair, signal)).resolves.toEqual(report);
+  await expect(route.applyRevision(id, input, signal)).resolves.toEqual(revisionReceipt);
+});
+
+test('accepts null offline dependencies but refuses incomplete reviews, duplicate targets and disclosed tokens', (): void => {
+  expect(portableRevisionReportSchema.parse({ ...revisionReport, dependencies: null }).dependencies).toBeUndefined();
+  const target = revisionDependencies.targets[0];
+  for (const invalid of [
+    { review_id: 'F'.repeat(64) }, { review_id: 'a'.repeat(63) }, { raw_http: undefined },
+    { targets: [target, target] }, { targets: [{ ...target, bearer_token: 'secret' }] },
+    { targets: [{ ...target, action: 'retain', authentication_type: null, origin: null }] }
+  ]) {
+    expect(portableRevisionReportSchema.safeParse({ ...revisionReport, dependencies: { ...revisionDependencies, ...invalid } }).success).toBe(false);
+  }
 });
 
 test('decodes an unchanged schema that rejects the saved configuration as a blocked revision report', (): void => {

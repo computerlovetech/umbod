@@ -3,7 +3,7 @@ from enum import StrEnum
 from json import loads
 from typing import Any, Literal, NotRequired, TypedDict
 
-from pydantic import JsonValue
+from pydantic import ConfigDict, JsonValue, with_config
 
 
 class PortableFailureCode(StrEnum):
@@ -32,6 +32,13 @@ class PortableTool(TypedDict):
     output_schema: NotRequired[dict[str, Any]]
 
 
+@with_config(ConfigDict(extra="forbid", strict=True))
+class PortableHttpTarget(TypedDict):
+    description: str
+    authentication: NotRequired[Literal["none", "bearer", "oauth2"]]
+    scopes: NotRequired[list[str]]
+
+
 class PortableManifest(TypedDict):
     manifest_version: Literal[2]
     connector_id: str
@@ -41,7 +48,7 @@ class PortableManifest(TypedDict):
     configuration_schema: dict[str, Any]
     configuration_check_handler_id: str
     tools: list[PortableTool]
-    http_targets: dict[str, str]
+    http_targets: dict[str, str | PortableHttpTarget]
     http_operations: NotRequired[dict[str, dict[str, Any]]]
 
 

@@ -40,6 +40,7 @@ from umbod.core.connectors.portable.managed.runtime_projection import (
     read_portable_admission,
 )
 from umbod.core.connectors.portable.managed.tool_names import portable_public_tool_name
+from umbod.core.connectors.portable.oauth import OAuthTokenProvider
 from umbod.core.connectors.portable.ports import PortableExecutionError, PortableOutputError
 from umbod.core.connectors.portable.validation import checked_result, enforce_schema, snapshot_object
 from umbod.core.identity.portable import portable_permission_id
@@ -155,9 +156,11 @@ class PortableToolExecution:
         caller: PortableRequestCaller,
         execution_pipelines: McpToolExecutionPipelineFactory,
         http_authentication: DatabasePortableHttpAuthenticationStore,
+        oauth: OAuthTokenProvider,
     ) -> None:
         self._database = database
         self._http_authentication = http_authentication
+        self._oauth = oauth
         self._authority = authority
         self._pool = pool
         self._caller = caller
@@ -268,7 +271,7 @@ class PortableToolExecution:
         try:
             if final.http.targets:
                 transport = AdmittedPortableHttpsTransport(
-                    operation.connector_id, final.http, self._http_authentication, revalidate,
+                    operation.connector_id, final.http, self._http_authentication, revalidate, self._oauth,
                 )
                 access = PortableHttpAccess(frozenset(final.http.configured))
                 operation_started()

@@ -21,7 +21,7 @@ from umbod.core.connectors.portable.managed.catalog_models import SavedConfigura
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.http_authentication import (
-    BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthentication, PortableHttpAuthenticationKey, UnauthenticatedPortableHttp,
+    BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication, PortableHttpAuthenticationKey, UnauthenticatedPortableHttp,
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import (
@@ -147,6 +147,22 @@ async def test_header_target_requires_header_authentication_at_proposal_and_appr
     assert isinstance(ready, Ready)
     binding = (await setup.store.read(review.connector_id)).configured["listings"]
     assert await setup.store.header_tokens_for(setup.key, binding.version, headers) == approved.header_tokens
+
+
+async def test_administrator_can_choose_oauth2_instead_of_proposed_bearer(
+    setup: Setup, service: HttpSetupService, review: WaitingForUser,
+) -> None:
+    approved = OAuth2PortableHttp(
+        origin="https://api.example", authentication_type="oauth2", token_endpoint="https://auth.example/token",
+        client_id="private-client", client_secret=SecretStr("private-secret"), scopes=["issues:read"],
+    )
+    result = await service.approve(review.setup_id, {"listings": approved}, {}, valid_defaults)
+
+    assert isinstance(result, Ready)
+    binding = (await setup.store.read(review.connector_id)).configured["listings"]
+    assert binding.authentication.authentication_type == "oauth2"
+    assert binding.authentication.scopes == ["issues:read"]
+    assert binding.authentication.token_endpoint == approved.token_endpoint
 
 
 async def test_ordinary_target_refuses_header_token_proposals_and_approvals(setup: Setup, service: HttpSetupService) -> None:

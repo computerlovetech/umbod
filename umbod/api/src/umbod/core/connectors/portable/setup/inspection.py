@@ -11,6 +11,7 @@ from umbod.proxies import Model
 
 from ..managed.catalog_models import ManagedConfigurationField
 from ..managed.configuration_schema import UnsupportedManagedConfiguration, pinned_configuration_fields
+from ..managed.models import ManagedHttpTargetDeclaration
 from ..managed.pinned_source import (
     PinnedPortableSourceUnavailable, find_pinned_http_targets, read_managed_connector, require_pinned_read,
 )
@@ -29,9 +30,12 @@ class PortableSetupSnapshot:
     published: bool
     configuration_saved: bool
     fields: tuple[ManagedConfigurationField, ...]
-    target_ids: tuple[str, ...]
+    http_targets: tuple[ManagedHttpTargetDeclaration, ...]
     bound_target_ids: frozenset[str]
-    token_headers: dict[str, dict[str, str]]
+
+    @property
+    def target_ids(self) -> tuple[str, ...]:
+        return tuple(target.target_id for target in self.http_targets)
 
     @property
     def eligible_target_ids(self) -> tuple[str, ...]:
@@ -73,8 +77,7 @@ async def inspect_portable_setup(database: Database, connector_id: UUID) -> Port
                 published=await is_published(session, connector_id),
                 configuration_saved=await configuration_exists(session, connector_id),
                 fields=pinned_configuration_fields(connector.configuration_schema_json),
-                target_ids=target_ids,
-                token_headers={target.target_id: target.token_headers for target in pinned.targets if target.token_headers},
+                http_targets=pinned.targets,
                 bound_target_ids=bound_ids.intersection(target_ids),
             )
     except ManagedConnectorNotFound:

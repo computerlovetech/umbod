@@ -21,7 +21,7 @@ from tests.umbod.infrastructure.portable_connectors.fixtures import configuratio
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SystemCapabilityDescription
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
-from umbod.core.connectors.portable.contracts import PreparedPortableConnector
+from umbod.core.connectors.portable.contracts import PortableHttpTarget, PreparedPortableConnector
 from umbod.core.connectors.portable.draft_validation.models import (
     AbsentOutputSchema,
     DeclaredOutputSchema,
@@ -164,7 +164,7 @@ def portable_admin(settings: APISettings) -> Iterator[PortableAdmin]:
 @contextmanager
 def _portable_admin(
     settings: APISettings, operation_name: str = "probe", *, additional_operation: str | None = None,
-    unsupported_output_schema: bool = False, http_targets: dict[str, str] | None = None,
+    unsupported_output_schema: bool = False, http_targets: dict[str, str | PortableHttpTarget] | None = None,
     check_body: str = _CONFIGURATION_CHECK, token_headers: dict[str, str] | None = None,
 ) -> Iterator[PortableAdmin]:
     manifest = configuration_probe.connector.manifest()
@@ -313,7 +313,7 @@ def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_
     admin = portable_http_admin
     url = f"{admin.connector_url}/http-authentication"
     headers = _headers("umbod-admins")
-    target = {"target_id": "issues", "description": "Find issues", "token_headers": {}}
+    target = {"target_id": "issues", "description": "Find issues", "token_headers": {}, "authentication_requirement": "unspecified", "scopes": []}
     metadata = {"origin": "https://tracker.example", "authentication_type": "bearer"}
     expected = {"active_revision_id": str(admin.private_revision.revision_id)}
 
@@ -373,6 +373,51 @@ def test_http_authentication_rejects_bad_requests_without_echoing_bearer_token(
     assert admin.client.get(url, headers=headers).json()["targets"][0]["authentication"] is None
 
 
+def test_oauth2_target_requires_approved_scopes_and_never_returns_client_credentials(
+    settings: APISettings, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target: PortableHttpTarget = {"description": "Find issues", "authentication": "oauth2", "scopes": ["issues:read"]}
+    with _portable_admin(settings, http_targets={"issues": target}) as admin:
+        url = f"{admin.connector_url}/http-authentication"
+        headers = _headers("umbod-admins")
+        metadata = {
+            "origin": "https://tracker.example", "authentication_type": "oauth2",
+            "token_endpoint": "https://auth.example/token", "scopes": ["issues:read", "users:read"],
+        }
+        body = {
+            **metadata, "expected_active_revision_id": str(admin.private_revision.revision_id),
+            "client_id": "private-client", "client_secret": _HTTP_TOKEN,
+        }
+        for invalid in (
+            {**body, "scopes": ["users:read"]}, {**body, "client_secret": _HTTP_TOKEN + " "},
+            {**body, "token_endpoint": f"https://auth.example/token?secret={_HTTP_TOKEN}"},
+            _authentication_body(admin.private_revision.revision_id),
+        ):
+            rejected = admin.client.put(f"{url}/issues", json=invalid, headers=headers)
+            assert rejected.status_code == 422
+            assert _HTTP_TOKEN not in rejected.text and "private-client" not in rejected.text
+
+        saved = admin.client.put(f"{url}/issues", json=body, headers=headers)
+        assert saved.status_code == 204
+        assert admin.client.get(url, headers=headers).json()["targets"] == [{
+            "target_id": "issues", "description": "Find issues", "token_headers": {},
+            "authentication_requirement": "oauth2", "scopes": ["issues:read"], "authentication": metadata,
+        }]
+        assert _HTTP_TOKEN not in caplog.text and "private-client" not in caplog.text
+
+        def unavailable(cipher: AuthenticatedTextCipher, ciphertext: str) -> Never:
+            raise ValueError("Invalid encrypted binding")
+
+        monkeypatch.setattr(AuthenticatedTextCipher, "decrypt", unavailable)
+        binding, = admin.client.get(url, headers=headers).json()["targets"]
+        assert binding["credentials_unavailable"] and binding["authentication"] is None
+        removed = admin.client.delete(
+            f"{url}/issues", params={"expected_active_revision_id": str(admin.private_revision.revision_id)}, headers=headers,
+        )
+        assert removed.status_code == 204
+        assert "credentials_unavailable" not in admin.client.get(url, headers=headers).json()["targets"][0]
+
+
 def test_header_target_accepts_only_header_tokens_and_exposes_only_metadata(settings: APISettings) -> None:
     mapping = {"key": "X-API-Key", "account": "X-Account"}
     with _portable_admin(settings, http_targets={"issues": "Find issues"}, token_headers=mapping) as admin:
@@ -394,6 +439,7 @@ def test_header_target_accepts_only_header_tokens_and_exposes_only_metadata(sett
             assert _HTTP_TOKEN not in response.text
         assert admin.client.get(url, headers=headers).json()["targets"] == [{
             "target_id": "issues", "description": "Find issues", "token_headers": mapping, "authentication": metadata,
+            "authentication_requirement": "unspecified", "scopes": [],
         }]
 
 

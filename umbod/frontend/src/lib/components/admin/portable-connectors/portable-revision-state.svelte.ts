@@ -1,4 +1,7 @@
-import type { PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from '#lib/admin/portable-connectors/domain/revision.js';
+import { httpTargetInput } from '#lib/admin/portable-connectors/domain/http-authentication.js';
+import { SvelteMap } from 'svelte/reactivity';
+import { HttpTargetDraft } from '#lib/components/shared/portable-connectors/http-target-draft.svelte.js';
+import type { PortableRevisionApply, PortableRevisionPair, PortableRevisionReceipt, PortableRevisionReport, PortableRevisionStatus } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { revisionFailure, revisionFailureCopy, shortRevision, type RevisionFailure, type RevisionRefreshFailure } from './portable-revision-feedback.js';
 
@@ -6,7 +9,7 @@ type RevisionApi = Pick<PortableConnectors, 'getActiveRevision' | 'getRevisionSt
 type Availability = { phase: 'loading' } | { phase: 'failed'; reason: RevisionFailure } | { phase: 'current'; status: PortableRevisionStatus };
 type Inspection = { phase: 'loading'; pair: PortableRevisionPair } |
   { phase: 'failed'; pair: PortableRevisionPair; reason: RevisionFailure } |
-  { phase: 'reviewed'; pair: PortableRevisionPair; report: PortableRevisionReport };
+  { phase: 'reviewed'; pair: PortableRevisionPair; report: PortableRevisionReport; drafts: ReadonlyMap<string, HttpTargetDraft> };
 type Outcome = { kind: 'confirmed' | 'unconfirmed' | 'observed'; candidate: string } |
   { kind: 'refresh'; reason: RevisionRefreshFailure } | { kind: 'rejected' };
 type Notice = Readonly<{ kind: 'success' | 'warning'; message: string }>;
@@ -78,6 +81,7 @@ export class PortableRevisionState {
   get canConfirm(): boolean {
     const inspection = this.#inspection;
     return inspection?.phase === 'reviewed' && !inspection.report.blockers.length &&
+      [...inspection.drafts.values()].every((draft) => draft.valid) &&
       samePair(inspection.pair, this.pair) && !this.busy && !this.#refreshFailed && !this.localBusy();
   }
 
@@ -104,7 +108,11 @@ export class PortableRevisionState {
         await this.#invalidateAndRefresh('stale');
         return;
       }
-      this.#inspection = { phase: 'reviewed', pair, report };
+      const targets = report.blockers.length ? [] : report.dependencies?.targets ?? [];
+      const drafts = new SvelteMap(targets.filter(({ action }) => action === 'configure').map((target) =>
+        [target.target_id, new HttpTargetDraft(target, '', 'none', this.cancelConfirmation)] as const
+      ));
+      this.#inspection = { phase: 'reviewed', pair, report, drafts };
     } catch (error) {
       if (this.#inspectionRequest !== request) return;
       await this.#handleInspectionFailure(pair, revisionFailure(error));
@@ -136,12 +144,20 @@ export class PortableRevisionState {
 
   confirm = async (): Promise<void> => {
     const pair = this.#confirmation;
-    if (this.#disposed || !pair || !this.canConfirm || pair !== this.#inspection?.pair) return;
+    const inspection = this.#inspection;
+    if (this.#disposed || !pair || !this.canConfirm || inspection?.phase !== 'reviewed' || pair !== inspection.pair) return;
+    const dependencies = inspection.report.dependencies;
+    const input: PortableRevisionApply = dependencies ? {
+      ...pair,
+      review_id: dependencies.review_id,
+      http_authentication: Object.fromEntries([...inspection.drafts].map(([id, draft]) => [id, httpTargetInput(draft)]))
+    } : pair;
+    this.#clearTokens();
     const request = new AbortController();
     this.#switchRequest = request;
     this.#applying = true;
     try {
-      const receipt = await this.api.applyRevision(this.connectorId, pair, request.signal);
+      const receipt = await this.api.applyRevision(this.connectorId, input, request.signal);
       if (this.#switchRequest !== request) return;
       this.#outcome = { kind: acknowledges(this.connectorId, pair, receipt) ? 'confirmed' : 'unconfirmed', candidate: pair.candidate_revision_id };
     } catch (error) {
@@ -166,7 +182,13 @@ export class PortableRevisionState {
     this.#clearReview();
   };
 
+  #clearTokens(): void {
+    if (this.#inspection?.phase !== 'reviewed') return;
+    for (const draft of this.#inspection.drafts.values()) draft.clearToken();
+  }
+
   #clearReview(): void {
+    this.#clearTokens();
     this.#inspectionRequest?.abort();
     this.#inspectionRequest = undefined;
     this.#inspection = undefined;

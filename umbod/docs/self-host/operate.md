@@ -128,9 +128,25 @@ Back up the Umbod database and the existing OAuth storage directory together, an
 
 ## Portable connector HTTP credentials
 
-In the Portable Connector workspace, open **Configuration** and enter the HTTPS origin under **HTTP authentication**. If the connector declares token headers, verify each slot and header name, then enter the corresponding values without a prefix. Umbod sends each value only on operations declaring that header. When rotating credentials, enter the complete set for the target. Stored values are never displayed. Otherwise choose **No authentication** for a public API or **Bearer token** and enter the token. These settings are available automatically for each HTTP target declared by the connector. The origin must be a public HTTPS DNS name without a port, path, query, or fragment. Even when no token is needed, save the origin with **No authentication** before publishing.
+In the Portable Connector workspace, open **Configuration** and enter the API's HTTPS origin under **HTTP authentication**. Use a public DNS name without a port, path, query, or fragment. Save the origin even for a public API.
 
-Umbod encrypts the token at rest using the same key as native connector configuration and does not display it after saving. To rotate it, enter the replacement in the same form. No restart is required. Removing the HTTP configuration blocks subsequent use of the target; the configuration applies only to the current connector revision.
+The connector declares what the API requires. As an administrator, choose how Umbod satisfies it:
+
+| Requirement | Compatible choices |
+| --- | --- |
+| Unspecified | No authentication, manual Bearer token, or OAuth 2.0 client credentials |
+| Bearer | Manual Bearer token or OAuth 2.0 client credentials |
+| OAuth 2.0 | Client credentials with all required scopes |
+| No authentication | No authentication |
+| Token headers | Enter the complete set of values without prefixes. Umbod sends only the slots declared by each operation. |
+
+For **OAuth 2.0 client credentials**, register a confidential application with the provider. It must support the client credentials grant with HTTP Basic client authentication (`client_secret_basic`) and issue Bearer tokens. This is a shared service identity, not an interactive user sign-in.
+
+Verify the token endpoint independently of the API origin. The endpoint can use another public HTTPS host and must include its path, without a port, query, or fragment. Enter the client ID and secret, and approve only the scopes the integration needs. With no requested scopes, provider defaults may apply. Saving checks the configuration, not whether the provider will issue a token.
+
+Umbod encrypts stored credentials with the native connector configuration key. Switching providers or rotating credentials requires fresh values but no new connector revision or restart. The previous credentials remain in place until the replacement succeeds. Removing the binding blocks further use in Umbod; revoke credentials at the provider if they may have been exposed.
+
+At invocation time, Umbod requests a token from the approved endpoint and sends only the Bearer token to the API. Workers reuse tokens in memory until shortly before expiry. Tokens without a stated lifetime are not cached. A 401 response invalidates the rejected token for the next call. Umbod does not automatically replay a business request after an authentication failure.
 
 Approve only origins you trust with the credential. The broker supplies it to the upstream, and the connector can read validated response data. An upstream can disclose the credential in a response even though Umbod never gives the connector the credential header.
 

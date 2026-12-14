@@ -7,6 +7,8 @@ from pydantic import ConfigDict, Field, JsonValue
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.proxies import Model
 
+from ..contracts import PortableHttpTarget
+
 
 type ValidationStatus = Literal["valid", "invalid", "inconclusive"]
 type CheckStatus = Literal["passed", "failed", "not_checked", "warnings"]
@@ -84,7 +86,7 @@ class ValidatedManifestSnapshot(Model):
     description: str
     configuration_schema_json: str = Field(repr=False)
     tools: tuple[ValidatedToolSnapshot, ...]
-    http_targets: dict[str, str]
+    http_targets: dict[str, str | PortableHttpTarget]
     http_operations: dict[str, dict[str, JsonValue]] = Field(default_factory=dict, repr=False)
     capability_description: CapabilityDescription
 

@@ -40,7 +40,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [connector_setup_contracts.py](./connector_setup_contracts.py) — Typed operation requests and results with agent-facing recovery guidance.
 - [connector_setup_inspection.py](./connector_setup_inspection.py) — Read-only setup requirements and safe metadata for installed native, downstream MCP and portable connectors.
 - [connector_setup_operations.py](./connector_setup_operations.py) — Dispatches preparation, status and recovery operations to setup services.
-- [portable_setup_submission.py](./portable_setup_submission.py) — Current active revision and eligible target IDs appended to the portable submission receipt.
+- [portable_setup_submission.py](./portable_setup_submission.py) — Adds the active revision, declared target requirements and eligible target IDs to submission receipts.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — Startup-scoped compatibility adapter for bounded HTTP bodies, preserving FastMCP authentication and sessions.
 - [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, and lifecycle ownership of persistence and the HTTP client shared by event polling and native data readers.

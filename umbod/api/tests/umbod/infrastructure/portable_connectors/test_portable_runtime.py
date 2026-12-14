@@ -10,7 +10,9 @@ from re import findall
 import pytest
 import pytest_asyncio
 from pydantic_monty import AsyncMonty
-from umbod_sdk.connectors.api.http import HttpFormRequest, HttpJsonRequest, HttpPostRequest, HttpRequest, RawHttpResponse
+from umbod_sdk.connectors.api.http import (
+    HttpBinaryRequest, HttpFormRequest, HttpJsonRequest, HttpMultipartRequest, HttpPostRequest, HttpRequest, RawHttpResponse,
+)
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.connectors.portable import (
@@ -131,6 +133,28 @@ async def test_published_sdk_examples_submit_and_run_offline(
     assert [request.path for request in transport.requests] == [("items", "42"), ("items", "43")]
 
 
+async def test_pinned_authentication_and_scopes_must_match_runtime_manifest(runtime: PortableConnectorRuntime) -> None:
+    source = _source("hallo_world.py").replace(
+        "http_targets={}",
+        'http_targets={"api": {"description": "Manage items", "authentication": "oauth2", "scopes": ["write", "read"]},'
+        '"public": {"description": "Read items", "authentication": "none"}}',
+    )
+    bundle = await _submit_items(source)
+    target, public = bundle.http_targets
+    assert public.authentication == "none"
+    assert target.authentication == "oauth2"
+    assert target.scopes == ["read", "write"]
+    await prepare_portable_bundle(runtime, bundle)
+
+    for targets in (
+        (target.model_copy(update={"scopes": ["read"]}), public),
+        (target, public.model_copy(update={"authentication": "bearer"})),
+    ):
+        altered = replace(bundle, http_targets=targets)
+        with pytest.raises(PortablePinnedInventoryUnsupported):
+            await prepare_portable_bundle(runtime, altered)
+
+
 async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_response(
     runtime: PortableConnectorRuntime, transport: RecordingTransport,
 ) -> None:
@@ -172,6 +196,66 @@ async def test_pinned_form_operation_preserves_header_slots_and_response_contrac
         response_headers=("ETag",), error_statuses=(409,),
         headers=(("X-Version", "v2"),), token_headers=(("key", "X-API-Key"), ("secret", "X-API-Secret")),
     )]
+
+
+@pytest.mark.parametrize("attachment", [True, False])
+async def test_one_pinned_business_tool_transfers_bytes_between_external_services(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport, attachment: bool,
+) -> None:
+    bundle = await _submit_items(_source("reports.py"))
+    prepared = await prepare_portable_bundle(runtime, bundle)
+    assert [tool["operation_name"] for tool in prepared.manifest["tools"]] == ["archive_report"]
+    content = bytes(range(256)) * (16 if attachment else 4096)
+    transport.replies.extend([
+        RawHttpResponse(200, content, content_type="application/pdf"), RawHttpResponse(201, b""),
+    ])
+    access = PortableHttpAccess(frozenset({"billing", "records"}))
+    result = await runtime.invoke_tool(prepared, "archive_report", {}, {"attachment": attachment}, access)
+    assert result == {"status": 201, "body": {"kind": "no_content"}}
+    fetch, upload = transport.requests
+    assert (fetch.target, fetch.response_mode, upload.target) == ("billing", "binary", "records")
+    if attachment:
+        assert isinstance(upload, HttpMultipartRequest)
+        assert b'name="report"; filename="report.pdf"' in upload.body
+        assert content in upload.body
+    else:
+        assert isinstance(upload, HttpBinaryRequest)
+        assert upload.body == content and upload.media_type == "application/pdf"
+
+
+@pytest.mark.parametrize("media_type, expected", [
+    ("application/pdf", "policy_denied"), ("text/html", "response_contract_mismatch"),
+])
+async def test_transfer_stops_before_upload_for_unapproved_destination_or_unexpected_content(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport, media_type: str, expected: str,
+) -> None:
+    prepared = await runtime.prepare(_source("reports.py"))
+    transport.replies.append(RawHttpResponse(200, b"private report", content_type=media_type))
+    targets = {"billing"} if media_type == "application/pdf" else {"billing", "records"}
+    result = await runtime.invoke_tool(
+        prepared, "archive_report", {}, {"attachment": True}, PortableHttpAccess(frozenset(targets)),
+    )
+    assert result == {"error": expected}
+    assert [request.target for request in transport.requests] == ["billing"]
+
+
+@pytest.mark.parametrize("field, key", [
+    ("fetch", "response_media_type"), ("archive", "request_media_type"), ("attach", "file_fields"),
+])
+async def test_pinned_transfer_refuses_runtime_media_type_drift(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport, field: str, key: str,
+) -> None:
+    replacement = {"report": "text/plain"} if key == "file_fields" else "text/plain"
+    source = _source("reports.py") + f"""
+import copy
+runtime_manifest = copy.deepcopy(connector.manifest())
+runtime_manifest["http_operations"]["{field}"]["{key}"] = {replacement!r}
+connector.manifest = lambda: runtime_manifest
+"""
+    bundle = await _submit_items(source)
+    with pytest.raises(PortablePinnedInventoryUnsupported):
+        await prepare_portable_bundle(runtime, bundle)
+    assert not transport.requests
 
 
 async def test_pinned_error_contract_exposes_only_declared_data_to_the_handler(

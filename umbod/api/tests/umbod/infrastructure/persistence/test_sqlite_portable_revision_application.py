@@ -74,7 +74,7 @@ async def test_status_uses_same_sqlite_snapshot_for_active_pin_and_shared_head(
     try:
         scenario = RevisionApplyScenario(persistence.database, RevisionTestRuntime())
         _, original, command = await prepare_apply_scenario(scenario)
-        store = DatabaseRevisionReviewStore(scenario.database)
+        store = DatabaseRevisionReviewStore(scenario.database, scenario.http)
         find_shared_draft = revision_application_store.find_shared_draft
 
         async def advance_before_head_read(session: ReadSession, draft_id: UUID) -> DraftRow | DraftReadFailure:

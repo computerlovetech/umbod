@@ -18,9 +18,14 @@ class HttpContext:
         query: dict[str, str | list[str]],
         **options: object,
     ) -> dict[str, Any]:
-        if type(operation) is not str or set(options) - {"json_body", "form_body", "headers"}:
+        bodies = set(options) - {"headers"}
+        if type(operation) is not str or len(bodies) > 1 or bodies - {"json_body", "form_body", "binary_body", "multipart_body"}:
             return {"error": "invalid_request"}
-        if "form_body" in options and ("json_body" in options or not _valid_form(options["form_body"])):
+        if "binary_body" in options and type(options["binary_body"]) is not str:
+            return {"error": "invalid_request"}
+        if "multipart_body" in options and not _valid_multipart(options["multipart_body"]):
+            return {"error": "invalid_request"}
+        if "form_body" in options and not _valid_form(options["form_body"]):
             return {"error": "invalid_request"}
         if "headers" in options and not _valid_parameters(options["headers"], repeated=False):
             return {"error": "invalid_request"}
@@ -86,6 +91,20 @@ class HttpContext:
         if not _is_json(request):
             return {"error": "invalid_request"}
         return await self._dispatch(request)
+
+
+def _valid_multipart(body: object) -> bool:
+    if type(body) is not dict or set(body) != {"fields", "files"} or not _valid_form(body["fields"]):
+        return False
+    files = body["files"]
+    if type(files) is not dict or not 1 <= len(files) <= 16:
+        return False
+    for name, file in files.items():
+        if type(name) is not str or name in body["fields"] or type(file) is not dict:
+            return False
+        if set(file) != {"filename", "base64"} or type(file["filename"]) is not str or type(file["base64"]) is not str:
+            return False
+    return True
 
 
 def _valid_form(body: object) -> bool:

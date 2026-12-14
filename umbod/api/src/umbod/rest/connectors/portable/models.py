@@ -16,24 +16,45 @@ from umbod.core.connectors.portable.managed.catalog_models import (
     SavedConfiguration,
 )
 from umbod.core.connectors.portable.managed.configuration_schema import (
-    MAX_CONFIGURATION_FIELDS,
+    MAX_CONFIGURATION_FIELDS, MAX_HTTP_TARGETS,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
-    BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, UnauthenticatedPortableHttp,
+    BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication,
+    PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, PortableHttpOrigin,
+    PortableOAuth2Scopes, PortableTokenEndpoint, UnauthenticatedPortableHttp,
 )
-from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.revision_comparison import (
     ConfigurationRetention, ContractBlocker, ToolBlockerCode, ToolContractChange, ToolContractField,
     ToolPolicyBlocker, UnchangedConfigurationSchema,
 )
+from umbod.core.connectors.portable.managed.revision_dependencies import RevisionDependencies
 from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReviewReport, PortableRevisionStatus
 
 
-class ApplyRevisionInput(Model):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class InspectRevisionInput(Model):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
     candidate_revision_id: UUID = Field(strict=False)
     expected_active_revision_id: UUID = Field(strict=False)
+
+
+TargetAuthentication = Annotated[
+    PortableHttpAuthentication,
+    Field(discriminator="authentication_type"),
+    WithJsonSchema({"oneOf": [
+        UnauthenticatedPortableHttp.model_json_schema(),
+        BearerPortableHttp.model_json_schema(),
+        HeaderTokenPortableHttp.model_json_schema(),
+        OAuth2PortableHttp.model_json_schema(),
+    ]}),
+]
+
+
+class ApplyRevisionInput(InspectRevisionInput):
+    review_id: str = Field(default_factory=str, pattern=r"^[a-f0-9]{64}$")
+    http_authentication: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")], TargetAuthentication,
+    ] = Field(default_factory=dict, max_length=MAX_HTTP_TARGETS, repr=False)
 
 
 class ActiveRevisionResponse(Model):
@@ -52,14 +73,44 @@ class PutHeaderTokenPortableHttpInput(HeaderTokenPortableHttp):
     expected_active_revision_id: UUID = Field(strict=False)
 
 
+class PutOAuth2PortableHttpInput(OAuth2PortableHttp):
+    expected_active_revision_id: UUID = Field(strict=False)
+
+
 PORTABLE_HTTP_AUTHENTICATION_INPUT = TypeAdapter(Annotated[
-    PutUnauthenticatedPortableHttpInput | PutBearerPortableHttpInput | PutHeaderTokenPortableHttpInput,
+    PutUnauthenticatedPortableHttpInput | PutBearerPortableHttpInput | PutHeaderTokenPortableHttpInput | PutOAuth2PortableHttpInput,
     Field(discriminator="authentication_type"),
 ])
 
 
-class PortableHttpAuthenticationTargetResponse(ManagedHttpTargetDeclaration):
-    authentication: PortableHttpAuthenticationMetadata | Literal[None]
+class StaticAuthenticationMetadata(Model):
+    origin: PortableHttpOrigin
+    authentication_type: Literal["none", "bearer", "header_token"]
+
+
+class OAuth2AuthenticationMetadata(Model):
+    origin: PortableHttpOrigin
+    authentication_type: Literal["oauth2"]
+    token_endpoint: PortableTokenEndpoint
+    scopes: PortableOAuth2Scopes
+
+
+def _metadata_response(metadata: PortableHttpAuthenticationMetadata) -> StaticAuthenticationMetadata | OAuth2AuthenticationMetadata | None:
+    if metadata.authentication_type == "oauth2":
+        if metadata.token_endpoint is None:
+            return None
+        return OAuth2AuthenticationMetadata.model_validate(metadata, from_attributes=True)
+    return StaticAuthenticationMetadata(origin=metadata.origin, authentication_type=metadata.authentication_type)
+
+
+class PortableHttpAuthenticationTargetResponse(Model):
+    target_id: str
+    description: str
+    token_headers: dict[str, str]
+    authentication_requirement: Literal["unspecified", "none", "bearer", "oauth2"]
+    scopes: PortableOAuth2Scopes
+    authentication: StaticAuthenticationMetadata | OAuth2AuthenticationMetadata | Literal[None]
+    credentials_unavailable: bool = Field(exclude_if=lambda value: not value)
 
 
 class PortableHttpAuthenticationResponse(Model):
@@ -73,10 +124,12 @@ def http_authentication_response(snapshot: PortableHttpAuthenticationSnapshot) -
         targets=tuple(
             PortableHttpAuthenticationTargetResponse(
                 target_id=target.target_id, description=target.description, token_headers=target.token_headers,
+                authentication_requirement=target.authentication, scopes=target.scopes,
                 authentication=(
-                    snapshot.configured[target.target_id].authentication
-                    if target.target_id in snapshot.configured else None
+                    _metadata_response(snapshot.configured[target.target_id].authentication)
+                    if target.target_id in snapshot.configured and snapshot.configured[target.target_id].available else None
                 ),
+                credentials_unavailable=target.target_id in snapshot.configured and not snapshot.configured[target.target_id].available,
             )
             for target in snapshot.targets
         ),
@@ -160,6 +213,7 @@ class RevisionReviewResponse(Model):
     prompts: Literal["unsupported"]
     resources: Literal["unsupported"]
     runtime_checks: Literal["not_run"]
+    dependencies: RevisionDependencies | Literal[None] = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def revision_review_response(report: PortableRevisionReviewReport) -> RevisionReviewResponse:
@@ -183,6 +237,7 @@ def revision_review_response(report: PortableRevisionReviewReport) -> RevisionRe
         prompts=comparison.prompts,
         resources=comparison.resources,
         runtime_checks=comparison.runtime_checks,
+        dependencies=report.dependencies if isinstance(report.dependencies, RevisionDependencies) else None,
     )
 
 

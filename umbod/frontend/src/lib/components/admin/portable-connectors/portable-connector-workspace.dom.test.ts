@@ -9,7 +9,7 @@ import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructur
 import type { PortableHttpAuthentication } from '#lib/admin/portable-connectors/domain/http-authentication.js';
 import { portableRevisionReportSchema } from '#lib/admin/portable-connectors/domain/revision.js';
 import type { PortableConnectorRuntime, PortableConnectorTools, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
-import { appliedRevision, availableRevision, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
+import { appliedRevision, availableRevision, revisionDependencies, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableRow, type UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
 import { AddConnectorState } from '../connectors/add-connector-state.svelte.js';
@@ -281,6 +281,66 @@ test('stages both steps and saves configuration and authentication together', as
   expect(button('Publish')).toBeDefined();
   expect(getRuntime).toHaveBeenCalledTimes(2);
   expect(navigate).not.toHaveBeenCalled();
+});
+
+test('removes unavailable OAuth2 credentials without first replacing them', async (): Promise<void> => {
+  const target = {
+    ...httpAuthentication.targets[0], authentication_requirement: 'oauth2' as const, authentication: null,
+    credentials_unavailable: true as const
+  };
+  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
+    .mockResolvedValueOnce({ ...httpAuthentication, targets: [target] }).mockResolvedValue(httpAuthentication);
+  const removeHttpAuthentication = vi.fn<PortableConnectors['removeHttpAuthentication']>().mockResolvedValue(undefined);
+  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', { getHttpAuthentication, removeHttpAuthentication });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  await openConfiguration();
+  expect(element('dialog').textContent).toContain('Stored credentials unavailable');
+  press('Remove');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(removeHttpAuthentication).toHaveBeenCalledExactlyOnceWith(
+    selected.id, 'tracker', activeRevision, expect.any(AbortSignal)
+  ));
+});
+
+test('reviews stored OAuth2 metadata and requires fresh credentials after a provider change', async (): Promise<void> => {
+  const target = {
+    ...httpAuthentication.targets[0], authentication_requirement: 'oauth2' as const, scopes: ['read'],
+    authentication: { origin: httpOrigin, authentication_type: 'oauth2' as const,
+      token_endpoint: 'https://old.example/token', scopes: ['read', 'write'] }
+  };
+  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
+    .mockResolvedValue({ ...httpAuthentication, targets: [target] });
+  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockResolvedValue(undefined);
+  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', { getHttpAuthentication, saveHttpAuthentication });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  await openConfiguration();
+  const endpoint = 'dialog input[name="token_endpoint"]';
+  const client = 'dialog input[name="client_id"]';
+  const secret = 'dialog input[name="client_secret"]';
+  expect(element<HTMLInputElement>(endpoint).value).toBe(target.authentication.token_endpoint);
+  expect(element<HTMLInputElement>('dialog input[name="scopes"]').value).toBe('read write');
+  expect(element<HTMLInputElement>(client).value).toBe('');
+  expect(element<HTMLInputElement>(secret).type).toBe('password');
+  expect(button('Save configuration')?.disabled).toBe(true);
+  fill(client, 'old');
+  fill(secret, 'discard');
+  await tick();
+  fill(endpoint, 'https://new.example/token');
+  await tick();
+  expect(element<HTMLInputElement>(client).value).toBe('');
+  expect(element<HTMLInputElement>(secret).value).toBe('');
+  expect(button('Save configuration')?.disabled).toBe(true);
+  fill(client, 'fresh');
+  fill(secret, 'replacement');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('HTTP authentication saved.'));
+  expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
+    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'oauth2',
+    scopes: ['read', 'write'], token_endpoint: 'https://new.example/token', client_id: 'fresh', client_secret: 'replacement'
+  }, expect.any(AbortSignal));
+  expect(element<HTMLInputElement>(secret).value).toBe('');
 });
 
 test('rotates all mapped tokens together without reusing drafts after origin changes or removal', async (): Promise<void> => {
@@ -1497,6 +1557,7 @@ test('shows blocker explanations in unsupported panes and never offers an apply 
     getRevisionStatus: async () => availableRevision, applyRevision,
     inspectRevision: async () => ({
       ...revisionReport,
+      dependencies: revisionDependencies,
       tools: { added: ['replacement'], removed: ['obsolete'], changed: [] },
       configuration: { schema_changed: true, saved_configuration: 'rejected' },
       blockers: [{ code: 'operation_set_changed' }, { code: 'ask_policy', operation_name: 'lookup_record' }]
@@ -1510,9 +1571,97 @@ test('shows blocker explanations in unsupported panes and never offers an apply 
   press('Prompts');
   await tick();
   expect(document.body.textContent).toContain('This tool uses the Ask invocation policy.');
+  expect(document.querySelector('dialog input')).toBeNull();
   expect(document.body.textContent).toContain('the saved values cannot be retained unchanged');
   expect(button('Apply revision')).toBeUndefined();
   expect(applyRevision).not.toHaveBeenCalled();
+});
+
+test('warns when named operations give way to unrestricted relative GET and JSON POST requests', async (): Promise<void> => {
+  const dependencies = { ...revisionDependencies, raw_http: true, operations: revisionDependencies.operations.filter((op) => !op.after) };
+  show(() => Promise.resolve(toolsResponse), 'tools', {
+    getRevisionStatus: () => Promise.resolve(availableRevision),
+    inspectRevision: () => Promise.resolve({ ...revisionReport, dependencies })
+  });
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('GET and JSON POST requests to any relative path'));
+  expect(document.body.textContent).toContain('Removed HTTP operation: list_items');
+});
+
+test('displays retained OAuth2 approval separately from author scopes without credential fields', async (): Promise<void> => {
+  const targets = [{
+    target_id: 'search', description: 'Search', action: 'retain' as const, origin: httpOrigin, token_headers: {},
+    authentication: 'oauth2' as const, scopes: ['read'], authentication_type: 'oauth2' as const,
+    token_endpoint: 'https://issuer.example/token', approved_scopes: ['read', 'write']
+  }];
+  show(() => Promise.resolve(toolsResponse), 'tools', {
+    getRevisionStatus: () => Promise.resolve(availableRevision),
+    inspectRevision: () => Promise.resolve({ ...revisionReport, dependencies: { ...revisionDependencies, targets } })
+  });
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Approved scopes: read write'));
+  expect(document.body.textContent).toContain('Required scopes: read');
+  expect(document.body.textContent).toContain('Token endpoint: https://issuer.example/token');
+  expect(document.querySelector('dialog input[name="client_secret"]')).toBeNull();
+});
+
+test('applies only fresh credentials for configured targets and discards them after a failed write without replay', async (): Promise<void> => {
+  const applyRevision = vi.fn<PortableConnectors['applyRevision']>().mockRejectedValue(new HttpError(409, 'Conflict', {
+    detail: { code: 'portable_revision_apply_state_changed', message: 'secret-key' }
+  }));
+  show(() => Promise.resolve(toolsResponse), 'tools', {
+    getRevisionStatus: () => Promise.resolve(availableRevision), applyRevision,
+    inspectRevision: () => Promise.resolve({ ...revisionReport, dependencies: revisionDependencies })
+  });
+  await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
+  press('Review update');
+  await afterPendingUpdates(() => expect(button('Apply revision')?.disabled).toBe(true));
+  const review = element('dialog[open]');
+  for (const text of [
+    'Added HTTP operation: create_item', 'Changed HTTP operation: read_item', 'Removed HTTP operation: list_items',
+    'Before: GET tracker/items/{id}', 'After: DELETE tracker/items/{id}',
+    'Retain search', 'Current: https://search.example · Bearer token', 'Remove archive', 'Current: https://old.example · No authentication',
+    'Configure project', 'Previous: https://previous.example · Bearer token'
+  ]) expect(review.textContent).toContain(text);
+  expect(review.querySelectorAll('input[name="origin"]')).toHaveLength(2);
+  const project = 'dialog input[id$="-project-origin"]';
+  const key = 'dialog input[name="header_tokens.key"]';
+  expect(element<HTMLInputElement>(project).value).toBe('');
+  expect(element<HTMLInputElement>(key).readOnly).toBe(true);
+  fill(project, 'https://project.example');
+  fill('dialog input[id$="-tracker-origin"]', httpOrigin);
+  await chooseBearer();
+  fill('dialog input[name="bearer_token"]', 'fresh-bearer');
+  const token = fill(key, 'discard');
+  await tick();
+  expect(token.type).toBe('password');
+  fill(project, 'https://new.example/');
+  await tick();
+  expect(token.value).toBe('');
+  fill(key, 'secret-key');
+  await tick();
+  expect(button('Apply revision')?.disabled).toBe(true);
+  fill('dialog input[name="header_tokens.client"]', 'client-id');
+  await tick();
+  press('Apply revision');
+  await tick();
+  expect(review.textContent).not.toContain('secret-key');
+  press('Apply update');
+  await afterPendingUpdates(() => expect(document.body.textContent).toContain('Inspect the current revision again'));
+  expect(document.body.textContent).not.toContain('secret-key');
+  expect(document.querySelector('dialog')).toBeNull();
+  press('Review update');
+  await afterPendingUpdates(() => expect(element<HTMLInputElement>(key).value).toBe(''));
+  expect(button('Apply revision')?.disabled).toBe(true);
+  expect(applyRevision).toHaveBeenCalledExactlyOnceWith(selected.id, {
+    ...revisionPair, review_id: revisionDependencies.review_id,
+    http_authentication: {
+      project: { origin: 'https://new.example', authentication_type: 'header_token', header_tokens: { key: 'secret-key', client: 'client-id' } },
+      tracker: { origin: httpOrigin, authentication_type: 'bearer', bearer_token: 'fresh-bearer' }
+    }
+  }, expect.any(AbortSignal));
 });
 
 test('cancels without writing, then upgrades once and rebases live data and staged tool changes in place', async (): Promise<void> => {

@@ -37,7 +37,7 @@ from umbod.core.connectors.portable.managed.revision_application_store import (
 from umbod.core.connectors.portable.managed.revision_inspection import (
     CheckedRevisionPair, PortableRevisionInspection, RevisionInspectionFailure,
 )
-from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReview, RevisionStatusReader
+from umbod.core.connectors.portable.managed.revision_review import PortableRevisionReview, RevisionReviewReader, RevisionStatusReader
 from umbod.core.diagnostics import (
     ApplicationFailure, ApplicationFailureKind, NoFailureContext, report_optional_application_failure,
 )
@@ -182,14 +182,16 @@ def get_portable_revision_authoring(_author: PortableApplyAuthor, settings: Syst
 PortableRevisionAuthoringAccess = Annotated[PortableRevisionAuthoring, Depends(get_portable_revision_authoring)]
 
 
-def get_portable_revision_status_reader(
+def get_portable_revision_review_store(
     _author: PortableApplyAuthor,
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
-) -> RevisionStatusReader:
-    return DatabaseRevisionReviewStore(factories.persistence_runtime.database)
+    database: PortableCatalogDatabase,
+    http_authentication: PortableHttpAuthenticationAccess,
+) -> DatabaseRevisionReviewStore:
+    return DatabaseRevisionReviewStore(database, http_authentication)
 
 
-PortableRevisionStatusAccess = Annotated[RevisionStatusReader, Depends(get_portable_revision_status_reader)]
+PortableRevisionStatusAccess = Annotated[RevisionStatusReader, Depends(get_portable_revision_review_store)]
+PortableRevisionReviewReader = Annotated[RevisionReviewReader, Depends(get_portable_revision_review_store)]
 
 
 def _portable_revision_runtime(request: Request) -> AdminPortableRuntime:
@@ -231,13 +233,11 @@ class DeferredPortableRevisionInspection:
 def get_portable_revision_review(
     request: Request,
     authoring: PortableRevisionAuthoringAccess,
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+    database: PortableCatalogDatabase,
+    store: PortableRevisionReviewReader,
     failures: PortableApplicationFailures,
 ) -> PortableRevisionReview:
-    database = factories.persistence_runtime.database
-    return PortableRevisionReview(
-        DatabaseRevisionReviewStore(database), DeferredPortableRevisionInspection(database, request, failures), authoring.enabled,
-    )
+    return PortableRevisionReview(store, DeferredPortableRevisionInspection(database, request, failures), authoring.enabled)
 
 
 PortableRevisionReviewAccess = Annotated[PortableRevisionReview, Depends(get_portable_revision_review)]
@@ -246,15 +246,16 @@ PortableRevisionReviewAccess = Annotated[PortableRevisionReview, Depends(get_por
 async def get_portable_revision_application(
     request: Request,
     authoring: PortableRevisionAuthoringAccess,
-    factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
+    database: PortableCatalogDatabase,
+    http_authentication: PortableHttpAuthenticationAccess,
     failures: PortableApplicationFailures,
 ) -> PortableRevisionApplication:
     if not await authoring.enabled():
         raise RevisionApplyError(RevisionApplyErrorCode.DRAFTS_DISABLED)
     runtime = _portable_revision_runtime(request)
-    database = factories.persistence_runtime.database
     return PortableRevisionApplication(
-        DatabaseRevisionApplicationStore(database), await _open_revision_inspection(database, runtime, failures), runtime,
+        DatabaseRevisionApplicationStore(database, http_authentication),
+        await _open_revision_inspection(database, runtime, failures), runtime,
     )
 
 

@@ -6,7 +6,7 @@
 
   let { state, reload, disabled }: { state: PortableHttpAuthenticationState; reload: () => Promise<void>; disabled: boolean } = $props();
   const id = $props.id();
-  const storedLabels = { none: 'No authentication', bearer: 'Bearer token stored', header_token: 'Header token stored' };
+  const storedLabels = { none: 'No authentication', bearer: 'Bearer token stored', oauth2: 'OAuth2 credentials stored', header_token: 'Header token stored' };
 </script>
 
 <div class="targets">
@@ -22,18 +22,22 @@
       <section aria-labelledby={targetId}>
         <div class="row">
           <h4 id={targetId}>{target.id}</h4>
-          <span>{target.remove ? 'Will be removed' : target.storedAuthenticationType ? storedLabels[target.storedAuthenticationType] : 'Not configured'}</span>
+          {#if target.unavailable && !target.remove}
+            <span class="error">Stored credentials unavailable</span>
+          {:else}
+            <span>{target.remove ? 'Will be removed' : target.stored ? storedLabels[target.stored.authentication_type] : 'Not configured'}</span>
+          {/if}
         </div>
         <p>{target.description}</p>
         {#if !target.remove}
-          <PortableHttpDestinationFields id={targetId} origin={target.origin} originInvalid={target.originInvalid}
-            authenticationType={target.authenticationType} {disabled}
-            changeOrigin={(value: string): void => state.changeOrigin(target.id, value)}
-            changeAuthentication={(value: string): void => state.changeAuthenticationType(target.id, value)} />
-          <PortableHttpTokenFields id={targetId} fields={target.fields} required={target.tokenRequired}
-            readonly={disabled} change={(slot: string, value: string): void => state.changeToken(target.id, slot, value)} />
+          {@const draft = target.input}
+          <PortableHttpDestinationFields id={targetId} origin={draft.origin} originInvalid={draft.originInvalid}
+            authenticationType={draft.authenticationType} allowed={draft.allowed} requirement={draft.requirements.authentication} {disabled}
+            changeOrigin={draft.changeOrigin} changeAuthentication={draft.changeAuthentication} />
+          <PortableHttpTokenFields id={targetId} {draft} required={target.tokenRequired}
+            readonly={disabled || !draft.destination} />
         {/if}
-        {#if target.storedAuthenticationType}
+        {#if target.stored || target.unavailable}
           <div class="actions">
             <Button variant={target.remove ? 'secondary' : 'danger'} size="compact" {disabled}
               onclick={() => state.toggleRemoval(target.id)}>{target.remove ? 'Undo removal' : 'Remove'}</Button>

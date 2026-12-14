@@ -88,7 +88,7 @@ async def prepare_portable_bundle(
     source = bundle.source
     prepared = await runtime.prepare(source.source)
     manifest = prepared.manifest
-    expected_targets = {target.target_id: target.description for target in bundle.http_targets}
+    expected_targets = {target.target_id: target.manifest_entry() for target in bundle.http_targets}
     if (
         manifest["manifest_version"] != 2
         or manifest["http_targets"] != expected_targets

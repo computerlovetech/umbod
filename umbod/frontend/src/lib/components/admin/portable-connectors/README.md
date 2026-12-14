@@ -26,7 +26,8 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 
 - [Revision controls](./PortableConnectorRevisions.svelte) — Shows the live revision and opens the review drawer over the retained workspace. Restores focus on dismissal.
 - [Revision comparison](./PortableConnectorRevisionReview.svelte) — Shows exact-pair tool changes, configuration retention, and blockers inside the review drawer.
+- [HTTP dependency review](./PortableRevisionDependencies.svelte) — Shows operation changes, raw access, retained and removed destinations, and fresh connection forms.
 - [Revision ID display](./PortableRevisionId.svelte) — Displays short identifiers with full values accessible.
-- [Revision state](./portable-revision-state.svelte.ts) — Owns the inspected pair, apply acknowledgment, and recovery after stale or unconfirmed outcomes.
+- [Revision state](./portable-revision-state.svelte.ts) — Owns the inspected pair, review-scoped HTTP drafts, apply acknowledgment and recovery after stale or unconfirmed outcomes.
 - [Revision feedback](./portable-revision-feedback.ts) — Maps revision failures, configuration verdicts, and blocker codes to safe text.
 - [Revision state tests](./portable-revision-state.test.ts) — Covers obsolete responses, interlocks, receipt validation, stale state, and recovery.

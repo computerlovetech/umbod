@@ -27,6 +27,10 @@ async def json_object(request: Request, maximum_bytes: int, *, too_large_code: s
     body = await read_bounded_body(request, maximum_bytes)
     if isinstance(body, RequestTooLarge):
         raise HTTPException(422, detail={"code": too_large_code})
+    return decode_json_object(body)
+
+
+def decode_json_object(body: bytes) -> object:
     return json.loads(
         body.decode("utf-8"),
         object_pairs_hook=_unique_fields,

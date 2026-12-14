@@ -26,7 +26,7 @@ from ..managed.catalog import check_configuration
 from ..managed.catalog_models import SavedConfiguration, UnsavedConfiguration
 from ..managed.configuration_schema import MAX_HTTP_TARGETS, UnsupportedManagedConfiguration, pinned_configuration_fields
 from ..managed.http_authentication import (
-    PortableHttpAuthentication, PortableHttpAuthenticationError, PortableHttpAuthenticationMetadata,
+    PortableHttpAuthentication, PortableHttpAuthenticationError,
     PortableHttpAuthenticationSnapshot, accepts_authentication, accepts_credentials,
 )
 from ..managed.pinned_source import PinnedPortableSourceUnavailable, read_managed_connector
@@ -38,7 +38,7 @@ from ..managed.schema import (
     GENERATION_CONNECTOR, GENERATION_REVISION, GENERATION_TARGET, HTTP_BINDING_GENERATIONS, ManagedHttpTargetKey,
 )
 from .models import (
-    AttentionReason, HttpTargetProposal, HttpTargetReview, NeedsAttention, PrepareHttpSetup, Ready, SetupFailure, SetupResult, WaitingForUser,
+    AttentionReason, HttpTargetProposal, HttpTargetReview, NeedsAttention, PrepareHttpSetup, ProposedAuthentication, Ready, SetupFailure, SetupResult, WaitingForUser,
 )
 from .ports import SetupBindings
 from .schema import (
@@ -82,8 +82,8 @@ def _target(connector_id: UUID, revision_id: UUID, target_id: str) -> ManagedHtt
     return ManagedHttpTargetKey(connector_id=str(connector_id), revision_id=str(revision_id), target_id=target_id)
 
 
-def _proposal(target: HttpTargetProposal) -> PortableHttpAuthenticationMetadata:
-    return PortableHttpAuthenticationMetadata(origin=target.origin, authentication_type=target.authentication_type)
+def _proposal(target: HttpTargetProposal) -> ProposedAuthentication:
+    return ProposedAuthentication(origin=target.origin, authentication_type=target.authentication_type)
 
 
 def _fingerprint(command: PrepareHttpSetup) -> str:
@@ -153,7 +153,7 @@ class HttpSetupService:
         approved = dict(authentications)
         if approved.keys() != {item.target_id for item in review.http_targets}:
             return SetupFailure("ineligible")
-        if any(not accepts_credentials(item.token_headers, approved[item.target_id]) for item in review.http_targets):
+        if any(not accepts_credentials(item, approved[item.target_id]) for item in review.http_targets):
             return SetupFailure("ineligible")
         checked = check_configuration(review.configuration_fields, configuration)
         if not isinstance(checked, SavedConfiguration):
@@ -256,7 +256,7 @@ class HttpSetupService:
         for item in current.http_targets:
             key = _target(current.connector_id, current.active_revision_id, item.target_id)
             versions[item.target_id] = await self._bindings.save_in_session(
-                session, key, approval.authentications[item.target_id], item.token_headers,
+                session, key, approval.authentications[item.target_id], item,
             )
         saved = Saved(kind="saved", versions=versions, configuration_generation=generation)
         await _save(session, _close(row, saved, now))
@@ -322,7 +322,7 @@ async def _review_targets(
     reviews = []
     for item in state.targets:
         target_id = item.target_id
-        if target_id not in declarations or not accepts_authentication(declarations[target_id].token_headers, item.authentication_type):
+        if target_id not in declarations or not accepts_authentication(declarations[target_id], item.authentication_type):
             return "connector_unavailable"
         if (target_id in snapshot.configured) != (item.action == "replace"):
             return "binding_changed"
@@ -330,7 +330,7 @@ async def _review_targets(
         if await _generation(session, key) != item.generation:
             return "binding_changed"
         reviews.append(HttpTargetReview(
-            target_id, declarations[target_id].description, declarations[target_id].token_headers,
-            item.origin, item.authentication_type, item.action,
+            **declarations[target_id].model_dump(),
+            origin=item.origin, authentication_type=item.authentication_type, action=item.action,
         ))
     return tuple(reviews)

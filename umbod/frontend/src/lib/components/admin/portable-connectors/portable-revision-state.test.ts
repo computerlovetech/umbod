@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import {
-  appliedRevision, availableRevision, revisionPair, revisionReceipt, revisionReport, submittedConnector, unconfiguredConnector
+  appliedRevision, availableRevision, revisionDependencies, revisionPair, revisionReceipt, revisionReport, submittedConnector, unconfiguredConnector
 } from '#lib/admin/portable-connectors/fixtures.test-support.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableRow } from '#lib/admin/unified-connectors.js';
@@ -70,6 +70,80 @@ test('superseded status reads cannot restore an obsolete candidate', async (): P
   expect(api.getRevisionStatus.mock.calls[0]?.[1].aborted).toBe(true);
   expect(state.activeRevisionId).toBe(appliedRevision.active_revision_id);
   expect(state.canInspect).toBe(false);
+});
+
+test('requires fresh OAuth2 credentials and all required scopes for revision approval', async (): Promise<void> => {
+  const { state, api } = fixture();
+  const targets = [{
+    target_id: 'tracker', description: 'Records', action: 'configure' as const, origin: null, authentication_type: null,
+    token_headers: {}, authentication: 'oauth2' as const, scopes: ['read']
+  }];
+  api.inspectRevision.mockResolvedValue({ ...revisionReport, dependencies: { ...revisionDependencies, targets } });
+  await state.reload();
+  await state.inspect();
+  if (state.inspection?.phase !== 'reviewed') throw new Error('Missing inspection');
+  const draft = state.inspection.drafts.get('tracker');
+  if (!draft) throw new Error('Missing configuration');
+  draft.changeAuthentication('none');
+  expect(draft.authenticationType).toBe('oauth2');
+  draft.changeOrigin('https://tracker.example');
+  draft.changeOAuth('token_endpoint', 'https://provider.example/token');
+  draft.changeOAuth('client_id', 'client');
+  draft.changeOAuth('client_secret', 'secret');
+  draft.changeOAuth('scopes', 'write');
+  expect(state.canConfirm).toBe(false);
+  draft.changeOAuth('scopes', 'read write');
+  state.openConfirmation();
+  await state.confirm();
+  expect(api.applyRevision).toHaveBeenCalledExactlyOnceWith(connectorId, {
+    ...revisionPair, review_id: revisionDependencies.review_id, http_authentication: {
+      tracker: { origin: 'https://tracker.example', authentication_type: 'oauth2', client_id: 'client', client_secret: 'secret',
+        token_endpoint: 'https://provider.example/token', scopes: ['read', 'write'] }
+    }
+  }, expect.any(AbortSignal));
+  expect(draft.oauth.client_secret).toBe('');
+  expect(draft.oauth.client_id).toBe('');
+});
+
+test('retained and removed targets bind apply to the review without resending credentials', async (): Promise<void> => {
+  const { state, api } = fixture();
+  const targets = revisionDependencies.targets.filter(({ action }) => action !== 'configure');
+  api.inspectRevision.mockResolvedValue({ ...revisionReport, dependencies: { ...revisionDependencies, targets } });
+  await prepare(state);
+  await state.confirm();
+  expect(api.applyRevision).toHaveBeenCalledExactlyOnceWith(connectorId, {
+    ...revisionPair, review_id: revisionDependencies.review_id, http_authentication: {}
+  }, expect.any(AbortSignal));
+});
+
+test.each(['close', 'stale', 'denied', 'dispose'])('clears entered credentials on %s and fences old approvals', async (reason): Promise<void> => {
+  const { state, api } = fixture();
+  const targets = revisionDependencies.targets.filter(({ target_id }) => target_id === 'tracker');
+  api.inspectRevision.mockResolvedValue({ ...revisionReport, dependencies: { ...revisionDependencies, targets } });
+  await state.reload();
+  await state.inspect();
+  if (state.inspection?.phase !== 'reviewed') throw new Error('Missing inspection');
+  const draft = state.inspection.drafts.get('tracker');
+  if (!draft) throw new Error('Missing configuration');
+  draft.changeOrigin('https://tracker.example');
+  draft.changeAuthentication('bearer');
+  draft.changeToken('bearer_token', 'secret');
+  state.openConfirmation();
+  expect(state.confirmation).toEqual(revisionPair);
+  if (reason === 'dispose') state.dispose();
+  if (reason === 'close') {
+    state.closeReview();
+    await state.inspect();
+    expect(state.canConfirm).toBe(false);
+  }
+  if (reason === 'stale' || reason === 'denied') {
+    if (reason === 'stale') api.getRevisionStatus.mockResolvedValue(appliedRevision);
+    else api.getRevisionStatus.mockRejectedValue(new HttpError(403, 'Denied', {}));
+    await state.reload();
+  }
+  expect(draft.fields[0].value).toBe('');
+  await state.confirm();
+  expect(api.applyRevision).not.toHaveBeenCalled();
 });
 
 test('a same-pair status refresh retains review, but a different head requires fresh inspection', async (): Promise<void> => {

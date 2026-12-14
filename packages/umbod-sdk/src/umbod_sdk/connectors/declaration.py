@@ -94,7 +94,7 @@ class Connector:
             raise ValueError("portable connector requires at least one tool")
         manifest: dict[str, Any] = {
             "manifest_version": 2,
-            "http_targets": dict(self._http_targets),
+            "http_targets": normalize_http_targets(self._http_targets),
             "connector_id": self.id,
             "display_name": self.name,
             "description": self.description,
@@ -111,16 +111,47 @@ class Connector:
         return self._handlers[handler_id]
 
 
-def normalize_http_targets(value: object) -> dict[str, str]:
+def normalize_oauth_scopes(value: object) -> list[str]:
+    if not isinstance(value, list) or len(value) > 32:
+        raise ValueError("HTTP target scopes must be a list of at most 32 strings")
+    allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:/-"
+    for scope in value:
+        if not isinstance(scope, str) or not 1 <= len(scope) <= 128 or any(c not in allowed for c in scope):
+            raise ValueError("Invalid HTTP target OAuth scope")
+    if len(set(value)) != len(value):
+        raise ValueError("HTTP target scopes must be unique")
+    return sorted(value)
+
+
+def _normalize_http_target(value: object) -> str | dict[str, Any]:
+    target = {"description": value} if isinstance(value, str) else value
+    if not isinstance(target, dict) or set(target) - {"description", "authentication", "scopes"}:
+        raise ValueError("Invalid HTTP target declaration")
+    description = target.get("description")
+    if not isinstance(description, str) or not description.strip() or len(description) > 256:
+        raise ValueError("HTTP target description must be nonblank and at most 256 characters")
+    authentication = target.get("authentication")
+    if "scopes" in target and authentication != "oauth2":
+        raise ValueError("HTTP target scopes require oauth2 authentication")
+    if "authentication" not in target:
+        return description.strip()
+    if authentication not in ("none", "bearer", "oauth2"):
+        raise ValueError("Invalid HTTP target authentication")
+    declaration = {"description": description.strip(), "authentication": authentication}
+    scopes = normalize_oauth_scopes(target.get("scopes", []))
+    if scopes:
+        declaration["scopes"] = scopes
+    return declaration
+
+
+def normalize_http_targets(value: object) -> dict[str, str | dict[str, Any]]:
     if not isinstance(value, dict) or len(value) > 16:
         raise ValueError("http_targets must be an object with at most 16 targets")
-    targets: dict[str, str] = {}
+    targets: dict[str, str | dict[str, Any]] = {}
     for target_id, description in value.items():
         if not is_http_target_id(target_id):
             raise ValueError("HTTP target ID must match [a-z][a-z0-9_]{0,63}")
-        if not isinstance(description, str) or not description.strip() or len(description) > 256:
-            raise ValueError("HTTP target description must be nonblank and at most 256 characters")
-        targets[target_id] = description.strip()
+        targets[target_id] = _normalize_http_target(description)
     return targets
 
 

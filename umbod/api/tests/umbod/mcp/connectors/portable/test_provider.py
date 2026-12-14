@@ -964,6 +964,23 @@ async def test_error_shaped_portable_json_remains_a_successful_domain_result(
     assert "Retry advice: not_needed." in str(result.content)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exposure", ["direct", "deferred"])
+async def test_portable_download_remains_ordinary_tool_json(
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"],
+) -> None:
+    payload: dict[str, JsonValue] = {"kind": "binary", "value": "AAH/", "media_type": "application/pdf", "size": 3}
+    async with _session(monkeypatch, "exact", exposure=exposure) as session:
+        session.guest.results["hallo_world"] = payload
+        name, arguments = _tool_call(session, exposure, "hallo_world", {})
+        result = await session.client.call_tool(name, arguments)
+
+    assert not result.is_error
+    assert result.structured_content == {"result": payload}
+    assert all(isinstance(item, mt.TextContent) for item in result.content)
+    assert "AAH/" in str(result.content)
+
+
 def _assert_unknown_failure(result: mt.CallToolResult, code: str) -> None:
     assert result.is_error
     assert result.structured_content is None
@@ -1088,7 +1105,11 @@ async def test_policy_change_during_preparation_prevents_portable_dispatch(monke
 
 
 async def _switch_ready_pin(session: _Session) -> None:
-    store = DatabaseRevisionApplicationStore(session.database)
+    store = DatabaseRevisionApplicationStore(
+        session.database, DatabasePortableHttpAuthenticationStore(
+            session.database, AuthenticatedTextCipher(_HTTP_SECRET), bearer_encryption_available=True,
+        ),
+    )
     current = await store.read_snapshot(session.connector_id)
     active = current.active_pin
     candidate = await PortableConnectorDrafts(DatabaseDraftStore(session.database)).save_revision(
@@ -1101,7 +1122,7 @@ async def _switch_ready_pin(session: _Session) -> None:
         InactiveConnectorSnapshot(
             current.declared_connector_id, "New greeting", "Greets the caller", json_snapshot(_SCHEMA),
             current.tools, "New greeting capability",
-        ),
+        ), {},
     ))
 
 

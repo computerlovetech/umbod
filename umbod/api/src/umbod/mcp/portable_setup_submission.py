@@ -6,7 +6,7 @@ from mcp.types import TextContent
 from pydantic import Field, TypeAdapter
 
 from umbod.core.administrator.models import PortableConnectorId
-from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt
+from umbod.core.connectors.portable.managed.models import ManagedConnectorReceipt, ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.setup import SetupFailure
 from umbod.core.connectors.portable.setup.inspection import inspect_portable_setup
 from umbod.core.identity.portable import portable_permission_id
@@ -21,6 +21,7 @@ class SubmissionOutput(TypedDict):
     revision_id: Annotated[UUID, Field(description="Submitted revision from the historical receipt. This is not a read of the active pin.")]
     status: Literal["inactive"]
     active_revision_id: NotRequired[Annotated[UUID, Field(description="Current active revision at the time of this response. Omitted when there are no HTTP targets or current state cannot be read.")]]
+    http_targets: NotRequired[tuple[ManagedHttpTargetDeclaration, ...]]
     eligible_target_ids: NotRequired[Annotated[list[Annotated[str, Field(pattern=TARGET_ID_PATTERN)]], Field(description="Declared, unconfigured targets on an unpublished connector. Omitted when there are no HTTP targets or current state cannot be read.")]]
 
 
@@ -39,6 +40,7 @@ def submission_presentation(database: Database) -> SubmissionPresentation:
             guidance = "Use connector_inspect_setup with inspect_existing for the current active_revision_id and settings before preparing a settings-only review."
         else:
             projection["active_revision_id"] = snapshot.active_revision_id
+            projection["http_targets"] = snapshot.http_targets
             projection["eligible_target_ids"] = list(snapshot.eligible_target_ids)
             targets = ", ".join(projection["eligible_target_ids"]) or "none"
             guidance = (
@@ -53,5 +55,5 @@ def submission_presentation(database: Database) -> SubmissionPresentation:
 
     return SubmissionPresentation(
         render=render, output_schema=_OUTPUT.json_schema(),
-        description_suffix=" Use connector_inspect_setup for current fields and revision. For connectors with HTTP targets the response also reads the current active_revision_id and eligible_target_ids for connector_prepare_setup operation configure, when available. Do not substitute the historical revision_id or the draft head.",
+        description_suffix=" Use connector_inspect_setup for current fields and revision. For connectors with HTTP targets the response also reads the current active_revision_id, http_targets and eligible_target_ids for connector_prepare_setup operation configure, when available. Do not substitute the historical revision_id or the draft head.",
     )

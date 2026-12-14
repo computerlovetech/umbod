@@ -4,6 +4,7 @@ from functools import partial
 from uuid import UUID
 
 from umbod.core.identity.portable import portable_permission_id
+from umbod.core.system_settings.store import portable_authoring_disabled_in_session
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import read_effective_connector_invocation_policy
 from umbod.core.persistence import (
@@ -17,17 +18,22 @@ from umbod.core.publishing.stores.schema import (
 from ..drafts import DraftReceipt
 from ..drafts.queries import DraftReadFailure, find_shared_draft
 from .catalog_models import ManagedToolInventoryAvailable
-from .evidence import authored_description_row, read_authored_description, read_tool_inventory
+from .evidence import authored_description_row, read_authored_description, read_tool_inventory, tool_catalog_row
+from .http_authentication import PortableHttpAuthenticationError, PortableHttpAuthorizationUnavailable
+from .http_authentication_store import DatabasePortableHttpAuthenticationStore
+from .revision_http_store import binding_generations, install_revision_http
 from .pinned_source import (
     EffectivePortablePin,
+    PinnedPortableHttpTargets,
     PinnedPortableSource,
+    read_http_targets,
     _InvalidPinIdentity,
     find_effective_pin_metadata,
     find_managed_connector,
     find_pinned_revision,
 )
 from .readiness_ports import SavedConfigurationGeneration
-from .readiness_store import emit_discovery_change, install_ready_generation
+from .readiness_store import emit_provider_change, install_ready_generation
 from .revision_application import PreparedRevisionSwitch, RevisionApplyError, RevisionApplyErrorCode, RevisionApplySnapshot
 from .revision_review import CandidateAvailability, PortableRevisionStatus, RevisionReviewSnapshot
 from .schema import (
@@ -45,8 +51,6 @@ from .schema import (
     ManagedConnectorKey,
     ManagedConnectorRow,
     ManagedToolCatalogKey,
-    ManagedToolCatalogRow,
-    ManagedToolDescriptions,
 )
 
 
@@ -74,18 +78,21 @@ async def _read_revision[T](
 
 
 class DatabaseRevisionApplicationStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, http_store: DatabasePortableHttpAuthenticationStore) -> None:
         self._database = database
+        self._http_store = http_store
 
     async def read_snapshot(self, connector_id: UUID) -> RevisionApplySnapshot:
-        return await _read_revision(self._database, connector_id, _find_application_snapshot)
+        return await _read_revision(self._database, connector_id, partial(_find_application_snapshot, http_store=self._http_store))
 
     async def switch(self, revision: PreparedRevisionSwitch) -> None:
         connector_id = revision.previous.connector_id
         write_started = False
         try:
             async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-                managed, current = _require_revision_read(await _find_snapshot_metadata(session, connector_id))
+                if await portable_authoring_disabled_in_session(session):
+                    raise RevisionApplyError(RevisionApplyErrorCode.DRAFTS_DISABLED)
+                managed, current = _require_revision_read(await _find_snapshot_metadata(session, connector_id, self._http_store))
                 if not await _pinned_revision_available(session, current.active_pin.revision):
                     raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
                 if current.active_pin != revision.previous.active_pin:
@@ -95,9 +102,18 @@ class DatabaseRevisionApplicationStore:
                 await _verify_switch(session, current, revision)
                 write_started = True
                 await _write_switch(session, managed, revision)
+                await install_revision_http(
+                    session, self._http_store, connector_id, current.authentication, revision.candidate.revision.revision_id,
+                    revision.catalog.http_targets, revision.http_authentication,
+                )
                 await install_ready_generation(session, connector_id)
-                await emit_discovery_change(session, connector_id)
-        except (PersistenceDecodingError, _InvalidPinIdentity):
+                retained_targets = {target.target_id for target in revision.catalog.http_targets}
+                await emit_provider_change(
+                    session, connector_id,
+                    providers=((key, value.authentication_type) for key, value in revision.http_authentication.items()),
+                    revoked=tuple(sorted(current.authentication.configured.keys() - retained_targets)),
+                )
+        except (PersistenceDecodingError, _InvalidPinIdentity, PortableHttpAuthorizationUnavailable, PortableHttpAuthenticationError):
             failure = RevisionApplyErrorCode.UNAVAILABLE
         except (PersistenceBusyError, PersistenceOperationError):
             failure = RevisionApplyErrorCode.WRITE_UNCONFIRMED if write_started else RevisionApplyErrorCode.UNAVAILABLE
@@ -107,14 +123,15 @@ class DatabaseRevisionApplicationStore:
 
 
 class DatabaseRevisionReviewStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, http_store: DatabasePortableHttpAuthenticationStore) -> None:
         self._database = database
+        self._http_store = http_store
 
     async def read_status(self, connector_id: UUID, *, authoring_enabled: bool) -> PortableRevisionStatus:
         return await _read_revision(self._database, connector_id, partial(_find_status, authoring_enabled=authoring_enabled))
 
     async def read_review_snapshot(self, connector_id: UUID) -> RevisionReviewSnapshot:
-        return await _read_revision(self._database, connector_id, _find_review_snapshot)
+        return await _read_revision(self._database, connector_id, partial(_find_review_snapshot, http_store=self._http_store))
 
 
 async def _find_status(
@@ -159,9 +176,9 @@ async def _read_publication(session: ReadSession, connector_id: UUID) -> Publica
 
 
 async def _find_application_snapshot(
-    session: ReadSession, connector_id: UUID,
+    session: ReadSession, connector_id: UUID, *, http_store: DatabasePortableHttpAuthenticationStore,
 ) -> RevisionApplySnapshot | _RevisionReadFailure:
-    result = await _find_snapshot_metadata(session, connector_id)
+    result = await _find_snapshot_metadata(session, connector_id, http_store)
     if isinstance(result, _RevisionReadFailure):
         return result
     _, snapshot = result
@@ -178,21 +195,21 @@ async def _pinned_revision_available(session: ReadSession, receipt: DraftReceipt
 
 
 async def _find_review_snapshot(
-    session: ReadSession, connector_id: UUID,
+    session: ReadSession, connector_id: UUID, *, http_store: DatabasePortableHttpAuthenticationStore,
 ) -> RevisionReviewSnapshot | _RevisionReadFailure:
-    result = await _find_snapshot_metadata(session, connector_id)
+    result = await _find_snapshot_metadata(session, connector_id, http_store)
     if isinstance(result, _RevisionReadFailure):
         return result
-    managed, snapshot = result
+    _, snapshot = result
     policies = tuple([
         await _read_tool_policy(session, connector_id, name)
         for name in sorted(tool.operation_name for tool in snapshot.tools)
     ])
-    return RevisionReviewSnapshot(snapshot, managed.configuration_schema_json, policies)
+    return RevisionReviewSnapshot(snapshot, policies)
 
 
 async def _find_snapshot_metadata(
-    session: ReadSession, connector_id: UUID,
+    session: ReadSession, connector_id: UUID, http_store: DatabasePortableHttpAuthenticationStore,
 ) -> tuple[ManagedConnectorRow, RevisionApplySnapshot] | _RevisionReadFailure:
     managed = await find_managed_connector(session, connector_id)
     if not isinstance(managed, ManagedConnectorRow):
@@ -218,9 +235,13 @@ async def _find_snapshot_metadata(
         generation = UUID(readiness.generation)
     except ValueError:
         return _RevisionReadFailure.UNAVAILABLE_EVIDENCE
+    targets = await read_http_targets(session, connector_id, pin, inventory)
+    authentication = await http_store.read_for_scope(session, connector_id, PinnedPortableHttpTargets(pin, targets))
     return managed, RevisionApplySnapshot(
         connector_id, pin, managed.declared_connector_id, inventory.tools, published.revision,
         SavedConfigurationGeneration(generation, dict(configuration.configuration.root)),
+        managed.configuration_schema_json, authentication, inventory.http_operations_sha256,
+        await binding_generations(session, connector_id, pin.revision.revision_id),
     )
 
 
@@ -281,7 +302,7 @@ async def _write_switch(
         MANAGED_TOOL_CATALOG_TABLE,
         UpsertCommand(
             key=ManagedToolCatalogKey(connector_id=identifier),
-            row=ManagedToolCatalogRow.from_descriptions(identifier, ManagedToolDescriptions(tools=list(catalog.tools))),
+            row=tool_catalog_row(identifier, catalog),
         ),
     )
     await session.upsert(

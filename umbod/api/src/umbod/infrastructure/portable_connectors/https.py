@@ -3,7 +3,9 @@ import json
 import re
 import socket
 import ssl
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from base64 import b64encode, urlsafe_b64encode
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
@@ -12,9 +14,10 @@ from urllib.parse import quote, unquote_to_bytes, urlencode
 
 import h11
 from umbod_sdk.connectors.api.http import (
-    HttpFormRequest, HttpJsonRequest, HttpPolicyDenied, HttpRequest, HttpTransport, RawHttpResponse,
+    HttpBinaryRequest, HttpFormRequest, HttpJsonRequest, HttpMultipartRequest,
+    HttpPolicyDenied, HttpRequest, HttpTransport, RawHttpResponse,
 )
-
+from umbod_sdk.connectors.api.http_binary import MAX_BODY_BYTES as _MAX_BODY_BYTES, validate_media_type
 from umbod_sdk.connectors.api.http_headers import (
     MAX_HEADERS, project_response_headers, validate_header_name, validate_header_value, validate_response_headers,
     validate_token_header_name, validate_token_slot,
@@ -34,7 +37,6 @@ from umbod.core.network import resolve_public_addresses
 __all__ = ["BoundPortableHttpsTransport", "PortableHttpsDestination", "create_bound_portable_https_transport"]
 
 _DEADLINE_SECONDS = 3.0
-_MAX_BODY_BYTES = 1024 * 1024
 _MAX_WIRE_BYTES = _MAX_BODY_BYTES + 64 * 1024
 _READ_BYTES = 16 * 1024
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -68,12 +70,38 @@ class _RequestTargetDenied(Enum):
     INVALID = auto()
 
 
+def portable_tls_context() -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    context.set_alpn_protocols(["http/1.1"])
+    return context
+
+
+@asynccontextmanager
+async def public_https_connection(
+    host: str, tls: ssl.SSLContext,
+) -> AsyncIterator[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _DEADLINE_SECONDS
+    async with asyncio.timeout_at(deadline):
+        address = await _resolve_address(host)
+        reader, writer = await asyncio.open_connection(
+            str(address), 443, ssl=tls, server_hostname=host,
+            family=socket.AF_INET if address.version == 4 else socket.AF_INET6,
+            flags=socket.AI_NUMERICHOST,
+        )
+        try:
+            yield reader, writer
+            if loop.time() >= deadline:
+                raise TimeoutError
+        finally:
+            writer.transport.abort()
+
+
 class BoundPortableHttpsTransport(HttpTransport):
     def __init__(self, destinations: Mapping[str, PortableHttpsDestination]) -> None:
         self._destinations = dict(destinations)
-        self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        self._tls.load_default_certs()
-        self._tls.set_alpn_protocols(["http/1.1"])
+        self._tls = portable_tls_context()
 
     async def send(self, request: HttpRequest) -> RawHttpResponse:
         body = _request_body(request)
@@ -84,14 +112,14 @@ class BoundPortableHttpsTransport(HttpTransport):
         target = _validate_request_target(request)
         if target is _RequestTargetDenied.INVALID:
             raise HttpPolicyDenied("Portable HTTPS request denied")
-        deadline = asyncio.get_running_loop().time() + _DEADLINE_SECONDS
         try:
-            async with asyncio.timeout_at(deadline):
-                address = await _resolve_address(destination.host)
-                response = await self._exchange(destination, address, target, request, body)
-                if asyncio.get_running_loop().time() >= deadline:
-                    raise TimeoutError
-                return response
+            async with public_https_connection(destination.host, self._tls) as (reader, writer):
+                authorization = await destination.authorize()
+                credentials = _credentials(authorization, request.token_headers)
+                headers = _request_headers(destination.host, authorization, request, body)
+                message = h11.Request(method=request.method, target=target.value, headers=headers.items())
+                protocol = await send_request(writer, message, body)
+                return await _read_response(reader, protocol, request, credentials)
         except TimeoutError:
             failure = TimeoutError("Portable HTTPS request timed out")
         except HttpPolicyDenied:
@@ -99,27 +127,6 @@ class BoundPortableHttpsTransport(HttpTransport):
         except Exception:
             failure = RuntimeError("Portable HTTPS request failed")
         raise failure
-
-    async def _exchange(
-        self, destination: PortableHttpsDestination, address: IPv4Address | IPv6Address,
-        target: _ValidatedRequestTarget, request: HttpRequest, body: bytes,
-    ) -> RawHttpResponse:
-        reader, writer = await asyncio.open_connection(
-            str(address), 443, ssl=self._tls, server_hostname=destination.host,
-            family=socket.AF_INET if address.version == 4 else socket.AF_INET6,
-            flags=socket.AI_NUMERICHOST,
-        )
-        try:
-            authorization = await destination.authorize()
-            credentials = _credentials(authorization, request.token_headers)
-            protocol = h11.Connection(h11.CLIENT)
-            headers = _request_headers(destination.host, authorization, request, body)
-            message = h11.Request(method=request.method, target=target.value, headers=headers.items())
-            writer.write(_encode_request(protocol, message, body))
-            await writer.drain()
-            return await _read_response(reader, protocol, request, credentials)
-        finally:
-            writer.transport.abort()
 
 
 def create_bound_portable_https_transport(
@@ -143,13 +150,38 @@ def _request_body(request: HttpRequest) -> bytes:
         raise HttpPolicyDenied("Portable HTTPS request denied")
     if type(request) is HttpRequest:
         return b""
-    if type(request) not in (HttpJsonRequest, HttpFormRequest) or request.method not in BODY_METHODS:
+    if type(request) not in (HttpJsonRequest, HttpFormRequest, HttpBinaryRequest, HttpMultipartRequest):
+        raise HttpPolicyDenied("Portable HTTPS request denied")
+    if request.method not in BODY_METHODS:
         raise HttpPolicyDenied("Portable HTTPS request denied")
     if type(request.body) is not bytes or len(request.body) > _MAX_BODY_BYTES:
         raise HttpPolicyDenied("Portable HTTPS request denied")
     if not request.body and type(request) is HttpJsonRequest:
         raise HttpPolicyDenied("Portable HTTPS request denied")
+    if type(request) is HttpBinaryRequest and not _valid_media_type(request.media_type):
+        raise HttpPolicyDenied("Portable HTTPS request denied")
+    if type(request) is HttpMultipartRequest and not _valid_multipart(request):
+        raise HttpPolicyDenied("Portable HTTPS request denied")
     return request.body
+
+
+def _valid_media_type(value: object) -> bool:
+    try:
+        validate_media_type(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _valid_multipart(request: HttpMultipartRequest) -> bool:
+    if type(request.boundary) is not str or not re.fullmatch("[a-f0-9]{48}", request.boundary):
+        return False
+    delimiter = b"--" + request.boundary.encode("ascii")
+    return (
+        request.body.startswith(delimiter + b"\r\n")
+        and request.body.endswith(b"\r\n" + delimiter + b"--\r\n")
+        and request.body.count(delimiter) <= 65
+    )
 
 
 def _validate_headers(request: HttpRequest) -> None:
@@ -200,7 +232,7 @@ def _credentials(
         value = authorization.token.get_secret_value()
         if not is_bearer_token68(value):
             raise HttpPolicyDenied("Portable HTTPS credential unavailable")
-        return (value,)
+        return (value, *(secret.get_secret_value() for secret in authorization.protected_values))
     return ()
 
 
@@ -213,19 +245,26 @@ def _request_headers(
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     elif type(request) is HttpJsonRequest:
         headers["Content-Type"] = "application/json"
+    elif type(request) is HttpBinaryRequest:
+        headers["Content-Type"] = request.media_type
+    elif type(request) is HttpMultipartRequest:
+        headers["Content-Type"] = f"multipart/form-data; boundary={request.boundary}"
     if request.method in BODY_METHODS:
         headers["Content-Length"] = str(len(body))
     return headers
 
 
-def _encode_request(protocol: h11.Connection, message: h11.Request, body: bytes) -> bytes:
+async def send_request(writer: asyncio.StreamWriter, message: h11.Request, body: bytes) -> h11.Connection:
+    protocol = h11.Connection(h11.CLIENT)
     start = protocol.send(message) or b""
     data = (protocol.send(h11.Data(data=body)) or b"") if body else b""
-    return start + data + (protocol.send(h11.EndOfMessage()) or b"")
+    writer.write(start + data + (protocol.send(h11.EndOfMessage()) or b""))
+    await writer.drain()
+    return protocol
 
 
 def _valid_response_contract(request: HttpRequest) -> bool:
-    if type(request.response_mode) is not str or request.response_mode not in ("json", "status"):
+    if type(request.response_mode) is not str or request.response_mode not in ("json", "status", "binary"):
         return False
     statuses = request.error_statuses
     if type(statuses) is not tuple or len(statuses) > MAX_ERROR_SCHEMAS:
@@ -270,14 +309,15 @@ def _is_path_segment(segment: str) -> bool:
     )
 
 
-def _check_credential_echo(value: str, credentials: tuple[bytes, ...]) -> None:
-    encoded = value.encode("utf-8")
+def _check_credential_echo(encoded: bytes, credentials: tuple[bytes, ...]) -> None:
     for _ in range(5):
         if any(secret in encoded for secret in credentials):
             raise ValueError
-        if b"%" not in encoded:
-            return
-        decoded = unquote_to_bytes(encoded)
+        decoded = unquote_to_bytes(encoded) if b"%" in encoded else encoded
+        if b"\\" in decoded:
+            if decoded != encoded and any(secret in decoded for secret in credentials):
+                raise ValueError
+            decoded = re.sub(rb'\\(?:u00[0-7][a-fA-F0-9]|["\\/])', _decode_ascii_escape, decoded)
         if decoded == encoded:
             return
         encoded = decoded
@@ -293,51 +333,71 @@ def _selected_headers(
     fields = tuple((name.decode("ascii"), value.decode("ascii")) for name, value in headers if name in selected)
     projected = project_response_headers(names, fields)
     if credentials:
-        secrets = tuple(secret.encode("ascii") for secret in credentials)
+        secrets = _credential_variants(credentials)
         for value in projected.values():
-            _check_credential_echo(value, secrets)
+            _check_credential_echo(value.encode("ascii"), secrets)
     return tuple(projected.items())
 
 
-def _expects_json(request: HttpRequest, status: int) -> bool:
+def _content_type(headers: Iterable[tuple[bytes, bytes]]) -> str:
+    values = [value for name, value in headers if name == b"content-type"]
+    return values[0].decode("latin-1") if len(values) == 1 else ""
+
+
+def _expects_body(request: HttpRequest, status: int) -> bool:
     if status >= 400:
         return status in request.error_statuses
-    return request.response_mode == "json" and status not in (204, 205)
+    return request.response_mode != "status" and status not in (204, 205)
 
 
-async def _read_response(
-    reader: asyncio.StreamReader, protocol: h11.Connection, request: HttpRequest, credentials: tuple[str, ...],
-) -> RawHttpResponse:
+async def response_events(
+    reader: asyncio.StreamReader, protocol: h11.Connection, max_wire_bytes: int,
+) -> AsyncIterator[h11.Response | h11.Data | h11.EndOfMessage]:
     received = 0
-    status = 0
-    headers: tuple[tuple[str, str], ...] = ()
-    body = bytearray()
     while True:
         event = protocol.next_event()
         if event is h11.NEED_DATA:
             chunk = await reader.read(_READ_BYTES)
             received += len(chunk)
-            if received > _MAX_WIRE_BYTES:
+            if received > max_wire_bytes:
                 raise ValueError
             protocol.receive_data(chunk)
-        elif isinstance(event, h11.Response):
+        elif isinstance(event, (h11.Response, h11.Data, h11.EndOfMessage)):
+            yield event
+            if isinstance(event, h11.EndOfMessage):
+                return
+        elif not isinstance(event, h11.InformationalResponse) or event.status_code == 101:
+            raise ValueError
+
+
+async def _read_response(
+    reader: asyncio.StreamReader, protocol: h11.Connection, request: HttpRequest, credentials: tuple[str, ...],
+) -> RawHttpResponse:
+    status = 0
+    content_type = ""
+    headers: tuple[tuple[str, str], ...] = ()
+    body = bytearray()
+    async for event in response_events(reader, protocol, _MAX_WIRE_BYTES):
+        if isinstance(event, h11.Response):
             status = event.status_code
             if not 200 <= status <= 599:
                 raise ValueError
             if 300 <= status < 400:
                 return RawHttpResponse(status, b"")
             headers = _selected_headers(request.response_headers, event.headers, credentials)
-            if not _expects_json(request, status):
+            if not _expects_body(request, status):
                 return RawHttpResponse(status, b"", headers=headers)
             _check_response_headers(event.headers)
+            if request.response_mode == "binary" and status < 300:
+                content_type = _content_type(event.headers)
         elif isinstance(event, h11.Data):
             if len(body) + len(event.data) > _MAX_BODY_BYTES:
                 raise ValueError
             body.extend(event.data)
-        elif isinstance(event, h11.EndOfMessage):
-            return RawHttpResponse(status, _checked_body(bytes(body), credentials), headers=headers)
-        elif not isinstance(event, h11.InformationalResponse) or event.status_code == 101:
-            raise ValueError
+    if request.response_mode == "binary" and status < 300:
+        payload = _checked_binary(bytes(body), credentials)
+        return RawHttpResponse(status, payload, headers=headers, content_type=content_type)
+    return RawHttpResponse(status, _checked_body(bytes(body), credentials), headers=headers)
 
 
 def _check_response_headers(headers: Iterable[tuple[bytes, bytes]]) -> None:
@@ -346,6 +406,26 @@ def _check_response_headers(headers: Iterable[tuple[bytes, bytes]]) -> None:
             raise ValueError
         if name == b"content-length" and int(value) > _MAX_BODY_BYTES:
             raise ValueError
+
+
+def _checked_binary(body: bytes, credentials: tuple[str, ...]) -> bytes:
+    if not credentials:
+        return body
+    _check_credential_echo(body, _credential_variants(credentials))
+    return body
+
+
+def _credential_variants(credentials: tuple[str, ...]) -> tuple[bytes, ...]:
+    variants: set[bytes] = set()
+    for credential in credentials:
+        secret = credential.encode("utf-8")
+        variants.update((secret, b64encode(secret).rstrip(b"="), urlsafe_b64encode(secret).rstrip(b"=")))
+    return tuple(variants)
+
+
+def _decode_ascii_escape(match: re.Match[bytes]) -> bytes:
+    value = match[0]
+    return value[1:] if len(value) == 2 else bytes.fromhex(value[-2:].decode("ascii"))
 
 
 def _checked_body(body: bytes, credentials: tuple[str, ...]) -> bytes:
@@ -366,7 +446,7 @@ def _checked_body(body: bytes, credentials: tuple[str, ...]) -> bytes:
         elif isinstance(item, list):
             pending.extend(item)
         elif isinstance(item, str):
-            _check_credential_echo(item, secrets)
+            _check_credential_echo(item.encode("utf-8"), secrets)
         elif json.dumps(item) in credentials:
             raise ValueError
     return body

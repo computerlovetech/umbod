@@ -18,8 +18,10 @@ description: Exact-revision submission, review, and application, administrator-o
 
 # Revision application
 
+- [revision_dependencies.py](./revision_dependencies.py) — Compares HTTP operations and targets and binds administrator decisions to the reviewed state.
+- [revision_http_store.py](./revision_http_store.py) — Installs targets and rebinds approved credentials inside the revision switch transaction.
 - [revision_application.py](./revision_application.py) — Validates an exact compatible revision and the unchanged saved values before asking the store to switch.
-- [revision_application_store.py](./revision_application_store.py) — Reads coherent revision metadata and switches the pin, catalog, and ready generation with one durable discovery change.
+- [revision_application_store.py](./revision_application_store.py) — Reads coherent revision metadata and switches the pin, catalog, dependencies, and ready generation with one durable discovery change.
 
 # Administration
 
@@ -33,7 +35,8 @@ description: Exact-revision submission, review, and application, administrator-o
 - [evidence.py](./evidence.py) — Interprets stored tool inventories per connector and reads authored capability descriptions.
 - [catalog_store.py](./catalog_store.py) — Reads inventory and active revision metadata; validates, saves, and returns configuration against the fields in the write transaction.
 - [http_authentication.py](./http_authentication.py) — Canonical HTTPS origins, authentication modes, revision-scoped versions, and store contracts.
-- [http_authentication_store.py](./http_authentication_store.py) — Stores protected per-target credentials separately and checks the active revision when writing or revoking them.
+- [http_authentication.py](./http_authentication.py) — Matches administrator-selected providers and approved scopes to author requirements.
+- [http_authentication_store.py](./http_authentication_store.py) — Encrypts versioned credentials, checks compatibility and records provider changes without secrets.
 - [configuration_schema.py](./configuration_schema.py) — Admits the supported noncredential schema subset and projects pinned field descriptors.
 - [ports.py](./ports.py) — Persistence contracts and safe failure states for submission and administration.
 - [schema.py](./schema.py) — Neutral schemas for immutable submissions, active pins, live catalog, saved configuration, and readiness.

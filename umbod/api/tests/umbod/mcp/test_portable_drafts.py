@@ -1237,6 +1237,7 @@ async def test_packaged_setup_rejects_and_does_not_echo_input(monkeypatch: pytes
             [{**target, "origin": "https://api.example.test:8443/path"}],
             [{**target, "origin": f"https://{_PRIVATE_SOURCE}@example.test:5432/path?query#fragment"}],
             [{**target, "bearer_token": _PRIVATE_SOURCE}],
+            *([{**target, "authentication_type": "oauth2", key: _PRIVATE_SOURCE}] for key in ("token_endpoint", "client_id", "client_secret", "scopes")),
         )
         for invalid in (
             _prepare_arguments(str(uuid4()), str(uuid4())),
@@ -1389,6 +1390,28 @@ async def test_settings_only_setup_uses_inspected_revision_without_exposing_sugg
         assert "review-only" not in repr(proposal)
 
 
+async def test_packaged_setup_proposes_oauth2_from_declarations_without_accepting_credentials(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    target = {"description": "Read issues", "authentication": "oauth2", "scopes": ["issues:read"]}
+    source = _FIXTURE.read_text(encoding="utf-8").replace(
+        '"Read and create project issues"', repr(target),
+    ).replace('configuration={"type": "object",', 'configuration={"type": "object", "additionalProperties": False,')
+    async with _packaged_setup_harness(monkeypatch, tmp_path) as (_, client, _):
+        saved = _payload(await client.call_tool(_CREATE, {"source": source}))
+        submitted = _payload(await client.call_tool(_SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
+        arguments = _prepare_arguments(submitted["connector_id"], submitted["active_revision_id"])
+        inspected = _payload(await client.call_tool(_INSPECT_SETUP, {"request": {
+            "operation": "inspect_existing", "connector": arguments["connector"],
+        }}))["result"]
+        assert inspected["http_targets"] == submitted["http_targets"] == [{**target, "target_id": "tracker", "token_headers": {}}]
+        rejected = await client.call_tool(_PREPARE_SETUP, {"request": arguments}, raise_on_error=False)
+        assert _failure(rejected)["operation_state"] == "not_started"
+        arguments["configuration"]["http_targets"][0]["authentication_type"] = "oauth2"
+        prepared = await client.call_tool(_PREPARE_SETUP, {"request": arguments})
+        assert _payload(prepared)["result"]["status"] == "waiting_for_user"
+
+
 async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_binding(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
@@ -1410,6 +1433,9 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         assert current["connector"] == reference
         assert current["active_revision_id"] == submitted["active_revision_id"]
         assert current["missing_target_ids"] == current["eligible_target_ids"] == ["tracker"]
+        assert current["http_targets"] == submitted["http_targets"]
+        assert current["http_targets"][0]["authentication"] == "unspecified"
+        assert current["http_targets"][0]["scopes"] == []
         assert not current["configuration_saved"]
         assert [field["name"] for field in current["fields"]] == ["project"]
         assert f"Managed connector_id: {submitted['connector_id']}" in text

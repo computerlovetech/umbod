@@ -314,7 +314,7 @@ async def test_unexpected_runtime_check_failure_propagates(scenario: RevisionApp
     assert failure.value is unexpected
 
 
-async def test_http_target_candidate_cannot_be_applied(scenario: RevisionApplyScenario) -> None:
+async def test_unreviewed_new_dependency_cannot_be_applied(scenario: RevisionApplyScenario) -> None:
     _, original, command = await prepare_apply_scenario(scenario)
     manifest = scenario.runtime.manifests[CANDIDATE_SOURCE]
     scenario.runtime.manifests[CANDIDATE_SOURCE] = manifest.model_copy(update={
@@ -324,7 +324,7 @@ async def test_http_target_candidate_cannot_be_applied(scenario: RevisionApplySc
     with pytest.raises(RevisionApplyError) as failure:
         await scenario.application.apply(EDITOR, command)
 
-    assert failure.value.code == RevisionApplyErrorCode.INCOMPATIBLE
+    assert failure.value.code == RevisionApplyErrorCode.STATE_CHANGED
     assert not scenario.runtime.prepared
     assert (await scenario.store.read_snapshot(command.connector_id)).active_pin.revision == original
 

@@ -7,16 +7,16 @@ from uuid import UUID
 from umbod.core.invocation.policy import ConnectorInvocationPolicyRecord
 
 from ..drafts import AdministratorDraftAuthor
-from .catalog_models import SavedConfiguration
+from .revision_dependencies import NoRevisionDependencies, RevisionDependencies
 from .revision_application import (
     ApplyPortableRevision,
     ExactRevisionInspection,
     RevisionApplyError,
     RevisionApplyErrorCode,
     RevisionApplySnapshot,
-    check_baseline_catalog,
+    RevisionPlan,
     check_revision_evidence,
-    compare_checked_configuration,
+    plan_revision,
 )
 from .revision_comparison import RevisionContractComparison
 
@@ -40,7 +40,6 @@ class RevisionStatusReader(Protocol):
 @dataclass(frozen=True, slots=True)
 class RevisionReviewSnapshot:
     application: RevisionApplySnapshot
-    configuration_schema_json: str
     policies: tuple[ConnectorInvocationPolicyRecord, ...]
 
 
@@ -54,6 +53,7 @@ class PortableRevisionReviewReport:
     candidate_revision_id: UUID
     comparison: RevisionContractComparison
     ask_operation_names: tuple[str, ...]
+    dependencies: RevisionDependencies | NoRevisionDependencies
 
 
 class PortableRevisionReview:
@@ -73,11 +73,7 @@ class PortableRevisionReview:
         await self._require_authoring()
         snapshot = await self._store.read_review_snapshot(command.connector_id)
         checked = await check_revision_evidence(self._inspection, author, command, snapshot.application)
-        baseline, candidate = checked.baseline.manifest, checked.candidate.manifest
-        catalog = check_baseline_catalog(snapshot.application, baseline)
-        if catalog.configuration_schema_json != snapshot.configuration_schema_json:
-            raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
-        comparison = compare_checked_configuration(baseline, candidate, SavedConfiguration(snapshot.application.configuration.values))
+        plan = plan_revision(snapshot.application, checked)
         await self._require_authoring()
         current = await self._store.read_review_snapshot(command.connector_id)
         if current.application.active_pin.revision.revision_id != command.expected_active_revision_id:
@@ -85,8 +81,10 @@ class PortableRevisionReview:
         if current != snapshot:
             raise RevisionApplyError(RevisionApplyErrorCode.STATE_CHANGED)
         return PortableRevisionReviewReport(
-            command.expected_active_revision_id, command.candidate_revision_id, comparison,
+            command.expected_active_revision_id, command.candidate_revision_id,
+            plan.comparison if isinstance(plan, RevisionPlan) else plan,
             tuple(policy.key.operation_name for policy in snapshot.policies if policy.mode == "ask"),
+            plan.dependencies if isinstance(plan, RevisionPlan) else NoRevisionDependencies(),
         )
 
     async def _require_authoring(self) -> None:

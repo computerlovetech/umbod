@@ -14,11 +14,12 @@ from .catalog_models import SavedConfiguration
 from .configuration_schema import (
     UnsupportedManagedConfiguration,
     UnsupportedManagedManifest,
-    check_offline_managed_manifest_metadata,
     inactive_connector_snapshot,
     pinned_configuration_fields,
 )
+from .http_authentication import PortableHttpAuthentication, PortableHttpAuthenticationSnapshot
 from .models import InactiveConnectorSnapshot
+from .revision_dependencies import NoRevisionDependencies, RevisionDependencies, accepts_replacements, reconcile_dependencies
 from .pinned_source import EffectivePortablePin
 from .readiness_ports import ManagedPortablePreparationRuntime, SavedConfigurationGeneration
 from .revision_comparison import RevisionContractComparison, compare_revision_contracts
@@ -58,6 +59,8 @@ class ApplyPortableRevision:
     connector_id: UUID
     candidate_revision_id: UUID
     expected_active_revision_id: UUID
+    review_id: str = ""
+    http_authentication: dict[str, PortableHttpAuthentication] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +78,10 @@ class RevisionApplySnapshot:
     tools: tuple[PortableToolDescription, ...]
     publication_revision: int
     configuration: SavedConfigurationGeneration
+    configuration_schema_json: str
+    authentication: PortableHttpAuthenticationSnapshot
+    http_operations_sha256: str
+    binding_generations: dict[str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +89,14 @@ class PreparedRevisionSwitch:
     previous: RevisionApplySnapshot
     candidate: EffectivePortablePin
     catalog: InactiveConnectorSnapshot = field(repr=False)
+    http_authentication: dict[str, PortableHttpAuthentication] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class RevisionPlan:
+    comparison: RevisionContractComparison
+    catalog: InactiveConnectorSnapshot = field(repr=False)
+    dependencies: RevisionDependencies | NoRevisionDependencies
 
 
 class RevisionApplicationStore(Protocol):
@@ -104,13 +119,21 @@ class PortableRevisionApplication:
     async def apply(self, author: AdministratorDraftAuthor, command: ApplyPortableRevision) -> AppliedPortableRevision:
         snapshot = await self._store.read_snapshot(command.connector_id)
         evidence = await check_revision_evidence(self._inspection, author, command, snapshot)
-        baseline, candidate = evidence.baseline.manifest, evidence.candidate.manifest
-        configuration = SavedConfiguration(snapshot.configuration.values)
-        check_baseline_catalog(snapshot, baseline)
-        catalog = _checked_catalog(baseline, candidate, configuration)
-        await self._check_runtime(evidence.candidate, configuration)
+        plan = plan_revision(snapshot, evidence)
+        if isinstance(plan, RevisionContractComparison):
+            if "saved_configuration_rejected" in plan.blockers:
+                raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
+            raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
+        dependencies = plan.dependencies
+        expected = dependencies.review_id if isinstance(dependencies, RevisionDependencies) else ""
+        if expected != command.review_id:
+            raise RevisionApplyError(RevisionApplyErrorCode.STATE_CHANGED)
+        if not accepts_replacements(dependencies, command.http_authentication):
+            raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
+        await self._check_runtime(evidence.candidate, SavedConfiguration(snapshot.configuration.values))
         await self._store.switch(PreparedRevisionSwitch(
-            snapshot, EffectivePortablePin(evidence.candidate.revision.receipt, evidence.profile_id), catalog,
+            snapshot, EffectivePortablePin(evidence.candidate.revision.receipt, evidence.profile_id), plan.catalog,
+            dict(command.http_authentication),
         ))
         return AppliedPortableRevision(command.connector_id, command.expected_active_revision_id, command.candidate_revision_id)
 
@@ -163,48 +186,43 @@ def _inspection_error(failure: RevisionInspectionFailure) -> RevisionApplyErrorC
     return RevisionApplyErrorCode.UNAVAILABLE
 
 
-def check_baseline_catalog(
-    snapshot: RevisionApplySnapshot, baseline: ValidatedManifestSnapshot,
-) -> InactiveConnectorSnapshot:
+def _check_baseline_catalog(snapshot: RevisionApplySnapshot, baseline: ValidatedManifestSnapshot) -> None:
     try:
-        check_offline_managed_manifest_metadata(baseline)
         baseline_catalog = inactive_connector_snapshot(baseline)
     except (UnsupportedManagedManifest, UnsupportedManagedConfiguration):
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE) from None
+    if (
+        baseline_catalog.configuration_schema_json != snapshot.configuration_schema_json
+        or baseline_catalog.http_targets != snapshot.authentication.targets
+        or baseline_catalog.http_operations_sha256 != snapshot.http_operations_sha256
+    ):
+        raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
     if baseline.connector_id != snapshot.declared_connector_id or sorted(
         baseline_catalog.tools, key=lambda tool: tool.operation_name,
     ) != sorted(snapshot.tools, key=lambda tool: tool.operation_name):
         raise RevisionApplyError(RevisionApplyErrorCode.UNAVAILABLE)
-    return baseline_catalog
 
 
-def compare_checked_configuration(
-    baseline: ValidatedManifestSnapshot,
-    candidate: ValidatedManifestSnapshot,
-    configuration: SavedConfiguration,
-) -> RevisionContractComparison:
+def plan_revision(snapshot: RevisionApplySnapshot, pair: CheckedRevisionPair) -> RevisionPlan | RevisionContractComparison:
+    baseline, candidate = pair.baseline.manifest, pair.candidate.manifest
+    _check_baseline_catalog(snapshot, baseline)
+    configuration = SavedConfiguration(snapshot.configuration.values)
     comparison = compare_revision_contracts(baseline, candidate, configuration)
-    if comparison.configuration.saved_configuration != "not_required" or not comparison.no_static_blockers:
+    if not comparison.no_static_blockers:
         return comparison
     catalog = inactive_connector_snapshot(candidate)
-    checked = check_configuration(pinned_configuration_fields(catalog.configuration_schema_json), configuration.values)
-    if isinstance(checked, SavedConfiguration) and checked.values == configuration.values:
-        return comparison
-    return replace(
-        comparison, configuration=replace(comparison.configuration, saved_configuration="rejected"),
-        blockers=("saved_configuration_rejected",),
+    if comparison.configuration.saved_configuration == "not_required":
+        checked = check_configuration(pinned_configuration_fields(catalog.configuration_schema_json), configuration.values)
+        if not isinstance(checked, SavedConfiguration) or checked.values != configuration.values:
+            return replace(
+                comparison, configuration=replace(comparison.configuration, saved_configuration="rejected"),
+                blockers=("saved_configuration_rejected",),
+            )
+    dependencies = reconcile_dependencies(
+        pair, snapshot.authentication, catalog.http_targets, snapshot.connector_id,
+        snapshot.configuration.generation, snapshot.publication_revision, snapshot.binding_generations,
     )
-
-
-def _checked_catalog(
-    baseline: ValidatedManifestSnapshot, candidate: ValidatedManifestSnapshot, configuration: SavedConfiguration,
-) -> InactiveConnectorSnapshot:
-    comparison = compare_checked_configuration(baseline, candidate, configuration)
-    if "saved_configuration_rejected" in comparison.blockers:
-        raise RevisionApplyError(RevisionApplyErrorCode.CONFIGURATION_REJECTED)
-    if not comparison.no_static_blockers:
-        raise RevisionApplyError(RevisionApplyErrorCode.INCOMPATIBLE)
-    return inactive_connector_snapshot(candidate)
+    return RevisionPlan(comparison, catalog, dependencies)
 
 
 def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRevision) -> bool:
@@ -219,7 +237,9 @@ def _matches_candidate(prepared: PreparedPortableConnector, candidate: CheckedRe
     if metadata != (
         expected.manifest_version, expected.connector_id, expected.display_name, expected.description,
         expected.capability_description,
-    ) or manifest["http_targets"]:
+    ) or manifest["http_targets"] != expected.http_targets:
+        return False
+    if json_snapshot(manifest.get("http_operations", {})) != json_snapshot(expected.http_operations):
         return False
     if json_snapshot(manifest["configuration_schema"]) != json_snapshot(loads(expected.configuration_schema_json)):
         return False

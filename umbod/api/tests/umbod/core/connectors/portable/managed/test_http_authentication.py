@@ -18,8 +18,9 @@ from umbod.core.connectors.portable.drafts.queries import revision_filter
 from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.http_authentication import (
-    BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
-    PortableHttpAuthorizationUnavailable, UnauthenticatedPortableHttp,
+    BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode,
+    PortableHttpAuthenticationKey, PortableHttpAuthorizationUnavailable, UnauthenticatedPortableHttp,
+    accepts_authentication, accepts_credentials, accepts_metadata, authentication_metadata,
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import (
@@ -43,6 +44,10 @@ _AUTHENTICATION = BearerPortableHttp(
     origin="https://tracker.example", authentication_type="bearer", bearer_token=SecretStr(_TOKEN),
 )
 _TARGET = "issues"
+_OAUTH = OAuth2PortableHttp(
+    origin=_AUTHENTICATION.origin, authentication_type="oauth2", token_endpoint="https://accounts.example/oauth2/token",
+    client_id="private-client-id", client_secret=SecretStr(_TOKEN), scopes=["issues:write", "issues:read"],
+)
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,7 @@ class ManagedHttpFixture:
         return PortableHttpAuthenticationKey(self.connector_id, self.receipt.revision_id, _TARGET)
 
 
-async def _prepare(database: Database, **token_headers: str) -> ManagedHttpFixture:
+async def _prepare(database: Database, *, required_scopes: tuple[str, ...] = (), **token_headers: str) -> ManagedHttpFixture:
     author = DraftAuthor("test-issuer", "test-admin")
     admin = AdministratorDraftAuthor(author)
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
@@ -72,12 +77,162 @@ async def _prepare(database: Database, **token_headers: str) -> ManagedHttpFixtu
             configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
             tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             capability_description="Read issue data",
-            http_targets=(ManagedHttpTargetDeclaration(target_id=_TARGET, description="Read issues", token_headers=token_headers),),
+            http_targets=(ManagedHttpTargetDeclaration(
+                target_id=_TARGET, description="Read issues", token_headers=token_headers,
+                authentication="oauth2" if required_scopes else "unspecified", scopes=list(required_scopes),
+            ),),
         ),
         author,
     ))
     assert isinstance(managed, ManagedConnectorReceipt)
     return ManagedHttpFixture(database, managed.connector_id, admin, receipt)
+
+
+class TestOAuth2Authentication:
+    @pytest.mark.parametrize("endpoint", [
+        "http://auth.example/token", "https://auth.example:443/token", "https://user@auth.example/token",
+        "https://auth.example/token?", "https://auth.example/token#fragment", "https://127.0.0.1/token",
+        "https://auth.localhost/token", "https://localhost/token", "https://[::1]/token", "https://auth.example",
+        "https://auth.example/a/../token", "https://auth.example/%2f", "https://auth.example//elsewhere",
+        "https://auth.example/token\n", "https://auth.example/" + "a" * 2048,
+    ])
+    def test_oauth_token_endpoint_rejects_unsafe_urls(self, endpoint: str) -> None:
+        with pytest.raises(ValidationError):
+            OAuth2PortableHttp.model_validate({**_OAUTH.model_dump(), "token_endpoint": endpoint})
+
+    @pytest.mark.parametrize(("field", "value"), [
+        ("client_id", ""), ("client_id", "client:extra"), ("client_id", "x" * 257), ("client_id", "bad\nclient"),
+        ("client_secret", ""), ("client_secret", "bad\rsecret"), ("client_secret", "x" * 4097),
+        ("scopes", [""]), ("scopes", ["read", "read"]), ("scopes", ["read write"]), ("scopes", ["x" * 129]),
+        ("scopes", [str(i) for i in range(33)]),
+    ])
+    def test_oauth_invalid_credentials_do_not_echo_inputs(self, field: str, value: object) -> None:
+        with pytest.raises(ValidationError) as failure:
+            OAuth2PortableHttp.model_validate({**_OAUTH.model_dump(), field: value})
+        assert _TOKEN not in str(failure.value)
+        assert _OAUTH.client_id not in str(failure.value)
+
+    @pytest.mark.parametrize(("requirement", "accepted"), [
+        ("unspecified", {"none", "bearer", "oauth2"}), ("none", {"none"}),
+        ("bearer", {"bearer", "oauth2"}), ("oauth2", {"oauth2"}),
+    ])
+    def test_declared_authentication_limits_credentials(self, requirement: str, accepted: set[str]) -> None:
+        target = ManagedHttpTargetDeclaration.model_validate({"target_id": _TARGET, "description": "Issues", "authentication": requirement})
+        assert {kind for kind in ("none", "bearer", "oauth2", "header_token") if accepts_authentication(target, kind)} == accepted
+
+    def test_oauth_requires_a_scope_superset_and_cannot_replace_header_slots(self) -> None:
+        target = ManagedHttpTargetDeclaration(target_id=_TARGET, description="Issues", authentication="oauth2", scopes=["issues:read"])
+        headers = ManagedHttpTargetDeclaration(target_id=_TARGET, description="Issues", token_headers={"key": "X-Key"})
+        assert accepts_credentials(target, _OAUTH)
+        assert not accepts_credentials(headers, _OAUTH)
+        assert not accepts_metadata(target, authentication_metadata(_OAUTH).model_copy(update={"scopes": ["issues:write"]}))
+
+    @pytest.mark.asyncio
+    async def test_oauth_credentials_are_encrypted_as_a_set_and_only_approval_metadata_is_visible(self) -> None:
+        runtime = create_inmemory_runtime()
+        await runtime.readiness.ensure_ready()
+        fixture = await _prepare(runtime.database, required_scopes=("issues:read",))
+        store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+        await store.put(fixture.key, _OAUTH)
+        saved = await store.read(fixture.connector_id)
+        entry = saved.configured[_TARGET]
+        assert saved.ready
+        assert entry.authentication.model_dump() == {
+            "origin": _OAUTH.origin, "authentication_type": "oauth2", "token_endpoint": _OAUTH.token_endpoint,
+            "scopes": ["issues:read", "issues:write"],
+        }
+        assert await store.oauth2_for(fixture.key, entry.version) == _OAUTH
+        revisions = {str(fixture.connector_id): str(saved.active_revision_id)}
+        async with runtime.database.read_session() as session:
+            assert await store.configured_connectors(session, revisions) == revisions.keys()
+            row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+        for value in (_OAUTH.client_id, _TOKEN, _OAUTH.token_endpoint, *_OAUTH.scopes):
+            assert value not in row.model_dump_json()
+        for value in (_OAUTH.client_id, _TOKEN):
+            assert value not in repr(saved) + repr(_OAUTH)
+
+    @pytest.mark.asyncio
+    async def test_oauth_rotation_invalidates_versions_and_wrong_cipher_cannot_recover_credentials(self) -> None:
+        runtime = create_inmemory_runtime()
+        await runtime.readiness.ensure_ready()
+        fixture = await _prepare(runtime.database)
+        store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+        await store.put(fixture.key, _OAUTH)
+        first = (await store.read(fixture.connector_id)).configured[_TARGET]
+        rotated = _OAUTH.model_copy(update={"client_secret": SecretStr("rotated")})
+        await store.put(fixture.key, rotated)
+        version = (await store.read(fixture.connector_id)).configured[_TARGET].version
+        assert await store.oauth2_for(fixture.key, version) == rotated
+        with pytest.raises(PortableHttpAuthorizationUnavailable):
+            await store.oauth2_for(fixture.key, first.version)
+        with pytest.raises(PortableHttpAuthorizationUnavailable):
+            await store.bearer_token_for(fixture.key, version)
+        unavailable = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher("other"), bearer_encryption_available=True)
+        assert not (await unavailable.read(fixture.connector_id)).ready
+        with pytest.raises(PortableHttpAuthorizationUnavailable) as failure:
+            await unavailable.oauth2_for(fixture.key, version)
+        assert failure.value.__context__ is failure.value.__cause__ is None
+
+    @pytest.mark.asyncio
+    async def test_oauth_retention_rebinds_to_new_revision_and_rejects_the_stale_pin(self) -> None:
+        runtime = create_inmemory_runtime()
+        await runtime.readiness.ensure_ready()
+        fixture = await _prepare(runtime.database, required_scopes=("issues:read",))
+        store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+        await store.put(fixture.key, _OAUTH)
+        previous = await store.read(fixture.connector_id)
+        next_revision = await PortableConnectorDrafts(DatabaseDraftStore(runtime.database)).save_revision(
+            fixture.author, fixture.receipt.draft_id, fixture.receipt.revision_id, "new source",
+        )
+        assert isinstance(next_revision, DraftReceipt)
+        key = ManagedHttpTargetKey(connector_id=str(fixture.connector_id), revision_id=str(next_revision.revision_id), target_id=_TARGET)
+        async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+            await session.insert(MANAGED_ACTIVE_REVISION_TABLE, InsertCommand(row=ManagedActiveRevision(
+                connector_id=key.connector_id, revision_id=key.revision_id,
+                source_sha256=next_revision.source_sha256, profile_id="offline-profile",
+            )))
+            await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedHttpTargetRow(
+                **key.model_dump(), description="Read issues",
+            )))
+            await store.retain_in_session(session, key, row, previous.configured[_TARGET], previous.targets[0])
+        retained = (await store.read(fixture.connector_id)).configured[_TARGET]
+        assert retained.version != previous.configured[_TARGET].version
+        new_key = PortableHttpAuthenticationKey(fixture.connector_id, next_revision.revision_id, _TARGET)
+        assert await store.oauth2_for(new_key, retained.version) == _OAUTH
+        with pytest.raises(PortableHttpAuthorizationUnavailable):
+            await store.oauth2_for(fixture.key, previous.configured[_TARGET].version)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("change", [{"origin": "https://other.example"}, {"authentication_type": "bearer"}])
+    async def test_oauth_ciphertext_cannot_be_reused_for_another_origin_or_as_a_bearer_token(self, change: dict[str, str]) -> None:
+        runtime = create_inmemory_runtime()
+        await runtime.readiness.ensure_ready()
+        fixture = await _prepare(runtime.database)
+        store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+        await store.put(fixture.key, _OAUTH)
+        async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+            key = ManagedHttpTargetKey(connector_id=row.connector_id, revision_id=row.revision_id, target_id=row.target_id)
+            await session.upsert(MANAGED_HTTP_AUTHENTICATION_TABLE, UpsertCommand(key=key, row=row.model_copy(update=change)))
+        assert not (await store.read(fixture.connector_id)).ready
+        with pytest.raises(PortableHttpAuthorizationUnavailable):
+            await store.oauth2_for(fixture.key, UUID(row.version))
+        with pytest.raises(PortableHttpAuthorizationUnavailable):
+            await store.bearer_token_for(fixture.key, UUID(row.version))
+
+    @pytest.mark.asyncio
+    async def test_oauth_insufficient_scopes_do_not_replace_an_existing_approval(self) -> None:
+        runtime = create_inmemory_runtime()
+        await runtime.readiness.ensure_ready()
+        fixture = await _prepare(runtime.database, required_scopes=("issues:read",))
+        store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+        await store.put(fixture.key, _OAUTH)
+        saved = await store.read(fixture.connector_id)
+        with pytest.raises(PortableHttpAuthenticationError) as failure:
+            await store.put(fixture.key, _OAUTH.model_copy(update={"scopes": ["issues:write"]}))
+        assert failure.value.code == PortableHttpAuthenticationErrorCode.TYPE_MISMATCH
+        assert (await store.read(fixture.connector_id)).configured == saved.configured
 
 
 @pytest.mark.parametrize("value", ["", "a b", "a\t", "a\r\n", "a\x00", "\x7f", "é", "x" * 4097])

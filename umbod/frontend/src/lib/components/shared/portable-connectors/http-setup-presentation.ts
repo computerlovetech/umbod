@@ -1,13 +1,15 @@
 export const httpAuthenticationLabels = {
   none: 'No authentication',
   bearer: 'Bearer token',
+  oauth2: 'OAuth2 client credentials (Basic)',
   header_token: 'Header token'
 } as const;
 
-export const httpAuthenticationOptions = [
-  { value: 'none', label: httpAuthenticationLabels.none },
-  { value: 'bearer', label: httpAuthenticationLabels.bearer }
-];
+export const httpRequirementLabels = {
+  none: 'No authentication',
+  bearer: 'Bearer token or OAuth2',
+  oauth2: 'OAuth2'
+} as const;
 
 export type HttpSetupProposal = Readonly<{
   connectorName: string;

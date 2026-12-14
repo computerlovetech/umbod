@@ -1,25 +1,24 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import { HttpTargetDraft } from '#lib/components/shared/portable-connectors/http-target-draft.svelte.js';
 import {
-  httpTargetInput, httpsOriginSchema, selectableAuthenticationSchema, credentialFields, type TokenField,
-  type HttpAuthenticationType, type PortableHttpAuthentication, type PortableHttpAuthenticationUpdate
+  httpTargetInput, type PortableHttpAuthentication, type PortableHttpAuthenticationUpdate
 } from '#lib/admin/portable-connectors/domain/http-authentication.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableAccessFailure } from './portable-runtime-feedback.js';
 
 type AuthenticationApi = Pick<PortableConnectors, 'getHttpAuthentication' | 'saveHttpAuthentication' | 'removeHttpAuthentication'>;
 type Target = PortableHttpAuthentication['targets'][number];
-type Draft = Readonly<{ origin: string; authenticationType: HttpAuthenticationType; tokens: Record<string, string>; remove: boolean }>;
+type Draft = Readonly<{ input: HttpTargetDraft; remove: boolean }>;
 type TargetChange =
   | { kind: 'unchanged' | 'invalid' | 'remove' }
   | { kind: 'save'; update: PortableHttpAuthenticationUpdate };
 type Notice = Readonly<{ kind: 'success' | 'error' | 'stale'; message: string }>;
-type TargetView = Omit<Draft, 'tokens'> & Readonly<{
+type TargetView = Draft & Readonly<{
   id: string;
   description: string;
-  storedAuthenticationType: HttpAuthenticationType | undefined;
-  originInvalid: boolean;
-  fields: readonly TokenField[];
+  stored: Target['authentication'];
+  unavailable: boolean;
   tokenRequired: boolean;
 }>;
 
@@ -37,36 +36,23 @@ function staleRevision(error: unknown): boolean {
       error.body.detail.code === 'portable_http_authentication_revision_stale';
 }
 
-function initialAuthentication(target: Target): HttpAuthenticationType {
-  return Object.keys(target.token_headers).length ? 'header_token' : target.authentication?.authentication_type ?? 'none';
-}
-
-function targetView(target: Target, draft: Draft): TargetView {
-  const origin = httpsOriginSchema.safeParse(draft.origin);
-  const fields = credentialFields(draft.authenticationType, target.token_headers, draft.tokens);
-  const entered = fields.some(({ value }) => value);
-  const tokenRequired = entered || target.authentication?.authentication_type !== draft.authenticationType || origin.data !== target.authentication?.origin;
-  return {
-    id: target.target_id, description: target.description,
-    origin: draft.origin, authenticationType: draft.authenticationType, remove: draft.remove,
-    storedAuthenticationType: target.authentication?.authentication_type,
-    originInvalid: !origin.success && Boolean(draft.origin || entered || target.authentication || draft.authenticationType === 'bearer'),
-    fields: tokenRequired ? fields : fields.map((field) => ({ ...field, error: undefined })),
-    tokenRequired
-  };
+function unchanged(target: Target, input: HttpTargetDraft): boolean {
+  const stored = target.authentication;
+  if (input.fields.some(({ value }) => value)) return false;
+  if (input.authenticationType !== (stored?.authentication_type ?? input.allowed[0])) return false;
+  if (input.destination !== stored?.origin || (!input.destination && input.origin)) return false;
+  if (input.authenticationType !== 'oauth2') return true;
+  const previous = stored?.authentication_type === 'oauth2' ? stored : undefined;
+  const oauth = input.oauth;
+  return !oauth.client_id && !oauth.client_secret && oauth.token_endpoint === (previous?.token_endpoint ?? '') &&
+    input.scopeText === (previous?.scopes ?? target.scopes ?? []).join(' ');
 }
 
 function targetChange(target: Target, draft: Draft, revision: string): TargetChange {
   if (draft.remove) return { kind: 'remove' };
-  const origin = httpsOriginSchema.safeParse(draft.origin);
-  const stored = target.authentication;
-  const fields = credentialFields(draft.authenticationType, target.token_headers, draft.tokens);
-  if (!fields.some(({ value }) => value) && draft.authenticationType === initialAuthentication(target) &&
-      (origin.data === stored?.origin && (origin.success || draft.origin === ''))) return { kind: 'unchanged' };
-  if (!origin.success) return { kind: 'invalid' };
-  if (fields.some(({ error }) => error)) return { kind: 'invalid' };
-  const input = httpTargetInput(origin.data, draft.authenticationType, fields);
-  return { kind: 'save', update: { expected_active_revision_id: revision, ...input } };
+  if (unchanged(target, draft.input)) return { kind: 'unchanged' };
+  if (!draft.input.valid) return { kind: 'invalid' };
+  return { kind: 'save', update: { expected_active_revision_id: revision, ...httpTargetInput(draft.input) } };
 }
 
 export class PortableHttpAuthenticationState {
@@ -96,7 +82,14 @@ export class PortableHttpAuthenticationState {
   get reloadAllowed(): boolean { return this.#reloadAllowed; }
   get busy(): boolean { return this.#request !== undefined || this.blocked(); }
   get targets(): readonly TargetView[] {
-    return this.#authentication?.targets.map((target) => targetView(target, this.#draft(target))) ?? [];
+    return this.#authentication?.targets.map((target) => {
+      const draft = this.#draft(target);
+      return {
+        ...draft, id: target.target_id, description: target.description, stored: target.authentication,
+        unavailable: !!target.credentials_unavailable,
+        tokenRequired: !target.authentication || !unchanged(target, draft.input)
+      };
+    }) ?? [];
   }
 
   open = (): (() => void) => {
@@ -113,7 +106,11 @@ export class PortableHttpAuthenticationState {
     if (!this.#pending) this.#abort();
   };
 
-  clearDrafts = (): void => { this.#drafts.clear(); };
+  clearDrafts = (): void => {
+    for (const draft of this.#drafts.values()) draft.input.clearToken();
+    this.#drafts.clear();
+    if (this.#open && this.#authentication) this.#prepareDrafts(this.#authentication);
+  };
 
   load = async (): Promise<void> => {
     if (!this.#open || this.#pending || !this.#reloadAllowed) return;
@@ -131,25 +128,14 @@ export class PortableHttpAuthenticationState {
     }
   };
 
-  changeOrigin = (targetId: string, origin: string): void => {
-    this.#change(targetId, (draft) => ({ ...draft, origin, tokens: {} }));
-  };
-
-  changeAuthenticationType = (targetId: string, value: string): void => {
-    if (Object.keys(this.#editableTarget(targetId)?.token_headers ?? {}).length) return;
-    const parsed = selectableAuthenticationSchema.safeParse(value);
-    if (parsed.success) this.#change(targetId, (draft) => ({ ...draft, authenticationType: parsed.data, tokens: {} }));
-  };
-
-  changeToken = (targetId: string, slot: string, value: string): void => {
-    this.#change(targetId, (draft) => draft.remove || draft.authenticationType === 'none'
-      ? draft : { ...draft, tokens: { ...draft.tokens, [slot]: value } });
-  };
-
   toggleRemoval = (targetId: string): void => {
-    if (this.#editableTarget(targetId)?.authentication) {
-      this.#change(targetId, (draft) => ({ ...draft, remove: !draft.remove, tokens: {} }));
-    }
+    if (this.busy || !this.#open) return;
+    const draft = this.#drafts.get(targetId);
+    const target = this.#authentication?.targets.find((item) => item.target_id === targetId);
+    if (!draft || !(target?.authentication || target?.credentials_unavailable)) return;
+    draft.input.clearToken();
+    this.#drafts.set(targetId, { ...draft, remove: !draft.remove });
+    this.#changed();
   };
 
   save = async (): Promise<boolean> => {
@@ -178,24 +164,22 @@ export class PortableHttpAuthenticationState {
     this.#request = undefined;
   }
 
-  #editableTarget(targetId: string): Target | undefined {
-    return this.busy || !this.#open ? undefined : this.#authentication?.targets.find((target) => target.target_id === targetId);
-  }
-
-  #change(targetId: string, apply: (draft: Draft) => Draft): void {
-    const target = this.#editableTarget(targetId);
-    if (target) {
-      this.#drafts.set(targetId, apply(this.#draft(target)));
-      if (this.#notice?.kind === 'success') this.#notice = undefined;
-    }
-  }
+  #changed = (): void => {
+    if (this.#notice?.kind === 'success') this.#notice = undefined;
+  };
 
   #draft(target: Target): Draft {
-    return this.#drafts.get(target.target_id) ?? {
-      origin: target.authentication?.origin ?? '',
-      authenticationType: initialAuthentication(target),
-      tokens: {}, remove: false
-    };
+    const draft = this.#drafts.get(target.target_id);
+    if (draft) return draft;
+    const stored = target.authentication;
+    const requirements = { token_headers: target.token_headers, authentication: target.authentication_requirement, scopes: target.scopes };
+    const input = new HttpTargetDraft(requirements, stored?.origin ?? '', stored?.authentication_type ?? 'none',
+      this.#changed, stored?.authentication_type === 'oauth2' ? stored : undefined);
+    return { input, remove: false };
+  }
+
+  #prepareDrafts(authentication: PortableHttpAuthentication): void {
+    for (const target of authentication.targets) this.#drafts.set(target.target_id, this.#draft(target));
   }
 
   async #read(request: AbortController): Promise<void> {
@@ -208,6 +192,7 @@ export class PortableHttpAuthenticationState {
       this.clearDrafts();
       this.onRevisionChanged();
     }
+    this.#prepareDrafts(authentication);
     this.#authentication = authentication;
     this.#discovered = true;
   }
@@ -217,7 +202,7 @@ export class PortableHttpAuthenticationState {
     this.#request = request;
     this.#pending = true;
     this.#notice = undefined;
-    for (const [id, draft] of this.#drafts) this.#drafts.set(id, { ...draft, tokens: {} });
+    for (const draft of this.#drafts.values()) draft.input.clearToken();
     const confirmed: string[] = [];
     try {
       for (const { id, change } of changes) {

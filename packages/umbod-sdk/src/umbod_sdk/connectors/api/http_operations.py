@@ -7,10 +7,12 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
+from umbod_sdk.connectors.api.http_binary import validate_media_type
 from umbod_sdk.connectors.api.http_headers import (
     MAX_HEADERS, validate_header_name, validate_header_value, validate_response_headers,
     validate_token_header_name, validate_token_slot,
 )
+from umbod_sdk.connectors.api.http_multipart import validate_file_fields
 from umbod_sdk.connectors.api.http_path import checked_path
 from umbod_sdk.connectors.declaration import is_http_target_id
 
@@ -34,13 +36,17 @@ class QueryLimitExceeded(ValueError):
     pass
 
 
-_FIELDS = {"target", "method", "path", "headers", "response_headers", "query_schema", "request_schema", "request_encoding", "response_schema", "error_schemas"}
+_FIELDS = {
+    "target", "method", "path", "headers", "response_headers", "query_schema",
+    "request_schema", "request_encoding", "request_media_type", "file_fields",
+    "response_schema", "response_media_type", "error_schemas",
+}
 _SCALAR_TYPES = {"string", "integer", "number", "boolean", "null"}
 _SCALAR_KEYS = {"type", "enum", "const"}
 _OBJECT_KEYS = {"type", "properties", "required", "additionalProperties"}
 
 
-def validate_http_operations(operations: object, targets: Mapping[str, str]) -> None:
+def validate_http_operations(operations: object, targets: Mapping[str, object]) -> None:
     if not isinstance(operations, dict) or not 1 <= len(operations) <= 64:
         raise ValueError("http_operations requires 1 to 64 operations")
     for name, operation in operations.items():
@@ -50,7 +56,10 @@ def validate_http_operations(operations: object, targets: Mapping[str, str]) -> 
             _validate_operation(operation, targets)
         except (ValueError, TypeError, RecursionError, SchemaError) as error:
             raise ValueError(f"Invalid HTTP operation '{name}'") from error
-    token_headers_by_target(operations)
+    for target_id in token_headers_by_target(operations):
+        target = targets[target_id]
+        if isinstance(target, dict) and "authentication" in target:
+            raise ValueError("HTTP target authentication cannot be combined with token headers")
 
 
 def _token_slot(schema: dict[str, Any]) -> str:
@@ -83,17 +92,15 @@ def token_headers_by_target(operations: Mapping[str, dict[str, Any]]) -> dict[st
     return tokens
 
 
-def _validate_operation(operation: dict[str, Any], targets: Mapping[str, str]) -> None:
+def _validate_operation(operation: dict[str, Any], targets: Mapping[str, object]) -> None:
     method = operation.get("method")
     if operation.keys() - _FIELDS or operation.get("target") not in targets or method not in OPERATION_METHODS:
         raise ValueError("Expected a declared target and supported method")
-    if "request_schema" in operation and method not in BODY_METHODS:
-        raise ValueError("Only POST, PUT and PATCH support a request schema")
-    if "request_encoding" in operation:
-        encoding = operation["request_encoding"]
-        if "request_schema" not in operation or type(encoding) is not str or encoding not in ("json", "form"):
-            raise ValueError("Expected json or form encoding with a request schema")
-    if method == "HEAD" and ("response_schema" in operation or "error_schemas" in operation):
+    if "response_media_type" in operation:
+        validate_media_type(operation["response_media_type"])
+        if "response_schema" in operation:
+            raise ValueError("Binary responses cannot have a JSON schema")
+    if method == "HEAD" and operation.keys() & {"response_schema", "response_media_type", "error_schemas"}:
         raise ValueError("HEAD requires status-only responses")
     _validate_template(operation.get("path"))
     if "headers" in operation:
@@ -110,7 +117,31 @@ def _validate_operation(operation: dict[str, Any], targets: Mapping[str, str]) -
         _validate_error_schemas(operation["error_schemas"])
     if "query_schema" in operation:
         _validate_parameter_schema(operation["query_schema"])
-    if operation.get("request_encoding") == "form":
+    _validate_request_contract(operation)
+
+
+def _validate_request_contract(operation: dict[str, Any]) -> None:
+    encoding = operation.get("request_encoding", "json")
+    if type(encoding) is not str or encoding not in ("json", "form", "binary", "multipart"):
+        raise ValueError("Unsupported request encoding")
+    if operation["method"] not in BODY_METHODS and operation.keys() & {"request_schema", "request_encoding"}:
+        raise ValueError("Only POST, PUT and PATCH support a request body")
+    if ("request_media_type" in operation) != (encoding == "binary"):
+        raise ValueError("Only binary requests require request_media_type")
+    if ("file_fields" in operation) != (encoding == "multipart"):
+        raise ValueError("Only multipart requests require file_fields")
+    if encoding == "binary":
+        validate_media_type(operation["request_media_type"])
+        if "request_schema" in operation:
+            raise ValueError("Binary requests cannot have a schema")
+    elif encoding == "multipart":
+        schema = operation.get("request_schema", {})
+        if schema:
+            _validate_parameter_schema(schema)
+        validate_file_fields(operation["file_fields"], schema.get("properties", {}))
+    elif "request_encoding" in operation and "request_schema" not in operation:
+        raise ValueError("Expected a request schema")
+    elif encoding == "form":
         _validate_parameter_schema(operation["request_schema"])
 
 
@@ -233,14 +264,22 @@ def _validate_shape(schema: object) -> None:
         raise ValueError("Unsupported HTTP operation schema")
 
 
+def _response_contract(operation: dict[str, Any]) -> dict[str, Any]:
+    if "response_media_type" in operation:
+        return {"response_mode": "binary", "response_media_type": operation["response_media_type"]}
+    if "response_schema" in operation:
+        return {"response_mode": "json", "response_schema": operation["response_schema"]}
+    return {"response_mode": "status"}
+
+
 def resolve_operation(
     operation: dict[str, Any], call: Mapping[object, object]
 ) -> tuple[dict[str, Any], ResolvedHeaders]:
     expected = {"operation", "path", "query"}
     if "headers" in operation and "headers" in call:
         expected.add("headers")
-    body_field = "form_body" if operation.get("request_encoding") == "form" else "json_body"
-    if "request_schema" in operation:
+    body_field = operation.get("request_encoding", "json") + "_body"
+    if "request_schema" in operation or "request_encoding" in operation:
         expected.add(body_field)
     if call.keys() != expected:
         raise ValueError("Unexpected operation arguments")
@@ -254,12 +293,12 @@ def resolve_operation(
         "target": operation["target"],
         "path": [parameters[part[1:-1]] if part.startswith("{") else part for part in template],
         "query": _query_pairs(operation, call["query"]),
-        "response_mode": "json" if "response_schema" in operation else "status",
+        **_response_contract(operation),
     }
-    if "response_schema" in operation:
-        fields["response_schema"] = operation["response_schema"]
-    if "request_schema" in operation:
-        fields["request_schema"] = operation["request_schema"]
+    for key in ("request_schema", "request_media_type", "file_fields"):
+        if key in operation:
+            fields[key] = operation[key]
+    if body_field in expected:
         fields[body_field] = call[body_field]
     return fields, _resolve_headers(operation, call.get("headers", {}))
 

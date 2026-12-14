@@ -12,7 +12,7 @@ from umbod.mcp.middleware.capability_completion import McpCapabilityCompletionMi
 from umbod.infrastructure import create_downstream_mcp_discovery, create_downstream_mcp_probe
 from umbod.mcp.connectors.downstream_mcp.ports import DownstreamClientFactory
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
-from umbod.infrastructure import create_personal_mcp_transport
+from umbod.infrastructure import create_personal_mcp_transport, oauth_token_provider
 from umbod.core.connectors.downstream_mcp.management import utc_clock
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
@@ -260,7 +260,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
         )
         portable_execution = PortableToolExecution(
             persistence_runtime.database, portable_authority, portable_pool, portable_caller,
-            mcp.execution_pipelines, portable_http_authentication,
+            mcp.execution_pipelines, portable_http_authentication, oauth_token_provider(),
         )
         portable_provider = ManagedPortableToolProvider(
             DatabasePortableToolProjection(persistence_runtime.database, portable_http_authentication),

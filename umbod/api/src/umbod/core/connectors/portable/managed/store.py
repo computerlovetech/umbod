@@ -18,7 +18,8 @@ from umbod.core.persistence import (
 
 from ..drafts import DraftReadUnavailable, DraftReceipt, DraftRevisionNotFound
 from ..drafts.queries import shared_draft
-from .evidence import authored_description_row
+from .evidence import authored_description_row, tool_catalog_row
+from .revision_http_store import insert_http_targets
 from .models import ManagedConnectorReceipt, PortableConnectorSubmission
 from .ports import (
     ManagedSubmissionConflict,
@@ -32,14 +33,10 @@ from .schema import (
     DRAFT_ID,
     MANAGED_CAPABILITY_DESCRIPTION_TABLE,
     MANAGED_CONNECTOR_TABLE,
-    MANAGED_HTTP_TARGET_TABLE,
     MANAGED_SUBMISSION_ACTOR_TABLE,
     MANAGED_TOOL_CATALOG_TABLE,
     ManagedConnectorRow,
-    ManagedHttpTargetRow,
     ManagedSubmissionActorRow,
-    ManagedToolCatalogRow,
-    ManagedToolDescriptions,
 )
 
 
@@ -70,7 +67,7 @@ class DatabaseManagedConnectorStore:
                 write_started = True
                 receipt = await _insert_submission(session, submission)
                 await _insert_submission_evidence(session, str(receipt.connector_id), submission)
-                await _insert_http_targets(session, receipt, submission)
+                await insert_http_targets(session, receipt.connector_id, receipt.revision_id, submission.snapshot.http_targets)
                 return receipt
         except ManagedSubmissionWriteUnconfirmed:
             raise
@@ -105,29 +102,12 @@ async def _insert_submission_evidence(
     session: DatabaseSession, connector_id: str, submission: PortableConnectorSubmission,
 ) -> None:
     snapshot = submission.snapshot
-    catalog = ManagedToolCatalogRow.from_descriptions(
-        connector_id, ManagedToolDescriptions(
-            tools=list(snapshot.tools), http_operations_sha256=snapshot.http_operations_sha256,
-            token_headers={target.target_id: target.token_headers for target in snapshot.http_targets if target.token_headers},
-        ),
-    )
+    catalog = tool_catalog_row(connector_id, snapshot)
     if not await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(row=catalog)):
         raise ManagedSubmissionWriteUnconfirmed()
     description = authored_description_row(connector_id, snapshot.capability_description)
     if not await session.insert(MANAGED_CAPABILITY_DESCRIPTION_TABLE, InsertCommand(row=description)):
         raise ManagedSubmissionWriteUnconfirmed()
-
-
-async def _insert_http_targets(
-    session: DatabaseSession, receipt: ManagedConnectorReceipt, submission: PortableConnectorSubmission,
-) -> None:
-    for target in submission.snapshot.http_targets:
-        row = ManagedHttpTargetRow(
-            connector_id=str(receipt.connector_id), revision_id=str(receipt.revision_id),
-            target_id=target.target_id, description=target.description,
-        )
-        if not await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=row)):
-            raise ManagedSubmissionWriteUnconfirmed()
 
 
 async def _find_submission(

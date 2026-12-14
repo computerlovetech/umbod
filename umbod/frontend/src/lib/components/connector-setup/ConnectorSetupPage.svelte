@@ -32,13 +32,13 @@
           {/if}
           <div class="fields">
             <PortableHttpDestinationFields id={targetId} origin={target.origin} originInvalid={target.originInvalid}
-              authenticationType={target.authenticationType} authenticationInvalid={target.authenticationInvalid} disabled={false}
+              allowed={target.allowed} requirement={target.requirements.authentication} authenticationType={target.authenticationType} authenticationInvalid={target.authenticationInvalid} disabled={false}
               changeOrigin={target.changeOrigin} changeAuthentication={target.changeAuthentication} />
           </div>
           {#if target.destination}
-            <p class="destination">{target.authenticationType === 'none' ? 'Connection destination' : `${httpAuthenticationLabels[target.authenticationType]} destination`}: <strong>{target.destination}</strong></p>
+            <p class="destination">{target.authenticationType === 'none' ? 'Connection destination' : target.authenticationType === 'oauth2' ? 'Access token destination' : `${httpAuthenticationLabels[target.authenticationType]} destination`}: <strong>{target.destination}</strong></p>
           {/if}
-          <PortableHttpTokenFields id={targetId} fields={target.fields} required readonly={!target.destination} change={target.changeToken} />
+          <PortableHttpTokenFields id={targetId} draft={target} required readonly={!target.destination} />
         </fieldset>
       {/each}
       {#if state.fields.length}

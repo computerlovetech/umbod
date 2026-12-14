@@ -61,24 +61,18 @@ class UnsupportedManagedManifest(ValueError):
     pass
 
 
-def check_offline_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None:
-    if manifest.http_targets:
-        raise UnsupportedManagedManifest()
-    _check_managed_manifest_metadata(manifest)
-
-
-def _check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> None:
+def check_managed_manifest_metadata(manifest: ValidatedManifestSnapshot) -> tuple[ManagedHttpTargetDeclaration, ...]:
     if not (
         _valid_display_text(manifest.connector_id, 100)
         and _valid_display_text(manifest.display_name, _MAX_LABEL_LENGTH)
         and _valid_display_text(manifest.description, 1024)
     ):
         raise UnsupportedManagedManifest()
+    return _managed_http_targets(manifest)
 
 
 def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> InactiveConnectorSnapshot:
-    _check_managed_manifest_metadata(manifest)
-    http_targets = _managed_http_targets(manifest)
+    http_targets = check_managed_manifest_metadata(manifest)
     return InactiveConnectorSnapshot(
         declared_connector_id=manifest.connector_id,
         display_name=manifest.display_name,
@@ -104,9 +98,10 @@ def _managed_http_targets(manifest: ValidatedManifestSnapshot) -> tuple[ManagedH
     try:
         return tuple(
             ManagedHttpTargetDeclaration(
-                target_id=target_id, description=description, token_headers=token_headers.get(target_id, {}),
+                target_id=target_id, token_headers=token_headers.get(target_id, {}),
+                **({"description": entry} if isinstance(entry, str) else entry),
             )
-            for target_id, description in sorted(targets.items())
+            for target_id, entry in sorted(targets.items())
         )
     except ValidationError:
         raise UnsupportedManagedManifest() from None

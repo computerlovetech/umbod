@@ -180,8 +180,8 @@ async def read_pinned_revision(session: ReadSession, receipt: DraftReceipt) -> P
     return require_pinned_read(await find_pinned_revision(session, receipt))
 
 
-async def _read_http_targets(
-    session: ReadSession, connector_id: UUID, pin: EffectivePortablePin, token_headers: dict[str, dict[str, str]],
+async def read_http_targets(
+    session: ReadSession, connector_id: UUID, pin: EffectivePortablePin, inventory: ManagedToolInventoryAvailable,
 ) -> tuple[ManagedHttpTargetDeclaration, ...]:
     rows = await session.find_many(
         MANAGED_HTTP_TARGET_TABLE,
@@ -190,11 +190,11 @@ async def _read_http_targets(
             Equals(HTTP_TARGET_REVISION_ID, str(pin.revision.revision_id)),
         )), AllFields(), Unordered()),
     )
+    if (inventory.http_requirements.keys() | inventory.token_headers.keys()) - {row.target_id for row in rows}:
+        raise PersistenceDecodingError(MANAGED_HTTP_TARGET_TABLE.name, "target", ValueError("Missing stored HTTP target"))
     try:
         return tuple(
-            ManagedHttpTargetDeclaration(
-                target_id=row.target_id, description=row.description, token_headers=token_headers.get(row.target_id, {}),
-            )
+            inventory.http_target(row.target_id, row.description)
             for row in sorted(rows, key=lambda row: row.target_id)
         )
     except ValidationError:
@@ -222,9 +222,9 @@ async def find_pinned_http_targets(session: ReadSession, connector_id: UUID) -> 
     if isinstance(pin, _UnavailablePinnedEvidence):
         return pin
     inventory = await read_tool_inventory(session, managed.connector_id)
-    headers = inventory.token_headers if isinstance(inventory, ManagedToolInventoryAvailable) else {}
-    targets = await _read_http_targets(session, connector_id, pin, headers)
-    if targets and not isinstance(inventory, ManagedToolInventoryAvailable):
+    available = isinstance(inventory, ManagedToolInventoryAvailable)
+    targets = await read_http_targets(session, connector_id, pin, inventory if available else ManagedToolInventoryAvailable(()))
+    if targets and not available:
         return _UnavailablePinnedEvidence.UNAVAILABLE
     return PinnedPortableHttpTargets(pin, targets)
 
@@ -250,7 +250,7 @@ async def _find_pinned_bundle(session: ReadSession, connector_id: UUID) -> Pinne
     source = await find_pinned_revision(session, pin.revision)
     if isinstance(source, _UnavailablePinnedEvidence):
         return source
-    targets = await _read_http_targets(session, connector_id, pin, inventory.token_headers)
+    targets = await read_http_targets(session, connector_id, pin, inventory)
     return PinnedPortableBundle(pin, source, inventory, targets)
 
 

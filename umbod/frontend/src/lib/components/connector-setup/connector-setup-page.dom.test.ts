@@ -131,6 +131,33 @@ test('reviews settings alone and preserves corrections across configuration erro
   expect(document.querySelector('form')).toBeNull();
 });
 
+test('allows an OAuth2 provider for a bearer requirement and clears credentials after rejection', async (): Promise<void> => {
+  const review = waiting('bearer', 60_000, { http_targets: [{
+    target_id: 'listings', description: 'Get listings', origin, token_headers: {}, authentication: 'bearer',
+    scopes: [], authentication_type: 'bearer', action: 'configure'
+  }] });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'client_secret']] });
+  show({ get: () => Promise.resolve(review), approve });
+  await shows('Get listings');
+  await choose('OAuth2 client credentials (Basic)');
+  await change('input[name="token_endpoint"]', 'https://provider.example/oauth/token');
+  await change('input[name="scopes"]', 'read read');
+  await change('input[name="client_id"]', 'client');
+  await change('input[name="client_secret"]', secret);
+  submit();
+  expect(approve).not.toHaveBeenCalled();
+  await change('input[name="scopes"]', 'read write');
+  submit();
+  await shows('The connection was not saved.');
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: {}, http_targets: {
+    listings: { origin, authentication_type: 'oauth2', token_endpoint: 'https://provider.example/oauth/token',
+      scopes: ['read', 'write'], client_id: 'client', client_secret: secret }
+  } }, expect.any(AbortSignal));
+  expect(control<HTMLInputElement>('input[name="client_id"]').value).toBe('');
+  expect(control<HTMLInputElement>('input[name="client_secret"]').value).toBe('');
+  expect(document.body.textContent).not.toContain(secret);
+});
+
 test('closing review clears every named credential from the draft', async (): Promise<void> => {
   const review = waiting('none', 60_000, { http_targets: [
     { target_id: 'listings', description: 'Get listings', origin, token_headers: { key: 'X-Key', client: 'X-Client' }, authentication_type: 'header_token', action: 'configure' }

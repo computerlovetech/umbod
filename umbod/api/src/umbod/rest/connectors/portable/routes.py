@@ -23,6 +23,7 @@ from umbod.core.connectors.portable.managed.catalog_models import (
 from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_FIELDS,
     MAX_CONFIGURATION_VALUE_LENGTH,
+    MAX_HTTP_TARGETS,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
     PortableHttpAuthenticationError,
@@ -66,10 +67,12 @@ from .models import (
     ConnectorConfigurationResponse,
     ConnectorList,
     ConnectorToolsResponse,
+    InspectRevisionInput,
     PORTABLE_HTTP_AUTHENTICATION_INPUT,
     PortableHttpAuthenticationResponse,
     PutBearerPortableHttpInput,
     PutHeaderTokenPortableHttpInput,
+    PutOAuth2PortableHttpInput,
     PutUnauthenticatedPortableHttpInput,
     RevisionReviewResponse,
     RevisionStatusResponse,
@@ -79,7 +82,7 @@ from .models import (
     revision_status_response,
     tool_inventory_response,
 )
-from .request_body import MAX_AUTHENTICATION_BYTES, json_object
+from .request_body import MAX_AUTHENTICATION_BYTES, RequestTooLarge, decode_json_object, json_object, read_bounded_body
 
 _MAX_REQUEST_BYTES = (
     MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 320) + 1024
@@ -92,7 +95,15 @@ _CONFIGURATION_BODY = {
 }
 
 
-_REVISION_PAIR_BODY = {
+_REVISION_PAIR_BYTES = 1024
+_REVISION_APPLY_BYTES = _REVISION_PAIR_BYTES + MAX_HTTP_TARGETS * MAX_AUTHENTICATION_BYTES
+_REVISION_INSPECT_BODY = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": InspectRevisionInput.model_json_schema()}},
+    },
+}
+_REVISION_APPLY_BODY = {
     "requestBody": {
         "required": True,
         "content": {"application/json": {"schema": ApplyRevisionInput.model_json_schema()}},
@@ -124,6 +135,7 @@ _HTTP_AUTHENTICATION_BODY = {
                     PutUnauthenticatedPortableHttpInput.model_json_schema(),
                     PutBearerPortableHttpInput.model_json_schema(),
                     PutHeaderTokenPortableHttpInput.model_json_schema(),
+                    PutOAuth2PortableHttpInput.model_json_schema(),
                 ]},
             },
         },
@@ -228,33 +240,44 @@ async def read_portable_revision_status(
     return revision_status_response(await status.read_status(managed_id, authoring_enabled=await authoring.enabled()))
 
 
-@router.post("/{connector_id}/revision/inspect", openapi_extra=_REVISION_PAIR_BODY)
+@router.post("/{connector_id}/revision/inspect", openapi_extra=_REVISION_INSPECT_BODY)
 async def inspect_portable_revision(
     connector_id: str, request: Request, author: PortableApplyAuthor, review: PortableRevisionReviewAccess,
 ) -> RevisionReviewResponse:
-    report = await review.inspect(author, await _revision_pair(connector_id, request))
+    report = await review.inspect(author, await _revision_command(connector_id, request, InspectRevisionInput))
     return revision_review_response(report)
 
 
-@router.post("/{connector_id}/revision/apply", openapi_extra=_REVISION_PAIR_BODY)
+@router.post("/{connector_id}/revision/apply", openapi_extra=_REVISION_APPLY_BODY)
 async def apply_portable_revision(
     connector_id: str,
     request: Request,
     author: PortableApplyAuthor,
     application: PortableRevisionApplicationAccess,
 ) -> AppliedPortableRevision:
-    return await application.apply(author, await _revision_pair(connector_id, request))
+    return await application.apply(author, await _revision_command(connector_id, request, ApplyRevisionInput))
 
 
-async def _revision_pair(connector_id: str, request: Request) -> ApplyPortableRevision:
+async def _revision_command(
+    connector_id: str, request: Request, model: type[InspectRevisionInput],
+) -> ApplyPortableRevision:
     managed_id = _managed_id(connector_id)
+    maximum = _REVISION_APPLY_BYTES if model is ApplyRevisionInput else _REVISION_PAIR_BYTES
+    raw = await read_bounded_body(request, maximum)
+    if isinstance(raw, RequestTooLarge):
+        raise HTTPException(422, detail={"code": "invalid_portable_request"})
     try:
-        body = ApplyRevisionInput.model_validate(await json_object(
-            request, 1024, too_large_code="invalid_portable_request",
-        ))
+        body = model.model_validate(decode_json_object(raw))
     except ValueError, RecursionError:
         raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
-    return ApplyPortableRevision(managed_id, body.candidate_revision_id, body.expected_active_revision_id)
+    if not isinstance(body, ApplyRevisionInput):
+        return ApplyPortableRevision(managed_id, body.candidate_revision_id, body.expected_active_revision_id)
+    if len(raw) > _REVISION_PAIR_BYTES + len(body.http_authentication) * MAX_AUTHENTICATION_BYTES:
+        raise HTTPException(422, detail={"code": "invalid_portable_request"})
+    return ApplyPortableRevision(
+        managed_id, body.candidate_revision_id, body.expected_active_revision_id,
+        review_id=body.review_id, http_authentication=body.http_authentication,
+    )
 
 
 @router.get("/{connector_id}/http-authentication")

@@ -6,7 +6,7 @@ description: Browser review of portable connector settings and HTTP target chang
 
 # Files
 
-- [inspection.py](./inspection.py) — Inspects pinned fields, eligible HTTP targets and token slots without reading saved values or credentials.
+- [inspection.py](./inspection.py) — Inspects pinned fields, authentication requirements, OAuth scopes and token slots without reading saved values or credentials.
 - [models.py](./models.py) — Secret-free preparation commands, review states and safe failures.
 - [ports.py](./ports.py) — Session-bound access to versioned, protected HTTP target bindings.
 - [schema.py](./schema.py) — Expiring proposals, idempotency records and terminal receipts.

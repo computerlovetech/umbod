@@ -412,7 +412,7 @@ async def test_renames_and_unsupported_candidate_schemas_report_all_blockers(dra
 
 async def test_changed_identity_and_unsupported_metadata_are_blockers(drafts: PortableConnectorDrafts) -> None:
     before = _manifest()
-    after = before.model_copy(update={"connector_id": "other", "http_targets": {"tracker": "Read issues"}})
+    after = before.model_copy(update={"connector_id": "other", "http_targets": {"tracker": ""}})
 
     result = await _compare(drafts, before, after, _UNSAVED)
 
