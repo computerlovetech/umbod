@@ -1,4 +1,3 @@
-import fnmatch
 import os
 import subprocess
 from pathlib import Path
@@ -144,30 +143,3 @@ def test_ci_jobs_wait_for_harness_linting() -> None:
             break
         gated.update(newly_gated)
     assert set(jobs) == gated
-
-
-def test_ci_runs_when_harness_workflow_changes() -> None:
-    workflow = yaml.load(
-        (WORKFLOWS / "umbod-ci.yml").read_text(), Loader=yaml.BaseLoader
-    )
-    assert any(
-        fnmatch.fnmatchcase(".github/workflows/harness-linting.yml", pattern)
-        for pattern in workflow["on"]["pull_request"]["paths"]
-    )
-
-
-def test_skill_source_changes_trigger_ci() -> None:
-    workflow = yaml.load(
-        (WORKFLOWS / "umbod-ci.yml").read_text(), Loader=yaml.BaseLoader
-    )
-    assert any(
-        fnmatch.fnmatchcase("skills/development/write-module-readme/SKILL.md", pattern)
-        for pattern in workflow["on"]["pull_request"]["paths"]
-    )
-
-
-def test_readmes_anywhere_in_repository_trigger_ci() -> None:
-    workflow = yaml.load(
-        (WORKFLOWS / "umbod-ci.yml").read_text(), Loader=yaml.BaseLoader
-    )
-    assert "**/README.md" in workflow["on"]["pull_request"]["paths"]

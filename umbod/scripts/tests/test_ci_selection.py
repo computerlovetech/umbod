@@ -84,7 +84,7 @@ def filters() -> dict[str, list[str]]:
     ],
 )
 def test_changed_inputs_select_only_their_consumers(
-    workflow: dict[str, Any], filters: dict[str, list[str]], path: str, expected: set[str]
+    filters: dict[str, list[str]], path: str, expected: set[str]
 ) -> None:
     selected = {
         component
@@ -92,22 +92,21 @@ def test_changed_inputs_select_only_their_consumers(
         if any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
     }
     assert selected == expected
-    if selected:
-        assert any(fnmatch.fnmatchcase(path, pattern) for pattern in workflow["on"]["pull_request"]["paths"])
 
 
 @pytest.mark.parametrize("path", [".github/ci-paths.yml", ".github/workflows/umbod-ci.yml", ".github/workflows/website-ci.yml"])
-def test_pipeline_changes_select_every_component(
-    workflow: dict[str, Any], filters: dict[str, list[str]], path: str
-) -> None:
+def test_pipeline_changes_select_every_component(filters: dict[str, list[str]], path: str) -> None:
     assert all(any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns) for patterns in filters.values())
-    assert any(fnmatch.fnmatchcase(path, pattern) for pattern in workflow["on"]["pull_request"]["paths"])
 
 
 def test_main_pushes_always_produce_exact_commit_ci(workflow: dict[str, Any]) -> None:
     assert workflow["on"]["push"] == {"branches": ["main"]}
-    for path in (".github/ci-paths.yml", ".dockerignore", "website/**", "release-metadata.json"):
-        assert path in workflow["on"]["pull_request"]["paths"]
+
+
+def test_every_pull_request_to_main_reports_the_required_check(workflow: dict[str, Any]) -> None:
+    assert workflow["on"]["pull_request"] == {"branches": ["main"]}
+    assert workflow["jobs"]["ci-complete"]["name"] == "umbod CI"
+    assert workflow["jobs"]["ci-complete"]["if"] == "always()"
 
 
 def test_component_jobs_use_the_published_change_selection(workflow: dict[str, Any]) -> None:
