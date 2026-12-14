@@ -10,7 +10,7 @@ from re import findall
 import pytest
 import pytest_asyncio
 from pydantic_monty import AsyncMonty
-from umbod_sdk.connectors.api.http import HttpJsonRequest, HttpPostRequest, HttpRequest, RawHttpResponse
+from umbod_sdk.connectors.api.http import HttpFormRequest, HttpJsonRequest, HttpPostRequest, HttpRequest, RawHttpResponse
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.connectors.portable import (
@@ -153,6 +153,27 @@ async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_r
     )]
 
 
+async def test_pinned_form_operation_preserves_header_slots_and_response_contracts(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport,
+) -> None:
+    source = _source("items.py").replace(
+        '"request_schema":', '"request_encoding": "form", "request_schema":',
+    ).replace('json_body={"name": "x"}', 'form_body={"name": "café & tea"}')
+    prepared = await prepare_portable_bundle(runtime, await _submit_items(source))
+    transport.replies.append(RawHttpResponse(
+        409, b'{"code":"stale_revision","trace":"hidden"}', headers=(("ETag", "v2"),),
+    ))
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+    assert result == {
+        "status": 409, "headers": {"ETag": "v2"}, "body": {"kind": "json", "value": {"code": "stale_revision"}},
+    }
+    assert transport.requests == [HttpFormRequest(
+        "api", "PATCH", ("items", "123"), (), "json", b"name=caf%C3%A9+%26+tea",
+        response_headers=("ETag",), error_statuses=(409,),
+        headers=(("X-Version", "v2"),), token_headers=(("key", "X-API-Key"), ("secret", "X-API-Secret")),
+    )]
+
+
 async def test_pinned_error_contract_exposes_only_declared_data_to_the_handler(
     runtime: PortableConnectorRuntime, transport: RecordingTransport,
 ) -> None:
@@ -197,6 +218,7 @@ async def test_one_tool_composes_two_operations_without_publishing_them(
 
 @pytest.mark.parametrize("change", [
     'runtime_manifest["http_operations"]["change"]["method"] = "PUT"',
+    'runtime_manifest["http_operations"]["change"]["request_encoding"] = "form"',
     'runtime_manifest["http_operations"]["change"]["response_headers"] = ["Location"]',
     'runtime_manifest["http_operations"]["change"].pop("error_schemas")',
     'runtime_manifest.pop("http_operations")',

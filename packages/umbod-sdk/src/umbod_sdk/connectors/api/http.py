@@ -14,13 +14,14 @@ from referencing.jsonschema import DRAFT202012
 
 from umbod_sdk.connectors.api.http_headers import project_response_headers
 from umbod_sdk.connectors.api.http_operations import (
-    JSON_METHODS, MAX_QUERY_PAIRS, OPERATION_METHODS, WRITE_METHODS, QueryLimitExceeded,
+    BODY_METHODS, MAX_QUERY_PAIRS, OPERATION_METHODS, WRITE_METHODS, QueryLimitExceeded,
     ResolvedHeaders, project_response, resolve_operation, validate_http_operations,
 )
 from umbod_sdk.connectors.api.http_path import checked_path
 from umbod_sdk.connectors.declaration import is_http_target_id
 
 __all__ = [
+    "HttpFormRequest",
     "HttpJsonRequest",
     "HttpPolicyDenied",
     "HttpPostRequest",
@@ -31,7 +32,7 @@ __all__ = [
 ]
 
 _REQUEST_FIELDS = frozenset({"target", "method", "path", "query", "response_mode"})
-_JSON_FIELDS = frozenset({"json_body", "request_schema"})
+_MAX_FORM_PAIRS = 64
 _RAW_METHODS = frozenset({"GET", "POST"})
 _MAX_QUERY_BYTES = 4 * 1024
 _MAX_BODY_BYTES = 1024 * 1024
@@ -59,6 +60,11 @@ class HttpJsonRequest(HttpRequest):
 
 
 HttpPostRequest = HttpJsonRequest
+
+
+@dataclass(frozen=True)
+class HttpFormRequest(HttpRequest):
+    body: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -155,8 +161,9 @@ def _prepare_request(
     methods = OPERATION_METHODS if named else _RAW_METHODS
     if type(method) is not str or method not in methods:
         raise _BoundaryError("invalid_request")
-    if method in JSON_METHODS and (not named or "request_schema" in fields):
-        expected = expected | _JSON_FIELDS
+    if method in BODY_METHODS and (not named or "request_schema" in fields):
+        body_field = "form_body" if named and "form_body" in fields else "json_body"
+        expected = expected | {body_field, "request_schema"}
     if set(fields) != expected:
         raise _BoundaryError("invalid_request")
     if not isinstance(target, str) or not is_http_target_id(target):
@@ -172,22 +179,59 @@ def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) 
     if "request_schema" not in fields:
         return request
     validator = _schema_validator(fields["request_schema"])
-    try:
-        payload = _copy_json(fields["json_body"])
-        body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
-    except RecursionError, TypeError, ValueError:
-        raise _BoundaryError("invalid_request") from None
-    if len(body) > _MAX_BODY_BYTES:
-        raise _BoundaryError("limit_exceeded")
+    if "form_body" in fields:
+        request_type = HttpFormRequest
+        payload = fields["form_body"]
+        body = _encode_form(payload)
+    else:
+        request_type = HttpJsonRequest
+        try:
+            payload = _copy_json(fields["json_body"])
+            body = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+        except RecursionError, TypeError, ValueError:
+            raise _BoundaryError("invalid_request") from None
+        if len(body) > _MAX_BODY_BYTES:
+            raise _BoundaryError("limit_exceeded")
     try:
         validator.validate(payload)
     except ArithmeticError, RecursionError, Unresolvable, ValidationError, ValueError:
         raise _BoundaryError("request_contract_mismatch") from None
-    return HttpJsonRequest(
+    return request_type(
         request.target, request.method, request.path, request.query, request.response_mode, body,
         headers=request.headers, token_headers=request.token_headers, response_headers=request.response_headers,
         error_statuses=request.error_statuses,
     )
+
+
+def _encode_form(payload: object) -> bytes:
+    if type(payload) is not dict:
+        raise _BoundaryError("invalid_request")
+    pairs: list[bytes] = []
+    size = 0
+    for key, value in payload.items():
+        values = value if type(value) is list else [value]
+        if type(key) is not str or not key or not values:
+            raise _BoundaryError("invalid_request")
+        if len(pairs) + len(values) > _MAX_FORM_PAIRS:
+            raise _BoundaryError("limit_exceeded")
+        if size + (len(key) + 1) * len(values) > _MAX_BODY_BYTES:
+            raise _BoundaryError("limit_exceeded")
+        for item in values:
+            if type(item) is not str:
+                raise _BoundaryError("invalid_request")
+            if pairs:
+                size += 1
+            if size + len(key) + len(item) + 1 > _MAX_BODY_BYTES:
+                raise _BoundaryError("limit_exceeded")
+            try:
+                pair = urlencode([(key, item)]).encode("ascii")
+            except UnicodeError:
+                raise _BoundaryError("invalid_request") from None
+            size += len(pair)
+            if size > _MAX_BODY_BYTES:
+                raise _BoundaryError("limit_exceeded")
+            pairs.append(pair)
+    return b"&".join(pairs)
 
 
 def _path(value: object) -> tuple[str, ...]:

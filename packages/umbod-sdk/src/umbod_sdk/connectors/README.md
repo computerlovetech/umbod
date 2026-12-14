@@ -21,7 +21,7 @@ description: Public connector authoring contracts, capability metadata and plugi
 - [uploaded_file.py](./uploaded_file.py) — File input contract.
 - [api](./api/) — Connector definitions, parameters and registration.
 - [manifest.py](./api/manifest.py) — Host-side validation of explicit schemas and portable manifests.
-- [HTTP request boundary](./api/http.py) — Validates relative requests and upstream response contracts over an injected transport.
+- [HTTP request boundary](./api/http.py) — Validates relative requests, encodes JSON and form bodies and checks upstream responses.
 - [HTTP operations](./api/http_operations.py) — Validates named contracts, resolves calls and projects response fields.
 - [HTTP headers](./api/http_headers.py) — Validates request headers and administrator token mappings, and projects allowlisted response headers.
 - [HTTP paths](./api/http_path.py) — Shared path segment validation for declarations and requests.

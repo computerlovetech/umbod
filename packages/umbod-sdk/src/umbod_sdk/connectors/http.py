@@ -18,7 +18,9 @@ class HttpContext:
         query: dict[str, str | list[str]],
         **options: object,
     ) -> dict[str, Any]:
-        if type(operation) is not str or set(options) - {"json_body", "headers"}:
+        if type(operation) is not str or set(options) - {"json_body", "form_body", "headers"}:
+            return {"error": "invalid_request"}
+        if "form_body" in options and ("json_body" in options or not _valid_form(options["form_body"])):
             return {"error": "invalid_request"}
         if "headers" in options and not _valid_parameters(options["headers"], repeated=False):
             return {"error": "invalid_request"}
@@ -84,6 +86,12 @@ class HttpContext:
         if not _is_json(request):
             return {"error": "invalid_request"}
         return await self._dispatch(request)
+
+
+def _valid_form(body: object) -> bool:
+    if type(body) is not dict or not _valid_parameters(body, repeated=True):
+        return False
+    return all(key and value != [] for key, value in body.items())
 
 
 def _valid_parameters(parameters: object, *, repeated: bool) -> bool:

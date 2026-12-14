@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from umbod_sdk.connectors.api.http import HttpJsonRequest, HttpRequest, HttpRequestBoundary, RawHttpResponse
+from umbod_sdk.connectors.api.http import HttpFormRequest, HttpJsonRequest, HttpRequest, HttpRequestBoundary, RawHttpResponse
 from umbod_sdk.connectors.api.http_operations import token_headers_by_target
 from umbod_sdk.connectors.http import HttpContext
 
@@ -336,6 +336,138 @@ def test_repeated_values_share_one_query_pair_limit() -> None:
     result = asyncio.run(context.call("ticket", path={"id": "42"}, query={"label": ["x"] * 32, "sort": "id"}))
     assert result == {"error": "limit_exceeded"}
     assert not transport.requests
+
+
+def _form_operation(method: str) -> dict[str, Any]:
+    return _operation(method) | {
+        "request_encoding": "form",
+        "request_schema": _object(
+            name={"type": "string", "enum": ["", "a&b"]},
+            **{"t ag": {"type": "array", "items": {"type": "string"}}},
+        ),
+    }
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
+def test_form_preserves_supplied_order_repeats_and_operation_metadata(method: str) -> None:
+    transport = RecordingTransport(RawHttpResponse(409, b'{"code":"busy","extra":1}', headers=(("ETag", "v2"),)))
+    operation = _form_operation(method) | {
+        "headers": {"X-Version": {"type": "string", "const": "1"}, "X-Client": {"source": "token"}},
+        "response_headers": ["ETag"], "error_schemas": {"409": _object(code={"type": "string"})},
+    }
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    form = {"t ag": ["a b", "ø+/%=", ""], "name": "a&b"}
+    result = asyncio.run(context.call("ticket", path={"id": "42"}, query={}, form_body=form))
+    assert "a%26b" not in repr(transport.requests)
+    assert transport.requests == [HttpFormRequest(
+        "api", method, ("tickets", "42"), (), "status", b"t+ag=a+b&t+ag=%C3%B8%2B%2F%25%3D&t+ag=&name=a%26b",
+        headers=(("X-Version", "1"),), token_headers=(("default", "X-Client"),),
+        response_headers=("ETag",), error_statuses=(409,),
+    )]
+    assert result == {"status": 409, "body": {"kind": "json", "value": {"code": "busy"}}, "headers": {"ETag": "v2"}}
+
+
+@pytest.mark.parametrize(("encoding", "body", "expected"), [
+    ("form", {"form_body": {}}, HttpFormRequest("api", "POST", ("tickets", "42"), (), "status", b"")),
+    ("json", {"json_body": {}}, HttpJsonRequest("api", "POST", ("tickets", "42"), (), "status", b"{}")),
+])
+def test_explicit_encoding_of_empty_objects(encoding: str, body: dict[str, Any], expected: HttpRequest) -> None:
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    operation = _operation("POST") | {"request_encoding": encoding, "request_schema": _object()}
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    asyncio.run(context.call("ticket", path={"id": "42"}, query={}, **body))
+    assert transport.requests == [expected]
+
+
+@pytest.mark.parametrize("override", [
+    {"method": "GET"}, {"method": "HEAD"}, {"method": "DELETE"},
+    {"request_encoding": "FORM"}, {"request_encoding": "json "}, {"request_encoding": None},
+    {"request_encoding": []}, {"request_schema": {"type": "string"}},
+    {"request_schema": _object(**{"": {"type": "string"}})},
+    {"request_schema": _object() | {"additionalProperties": True}},
+    {"request_schema": _object(nested=_object())},
+    {"request_schema": _object(count={"type": "integer"})},
+    {"request_schema": _object(items={"type": "array", "items": {"type": "number"}})},
+])
+def test_invalid_form_declarations_are_rejected(override: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="ticket"):
+        _boundary(RecordingTransport(RawHttpResponse(204, b"")), _form_operation("POST") | override)
+
+
+@pytest.mark.parametrize("encoding", ["form", "json"])
+def test_explicit_encoding_requires_a_schema(encoding: str) -> None:
+    operation = _operation("GET") | {"method": "POST", "request_encoding": encoding}
+    with pytest.raises(ValueError, match="ticket"):
+        _boundary(RecordingTransport(RawHttpResponse(204, b"")), operation)
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"json_body": {}}, {"form_body": {}, "json_body": {}}, {"form_body": {}, "request_encoding": "form"},
+    {"form_body": None}, {"form_body": []}, {"form_body": {}}, {"form_body": {"name": "", "t ag": []}},
+    {"form_body": {"name": "", "t ag": [1]}}, {"form_body": {"name": "", "t ag": ["\ud800"]}},
+    {"form_body": {"name": "wrong", "t ag": ["x"]}}, {"form_body": {"name": "", "t ag": ["x"], "extra": ""}},
+])
+def test_host_rejects_invalid_form_calls_before_transport(options: dict[str, Any]) -> None:
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    call = {"operation": "ticket", "path": {"id": "42"}, "query": {}} | options
+    result = asyncio.run(_boundary(transport, _form_operation("PUT")).dispatch(call))
+    assert result["error"] in {"invalid_request", "request_contract_mismatch"}
+    assert not transport.requests
+
+
+def test_form_body_cannot_be_used_for_json_bodyless_or_raw_requests() -> None:
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    call = {"operation": "ticket", "path": {"id": "42"}, "query": {}, "form_body": {}}
+    for operation in (_operation("GET"), _operation("POST") | {"request_schema": _object()}):
+        assert asyncio.run(_boundary(transport, operation).dispatch(call)) == {"error": "invalid_request"}
+    raw = HttpRequestBoundary(targets={"api": "Tickets"}, transport=transport)
+    request = {"method": "POST", "target": "api", "path": ["tickets"], "query": [], "response_mode": "status"}
+    assert asyncio.run(raw.dispatch(request | {"form_body": {}, "request_schema": _object()})) == {"error": "invalid_request"}
+    assert not transport.requests
+
+
+def test_form_pair_limit_includes_repeated_and_scalar_fields() -> None:
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    context = HttpContext(dispatch=_boundary(transport, _form_operation("POST")).dispatch)
+    form = {"name": "", "t ag": [""] * 63}
+    assert asyncio.run(context.call("ticket", path={"id": "42"}, query={}, form_body=form))["status"] == 204
+    form["t ag"] = [""] * 64
+    assert asyncio.run(context.call("ticket", path={"id": "42"}, query={}, form_body=form)) == {"error": "limit_exceeded"}
+    assert len(transport.requests) == 1
+
+
+def test_form_limit_counts_encoded_bytes_and_separators() -> None:
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    context = HttpContext(dispatch=_boundary(transport, _form_operation("POST")).dispatch)
+    escapes, remainder = divmod(1024 * 1024 - len(b"name=&t+ag="), 3)
+    value = "/" * escapes + "x" * remainder
+    form = {"name": "", "t ag": [value]}
+    assert asyncio.run(context.call("ticket", path={"id": "42"}, query={}, form_body=form))["status"] == 204
+    form["t ag"] = [value + "x"]
+    assert asyncio.run(context.call("ticket", path={"id": "42"}, query={}, form_body=form)) == {"error": "limit_exceeded"}
+    request, = transport.requests
+    assert isinstance(request, HttpFormRequest)
+    assert len(request.body) == 1024 * 1024
+
+
+def test_form_limit_counts_percent_expansion_of_each_repeated_key() -> None:
+    key = "/" * 6000
+    operation = _form_operation("POST")
+    operation["request_schema"] = _object(**{key: {"type": "array", "items": {"type": "string"}}})
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    result = asyncio.run(context.call("ticket", path={"id": "42"}, query={}, form_body={key: [""] * 64}))
+    assert result == {"error": "limit_exceeded"}
+    assert not transport.requests
+
+
+def test_form_transport_failure_is_not_retried() -> None:
+    transport = RecordingTransport(TimeoutError())
+    context = HttpContext(dispatch=_boundary(transport, _form_operation("PATCH")).dispatch)
+    form = {"name": "", "t ag": ["x"]}
+    result = asyncio.run(context.call("ticket", path={"id": "42"}, query={}, form_body=form))
+    assert result == {"error": "outcome_unknown"}
+    assert len(transport.requests) == 1
 
 
 def test_empty_operations_cannot_enable_legacy_access() -> None:

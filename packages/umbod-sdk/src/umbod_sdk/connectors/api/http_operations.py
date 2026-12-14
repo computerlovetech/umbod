@@ -14,8 +14,9 @@ from umbod_sdk.connectors.api.http_headers import (
 from umbod_sdk.connectors.api.http_path import checked_path
 from umbod_sdk.connectors.declaration import is_http_target_id
 
-JSON_METHODS = frozenset({"POST", "PUT", "PATCH"})
-WRITE_METHODS = JSON_METHODS | {"DELETE"}
+BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
+JSON_METHODS = BODY_METHODS
+WRITE_METHODS = BODY_METHODS | {"DELETE"}
 OPERATION_METHODS = WRITE_METHODS | {"GET", "HEAD"}
 MAX_QUERY_PAIRS = 32
 MAX_TOKEN_SLOTS = 16
@@ -33,7 +34,7 @@ class QueryLimitExceeded(ValueError):
     pass
 
 
-_FIELDS = {"target", "method", "path", "headers", "response_headers", "query_schema", "request_schema", "response_schema", "error_schemas"}
+_FIELDS = {"target", "method", "path", "headers", "response_headers", "query_schema", "request_schema", "request_encoding", "response_schema", "error_schemas"}
 _SCALAR_TYPES = {"string", "integer", "number", "boolean", "null"}
 _SCALAR_KEYS = {"type", "enum", "const"}
 _OBJECT_KEYS = {"type", "properties", "required", "additionalProperties"}
@@ -86,8 +87,12 @@ def _validate_operation(operation: dict[str, Any], targets: Mapping[str, str]) -
     method = operation.get("method")
     if operation.keys() - _FIELDS or operation.get("target") not in targets or method not in OPERATION_METHODS:
         raise ValueError("Expected a declared target and supported method")
-    if "request_schema" in operation and method not in JSON_METHODS:
-        raise ValueError("Only POST, PUT and PATCH support a JSON request schema")
+    if "request_schema" in operation and method not in BODY_METHODS:
+        raise ValueError("Only POST, PUT and PATCH support a request schema")
+    if "request_encoding" in operation:
+        encoding = operation["request_encoding"]
+        if "request_schema" not in operation or type(encoding) is not str or encoding not in ("json", "form"):
+            raise ValueError("Expected json or form encoding with a request schema")
     if method == "HEAD" and ("response_schema" in operation or "error_schemas" in operation):
         raise ValueError("HEAD requires status-only responses")
     _validate_template(operation.get("path"))
@@ -104,12 +109,19 @@ def _validate_operation(operation: dict[str, Any], targets: Mapping[str, str]) -
     if "error_schemas" in operation:
         _validate_error_schemas(operation["error_schemas"])
     if "query_schema" in operation:
-        query = operation["query_schema"]
-        if query["type"] != "object" or not all(
-            name and (item["type"] == "string" or item["type"] == "array" and item["items"]["type"] == "string")
-            for name, item in query["properties"].items()
-        ):
-            raise ValueError("Expected a query object of strings or string arrays")
+        _validate_parameter_schema(operation["query_schema"])
+    if operation.get("request_encoding") == "form":
+        _validate_parameter_schema(operation["request_schema"])
+
+
+def _validate_parameter_schema(schema: dict[str, Any]) -> None:
+    if schema["type"] != "object" or not all(
+        type(name) is str and name and (
+            item["type"] == "string" or item["type"] == "array" and item["items"]["type"] == "string"
+        )
+        for name, item in schema["properties"].items()
+    ):
+        raise ValueError("Expected an object of strings or string arrays")
 
 
 def _validate_error_schemas(schemas: object) -> None:
@@ -227,8 +239,9 @@ def resolve_operation(
     expected = {"operation", "path", "query"}
     if "headers" in operation and "headers" in call:
         expected.add("headers")
+    body_field = "form_body" if operation.get("request_encoding") == "form" else "json_body"
     if "request_schema" in operation:
-        expected.add("json_body")
+        expected.add(body_field)
     if call.keys() != expected:
         raise ValueError("Unexpected operation arguments")
     template = operation["path"]
@@ -246,7 +259,8 @@ def resolve_operation(
     if "response_schema" in operation:
         fields["response_schema"] = operation["response_schema"]
     if "request_schema" in operation:
-        fields.update(request_schema=operation["request_schema"], json_body=call["json_body"])
+        fields["request_schema"] = operation["request_schema"]
+        fields[body_field] = call[body_field]
     return fields, _resolve_headers(operation, call.get("headers", {}))
 
 

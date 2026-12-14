@@ -151,7 +151,9 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
         pytest.skip("Requires the runner's signed personal-runtime phase")
     tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    source = _SOURCE_FIXTURE.with_name("items.py").read_text(encoding="utf-8")
+    source = _SOURCE_FIXTURE.with_name("items.py").read_text(encoding="utf-8").replace(
+        '"request_schema":', '"request_encoding": "form", "request_schema":',
+    ).replace("json_body=", "form_body=")
     with (
         httpx.Client(base_url=runtime_endpoints.api_base_url,
                      headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as admin,

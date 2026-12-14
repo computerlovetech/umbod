@@ -11,13 +11,15 @@ from unicodedata import category
 from urllib.parse import quote, unquote_to_bytes, urlencode
 
 import h11
-from umbod_sdk.connectors.api.http import HttpJsonRequest, HttpPolicyDenied, HttpRequest, HttpTransport, RawHttpResponse
+from umbod_sdk.connectors.api.http import (
+    HttpFormRequest, HttpJsonRequest, HttpPolicyDenied, HttpRequest, HttpTransport, RawHttpResponse,
+)
 
 from umbod_sdk.connectors.api.http_headers import (
     MAX_HEADERS, project_response_headers, validate_header_name, validate_header_value, validate_response_headers,
     validate_token_header_name, validate_token_slot,
 )
-from umbod_sdk.connectors.api.http_operations import JSON_METHODS, MAX_ERROR_SCHEMAS, OPERATION_METHODS
+from umbod_sdk.connectors.api.http_operations import BODY_METHODS, MAX_ERROR_SCHEMAS, OPERATION_METHODS
 
 from umbod.core.connectors.http_authorization import (
     TrustedAuthorization,
@@ -137,12 +139,17 @@ async def _resolve_address(host: str) -> IPv4Address | IPv6Address:
 
 
 def _request_body(request: HttpRequest) -> bytes:
-    if type(request) is HttpRequest and type(request.method) is str and request.method in OPERATION_METHODS:
+    if type(request.method) is not str or request.method not in OPERATION_METHODS:
+        raise HttpPolicyDenied("Portable HTTPS request denied")
+    if type(request) is HttpRequest:
         return b""
-    if type(request) is HttpJsonRequest and type(request.method) is str and request.method in JSON_METHODS:
-        if type(request.body) is bytes and 0 < len(request.body) <= _MAX_BODY_BYTES:
-            return request.body
-    raise HttpPolicyDenied("Portable HTTPS request denied")
+    if type(request) not in (HttpJsonRequest, HttpFormRequest) or request.method not in BODY_METHODS:
+        raise HttpPolicyDenied("Portable HTTPS request denied")
+    if type(request.body) is not bytes or len(request.body) > _MAX_BODY_BYTES:
+        raise HttpPolicyDenied("Portable HTTPS request denied")
+    if not request.body and type(request) is HttpJsonRequest:
+        raise HttpPolicyDenied("Portable HTTPS request denied")
+    return request.body
 
 
 def _validate_headers(request: HttpRequest) -> None:
@@ -202,9 +209,11 @@ def _request_headers(
 ) -> dict[str, str]:
     headers = apply_trusted_authorization({"Host": host, **dict(request.headers)}, authorization)
     headers.update({"Accept-Encoding": "identity", "Connection": "close"})
-    if body:
+    if type(request) is HttpFormRequest:
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif type(request) is HttpJsonRequest:
         headers["Content-Type"] = "application/json"
-    if request.method in JSON_METHODS:
+    if request.method in BODY_METHODS:
         headers["Content-Length"] = str(len(body))
     return headers
 

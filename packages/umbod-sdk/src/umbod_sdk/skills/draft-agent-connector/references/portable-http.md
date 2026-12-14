@@ -13,10 +13,18 @@ Use the injected `context: HttpContext` only in tool handlers. Keep configuratio
 Prefer `http_operations` for new connectors. This optional manifest v2 field maps 1–64 operation IDs to contracts. IDs use the target ID syntax. Declaring operations disables raw requests across the entire connector. Operations are shared by all its handlers, not published as separate tools. Review the complete contract before publication.
 
 - Each contract requires `target` (a declared ID), `method`, and `path` (a list of decoded segments). Whole segments in braces name string parameters using the same ID syntax. Repeated placeholders reuse the same value.
-- GET, HEAD and DELETE take no body. For POST, PUT and PATCH, omit `request_schema` for a bodyless operation and omit `json_body` from the call. Declaring `request_schema` makes `json_body` required. Omit `response_schema` to suppress successful response bodies. HEAD permits neither `response_schema` nor `error_schemas`.
+- GET, HEAD and DELETE take no body. For a bodyless POST, PUT or PATCH, omit both `request_schema` and `request_encoding` and pass neither body argument. Omit `response_schema` to suppress successful response bodies. HEAD permits neither `response_schema` nor `error_schemas`.
 - Each schema is limited to 16 KiB. Objects require `type: object`, `properties` and `additionalProperties: false`; `required` may name declared properties. Arrays require `type: array` and `items`. Scalars require a single JSON type and optionally `enum` or `const`. Other keywords and references are unsupported. The host recursively removes undeclared response fields before validating and returning JSON.
 - Optional `query_schema` is a closed object of strings or nonempty string arrays. Arrays produce repeated keys. Without it no query parameters are allowed.
-- Await `context.call` with the operation ID, `path` and `query` dictionaries (empty when unused), and `json_body` only for JSON writes. The host supplies the approved target, method, template and schemas. A handler can combine calls without exposing their individual contracts as tool inputs.
+- Await `context.call` with the operation ID, `path` and `query` dictionaries (empty when unused), plus `json_body` or `form_body` for the declared encoding. The host supplies the approved target, method, template and schemas. A handler can combine calls without exposing their individual contracts as tool inputs.
+
+## Choose a request encoding
+
+POST, PUT and PATCH with a `request_schema` require a body. Omit `request_encoding` or set it to `"json"` for `json_body`. For URL-encoded fields, set `"request_encoding": "form"` in the operation and supply a `form_body` dictionary to `context.call`. The handler cannot override the encoding or supply both arguments. Umbod sets the content type and byte length.
+
+A form schema is a closed object whose nonempty field names map to strings or arrays of strings. Use decoded text, not pre-escaped data. Arrays must contain at least one value and produce repeated keys in order. The limit is 64 pairs including repetitions and 1 MiB after UTF-8 form encoding. An empty string sends a blank field. If the schema allows `{}`, it sends zero bytes with `Content-Type: application/x-www-form-urlencoded`, unlike a bodyless write.
+
+For example, the fields `{"title": "Café + tea", "tag": ["a&b", "new"]}` produce `title=Caf%C3%A9+%2B+tea&tag=a%26b&tag=new`. Do not put credentials in form fields; use administrator-managed authentication. Multipart uploads and nested values are not supported. Response projection and write recovery are independent of request encoding.
 
 ## Declare request headers
 

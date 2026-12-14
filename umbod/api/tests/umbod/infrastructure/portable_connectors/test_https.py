@@ -9,6 +9,7 @@ import anyio
 import pytest
 from pydantic import SecretStr
 from umbod_sdk.connectors.api.http import (
+    HttpFormRequest,
     HttpJsonRequest,
     HttpPolicyDenied,
     HttpRequest,
@@ -232,6 +233,37 @@ async def test_bodyless_write_sends_zero_bytes_without_json_content_type(
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
+@pytest.mark.parametrize("fields, encoded", [
+    ({}, b""),
+    ({"name": "a+b & café", "tag": ["x=y", ""]}, b"name=a%2Bb+%26+caf%C3%A9&tag=x%3Dy&tag="),
+])
+@pytest.mark.asyncio
+async def test_form_write_uses_the_declared_media_type_even_for_an_empty_form(
+    method: str, fields: dict[str, str | list[str]], encoded: bytes, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    boundary = HttpRequestBoundary(
+        targets={"api": "Update records"}, transport=transport,
+        operations={"update": {
+            "method": method, "target": "api", "path": ["records"], "request_encoding": "form",
+            "request_schema": {
+                "type": "object", "additionalProperties": False,
+                "properties": {"name": {"type": "string"}, "tag": {"type": "array", "items": {"type": "string"}}},
+            },
+        }},
+    )
+    result = await boundary.dispatch({"operation": "update", "path": {}, "query": {}, "form_body": fields})
+
+    assert result == {"status": 200, "body": {"kind": "no_content"}}
+    [writer] = network.writers
+    headers, body = b"".join(writer.writes).split(b"\r\n\r\n", 1)
+    assert headers.startswith(method.encode("ascii") + b" /records HTTP/1.1\r\n")
+    assert b"Authorization: Bearer host-only-token" in headers.split(b"\r\n")
+    assert b"Content-Type: application/x-www-form-urlencoded" in headers.split(b"\r\n")
+    assert f"Content-Length: {len(encoded)}".encode("ascii") in headers.split(b"\r\n")
+    assert body == encoded
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
 @pytest.mark.asyncio
 async def test_json_request_writes_byte_length_and_host_authorization(
     method: str, transport: HttpTransport, network: ControlledNetwork,
@@ -337,6 +369,10 @@ class DerivedJsonRequest(HttpJsonRequest):
     HttpJsonRequest("api", "DELETE", (), (), "status", b"{}"),
     HttpJsonRequest("api", "HEAD", (), (), "status", b"{}"),
     HttpJsonRequest("api", "OPTIONS", (), (), "status", b"{}"),
+    HttpFormRequest("api", "DELETE", (), (), "status", b"x=1"),
+    HttpFormRequest("api", "GET", (), (), "status", b""),
+    HttpFormRequest("api", "POST", (), (), "status", b"x=" + b"a" * 1048575),
+    HttpFormRequest("api", "PUT", (), (), "status", cast(bytes, bytearray(b"x=1"))),
     DerivedRequest("api", "DELETE", (), (), "status"),
     DerivedJsonRequest("api", "PUT", (), (), "status", b"{}"),
     HttpJsonRequest("api", "PATCH", (), (), "status", cast(bytes, bytearray(b"{}"))),
@@ -357,6 +393,7 @@ class DerivedJsonRequest(HttpJsonRequest):
 ], ids=[
     "missing-target", "head-json-response",
     "unsupported-bodyless-method", "get-with-body", "delete-with-body", "head-with-body", "unsupported-json-method",
+    "delete-form", "get-empty-form", "oversize-form", "mutable-form",
     "derived-request", "derived-json-request", "mutable-body",
     "empty-post-body", "oversized-post-body", "dot-segment", "embedded-slash", "literal-percent",
     "oversized-utf8-path", "oversized-encoded-query", "too-many-query-pairs", "empty-query-key", "malformed-query-pair",

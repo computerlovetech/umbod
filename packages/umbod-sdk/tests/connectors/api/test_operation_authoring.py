@@ -7,7 +7,7 @@ import pytest
 from pydantic_monty import AsyncMonty, ExternalModule, MountDir
 
 from umbod_sdk.connectors import Connector
-from umbod_sdk.connectors.api.http import HttpRequest, HttpRequestBoundary, RawHttpResponse
+from umbod_sdk.connectors.api.http import HttpFormRequest, HttpRequest, HttpRequestBoundary, RawHttpResponse
 from umbod_sdk.connectors.api.manifest import validate_manifest_schemas
 from umbod_sdk.connectors.http import HttpContext
 from umbod_sdk.connectors.proxies import Model
@@ -23,8 +23,10 @@ async def _echo(request: dict[str, Any]) -> dict[str, Any]:
 class RenameTransport:
     def __init__(self, status: int) -> None:
         self.status = status
+        self.requests: list[HttpRequest] = []
 
     async def send(self, request: HttpRequest) -> RawHttpResponse:
+        self.requests.append(request)
         return RawHttpResponse(self.status, b'{"code":"taken","secret":true}', headers=(("etag", "v2"), ("Set-Cookie", "private")))
 
 
@@ -64,6 +66,32 @@ def test_operation_manifest_and_call_match_in_cpython_and_monty(
             "headers": {"x-view": "short"},
             "json_body": {"name": "x"},
         }
+
+    asyncio.run(verify())
+
+
+def test_form_arguments_reach_the_host_unchanged_in_cpython_and_monty(sdk_mount: MountDir) -> None:
+    namespace = run_path(str(CONNECTOR_FILE))
+
+    async def verify() -> None:
+        manifest = namespace["connector"].manifest()
+        transport = RenameTransport(204)
+        boundary = HttpRequestBoundary(
+            targets=manifest["http_targets"], operations=manifest["http_operations"], transport=transport,
+        )
+        local = await namespace["submit"](configuration={}, context=HttpContext(dispatch=boundary.dispatch))
+        modules = {"http_binding": ExternalModule({"dispatch": boundary.dispatch})}
+        async with AsyncMonty() as pool, pool.checkout(external_modules=modules) as session:
+            await session.feed_run("import umbod_sdk.connectors.http", mount=sdk_mount, cwd="/sdk")
+            await session.feed_run(CONNECTOR_FILE.read_text())
+            sandbox = await session.feed_run(
+                "from http_binding import dispatch\n"
+                "context = HttpContext(dispatch=dispatch)\n"
+                "await submit(configuration={}, context=context)"
+            )
+        assert local == sandbox == {"status": 204, "body": {"kind": "no_content"}}
+        expected = HttpFormRequest("api", "POST", ("items",), (), "status", b"tag=a+b&tag=%C3%B8%2B&name=")
+        assert transport.requests == [expected, expected]
 
     asyncio.run(verify())
 
@@ -128,6 +156,13 @@ def test_call_preserves_repeated_query_values_and_body_presence(options: dict[st
         {"error_statuses": [404]},
         {"json_body": {"value": float("nan")}},
         {"json_body": b"bytes"},
+        {"form_body": None},
+        {"form_body": []},
+        {"form_body": {"": "x"}},
+        {"form_body": {"key": []}},
+        {"form_body": {"key": ["x", 1]}},
+        {"form_body": {}, "json_body": None},
+        {"form_body": {}, "request_encoding": "form"},
     ],
 )
 def test_invalid_calls_do_not_dispatch(updates: dict[str, Any]) -> None:
