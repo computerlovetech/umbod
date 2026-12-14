@@ -64,10 +64,13 @@ def test_running_public_plugin_artifacts_use_configured_endpoint(
             assert json.loads(package.read("plugins/umbod/.mcp.json")) == {
                 "mcpServers": {"umbod": {"type": "http", "url": expected_endpoint}},
             }
-            skill = "plugins/umbod/skills/run-diagnostics/SKILL.md"
-            assert {name for name in package.namelist() if name.startswith("plugins/umbod/skills/")} == {skill}
-            canonical_skill = Path(__file__).resolve().parents[4] / "skills/integrations/run-diagnostics/SKILL.md"
-            assert package.read(skill) == canonical_skill.read_bytes()
+            skills = {"run-diagnostics", "create-portable-connector"}
+            assert {name for name in package.namelist() if name.startswith("plugins/umbod/skills/")} == {
+                f"plugins/umbod/skills/{skill}/SKILL.md" for skill in skills
+            }
+            for skill in skills:
+                canonical = Path(__file__).resolve().parents[4] / "skills/integrations" / skill / "SKILL.md"
+                assert package.read(f"plugins/umbod/skills/{skill}/SKILL.md") == canonical.read_bytes()
             catalog_path = (
                 ".agents/plugins/marketplace.json" if harness == "codex" else ".claude-plugin/marketplace.json"
             )

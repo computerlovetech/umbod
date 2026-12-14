@@ -23,6 +23,7 @@ class HarnessPackageService:
         resources = self._resources.read()
         return _archive(render_package(
             self.endpoint, resources.license_text, harness, resources.run_diagnostics_skill,
+            resources.create_portable_connector_skill,
         ))
 
     def checksum(self, harness: Harness) -> str:
@@ -32,6 +33,7 @@ class HarnessPackageService:
         resources = self._resources.read()
         return _archive(render_claude_browser_plugin(
             self.endpoint, resources.license_text, resources.run_diagnostics_skill,
+            resources.create_portable_connector_skill,
         ))
 
     def chatgpt_browser_skill(self) -> bytes:

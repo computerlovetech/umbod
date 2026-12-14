@@ -68,9 +68,13 @@ def test_package_contains_actual_harness_schema_and_canonical_resources(
         else:
             assert catalog["owner"]["name"] == "Computerlove"
             assert catalog["plugins"][0]["source"] == "./plugins/umbod"
-        skill = "plugins/umbod/skills/run-diagnostics/SKILL.md"
-        assert {name for name in package.namelist() if name.startswith("plugins/umbod/skills/")} == {skill}
-        assert package.read(skill) == (root / "skills/integrations/run-diagnostics/SKILL.md").read_bytes()
+        skills = {"run-diagnostics", "create-portable-connector"}
+        assert {name for name in package.namelist() if name.startswith("plugins/umbod/skills/")} == {
+            f"plugins/umbod/skills/{skill}/SKILL.md" for skill in skills
+        }
+        for skill in skills:
+            canonical = root / "skills/integrations" / skill / "SKILL.md"
+            assert package.read(f"plugins/umbod/skills/{skill}/SKILL.md") == canonical.read_bytes()
         assert package.read("plugins/umbod/LICENSE") == (root / "LICENSE").read_bytes()
 
 
