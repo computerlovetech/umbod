@@ -23,7 +23,7 @@ class ManagedConnectorReceipt:
 class ManagedHttpTargetDeclaration(Model):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    token_header: str = Field(default="", max_length=64)
+    token_headers: dict[str, str] = Field(default_factory=dict, max_length=16)
     target_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 

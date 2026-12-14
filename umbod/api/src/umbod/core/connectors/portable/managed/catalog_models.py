@@ -36,7 +36,7 @@ class ManagedPermissionTarget:
 class ManagedToolInventoryAvailable:
     tools: tuple[PortableToolDescription, ...]
     http_operations_sha256: str = ""
-    token_headers: dict[str, str] = field(default_factory=dict)
+    token_headers: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 class ManagedToolInventoryUnavailable(Enum):

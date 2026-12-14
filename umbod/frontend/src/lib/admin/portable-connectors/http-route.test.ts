@@ -58,15 +58,15 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
   const revision = revisionPair.expected_active_revision_id;
   const origin = 'https://tracker.example';
   const scope = { expected_active_revision_id: revision, origin };
-  const target = { target_id: 'tracker', description: 'Read tracker items.', authentication: null };
+  const target = { target_id: 'tracker', description: 'Read tracker items.', token_headers: {}, authentication: null };
   const bearer = { ...scope, authentication_type: 'bearer', bearer_token: 'abc-123=' } as const;
   const noAuthentication = { ...scope, authentication_type: 'none' } as const;
   const metadata = { origin, authentication_type: 'bearer' };
-  const mapped = { ...target, target_id: 'mapped', token_header: 'X-Key', authentication: { origin, authentication_type: 'header_token' } };
-  const header = { ...scope, authentication_type: 'header_token', header_token: '!'.repeat(4095) + '~' } as const;
+  const mapped = { ...target, target_id: 'mapped', token_headers: { default: 'X-Key' }, authentication: { origin, authentication_type: 'header_token' } };
+  const header = { ...scope, authentication_type: 'header_token', header_tokens: { default: '!'.repeat(4095) + '~' } } as const;
   const payload = {
     active_revision_id: revision,
-    targets: [target, { ...target, target_id: 'other', token_header: '', authentication: metadata }, mapped]
+    targets: [target, { ...target, target_id: 'other', authentication: metadata }, mapped]
   };
   const transport: Transport = {
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
@@ -78,10 +78,12 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
           ...payload, targets: [{ ...target, authentication: { ...metadata, bearer_token: 'unexpected' } }]
         }).success).toBe(false);
         expect(request.outputSchema.safeParse({
-          ...payload, targets: [{ ...mapped, authentication: { ...mapped.authentication, header_token: 'unexpected' } }]
+          ...payload, targets: [{ ...mapped, authentication: { ...mapped.authentication, header_tokens: { default: 'unexpected' } } }]
         }).success).toBe(false);
-        expect(request.outputSchema.parse({ ...payload, targets: [{ ...target, token_header: null }] }))
-          .toStrictEqual({ ...payload, targets: [{ ...target, token_header: undefined }] });
+        const tooMany = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`key_${i}`, `X-Key-${i}`]));
+        for (const token_headers of [null, undefined, {}, { Bad: 'X-Key' }, { ['a'.repeat(65)]: 'X-Key' }, tooMany]) {
+          expect(request.outputSchema.safeParse({ ...payload, targets: [{ ...mapped, token_headers }] }).success).toBe(false);
+        }
         return request.outputSchema.parse(payload);
       }
       expect(request.expectedStatus).toBe(204);
@@ -93,11 +95,16 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
           'https://tracker.example/records', 'https://tracker.example?', 'https://name@tracker.example', 'https://tracker.example#']) {
           expect(schema.safeParse({ ...noAuthentication, origin }).success).toBe(false);
         }
-        for (const header_token of [undefined, '', 'a b', 'a\n', '\t', 'é', '\x7f', 'a'.repeat(4097)]) {
-          expect(schema.safeParse({ ...header, header_token }).success).toBe(false);
+        for (const token of [undefined, '', 'a b', 'a\n', '\t', 'é', '\x7f', 'a'.repeat(4097)]) {
+          expect(schema.safeParse({ ...header, header_tokens: { default: 'ok', other: token } }).success).toBe(false);
         }
         expect(schema.safeParse({ ...header, bearer_token: 'unexpected' }).success).toBe(false);
-        expect(schema.safeParse({ ...header, token_header: 'X-Other' }).success).toBe(false);
+        expect(schema.safeParse({ ...header, token_headers: { default: 'X-Other' } }).success).toBe(false);
+        const slots = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`key_${i}`, 'token']));
+        expect(schema.safeParse({ ...header, header_tokens: slots }).success).toBe(true);
+        for (const header_tokens of [{}, { ...slots, extra: 'token' }, { Bad: 'token' }, { ['a'.repeat(65)]: 'token' }]) {
+          expect(schema.safeParse({ ...header, header_tokens }).success).toBe(false);
+        }
         expect(schema.safeParse({ ...noAuthentication, bearer_token: 'unexpected' }).success).toBe(false);
         expect(schema.safeParse({ ...bearer, bearer_token: undefined }).success).toBe(false);
         expect(schema.safeParse({ ...bearer, bearer_token: 'a b' }).success).toBe(false);

@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import AfterValidator, ConfigDict, Field, SecretStr
 
+from umbod_sdk.connectors.api.http_headers import validate_token_slot
+
 from umbod.core.connectors.http_authorization import is_bearer_token68
 from umbod.proxies import Model
 
@@ -33,6 +35,7 @@ def canonical_http_origin(value: str) -> str:
 
 PortableHttpOrigin = Annotated[str, AfterValidator(canonical_http_origin)]
 MAX_PORTABLE_TOKEN_LENGTH = 4096
+MAX_PORTABLE_TOKEN_SLOTS = 16
 
 
 def validate_bearer_token(value: SecretStr) -> SecretStr:
@@ -61,8 +64,13 @@ PortableHeaderToken = Annotated[
 PortableHttpAuthenticationType = Literal["none", "bearer", "header_token"]
 
 
-def accepts_authentication(token_header: str, authentication_type: PortableHttpAuthenticationType) -> bool:
-    return bool(token_header) == (authentication_type == "header_token")
+def _validated_slot(slot: str) -> str:
+    validate_token_slot(slot)
+    return slot
+
+
+def accepts_authentication(token_headers: dict[str, str], authentication_type: PortableHttpAuthenticationType) -> bool:
+    return bool(token_headers) == (authentication_type == "header_token")
 
 
 class PortableHttpAuthenticationMetadata(Model):
@@ -83,10 +91,18 @@ class BearerPortableHttp(PortableHttpAuthenticationMetadata):
 
 class HeaderTokenPortableHttp(PortableHttpAuthenticationMetadata):
     authentication_type: Literal["header_token"]
-    header_token: PortableHeaderToken
+    header_tokens: dict[Annotated[str, AfterValidator(_validated_slot)], PortableHeaderToken] = Field(
+        min_length=1, max_length=MAX_PORTABLE_TOKEN_SLOTS, repr=False,
+    )
 
 
 type PortableHttpAuthentication = UnauthenticatedPortableHttp | BearerPortableHttp | HeaderTokenPortableHttp
+
+
+def accepts_credentials(token_headers: dict[str, str], authentication: PortableHttpAuthentication) -> bool:
+    if isinstance(authentication, HeaderTokenPortableHttp):
+        return bool(token_headers) and authentication.header_tokens.keys() == token_headers.keys()
+    return not token_headers
 
 
 class PortableHttpAuthenticationErrorCode(StrEnum):

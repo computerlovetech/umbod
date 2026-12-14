@@ -218,6 +218,21 @@ async def test_monty_receives_neither_host_authentication_nor_upstream_headers(
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
 @pytest.mark.asyncio
+async def test_bodyless_write_sends_zero_bytes_without_json_content_type(
+    method: str, transport: HttpTransport, network: ControlledNetwork,
+) -> None:
+    request = HttpRequest("api", method, ("records", "close"), (), "status")
+    assert await transport.send(request) == RawHttpResponse(200, b"")
+    [writer] = network.writers
+    headers, body = b"".join(writer.writes).split(b"\r\n\r\n", 1)
+    assert headers.startswith(method.encode("ascii") + b" /records/close HTTP/1.1\r\n")
+    assert b"content-length: 0" in headers.lower().split(b"\r\n")
+    assert b"content-type:" not in headers.lower()
+    assert body == b""
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
+@pytest.mark.asyncio
 async def test_json_request_writes_byte_length_and_host_authorization(
     method: str, transport: HttpTransport, network: ControlledNetwork,
 ) -> None:
@@ -238,25 +253,29 @@ async def test_json_request_writes_byte_length_and_host_authorization(
     assert writer.aborted
 
 
+@pytest.mark.parametrize("body", [b'"host-only-\\u0074oken"', b'"second-\\u0074oken"'])
 @pytest.mark.asyncio
-async def test_mapped_token_is_injected_only_on_the_wire(network: ControlledNetwork) -> None:
+async def test_mapped_tokens_are_injected_only_on_the_wire(network: ControlledNetwork, body: bytes) -> None:
     async def authorize_header() -> TrustedHeaderAuthorization:
-        return TrustedHeaderAuthorization(header_name="X-API-Key", token=SecretStr(_CREDENTIAL))
+        return TrustedHeaderAuthorization(tokens={
+            "X-API-Key": SecretStr(_CREDENTIAL), "X-API-Secret": SecretStr("second-token"),
+        })
 
     transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, authorize_header)})
     boundary = HttpRequestBoundary(targets={"api": "List records"}, transport=transport, operations={
         "list": {"target": "api", "method": "GET", "path": ["records"], "headers": {
-            "X-API-Key": {"source": "token"}, "X-Version": {"type": "string", "const": "v1"},
+            "X-API-Key": {"source": "token"}, "X-API-Secret": {"source": "token", "slot": "secret"},
+            "X-Version": {"type": "string", "const": "v1"},
             "X-Request-ID": {"type": "string"},
         }, "response_schema": {"type": "string"}},
     })
     request = {"operation": "list", "path": {}, "query": {}, "headers": {"X-Request-ID": "abc"}}
-    body = b'"host-only-\\u0074oken"'
     network.response = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
     assert await boundary.dispatch(request) == {"error": "transport_error"}
     [writer] = network.writers
     [wire] = writer.writes
     assert b"X-API-Key: host-only-token\r\n" in wire
+    assert b"X-API-Secret: second-token\r\n" in wire
     assert b"X-Version: v1\r\n" in wire
     assert b"X-Request-ID: abc\r\n" in wire
     assert b"Authorization:" not in wire
@@ -265,10 +284,10 @@ async def test_mapped_token_is_injected_only_on_the_wire(network: ControlledNetw
 @pytest.mark.asyncio
 async def test_header_token_echo_check_does_not_match_json_syntax(network: ControlledNetwork) -> None:
     async def authorize_header() -> TrustedHeaderAuthorization:
-        return TrustedHeaderAuthorization(header_name="X-API-Key", token=SecretStr('"'))
+        return TrustedHeaderAuthorization(tokens={"X-API-Key": SecretStr('"')})
 
     transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, authorize_header)})
-    request = HttpRequest("api", "GET", (), (), "json", token_header="X-API-Key")
+    request = HttpRequest("api", "GET", (), (), "json", token_headers=(("default", "X-API-Key"),))
     body = b'{"value":true}'
     network.response = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
     assert await transport.send(request) == RawHttpResponse(200, body)
@@ -278,11 +297,11 @@ async def test_header_token_echo_check_does_not_match_json_syntax(network: Contr
 @pytest.mark.parametrize("name", ["", "X-Other"])
 async def test_transport_refuses_mismatched_mapped_credentials(name: str, network: ControlledNetwork) -> None:
     async def authorize_header() -> TrustedHeaderAuthorization:
-        return TrustedHeaderAuthorization(header_name="X-API-Key", token=SecretStr(_CREDENTIAL))
+        return TrustedHeaderAuthorization(tokens={"X-API-Key": SecretStr(_CREDENTIAL)})
 
     transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, authorize_header)})
     with pytest.raises(HttpPolicyDenied):
-        await transport.send(HttpRequest("api", "GET", (), (), "status", token_header=name))
+        await transport.send(HttpRequest("api", "GET", (), (), "status", token_headers=(("default", name),) if name else ()))
     assert not network.writers[0].writes
 
 
@@ -309,9 +328,6 @@ class DerivedJsonRequest(HttpJsonRequest):
 
 @pytest.mark.parametrize("request_value", [
     HttpRequest("missing", "GET", (), (), "status"),
-    HttpRequest("api", "POST", (), (), "status"),
-    HttpRequest("api", "PUT", (), (), "status"),
-    HttpRequest("api", "PATCH", (), (), "status"),
     HttpRequest("api", "HEAD", (), (), "json"),
     HttpRequest("api", "OPTIONS", (), (), "status"),
     HttpJsonRequest("api", "GET", (), (), "status", b"{}"),
@@ -336,7 +352,7 @@ class DerivedJsonRequest(HttpJsonRequest):
     HttpRequest("api", "GET", (), (), "unsupported"),
     HttpJsonRequest("api", "POST", ("invalid/path",), (), "status", b"{}"),
 ], ids=[
-    "missing-target", "post-without-body", "put-without-body", "patch-without-body", "head-json-response",
+    "missing-target", "head-json-response",
     "unsupported-bodyless-method", "get-with-body", "delete-with-body", "head-with-body", "unsupported-json-method",
     "derived-request", "derived-json-request", "mutable-body",
     "empty-post-body", "oversized-post-body", "dot-segment", "embedded-slash", "literal-percent",

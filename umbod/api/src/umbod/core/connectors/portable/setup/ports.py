@@ -13,5 +13,5 @@ class SetupBindings(Protocol):
     ) -> PortableHttpAuthenticationSnapshot: ...
 
     async def save_in_session(
-        self, session: DatabaseSession, target: ManagedHttpTargetKey, authentication: PortableHttpAuthentication, token_header: str,
+        self, session: DatabaseSession, target: ManagedHttpTargetKey, authentication: PortableHttpAuthentication, token_headers: dict[str, str],
     ) -> UUID: ...

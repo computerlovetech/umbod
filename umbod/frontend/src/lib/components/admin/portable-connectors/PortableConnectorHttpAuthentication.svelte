@@ -1,9 +1,7 @@
 <script lang="ts">
-  import { httpTokenMaxLength, tokenFields } from '#lib/admin/portable-connectors/domain/http-authentication.js';
-  import { httpAuthenticationLabels } from '#lib/components/shared/portable-connectors/http-setup-presentation.js';
+  import PortableHttpTokenFields from '#lib/components/shared/portable-connectors/PortableHttpTokenFields.svelte';
   import PortableHttpDestinationFields from '#lib/components/shared/portable-connectors/PortableHttpDestinationFields.svelte';
   import Button from '../shared/Button.svelte';
-  import WriteOnlyTokenField from '../shared/WriteOnlyTokenField.svelte';
   import type { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
   let { state, reload, disabled }: { state: PortableHttpAuthenticationState; reload: () => Promise<void>; disabled: boolean } = $props();
@@ -29,17 +27,11 @@
         <p>{target.description}</p>
         {#if !target.remove}
           <PortableHttpDestinationFields id={targetId} origin={target.origin} originInvalid={target.originInvalid}
-            tokenHeader={target.tokenHeader} authenticationType={target.authenticationType} {disabled}
-            changeOrigin={(value) => state.changeOrigin(target.id, value)}
-            changeAuthentication={(value) => state.changeAuthenticationType(target.id, value)} />
-          {#if target.authenticationType !== 'none'}
-            <WriteOnlyTokenField id={`${targetId}-token`}
-              name={tokenFields[target.authenticationType].name} label={httpAuthenticationLabels[target.authenticationType]}
-              entry={target.tokenRequired ? 'required' : 'replace'}
-              readonly={disabled} maxlength={httpTokenMaxLength}
-              error={target.tokenError}
-              draft={{ value: target.token, change: (value) => state.changeToken(target.id, value) }} />
-          {/if}
+            authenticationType={target.authenticationType} {disabled}
+            changeOrigin={(value: string): void => state.changeOrigin(target.id, value)}
+            changeAuthentication={(value: string): void => state.changeAuthenticationType(target.id, value)} />
+          <PortableHttpTokenFields id={targetId} fields={target.fields} required={target.tokenRequired}
+            readonly={disabled} change={(slot: string, value: string): void => state.changeToken(target.id, slot, value)} />
         {/if}
         {#if target.storedAuthenticationType}
           <div class="actions">

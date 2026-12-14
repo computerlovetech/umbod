@@ -181,7 +181,7 @@ async def read_pinned_revision(session: ReadSession, receipt: DraftReceipt) -> P
 
 
 async def _read_http_targets(
-    session: ReadSession, connector_id: UUID, pin: EffectivePortablePin, token_headers: dict[str, str],
+    session: ReadSession, connector_id: UUID, pin: EffectivePortablePin, token_headers: dict[str, dict[str, str]],
 ) -> tuple[ManagedHttpTargetDeclaration, ...]:
     rows = await session.find_many(
         MANAGED_HTTP_TARGET_TABLE,
@@ -193,7 +193,7 @@ async def _read_http_targets(
     try:
         return tuple(
             ManagedHttpTargetDeclaration(
-                target_id=row.target_id, description=row.description, token_header=token_headers.get(row.target_id, ""),
+                target_id=row.target_id, description=row.description, token_headers=token_headers.get(row.target_id, {}),
             )
             for row in sorted(rows, key=lambda row: row.target_id)
         )

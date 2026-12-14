@@ -47,7 +47,7 @@ class HttpRequest:
     query: tuple[tuple[str, str], ...]
     response_mode: str
     headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True, repr=False)
-    token_header: str = field(default="", kw_only=True)
+    token_headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -111,8 +111,8 @@ class HttpRequestBoundary:
                     raise _BoundaryError("invalid_request") from None
             else:
                 request = dict(request)
-                headers = ResolvedHeaders((), "")
-            outgoing = _prepare_request(request, OPERATION_METHODS if self._operations else _RAW_METHODS, headers)
+                headers = ResolvedHeaders((), ())
+            outgoing = _prepare_request(request, headers, named=bool(self._operations))
             if outgoing.target not in self._declared_targets:
                 raise _BoundaryError("unknown_target")
             decode_body = _body_decoder(outgoing, request, project=bool(self._operations))
@@ -133,7 +133,7 @@ class HttpRequestBoundary:
 
 
 def _prepare_request(
-    fields: Mapping[object, object], methods: frozenset[str], headers: ResolvedHeaders
+    fields: Mapping[object, object], headers: ResolvedHeaders, *, named: bool
 ) -> HttpRequest:
     mode = fields.get("response_mode")
     target = fields.get("target")
@@ -143,9 +143,10 @@ def _prepare_request(
         _REQUEST_FIELDS | {"response_schema"} if mode == "json" else _REQUEST_FIELDS
     )
     method = fields.get("method")
+    methods = OPERATION_METHODS if named else _RAW_METHODS
     if type(method) is not str or method not in methods:
         raise _BoundaryError("invalid_request")
-    if method in JSON_METHODS:
+    if method in JSON_METHODS and (not named or "request_schema" in fields):
         expected = expected | _JSON_FIELDS
     if set(fields) != expected:
         raise _BoundaryError("invalid_request")
@@ -153,12 +154,12 @@ def _prepare_request(
         raise _BoundaryError("invalid_request")
     return HttpRequest(
         target, method, _path(fields["path"]), _query(fields["query"]), mode,
-        headers=headers.pairs, token_header=headers.token_header,
+        headers=headers.pairs, token_headers=headers.token_headers,
     )
 
 
 def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) -> HttpRequest:
-    if request.method not in JSON_METHODS:
+    if "request_schema" not in fields:
         return request
     validator = _schema_validator(fields["request_schema"])
     try:
@@ -174,7 +175,7 @@ def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) 
         raise _BoundaryError("request_contract_mismatch") from None
     return HttpJsonRequest(
         request.target, request.method, request.path, request.query, request.response_mode, body,
-        headers=request.headers, token_header=request.token_header,
+        headers=request.headers, token_headers=request.token_headers,
     )
 
 

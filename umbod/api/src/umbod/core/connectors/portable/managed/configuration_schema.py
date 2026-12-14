@@ -104,7 +104,7 @@ def _managed_http_targets(manifest: ValidatedManifestSnapshot) -> tuple[ManagedH
     try:
         return tuple(
             ManagedHttpTargetDeclaration(
-                target_id=target_id, description=description, token_header=token_headers.get(target_id, ""),
+                target_id=target_id, description=description, token_headers=token_headers.get(target_id, {}),
             )
             for target_id, description in sorted(targets.items())
         )

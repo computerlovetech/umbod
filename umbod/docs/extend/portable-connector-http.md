@@ -14,13 +14,15 @@ Define every tool and the configuration check with `async def` at module level. 
 
 Declare `http_operations` alongside `http_targets` to restrict every handler to the same set of approved requests. Each operation defines its target, method and path template, allowed query parameters, JSON request contract and response fields. The host builds requests and removes unselected response properties, including inside arrays. Handlers can compose multiple operations using `HttpContext.call`. Operations do not become MCP tools.
 
-Named operations support GET, HEAD and DELETE without a body, and POST, PUT and PATCH with JSON. HEAD returns status only. The runtime denies raw requests when a contract is present. Connectors without one retain raw GET and JSON POST. A transport failure on any write may mean the write succeeded; check upstream state before retrying.
+Named operations support GET, HEAD and DELETE without a body, and POST, PUT and PATCH with or without JSON. For POST, PUT and PATCH, omit `request_schema` for a bodyless operation and omit `json_body` from the call. Declaring `request_schema` makes `json_body` required. HEAD returns status only. The runtime denies raw requests when a contract is present. Connectors without one retain raw GET and JSON POST. A transport failure on any write may mean the write succeeded; check upstream state before retrying.
 
 Review the full source before publication. All handlers share these operations; grants and confirmation policies apply to tools, not individual requests. See the [SDK contract reference](https://github.com/computerlovetech/umbod/blob/main/packages/umbod-sdk/src/umbod_sdk/skills/draft-agent-connector/references/portable-http.md) for declaration limits.
 
 ## Request headers and tokens
 
-For APIs that require a custom token header, declare the header name in each relevant operation's `headers` map with `{"source": "token"}`. For example, an operation can declare `"X-API-Key": {"source": "token"}`. The administrator supplies the value in **Configuration**. Umbod sends it as-is, only on those operations. Use one token header per target. The handler cannot read it or override it.
+For a single API key, map the header to `{"source": "token"}` in the operation's `headers`. This uses the `default` credential slot. For multiple credentials, give each header its own slot: for example, map `X-API-Key` to `{"source": "token", "slot": "key"}` and `X-API-Secret` to `{"source": "token", "slot": "secret"}`.
+
+A target can have up to 16 slots. Use the same slot and header spelling across operations, but declare only the headers each operation needs. The administrator supplies the complete set of values in **Configuration**. Umbod injects only the declared subset, without a prefix. Handlers cannot read or override the stored values. Bearer authentication remains a separate option for targets without token headers.
 
 For non-secret headers, use a string schema with `const` for a fixed API version or a string schema with an optional `enum` for a required dynamic value. Pass only dynamic values in the `headers` argument to `context.call`. Raw requests cannot set headers.
 

@@ -25,7 +25,7 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_VALUE_LENGTH,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
-    MAX_PORTABLE_TOKEN_LENGTH, PortableHttpAuthenticationError,
+    PortableHttpAuthenticationError,
     PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
 )
 from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
@@ -79,7 +79,7 @@ from .models import (
     revision_status_response,
     tool_inventory_response,
 )
-from .request_body import json_object
+from .request_body import MAX_AUTHENTICATION_BYTES, json_object
 
 _MAX_REQUEST_BYTES = (
     MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 320) + 1024
@@ -281,7 +281,7 @@ async def put_portable_http_authentication(
     try:
         body = PORTABLE_HTTP_AUTHENTICATION_INPUT.validate_python(
             await json_object(
-                request, 6 * MAX_PORTABLE_TOKEN_LENGTH + 1024,
+                request, MAX_AUTHENTICATION_BYTES,
                 too_large_code="invalid_portable_request",
             ),
         )

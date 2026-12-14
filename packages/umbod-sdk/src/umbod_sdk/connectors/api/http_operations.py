@@ -7,7 +7,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 from umbod_sdk.connectors.api.http_headers import (
-    MAX_HEADERS, validate_header_name, validate_header_value, validate_token_header_name,
+    MAX_HEADERS, validate_header_name, validate_header_value, validate_token_header_name, validate_token_slot,
 )
 from umbod_sdk.connectors.api.http_path import checked_path
 from umbod_sdk.connectors.declaration import is_http_target_id
@@ -16,12 +16,13 @@ JSON_METHODS = frozenset({"POST", "PUT", "PATCH"})
 WRITE_METHODS = JSON_METHODS | {"DELETE"}
 OPERATION_METHODS = WRITE_METHODS | {"GET", "HEAD"}
 MAX_QUERY_PAIRS = 32
+MAX_TOKEN_SLOTS = 16
 
 
 @dataclass(frozen=True, repr=False)
 class ResolvedHeaders:
     pairs: tuple[tuple[str, str], ...]
-    token_header: str
+    token_headers: tuple[tuple[str, str], ...]
 
 
 class QueryLimitExceeded(ValueError):
@@ -47,18 +48,32 @@ def validate_http_operations(operations: object, targets: Mapping[str, str]) -> 
     token_headers_by_target(operations)
 
 
-def token_headers_by_target(operations: Mapping[str, dict[str, Any]]) -> dict[str, str]:
-    tokens: dict[str, str] = {}
+def _token_slot(schema: dict[str, Any]) -> str:
+    if schema.keys() - {"source", "slot"}:
+        raise ValueError("Unexpected token header fields")
+    slot = schema.get("slot", "default")
+    validate_token_slot(slot)
+    return slot
+
+
+def token_headers_by_target(operations: Mapping[str, dict[str, Any]]) -> dict[str, dict[str, str]]:
+    tokens: dict[str, dict[str, str]] = {}
+    slots_by_header: dict[tuple[str, str], str] = {}
     ordinary: set[tuple[str, str]] = set()
     for operation in operations.values():
         target = operation["target"]
         for name, schema in operation.get("headers", {}).items():
-            if schema == {"source": "token"}:
-                if tokens.setdefault(target, name) != name:
-                    raise ValueError("Conflicting HTTP operation token headers for target")
-            else:
-                ordinary.add((target, name.lower()))
-    if any((target, name.lower()) in ordinary for target, name in tokens.items()):
+            key = (target, name.lower())
+            if schema.get("source") != "token":
+                ordinary.add(key)
+                continue
+            slot = _token_slot(schema)
+            headers = tokens.setdefault(target, {})
+            if headers.setdefault(slot, name) != name or slots_by_header.setdefault(key, slot) != slot:
+                raise ValueError("Conflicting HTTP operation token headers for target")
+            if len(headers) > MAX_TOKEN_SLOTS:
+                raise ValueError("HTTP operation target exceeds 16 token slots")
+    if ordinary.intersection(slots_by_header):
         raise ValueError("HTTP operation header conflicts with target token header")
     return tokens
 
@@ -67,8 +82,8 @@ def _validate_operation(operation: dict[str, Any], targets: Mapping[str, str]) -
     method = operation.get("method")
     if operation.keys() - _FIELDS or operation.get("target") not in targets or method not in OPERATION_METHODS:
         raise ValueError("Expected a declared target and supported method")
-    if (method in JSON_METHODS) != ("request_schema" in operation):
-        raise ValueError("Only POST, PUT and PATCH require a JSON request schema")
+    if "request_schema" in operation and method not in JSON_METHODS:
+        raise ValueError("Only POST, PUT and PATCH support a JSON request schema")
     if method == "HEAD" and "response_schema" in operation:
         raise ValueError("HEAD requires status-only responses")
     _validate_template(operation.get("path"))
@@ -106,8 +121,9 @@ def _validate_headers(headers: object) -> None:
     if not declarations:
         raise ValueError("Expected header declarations")
     for name, schema in declarations.items():
-        if schema == {"source": "token"}:
+        if isinstance(schema, dict) and schema.get("source") == "token":
             validate_token_header_name(name)
+            _token_slot(schema)
             continue
         validate_header_name(name)
         _validate_header_schema(schema)
@@ -136,11 +152,11 @@ def _resolve_headers(declarations: dict[str, Any], supplied: object) -> Resolved
         validate_header_name(name)
         validate_header_value(value)
         values[name.lower()] = value
-    token_header = ""
+    token_headers: list[tuple[str, str]] = []
     pairs: list[tuple[str, str]] = []
     for name, schema in declarations.items():
-        if schema == {"source": "token"}:
-            token_header = name
+        if schema.get("source") == "token":
+            token_headers.append((_token_slot(schema), name))
             continue
         if "const" in schema:
             value = schema["const"]
@@ -153,7 +169,7 @@ def _resolve_headers(declarations: dict[str, Any], supplied: object) -> Resolved
         pairs.append((name, value))
     if values:
         raise ValueError("Unexpected header")
-    return ResolvedHeaders(tuple(pairs), token_header)
+    return ResolvedHeaders(tuple(pairs), tuple(sorted(token_headers)))
 
 
 def _validate_template(path: object) -> None:

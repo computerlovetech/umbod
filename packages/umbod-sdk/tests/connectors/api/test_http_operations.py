@@ -55,6 +55,7 @@ def test_declared_headers_reach_transport_without_exposing_values_in_repr(method
     operation = _operation(method)
     operation["headers"] = {
         "X-API-Key": {"source": "token"},
+        "X-Client": {"source": "token", "slot": "client_id"},
         "X-Version": {"type": "string", "const": "v1"},
         "X-View": {"type": "string", "enum": ["full", "short"]},
         "Idempotency-Key": {"type": "string"},
@@ -67,7 +68,7 @@ def test_declared_headers_reach_transport_without_exposing_values_in_repr(method
     assert result["status"] == 204
     request, = transport.requests
     assert request.headers == (("X-Version", "v1"), ("X-View", "short"), ("Idempotency-Key", "private"))
-    assert request.token_header == "X-API-Key"
+    assert request.token_headers == (("client_id", "X-Client"), ("default", "X-API-Key"))
     assert "private" not in repr(request)
 
 
@@ -76,7 +77,10 @@ def test_token_headers_are_scoped_to_target_and_opted_in_operations() -> None:
     protected = _operation("GET") | {"headers": {"X-Client": {"source": "token"}}}
     operations = {
         "protected": protected,
-        "other": protected,
+        "other": _operation("GET") | {"headers": {
+            "X-Client": {"source": "token", "slot": "default"},
+            "X-API-Key": {"source": "token", "slot": "api_key"},
+        }},
         "public": _operation("GET") | {"headers": {"X-Version": {"type": "string", "const": "v1"}}},
         "second": _operation("GET") | {"target": "two", "headers": {
             "x-client": {"type": "string"}, "X-API-Key": {"source": "token"},
@@ -87,12 +91,40 @@ def test_token_headers_are_scoped_to_target_and_opted_in_operations() -> None:
     for operation in ("protected", "public"):
         asyncio.run(context.call(operation, path={"id": "42"}, query={}))
 
-    assert token_headers_by_target(operations) == {"api": "X-Client", "two": "X-API-Key"}
-    assert [(r.token_header, r.headers) for r in transport.requests] == [("X-Client", ()), ("", (("X-Version", "v1"),))]
+    assert token_headers_by_target(operations) == {
+        "api": {"default": "X-Client", "api_key": "X-API-Key"},
+        "two": {"default": "X-API-Key"},
+    }
+    assert [(r.token_headers, r.headers) for r in transport.requests] == [
+        ((("default", "X-Client"),), ()), ((), (("X-Version", "v1"),)),
+    ]
+
+
+def test_slot_limit_applies_across_operations_on_one_target() -> None:
+    operations = {
+        f"op_{index}": _operation("GET") | {"headers": {
+            f"X-{index}": {"source": "token", "slot": f"slot_{index}"},
+        }}
+        for index in range(16)
+    }
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    HttpRequestBoundary(targets={"api": "Tickets"}, operations=operations, transport=transport)
+    operations["extra"] = _operation("GET") | {"headers": {"X-Extra": {"source": "token"}}}
+    with pytest.raises(ValueError, match="16 token slots"):
+        HttpRequestBoundary(targets={"api": "Tickets"}, operations=operations, transport=transport)
+
+
+@pytest.mark.parametrize("slot", ["", "A", "_key", "1key", "a-b", "aé", "a" * 65, None, 1, []])
+def test_invalid_token_slots_are_rejected(slot: object) -> None:
+    operation = _operation("GET") | {"headers": {"X-Client": {"source": "token", "slot": slot}}}
+    with pytest.raises(ValueError, match="HTTP operation"):
+        _boundary(RecordingTransport(RawHttpResponse(204, b"")), operation)
 
 
 @pytest.mark.parametrize("headers", [
     {"X-Other": {"source": "token"}},
+    {"X-Client": {"source": "token", "slot": "other"}},
+    {"x-client": {"source": "token", "slot": "other"}},
     {"x-client": {"source": "token"}},
     {"X-CLIENT": {"type": "string"}},
     {"x-client": {"type": "string", "const": "fixed"}},
@@ -119,6 +151,8 @@ def test_conflicting_token_mappings_for_one_target_are_rejected(headers: dict[st
     {"X-View": {"source": "other"}},
     {"X-API-Key": {"type": "string"}},
     {"Authorization": {"source": "token"}},
+    {"Authorization": {"source": "token", "slot": "key"}},
+    {"X-Client": {"source": "token", "slot": "key", "extra": True}},
     {"X-One": {"source": "token"}, "X-Two": {"source": "token"}},
     {f"X-{index}": {"type": "string"} for index in range(17)},
 ])
@@ -134,6 +168,7 @@ def test_invalid_header_declarations_are_rejected(headers: object) -> None:
     {"headers": {"X-View": "full", "x-version": "1"}},
     {"headers": {"X-View": "full", "x-client": "value"}},
     {"headers": {"X-View": "full"}, "token_header": "X-Other"},
+    {"headers": {"X-View": "full"}, "token_headers": [["client", "X-Other"]]},
 ])
 def test_invalid_header_arguments_never_reach_transport(options: dict[str, Any]) -> None:
     transport = RecordingTransport(RawHttpResponse(204, b""))
@@ -172,6 +207,29 @@ def test_empty_operations_cannot_enable_legacy_access() -> None:
         HttpRequestBoundary(targets={"api": "Tickets"}, operations={}, transport=RecordingTransport(RawHttpResponse(204, b"")))
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
+def test_write_without_request_schema_sends_no_body(method: str) -> None:
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    operation = {"target": "api", "method": method, "path": ["tickets", "{id}", "close"]}
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    result = asyncio.run(context.call("ticket", path={"id": "42"}, query={}))
+    assert result == {"status": 204, "body": {"kind": "no_content"}}
+    assert transport.requests == [HttpRequest("api", method, ("tickets", "42", "close"), (), "status")]
+
+
+@pytest.mark.parametrize(("declaration", "options"), [
+    ({"request_schema": _object()}, {}),
+    ({}, {"json_body": None}),
+    ({}, {"json_body": {}}),
+])
+def test_write_rejects_missing_or_undeclared_body(declaration: dict[str, Any], options: dict[str, Any]) -> None:
+    transport = RecordingTransport(RawHttpResponse(204, b""))
+    operation = {"target": "api", "method": "POST", "path": ["tickets", "{id}"], **declaration}
+    context = HttpContext(dispatch=_boundary(transport, operation).dispatch)
+    assert asyncio.run(context.call("ticket", path={"id": "42"}, query={}, **options)) == {"error": "invalid_request"}
+    assert not transport.requests
+
+
 @pytest.mark.parametrize("method", ["GET", "HEAD", "DELETE", "POST", "PUT", "PATCH"])
 def test_host_resolves_named_operation_with_repeated_query_values(method: str) -> None:
     transport = RecordingTransport(RawHttpResponse(200, b"private"))
@@ -193,7 +251,7 @@ def test_host_resolves_named_operation_with_repeated_query_values(method: str) -
 @pytest.mark.parametrize("override", [
     {"target": "other"}, {"method": "TRACE"}, {"method": "HEAD", "response_schema": {"type": "string"}},
     {"headers": {}}, {"path": [".."]}, {"path": ["prefix{id}"]}, {"path": ["{bad-id}"]},
-    {"method": "PUT"}, {"request_schema": {"type": "string"}}, {"response_schema": {"type": "object"}},
+    {"method": "PUT", "request_schema": None}, {"request_schema": {"type": "string"}}, {"response_schema": {"type": "object"}},
     {"response_schema": _object(nested={"type": "array"})}, {"response_schema": {"$ref": "#/x"}},
     {"query_schema": _object(count={"type": "integer"})}, {"response_schema": {"type": "string", "pattern": "x"}},
 ])

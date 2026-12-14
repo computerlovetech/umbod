@@ -12,7 +12,7 @@ description: Administrator inventory, configuration checks, publication, revisio
 # Files
 - [dependencies.py](./dependencies.py) — Resolves administrator identity and injects request-scoped stores into shared portable administration.
 - [diagnostics.py](./diagnostics.py) — Reports unavailable post-save readiness checks without configuration data.
-- [models.py](./models.py) — Inventory, tool declarations, revision reviews, and HTTP authentication metadata with write-only bearer tokens.
+- [models.py](./models.py) — Inventory, tool declarations, revision reviews, and HTTP authentication metadata with write-only bearer and slotted header tokens.
 - [request_body.py](./request_body.py) — Bounds portable request bodies and rejects ambiguous JSON.
 - [setup_dependencies.py](./setup_dependencies.py) — Checks workspace identity, workspace origin, and the authoring switch before composing the encrypted setup service.
 - [setup_errors.py](./setup_errors.py) — Defines safe setup failure responses without request data.

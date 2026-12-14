@@ -14,7 +14,8 @@ connector = Connector(
             "target": "api",
             "method": "PATCH",
             "headers": {
-                "X-API-Key": {"source": "token"},
+                "X-API-Key": {"source": "token", "slot": "key"},
+                "X-API-Secret": {"source": "token", "slot": "secret"},
                 "X-Version": {"type": "string", "const": "v2"},
             },
             "path": ["items", "{id}"],

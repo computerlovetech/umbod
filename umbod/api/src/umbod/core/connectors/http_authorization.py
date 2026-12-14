@@ -26,8 +26,7 @@ class TrustedHeaderAuthorization(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kind: Literal["header_token"] = "header_token"
-    header_name: str
-    token: SecretStr
+    tokens: dict[str, SecretStr]
 
 
 type TrustedAuthorization = NoTrustedAuthorization | TrustedBearerAuthorization | TrustedHeaderAuthorization
@@ -44,5 +43,5 @@ def apply_trusted_authorization(
     if isinstance(authorization, TrustedBearerAuthorization):
         result["Authorization"] = f"Bearer {authorization.token.get_secret_value()}"
     elif isinstance(authorization, TrustedHeaderAuthorization):
-        result[authorization.header_name] = authorization.token.get_secret_value()
+        result.update({name: token.get_secret_value() for name, token in authorization.tokens.items()})
     return result

@@ -9,6 +9,7 @@ operations = {
         "path": ["items", "{id}"],
         "headers": {
             "X-API-Key": {"source": "token"},
+            "X-Client": {"source": "token", "slot": "client_id"},
             "X-Version": {"type": "string", "const": "1"},
             "X-View": {"type": "string", "enum": ["short", "full"]},
         },

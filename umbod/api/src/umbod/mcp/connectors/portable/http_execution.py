@@ -34,25 +34,28 @@ class AdmittedPortableHttpsTransport:
         if entry is None or not entry.available:
             raise HttpPolicyDenied("Portable HTTPS request denied")
 
-        declared_header = next(
-            (target.token_header for target in self._snapshot.targets if target.target_id == request.target), "",
+        declared = next(
+            (target.token_headers for target in self._snapshot.targets if target.target_id == request.target), {},
         )
         mode = entry.authentication.authentication_type
-        if bool(declared_header) != (mode == "header_token") or request.token_header not in ("", declared_header):
+        if bool(declared) != (mode == "header_token") or not declared.items() >= set(request.token_headers):
             raise HttpPolicyDenied("Portable HTTPS token mapping unavailable")
-        if declared_header and any(name.lower() == declared_header.lower() for name, _ in request.headers):
+        reserved = {name.lower() for name in declared.values()}
+        if any(name.lower() in reserved for name, _ in request.headers):
             raise HttpPolicyDenied("Portable HTTPS header conflict")
 
         async def authorize() -> TrustedAuthorization:
             authorization: TrustedAuthorization = NoTrustedAuthorization()
-            if mode == "bearer" or request.token_header:
+            if mode == "bearer" or request.token_headers:
                 key = PortableHttpAuthenticationKey(
                     self._connector_id, self._snapshot.active_revision_id, request.target,
                 )
                 try:
-                    if request.token_header:
-                        token = await self._authentication_store.header_token_for(key, entry.version, declared_header)
-                        authorization = TrustedHeaderAuthorization(header_name=declared_header, token=token)
+                    if request.token_headers:
+                        tokens = await self._authentication_store.header_tokens_for(key, entry.version, declared)
+                        authorization = TrustedHeaderAuthorization(tokens={
+                            name: tokens[slot] for slot, name in request.token_headers
+                        })
                     else:
                         token = await self._authentication_store.bearer_token_for(key, entry.version)
                         authorization = TrustedBearerAuthorization(token=token)

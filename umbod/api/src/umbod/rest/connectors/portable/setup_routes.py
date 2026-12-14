@@ -8,11 +8,10 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from umbod.core.connectors.portable.managed.administration import PortableRuntimeConflict, PortableRuntimeUnavailable
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.configuration_schema import MAX_CONFIGURATION_FIELDS, MAX_CONFIGURATION_VALUE_LENGTH, MAX_HTTP_TARGETS
-from umbod.core.connectors.portable.managed.http_authentication import MAX_PORTABLE_TOKEN_LENGTH
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, WaitingForUser
 
 from .dependencies import PortableAdministrationAccess
-from .request_body import json_object
+from .request_body import MAX_AUTHENTICATION_BYTES, json_object
 from .setup_dependencies import HttpSetupAccess, parse_setup_id, require_empty_body, require_http_setup_access
 from .setup_errors import invalid_setup_request, setup_not_found, setup_unavailable, setup_write_unconfirmed
 from .setup_models import SetupApproval, SetupResponse, approval_error_details, setup_response
@@ -39,7 +38,7 @@ _APPROVAL_REQUEST = {
 
 
 _APPROVAL_LIMIT = (
-    MAX_HTTP_TARGETS * (6 * MAX_PORTABLE_TOKEN_LENGTH + 4096)
+    MAX_HTTP_TARGETS * MAX_AUTHENTICATION_BYTES
     + MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 512)
 )
 

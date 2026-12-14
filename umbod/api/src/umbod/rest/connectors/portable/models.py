@@ -72,7 +72,7 @@ def http_authentication_response(snapshot: PortableHttpAuthenticationSnapshot) -
         active_revision_id=snapshot.active_revision_id,
         targets=tuple(
             PortableHttpAuthenticationTargetResponse(
-                target_id=target.target_id, description=target.description, token_header=target.token_header,
+                target_id=target.target_id, description=target.description, token_headers=target.token_headers,
                 authentication=(
                     snapshot.configured[target.target_id].authentication
                     if target.target_id in snapshot.configured else None

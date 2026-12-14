@@ -165,7 +165,7 @@ def portable_admin(settings: APISettings) -> Iterator[PortableAdmin]:
 def _portable_admin(
     settings: APISettings, operation_name: str = "probe", *, additional_operation: str | None = None,
     unsupported_output_schema: bool = False, http_targets: dict[str, str] | None = None,
-    check_body: str = _CONFIGURATION_CHECK, token_header: str = "",
+    check_body: str = _CONFIGURATION_CHECK, token_headers: dict[str, str] | None = None,
 ) -> Iterator[PortableAdmin]:
     manifest = configuration_probe.connector.manifest()
     tool = manifest["tools"][0]
@@ -175,8 +175,11 @@ def _portable_admin(
             manifest_version=manifest["manifest_version"],
             http_targets=http_targets if http_targets is not None else manifest["http_targets"],
             http_operations={
-                "find": {"target": "issues", "method": "GET", "path": ["issues"], "headers": {token_header: {"source": "token"}}},
-            } if token_header else {},
+                "find": {
+                    "target": "issues", "method": "GET", "path": ["issues"],
+                    "headers": {name: {"source": "token", "slot": slot} for slot, name in token_headers.items()},
+                },
+            } if token_headers else {},
             connector_id=manifest["connector_id"],
             display_name=manifest["display_name"],
             description=manifest["description"],
@@ -310,7 +313,7 @@ def test_http_authentication_roundtrip_exposes_only_canonical_metadata(portable_
     admin = portable_http_admin
     url = f"{admin.connector_url}/http-authentication"
     headers = _headers("umbod-admins")
-    target = {"target_id": "issues", "description": "Find issues", "token_header": ""}
+    target = {"target_id": "issues", "description": "Find issues", "token_headers": {}}
     metadata = {"origin": "https://tracker.example", "authentication_type": "bearer"}
     expected = {"active_revision_id": str(admin.private_revision.revision_id)}
 
@@ -371,27 +374,33 @@ def test_http_authentication_rejects_bad_requests_without_echoing_bearer_token(
 
 
 def test_header_target_accepts_only_header_tokens_and_exposes_only_metadata(settings: APISettings) -> None:
-    with _portable_admin(settings, http_targets={"issues": "Find issues"}, token_header="X-API-Key") as admin:
+    mapping = {"key": "X-API-Key", "account": "X-Account"}
+    with _portable_admin(settings, http_targets={"issues": "Find issues"}, token_headers=mapping) as admin:
         url = f"{admin.connector_url}/http-authentication"
         headers = _headers("umbod-admins")
         bearer = _authentication_body(admin.private_revision.revision_id)
         metadata = {"origin": "https://tracker.example", "authentication_type": "header_token"}
         body = {**metadata, "expected_active_revision_id": str(admin.private_revision.revision_id)}
-        saved = admin.client.put(f"{url}/issues", json={**body, "header_token": _HTTP_TOKEN}, headers=headers)
+        tokens = {"key": _HTTP_TOKEN, "account": "private-account"}
+        saved = admin.client.put(f"{url}/issues", json={**body, "header_tokens": tokens}, headers=headers)
         assert saved.status_code == 204
-        for invalid in (bearer, {**body, "authentication_type": "none"}, body, {**body, "header_token": _HTTP_TOKEN + " "}):
+        for invalid in (
+            bearer, {**body, "authentication_type": "none"}, body, {**body, "header_token": _HTTP_TOKEN},
+            {**body, "header_tokens": {**tokens, "key": _HTTP_TOKEN + " "}}, {**body, "header_tokens": {"key": _HTTP_TOKEN}},
+            {**body, "header_tokens": {**tokens, "extra": _HTTP_TOKEN}},
+        ):
             response = admin.client.put(f"{url}/issues", json=invalid, headers=headers)
             assert response.status_code == 422
             assert _HTTP_TOKEN not in response.text
         assert admin.client.get(url, headers=headers).json()["targets"] == [{
-            "target_id": "issues", "description": "Find issues", "token_header": "X-API-Key", "authentication": metadata,
+            "target_id": "issues", "description": "Find issues", "token_headers": mapping, "authentication": metadata,
         }]
 
 
 def test_ordinary_target_rejects_header_token(portable_http_admin: PortableAdmin) -> None:
     admin = portable_http_admin
     body = _authentication_body(admin.private_revision.revision_id, authentication_type="header_token")
-    body["header_token"] = body.pop("bearer_token")
+    body["header_tokens"] = {"default": body.pop("bearer_token")}
     response = admin.client.put(f"{admin.connector_url}/http-authentication/issues", json=body, headers=_headers("umbod-admins"))
     assert response.status_code == 422
     assert _HTTP_TOKEN not in response.text

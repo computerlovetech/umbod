@@ -17,5 +17,5 @@ description: Browser review for native, Portable and MCP connector setup, change
 
 - [ConnectorSetupPage.svelte](./ConnectorSetupPage.svelte) — Composes the proposal, approval controls and recovery actions.
 - [Setup state](./http-setup-state.svelte.ts) — Reviews merged settings and HTTP targets together, handles expiry and recovers unconfirmed saves.
-- [Target draft](./target-draft.svelte.ts) — Validates one destination and clears its write-only credential when the destination or authentication changes.
+- [Target draft](./target-draft.svelte.ts) — Validates each named token and clears all write-only credentials when the destination or authentication changes.
 - [DOM tests](./connector-setup-page.dom.test.ts) — Review, configuration validation, exact approval payloads, credential clearing, cancellation, expiry and recovery.

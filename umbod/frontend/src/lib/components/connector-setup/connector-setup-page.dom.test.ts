@@ -21,7 +21,7 @@ function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds 
   return { kind: 'review', review: {
     status: 'waiting_for_user', connector_id: connectorId, connector_name: 'Listings <b>catalogue</b>',
     active_revision_id: 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf',
-    http_targets: [{ target_id: 'listings', description: '<img src="local"> Get listings', origin, authentication_type: authenticationType, action: 'configure' }],
+    http_targets: [{ target_id: 'listings', description: '<img src="local"> Get listings', origin, token_headers: {}, authentication_type: authenticationType, action: 'configure' }],
     configuration_fields: [], configuration: {}, ...suggestions, expires_at: new Date(Date.now() + milliseconds).toISOString()
   } };
 }
@@ -131,18 +131,35 @@ test('reviews settings alone and preserves corrections across configuration erro
   expect(document.querySelector('form')).toBeNull();
 });
 
-test('requires a new masked token for a fixed header and clears it on destination edits and rejection', async (): Promise<void> => {
+test('closing review clears every named credential from the draft', async (): Promise<void> => {
   const review = waiting('none', 60_000, { http_targets: [
-    { target_id: 'listings', description: 'Get listings', origin, token_header: 'X-Api-Key', authentication_type: 'header_token', action: 'replace' }
+    { target_id: 'listings', description: 'Get listings', origin, token_headers: { key: 'X-Key', client: 'X-Client' }, authentication_type: 'header_token', action: 'configure' }
   ] });
-  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'header_token']] });
+  const unexpected = (): never => { throw new Error('Unexpected request'); };
+  const state = new HttpSetupState(id, { get: () => Promise.resolve(review), approve: unexpected, cancel: unexpected }, openConnector);
+  rendered = mount(ConnectorSetupPage, { target: document.body, props: { state } });
+  await shows('Get listings');
+  const draft = state.targets[0];
+  await change('input[name="header_tokens.key"]', 'first');
+  await change('input[name="header_tokens.client"]', 'second');
+  expect(draft.fields.map(({ value }) => value)).toEqual(['first', 'second']);
+  await unmount(rendered);
+  rendered = undefined;
+  expect(draft.fields.map(({ value }) => value)).toEqual(['', '']);
+});
+
+test('requires every masked token for fixed headers and clears them on destination edits and rejection', async (): Promise<void> => {
+  const review = waiting('none', 60_000, { http_targets: [
+    { target_id: 'listings', description: 'Get listings', origin, token_headers: { default: 'X-Api-Key', client_id: 'X-Client' }, authentication_type: 'header_token', action: 'replace' }
+  ] });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'header_tokens', 'default']] });
   show({ get: () => Promise.resolve(review), approve });
   await shows('Saving will replace this connection');
-  const header = control<HTMLInputElement>('input[name="token_header"]');
+  const header = control<HTMLInputElement>('input[name="token_headers.default"]');
   expect(header.value).toBe('X-Api-Key');
   expect(header.readOnly).toBe(true);
   expect(document.querySelector('[role="combobox"]')).toBeNull();
-  const selector = 'input[name="header_token"]';
+  const selector = 'input[name="header_tokens.default"]';
   const token = control<HTMLInputElement>(selector);
   expect(token.type).toBe('password');
   expect(token.required).toBe(true);
@@ -157,19 +174,27 @@ test('requires a new masked token for a fixed header and clears it on destinatio
   expect(approve).not.toHaveBeenCalled();
   await change(selector, 'key:1!');
   submit();
+  await tick();
+  expect(approve).not.toHaveBeenCalled();
+  const client = 'input[name="header_tokens.client_id"]';
+  expect(control<HTMLInputElement>(client).type).toBe('password');
+  await change(client, 'second');
+  submit();
   await shows('The connection was not saved');
   expect(approve).toHaveBeenCalledExactlyOnceWith(id, {
-    configuration: {}, http_targets: { listings: { origin: corrected, authentication_type: 'header_token', header_token: 'key:1!' } }
+    configuration: {}, http_targets: { listings: { origin: corrected, authentication_type: 'header_token', header_tokens: { default: 'key:1!', client_id: 'second' } } }
   }, expect.any(AbortSignal));
   expect(control<HTMLInputElement>(selector).value).toBe('');
   expect(control<HTMLInputElement>(selector).getAttribute('aria-invalid')).toBe('true');
+  expect(control<HTMLInputElement>(client).value).toBe('');
+  expect(control<HTMLInputElement>(client).hasAttribute('aria-invalid')).toBe(false);
   expect(document.body.textContent).not.toContain('key:1!');
 });
 
 test('warns before replacement and isolates credentials, edits and validation by target', async (): Promise<void> => {
   const review = waiting('none', 60_000, { http_targets: [
-    { target_id: 'listings', description: 'Get listings', origin, authentication_type: 'bearer', action: 'configure' },
-    { target_id: 'archive', description: 'Save archive', origin, authentication_type: 'bearer', action: 'replace' }
+    { target_id: 'listings', description: 'Get listings', origin, token_headers: {}, authentication_type: 'bearer', action: 'configure' },
+    { target_id: 'archive', description: 'Save archive', origin, token_headers: {}, authentication_type: 'bearer', action: 'replace' }
   ] });
   const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'archive', 'bearer_token']] });
   show({ get: () => Promise.resolve(review), approve });

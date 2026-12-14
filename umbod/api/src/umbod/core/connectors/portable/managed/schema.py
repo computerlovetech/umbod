@@ -1,7 +1,9 @@
 from operator import not_
-from typing import Self, cast
+from typing import Annotated, Self, cast
 
-from pydantic import ConfigDict, Field as ModelField, RootModel
+from pydantic import BeforeValidator, ConfigDict, Field as ModelField, RootModel
+from umbod_sdk.connectors.api.http_headers import validate_token_header_name, validate_token_slot
+from umbod_sdk.connectors.api.http_operations import MAX_TOKEN_SLOTS
 
 from umbod.proxies import Model
 from umbod.core.persistence import BooleanCodec, Field, Fields, JsonValueCodec, KeyCodec, PydanticJsonCodec, RowCodec, Table, TableIdentity, TextCodec
@@ -123,11 +125,27 @@ MANAGED_CATALOG_DETAIL_PROJECTION = Fields(
 )
 
 
+def _normalize_header_slots(value: object) -> object:
+    headers = {"default": value} if isinstance(value, str) else value
+    if not isinstance(headers, dict) or not 1 <= len(headers) <= MAX_TOKEN_SLOTS:
+        raise ValueError("Invalid stored token mapping")
+    names: set[str] = set()
+    for slot, name in headers.items():
+        validate_token_slot(slot)
+        validate_token_header_name(name)
+        if name.lower() in names:
+            raise ValueError("Duplicate stored token header")
+        names.add(name.lower())
+    return headers
+
+
 class ManagedToolDescriptions(Model):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     tools: list[PortableToolDescription]
-    token_headers: dict[str, str] = ModelField(default_factory=dict, exclude_if=not_)
+    token_headers: dict[str, Annotated[dict[str, str], BeforeValidator(_normalize_header_slots)]] = ModelField(
+        default_factory=dict, exclude_if=not_,
+    )
     http_operations_sha256: str = ModelField(default="", pattern=r"^(?:[0-9a-f]{64})?$", exclude_if=not_)
 
 

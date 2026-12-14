@@ -43,8 +43,8 @@ class SetupService:
             connector_name="Listings",
             active_revision_id=uuid4(),
             http_targets=(
-                HttpTargetReview("listings", "List homes", "", "https://old.example", "bearer", "replace"),
-                HttpTargetReview("maps", "Show maps", "", "https://maps.example", "none", "configure"),
+                HttpTargetReview("listings", "List homes", {}, "https://old.example", "bearer", "replace"),
+                HttpTargetReview("maps", "Show maps", {}, "https://maps.example", "none", "configure"),
             ),
         )
         self.calls: list[tuple[str, UUID]] = []
@@ -152,11 +152,11 @@ def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, ser
         "active_revision_id": str(pending.active_revision_id),
         "http_targets": [
             {
-                "target_id": "listings", "description": "List homes", "token_header": "", "origin": "https://old.example",
+                "target_id": "listings", "description": "List homes", "token_headers": {}, "origin": "https://old.example",
                 "authentication_type": "bearer", "action": "replace",
             },
             {
-                "target_id": "maps", "description": "Show maps", "token_header": "", "origin": "https://maps.example",
+                "target_id": "maps", "description": "Show maps", "token_headers": {}, "origin": "https://maps.example",
                 "authentication_type": "none", "action": "configure",
             },
         ],
@@ -198,17 +198,17 @@ def test_setup_exposes_declared_header_but_never_the_approved_token(
     workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
 ) -> None:
     assert isinstance(service.result, WaitingForUser)
-    target = replace(service.result.http_targets[0], token_header="X-API-Key", authentication_type="header_token")
+    target = replace(service.result.http_targets[0], token_headers={"key": "X-API-Key", "account": "X-Account"}, authentication_type="header_token")
     service.result = replace(service.result, http_targets=(target,))
-    assert workspace.get(_PATH).json()["http_targets"][0]["token_header"] == "X-API-Key"
-    body = {"origin": target.origin, "authentication_type": "header_token", "header_token": _SECRET}
+    assert workspace.get(_PATH).json()["http_targets"][0]["token_headers"] == target.token_headers
+    body = {"origin": target.origin, "authentication_type": "header_token", "header_tokens": {"key": _SECRET, "account": "account-secret"}}
     response = workspace.post(
         f"{_PATH}/approve", json={"configuration": {}, "http_targets": {"listings": body}}, headers=_HEADERS,
     )
     assert response.status_code == 200
     approved = service.approvals[0][0]["listings"]
     assert isinstance(approved, HeaderTokenPortableHttp)
-    assert approved.header_token.get_secret_value() == _SECRET
+    assert approved.header_tokens["key"].get_secret_value() == _SECRET
     assert _SECRET not in response.text + repr(logs.records)
 
 
@@ -236,7 +236,8 @@ def test_setup_reports_configuration_changed(workspace: TestClient, service: Set
     ({"origin": "https://api.example", "authentication_type": "none", "bearer_token": _SECRET}, "bearer_token"),
     ({"origin": "https://api.example", "authentication_type": "bearer"}, "bearer_token"),
     ({"origin": "https://api.example", "authentication_type": "bearer", "bearer_token": "x" * 4097}, "bearer_token"),
-    ({"origin": "https://api.example", "authentication_type": "header_token", "header_token": _SECRET + " "}, "header_token"),
+    ({"origin": "https://api.example", "authentication_type": "header_token", "header_tokens": {"key": _SECRET + " "}}, "header_tokens"),
+    ({"origin": "https://api.example", "authentication_type": "header_token", "header_tokens": {_SECRET: "valid"}}, "header_tokens"),
     ({"authentication_type": _SECRET}, "authentication_type"),
     ({"origin": _SECRET}, "authentication_type"),
 ])
@@ -266,11 +267,16 @@ def test_approval_configuration_errors_hide_keys_and_values(
 
 
 @pytest.mark.parametrize("count,status", [(16, 200), (17, 422)])
+@pytest.mark.parametrize("mode", ["bearer", "header_token"])
 def test_approval_bounds_targets_with_maximum_escaped_tokens(
-    workspace: TestClient, service: SetupService, count: int, status: int,
+    workspace: TestClient, service: SetupService, count: int, status: int, mode: str,
 ) -> None:
     token = b"\\u0061" * 4096
-    target = b'{"origin":"https://api.example","authentication_type":"bearer","bearer_token":"' + token + b'"}'
+    if mode == "header_token":
+        slots = b",".join(f'"slot_{i}":"'.encode() + token + b'"' for i in range(16))
+        target = b'{"origin":"https://api.example","authentication_type":"header_token","header_tokens":{' + slots + b'}}'
+    else:
+        target = b'{"origin":"https://api.example","authentication_type":"bearer","bearer_token":"' + token + b'"}'
     targets = b",".join(f'"target_{index}":'.encode() + target for index in range(count))
     body = b'{"configuration":{},"http_targets":{' + targets + b'}}'
 
@@ -300,7 +306,7 @@ def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
     ("/approve", b'{"authentication_type":"none","authentication_type":"unique-token-dont-echo"}'),
     ("/approve", b'{"configuration":{},"http_targets":{"maps":{},"maps":{"authentication_type":"unique-token-dont-echo"}}}'),
     ("/approve", b'{"configuration":{},"http_targets":{},"unique-token-dont-echo":true}'),
-    pytest.param("/approve", b'{"configuration":{},"http_targets":{}}' + b" " * 700000, id="oversized"),
+    pytest.param("/approve", b'{"configuration":{},"http_targets":{}}' + b" " * 7_000_000, id="oversized"),
     ("/approve", b'{"configuration":{}}'),
     ("/approve", b'{"http_targets":{}}'),
     ("/approve", b'{"bearer_token":"unique-token-dont-echo"'),

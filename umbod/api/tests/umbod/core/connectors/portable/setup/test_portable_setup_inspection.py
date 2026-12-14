@@ -52,7 +52,7 @@ async def connector(database: Database) -> tuple[UUID, DraftReceipt]:
     )
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=row))
-        descriptions = ManagedToolDescriptions(tools=[], token_headers={"reports": "X-API-Key"})
+        descriptions = ManagedToolDescriptions(tools=[], token_headers={"reports": {"key": "X-API-Key", "account": "X-Account"}})
         await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(
             row=ManagedToolCatalogRow.from_descriptions(row.connector_id, descriptions),
         ))
@@ -85,7 +85,7 @@ async def test_only_current_connector_and_revision_bindings_exclude_targets(
     assert result == PortableSetupSnapshot(
         active_revision_id=receipt.revision_id, published=False, configuration_saved=True,
         fields=(ManagedConfigurationField("team", "Team", True, 0, 20, ()),),
-        target_ids=("accounts", "listings", "reports"), bound_target_ids=frozenset({"listings"}), token_headers={"reports": "X-API-Key"},
+        target_ids=("accounts", "listings", "reports"), bound_target_ids=frozenset({"listings"}), token_headers={"reports": {"key": "X-API-Key", "account": "X-Account"}},
     )
     assert result.eligible_target_ids == ("accounts", "reports")
 

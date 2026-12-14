@@ -74,7 +74,7 @@ class PortableSetup(SetupContract):
     missing_required_settings: tuple[str, ...]
     bound_target_ids: tuple[str, ...]
     missing_target_ids: tuple[str, ...]
-    token_headers: dict[str, str]
+    token_headers: dict[str, dict[str, str]]
     eligible_target_ids: tuple[str, ...]
     replaceable_target_ids: tuple[str, ...]
 
@@ -175,6 +175,6 @@ def inspection_guidance(result: Inspection) -> str:
         return guidance + "There are no settings or HTTP targets to configure."
     return guidance + (
         "Use configure with active_revision_id as expected_revision. Propose only desired settings and targets. "
-        "For targets in token_headers use header_token and leave the token for the administrator in the browser. "
+        "token_headers maps each target to its credential slots and header names. Use header_token for those targets; only the administrator enters secrets in the browser. "
         "Use action replace only for an explicitly requested change to a replaceable target. Saved values stay in the browser."
     )

@@ -70,8 +70,8 @@ test('requires field metadata and suggestions on pending reviews and sends exact
 });
 
 test('accepts distinct review targets up to the limit and rejects credentials in a proposal', async (): Promise<void> => {
-  const target = { target_id: 'listings', description: 'Get listings', origin: 'https://listings.example', authentication_type: 'bearer', action: 'replace' };
-  const mapped = { ...target, authentication_type: 'header_token', token_header: 'X-Api-Key' };
+  const target = { target_id: 'listings', description: 'Get listings', origin: 'https://listings.example', token_headers: {}, authentication_type: 'bearer', action: 'replace' };
+  const mapped = { ...target, authentication_type: 'header_token', token_headers: { default: 'X-Api-Key' } };
   const targets = [mapped, ...Array.from({ length: 15 }, (_, index) => ({ ...target, target_id: `listings_${index}` }))];
   const review = {
     status: 'waiting_for_user', connector_id: ready.connector_id, connector_name: 'Listings', active_revision_id: id,
@@ -81,7 +81,7 @@ test('accepts distinct review targets up to the limit and rejects credentials in
     .mockResolvedValueOnce(Response.json(review))
     .mockResolvedValueOnce(Response.json({ ...review, http_targets: [...targets, { ...target, target_id: 'extra' }] }))
     .mockResolvedValueOnce(Response.json({ ...review, http_targets: [target, target] }))
-    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [{ ...mapped, header_token: 'private' }] }))
+    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [{ ...mapped, header_tokens: { default: 'private' } }] }))
     .mockResolvedValueOnce(Response.json({ ...review, http_targets: [{ ...target, bearer_token: 'private' }] }));
   const setup = adapter(fetch);
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'review', review });
@@ -103,11 +103,11 @@ test('exposes only recognized field identifiers for validation errors', async ()
   const setup = adapter(() => Promise.resolve(Response.json({ detail: [
     { loc: ['body', 'configuration'] },
     { loc: ['body', 'http_targets', 'listings', 'bearer_token'], input: 'secret-echo', msg: 'secret-echo' },
-    { loc: ['body', 'http_targets', 'archive', 'header_token'], input: 'secret-echo', msg: 'secret-echo' },
+    { loc: ['body', 'http_targets', 'archive', 'header_tokens', 'default'], input: 'secret-echo', msg: 'secret-echo' },
     { loc: ['body', 'secret-echo'], input: 'secret-echo' }
   ] }, { status: 422 })));
   await expect(setup.cancel(id, signal)).resolves.toEqual({ kind: 'invalid', fields: [
-    ['body', 'configuration'], ['body', 'http_targets', 'listings', 'bearer_token'], ['body', 'http_targets', 'archive', 'header_token']
+    ['body', 'configuration'], ['body', 'http_targets', 'listings', 'bearer_token'], ['body', 'http_targets', 'archive', 'header_tokens', 'default']
   ] });
 });
 

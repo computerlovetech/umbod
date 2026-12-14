@@ -3,6 +3,11 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
 
+from umbod.core.connectors.portable.managed.http_authentication import MAX_PORTABLE_TOKEN_LENGTH, MAX_PORTABLE_TOKEN_SLOTS
+
+
+MAX_AUTHENTICATION_BYTES = MAX_PORTABLE_TOKEN_SLOTS * (6 * MAX_PORTABLE_TOKEN_LENGTH + 512) + 4096
+
 
 @dataclass(frozen=True, slots=True)
 class RequestTooLarge:

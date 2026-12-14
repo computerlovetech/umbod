@@ -108,7 +108,7 @@ async def _insert_submission_evidence(
     catalog = ManagedToolCatalogRow.from_descriptions(
         connector_id, ManagedToolDescriptions(
             tools=list(snapshot.tools), http_operations_sha256=snapshot.http_operations_sha256,
-            token_headers={target.target_id: target.token_header for target in snapshot.http_targets if target.token_header},
+            token_headers={target.target_id: target.token_headers for target in snapshot.http_targets if target.token_headers},
         ),
     )
     if not await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(row=catalog)):

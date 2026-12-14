@@ -57,7 +57,7 @@ class ManagedHttpFixture:
         return PortableHttpAuthenticationKey(self.connector_id, self.receipt.revision_id, _TARGET)
 
 
-async def _prepare(database: Database, token_header: str = "") -> ManagedHttpFixture:
+async def _prepare(database: Database, **token_headers: str) -> ManagedHttpFixture:
     author = DraftAuthor("test-issuer", "test-admin")
     admin = AdministratorDraftAuthor(author)
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
@@ -72,7 +72,7 @@ async def _prepare(database: Database, token_header: str = "") -> ManagedHttpFix
             configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
             tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             capability_description="Read issue data",
-            http_targets=(ManagedHttpTargetDeclaration(target_id=_TARGET, description="Read issues", token_header=token_header),),
+            http_targets=(ManagedHttpTargetDeclaration(target_id=_TARGET, description="Read issues", token_headers=token_headers),),
         ),
         author,
     ))
@@ -83,28 +83,73 @@ async def _prepare(database: Database, token_header: str = "") -> ManagedHttpFix
 @pytest.mark.parametrize("value", ["", "a b", "a\t", "a\r\n", "a\x00", "\x7f", "é", "x" * 4097])
 def test_header_token_rejects_non_visible_ascii_or_invalid_lengths(value: str) -> None:
     with pytest.raises(ValidationError):
-        HeaderTokenPortableHttp(origin=_AUTHENTICATION.origin, authentication_type="header_token", header_token=SecretStr(value))
+        HeaderTokenPortableHttp(origin=_AUTHENTICATION.origin, authentication_type="header_token", header_tokens={"default": SecretStr(value)})
+
+
+@pytest.mark.parametrize("slots", [(), ("Bad",), ("a-b",), ("a" * 65,), tuple(f"slot{i}" for i in range(17))])
+def test_header_credentials_reject_invalid_slots_without_exposing_values(slots: tuple[str, ...]) -> None:
+    with pytest.raises(ValidationError) as failure:
+        HeaderTokenPortableHttp(
+            origin=_AUTHENTICATION.origin, authentication_type="header_token",
+            header_tokens={slot: SecretStr(_TOKEN) for slot in slots},
+        )
+    assert _TOKEN not in str(failure.value)
 
 
 @pytest.mark.asyncio
-async def test_header_tokens_are_bound_to_the_declared_header_and_version() -> None:
+async def test_legacy_header_token_requires_exact_default_slot_and_header() -> None:
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
-    fixture = await _prepare(runtime.database, "X-API-Key")
+    fixture = await _prepare(runtime.database, default="X-API-Key")
+    cipher = AuthenticatedTextCipher(_SECRET)
+    store = DatabasePortableHttpAuthenticationStore(runtime.database, cipher, bearer_encryption_available=True)
+    version = uuid4()
+    plaintext = "\n".join((
+        "portable-http-header:X-API-Key", str(fixture.connector_id), str(fixture.receipt.revision_id),
+        _TARGET, _AUTHENTICATION.origin, str(version), _TOKEN,
+    ))
+    async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(MANAGED_HTTP_AUTHENTICATION_TABLE, InsertCommand(row=ManagedHttpAuthenticationRow(
+            connector_id=str(fixture.connector_id), revision_id=str(fixture.receipt.revision_id), target_id=_TARGET,
+            origin=_AUTHENTICATION.origin, authentication_type="header_token", encrypted_bearer_token=cipher.encrypt(plaintext),
+            version=str(version),
+        )))
+    assert (await store.read(fixture.connector_id)).ready
+    headers = {"default": "X-API-Key"}
+    assert await store.header_tokens_for(fixture.key, version, headers) == {"default": SecretStr(_TOKEN)}
+    for mismatch in ({"other": "X-API-Key"}, {"default": "X-Other"}, {**headers, "extra": "X-Other"}):
+        with pytest.raises(PortableHttpAuthorizationUnavailable):
+            await store.header_tokens_for(fixture.key, version, mismatch)
+
+
+@pytest.mark.asyncio
+async def test_header_tokens_are_bound_to_the_complete_declared_mapping_and_version() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    headers = {"key": "X-API-Key", "account": "X-Account"}
+    fixture = await _prepare(runtime.database, **headers)
     store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
-    token = SecretStr("!~:" + "a" * 4093)
+    tokens = {"key": SecretStr("!~:" + "a" * 4093), "account": SecretStr(_TOKEN)}
+    for mismatch in ({"key": tokens["key"]}, {**tokens, "extra": tokens["key"]}):
+        with pytest.raises(PortableHttpAuthenticationError) as failure:
+            await store.put(fixture.key, HeaderTokenPortableHttp(
+                origin=_AUTHENTICATION.origin, authentication_type="header_token", header_tokens=mismatch,
+            ))
+        assert failure.value.code == PortableHttpAuthenticationErrorCode.TYPE_MISMATCH
+    assert not (await store.read(fixture.connector_id)).configured
     await store.put(fixture.key, HeaderTokenPortableHttp(
-        origin=_AUTHENTICATION.origin, authentication_type="header_token", header_token=token,
+        origin=_AUTHENTICATION.origin, authentication_type="header_token", header_tokens=tokens,
     ))
 
     saved = await store.read(fixture.connector_id)
     version = saved.configured[_TARGET].version
     assert saved.ready
-    assert await store.header_token_for(fixture.key, version, "X-API-Key") == token
+    assert await store.header_tokens_for(fixture.key, version, dict(reversed(headers.items()))) == tokens
+    for mismatch in ({}, {"key": "X-API-Key"}, {"account": "X-API-Key", "key": "X-Account"}, {**headers, "key": "X-Other"}):
+        with pytest.raises(PortableHttpAuthorizationUnavailable):
+            await store.header_tokens_for(fixture.key, version, mismatch)
     with pytest.raises(PortableHttpAuthorizationUnavailable):
-        await store.header_token_for(fixture.key, version, "X-Other")
-    with pytest.raises(PortableHttpAuthorizationUnavailable):
-        await store.header_token_for(fixture.key, uuid4(), "X-API-Key")
+        await store.header_tokens_for(fixture.key, uuid4(), headers)
     with pytest.raises(PortableHttpAuthorizationUnavailable):
         await store.bearer_token_for(fixture.key, version)
     unavailable = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher("other"), bearer_encryption_available=True)
@@ -114,17 +159,17 @@ async def test_header_tokens_are_bound_to_the_declared_header_and_version() -> N
         assert await store.configured_connectors(session, revisions) == revisions.keys()
         assert not await unavailable.configured_connectors(session, revisions)
         row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
-    assert token.get_secret_value() not in row.encrypted_bearer_token
+    assert all(token.get_secret_value() not in row.encrypted_bearer_token for token in tokens.values())
 
 
 @pytest.mark.asyncio
 async def test_header_token_is_unavailable_after_stored_origin_changes() -> None:
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
-    fixture = await _prepare(runtime.database, "X-API-Key")
+    fixture = await _prepare(runtime.database, default="X-API-Key")
     store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
     await store.put(fixture.key, HeaderTokenPortableHttp(
-        origin=_AUTHENTICATION.origin, authentication_type="header_token", header_token=SecretStr(_TOKEN),
+        origin=_AUTHENTICATION.origin, authentication_type="header_token", header_tokens={"default": SecretStr(_TOKEN)},
     ))
     async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
@@ -134,7 +179,7 @@ async def test_header_token_is_unavailable_after_stored_origin_changes() -> None
         ))
     assert not (await store.read(fixture.connector_id)).ready
     with pytest.raises(PortableHttpAuthorizationUnavailable):
-        await store.header_token_for(fixture.key, UUID(row.version), "X-API-Key")
+        await store.header_tokens_for(fixture.key, UUID(row.version), {"default": "X-API-Key"})
 
 
 @pytest.mark.asyncio

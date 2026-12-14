@@ -128,7 +128,7 @@ function element<ElementType extends Element>(selector: string): ElementType {
 const httpOrigin = 'https://tracker.example';
 const httpAuthentication: PortableHttpAuthentication = {
   active_revision_id: activeRevision,
-  targets: [{ target_id: 'tracker', description: 'Read tracker items.', authentication: null }]
+  targets: [{ target_id: 'tracker', description: 'Read tracker items.', token_headers: {}, authentication: null }]
 };
 
 function withAuthentication(authentication_type: 'bearer' | 'none'): PortableHttpAuthentication {
@@ -283,8 +283,8 @@ test('stages both steps and saves configuration and authentication together', as
   expect(navigate).not.toHaveBeenCalled();
 });
 
-test('rotates a mapped token without reusing drafts after origin changes or removal', async (): Promise<void> => {
-  const target = { ...httpAuthentication.targets[0], token_header: 'X-Api-Key' };
+test('rotates all mapped tokens together without reusing drafts after origin changes or removal', async (): Promise<void> => {
+  const target = { ...httpAuthentication.targets[0], token_headers: { default: 'X-Api-Key', client_id: 'X-Client' } };
   const stored: PortableHttpAuthentication = {
     ...httpAuthentication, targets: [{ ...target, authentication: { origin: httpOrigin, authentication_type: 'header_token' } }]
   };
@@ -297,21 +297,24 @@ test('rotates a mapped token without reusing drafts after origin changes or remo
   });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
   await openConfiguration();
-  const header = element<HTMLInputElement>('dialog input[name="token_header"]');
+  const header = element<HTMLInputElement>('dialog input[name="token_headers.default"]');
   expect(header.value).toBe('X-Api-Key');
   expect(header.readOnly).toBe(true);
   expect(document.querySelector('dialog [role="combobox"]')).toBeNull();
-  const selector = 'dialog input[name="header_token"]';
+  const selector = 'dialog input[name="header_tokens.default"]';
   const token = element<HTMLInputElement>(selector);
   expect(token.type).toBe('password');
   expect(token.value).toBe('');
   expect(token.required).toBe(false);
   expect(button('Save configuration')?.disabled).toBe(true);
+  const client = 'dialog input[name="header_tokens.client_id"]';
   fill(selector, 'discard');
+  fill(client, 'discard too');
   await tick();
   fill('dialog input[name="origin"]', 'https://other.example');
   await tick();
   expect(token.value).toBe('');
+  expect(element<HTMLInputElement>(client).value).toBe('');
   expect(token.required).toBe(true);
   expect(button('Save configuration')?.disabled).toBe(true);
   fill('dialog input[name="origin"]', httpOrigin);
@@ -323,10 +326,17 @@ test('rotates a mapped token without reusing drafts after origin changes or remo
   expect(element<HTMLInputElement>(selector).value).toBe('');
   fill(selector, 'key:1!');
   await tick();
+  expect(element<HTMLInputElement>(client).required).toBe(true);
+  expect(button('Save configuration')?.disabled).toBe(true);
+  fill(client, 'bad token');
+  await tick();
+  expect(button('Save configuration')?.disabled).toBe(true);
+  fill(client, 'second');
+  await tick();
   press('Save configuration');
   await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('HTTP authentication saved.'));
   expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
-    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'header_token', header_token: 'key:1!'
+    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'header_token', header_tokens: { default: 'key:1!', client_id: 'second' }
   }, expect.any(AbortSignal));
   expect(element<HTMLInputElement>(selector).value).toBe('');
   expect(element('dialog').textContent).toContain('Header token stored');

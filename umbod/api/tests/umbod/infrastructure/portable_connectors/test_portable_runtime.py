@@ -115,10 +115,10 @@ async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_r
     result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
 
     assert result == {"status": 200, "body": {"kind": "json", "value": {"name": "x"}}}
-    assert bundle.http_targets[0].token_header == "X-API-Key"
+    assert bundle.http_targets[0].token_headers == {"key": "X-API-Key", "secret": "X-API-Secret"}
     assert transport.requests == [HttpJsonRequest(
         "api", "PATCH", ("items", "123"), (), "json", b'{"name":"x"}',
-        headers=(("X-Version", "v2"),), token_header="X-API-Key",
+        headers=(("X-Version", "v2"),), token_headers=(("key", "X-API-Key"), ("secret", "X-API-Secret")),
     )]
 
 

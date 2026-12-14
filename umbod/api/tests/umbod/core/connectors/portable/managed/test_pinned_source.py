@@ -36,6 +36,7 @@ from umbod.core.connectors.portable.managed.schema import (
     ManagedActiveRevision,
     ManagedConnectorRow,
     ManagedHttpTargetRow,
+    ManagedToolCatalogRow,
 )
 from umbod.core.persistence import (
     Database,
@@ -156,6 +157,25 @@ async def test_pinned_read_reports_corrupt_http_target_declaration(
     with pytest.raises(ManagedCatalogUnavailable) as failure:
         await operation(DatabasePinnedPortableSourceReader(catalog_database), connector_id)
     _assert_sanitized(failure.value)
+
+
+@pytest.mark.parametrize("mapping", ["X-API-Key", {}, {"key": "Host"}, {"a": "X-Key", "b": "x-key"}])
+async def test_pinned_target_accepts_legacy_header_but_rejects_invalid_mappings(
+    catalog_database: Database, mapping: str | dict[str, str],
+) -> None:
+    connector_id, _ = await _submit_pin(catalog_database, "pinned source")
+    async with catalog_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.delete(MANAGED_TOOL_CATALOG_TABLE, DeleteQuery(Equals(MANAGED_TOOL_CATALOG_CONNECTOR_ID, str(connector_id))))
+        await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(row=ManagedToolCatalogRow(
+            connector_id=str(connector_id), tool_keys={"tools": [], "token_headers": {"tracker": mapping}},
+        )))
+    reader = DatabasePinnedPortableSourceReader(catalog_database)
+    if isinstance(mapping, str):
+        pinned = await reader.read_pinned_http_targets(connector_id)
+        assert pinned.targets[0].token_headers == {"default": "X-API-Key"}
+    else:
+        with pytest.raises(PinnedPortableSourceUnavailable):
+            await reader.read_pinned_http_targets(connector_id)
 
 
 @pytest.mark.parametrize("missing_evidence", ("inventory", "description"))

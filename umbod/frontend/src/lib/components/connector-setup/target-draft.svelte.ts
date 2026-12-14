@@ -1,5 +1,5 @@
 import {
-  httpTargetInput, selectableAuthenticationSchema, httpsOriginSchema, tokenFields, type HttpAuthenticationType
+  httpTargetInput, selectableAuthenticationSchema, httpsOriginSchema, credentialFields, type TokenField, type HttpAuthenticationType
 } from '#lib/admin/portable-connectors/domain/http-authentication.js';
 import type { HttpSetupApproval, HttpSetupApprovalField, ProposedTarget } from '#lib/admin/portable-connectors/domain/http-setup.js';
 
@@ -9,12 +9,13 @@ export type Destination = Pick<ProposedTarget, 'origin' | 'authentication_type'>
 export class TargetDraft {
   origin = $state('');
   authenticationType = $state<HttpAuthenticationType>('none');
-  token = $state('');
+  #tokens = $state.raw<Record<string, string>>({});
+  #invalidSlots = $state.raw<readonly string[]>([]);
   #invalidFields = $state.raw<readonly TargetField[]>([]);
 
   constructor(readonly proposal: ProposedTarget, destination: Destination, private readonly onChange: () => void) {
     this.origin = destination.origin;
-    this.authenticationType = proposal.token_header || destination.authentication_type === 'header_token'
+    this.authenticationType = Object.keys(proposal.token_headers).length || destination.authentication_type === 'header_token'
       ? proposal.authentication_type : destination.authentication_type;
   }
 
@@ -23,55 +24,57 @@ export class TargetDraft {
   }
 
   get approval(): HttpSetupApproval['http_targets'][string] {
-    return httpTargetInput(this.origin, this.authenticationType, this.token);
+    return httpTargetInput(this.origin, this.authenticationType, this.fields);
   }
 
   get destination(): string | undefined { return httpsOriginSchema.safeParse(this.origin).data; }
   get originInvalid(): boolean { return this.#invalidFields.includes('origin'); }
   get authenticationInvalid(): boolean { return this.#invalidFields.includes('authentication_type'); }
-  get tokenError(): string | undefined {
-    if (this.authenticationType === 'none') return undefined;
-    const field = tokenFields[this.authenticationType];
-    return this.#invalidFields.includes(field.name) ? field.error : undefined;
+  get fields(): TokenField[] {
+    return credentialFields(this.authenticationType, this.proposal.token_headers, this.#tokens)
+      .map((field) => this.#invalidSlots.includes(field.slot) ? field : { ...field, error: undefined });
   }
 
   changeOrigin = (value: string): void => {
     if (this.origin === value) return;
     this.origin = value;
-    this.token = '';
-    this.#clearErrors('origin', 'bearer_token', 'header_token');
+    this.clearToken();
+    this.#clearErrors('origin');
   };
 
   changeAuthentication = (value: string): void => {
-    if (this.proposal.token_header || this.authenticationType === value) return;
+    if (Object.keys(this.proposal.token_headers).length || this.authenticationType === value) return;
     const type = selectableAuthenticationSchema.safeParse(value);
     if (!type.success) return;
     this.authenticationType = type.data;
-    this.token = '';
-    this.#clearErrors('authentication_type', 'bearer_token', 'header_token');
+    this.clearToken();
+    this.#clearErrors('authentication_type');
   };
 
-  changeToken = (value: string): void => {
+  changeToken = (slot: string, value: string): void => {
     if (!this.destination || this.authenticationType === 'none') return;
-    this.token = value;
-    this.#clearErrors('bearer_token', 'header_token');
+    this.#tokens = { ...this.#tokens, [slot]: value };
+    this.#invalidSlots = this.#invalidSlots.filter((name) => name !== slot);
+    this.onChange();
   };
 
   validate(): void {
-    const field = this.authenticationType === 'none' ? undefined : tokenFields[this.authenticationType];
-    this.#invalidFields = [
-      ...(!this.destination ? ['origin' as const] : []),
-      ...(field && !field.schema.safeParse(this.token).success ? [field.name] : [])
-    ];
+    this.#invalidFields = this.destination ? [] : ['origin'];
+    this.#invalidSlots = credentialFields(this.authenticationType, this.proposal.token_headers, this.#tokens)
+      .filter(({ error }) => error).map(({ slot }) => slot);
   }
 
   clearToken(): void {
-    this.token = '';
+    this.#tokens = {};
+    this.#invalidSlots = [];
   }
 
   reject(fields: readonly HttpSetupApprovalField[]): void {
-    this.#invalidFields = fields.flatMap((location) =>
-      location[1] === 'http_targets' && location[2] === this.proposal.target_id ? [location[3]] : []);
+    const errors = fields.filter((location) => location[2] === this.proposal.target_id);
+    this.#invalidFields = errors.flatMap((location) => location[3] ? [location[3]] : []);
+    this.#invalidSlots = this.fields.filter(({ slot, header }) => errors.some((location) =>
+      header ? location[3] === 'header_tokens' && (!location[4] || location[4] === slot) : location[3] === 'bearer_token'
+    )).map(({ slot }) => slot);
   }
 
   #clearErrors(...fields: readonly TargetField[]): void {

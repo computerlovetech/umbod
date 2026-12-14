@@ -1,5 +1,7 @@
 import re
 
+from umbod_sdk.connectors.declaration import is_http_target_id
+
 MAX_HEADERS = 16
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,63}")
 _VALUE = re.compile(r"[!-~](?:[ -~]{0,510}[!-~])?")
@@ -11,6 +13,11 @@ _RESERVED = frozenset({
 })
 _RESERVED_PREFIXES = ("content-", "proxy-", "sec-", "x-forwarded-", "x-original-", "x-rewrite-")
 _CREDENTIAL = re.compile(r"auth|token|secret|password|credential|api-?key|(?:^|-)key(?:-|$)|signature", re.IGNORECASE)
+
+
+def validate_token_slot(value: str) -> None:
+    if not is_http_target_id(value):
+        raise ValueError("HTTP token slot must match [a-z][a-z0-9_]{0,63}")
 
 
 def validate_token_header_name(name: object) -> None:

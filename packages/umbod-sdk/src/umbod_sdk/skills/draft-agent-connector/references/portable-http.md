@@ -4,7 +4,7 @@ Apply the [portable connector reference](portable-connector.md) first. This SDK 
 
 ## Targets and handler context
 
-Declare `http_targets` as a dictionary from a logical target ID to a short description of its purpose, including whether it writes. IDs match `[a-z][a-z0-9_]{0,63}`; declare at most 16 targets with nonblank descriptions up to 256 characters. A target contains no URL, credential, or permission grant. For live access, an administrator enters a public HTTPS origin and supplies the declared header token in the connector's Configuration. Targets without a token mapping offer no authentication or Bearer authentication instead. Umbod supplies these fields automatically; the author must not define credential fields. The author specifies the relative path and query under the configured origin. Ordinary author-defined fields such as a channel ID do not grant or limit HTTP access.
+Declare `http_targets` as a dictionary from a logical target ID to a short description of its purpose, including whether it writes. IDs match `[a-z][a-z0-9_]{0,63}`; declare at most 16 targets with nonblank descriptions up to 256 characters. A target contains no URL, credential, or permission grant. For live access, an administrator enters a public HTTPS origin and supplies a token for each declared slot in the connector's Configuration. Targets without a token mapping offer no authentication or Bearer authentication instead. Umbod supplies these fields automatically; the author must not define credential fields. The author specifies the relative path and query under the configured origin. Ordinary author-defined fields such as a channel ID do not grant or limit HTTP access.
 
 Every portable tool and configuration check must be async and accept the injected keywords `configuration` and `context: HttpContext`, even without targets. Import `HttpContext` from `umbod_sdk.connectors.http`. Never place `context` or `configuration` in the public tool input schema. Await the context methods in tools. Keep configuration checks independent of HTTP. Draft validation and configuration checks stay offline. The fake transport below is for local tests only.
 
@@ -13,7 +13,7 @@ Every portable tool and configuration check must be async and accept the injecte
 Prefer `http_operations` for new connectors. This optional manifest v2 field maps 1–64 operation IDs to contracts. IDs use the target ID syntax. Declaring operations disables raw requests across the entire connector. Operations are shared by all its handlers, not published as separate tools. Review the complete contract before publication.
 
 - Each contract requires `target` (a declared ID), `method`, and `path` (a list of decoded segments). Whole segments in braces name string parameters using the same ID syntax. Repeated placeholders reuse the same value.
-- GET, HEAD and DELETE take no body. POST, PUT and PATCH require `request_schema` and a JSON body. Omit `response_schema` for status only; HEAD always requires status only.
+- GET, HEAD and DELETE take no body. For POST, PUT and PATCH, omit `request_schema` for a bodyless operation and omit `json_body` from the call. Declaring `request_schema` makes `json_body` required. Omit `response_schema` for status only; HEAD always requires status only.
 - Each schema is limited to 16 KiB. Objects require `type: object`, `properties` and `additionalProperties: false`; `required` may name declared properties. Arrays require `type: array` and `items`. Scalars require a single JSON type and optionally `enum` or `const`. Other keywords and references are unsupported. The host recursively removes undeclared response fields before validating and returning JSON.
 - Optional `query_schema` is a closed object of strings or nonempty string arrays. Arrays produce repeated keys. Without it no query parameters are allowed.
 - Await `context.call` with the operation ID, `path` and `query` dictionaries (empty when unused), and `json_body` only for JSON writes. The host supplies the approved target, method, template and schemas. A handler can combine calls without exposing their individual contracts as tool inputs.
@@ -22,11 +22,13 @@ Prefer `http_operations` for new connectors. This optional manifest v2 field map
 
 An operation may declare a nonempty `headers` map of up to 16 names. Each value is one of these contracts:
 
-- `{"source": "token"}` — only the administrator enters this secret, in the browser. Declare the header name (such as `X-API-Key`), never its value. Use one consistent token header name per target. Only operations with that declaration receive the token on the wire, without a Bearer prefix. Other operations on that target cannot set the name. For different credentials use separate targets.
+- `{"source": "token", "slot": "api_key"}` — declare the header name (such as `X-API-Key`), never its value. `{"source": "token"}` selects the `default` slot. Only the administrator enters secrets.
 - `{"type": "string", "const": ...}` — fixed non-secret value such as an API version. The host supplies it.
 - `{"type": "string"}` or a string schema with a nonempty `enum` — required non-secret value such as an idempotency key. Supply only these dynamic entries via `headers` on `context.call`.
 
-Names are case-insensitive, start with an ASCII letter and contain only letters, digits and hyphens (64 characters maximum). Ordinary values are 1–512 printable ASCII characters without surrounding spaces. Routing, authorization, cookie, framing and other host-managed headers are reserved. Never put credentials in constants, tool inputs, configuration or test fixtures. The offline transport sees the declared `token_header` name and ordinary `headers` pairs, never an administrator token.
+Each target supports up to 16 credential slots matching `[a-z][a-z0-9_]{0,63}`. Map each slot to a distinct header and use exactly the same spelling across operations. No operation on that target may use a token header as an ordinary header. Each operation receives only the slots it declares, without a Bearer prefix.
+
+Names are case-insensitive, start with an ASCII letter and contain only letters, digits and hyphens (64 characters maximum). Ordinary values are 1–512 printable ASCII characters without surrounding spaces. Routing, authorization, cookie, framing and other host-managed headers are reserved. Never put credentials in constants, tool inputs, configuration or test fixtures. The offline transport sees `token_headers` as `(slot, header)` pairs sorted by slot and ordinary `headers` pairs, never an administrator token.
 
 ## Raw requests without an operation contract
 
