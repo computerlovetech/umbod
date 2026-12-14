@@ -4,6 +4,8 @@ import httpx2
 import pytest
 from pydantic import SecretStr
 from .client_fakes import shared_http_transport
+from umbod.infrastructure.mcp_client.client import create_shared_mcp_client, create_interactive_mcp_client
+from umbod.tracing import operation_span, trace_headers
 
 from umbod.core.connectors.downstream_mcp.models import (
     NoAuthConnectorDefinition,
@@ -22,6 +24,39 @@ from umbod.infrastructure.mcp_client.shared_client import (
 from umbod.infrastructure.mcp_client.shared_connection import (
     FastMCPDownstreamConnectionFactory,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interactive", [False, True])
+async def test_mcp_transport_propagates_only_active_child_and_preserves_auth(interactive: bool) -> None:
+    url = "https://weather.example/mcp"
+    auth = httpx2.BasicAuth("user", "password")
+    client = create_interactive_mcp_client(url, auth) if interactive else create_shared_mcp_client(url, True, auth=auth)
+    transport = shared_http_transport(client)
+    sent: list[dict[str, str]] = []
+
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        sent.append(dict(request.headers))
+        assert request.headers.get("traceparent") == trace_headers().get("traceparent")
+        return httpx2.Response(200)
+
+    assert transport.httpx_client_factory is not None
+    async with transport.httpx_client_factory(
+        auth=transport.auth, transport=httpx2.MockTransport(respond),
+        headers={"traceparent": "untrusted", "baggage": "private", "tracestate": "private"},
+    ) as http_client:
+        with operation_span("test"):
+            parent = trace_headers()["traceparent"]
+            await http_client.post(url)
+            assert trace_headers()["traceparent"] == parent
+        await http_client.post(url)
+
+    assert sent[0]["traceparent"].split("-")[1] == parent.split("-")[1]
+    assert sent[0]["traceparent"] != parent
+    assert "traceparent" not in sent[1]
+    for headers in sent:
+        assert headers["authorization"].startswith("Basic ")
+        assert "baggage" not in headers and "tracestate" not in headers
 
 
 def test_factory_creates_no_auth_streamable_http_client_with_tls_verification() -> None:

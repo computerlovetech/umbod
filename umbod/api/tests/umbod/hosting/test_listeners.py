@@ -96,6 +96,9 @@ async def test_listener_only_emits_request_access_logs_when_enabled(
         assert record["body"] == "HTTP request"
         assert record["severity_text"] == "INFO"
         assert record["attributes"].pop("http.server.duration_ms") >= 0
+        assert len(record["attributes"].pop("request.id")) == 32
+        assert len(record["trace_id"]) == 32
+        assert len(record["span_id"]) == 16
         assert record["attributes"] == {
             "logger.name": "umbod.http.access",
             "event.name": "umbod.http.access",

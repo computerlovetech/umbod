@@ -2,7 +2,6 @@ from asyncio import CancelledError
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import CodeType
-from uuid import uuid4
 
 import mcp.types as mt
 from fastmcp.exceptions import AuthorizationError, DisabledError, NotFoundError, PromptError, ValidationError
@@ -15,7 +14,7 @@ from pydantic import ValidationError as PydanticValidationError
 
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence, InvocationFailureOrigin, InvocationRejectedFailure, exception_evidence
 from umbod.core.signals import SignalFailureHandler, SignalPublisher
-from umbod.http_metadata import current_request_id
+from umbod.tracing import operation_span
 from umbod.mcp.logging.audit.identity import McpAuditIdentitySource
 from umbod.mcp.signals.capabilities import (
     McpCapabilityCancelled, McpCapabilityCompleted, McpCapabilityDiscoveryTarget,
@@ -23,7 +22,7 @@ from umbod.mcp.signals.capabilities import (
     McpCapabilityResult, McpCapabilitySucceeded, McpCapabilityTarget,
     prompt_target, resource_target,
 )
-from umbod.mcp.signals.context import current_mcp_invocation_context
+from umbod.mcp.signals.context import capture_mcp_correlation
 from umbod.mcp.signals.events import McpInvocationActor, McpInvocationCorrelation
 
 
@@ -57,35 +56,40 @@ class McpCapabilityCompletionMiddleware(Middleware):
         context: MiddlewareContext[mt.ReadResourceRequestParams],
         call_next: CallNext[mt.ReadResourceRequestParams, ResourceResult],
     ) -> ResourceResult:
-        return await self._observe(McpCapabilityMethod.READ_RESOURCE, context, call_next)
+        with operation_span("mcp.read_resource"):
+            return await self._observe(McpCapabilityMethod.READ_RESOURCE, context, call_next)
 
     async def on_get_prompt(
         self,
         context: MiddlewareContext[mt.GetPromptRequestParams],
         call_next: CallNext[mt.GetPromptRequestParams, PromptResult],
     ) -> PromptResult:
-        return await self._observe(McpCapabilityMethod.GET_PROMPT, context, call_next)
+        with operation_span("mcp.get_prompt"):
+            return await self._observe(McpCapabilityMethod.GET_PROMPT, context, call_next)
 
     async def on_list_resources(
         self,
         context: MiddlewareContext[mt.ListResourcesRequest],
         call_next: CallNext[mt.ListResourcesRequest, Sequence[Resource]],
     ) -> Sequence[Resource]:
-        return await self._observe(McpCapabilityMethod.LIST_RESOURCES, context, call_next)
+        with operation_span("mcp.list_resources"):
+            return await self._observe(McpCapabilityMethod.LIST_RESOURCES, context, call_next)
 
     async def on_list_resource_templates(
         self,
         context: MiddlewareContext[mt.ListResourceTemplatesRequest],
         call_next: CallNext[mt.ListResourceTemplatesRequest, Sequence[ResourceTemplate]],
     ) -> Sequence[ResourceTemplate]:
-        return await self._observe(McpCapabilityMethod.LIST_RESOURCE_TEMPLATES, context, call_next)
+        with operation_span("mcp.list_resource_templates"):
+            return await self._observe(McpCapabilityMethod.LIST_RESOURCE_TEMPLATES, context, call_next)
 
     async def on_list_prompts(
         self,
         context: MiddlewareContext[mt.ListPromptsRequest],
         call_next: CallNext[mt.ListPromptsRequest, Sequence[Prompt]],
     ) -> Sequence[Prompt]:
-        return await self._observe(McpCapabilityMethod.LIST_PROMPTS, context, call_next)
+        with operation_span("mcp.list_prompts"):
+            return await self._observe(McpCapabilityMethod.LIST_PROMPTS, context, call_next)
 
     async def _observe[T, R](
         self, method: McpCapabilityMethod, context: MiddlewareContext[T], call_next: CallNext[T, R],
@@ -113,15 +117,11 @@ class McpCapabilityCompletionMiddleware(Middleware):
         return result
 
     def _start[T](self, method: McpCapabilityMethod, context: MiddlewareContext[T]) -> _Observation:
-        invocation = current_mcp_invocation_context()
-        correlation = invocation.correlation if invocation is not None else McpInvocationCorrelation(
-            trace_id=current_request_id() or uuid4().hex,
-        )
         return _Observation(
             method=method,
             target=_target(context.message),
             actor=self._identity_source.invocation_actor(context.fastmcp_context),
-            correlation=correlation,
+            correlation=capture_mcp_correlation(),
             started_at_unix_nano=self._timestamp_clock(),
             started_monotonic=self._clock(),
         )

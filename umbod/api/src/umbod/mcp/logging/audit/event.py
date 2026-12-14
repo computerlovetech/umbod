@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from umbod.mcp.signals.events import McpInvocationCorrelation
+
 
 StructuredAttributeValue = str | int | float | bool
 
@@ -117,10 +119,7 @@ class McpToolAuditTarget:
 McpAuditTargetState = McpServerAuditTarget | McpToolAuditTarget
 
 
-@dataclass(frozen=True)
-class McpAuditCorrelation:
-    trace_id: str
-    span_id: str | None
+McpAuditCorrelation = McpInvocationCorrelation
 
 
 @dataclass(frozen=True)

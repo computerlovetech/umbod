@@ -127,10 +127,10 @@ def create_content_driver(config: ContentConfig) -> ContentDriver:
 
         return LocalContent(config.directory)
     if isinstance(config, S3ContentConfig):
-        from .s3.edge import SDKClientProvider
+        from .s3.composition import create_s3_provider
         from .s3_content import S3Content
 
-        return S3Content(config, SDKClientProvider(config))
+        return S3Content(config, create_s3_provider(config))
     assert_never(config)
 
 

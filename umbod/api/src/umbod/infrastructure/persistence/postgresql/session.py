@@ -4,6 +4,7 @@ from typing import cast
 from psycopg import AsyncConnection
 from psycopg.rows import DictRow
 
+from umbod.tracing import query_span
 from umbod.core.persistence.query import (
     AllFields,
     ColumnType,
@@ -44,7 +45,7 @@ class PostgreSQLReadSession:
         self, table: Table[RowT, KeyT], query: Query[RowT, ResultT]
     ) -> ResultT | None:
         compiled = self._compiler.select(table, query, limit_one=True)
-        with translate_operation_failure():
+        with query_span("db.postgresql.query"), translate_operation_failure():
             async with self._connection.cursor() as cursor:
                 await cursor.execute(compiled.statement, compiled.parameters)
                 row = await cursor.fetchone()
@@ -54,7 +55,7 @@ class PostgreSQLReadSession:
         self, table: Table[RowT, KeyT], query: Query[RowT, ResultT]
     ) -> Sequence[ResultT]:
         compiled = self._compiler.select(table, query, limit_one=False)
-        with translate_operation_failure():
+        with query_span("db.postgresql.query"), translate_operation_failure():
             async with self._connection.cursor() as cursor:
                 await cursor.execute(compiled.statement, compiled.parameters)
                 rows = await cursor.fetchall()
@@ -125,7 +126,7 @@ class PostgreSQLWriteSession(PostgreSQLReadSession):
         return await self._execute(self._compiler.delete(table, query))
 
     async def _execute(self, compiled: CompiledStatement) -> int:
-        with translate_operation_failure():
+        with query_span("db.postgresql.query"), translate_operation_failure():
             async with self._connection.cursor() as cursor:
                 await cursor.execute(compiled.statement, compiled.parameters)
                 return cursor.rowcount

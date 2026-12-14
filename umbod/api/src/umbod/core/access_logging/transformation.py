@@ -9,6 +9,7 @@ class AccessLogTransformation:
     def observe(self, observation: AccessObservation) -> None:
         self._sink.write(
             AccessLogRecord(
+                correlation=observation.correlation,
                 method=observation.method,
                 route_template=observation.route_template,
                 status_code=observation.status_code,

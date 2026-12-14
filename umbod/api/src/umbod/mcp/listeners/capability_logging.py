@@ -59,6 +59,7 @@ def format_capability_completed(event: McpCapabilityCompleted) -> StructuredLogR
         attributes=attributes,
         trace_id=event.correlation.trace_id,
         span_id=event.correlation.span_id,
+        request_id=event.correlation.request_id,
     )
 
 

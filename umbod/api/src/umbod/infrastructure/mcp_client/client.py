@@ -10,6 +10,8 @@ from fastmcp.exceptions import ClientError, ToolError
 from mcp import types
 from pydantic import BeforeValidator
 
+from umbod.infrastructure.http.propagation import TracedMcpHttpClient
+
 from .ports import DownstreamMcpClient, ResultT
 
 
@@ -110,7 +112,7 @@ def create_shared_mcp_client(
         options.setdefault("timeout", httpx2.Timeout(30.0, read=300.0))
         options["follow_redirects"] = False
         options["verify"] = tls_verification
-        return httpx2.AsyncClient(**options)
+        return TracedMcpHttpClient(**options)
 
     transport = StreamableHttpTransport(
         url=endpoint_url,
@@ -137,7 +139,7 @@ def create_personal_mcp_client(
 def create_interactive_mcp_client(
     endpoint_url: str, auth: httpx2.Auth
 ) -> DownstreamMcpClient:
-    return FastMcpClient(Client(StreamableHttpTransport(endpoint_url, auth=auth)))
+    return create_shared_mcp_client(endpoint_url, True, auth=auth)
 
 
 def is_mcp_client_error(error: BaseException) -> bool:

@@ -20,6 +20,9 @@ from umbod.core.network.http import (
     JsonHttpBody,
 )
 from umbod.async_lifecycle import complete_cleanup
+from umbod.tracing import record_http_status
+
+from .propagation import outbound_trace
 
 
 _HTTP_LIBRARY_ERRORS = (
@@ -202,7 +205,9 @@ async def _send_with_redirects[RequestT: (httpx.Request, httpx2.Request)](
 ) -> _NativeResponse[RequestT]:
     redirects = 0
     while True:
-        response = await send(outgoing, auth=None, follow_redirects=False, stream=True)
+        with outbound_trace(outgoing) as span:
+            response = await send(outgoing, auth=None, follow_redirects=False, stream=True)
+            record_http_status(span, response.status_code, server=False)
         next_request = response.next_request
         if not follow_redirects or next_request is None:
             return response
@@ -216,6 +221,8 @@ async def _send_with_redirects[RequestT: (httpx.Request, httpx2.Request)](
             next_request.headers["cookie"] = outgoing.headers["cookie"]
         else:
             next_request.headers.pop("cookie", None)
+        if "traceparent" not in outgoing.headers:
+            next_request.headers.pop("traceparent", None)
         outgoing = next_request
 
 

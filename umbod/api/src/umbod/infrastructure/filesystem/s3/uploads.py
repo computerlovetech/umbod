@@ -12,6 +12,7 @@ from umbod.core.filesystem.uploads.models import (
 )
 
 from ..config import S3ContentConfig
+from .diagnostics import verifying_upload
 from .edge import ClientProvider, ResponseBody, S3Client
 from .lifecycle import client_scope, finish, settle
 
@@ -75,7 +76,8 @@ class S3UploadTransfer:
         from botocore.exceptions import ClientError
 
         try:
-            return await client.get_object(Bucket=self._config.bucket, Key=key)
+            with verifying_upload():
+                return await client.get_object(Bucket=self._config.bucket, Key=key)
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
                 raise UploadConflict() from None

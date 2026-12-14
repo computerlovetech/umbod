@@ -4,17 +4,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from umbod.core.diagnostics import (
     ApplicationFailure,
     ApplicationFailureKind,
-    CorrelatedFailureContext,
-    NoFailureContext,
     capture_application_failure,
 )
 from umbod.core.signals import SignalPublisher
-from umbod.http_metadata import current_request_id
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
 from .oauth_callback import callback_response, router
-from .oauth_diagnostics import install_oauth_diagnostics
+from .oauth_diagnostics import install_oauth_diagnostics, oauth_correlation
 from .oauth_policy import PersonalOAuthPolicy, get_personal_oauth_policy
 
 
@@ -50,9 +47,7 @@ class _CallbackResponseMiddleware:
             await callback_response(400, self._return_destination)(scope, receive, send)
 
     def _report_failure(self, error: Exception) -> None:
-        request_id = current_request_id()
-        context = CorrelatedFailureContext(request_id, None) if request_id is not None else NoFailureContext()
-        evidence = capture_application_failure(ApplicationFailureKind.PERSONAL_OAUTH, error, context)
+        evidence = capture_application_failure(ApplicationFailureKind.PERSONAL_OAUTH, error, oauth_correlation())
         self._application_failures.send(ApplicationFailure(
             kind=evidence.kind,
             attributes=(*evidence.attributes, ("oauth.reason", "unexpected_failure")),

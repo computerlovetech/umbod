@@ -4,6 +4,7 @@ import time
 
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind, CorrelatedFailureContext, report_application_failure
 from umbod.core.signals import SignalPublisher
+from umbod.mcp.logging.audit.discovery import create_discovery_signal
 from umbod.mcp.logging.audit.event import (
     McpAuditActivityType,
     McpAuditCorrelation,
@@ -27,6 +28,7 @@ from umbod.mcp.signals.events import McpToolIdentity
 class McpAuditRecorder:
     def __init__(self, sink: McpAuditEventSink, server_name: str, application_failures: SignalPublisher[ApplicationFailure]) -> None:
         self._application_failures = application_failures
+        self.discovery = create_discovery_signal(application_failures)
         self._sink = sink
         self._server_name = server_name
 

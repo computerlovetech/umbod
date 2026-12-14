@@ -3,7 +3,10 @@ from enum import Enum, auto
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ..models import AccessMethod, AccessObservation, NoRequestBodySize, NoResponseStatus, RequestBodySize
+from umbod.http_metadata import http_request_context
+from umbod.tracing import current_trace
+
+from ..models import AccessCorrelation, AccessMethod, AccessObservation, NoRequestBodySize, NoResponseStatus, RequestBodySize, TracedAccessCorrelation
 from ..ports import AccessLogObserver
 from .routing import DispatchRoute, RegisteredRouteTemplates
 
@@ -32,6 +35,15 @@ class AccessLogMiddleware:
             await self._application(scope, receive, send)
             return
 
+        with http_request_context(scope) as request_id:
+            trace = current_trace()
+            correlation = (
+                TracedAccessCorrelation(request_id=request_id, trace_id=trace.trace_id, span_id=trace.span_id)
+                if trace else AccessCorrelation(request_id=request_id)
+            )
+            await self._observe(scope, receive, send, correlation)
+
+    async def _observe(self, scope: Scope, receive: Receive, send: Send, correlation: AccessCorrelation) -> None:
         started_at = self._read_clock()
         if started_at is _ClockUnavailable.READING_FAILED:
             await self._application(scope, receive, send)
@@ -53,6 +65,7 @@ class AccessLogMiddleware:
                     route_template=disconnect_route if route == DispatchRoute.UNMATCHED.value else route,
                     status_code=status,
                     elapsed_ns=elapsed_ns,
+                    correlation=correlation,
                     request_body_size=body_size,
                     client_disconnect_observed=client_disconnect_observed,
                 ))

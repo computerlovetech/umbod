@@ -34,6 +34,8 @@ dependencies = [
     "h11>=0.16,<0.17",
     "umbod-sdk",
     "psycopg[binary,pool]>=3.3,<4",
+    "opentelemetry-sdk>=1.45.2,<1.46",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<1.46",
 ]
 
 [project.scripts]

@@ -67,6 +67,7 @@ async def test_records_only_trusted_registered_route_details(
     assert response.status_code == expected_status
     (record,) = access_records.records
     assert record.model_dump(mode="json") == {
+        "correlation": record.correlation.model_dump(mode="json"),
         "method": expected_method, "route_template": expected_route,
         "status_code": expected_status, "duration_ms": 7.0, "client_disconnect_observed": False,
         "request_body_size": expected_size,

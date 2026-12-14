@@ -25,6 +25,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [listeners/](./listeners/README.md) — Invocation observation adapters.
 - [live_permission_updates.py](./live_permission_updates.py) — Permission synchronization.
 - [logging/](./logging/) — Invocation, audit and SDK logging.
+- [logging/audit/discovery.py](./logging/audit/discovery.py) — Sanitized client initialization and discovery facts and their debugging receiver.
 - [logging/auth.py](./logging/auth.py) — Maps FastMCP authentication templates to safe OAuth events without client, provider or credential text.
 - [logging/sdk.py](./logging/sdk.py) — Translates SDK transport and session records into structured events without exposing session IDs.
 - [MCP ASGI entrypoint](../hosting/mcp_service.py) — Shared hosting via `umbod.hosting.mcp_service:app`.

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from hashlib import sha256
 
 import pytest
@@ -95,6 +96,19 @@ def test_expected_rejections_are_warnings_without_exception_frames(category: Mcp
     assert record.attributes['mcp.failure.category'] == category.value
     assert record.attributes['mcp.failure.origin'] == 'client_input'
     assert 'exception.stacktrace' not in record.attributes
+
+
+def test_queued_capability_record_retains_explicit_http_correlation() -> None:
+    records: list[StructuredLogRecord] = []
+    event = completion(McpCapabilityMethod.LIST_PROMPTS, McpCapabilityDiscoveryTarget(), McpCapabilitySucceeded())
+    correlation = McpInvocationCorrelation('a' * 32, 'b' * 16, 'c' * 32)
+
+    CapabilityLoggingReceiver(records.append)(replace(event, correlation=correlation))
+
+    record, = records
+    assert record.request_id == correlation.request_id
+    assert record.trace_id == correlation.trace_id
+    assert record.span_id == correlation.span_id
 
 
 def test_unexpected_failure_is_error_with_sanitized_exception_evidence() -> None:

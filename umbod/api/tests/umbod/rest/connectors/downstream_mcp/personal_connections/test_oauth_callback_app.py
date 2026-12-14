@@ -53,7 +53,10 @@ async def test_callback_dependency_error_reports_sanitized_failure_and_returns_s
 
     callback_application.callback.dependency_overrides[get_personal_oauth_callback_service] = broken_dependency
     async with AsyncClient(transport=ASGITransport(app=callback_application.app), base_url="http://testserver") as client:
-        response = await client.get(CALLBACK_PATH, params={"state": "private-state", "code": "private-code"})
+        response = await client.get(
+            CALLBACK_PATH, params={"state": "private-state", "code": "private-code"},
+            headers={"traceparent": f"00-{'a' * 32}-{'b' * 16}-01"},
+        )
 
     assert response.status_code == 400
     assert response.headers["content-type"] == "text/html; charset=utf-8"
@@ -63,7 +66,10 @@ async def test_callback_dependency_error_reports_sanitized_failure_and_returns_s
     assert 'href="https://umbod.example/dashboard"' in response.text
     event, = callback_application.failures
     assert event.kind is ApplicationFailureKind.PERSONAL_OAUTH
-    assert event.correlation == CorrelatedFailureContext(response.headers["X-Request-ID"], None)
+    assert isinstance(event.correlation, CorrelatedFailureContext)
+    assert event.correlation.trace_id == "a" * 32
+    assert event.correlation.trace_id != response.headers["X-Request-ID"]
+    assert event.correlation.span_id not in (None, "b" * 16)
     attributes = dict(event.attributes)
     assert attributes["oauth.reason"] == "unexpected_failure"
     assert attributes["exception.type"] == "RuntimeError"

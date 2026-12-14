@@ -1,5 +1,4 @@
 import asyncio
-from collections.abc import Iterator
 from dataclasses import dataclass
 
 import mcp.types as mt
@@ -15,6 +14,7 @@ from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.diagnostics import ApplicationFailureKind, PublishingSignalFailureHandler
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
 from umbod.core.signals import Signal
+from umbod.http_metadata import http_request_context
 from umbod.mcp.logging.audit.identity import McpAuditIdentityAdapter
 from umbod.mcp.middleware.capability_completion import McpCapabilityCompletionMiddleware
 from umbod.mcp.signals.capabilities import (
@@ -27,21 +27,8 @@ from umbod.mcp.signals.capabilities import (
     prompt_target,
     resource_target,
 )
-from umbod.mcp.signals.context import McpInvocationContext, reset_mcp_invocation_context, set_mcp_invocation_context
-from umbod.mcp.signals.events import McpInvocationActor, McpInvocationCorrelation
-
-
-@pytest.fixture(autouse=True)
-def isolated_invocation_context() -> Iterator[None]:
-    token = set_mcp_invocation_context(McpInvocationContext(
-        actor=McpInvocationActor(),
-        correlation=McpInvocationCorrelation('a' * 32, 'b' * 16),
-        server_name='capability-completion-tests',
-    ))
-    try:
-        yield
-    finally:
-        reset_mcp_invocation_context(token)
+from umbod.mcp.signals.events import McpInvocationCorrelation
+from umbod.tracing import current_trace
 
 
 def serialize_completion(event: McpCapabilityCompleted) -> str:
@@ -130,6 +117,9 @@ async def test_public_capability_operation_publishes_one_sanitized_completion(me
     assert event.duration_ms == 0
     assert event.started_at_unix_nano == 123456789
     assert len(event.correlation.trace_id) == 32
+    assert event.correlation.span_id is not None
+    assert len(event.correlation.span_id) == 16
+    assert event.correlation.request_id is None
     if method == McpCapabilityMethod.READ_RESOURCE:
         assert isinstance(event.target, McpResourceTarget)
         assert event.target == resource_target('data://private-resource/secret-identifier')
@@ -283,23 +273,30 @@ async def test_observation_completion_failure_preserves_operation_error(original
 async def test_concurrent_operations_retain_isolated_correlation() -> None:
     observed = observation()
 
-    async def run(trace_id: str) -> None:
-        token = set_mcp_invocation_context(McpInvocationContext(
-            actor=McpInvocationActor(), correlation=McpInvocationCorrelation(trace_id), server_name='test',
-        ))
-        try:
+    expected: set[McpInvocationCorrelation] = set()
+
+    async def run() -> None:
+        with http_request_context({"type": "http"}) as request_id:
+            parent = current_trace()
+            assert parent is not None
+
             async def succeed(context: MiddlewareContext[mt.ReadResourceRequestParams]) -> ResourceResult:
                 await asyncio.sleep(0)
+                active = current_trace()
+                assert active is not None
+                assert active.trace_id == parent.trace_id
+                assert active.span_id != parent.span_id
+                expected.add(McpInvocationCorrelation(active.trace_id, active.span_id, request_id))
                 return ResourceResult('secret-result')
 
             await observed.middleware.on_read_resource(resource_context(), succeed)
-        finally:
-            reset_mcp_invocation_context(token)
+            assert current_trace() == parent
 
-    await asyncio.gather(run('a' * 32), run('b' * 32))
+    await asyncio.gather(run(), run())
 
     assert len(observed.events) == 2
-    assert {event.correlation.trace_id for event in observed.events} == {'a' * 32, 'b' * 32}
+    assert len({event.correlation.trace_id for event in observed.events}) == 2
+    assert {event.correlation for event in observed.events} == expected
 
 
 @pytest.mark.asyncio

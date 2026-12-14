@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from contextvars import Context, copy_context
 
 import mcp.types as mt
 import pytest
@@ -13,6 +14,7 @@ from fastmcp.server.middleware.middleware import MiddlewareContext
 from fastmcp.tools import FunctionTool, ToolResult
 
 from umbod.http_metadata import request_id_context
+from umbod.tracing import current_trace, operation_span
 from umbod.logging import create_application_failure_signal
 from umbod.logging import OpenTelemetryJsonFormatter
 from umbod.mcp.logging import (
@@ -212,23 +214,55 @@ async def test_on_call_tool_keeps_fallback_trace_without_http_request_id_and_res
 
     previous = current_mcp_invocation_context()
 
-    async def inspect_context(context: MiddlewareContext[object]) -> str:
+    async def inspect_context(context: MiddlewareContext[mt.CallToolRequestParams]) -> ToolResult:
         invocation = current_mcp_invocation_context()
         assert invocation is not None
         assert invocation.actor.authenticated_user_id == "user@example.com"
         assert invocation.server_name == "umbod"
-        assert invocation.correlation.trace_id == fallback_id
+        trace = current_trace()
+        assert trace is not None
+        assert invocation.correlation.trace_id == trace.trace_id
+        assert invocation.correlation.span_id == trace.span_id
         assert invocation.correlation.request_id is None
-        return "ok"
+        return ToolResult(content=[], is_error=False)
 
     with request_id_context(fallback_id):
         result = await _middleware(sink).on_call_tool(
             _context("tools/call", message), inspect_context
         )
 
-    assert result == "ok"
+    assert not result.is_error
     assert sink.events == []
     assert current_mcp_invocation_context() is previous
+    assert current_trace() is None
+
+
+@pytest.mark.asyncio
+async def test_tool_audit_captures_operation_span_and_expires_copied_context() -> None:
+    sink = RecordingSink()
+    message = mt.CallToolRequestParams(name="execute_tool")
+    captured: list[Context] = []
+    span_ids: list[str] = []
+
+    async def execute(context: MiddlewareContext[mt.CallToolRequestParams]) -> ToolResult:
+        captured.append(copy_context())
+        trace = current_trace()
+        assert trace is not None
+        assert trace.trace_id == parent.trace_id
+        assert trace.span_id != parent.span_id
+        span_ids.append(trace.span_id)
+        return ToolResult(content=[], is_error=False)
+
+    with operation_span("test.parent"):
+        parent = current_trace()
+        assert parent is not None
+        await _middleware(sink).on_call_tool(_context("tools/call", message), execute)
+        assert current_trace() == parent
+
+    assert len(sink.events) == 1
+    assert sink.events[0].correlation.trace_id == parent.trace_id
+    assert [sink.events[0].correlation.span_id] == span_ids
+    assert captured[0].run(current_mcp_invocation_context) is None
 
 
 @pytest.mark.asyncio
@@ -352,6 +386,7 @@ async def test_deferred_audit_preserves_nested_failure_classification_without_le
 
     assert returned is result
     assert len(sink.events) == 2
+    assert sink.events[0].correlation == sink.events[1].correlation
     assert sink.events[-1].failure_category.value == category.value
     expected_severity = "ERROR" if category in {
         McpToolInvocationFailureCategory.CONNECTOR_ERROR, McpToolInvocationFailureCategory.UNEXPECTED_ERROR,

@@ -38,6 +38,17 @@ ElapsedNanoseconds = Annotated[int, Field(strict=True, ge=0)]
 ElapsedMilliseconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
+class AccessCorrelation(Model):
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+
+    request_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+class TracedAccessCorrelation(AccessCorrelation):
+    trace_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+    span_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
+
+
 class AccessObservation(Model):
     model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
@@ -45,6 +56,7 @@ class AccessObservation(Model):
     route_template: RouteTemplate
     status_code: HttpStatus | NoResponseStatus
     elapsed_ns: ElapsedNanoseconds
+    correlation: TracedAccessCorrelation | AccessCorrelation
     request_body_size: RequestBodySize
     client_disconnect_observed: bool
 
@@ -56,5 +68,6 @@ class AccessLogRecord(Model):
     route_template: RouteTemplate
     status_code: HttpStatus | NoResponseStatus
     duration_ms: ElapsedMilliseconds
+    correlation: TracedAccessCorrelation | AccessCorrelation
     request_body_size: RequestBodySize
     client_disconnect_observed: bool

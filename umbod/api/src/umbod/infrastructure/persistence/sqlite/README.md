@@ -6,7 +6,7 @@ description: SQLite query adaptation, provider-injected database operations and 
 
 # Files
 
-- [database.py](./database.py) — SQL sessions, serialized fail-fast usage writes, and transactions using an injected connection provider.
+- [database.py](./database.py) — SQL sessions, statement-free query spans, serialized usage writes and transactions using an injected connection provider.
 - [cancellation.py](./cancellation.py) — SQL interruption, queued-statement cancellation guards, and shielded rollback before lease release.
 - [factories.py](./factories.py) — Matching SQLite database and provider assembly with explicit pooled and unpooled choices.
 - [compiler.py](./compiler.py) — Typed persistence query compilation to SQLite statements.

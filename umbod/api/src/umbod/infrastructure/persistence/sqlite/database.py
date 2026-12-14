@@ -6,6 +6,7 @@ from typing import cast
 
 from umbod.proxies import PydanticModel
 from umbod.core.persistence.ports import DatabaseSession, ReadSession, TransactionMode
+from umbod.tracing import query_span
 from umbod.core.persistence.query import (
     AllFields,
     DeleteQuery,
@@ -63,7 +64,7 @@ class _SQLiteReadSession:
 
     @asynccontextmanager
     async def _execute(self, compiled: CompiledStatement) -> AsyncIterator[aiosqlite.Cursor]:
-        with translate_operation_failure():
+        with query_span("db.sqlite.query"), translate_operation_failure():
             cursor = await self._connection.execute(compiled.statement, compiled.parameters)
             async with cursor:
                 yield cursor

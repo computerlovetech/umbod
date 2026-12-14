@@ -1,5 +1,6 @@
 import asyncio
 import gzip
+import logging
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
@@ -31,6 +32,7 @@ from umbod.infrastructure.http import (
 )
 from umbod.infrastructure.http.httpx_client import HttpxClientProxy
 from umbod.mcp.messaging.transport import HttpProjectionEventReader
+from umbod.tracing import current_trace, operation_span, trace_headers
 
 
 type NativeRequest = httpx.Request | httpx2.Request
@@ -462,6 +464,69 @@ async def test_proxy_completes_response_teardown_during_iteration_when_cancelled
         await _assert_completion_survives_cancellation(read_body, entered, release)
 
     assert stream.closed
+
+
+@pytest.mark.asyncio
+async def test_redirect_hops_log_their_own_wire_span(native: ModuleType, caplog: pytest.LogCaptureFixture) -> None:
+    sent: list[str] = []
+    logged: list[str] = []
+
+    def observe(record: logging.LogRecord) -> bool:
+        if record.name == native.__name__:
+            logged.append(trace_headers()["traceparent"])
+        return True
+
+    async def respond(request: NativeRequest) -> NativeResponse:
+        sent.append(request.headers["traceparent"])
+        assert "tracestate" not in request.headers and "baggage" not in request.headers
+        if len(sent) == 1:
+            return native.Response(307, headers={"Location": "/another"})
+        return native.Response(302, headers={"Location": "https://other.example.test/"})
+
+    request = replace(
+        _get_request(), redirects=HttpRedirectPolicy.CLIENT_DEFAULT,
+        headers={"Traceparent": "spoofed", "TraceState": "private", "Baggage": "private"},
+    )
+    raw = native.AsyncClient(transport=native.MockTransport(respond), follow_redirects=True)
+    with operation_span("test"), caplog.at_level(logging.INFO, logger=native.__name__), caplog.filtering(observe):
+        parent = current_trace()
+        assert parent is not None
+        async with aclosing(HttpxClientProxy(raw)) as client, client.stream(request):
+            assert current_trace() == parent
+        assert sent == logged
+        assert len(sent) == len(set(sent)) == 2
+        assert all(value.split("-")[1] == parent.trace_id and value.split("-")[2] != parent.span_id for value in sent)
+
+
+@pytest.mark.asyncio
+async def test_signed_redirect_does_not_inherit_traceparent(native: ModuleType) -> None:
+    sent: list[bool] = []
+
+    async def respond(request: NativeRequest) -> NativeResponse:
+        sent.append("traceparent" in request.headers)
+        if len(sent) == 1:
+            return native.Response(307, headers={"Location": "/file?X-Amz-Signature=secret"})
+        return native.Response(200)
+
+    raw = native.AsyncClient(transport=native.MockTransport(respond), follow_redirects=True)
+    request = replace(_get_request(), redirects=HttpRedirectPolicy.CLIENT_DEFAULT)
+    with operation_span("test"):
+        async with aclosing(HttpxClientProxy(raw)) as client, client.stream(request):
+            assert sent == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_signed_authorization_headers_are_not_modified(native: ModuleType) -> None:
+    headers = {"Authorization": "AWS4-HMAC-SHA256 signed", "Traceparent": "signed-value"}
+
+    async def respond(request: NativeRequest) -> NativeResponse:
+        assert all(request.headers[name] == value for name, value in headers.items())
+        return native.Response(200)
+
+    raw = native.AsyncClient(transport=native.MockTransport(respond))
+    with operation_span("test"):
+        async with aclosing(HttpxClientProxy(raw)) as client, client.stream(replace(_get_request(), headers=headers)):
+            pass
 
 
 def _get_request() -> HttpRequest:

@@ -78,7 +78,8 @@ def test_registration_rejection_reaches_public_response_observer_and_correlated_
     assert len(captured.events) == 1
     event = captured.events[0]
     assert event.kind is ApplicationFailureKind.PERSONAL_OAUTH
-    assert event.correlation == CorrelatedFailureContext(result.headers["X-Request-ID"], None)
+    assert isinstance(event.correlation, CorrelatedFailureContext)
+    assert event.correlation.trace_id != result.headers["X-Request-ID"]
     assert result.headers["X-Request-ID"] != "untrusted-request-id"
     attributes = dict(event.attributes)
     assert attributes["oauth.stage"] == "registration"
@@ -90,7 +91,8 @@ def test_registration_rejection_reaches_public_response_observer_and_correlated_
     assert len(records) == 1
     payload = json.loads(OpenTelemetryJsonFormatter("test").format(records[0]))
     assert payload["severity_text"] == "WARNING"
-    assert payload["trace_id"] == result.headers["X-Request-ID"]
+    assert payload["trace_id"] == event.correlation.trace_id
+    assert payload["span_id"] == event.correlation.span_id
     assert payload["attributes"]["request.id"] == result.headers["X-Request-ID"]
     serialized = result.text + event.model_dump_json() + json.dumps(payload)
     for sentinel in SENTINELS + (oauth_api.connector_id, "https://issuer.example", "https://tools.example/mcp"):
@@ -115,7 +117,8 @@ def test_unexpected_provider_error_is_alertable_without_exposing_exception_detai
     assert len(records) == 1
     assert records[0].levelno == logging.ERROR
     payload = json.loads(OpenTelemetryJsonFormatter("test").format(records[0]))
-    assert payload["trace_id"] == result.headers["X-Request-ID"]
+    assert payload["attributes"]["request.id"] == result.headers["X-Request-ID"]
+    assert payload["trace_id"] != result.headers["X-Request-ID"]
     for sentinel in SENTINELS:
         assert sentinel not in result.text + captured.events[0].model_dump_json() + json.dumps(payload)
 
@@ -181,7 +184,9 @@ def test_callback_exchange_rejection_uses_shared_application_channel_and_safe_me
     assert "Return to the dashboard" in result.text
     assert len(captured.events) == 1
     event = captured.events[0]
-    assert event.correlation == CorrelatedFailureContext(result.headers["X-Request-ID"], None)
+    assert isinstance(event.correlation, CorrelatedFailureContext)
+    assert len(event.correlation.trace_id) == 32
+    assert event.correlation.span_id is not None
     attributes = dict(event.attributes)
     assert attributes["oauth.stage"] == "token_exchange"
     assert attributes["oauth.reason"] == "provider_rejected"

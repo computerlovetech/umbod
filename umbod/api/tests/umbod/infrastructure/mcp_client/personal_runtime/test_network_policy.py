@@ -12,8 +12,26 @@ from umbod.core.connectors.downstream_mcp.personal.connections.models import Can
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_models import PersonalRuntimeLimits, PersonalRuntimeTarget, PersonalRuntimeUnavailable, PersonalToolCall
 from umbod.core.connectors.downstream_mcp.personal.tools.runtime_ports import PersonalMcpTransport
 from umbod.core.network import McpAddressPolicy
+from umbod.tracing import current_trace, operation_span
 
 from .conftest import ScriptedNetwork, ScriptedResolver, make_transport
+
+
+@pytest.mark.asyncio
+async def test_personal_session_sends_only_current_child_trace(
+    target: PersonalRuntimeTarget, limits: PersonalRuntimeLimits, network: ScriptedNetwork,
+) -> None:
+    transport = make_transport(limits, network, ScriptedResolver())
+    with operation_span("test"):
+        parent = current_trace()
+        assert parent is not None
+        await transport.list_tools(target)
+        assert current_trace() == parent
+    assert network.requests
+    for _, headers, _ in network.requests:
+        _, trace_id, span_id, _ = headers["traceparent"].split("-")
+        assert trace_id == parent.trace_id and span_id != parent.span_id
+        assert "baggage" not in headers and "tracestate" not in headers
 
 
 @pytest.mark.parametrize(("require_public_ip", "address"), [(True, "8.8.8.8"), (False, "100.84.162.113")])

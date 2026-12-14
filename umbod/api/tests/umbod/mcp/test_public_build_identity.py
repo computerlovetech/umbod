@@ -48,8 +48,14 @@ async def test_invocation_log_correlates_with_generated_http_request_id(caplog: 
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://localhost") as client:
                 response = await client.post("/mcp", json={
                     "jsonrpc": "2.0", "id": 71, "method": "tools/call",
-                    "params": {"name": "echo_echo_message", "arguments": {"message": "hello"}},
-                }, headers={**HEADERS, "Authorization": f"Bearer {token}", "X-Request-ID": "c" * 32})
+                    "params": {
+                        "name": "echo_echo_message", "arguments": {"message": "hello"},
+                        "_meta": {"traceparent": f"00-{'d' * 32}-{'e' * 16}-01", "tracestate": "vendor=private"},
+                    },
+                }, headers={
+                    **HEADERS, "Authorization": f"Bearer {token}", "X-Request-ID": "c" * 32,
+                    "traceparent": f"00-{'a' * 32}-{'b' * 16}-01",
+                })
 
     assert not rpc_result(response)["isError"]
     records = [record for record in caplog.records if record.name == "umbod.structured" and record.msg == "mcp tool invocation completed"]
@@ -59,4 +65,14 @@ async def test_invocation_log_correlates_with_generated_http_request_id(caplog: 
     assert request_id != "c" * 32
     assert payload["attributes"]["event.name"] == "mcp.invocation.completed"
     assert payload["attributes"]["request.id"] == request_id
-    assert payload["trace_id"] == request_id
+    assert payload["trace_id"] == "a" * 32
+    assert len(payload["span_id"]) == 16
+    assert payload["span_id"] != "b" * 16
+    audit, = [
+        record for record in caplog.records
+        if record.name == "umbod.structured" and record.msg == "mcp audit event"
+    ]
+    activity = json.loads(OpenTelemetryJsonFormatter("test").format(audit))
+    assert activity["attributes"]["request.id"] == request_id
+    assert activity["trace_id"] == payload["trace_id"]
+    assert activity["span_id"] == payload["span_id"]

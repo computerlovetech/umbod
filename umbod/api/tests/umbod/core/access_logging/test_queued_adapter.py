@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI, Response
 
 from umbod.core.access_logging import AccessLogTransformation, AccessObservation
+from umbod.core.access_logging.models import TracedAccessCorrelation
 from umbod.core.access_logging.adapters import with_access_logging
 from umbod.core.access_logging.adapters.queued import AccessLogLoss, QueuedAccessLog, offload_access_log_write
 from umbod.core.access_logging.adapters.stdout import StdoutAccessLogSink
@@ -151,6 +152,7 @@ async def test_zero_drain_budget_never_starts_queued_write() -> None:
 
     async with delivery.running():
         delivery.observe(AccessObservation(
+            correlation=TracedAccessCorrelation(request_id="a" * 32, trace_id="b" * 32, span_id="c" * 16),
             method=AccessMethod.GET, route_template="/health", status_code=200, elapsed_ns=1,
             request_body_size=NoRequestBodySize.NOT_OBSERVED, client_disconnect_observed=False,
         ))

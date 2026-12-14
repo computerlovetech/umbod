@@ -8,6 +8,7 @@ import anyio
 import httpcore2
 import httpx2
 from mcp import types
+from opentelemetry import context, trace
 from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
@@ -39,6 +40,9 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.operation im
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime.wire_models import StrictCallToolResult
 
 from umbod.core.network import McpAddressPolicy
+
+from umbod.infrastructure.http.propagation import TracedMcpHttpClient
+from umbod.tracing import trace_headers
 
 from .client import is_mcp_client_error
 from .ports import DownstreamMcpClient
@@ -83,6 +87,25 @@ def _capture_session_failure(error: Exception, wire: OperationState) -> Invocati
         reason="timeout" if isinstance(error, (TimeoutError, httpx2.TimeoutException)) else "protocol_rejected" if origin == InvocationFailureOrigin.MCP else "runtime_failure",
         downstream_response=wire.response_evidence,
     )
+
+
+class _PersonalHttpClient(TracedMcpHttpClient):
+    def __init__(self, parent: trace.Span, **options: object) -> None:
+        super().__init__(**options)
+        self._parent = parent
+
+    async def _send_single_request(self, request: httpx2.Request) -> httpx2.Response:
+        with trace.use_span(self._parent, record_exception=False, set_status_on_exception=False):
+            return await super()._send_single_request(request)
+
+
+class _PersonalHttpTransport(PersonalHttpTransport):
+    def _outgoing(self, request: httpx2.Request, body: bytes) -> httpcore2.Request:
+        outgoing = super()._outgoing(request, body)
+        parent = trace_headers().get("traceparent")
+        if parent and request.headers.get("traceparent") == parent:
+            outgoing.headers.append((b"traceparent", parent.encode("ascii")))
+        return outgoing
 
 
 class FastMCPPersonalMcpTransport:
@@ -138,7 +161,11 @@ class FastMCPPersonalMcpTransport:
                 pending_acquisition.push_async_callback(self._close_connections, (bridge.aclose,), wire, True)
                 client = self._client(bridge, target, budget)
                 pending_acquisition.pop_all()
-                result = await self._session(client, bridge, wire)
+                token = context.attach(context.Context())
+                try:
+                    result = await self._session(client, bridge, wire)
+                finally:
+                    context.detach(token)
                 wire.check()
             if wire.failed or wire.scope.cancel_called:
                 wire.check()
@@ -170,11 +197,14 @@ class FastMCPPersonalMcpTransport:
             retries=0, http1=True, http2=False,
             network_backend=PinnedPublicNetworkBackend(self._resolver, self._backend_factory(), wire.check, wire.target.access_token, lambda: ResponseHeaderObserver(wire), self._address_policy),
         )
-        return PersonalHttpTransport(pool, wire)
+        return _PersonalHttpTransport(pool, wire)
 
     def _client(self, bridge: PersonalHttpTransport, target: PersonalRuntimeTarget, budget: float) -> DownstreamMcpClient:
+        parent = trace.get_current_span()
+
         def client_factory(**sdk_options: object) -> httpx2.AsyncClient:
-            return httpx2.AsyncClient(
+            return _PersonalHttpClient(
+                parent,
                 transport=bridge, trust_env=False, follow_redirects=False, auth=None,
                 timeout=httpx2.Timeout(budget),
                 headers={"Authorization": f"Bearer {target.access_token.get_secret_value()}"},

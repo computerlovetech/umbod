@@ -6,7 +6,7 @@ description: Server-independent access log contracts, transformation, and delive
 
 # Files
 
-- [Models](models.py) — Bounded request observations and transformed access records.
+- [Models](models.py) — Bounded request observations with request and trace identifiers captured before queue delivery.
 - [Ports](ports.py) — Observation and output contracts independent of the serving stack.
 - [Transformation](transformation.py) — Maps validated observations to records for an injected sink.
 - [Adapter composition](adapters/__init__.py) — Connects enabled listeners to queued stdout delivery with AnyIO thread offload.

@@ -23,6 +23,7 @@ from umbod.core.diagnostics import (
 from umbod.core.signals import Signal
 from umbod.core.telemetry.models import TelemetryExport
 from umbod.http_metadata import current_http_request_id
+from umbod.tracing import configure_tracing, current_trace
 from umbod.log_adapters import StructuredLogAdapter, UnrecognizedLog
 from umbod.log_privacy import is_credential_key, protected_log_body, safe_log_text
 
@@ -84,7 +85,11 @@ class StructuredLogRecord:
             raise TypeError("Structured log severity must be a LogSeverity")
         if not _is_event_name(self.event_name):
             raise ValueError("Structured logs require a machine event name")
-        request_id = self.request_id if _is_request_id(self.request_id) else None
+        if self.trace_id is None and self.span_id is None and (active := current_trace()) is not None:
+            object.__setattr__(self, "trace_id", active.trace_id)
+            object.__setattr__(self, "span_id", active.span_id)
+        candidate = self.request_id if self.request_id is not None else current_http_request_id()
+        request_id = candidate if _is_request_id(candidate) else None
         object.__setattr__(self, "request_id", request_id)
         object.__setattr__(self, "attributes", _snapshot_attributes(self.attributes, request_id is not None))
 
@@ -108,6 +113,26 @@ class _AdaptedLogRecord(logging.LogRecord):
     pass
 
 
+def _is_application_logger(name: str) -> bool:
+    return name == "umbod" or name.startswith("umbod.")
+
+
+def _correlate_application_output(record: logging.LogRecord) -> logging.LogRecord:
+    if not _is_application_logger(record.name) or "structured_attributes" in vars(record):
+        return record
+    active = current_trace()
+    request_id = current_http_request_id()
+    if active is None and request_id is None:
+        return record
+    projected = copy(record)
+    if active and "trace_id" not in vars(record) and "span_id" not in vars(record):
+        projected.trace_id = active.trace_id
+        projected.span_id = active.span_id
+    if request_id is not None:
+        projected.structured_attributes = {"request.id": request_id}
+    return projected
+
+
 class _StructuredLogOutput(logging.Filter):
     def __init__(self, adapters: Mapping[str, StructuredLogAdapter], minimum_level: int, output_level: int) -> None:
         super().__init__()
@@ -120,7 +145,7 @@ class _StructuredLogOutput(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
         if record.name not in self._adapters:
-            return record.levelno >= self._output_level
+            return _correlate_application_output(record) if record.levelno >= self._output_level else False
         try:
             event = self._adapters[record.name](copy(record))
         except Exception:
@@ -231,7 +256,7 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         severity_text = record.levelname.upper()
-        trusted = isinstance(record, _AdaptedLogRecord) or record.name == "umbod" or record.name.startswith("umbod.")
+        trusted = isinstance(record, _AdaptedLogRecord) or _is_application_logger(record.name)
         attributes = {
             "logger.name": _normalize_value(record.name),
             **_normalize_mapping(
@@ -339,6 +364,7 @@ def _configure_logging(
         framework_logger = logging.getLogger(logger_name)
         framework_logger.handlers.clear()
         framework_logger.propagate = logger_name != "uvicorn.access" or access_logger_propagates
+    configure_tracing(service_name)
 
 
 def _configure_output_projection(

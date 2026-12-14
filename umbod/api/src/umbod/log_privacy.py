@@ -23,6 +23,9 @@ _RESTRICTED_LOGGERS = (
     "httpcore2",
     "httpx",
     "httpx2",
+    "opentelemetry",
+    "requests",
+    "urllib3",
     "uvicorn.access",
 )
 _CREDENTIAL_FIELD = (

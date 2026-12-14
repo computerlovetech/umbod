@@ -1,12 +1,10 @@
 import time
-import uuid
 from dataclasses import dataclass
 
-from umbod.mcp.signals.context import current_mcp_invocation_context
+from umbod.mcp.signals.context import capture_mcp_correlation, current_mcp_invocation_context
 from umbod.mcp.signals.events import (
     McpInteractionType,
     McpInvocationActor,
-    McpInvocationCorrelation,
     McpToolIdentity,
     McpToolInvocationFailed,
     McpToolInvocationFailureCategory,
@@ -29,14 +27,13 @@ class McpToolInvocationLifecycle:
     def start(cls, identity: McpToolIdentity) -> "McpToolInvocationLifecycle":
         context = current_mcp_invocation_context()
         actor = context.actor if context is not None else McpInvocationActor()
-        correlation = context.correlation if context is not None else McpInvocationCorrelation(trace_id=uuid.uuid4().hex)
         return cls(
             McpToolInvocationStarted(
                 interaction_type=McpInteractionType.TOOL_INVOCATION,
                 tool=identity,
                 actor=actor,
                 started_at_unix_nano=time.time_ns(),
-                correlation=correlation,
+                correlation=capture_mcp_correlation(),
             ),
             time.monotonic(),
         )

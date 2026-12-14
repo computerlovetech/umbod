@@ -1,6 +1,7 @@
 from psycopg import AsyncConnection, sql
 from psycopg.rows import DictRow
 
+from umbod.tracing import query_span
 from umbod.core.persistence.query import (
     ColumnType,
     Field,
@@ -91,7 +92,7 @@ class PostgreSQLKeyHistory:
             history=self._history,
             table=self._compiler.table_identifier(table.name),
         )
-        with translate_operation_failure():
+        with query_span("db.postgresql.query"), translate_operation_failure():
             async with self._connection.cursor() as cursor:
                 await cursor.execute(statement, (table.name, field.name))
                 result = await cursor.fetchone()
@@ -112,5 +113,5 @@ class PostgreSQLKeyHistory:
         statement = sql.SQL(
             "UPDATE {} SET highest = %s WHERE table_name = %s AND field_name = %s AND highest < %s"
         ).format(self._history)
-        with translate_operation_failure():
+        with query_span("db.postgresql.query"), translate_operation_failure():
             await self._connection.execute(statement, (key, table_name, field_name, key))

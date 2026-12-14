@@ -32,6 +32,7 @@ class StdoutMcpAuditEventSink:
             attributes=record.attributes,
             trace_id=record.trace_id,
             span_id=record.span_id,
+            request_id=event.correlation.request_id,
         )
         if self._uses_shared_logging:
             emit_structured_record(structured_record)

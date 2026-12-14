@@ -32,7 +32,7 @@ kubectl -n umbod exec deploy/umbod-core -c api -- umbod config validate
 ## Trace a failed request
 
 1. Find the `X-Request-ID` header of the failing response. `X-Umbod-Version` and `X-Umbod-Revision` identify the build.
-2. Search the logs for that request ID. MCP invocation completions (`event.name=mcp.invocation.completed`) and application failures (`event.name=application.failure`) include it as `request.id` when logged within an HTTP request. Background records may not have a request ID. Use `request.id` for HTTP correlation, not `trace_id`.
+2. Search the logs for that request ID. MCP invocation completions (`event.name=mcp.invocation.completed`) and application failures (`event.name=application.failure`) include it as `request.id` when logged within an HTTP request. Background records may not have a request ID. `request.id` identifies one HTTP request. Use the top-level `trace_id` to follow the operation across services and `span_id` to distinguish individual steps.
 3. Read these fields on the matching record:
 
     | Field | Tells you |
@@ -45,6 +45,18 @@ kubectl -n umbod exec deploy/umbod-core -c api -- umbod config validate
 Rejected requests (validation, permissions) log at `WARNING`. Unexpected failures log at `ERROR`.
 
 Do not repeat a write because its response failed. The write may have gone through.
+
+### Follow a trace in Grafana
+
+Umbod generates a request ID independently of the caller. A single valid W3C `traceparent` continues a distributed trace; missing, malformed or repeated values start a new one. The caller can choose a trace ID, so never use it as proof of identity. Umbod does not forward inbound baggage or vendor state. Shared outbound HTTP and MCP clients propagate `traceparent` for eligible requests, excluding recognized signed requests.
+
+In Loki, select the service streams and filter for the trace ID. For container logs wrapped in a JSON `log` field, use `| json log="log" | line_format "{{.log}}" | json trace_id="trace_id" | trace_id="<32 lowercase hex digits>" | __error__=""`. For plain JSON logs start at the second `json` stage. Keep IDs out of indexed stream labels.
+
+Log correlation works without a trace backend. For a span timeline, configure `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` on API and MCP with the full OTLP HTTP/protobuf URL ending in `/v1/traces`. Use a trusted collector over TLS and provide any required `OTEL_EXPORTER_OTLP_TRACES_HEADERS` through secret management. Recreate both services. Send the collector's traces to Tempo and add that backend as a Grafana datasource. In Explore, select Tempo and search for the trace ID from a new sampled request. An unsampled parent still produces correlated logs but no exported spans. Umbod's own telemetry ingestion endpoint is not a trace database.
+
+### Diagnose an S3 failure
+
+Filter for `event.name=s3.operation.failed`. Check `operation`, `category`, `aws.error_code`, `status_code`, `elapsed_ms` and `retryable`. Unknown codes are reported as `unknown`; status `0` means no recognized response status. A missing object during upload verification is an expected conflict and stays quiet. Missing stored content is reported. A retryable failure suggests a transient condition, not confirmation that a write failed. The event excludes bucket names, keys, URLs, credentials, response bodies and raw exception messages.
 
 ## Diagnose a scheduled connector discovery failure
 
