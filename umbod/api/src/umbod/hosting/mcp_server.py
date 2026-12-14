@@ -20,6 +20,7 @@ from umbod.hosting.listeners import (
 )
 from umbod.hosting.shutdown import ProcessShutdownDeadline
 from umbod.logging import configure_server_logging
+from umbod.hosting.mcp_logging import configure_mcp_logging
 from umbod.hosting.administrator import build_administrator_app
 from umbod.mcp.public_app import (
     build_starlette_app_with_shared_persistence,
@@ -158,7 +159,7 @@ def _run_reloaded_mcp(*, host: str, port: int, access_log_enabled: bool, sockets
         raise ValueError("The MCP host binds its own listener sockets")
     settings = load_server_app_config(".env")
     settings.runtime.access_log_enabled = access_log_enabled
-    configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
+    configure_mcp_logging(settings.runtime.app_name, settings.runtime.log_level, configure_server_logging)
     try:
         _run_configured_mcp(settings, host, port)
     except ListenerBindError as error:

@@ -13,4 +13,4 @@ description: Server-independent access log contracts, transformation, and delive
 - [Queued delivery](adapters/queued.py) — Queues sanitized signal observations, delegates writes to an injected offload, and counts delivery losses.
 - [ASGI adapter](adapters/asgi.py) — Observes response start and disconnects without collecting request payloads.
 - [Route metadata adapter](adapters/routing.py) — Resolves registered templates and explicit dispatch labels without logging actual paths.
-- [Stdout adapter](adapters/stdout.py) — Emits the structured access record through Umbod’s JSON logging.
+- [Stdout adapter](adapters/stdout.py) — Maps access observations to shared structured log records while preserving the dedicated access logger and delivery failures.

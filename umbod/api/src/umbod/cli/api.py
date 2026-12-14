@@ -5,6 +5,7 @@ import typer
 
 from umbod.config import AppConfig, load_server_app_config
 from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.hosting.http_logging import configure_http_log_adapters
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.logging import configure_server_logging
 
@@ -69,7 +70,10 @@ class ServeCommand:
         except ValueError as error:
             typer.echo(str(error), err=True)
             raise typer.Exit(code=1) from None
-        configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
+        configure_server_logging(
+            settings.runtime.app_name, settings.runtime.log_level,
+            adapters=configure_http_log_adapters(settings.runtime.log_level),
+        )
         try:
             run_api_server(
                 settings,

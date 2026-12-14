@@ -13,7 +13,7 @@ from enum import Enum, StrEnum
 from itertools import islice
 from os import environ
 from types import MappingProxyType
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, exception_evidence
 from umbod.core.diagnostics import (
@@ -23,6 +23,7 @@ from umbod.core.diagnostics import (
 from umbod.core.signals import Signal
 from umbod.core.telemetry.models import TelemetryExport
 from umbod.http_metadata import current_http_request_id
+from umbod.log_adapters import StructuredLogAdapter, UnrecognizedLog
 from umbod.log_privacy import is_credential_key, protected_log_body, safe_log_text
 
 _SEVERITY_NUMBERS: Mapping[str, int] = {
@@ -39,6 +40,7 @@ _UVICORN_LIFECYCLE_BODIES: Mapping[str, str] = {
     "Finished server process [%d]": "Uvicorn server process finished",
 }
 COLLECTOR_OUTAGE_LOGGER = "umbod.telemetry.outage"
+HTTP_ACCESS_LOGGER = "umbod.http.access"
 _APPLICATION_FAILURE_LOGGER = "umbod.application.failure"
 _HANDLER_MARKER = "_umbod_otel_stdout_handler"
 _STANDARD_LOG_RECORD_KEYS = frozenset(
@@ -54,7 +56,11 @@ class LogSeverity(Enum):
     CRITICAL = logging.CRITICAL
 
 
-StructuredAttributeValue = str | bool | int | float
+class LogAttribute(Enum):
+    NULL = "null"
+
+
+StructuredAttributeValue = str | bool | int | float | LogAttribute
 _EVENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+")
 _REQUEST_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 _RESERVED_ATTRIBUTES = frozenset({
@@ -98,6 +104,71 @@ class _LogDetailProfile(StrEnum):
     RAW = "raw"
 
 
+class _AdaptedLogRecord(logging.LogRecord):
+    pass
+
+
+class _StructuredLogOutput(logging.Filter):
+    def __init__(self, adapters: Mapping[str, StructuredLogAdapter], minimum_level: int, output_level: int) -> None:
+        super().__init__()
+        self._adapters = dict(adapters)
+        self._minimum_level = minimum_level
+        self._output_level = output_level
+        for name in self._adapters:
+            if not name or name == "root" or name == "umbod" or name.startswith("umbod."):
+                raise ValueError("Log adapters require an external logger name")
+
+    def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
+        if record.name not in self._adapters:
+            return record.levelno >= self._output_level
+        try:
+            event = self._adapters[record.name](copy(record))
+        except Exception:
+            event = UnrecognizedLog.OMIT
+        if isinstance(event, StructuredLogRecord):
+            projected = _AdaptedLogRecord(
+                record.name, event.severity.value, "", 0, event.body, (), record.exc_info,
+            )
+            projected.__dict__.update(_record_extras(event))
+        else:
+            projected = logging.LogRecord(
+                record.name, record.levelno, "", 0, "Log message omitted", (), record.exc_info,
+            )
+        if projected.levelno < self._minimum_level:
+            return False
+        projected.created = record.created
+        return projected
+
+
+class _WarningPromotion(logging.Filter):
+    def __init__(self, original_level: int) -> None:
+        super().__init__()
+        self.original_level = original_level
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.levelno >= logging.WARNING:
+            return True
+        if record.levelno == logging.INFO:
+            for handler in logging.getLogger().handlers:
+                if isinstance(handler, _StdoutLogHandler):
+                    handler.handle(record)
+        return False
+
+
+def configure_warning_promotion(logger_name: str, level: str) -> None:
+    source = logging.getLogger(logger_name)
+    promote = logging.getLevelNamesMapping().get(level.upper()) == logging.WARNING
+    for existing in source.filters:
+        if isinstance(existing, _WarningPromotion):
+            if not promote:
+                source.setLevel(existing.original_level)
+                source.removeFilter(existing)
+            return
+    if promote:
+        source.filters = [_WarningPromotion(source.level), *source.filters]
+        source.setLevel(logging.INFO)
+
+
 class _ConciseDiscoveryOutput(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
         if record.name != _APPLICATION_FAILURE_LOGGER:
@@ -137,7 +208,7 @@ class _StdoutLogHandler(logging.StreamHandler):
             delivery.completed = True
 
     def handleError(self, record: logging.LogRecord) -> None:
-        if record.name == "umbod.http.access" or isinstance(
+        if record.name == HTTP_ACCESS_LOGGER or isinstance(
             getattr(record, "_umbod_stdout_delivery", None), _StdoutLogDelivery,
         ):
             raise StdoutLogDeliveryError("Stdout logging failed") from None
@@ -160,7 +231,7 @@ class OpenTelemetryJsonFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         severity_text = record.levelname.upper()
-        trusted = record.name == "umbod" or record.name.startswith("umbod.")
+        trusted = isinstance(record, _AdaptedLogRecord) or record.name == "umbod" or record.name.startswith("umbod.")
         attributes = {
             "logger.name": _normalize_value(record.name),
             **_normalize_mapping(
@@ -209,6 +280,8 @@ class ServerLogJsonFormatter(OpenTelemetryJsonFormatter):
         self._raw_messages = raw_messages
 
     def _body(self, record: logging.LogRecord, trusted: bool) -> str:
+        if isinstance(record, _AdaptedLogRecord):
+            return super()._body(record, trusted)
         protected = protected_log_body(record)
         if protected is not None:
             return protected
@@ -220,21 +293,31 @@ class ServerLogJsonFormatter(OpenTelemetryJsonFormatter):
         return super()._body(record, trusted)
 
 
-def configure_logging(service_name: str, level: str) -> None:
-    _configure_logging(service_name, level, access_logger_propagates=True, output_level=logging.NOTSET)
+class LoggingOptions(TypedDict, total=False):
+    adapters: Mapping[str, StructuredLogAdapter]
 
 
-def configure_server_logging(service_name: str, level: str) -> None:
-    _configure_logging(service_name, level, access_logger_propagates=False, output_level=logging.NOTSET)
+def configure_logging(service_name: str, level: str, **options: Unpack[LoggingOptions]) -> None:
+    _configure_logging(service_name, level, options, access_logger_propagates=True, enforce_output_level=False)
 
 
-def configure_local_server_logging(service_name: str, level: str) -> None:
-    _configure_logging(service_name, level, access_logger_propagates=False, output_level=level.upper())
+def configure_server_logging(service_name: str, level: str, **options: Unpack[LoggingOptions]) -> None:
+    _configure_logging(service_name, level, options, access_logger_propagates=False, enforce_output_level=False)
+
+
+def configure_local_server_logging(service_name: str, level: str, **options: Unpack[LoggingOptions]) -> None:
+    _configure_logging(service_name, level, options, access_logger_propagates=False, enforce_output_level=True)
 
 
 def _configure_logging(
-    service_name: str, level: str, *, access_logger_propagates: bool, output_level: int | str,
+    service_name: str, level: str, options: LoggingOptions, *, access_logger_propagates: bool, enforce_output_level: bool,
 ) -> None:
+    minimum_level = logging.getLevelNamesMapping().get(level.upper())
+    if minimum_level is None:
+        raise ValueError(f"Unknown level: {level!r}")
+    projection = _StructuredLogOutput(
+        options.get("adapters", {}), minimum_level, minimum_level if enforce_output_level else logging.NOTSET,
+    )
     detail_profile = _configured_detail_profile()
     formatter = ServerLogJsonFormatter(
         service_name,
@@ -243,18 +326,14 @@ def _configure_logging(
     )
     root = logging.getLogger()
     owned_handlers = [handler for handler in root.handlers if getattr(handler, _HANDLER_MARKER, False)]
-    if owned_handlers:
-        handler = owned_handlers[0]
-        handler.setFormatter(formatter)
-        for duplicate in owned_handlers[1:]:
-            root.removeHandler(duplicate)
-    else:
-        handler = _StdoutLogHandler(sys.stdout)
-        setattr(handler, _HANDLER_MARKER, True)
-        handler.setFormatter(formatter)
+    handler = owned_handlers[0] if owned_handlers else _StdoutLogHandler(sys.stdout)
+    setattr(handler, _HANDLER_MARKER, True)
+    _configure_output_projection(handler, detail_profile, projection)
+    handler.setFormatter(formatter)
+    if not owned_handlers:
         root.addHandler(handler)
-    handler.setLevel(output_level)
-    _configure_output_projection(handler, detail_profile)
+    for duplicate in owned_handlers[1:]:
+        root.removeHandler(duplicate)
     root.setLevel(level.upper())
     for logger_name in _FRAMEWORK_LOGGERS:
         framework_logger = logging.getLogger(logger_name)
@@ -262,12 +341,16 @@ def _configure_logging(
         framework_logger.propagate = logger_name != "uvicorn.access" or access_logger_propagates
 
 
-def _configure_output_projection(handler: logging.Handler, profile: _LogDetailProfile) -> None:
-    for output_filter in tuple(handler.filters):
-        if isinstance(output_filter, _ConciseDiscoveryOutput):
-            handler.removeFilter(output_filter)
+def _configure_output_projection(
+    handler: logging.Handler, profile: _LogDetailProfile, projection: _StructuredLogOutput,
+) -> None:
+    filters = [
+        item for item in handler.filters if not isinstance(item, (_ConciseDiscoveryOutput, _StructuredLogOutput))
+    ]
+    filters.append(projection)
     if profile is _LogDetailProfile.CONCISE:
-        handler.addFilter(_ConciseDiscoveryOutput())
+        filters.append(_ConciseDiscoveryOutput())
+    handler.filters = filters
 
 
 class ApplicationFailureLoggingReceiver:
@@ -326,6 +409,10 @@ def emit_structured_record(structured_record: StructuredLogRecord) -> None:
     _emit_structured_record(structured_record, "umbod.structured")
 
 
+def emit_access_log_record(structured_record: StructuredLogRecord) -> None:
+    _emit_structured_record(structured_record, HTTP_ACCESS_LOGGER)
+
+
 def _emit_structured_record(structured_record: StructuredLogRecord, logger_name: str) -> None:
     logging.getLogger(logger_name).log(
         structured_record.severity.value, structured_record.body, extra=_record_extras(structured_record),
@@ -358,10 +445,11 @@ def format_structured_record(
 
 
 def _record_extras(record: StructuredLogRecord) -> dict[str, Any]:
-    attributes: dict[str, StructuredAttributeValue] = {"event.name": record.event_name}
+    attributes: dict[str, StructuredAttributeValue | None] = {"event.name": record.event_name}
     if record.request_id is not None:
         attributes["request.id"] = record.request_id
-    attributes.update(record.attributes)
+    for key, value in record.attributes.items():
+        attributes[key] = None if value is LogAttribute.NULL else value
     return {"structured_attributes": attributes, "trace_id": record.trace_id, "span_id": record.span_id}
 
 
@@ -399,6 +487,8 @@ def _snapshot_attributes(
 
 
 def _normalize_attribute(key: str, value: object) -> StructuredAttributeValue:
+    if value is LogAttribute.NULL:
+        return LogAttribute.NULL
     if type(value) is str and key == "exception.stacktrace":
         return _bounded_stacktrace(value)
     if type(value) in (str, bool, int, float) or isinstance(value, StrEnum):

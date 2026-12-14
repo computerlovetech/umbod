@@ -1,7 +1,6 @@
 import io
 import json
 import logging
-from collections.abc import Iterator
 
 import pytest
 from fastmcp.client.logging import LogMessage, default_log_handler
@@ -20,23 +19,100 @@ from umbod.core.diagnostics import (
     report_application_failure,
 )
 from umbod.core.diagnostics.discovery import downstream_discovery_failure
-from umbod.logging import OpenTelemetryJsonFormatter, configure_server_logging, create_application_failure_signal
+from umbod.log_adapters import UnrecognizedLog
+from umbod.logging import (
+    LogSeverity, OpenTelemetryJsonFormatter, StructuredLogRecord, configure_local_server_logging,
+    configure_logging, configure_server_logging, create_application_failure_signal,
+)
 
 
-@pytest.fixture
-def isolated_logging(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    root = logging.getLogger()
-    root_level = root.level
-    monkeypatch.setattr(root, "handlers", [])
-    for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "fastmcp", "mcp"):
-        logger = logging.getLogger(name)
-        monkeypatch.setattr(logger, "handlers", list(logger.handlers))
-        monkeypatch.setattr(logger, "propagate", logger.propagate)
-    monkeypatch.delenv("UMBOD_LOG_DETAIL_PROFILE", raising=False)
-    try:
-        yield
-    finally:
-        root.setLevel(root_level)
+def _dependency_event(record: logging.LogRecord) -> StructuredLogRecord | UnrecognizedLog:
+    if record.msg == "failed":
+        raise ValueError("private-error")
+    if record.msg != "connected: %s":
+        return UnrecognizedLog.OMIT
+    return StructuredLogRecord(
+        body="Connected", severity=LogSeverity.INFO, event_name="dependency.connected",
+        attributes={"transport": "http", "authorization": "private-token"},
+    )
+
+
+@pytest.mark.usefixtures("isolated_logging")
+@pytest.mark.parametrize("profile", ["standard", "concise", "raw"])
+def test_adapter_projects_only_approved_fields_without_changing_other_handlers(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: str,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
+    configure_server_logging("test", "INFO", adapters={"mcp.server.streamable_http": _dependency_event})
+    other_output = io.StringIO()
+    logging.getLogger().addHandler(logging.StreamHandler(other_output))
+
+    logging.getLogger("mcp.server.streamable_http").warning(
+        "connected: %s", "private-session", extra={"structured_attributes": {"source": "private-extra"}},
+    )
+
+    output = capsys.readouterr().out
+    assert "private" not in output
+    payload = json.loads(output)
+    assert payload["body"] == "Connected"
+    assert payload["severity_text"] == "INFO"
+    assert payload["attributes"] == {
+        "logger.name": "mcp.server.streamable_http", "event.name": "dependency.connected",
+        "transport": "http", "logging.metadata.omitted": True,
+    }
+    assert other_output.getvalue() == "connected: private-session\n"
+
+
+@pytest.mark.usefixtures("isolated_logging")
+@pytest.mark.parametrize("message", ["private-unknown", "failed"])
+def test_registered_adapter_fails_closed_even_in_raw(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, message: str,
+) -> None:
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "raw")
+    configure_logging("test", "INFO", adapters={"dependency": _dependency_event})
+
+    logging.getLogger("dependency").warning(message)
+
+    output = capsys.readouterr()
+    assert "private" not in output.out
+    assert not output.err
+    assert json.loads(output.out)["body"] == "Log message omitted"
+
+
+@pytest.mark.usefixtures("isolated_logging")
+def test_local_threshold_uses_adapted_severity_for_records_emitted_by_dependency(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = logging.getLogger("dependency")
+    monkeypatch.setattr(source, "level", logging.DEBUG)
+    configure_local_server_logging("test", "INFO", adapters={"dependency": _dependency_event})
+
+    source.debug("connected: %s", "id")
+
+    assert json.loads(capsys.readouterr().out)["severity_text"] == "INFO"
+
+
+@pytest.mark.usefixtures("isolated_logging")
+def test_adapter_threshold_exact_matching_and_reconfiguration(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_local_server_logging("test", "WARNING", adapters={"dependency": _dependency_event})
+    logging.getLogger("dependency").warning("connected: %s", "id")
+    assert not capsys.readouterr().out
+
+    configure_server_logging("test", "INFO", adapters={"dependency": _dependency_event})
+    logging.getLogger("dependency.child").warning("connected: %s", "id")
+    configure_server_logging("test", "INFO")
+    logging.getLogger("dependency").warning("connected: %s", "id")
+
+    assert [json.loads(line)["body"] for line in capsys.readouterr().out.splitlines()] == [
+        "Log message omitted", "Log message omitted",
+    ]
+
+
+@pytest.mark.usefixtures("isolated_logging")
+@pytest.mark.parametrize("name", ["", "root", "umbod", "umbod.structured"])
+def test_adapters_cannot_replace_application_logging(name: str) -> None:
+    with pytest.raises(ValueError, match="external logger"):
+        configure_server_logging("test", "INFO", adapters={name: _dependency_event})
 
 
 @pytest.fixture
@@ -135,30 +211,16 @@ def test_concise_stdout_does_not_override_warning_threshold(
 
 
 @pytest.mark.usefixtures("isolated_logging")
-@pytest.mark.parametrize("profile", ["standard", "concise", "raw"])
-@pytest.mark.parametrize(
-    ("message", "expected"),
-    [
-        ("Authorization code not found in client codes: %s", "OAuth authorization code not found"),
-        ("IdP callback error: %s - %s", "OAuth callback returned an identity provider error"),
-        ("IdP token exchange failed: %s", "OAuth identity provider token exchange failed"),
-        ("Unexpected FastMCP auth message: %s", "Log message omitted"),
-    ],
-)
-def test_fastmcp_auth_uses_fixed_diagnostics_without_rendering_arguments(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, profile: str, message: str, expected: str,
+def test_unregistered_auth_logger_never_renders_known_messages_in_raw(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", profile)
+    monkeypatch.setenv("UMBOD_LOG_DETAIL_PROFILE", "raw")
     configure_server_logging("test", "INFO")
-
-    arguments = ("private-credential",) * message.count("%s")
-    logging.getLogger("fastmcp.server.auth.oauth_proxy.proxy").error(message, *arguments)
+    logging.getLogger("fastmcp.server.auth.oauth_proxy.proxy").error("IdP token exchange failed: %s", "private-value")
 
     output = capsys.readouterr().out
-    assert "private-credential" not in output
-    payload = json.loads(output)
-    assert payload["body"] == expected
-    assert payload["severity_text"] == "ERROR"
+    assert "private-value" not in output
+    assert json.loads(output)["body"] == "Log message omitted"
 
 
 @pytest.mark.usefixtures("isolated_logging")

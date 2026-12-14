@@ -33,7 +33,9 @@ def test_rest_service_loads_environment_and_configures_logging(
     monkeypatch.setattr(rest_service, "create_rest_app", build)
     assert rest_service.create_app() is build.return_value
     load.assert_called_once_with(".env")
-    configure.assert_called_once_with(settings.runtime.app_name, settings.runtime.log_level)
+    configure.assert_called_once()
+    assert configure.call_args.args == (settings.runtime.app_name, settings.runtime.log_level)
+    assert set(configure.call_args.kwargs["adapters"]) == {"httpx", "httpx2"}
     build.assert_called_once_with(settings, connector_registrations=None, admin_verifier=None, oauth_service=None)
 
 
@@ -85,7 +87,13 @@ async def test_mcp_service_defers_composition_and_owns_forwarding_lifespan(
             assert events == ["start", "stop"]
         assert service.app.routes == original_routes
         load.assert_called_once_with(".env")
-        configure.assert_called_once_with(settings.runtime.app_name, settings.runtime.log_level)
+        configure.assert_called_once()
+        assert configure.call_args.args == (settings.runtime.app_name, settings.runtime.log_level)
+        assert set(configure.call_args.kwargs["adapters"]) == {
+            "httpx", "httpx2", "mcp.server.streamable_http", "mcp.server.streamable_http_manager",
+            "fastmcp.server.auth.oauth_proxy.proxy", "fastmcp.server.auth.cimd",
+            "fastmcp.server.auth.providers.jwt", "fastmcp.server.auth.middleware",
+        }
         build.assert_awaited_once_with(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
     finally:
         sys.modules.pop("umbod.hosting.mcp_service", None)

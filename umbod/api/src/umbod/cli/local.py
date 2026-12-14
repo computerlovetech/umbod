@@ -31,6 +31,7 @@ def run_local_server(
     from umbod.hosting.frontend import mount_frontend, validate_frontend_assets
     from umbod.hosting.local_runtime import configure_local_runtime, prepare_local_connectors, serve_local_runtime
     from umbod.logging import configure_local_server_logging
+    from umbod.hosting.mcp_logging import configure_mcp_logging
 
     assets_directory = validate_frontend_assets()
     data_dir = data_dir.expanduser().resolve()
@@ -40,7 +41,7 @@ def run_local_server(
         )
         deployment = prepare_local_connectors(data_dir)
         os.environ["UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH"] = str(deployment)
-        configure_local_server_logging(settings.runtime.app_name, settings.runtime.log_level)
+        configure_mcp_logging(settings.runtime.app_name, settings.runtime.log_level, configure_local_server_logging)
         configure_frontend = partial(
             mount_frontend,
             assets_directory=assets_directory,

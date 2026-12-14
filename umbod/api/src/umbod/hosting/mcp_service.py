@@ -7,12 +7,13 @@ from starlette.routing import Mount
 from umbod.config import load_server_app_config
 from umbod.hosting import create_mcp_app
 from umbod.logging import configure_logging
+from umbod.hosting.mcp_logging import configure_mcp_logging
 
 
 @asynccontextmanager
 async def lifespan(service: Starlette) -> AsyncIterator[None]:
     settings = load_server_app_config(".env")
-    configure_logging(settings.runtime.app_name, settings.runtime.log_level)
+    configure_mcp_logging(settings.runtime.app_name, settings.runtime.log_level, configure_logging)
     if (
         settings.feature_toggles.mcp_administrator_enabled
         and settings.mcp_administrator.hosting == "separate"

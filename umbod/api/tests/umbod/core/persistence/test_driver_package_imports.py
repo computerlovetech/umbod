@@ -120,6 +120,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'OutboundHttpBackend',
         'OutboundHttpClientFactory',
         'OutboundHttpClientOptions',
+        'create_http_log_adapters',
         'DownstreamMcpProxyClient',
         'create_proxy_prompt',
         'create_proxy_resource',

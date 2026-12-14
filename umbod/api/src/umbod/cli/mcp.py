@@ -6,6 +6,7 @@ from umbod.config import AppConfig, load_server_app_config
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.logging import configure_server_logging
+from umbod.hosting.mcp_logging import configure_mcp_logging
 
 app = typer.Typer(help="MCP server commands.", no_args_is_help=True)
 
@@ -66,7 +67,7 @@ class ServeCommand:
         except ValueError as error:
             typer.echo(str(error), err=True)
             raise typer.Exit(code=1) from None
-        configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
+        configure_mcp_logging(settings.runtime.app_name, settings.runtime.log_level, configure_server_logging)
         try:
             run_mcp_server(
                 settings,

@@ -2,26 +2,8 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
 
 _OMITTED = "Log message omitted"
-_OAUTH_PROXY = "fastmcp.server.auth.oauth_proxy.proxy"
-_PROXY_MESSAGES: Mapping[str, str] = {
-    "Authorization code not found in client codes: %s": "OAuth authorization code not found",
-    "Authorization code not found: %s": "OAuth authorization code not found",
-    "Authorization code expired: %s": "OAuth authorization code expired",
-    "Authorization code client ID mismatch: %s vs %s": "OAuth authorization code client mismatch",
-    "JTI mapping not found for refresh token: %s": "OAuth refresh token mapping not found",
-    "Upstream token set not found: %s": "OAuth upstream token set not found",
-    "No upstream refresh token available": "OAuth upstream refresh token unavailable",
-    "Upstream OAuth token refresh failed: %s": "OAuth upstream token refresh failed",
-    "IdP callback missing code or transaction ID": "OAuth callback missing code or transaction ID",
-    "IdP callback error: %s - %s": "OAuth callback returned an identity provider error",
-    "IdP callback with invalid transaction ID: %s": "OAuth callback transaction invalid or expired",
-    "Transaction %s missing consent_token": "OAuth callback missing consent token",
-    "IdP token exchange failed: %s": "OAuth identity provider token exchange failed",
-    "Error in IdP callback handler: %s": "OAuth callback handler failed",
-}
 _RESTRICTED_LOGGERS = (
     "fastmcp.server.auth",
     "fastmcp.client.auth",
@@ -65,8 +47,6 @@ _SENSITIVE_TEXT = re.compile(
 
 
 def protected_log_body(record: logging.LogRecord) -> str | None:
-    if record.name == _OAUTH_PROXY and type(record.msg) is str:
-        return _PROXY_MESSAGES.get(record.msg, _OMITTED)
     if any(record.name == name or record.name.startswith(f"{name}.") for name in _RESTRICTED_LOGGERS):
         return _OMITTED
     return None

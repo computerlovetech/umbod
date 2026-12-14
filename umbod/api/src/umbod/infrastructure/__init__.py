@@ -28,6 +28,7 @@ if TYPE_CHECKING:
         create_log_archive_replay_with_normalizer,
     )
     from umbod.infrastructure.http import OutboundHttpBackend, OutboundHttpClientFactory, OutboundHttpClientOptions
+    from umbod.infrastructure.http.logging import create_http_log_adapters
     from umbod.infrastructure.mcp_client.proxy import (
         DownstreamMcpProxyClient,
         create_proxy_prompt,
@@ -114,6 +115,7 @@ __all__ = [
     "OutboundHttpBackend",
     "OutboundHttpClientFactory",
     "OutboundHttpClientOptions",
+    "create_http_log_adapters",
     "DownstreamMcpProxyClient",
     "create_proxy_prompt",
     "create_proxy_resource",
@@ -221,6 +223,7 @@ _EXPORTS: dict[str, str] = {
     "OutboundHttpBackend": ".http",
     "OutboundHttpClientFactory": ".http",
     "OutboundHttpClientOptions": ".http",
+    "create_http_log_adapters": ".http.logging",
     "DownstreamMcpProxyClient": ".mcp_client.proxy",
     "create_proxy_prompt": ".mcp_client.proxy",
     "create_proxy_resource": ".mcp_client.proxy",

@@ -11,6 +11,7 @@ from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
 from umbod.config.telemetry import TelemetryAppConfig
+from umbod.hosting.http_logging import configure_http_log_adapters
 from umbod.hosting.listener_sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.listeners import (
     DEFAULT_LISTENER_STARTUP,
@@ -170,7 +171,10 @@ def _run_reloaded_api(*, host: str, port: int, access_log_enabled: bool, sockets
         raise ValueError("The API host binds its own listener sockets")
     settings = load_server_app_config(".env")
     settings.runtime.access_log_enabled = access_log_enabled
-    configure_server_logging(settings.runtime.app_name, settings.runtime.log_level)
+    configure_server_logging(
+        settings.runtime.app_name, settings.runtime.log_level,
+        adapters=configure_http_log_adapters(settings.runtime.log_level),
+    )
     try:
         _run_configured_api(settings, host, port)
     except ListenerBindError as error:
