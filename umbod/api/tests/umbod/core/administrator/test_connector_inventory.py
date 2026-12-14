@@ -17,21 +17,9 @@ from umbod.core.connectors.downstream_mcp.models import (
 )
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionList
 from umbod.core.connectors.native.registry import InMemoryConnectorRegistry
-from umbod.core.connectors.openapi.management.models import OpenApiConnector
 from umbod.core.publishing.stores.reads import PublicationReadState
 from umbod.core.publishing.stores.schema import PublicationStateRecord
 from umbod.proxies import Model
-
-
-class _OpenApiReader:
-    def __init__(self, connectors: tuple[OpenApiConnector, ...]) -> None:
-        self._connectors = connectors
-
-    async def list_connectors(self) -> tuple[OpenApiConnector, ...]:
-        return self._connectors
-
-    async def get_connector(self, connector_id: str) -> OpenApiConnector:
-        raise AssertionError(f"Unexpected individual lookup: {connector_id}")
 
 
 @pytest.mark.asyncio
@@ -53,19 +41,6 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
                 },
             ],
             [],
-        ),
-        openapi_reader=_OpenApiReader(
-            (
-                OpenApiConnector(
-                    connector_id="openapi-a",
-                    display_name="OpenAPI Example",
-                    tool_name_prefix="example",
-                    capability_description="Access example capabilities.",
-                    created_at="2026-01-01T00:00:00Z",
-                    updated_at="2026-01-01T00:00:00Z",
-                    icon_url="https://example.test/icon.png",
-                ),
-            )
         ),
         downstream_reader=InMemoryConnectorDefinitionReader(
             ConnectorDefinitionList(
@@ -136,12 +111,6 @@ async def test_inventory_projects_all_connector_kinds_in_kind_and_id_order() -> 
             authorization_mode="shared",
         ),
         ConnectorInventoryEntry(
-            connector=ConnectorReference(connector_kind="openapi", connector_id="openapi-a"),
-            display_name="OpenAPI Example",
-            publication_state="unpublished",
-            authorization_mode="shared",
-        ),
-        ConnectorInventoryEntry(
             connector=PortableReference(connector_kind="portable", connector_id=f"portable:{identifier}"),
             display_name="Monitor", publication_state="published", authorization_mode="shared",
         ),
@@ -153,7 +122,6 @@ async def test_inventory_returns_empty_tuple_when_no_connectors_are_registered()
     inventory: ConnectorInventory = CatalogConnectorInventory(
         portable=AsyncMock(spec=ManagedConnectorCatalogStore, list_connectors=AsyncMock(return_value=())),
         native_registry=InMemoryConnectorRegistry([], []),
-        openapi_reader=_OpenApiReader(()),
         downstream_reader=InMemoryConnectorDefinitionReader(ConnectorDefinitionList(definitions=())),
         publication_reader=PublicationReadState(()),
     )

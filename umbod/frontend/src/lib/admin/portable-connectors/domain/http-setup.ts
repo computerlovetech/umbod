@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { portableConnectorFieldSchema, portableConfigurationInputSchema } from './schemas.js';
-import { bearerTokenSchema, httpAuthenticationTypeSchema, httpsOriginSchema } from './http-authentication.js';
+import { approvedHttpTargetSchema, httpAuthenticationTypeSchema, httpsOriginSchema, tokenHeaderSchema } from './http-authentication.js';
 
 export const httpSetupIdSchema = z.uuid();
 
@@ -8,9 +8,10 @@ const proposedTarget = z.strictObject({
   target_id: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
   description: z.string(),
   origin: httpsOriginSchema,
+  token_header: tokenHeaderSchema,
   authentication_type: httpAuthenticationTypeSchema,
   action: z.enum(['configure', 'replace'])
-});
+}).refine(({ token_header, authentication_type }) => Boolean(token_header) === (authentication_type === 'header_token'));
 
 export const httpSetupReviewSchema = z.discriminatedUnion('status', [
   z.strictObject({
@@ -30,18 +31,13 @@ export const httpSetupReviewSchema = z.discriminatedUnion('status', [
   })
 ]);
 
-const approvedTarget = z.discriminatedUnion('authentication_type', [
-  z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('none') }),
-  z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('bearer'), bearer_token: bearerTokenSchema })
-]);
-
 export const httpSetupApprovalSchema = portableConfigurationInputSchema.extend({
-  http_targets: z.record(proposedTarget.shape.target_id, approvedTarget).refine((targets) => Object.keys(targets).length <= 16)
+  http_targets: z.record(proposedTarget.shape.target_id, approvedHttpTargetSchema).refine((targets) => Object.keys(targets).length <= 16)
 });
 
 export const approvalLocationSchema = z.union([
   z.tuple([z.literal('body'), z.literal('configuration')]),
-  z.tuple([z.literal('body'), z.literal('http_targets'), proposedTarget.shape.target_id, z.enum(['origin', 'authentication_type', 'bearer_token'])])
+  z.tuple([z.literal('body'), z.literal('http_targets'), proposedTarget.shape.target_id, z.enum(['origin', 'authentication_type', 'bearer_token', 'header_token'])])
 ]);
 
 export type HttpSetupReview = z.infer<typeof httpSetupReviewSchema>;

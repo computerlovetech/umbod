@@ -40,7 +40,7 @@ _MAX_MANIFEST_NODES = 2048
 _MAX_MANIFEST_DEPTH = 20
 _MAX_MANIFEST_TEXT = 64 * 1024
 _MAX_GUEST_OUTPUT = 16 * 1024
-_VALIDATION_RULES_VERSION = 3
+_VALIDATION_RULES_VERSION = 4
 _EXPORT_MANIFEST = """from umbod_sdk.connectors import Connector as _UmbodConnector
 if type(connector) is not _UmbodConnector:
     raise TypeError("Expected an SDK Connector")
@@ -52,6 +52,7 @@ _umbod_draft_snapshot = _UmbodConnector(
     configuration=connector.configuration,
     http_targets=connector._http_targets,
 )
+_umbod_draft_snapshot._http_operations = connector._http_operations
 _umbod_draft_snapshot._handlers = connector._handlers
 _umbod_draft_snapshot._tool_manifests = connector._tool_manifests
 _umbod_draft_manifest = _UmbodConnector.manifest(_umbod_draft_snapshot)

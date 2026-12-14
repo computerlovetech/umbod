@@ -31,6 +31,7 @@ class PortableSetupSnapshot:
     fields: tuple[ManagedConfigurationField, ...]
     target_ids: tuple[str, ...]
     bound_target_ids: frozenset[str]
+    token_headers: dict[str, str]
 
     @property
     def eligible_target_ids(self) -> tuple[str, ...]:
@@ -73,6 +74,7 @@ async def inspect_portable_setup(database: Database, connector_id: UUID) -> Port
                 configuration_saved=await configuration_exists(session, connector_id),
                 fields=pinned_configuration_fields(connector.configuration_schema_json),
                 target_ids=target_ids,
+                token_headers={target.target_id: target.token_header for target in pinned.targets if target.token_header},
                 bound_target_ids=bound_ids.intersection(target_ids),
             )
     except ManagedConnectorNotFound:

@@ -76,7 +76,7 @@ def _catalogue_source(
 @pytest.mark.parametrize("kind,capability_kind,output_schema", [
     pytest.param("native", "tool", AbsentCapabilityOutputSchema(), id="tool-without-output-schema"),
     pytest.param(
-        "openapi", "tool",
+        "downstream_mcp", "tool",
         PresentCapabilityOutputSchema(schema={"type": "object", "properties": {"result": {"type": "string"}}}),
         id="tool-with-output-schema",
     ),

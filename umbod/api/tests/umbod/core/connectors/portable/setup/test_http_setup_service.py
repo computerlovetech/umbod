@@ -21,7 +21,7 @@ from umbod.core.connectors.portable.managed.catalog_models import SavedConfigura
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.readiness_store import DatabaseManagedPortableReadinessStore
 from umbod.core.connectors.portable.managed.http_authentication import (
-    BearerPortableHttp, PortableHttpAuthentication, PortableHttpAuthenticationKey, UnauthenticatedPortableHttp,
+    BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthentication, PortableHttpAuthenticationKey, UnauthenticatedPortableHttp,
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
 from umbod.core.connectors.portable.managed.models import (
@@ -63,7 +63,7 @@ async def setup() -> Setup:
     return await _setup('{"type":"object","properties":{},"additionalProperties":false}')
 
 
-async def _setup(schema: str, target_ids: tuple[str, ...] = ("listings", "photos")) -> Setup:
+async def _setup(schema: str, target_ids: tuple[str, ...] = ("listings", "photos"), *, token_header: str = "") -> Setup:
     runtime = create_inmemory_runtime()
     await runtime.readiness.ensure_ready()
     database = runtime.database
@@ -77,7 +77,7 @@ async def _setup(schema: str, target_ids: tuple[str, ...] = ("listings", "photos
             tools=(PortableToolDescription(operation_name="find", description="Find listings", input_schema={}),),
             capability_description="Read listings",
             http_targets=tuple(
-                ManagedHttpTargetDeclaration(target_id=name, description=f"Read {name}") for name in target_ids
+                ManagedHttpTargetDeclaration(target_id=name, description=f"Read {name}", token_header=token_header) for name in target_ids
             ),
         ), author,
     ))
@@ -124,6 +124,34 @@ _SETTINGS = (
     '{"type":"object","properties":{"team":{"type":"string"},"region":{"type":"string"}},'
     '"required":["team","region"],"additionalProperties":false}'
 )
+
+
+async def test_header_target_requires_header_authentication_at_proposal_and_approval() -> None:
+    setup = await _setup('{"type":"object","properties":{},"additionalProperties":false}', ("listings",), token_header="X-API-Key")
+    service = HttpSetupService(setup.database, setup.store, clock=lambda: setup.now)
+    assert await service.prepare(setup.command) == SetupFailure("ineligible")
+    proposal = replace(setup.command.http_targets[0], authentication_type="header_token")
+    review = await service.prepare(replace(setup.command, http_targets=(proposal,)))
+    assert isinstance(review, WaitingForUser)
+    assert review.http_targets[0].token_header == "X-API-Key"
+    for invalid in (_PUBLIC, _PRIVATE):
+        assert await service.approve(review.setup_id, {"listings": invalid}, {}, valid_defaults) == SetupFailure("ineligible")
+    assert not (await setup.store.read(review.connector_id)).configured
+
+    approved = HeaderTokenPortableHttp(origin=_PRIVATE.origin, authentication_type="header_token", header_token=SecretStr("!"))
+    ready = await service.approve(review.setup_id, {"listings": approved}, {}, valid_defaults)
+    assert isinstance(ready, Ready)
+    binding = (await setup.store.read(review.connector_id)).configured["listings"]
+    assert await setup.store.header_token_for(setup.key, binding.version, "X-API-Key") == approved.header_token
+
+
+async def test_ordinary_target_refuses_header_token_proposals_and_approvals(setup: Setup, service: HttpSetupService) -> None:
+    proposal = replace(setup.command.http_targets[0], authentication_type="header_token")
+    assert await service.prepare(replace(setup.command, http_targets=(proposal,))) == SetupFailure("ineligible")
+    review = await service.prepare(setup.command)
+    assert isinstance(review, WaitingForUser)
+    invalid = HeaderTokenPortableHttp(origin=_PRIVATE.origin, authentication_type="header_token", header_token=SecretStr("!"))
+    assert await service.approve(review.setup_id, {"listings": invalid}, {}, valid_defaults) == SetupFailure("ineligible")
 
 
 async def test_settings_only_with_empty_suggestions_validates_and_tracks_saved_generation() -> None:

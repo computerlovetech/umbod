@@ -43,7 +43,6 @@ def _runtime_context() -> SimpleNamespace:
 
 @pytest.fixture
 def context(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    monkeypatch.setattr(public_app, 'reconcile_openapi_discovery', AsyncMock())
     return _runtime_context()
 
 

@@ -1,29 +1,22 @@
 <script lang="ts">
-  import type { ResolvedPathname } from '$app/types';
   import type { Snippet } from 'svelte';
-  import type { GroupPermissionsInitialTarget } from '#lib/admin/group-permissions.js';
   import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
   import GroupPermissionsTabs from './GroupPermissionsTabs.svelte';
 
-  let { activeTab, selectedGroupId = null, target = null, description, backHref = null, actions, children }: {
+  let { activeTab, selectedGroupId = null, description, actions, children }: {
     activeTab: GroupPermissionsTab;
     selectedGroupId?: string | null;
-    target?: GroupPermissionsInitialTarget | null;
     description: string;
-    backHref?: ResolvedPathname | null;
     actions?: Snippet;
     children: Snippet;
   } = $props();
 </script>
 
 <section class="permission-page" aria-labelledby="group-permissions-title">
-  {#if backHref !== null}
-    <a class="admin-back-link" href={backHref}>← Back to OpenAPI connector</a>
-  {/if}
   <SubpageContainer title="Permissions" headingId="group-permissions-title" headingLevel={2} lede={description} {actions}>
     {#snippet navigation()}
-      <GroupPermissionsTabs {activeTab} {selectedGroupId} {target} />
+      <GroupPermissionsTabs {activeTab} {selectedGroupId} />
     {/snippet}
     {@render children()}
   </SubpageContainer>

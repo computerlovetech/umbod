@@ -98,9 +98,7 @@ export async function loadGroupPermissions(api: GroupPermissionsApi): Promise<Gr
       groups,
       preloadedGroup: null,
       assignableTargets: [],
-      exactMatchGuidance,
-      initialTarget: null,
-      originHref: null
+      exactMatchGuidance
     };
   }
 
@@ -114,9 +112,7 @@ export async function loadGroupPermissions(api: GroupPermissionsApi): Promise<Gr
     groups,
     preloadedGroup,
     assignableTargets,
-    exactMatchGuidance,
-    initialTarget: null,
-    originHref: null
+    exactMatchGuidance
   };
 }
 

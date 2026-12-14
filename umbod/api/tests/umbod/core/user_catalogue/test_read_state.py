@@ -76,7 +76,7 @@ async def _seed(database: Database) -> None:
             connector_id="b", published=True, previously_published=True,
             revision=1, updated_at="now",
         )))
-        for connector_kind, capability_kind in (("native", "tool"), ("openapi", "prompt")):
+        for connector_kind, capability_kind in (("native", "tool"), ("downstream_mcp", "prompt")):
             await session.insert(CAPABILITY_ACTIVATION_STATE_TABLE, InsertCommand(
                 row=CapabilityActivationStateRecord(
                     connector_kind=connector_kind, connector_id="a",
@@ -137,13 +137,13 @@ async def test_reads_are_scoped_and_activation_uses_complete_compound_identity(d
     await _seed(database)
     state = await _load(database, ("a",), ("caller",))
     for ref in (
-        CapabilityRef("openapi", "a", "tool", "same"),
+        CapabilityRef("downstream_mcp", "a", "tool", "same"),
         CapabilityRef("native", "a", "prompt", "same"),
         CapabilityRef("native", "b", "tool", "same"),
         CapabilityRef("native", "a", "tool", "different"),
     ):
         assert await state.activations.get_status(ref) == ActivationStatus.DISABLED
-    assert await state.activations.get_status(CapabilityRef("openapi", "a", "prompt", "same")) == ActivationStatus.ENABLED
+    assert await state.activations.get_status(CapabilityRef("downstream_mcp", "a", "prompt", "same")) == ActivationStatus.ENABLED
     assert not await state.publishing.is_published("b")
     assert await state.permissions.list_group_permissions("other") == GroupPermissionSet("other", (), ())
     assert (await state.permissions.list_group_permissions("caller")).capabilities == (

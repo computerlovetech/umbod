@@ -18,7 +18,7 @@
     detail: Snippet;
   } = $props();
 
-  const labels = { native: 'Native', openapi: 'OpenAPI', mcp: 'MCP', portable: 'Portable' } satisfies Record<UnifiedConnectorKind, string>;
+  const labels = { native: 'Native', mcp: 'MCP', portable: 'Portable' } satisfies Record<UnifiedConnectorKind, string>;
   const items = $derived(active?.items ?? []);
   const portableInventory = $derived(active?.kind === 'portable' ? items : unifiedRows ?? []);
   const peerRows = $derived(unifiedRows?.filter((row) => row.kind !== active?.kind));

@@ -16,7 +16,7 @@ from umbod.core.usage.store import DatabaseUsageStore
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.core.persistence.runtime import PersistenceReadiness
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context, load_configured_public_app_config
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.mcp.telemetry import McpMetricsServerFactory
 
 
@@ -72,7 +72,7 @@ async def create_application(enabled: bool, listeners: McpMetricsServerFactory) 
     persistence = RecordingPersistenceRuntime(config.persistence_runtime)
     config = replace(config, api_base_url=None, persistence_runtime=persistence, telemetry=replace(config.telemetry, metrics_server_factory=listeners))
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     return await build_starlette_app(context), persistence
 
 

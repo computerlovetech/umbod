@@ -1,6 +1,6 @@
 # Portable single-file connectors
 
-Use this format for connector source that can be exercised offline in CPython and is intended to be portable to Monty. The dedicated administrator MCP can validate a draft offline and submit a compatible source revision as an inactive managed connector. Configuration checks stay offline. Submitting a version 2 revision does not grant HTTP access. Live GET and POST require an administrator-bound origin and normal tool publication and permissions; there are no separate HTTP method permissions. For an installed Pydantic plugin, use the [trusted plugin reference](trusted-plugin.md) instead.
+Use this format for connector source that can be exercised offline in CPython and is intended to be portable to Monty. The dedicated administrator MCP can validate a draft offline and submit a compatible source revision as an inactive managed connector. Configuration checks stay offline. Submitting a version 2 revision does not grant HTTP access. Live HTTP operations require an administrator-bound origin and normal tool publication and permissions; there are no separate HTTP method permissions. For an installed Pydantic plugin, use the [trusted plugin reference](trusted-plugin.md) instead.
 
 ## Declare the connector
 

@@ -4,12 +4,9 @@ from fastapi import Depends
 
 from umbod.core.capabilities import (
     CapabilityAvailability,
-    NormalizedCapability,
-    CatalogCapabilityReadiness,
     ConnectorStoreCapabilityActivation,
     ConnectorStoreCapabilityPublication,
 )
-from umbod.core.capabilities.catalog import InMemoryCapabilityCatalog
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionOverrideStore, ConnectorCapabilityDescriptionKey, OverriddenCapabilityDescription
 from umbod.core.capabilities.tools.names import mangle_public_tool_name
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
@@ -24,8 +21,6 @@ from umbod.core.connectors.downstream_mcp.user_catalogue import (
 )
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog, NativeCapabilityReadiness
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
-from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
-from umbod.core.connectors.openapi.stores import OpenApiConnectorStore
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
@@ -36,7 +31,6 @@ from umbod.core.user_catalogue.shared import IndexedCapabilityPermissions, Share
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import OAuthPolicy
 from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store
 from umbod.rest.connectors.native.dependencies import get_connector_current_configuration_store, get_connector_registry
-from umbod.rest.connectors.openapi.dependencies import get_openapi_connector_store
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
@@ -96,7 +90,6 @@ async def get_user_catalogue(
     supplier: Annotated[PersonalCatalogueStoreSupplier, Depends(get_personal_catalogue_store_supplier)],
     registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
     configurations: Annotated[ConnectorCurrentConfigurationStore, Depends(get_connector_current_configuration_store)],
-    openapi: Annotated[OpenApiConnectorStore, Depends(get_openapi_connector_store)],
     descriptions: Annotated[ConnectorCapabilityDescriptionOverrideStore, Depends(get_connector_capability_description_override_store)],
 ) -> UserCatalogueReader:
     settings = factories.settings
@@ -107,10 +100,8 @@ async def get_user_catalogue(
     catalogs = factories.downstream_mcp_catalog_store.create()
     native = NativeCapabilityCatalog.from_registry(registry)
     native_capabilities = await native.list_capabilities()
-    openapi_connectors = await openapi.list_connectors()
     connector_ids = tuple(dict.fromkeys((
         *(capability.identity.connector_id for capability in native_capabilities),
-        *(connector.connector_id for connector in openapi_connectors),
         *(definition.connector_id for definition in definition_list.definitions),
     )))
     plan = ReadPlan()
@@ -120,11 +111,6 @@ async def get_user_catalogue(
     state = state_reads.resolve(results)
     publishing = state.publishing
     policy = await IndexedCapabilityPermissions.capture(state.permissions, groups.group_ids)
-    api_loader = StoreBackedOpenApiCapabilityCatalog(openapi)
-    api_capabilities: list[NormalizedCapability] = []
-    for connector in openapi_connectors:
-        api_capabilities.extend(await api_loader.list_connector_capabilities(connector))
-    api = InMemoryCapabilityCatalog(tuple(api_capabilities))
     downstream = StoreBackedDownstreamCapabilityCatalog(definitions, catalogs)
     downstream_records = await downstream.list_records()
     shared = SharedDownstreamCatalogue(downstream_records)
@@ -136,7 +122,6 @@ async def get_user_catalogue(
     sources: list[CatalogueSource] = []
     for kind, catalog, readiness in (
         ("native", native, RequestConnectorReadiness(NativeCapabilityReadiness(schemas, configurations))),
-        ("openapi", api, CatalogCapabilityReadiness(api)),
         ("downstream_mcp", shared, shared_readiness),
     ):
         availability = CapabilityAvailability(
@@ -150,13 +135,6 @@ async def get_user_catalogue(
         identity = binding.identity
         if identity.capability_kind == "tool" and (gateway or await publishing.is_published(identity.connector_id)):
             names[("native", identity.connector_id, "tool", identity.capability_key)] = native.resolve_binding(identity).public_tool_name
-    api_prefixes = {connector.connector_id: connector.tool_name_prefix for connector in openapi_connectors}
-    for capability in api_capabilities:
-        identity = capability.identity
-        if await publishing.is_published(identity.connector_id):
-            names[("openapi", identity.connector_id, "tool", identity.capability_key)] = mangle_public_tool_name(
-                api_prefixes[identity.connector_id], identity.capability_key,
-            )
     for record in downstream_records:
         identity = record.capability.identity
         if uses_personal_oauth(record.definition) or not await publishing.is_published(identity.connector_id):

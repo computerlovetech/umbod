@@ -33,7 +33,7 @@ A connector in the requested format, with passing offline tests.
 
 | Condition | Action |
 |---|---|
-| The user is unsure about the format | Explain that portable is a sandboxed single file with explicit schemas and optional live HTTPS GET and POST against an administrator-bound origin; draft validation and configuration checks stay offline. Ask which they need. |
+| The user is unsure about the format | Explain that portable is a sandboxed single file with explicit schemas and optional declared HTTPS operations against an administrator-bound origin; draft validation and configuration checks stay offline. Ask which they need. |
 | A portable connector does not call an API | Read only the portable connector reference. |
 | A test fails | Fix the connector or its offline fixture, then rerun the tests. |
 | An upstream contract cannot be confirmed | Report the missing information; do not invent endpoints or fields. |

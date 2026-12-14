@@ -13,8 +13,6 @@ from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from umbod.core.activation import create_capability_activation_store
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStoreService, ConnectorHealthStoreService
-from umbod.core.connectors.openapi.stores import OpenApiConnectorStoreService
-from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.infrastructure.persistence.inmemory.database import InMemoryDatabase
@@ -295,7 +293,7 @@ def test_connector_event_wrappers_are_absent_from_core() -> None:
 
 def test_core_has_no_thin_backend_named_store_aliases() -> None:
     core_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'core'
-    forbidden_names = {'InMemoryEncryptedConnectorConfigurationStore', 'SQLiteEncryptedConnectorConfigurationStore', 'InMemoryConnectorDefinitionStore', 'InMemoryConnectorHealthStore', 'SQLiteConnectorDefinitionStore', 'SQLiteConnectorHealthStore', 'InMemoryConnectorPublishingStore', 'SQLiteConnectorPublishingStore', 'SQLiteActivationStore', 'InMemoryOpenApiConnectorStore', 'SQLiteOpenApiConnectorStore', 'InMemoryGroupPermissionStore', 'SQLiteGroupPermissionStore', 'InMemoryConnectorCapabilityDescriptionOverrideStore', 'SQLiteConnectorCapabilityDescriptionOverrideStore'}
+    forbidden_names = {'InMemoryEncryptedConnectorConfigurationStore', 'SQLiteEncryptedConnectorConfigurationStore', 'InMemoryConnectorDefinitionStore', 'InMemoryConnectorHealthStore', 'SQLiteConnectorDefinitionStore', 'SQLiteConnectorHealthStore', 'InMemoryConnectorPublishingStore', 'SQLiteConnectorPublishingStore', 'SQLiteActivationStore', 'InMemoryGroupPermissionStore', 'SQLiteGroupPermissionStore', 'InMemoryConnectorCapabilityDescriptionOverrideStore', 'SQLiteConnectorCapabilityDescriptionOverrideStore'}
     violations: list[str] = []
     for path in core_root.rglob('*.py'):
         tree = _parse_source(path)
@@ -327,7 +325,6 @@ def test_domain_store_services_originate_in_core() -> None:
     assert ConnectorDefinitionStoreService.__module__.startswith('umbod.core.connectors.downstream_mcp.stores')
     assert ConnectorHealthStoreService.__module__.startswith('umbod.core.connectors.downstream_mcp.stores')
     assert ConnectorPublishingStoreService.__module__.startswith('umbod.core.publishing.stores')
-    assert OpenApiConnectorStoreService.__module__.startswith('umbod.core.connectors.openapi.stores')
     assert GroupPermissionStoreService.__module__.startswith('umbod.core.permissions.stores')
     assert ConnectorCapabilityDescriptionOverrideStoreService.__module__.startswith('umbod.core.capabilities.descriptions')
 
@@ -336,7 +333,6 @@ def test_domain_store_factories_originate_in_core() -> None:
     assert create_connector_publishing_store.__module__ == 'umbod.core.publishing.factories'
     assert create_encrypted_connector_configuration_store.__module__ == 'umbod.core.configuration.persistence.factories'
     assert create_capability_activation_store.__module__ == 'umbod.core.activation.factories'
-    assert ConfiguredOpenApiConnectorStoreFactory.__module__ == 'umbod.core.connectors.openapi.stores.factories'
     assert ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory.__module__ == 'umbod.core.capabilities.descriptions.factories'
 
 def test_downstream_connector_health_service_only_imports_core_modules() -> None:
@@ -360,10 +356,6 @@ def _assert_import_does_not_load_persistence_drivers(module_name: str) -> None:
 
 def test_importing_neutral_permission_modules_does_not_load_persistence_drivers() -> None:
     for module_name in ('umbod.core.permissions.domain', 'umbod.core.permissions.ports', 'umbod.core.permissions.stores.schema', 'umbod.core.permissions.stores.service'):
-        _assert_import_does_not_load_persistence_drivers(module_name)
-
-def test_importing_neutral_openapi_persistence_modules_does_not_load_drivers() -> None:
-    for module_name in ('umbod.core.connectors.openapi.stores.schema', 'umbod.core.connectors.openapi.stores.service', 'umbod.core.connectors.openapi.stores'):
         _assert_import_does_not_load_persistence_drivers(module_name)
 
 def test_importing_neutral_capability_override_modules_does_not_load_drivers() -> None:
@@ -421,7 +413,7 @@ def test_infrastructure_has_no_domain_store_or_factory_packages() -> None:
 
 def test_permission_composition_has_no_sqlite_or_backend_config_dependencies() -> None:
     source_root = Path(__file__).parents[4] / 'src' / 'umbod'
-    paths = (source_root / 'rest' / 'mcp_permissions' / 'dependencies.py', source_root / 'mcp' / 'connectors' / 'openapi' / 'factories.py')
+    paths = (source_root / 'rest' / 'mcp_permissions' / 'dependencies.py', source_root / 'mcp' / 'administrator' / 'composition.py')
     violations: list[str] = []
     for path in paths:
         tree = _parse_source(path)
@@ -450,8 +442,7 @@ def test_obsolete_persistence_compatibility_facades_are_absent() -> None:
     api_root = Path(__file__).parents[4]
     assert not (api_root / 'src' / 'umbod' / 'infrastructure' / 'persistence' / 'messaging.py').exists()
     assert not (api_root / 'src' / 'umbod' / 'infrastructure' / 'persistence' / 'messaging').exists()
-    assert not (api_root / 'tests' / 'sqlite_openapi_store.py').exists()
-    forbidden_names = {'DatabaseEventStreamFactory', 'DatabaseEventCheckpointStoreFactory', 'prepared_sqlite_openapi_store'}
+    forbidden_names = {'DatabaseEventStreamFactory', 'DatabaseEventCheckpointStoreFactory'}
     violations: list[str] = []
     for source_root in (api_root / 'src', api_root / 'tests'):
         for path in source_root.rglob('*.py'):

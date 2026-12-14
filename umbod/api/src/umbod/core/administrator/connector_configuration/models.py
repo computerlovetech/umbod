@@ -14,7 +14,7 @@ class AdministratorPrincipal(_StrictModel):
 
 
 class ConnectorReference(_StrictModel):
-    connector_kind: Literal["native", "openapi", "downstream_mcp"]
+    connector_kind: Literal["native", "downstream_mcp"]
     connector_id: str = Field(min_length=1)
 
 

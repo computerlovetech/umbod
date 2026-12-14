@@ -546,60 +546,6 @@ _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (
         "integer",
     ),
     ConfigurationCatalogEntry(
-        "openapi",
-        "OpenAPI connectors",
-        "openapi_connectors",
-        "json_import_max_bytes",
-        "UMBOD_OPENAPI_JSON_IMPORT_MAX_BYTES",
-        "Maximum import size",
-        "Maximum accepted OpenAPI JSON import size in bytes.",
-        "integer",
-    ),
-    *tuple(
-        ConfigurationCatalogEntry(
-            "openapi",
-            "OpenAPI connectors",
-            "openapi_connectors",
-            field,
-            f"UMBOD_OPENAPI_{variable}",
-            label,
-            description,
-            "number",
-        )
-        for field, variable, label, description in (
-            (
-                "url_retrieval_timeout_seconds",
-                "URL_RETRIEVAL_TIMEOUT_SECONDS",
-                "URL retrieval timeout",
-                "Maximum OpenAPI URL retrieval time in seconds.",
-            ),
-            (
-                "execution_connect_timeout_seconds",
-                "EXECUTION_CONNECT_TIMEOUT_SECONDS",
-                "Connect timeout",
-                "OpenAPI execution connection timeout in seconds.",
-            ),
-            (
-                "execution_read_timeout_seconds",
-                "EXECUTION_READ_TIMEOUT_SECONDS",
-                "Read timeout",
-                "OpenAPI execution read timeout in seconds.",
-            ),
-            (
-                "execution_write_timeout_seconds",
-                "EXECUTION_WRITE_TIMEOUT_SECONDS",
-                "Write timeout",
-                "OpenAPI execution write timeout in seconds.",
-            ),
-            (
-                "execution_pool_timeout_seconds",
-                "EXECUTION_POOL_TIMEOUT_SECONDS",
-                "Pool timeout",
-                "OpenAPI execution pool timeout in seconds.",
-            ),
-        )
-    ),
-    ConfigurationCatalogEntry(
         "security",
         "Security posture",
         "cors",

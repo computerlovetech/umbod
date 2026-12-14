@@ -10,7 +10,7 @@ from tests.support.connector_plugins import SlackAdminConfiguration
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, runtime_case
 from tests.umbod.mcp.connectors.native.tools.test_connector_tool_deferred_runtime_acceptance import ConnectorToolMapping, _configuration
-from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, RejectingOpenApiExecutor, provider_for
+from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, provider_for
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
@@ -65,7 +65,7 @@ async def test_deferred_rejects_native_collision_before_execution(runtime_case: 
     with pytest.raises(ToolError, match="Tool is not available"):
         await registry.eligible_search_candidates(UnrestrictedConnectorTools())
     with pytest.raises(ToolError, match="Tool is not available"):
-        await FastMcpMontyCodeModeAdapter(5).execute(f'Personal_{operation}(value="same")', registry, UnrestrictedConnectorTools(), RejectingOpenApiExecutor())
+        await FastMcpMontyCodeModeAdapter(5).execute(f'Personal_{operation}(value="same")', registry, UnrestrictedConnectorTools())
     assert alternate_calls == []
     assert execution.transport.calls == []
 

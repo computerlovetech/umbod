@@ -34,7 +34,9 @@ def interpret_tool_inventory(value: object) -> ManagedToolInventory:
         descriptions = ManagedToolDescriptions.model_validate(value)
     except ValidationError:
         return ManagedToolInventoryUnavailable.NOT_SAVED
-    return ManagedToolInventoryAvailable(tuple(descriptions.tools))
+    return ManagedToolInventoryAvailable(
+        tuple(descriptions.tools), descriptions.http_operations_sha256, descriptions.token_headers,
+    )
 
 
 async def read_tool_inventory(session: ReadSession, identifier: str) -> ManagedToolInventory:

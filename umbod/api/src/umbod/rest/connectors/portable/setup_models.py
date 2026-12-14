@@ -9,6 +9,7 @@ from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigu
 from umbod.core.connectors.portable.managed.configuration_schema import MAX_HTTP_TARGETS
 from umbod.core.connectors.portable.managed.http_authentication import (
     BearerPortableHttp,
+    HeaderTokenPortableHttp,
     UnauthenticatedPortableHttp,
 )
 from umbod.core.connectors.portable.setup import AttentionReason, NeedsAttention, Ready, WaitingForUser
@@ -17,11 +18,12 @@ from umbod.proxies import Model
 
 
 _TargetAuthentication = Annotated[
-    UnauthenticatedPortableHttp | BearerPortableHttp,
+    UnauthenticatedPortableHttp | BearerPortableHttp | HeaderTokenPortableHttp,
     Field(discriminator="authentication_type"),
     WithJsonSchema({"oneOf": [
         UnauthenticatedPortableHttp.model_json_schema(),
         BearerPortableHttp.model_json_schema(),
+        HeaderTokenPortableHttp.model_json_schema(),
     ]}),
 ]
 
@@ -35,7 +37,7 @@ class SetupApproval(Model):
     ] = Field(max_length=MAX_HTTP_TARGETS, repr=False)
 
 
-_APPROVAL_FIELDS = frozenset({"origin", "authentication_type", "bearer_token"})
+_APPROVAL_FIELDS = frozenset({"origin", "authentication_type", "bearer_token", "header_token"})
 _DISCRIMINATOR_ERRORS = frozenset({"union_tag_invalid", "union_tag_not_found"})
 
 
@@ -47,7 +49,7 @@ def approval_error_details(issues: list[ErrorDetails], known_targets: set[str]) 
                 fields.add(("configuration",))
             case ("http_targets", str(target_id)) if target_id in known_targets and issue["type"] in _DISCRIMINATOR_ERRORS:
                 fields.add(("http_targets", target_id, "authentication_type"))
-            case ("http_targets", str(target_id), "none" | "bearer", str(field)) if target_id in known_targets and field in _APPROVAL_FIELDS:
+            case ("http_targets", str(target_id), "none" | "bearer" | "header_token", str(field)) if target_id in known_targets and field in _APPROVAL_FIELDS:
                 fields.add(("http_targets", target_id, field))
     return [{"loc": ["body", *field]} for field in sorted(fields)]
 

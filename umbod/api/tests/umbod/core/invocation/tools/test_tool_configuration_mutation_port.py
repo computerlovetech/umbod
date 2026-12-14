@@ -38,9 +38,9 @@ async def test_mutation_port_applies_combined_and_noop_changes(factory: Callable
 @pytest.mark.parametrize('factory', [_in_memory_port, _database_port], ids=['memory', 'database'])
 async def test_mutation_port_discovers_all_conflicts_before_activation_writes(factory: Callable[[], Awaitable[ConnectorToolConfigurationMutationPort]]) -> None:
     port = await factory()
-    await port.apply(ConnectorToolConfigurationMutation(connector_kind='openapi', connector_id='connector', policy_changes=(ConnectorToolInvocationPolicyChange(operation_name='first', mode='ask', expected_revision=0), ConnectorToolInvocationPolicyChange(operation_name='second', mode='ask', expected_revision=0))))
+    await port.apply(ConnectorToolConfigurationMutation(connector_kind='downstream_mcp', connector_id='connector', policy_changes=(ConnectorToolInvocationPolicyChange(operation_name='first', mode='ask', expected_revision=0), ConnectorToolInvocationPolicyChange(operation_name='second', mode='ask', expected_revision=0))))
     conflict = await port.apply(ConnectorToolConfigurationMutation(
-        connector_kind='openapi',
+        connector_kind='downstream_mcp',
         connector_id='connector',
         activation_changes=(ConnectorToolActivationChange(operation_name='activation', status=ActivationStatus.ENABLED),),
         policy_changes=(
@@ -52,7 +52,7 @@ async def test_mutation_port_discovers_all_conflicts_before_activation_writes(fa
     assert isinstance(conflict, ConnectorInvocationPolicyRevisionConflict)
     assert tuple(item.key.operation_name for item in conflict.conflicts) == ('first', 'second')
     result = await port.apply(ConnectorToolConfigurationMutation(
-        connector_kind='openapi',
+        connector_kind='downstream_mcp',
         connector_id='connector',
         operation_names=('activation', 'fresh', 'first', 'second'),
     ))

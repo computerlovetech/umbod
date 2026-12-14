@@ -50,7 +50,6 @@ from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.connectors.downstream_mcp.permissions import GroupDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider
 from umbod.mcp.connectors.native.tools.infrastructure.dependencies import get_allowed_connector_tool_refs
-from umbod.mcp.connectors.openapi.deps import capture_openapi_groups
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture, RuntimeFilesystemGroupClaimFields, StaticFilesystemGroupClaimFields
 from umbod.mcp.messaging import RuntimeProjectionHealth
 from umbod.mcp.public_app import DynamicPublicMcpDispatcher, build_mcp
@@ -390,7 +389,6 @@ async def test_public_mcp_uses_one_live_snapshot_across_access_adapters(
                 assert not captured.allows("connector", "other-claim")
                 await groups.delete_group("internal")
                 await membership.on_message(context, check_nested_snapshot)
-                assert capture_openapi_groups(server) is snapshot.groups
                 assert get_allowed_connector_tool_refs().allows(ConnectorToolRef("connector", "read"))
                 personal = await McpPersonalCallerProvider(settings, server).get_caller()
                 assert isinstance(personal, PersonalCaller)
@@ -402,7 +400,6 @@ async def test_public_mcp_uses_one_live_snapshot_across_access_adapters(
                 assert not filesystem_runtime.capture().groups.group_ids
                 assert not downstream.capture().allows("connector", "read")
                 assert not get_allowed_connector_tool_refs().allows(ConnectorToolRef("connector", "read"))
-                assert capture_openapi_groups(server) is snapshot.groups
                 assert filesystem.capture() is snapshot
                 permissions.group_claim_fields = (_PERMISSION_CLAIM, "roles")
 
@@ -444,6 +441,7 @@ async def test_cancellation_clears_inherited_membership_without_affecting_anothe
     ))
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
     server = await build_test_server(entra_settings, persistence, permissions)
+    filesystem = CurrentFilesystemCallerCapture(server, StaticFilesystemGroupClaimFields(_PERMISSION_CLAIM))
     first_ready = asyncio.Event()
     second_ready = asyncio.Event()
     cancelled = asyncio.Event()
@@ -451,7 +449,7 @@ async def test_cancellation_clears_inherited_membership_without_affecting_anothe
 
     async def inspect_inherited_binding() -> None:
         await cancelled.wait()
-        observations.append(capture_openapi_groups(server).group_ids)
+        observations.append(filesystem.capture().groups.group_ids)
 
     async def open_message(subject: str, tasks: asyncio.TaskGroup) -> None:
         token = AccessToken(token=subject, client_id="mcp-client", scopes=["read"], claims={
@@ -461,7 +459,7 @@ async def test_cancellation_clears_inherited_membership_without_affecting_anothe
         try:
             async with Context(server):
                 async def check(_context: MiddlewareContext[None]) -> None:
-                    assert capture_openapi_groups(server).group_ids == (subject,)
+                    assert filesystem.capture().groups.group_ids == (subject,)
                     if subject == "first":
                         tasks.create_task(inspect_inherited_binding())
                         first_ready.set()
@@ -469,16 +467,16 @@ async def test_cancellation_clears_inherited_membership_without_affecting_anothe
                     else:
                         second_ready.set()
                         await cancelled.wait()
-                        assert capture_openapi_groups(server).group_ids == (subject,)
+                        assert filesystem.capture().groups.group_ids == (subject,)
 
                 if subject == "first":
                     with pytest.raises(asyncio.CancelledError):
                         await server.caller_snapshot_middleware.on_message(MiddlewareContext(message=None), check)
-                    observations.append(capture_openapi_groups(server).group_ids)
+                    observations.append(filesystem.capture().groups.group_ids)
                     cancelled.set()
                 else:
                     await server.caller_snapshot_middleware.on_message(MiddlewareContext(message=None), check)
-                    observations.append(capture_openapi_groups(server).group_ids)
+                    observations.append(filesystem.capture().groups.group_ids)
         finally:
             auth_context_var.reset(marker)
 
@@ -525,7 +523,7 @@ async def test_google_normalized_claim_without_issuer_cannot_grant_groups(
     try:
         async with Context(server):
             async def check_snapshot(_context: MiddlewareContext[None]) -> None:
-                assert capture_openapi_groups(server).group_ids == ()
+                assert CurrentFilesystemCallerCapture(server, RuntimeFilesystemGroupClaimFields(permissions)).capture().groups.group_ids == ()
 
             await server.caller_snapshot_middleware.on_message(
                 MiddlewareContext(message=None, method="tools/list"), check_snapshot,
@@ -567,7 +565,7 @@ async def test_public_mcp_without_upstream_oauth_never_reads_provider_rules(
         async with Context(server):
             async def check_snapshot(_context: MiddlewareContext[None]) -> None:
                 expected = ("umbod-admins", _GROUP_RULE.external_value) if auth_recipe == "dev" else ()
-                assert capture_openapi_groups(server).group_ids == expected
+                assert CurrentFilesystemCallerCapture(server, RuntimeFilesystemGroupClaimFields(permissions)).capture().groups.group_ids == expected
 
             await membership.on_message(MiddlewareContext(message=None, method="tools/list"), check_snapshot)
     finally:

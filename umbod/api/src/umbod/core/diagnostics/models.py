@@ -52,10 +52,6 @@ class ApplicationFailureKind(Enum):
     MCP_PROTOCOL_METRICS_CLOCK = ("MCP protocol metrics clock failed", "mcp_protocol_metrics", "start_timing", "clock_failed")
     MCP_PROTOCOL_METRICS_REQUEST = ("MCP protocol metrics recording failed", "mcp_protocol_metrics", "record_request", "observation_failed")
     MCP_PROTOCOL_METRICS_TOOL_LIST = ("MCP tool list metrics recording failed", "mcp_protocol_metrics", "record_tool_list", "recorder_failed")
-    CONNECTOR_LOOKUP = (
-        "OpenAPI connector display name lookup failed", "openapi_codemode",
-        "lookup_display_name", "lookup_failed",
-    )
     SIGNAL_RECEIVER = ("Signal receiver failed", "signals", "deliver_signal", "receiver_failed")
     AUDIT_SINK = ("MCP audit logging failed", "mcp_audit", "record_activity", "sink_failed")
 
@@ -76,12 +72,6 @@ class RestFailureContext:
 class CorrelatedFailureContext:
     trace_id: str
     span_id: str | None
-
-
-@dataclass(frozen=True)
-class ConnectorLookupFailureContext:
-    connector_id: str
-    operation_name: str
 
 
 @dataclass(frozen=True)
@@ -110,12 +100,12 @@ class RuntimeProjectionFailureContext:
 
 FailureContext: TypeAlias = (
     NoFailureContext | RestFailureContext | CorrelatedFailureContext
-    | ConnectorLookupFailureContext | SignalFailureContext | RuntimeProjectionFailureContext
+    | SignalFailureContext | RuntimeProjectionFailureContext
 )
 FailureAttribute: TypeAlias = Literal[
     "event.name", "component", "operation", "reason", "outcome", "failure.origin",
     "exception.type", "exception.stacktrace", "method", "status_code",
-    "normalized_route", "connector.id_hash", "operation.name_hash",
+    "normalized_route", "connector.id_hash",
     "receiver.name", "receiver.name_hash", "oauth.stage", "oauth.reason",
     "oauth.downstream.response_received", "oauth.downstream.http.status_code",
     "discovery.reason", "discovery.stage", "discovery.elapsed_ms", "discovery.timeout_ms",

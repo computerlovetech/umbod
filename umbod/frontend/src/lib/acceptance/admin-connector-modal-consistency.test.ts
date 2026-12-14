@@ -3,7 +3,6 @@ import { describe, expect, test } from 'vitest';
 
 const sharedShell = readFileSync('src/lib/components/shared/ModalShell.svelte', 'utf8');
 const select = readFileSync('src/lib/components/admin/shared/Select.svelte', 'utf8');
-const openApiModal = readFileSync('src/lib/components/admin/openapi-connectors/OpenApiConnectorSetupModal.svelte', 'utf8');
 const publicationModal = readFileSync('src/lib/components/admin/connectors/PublicationConfirmationModal.svelte', 'utf8');
 const confirmationDialog = readFileSync('src/lib/components/admin/shared/AdminConfirmationDialog.svelte', 'utf8');
 const catalogModal = readFileSync('src/lib/components/admin/connectors/ConnectorCatalogModal.svelte', 'utf8');
@@ -14,10 +13,8 @@ const mcpWorkspace = readFileSync('src/lib/components/admin/downstream-mcp-conne
 const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors/DownstreamMcpPageContent.svelte', 'utf8');
 
  describe('admin connector modal consistency', () => {
-  test('both setup modals compose the shared accessible shell', () => {
-    expect(openApiModal).toContain('import ModalShell');
+  test('MCP setup composes the shared accessible shell', () => {
     expect(mcpModal).toContain('import ModalShell');
-    expect(openApiModal).toContain('<ModalShell');
     expect(mcpModal).toContain('<ModalShell');
     expect(sharedShell).toContain('<dialog {role}');
     expect(sharedShell).toContain('aria-labelledby={titleId}');
@@ -48,13 +45,9 @@ const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors
     expect(sharedShell).toContain('nativeDialog(close, () => !closeDisabled, initialFocus)');
   });
 
-  test('both modals use the shared select and preserve hidden form values', () => {
-    expect(openApiModal).toContain('import Select');
+  test('MCP setup uses the shared select and preserves hidden form values', () => {
     expect(mcpModal).toContain('import Select');
-    expect(openApiModal).not.toContain('<select');
-    expect(openApiModal).toContain('name="authenticationType" value={state.authenticationType}');
     expect(mcpModal).toContain('name="authMode" value={state.authMode}');
-    expect(openApiModal).toContain("state.authenticationType === 'bearer'");
     expect(select).toContain('role="combobox"');
     expect(select).toContain('role="listbox"');
     expect(select).toContain("style:visibility={state.overlayGeometry ? 'visible' : 'hidden'}");

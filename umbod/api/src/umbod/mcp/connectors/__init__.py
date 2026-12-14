@@ -5,9 +5,8 @@ from typing import TYPE_CHECKING as _TYPE_CHECKING
 if _TYPE_CHECKING:
     from umbod.mcp.connectors import downstream_mcp as downstream_mcp
     from umbod.mcp.connectors import native as native
-    from umbod.mcp.connectors import openapi as openapi
 
-__all__ = ["downstream_mcp", "native", "openapi"]
+__all__ = ["downstream_mcp", "native"]
 
 
 def __getattr__(name: str) -> _ModuleType:

@@ -11,6 +11,6 @@ description: Persistent group selection, shared catalogue, and independent permi
 - [connectors/+page.svelte](./connectors/+page.svelte) — Connector detail consuming retained workspace state.
 - [filesystem/+page.svelte](./filesystem/+page.svelte) — Filesystem detail consuming retained workspace state.
 - [skills/+page.svelte](./skills/+page.svelte) — Last-approved skill metadata and stored grants for the workspace’s selected group.
-- [navigation.test.ts](./navigation.test.ts) — Protected catalogue loading and connector deep-link validation tests.
+- [navigation.test.ts](./navigation.test.ts) — Protected catalogue loading and group navigation tests.
 - [pages.test.ts](./pages.test.ts) — Shared layout presentation, encoded editor links, and selected group restoration.
 - [Permissions components](../../../../lib/components/admin/group-permissions/README.md) — Shared workspace and editor state.

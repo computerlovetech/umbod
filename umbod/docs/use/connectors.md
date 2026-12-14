@@ -1,5 +1,5 @@
 ---
-description: Add an OpenAPI or MCP connector, publish it, and grant groups access.
+description: Add a portable or MCP connector, publish it, and grant groups access.
 ---
 
 # Connectors
@@ -8,20 +8,19 @@ A connector gives agents tools from an API or an MCP server. Every connector fol
 
 | You have | Add |
 | --- | --- |
-| An HTTP API with an OpenAPI description | [An OpenAPI connector](#add-an-api) |
+| An HTTP API | [A portable connector](#add-an-api) |
 | An MCP server | [An MCP connector](#add-an-mcp-server) |
-| Neither | [A custom connector plugin](../extend/build-a-connector.md) |
+| A need for trusted code or custom dependencies | [A native connector plugin](../extend/build-a-connector.md) |
 
-You need to be an administrator. All steps start in **Administration → Connectors**.
+You need to be an administrator. Manage submitted connectors and MCP servers in **Administration → Connectors**.
 
 ## Add an API
 
-1. Choose **Add connector**, then **OpenAPI specification**.
-2. Upload the OpenAPI JSON file or enter its HTTPS URL.
-3. Approve the hostname the connector may call. Add authentication if the API needs it.
-4. Enable the tools you want to offer.
-5. Publish the connector.
-6. In **Administration → Access → Permissions**, select a group and grant it the connector.
+1. Use the SDK to [author a portable connector](../extend/portable-connector-http.md). An agent can use an OpenAPI document as a reference to select the operations and fields your tools need. Umbod does not import the document.
+2. Validate and submit the connector through administrator MCP. Review the source and all declared HTTP operations before granting network access.
+3. Open **Configuration** and set the HTTPS origin and authentication for each target.
+4. Activate the tools you want to offer and publish the connector.
+5. In **Administration → Access → Permissions**, grant a group access to the connector and its tools.
 
 **Check:** sign in as a member of that group, [connect an agent](connect-agents.md), and confirm it lists the tools.
 
@@ -37,7 +36,7 @@ First choose how users reach the server:
 
 ### Shared
 
-1. Choose **Add connector**, then **MCP server**, and choose **Shared**.
+1. Start adding an MCP server and choose **Shared**.
 2. Find the server in the MCP Registry or enter its endpoint URL. Add the shared credentials.
 3. Discover the tools and activate the ones you want to offer.
 4. Publish the connector.
@@ -45,7 +44,7 @@ First choose how users reach the server:
 
 ### Personal
 
-1. Choose **Add connector**, then **MCP server**, and choose **Personal**.
+1. Start adding an MCP server and choose **Personal**.
 2. Find the server in the MCP Registry or enter its name and endpoint URL. These cannot be changed later.
 3. Choose how Umbod registers with the server's OAuth provider:
 

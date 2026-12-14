@@ -5,7 +5,7 @@ from types import MappingProxyType
 from typing import Any, Literal, Protocol
 
 
-ConnectorKind = Literal["native", "openapi", "downstream_mcp", "portable"]
+ConnectorKind = Literal["native", "downstream_mcp", "portable"]
 InvocationPolicyMode = Literal["direct", "ask"]
 
 

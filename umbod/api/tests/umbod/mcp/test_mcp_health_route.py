@@ -13,7 +13,7 @@ from umbod.mcp import public_app
 from tests.mcp_telemetry_fixtures import RecordingMetricsServerFactory
 from umbod.config import AppConfig
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context, load_configured_public_app_config
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.mcp.settings import MCPAppSettings
 
 
@@ -41,7 +41,7 @@ def test_health_route_reports_ready_without_authentication(
         config = await load_configured_public_app_config(AppConfig.model_validate(settings.model_dump()))
         config = replace(config, api_base_url=None, telemetry=replace(config.telemetry, metrics_server_factory=listeners))
         ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-        context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+        context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
         return await build_starlette_app(context)
 
     with TestClient(asyncio.run(create_app())) as client:

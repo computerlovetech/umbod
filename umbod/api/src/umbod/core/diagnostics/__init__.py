@@ -7,7 +7,6 @@ from .capture import (
 from .models import (
     ApplicationFailure,
     ApplicationFailureKind,
-    ConnectorLookupFailureContext,
     CorrelatedFailureContext,
     FailureContext,
     NoFailureContext,
@@ -18,7 +17,6 @@ from .models import (
 __all__ = [
     "ApplicationFailure",
     "ApplicationFailureKind",
-    "ConnectorLookupFailureContext",
     "CorrelatedFailureContext",
     "FailureContext",
     "NoFailureContext",

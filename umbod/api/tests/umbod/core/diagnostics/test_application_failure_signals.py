@@ -10,7 +10,6 @@ from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.diagnostics import (
     ApplicationFailure,
     ApplicationFailureKind,
-    ConnectorLookupFailureContext,
     CorrelatedFailureContext,
     NoFailureContext,
     SignalFailureContext,
@@ -27,16 +26,15 @@ def test_subscribers_observe_only_immutable_sanitized_snapshot() -> None:
     error = RuntimeError("token=https://private.example/payload")
 
     report_application_failure(
-        signal, ApplicationFailureKind.CONNECTOR_LOOKUP, error,
-        ConnectorLookupFailureContext("private-connector", "private-operation"),
+        signal, ApplicationFailureKind.SIGNAL_RECEIVER, error,
+        SignalFailureContext("private-receiver"),
     )
     error.args = ("changed",)
 
     assert len(failures.events) == 1
     event = failures.events[0]
     attributes = dict(event.attributes)
-    assert attributes["connector.id_hash"] == sha256(b"private-connector").hexdigest()
-    assert attributes["operation.name_hash"] == sha256(b"private-operation").hexdigest()
+    assert attributes["receiver.name_hash"] == sha256(b"private-receiver").hexdigest()
     serialized = event.model_dump_json()
     assert "private" not in serialized
     assert "changed" not in serialized

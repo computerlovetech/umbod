@@ -8,16 +8,22 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from pydantic_monty import AsyncMonty
-from umbod_sdk.connectors.api.http import HttpPostRequest, HttpRequest, RawHttpResponse
+from umbod_sdk.connectors.api.http import HttpJsonRequest, HttpPostRequest, HttpRequest, RawHttpResponse
 
+from tests.persistence_runtime import prepared_inmemory_runtime
 from umbod.core.connectors.portable import (
     PortableConnectorRuntime,
     PortableExecutionError,
     PortableExecutionLimits,
     PortableHttpAccess,
 )
+from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
+from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
+from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore, ManagedConnectorReceipt, PortableConnectorSubmit
+from umbod.core.connectors.portable.managed.pinned_source import DatabasePinnedPortableSourceReader, PinnedPortableBundle
+from umbod.core.connectors.portable.managed.readiness import PortablePinnedInventoryUnsupported, prepare_portable_bundle
 from umbod.core.connectors.portable.ports import HttpDispatch, PortableExecutionTimeout, PortableSession
-from umbod.infrastructure.portable_connectors import MontyPortableSandbox, portable_sdk_mount
+from umbod.infrastructure.portable_connectors import MontyDraftSourceValidator, MontyPortableSandbox, portable_sdk_mount
 
 
 pytestmark = pytest.mark.asyncio
@@ -78,6 +84,130 @@ def runtime(sandbox: MontyPortableSandbox, transport: RecordingTransport) -> Por
 
 def _source(name: str) -> str:
     return (_FIXTURES / name).read_text(encoding="utf-8")
+
+
+async def _submit_items(source: str) -> PinnedPortableBundle:
+    storage = await prepared_inmemory_runtime()
+    try:
+        drafts = PortableConnectorDrafts(DatabaseDraftStore(storage.database))
+        caller = AdministratorDraftAuthor(DraftAuthor("https://accounts.example", "author"))
+        revision = await drafts.create(caller, source)
+        with portable_sdk_mount() as mount:
+            async with AsyncMonty(max_processes=1) as pool:
+                validation = PortableDraftValidation(drafts, MontyDraftSourceValidator(pool, mount, 8), 1)
+                submitter = PortableConnectorSubmit(drafts, lambda: validation, DatabaseManagedConnectorStore(storage.database))
+                receipt = await submitter.submit(caller, revision.draft_id, revision.revision_id)
+        assert isinstance(receipt, ManagedConnectorReceipt)
+        return await DatabasePinnedPortableSourceReader(storage.database).read_pinned_bundle(receipt.connector_id)
+    finally:
+        await storage.shutdown()
+
+
+async def test_pinned_http_operation_is_closed_during_checks_and_projects_tool_response(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport,
+) -> None:
+    bundle = await _submit_items(_source("items.py"))
+    prepared = await prepare_portable_bundle(runtime, bundle)
+    assert (await runtime.check_configuration(prepared, {})).valid
+    assert not transport.requests
+
+    transport.replies.append(RawHttpResponse(200, b'{"name":"x","private":"hidden"}'))
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+
+    assert result == {"status": 200, "body": {"kind": "json", "value": {"name": "x"}}}
+    assert bundle.http_targets[0].token_header == "X-API-Key"
+    assert transport.requests == [HttpJsonRequest(
+        "api", "PATCH", ("items", "123"), (), "json", b'{"name":"x"}',
+        headers=(("X-Version", "v2"),), token_header="X-API-Key",
+    )]
+
+
+@pytest.mark.parametrize("status, budget, methods, expected", [
+    (200, 2, ["HEAD", "PATCH"], {"status": 204, "body": {"kind": "no_content"}}),
+    (404, 2, ["HEAD"], {"status": 404, "body": {"kind": "no_content"}}),
+    (200, 1, ["HEAD"], {"error": "limit_exceeded"}),
+])
+async def test_one_tool_composes_two_operations_without_publishing_them(
+    sandbox: MontyPortableSandbox, transport: RecordingTransport, status: int, budget: int,
+    methods: list[str], expected: dict[str, object],
+) -> None:
+    runtime = PortableConnectorRuntime(sandbox, transport, PortableExecutionLimits(4, budget))
+    source = _source("items.py").replace(
+        '"change": {',
+        '"exists": {"method": "HEAD", "path": ["items", "{id}"], "target": "api"}, "change": {',
+    ).replace(
+        '    return await context.call("change",',
+        '    probe = await context.call("exists", path={"id": "123"}, query={})\n'
+        '    if probe.get("status") != 200:\n        return probe\n'
+        '    return await context.call("change",',
+    )
+    prepared = await runtime.prepare(source)
+    transport.replies.extend([RawHttpResponse(status, b""), RawHttpResponse(204, b"")])
+    result = await runtime.invoke_tool(prepared, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+
+    assert [tool["operation_name"] for tool in prepared.manifest["tools"]] == ["rename"]
+    assert [request.method for request in transport.requests] == methods
+    assert result == expected
+
+
+@pytest.mark.parametrize("change", [
+    'runtime_manifest["http_operations"]["change"]["method"] = "PUT"',
+    'runtime_manifest.pop("http_operations")',
+])
+async def test_managed_preparation_refuses_drift_from_draft_http_operations(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport, change: str,
+) -> None:
+    source = _source("items.py") + f"""
+import copy
+runtime_manifest = copy.deepcopy(connector.manifest())
+{change}
+connector.manifest = lambda: runtime_manifest
+"""
+    bundle = await _submit_items(source)
+
+    with pytest.raises(PortablePinnedInventoryUnsupported):
+        await prepare_portable_bundle(runtime, bundle)
+    assert not transport.requests
+
+
+@pytest.mark.parametrize("call, approved", [
+    ('context.request_status("api", path=["items", "123"], query=[])', True),
+    ('context.call("other", path={"id": "123"}, query={}, json_body={"name": "x"})', True),
+    ('context.call("change", path={"id": "123"}, query={}, json_body={"name": "x"})', False),
+])
+async def test_http_operations_deny_raw_requests_unknown_operations_and_unapproved_targets(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport, call: str, approved: bool,
+) -> None:
+    source = _source("items.py").split("    return await context.call")[0] + "    return await " + call
+    prepared = await runtime.prepare(source)
+    access = PortableHttpAccess(frozenset({"api"})) if approved else _DENIED
+
+    assert await runtime.invoke_tool(prepared, "rename", {}, {}, access) == {"error": "policy_denied"}
+    assert not transport.requests
+
+
+async def test_invocation_refuses_changed_http_operations_after_preparation(
+    runtime: PortableConnectorRuntime, transport: RecordingTransport,
+) -> None:
+    source = _source("items.py")
+    prepared = await runtime.prepare(source)
+    changed = await runtime.prepare(source.replace('"PATCH"', '"PUT"'))
+    inconsistent = replace(prepared, _manifest_json=changed._manifest_json)
+
+    with pytest.raises(PortableExecutionError, match="manifest changed after preparation"):
+        await runtime.invoke_tool(inconsistent, "rename", {}, {}, PortableHttpAccess(frozenset({"api"})))
+    assert not transport.requests
+
+
+async def test_runtime_rejects_explicitly_empty_http_operations(runtime: PortableConnectorRuntime) -> None:
+    source = _source("items.py") + """
+runtime_manifest = connector.manifest()
+runtime_manifest["http_operations"] = {}
+connector.manifest = lambda: runtime_manifest
+"""
+
+    with pytest.raises(PortableExecutionError, match="Invalid portable connector manifest"):
+        await runtime.prepare(source)
 
 
 async def test_preparation_and_invocation_loading_cannot_send(
@@ -338,6 +468,7 @@ async def test_offline_tool_runs_without_http(runtime: PortableConnectorRuntime,
 
     assert prepared.manifest["manifest_version"] == 2
     assert prepared.manifest["http_targets"] == {}
+    assert "http_operations" not in prepared.manifest
     assert await runtime.invoke_tool(prepared, "greet", {"prefix": "Hello"}, {"name": "Ada"}, _DENIED) == "Hello, Ada"
     assert not transport.requests
 

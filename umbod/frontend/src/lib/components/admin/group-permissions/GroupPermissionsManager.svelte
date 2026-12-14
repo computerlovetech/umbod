@@ -26,14 +26,6 @@
   };
 </script>
 
-  {#if state.initialTarget !== null}
-    {#if state.deepLinkedTargetAvailable}
-      <p class="group-permissions__target-notice" role="status">OpenAPI operation ID <code>{state.initialTarget.operationId}</code> is selected. Choose a group and grant it explicitly, then save.</p>
-    {:else}
-      <div class="group-permissions__warning-panel" role="alert">This OpenAPI operation is unavailable for assignment. It may be stale, inactive, or outside your access. No permission target was added.</div>
-    {/if}
-  {/if}
-
       {#if state.editorStatus === 'loading'}
         <DelayedSpinner active label="Loading group permissions" />
       {:else if state.editorStatus === 'failed'}
@@ -85,8 +77,7 @@
                   {#each state.capabilitiesBySection(connector) as section (section.kind)}
                     <div class="group-permissions__section-heading">{section.label}</div>
                     {#each section.capabilities as capability (`${capability.kind}:${capability.key}`)}
-                      {@const selected = capability.kind === 'tool' && state.selectedOperationId === capability.key}
-                      <div class={['group-permissions__operation', selected && 'group-permissions__operation-selected']} aria-current={selected ? 'true' : undefined}>
+                      <div class="group-permissions__operation">
                         <span>
                           <code>{capability.key}</code>
                           <span>{capability.description}</span>
@@ -150,13 +141,6 @@
 
 
 <style>
-  .group-permissions__target-notice {
-    background: var(--admin-accent-soft);
-    border: 1px solid var(--admin-accent-border);
-    border-radius: 8px;
-    padding: 12px 16px;
-  }
-
   .connector-permissions { display: grid; gap: 1rem; }
   .connector-permissions h3 { font-size: 0.9375rem; margin: 0; }
   .capability-action {
@@ -253,13 +237,6 @@
     border-bottom: 0;
   }
 
-  .group-permissions__operation-selected {
-    background: var(--admin-accent-soft);
-    border-radius: 6px;
-    outline: 2px solid var(--admin-accent);
-    outline-offset: 2px;
-  }
-
   .group-permissions__operation > span {
     flex: 1;
     min-width: 0;
@@ -296,17 +273,6 @@
     gap: 12px;
     justify-content: space-between;
     padding: 10px 0;
-  }
-
-  .group-permissions__target-notice {
-    color: var(--admin-accent);
-    font-size: 14px;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
-  }
-
-  .group-permissions__target-notice code {
-    font-family: var(--admin-mono);
   }
 
   .group-permissions__warning-panel {

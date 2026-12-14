@@ -74,6 +74,7 @@ class PortableSetup(SetupContract):
     missing_required_settings: tuple[str, ...]
     bound_target_ids: tuple[str, ...]
     missing_target_ids: tuple[str, ...]
+    token_headers: dict[str, str]
     eligible_target_ids: tuple[str, ...]
     replaceable_target_ids: tuple[str, ...]
 
@@ -121,6 +122,7 @@ class ConnectorSetupInspector:
             missing_required_settings=tuple(field.name for field in snapshot.fields if field.required and not snapshot.configuration_saved),
             bound_target_ids=tuple(sorted(snapshot.bound_target_ids)),
             missing_target_ids=tuple(target for target in snapshot.target_ids if target not in snapshot.bound_target_ids),
+            token_headers=snapshot.token_headers,
             eligible_target_ids=snapshot.eligible_target_ids,
             replaceable_target_ids=() if snapshot.published else tuple(sorted(snapshot.bound_target_ids)),
         )
@@ -173,5 +175,6 @@ def inspection_guidance(result: Inspection) -> str:
         return guidance + "There are no settings or HTTP targets to configure."
     return guidance + (
         "Use configure with active_revision_id as expected_revision. Propose only desired settings and targets. "
+        "For targets in token_headers use header_token and leave the token for the administrator in the browser. "
         "Use action replace only for an explicitly requested change to a replaceable target. Saved values stay in the browser."
     )

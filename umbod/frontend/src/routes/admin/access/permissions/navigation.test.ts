@@ -12,18 +12,6 @@ beforeEach(() => {
 });
 
 describe('group permissions navigation', () => {
-  test.each([['billing', 'list'], ['team/billing ?#', 'list items+details'], ['a'.repeat(200), 'b'.repeat(200)]])('parses deep links: %s', (connectorId, operationId): void => {
-    const query = new URLSearchParams({ connector: connectorId, operation: operationId });
-    const route = new GroupPermissionsRouteState(() => new URL('https://umbod.test/admin/access/permissions/connectors?' + query.toString()));
-    expect(route.initialTarget).toEqual({ connectorId, operationId });
-    expect(route.backHref).toBe('/admin/openapi-connectors/' + encodeURIComponent(connectorId));
-  });
-
-  test.each(['', '?connector=billing', '?operation=list', '?connector=&operation=list', '?connector=billing&operation=', '?connector=%00billing&operation=list', '?connector=billing&operation=list%0Aitems', '?connector=%7F&operation=list', '?connector=' + 'a'.repeat(201) + '&operation=list'])('ignores invalid targets: %s', (query): void => {
-    const route = new GroupPermissionsRouteState(() => new URL('https://umbod.test/admin/access/permissions/connectors' + query));
-    expect(route.initialTarget).toBeNull();
-    expect(route.backHref).toBeNull();
-  });
 
   test.each(['connectors', 'skills', 'filesystem'] as const)('keeps the active %s tab, query and fragment when changing groups', (tab): void => {
     const url = new URL(`https://umbod.test/admin/access/permissions/${tab}?group=old&other=a&other=b#details/[section]`);

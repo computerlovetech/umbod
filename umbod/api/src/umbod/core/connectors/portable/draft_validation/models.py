@@ -85,6 +85,7 @@ class ValidatedManifestSnapshot(Model):
     configuration_schema_json: str = Field(repr=False)
     tools: tuple[ValidatedToolSnapshot, ...]
     http_targets: dict[str, str]
+    http_operations: dict[str, dict[str, JsonValue]] = Field(default_factory=dict, repr=False)
     capability_description: CapabilityDescription
 
 

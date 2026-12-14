@@ -15,7 +15,7 @@ from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
 from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
-from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
+from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, SetupResult, WaitingForUser, utc_now
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
 from umbod.rest.authentication.deps import get_caller_context
@@ -43,8 +43,8 @@ class SetupService:
             connector_name="Listings",
             active_revision_id=uuid4(),
             http_targets=(
-                HttpTargetReview("listings", "List homes", "https://old.example", "bearer", "replace"),
-                HttpTargetReview("maps", "Show maps", "https://maps.example", "none", "configure"),
+                HttpTargetReview("listings", "List homes", "", "https://old.example", "bearer", "replace"),
+                HttpTargetReview("maps", "Show maps", "", "https://maps.example", "none", "configure"),
             ),
         )
         self.calls: list[tuple[str, UUID]] = []
@@ -152,11 +152,11 @@ def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, ser
         "active_revision_id": str(pending.active_revision_id),
         "http_targets": [
             {
-                "target_id": "listings", "description": "List homes", "origin": "https://old.example",
+                "target_id": "listings", "description": "List homes", "token_header": "", "origin": "https://old.example",
                 "authentication_type": "bearer", "action": "replace",
             },
             {
-                "target_id": "maps", "description": "Show maps", "origin": "https://maps.example",
+                "target_id": "maps", "description": "Show maps", "token_header": "", "origin": "https://maps.example",
                 "authentication_type": "none", "action": "configure",
             },
         ],
@@ -194,6 +194,24 @@ def test_setup_approval_passes_canonical_authentications_and_settings_together(
     assert _SECRET not in repr(logs.records)
 
 
+def test_setup_exposes_declared_header_but_never_the_approved_token(
+    workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
+) -> None:
+    assert isinstance(service.result, WaitingForUser)
+    target = replace(service.result.http_targets[0], token_header="X-API-Key", authentication_type="header_token")
+    service.result = replace(service.result, http_targets=(target,))
+    assert workspace.get(_PATH).json()["http_targets"][0]["token_header"] == "X-API-Key"
+    body = {"origin": target.origin, "authentication_type": "header_token", "header_token": _SECRET}
+    response = workspace.post(
+        f"{_PATH}/approve", json={"configuration": {}, "http_targets": {"listings": body}}, headers=_HEADERS,
+    )
+    assert response.status_code == 200
+    approved = service.approvals[0][0]["listings"]
+    assert isinstance(approved, HeaderTokenPortableHttp)
+    assert approved.header_token.get_secret_value() == _SECRET
+    assert _SECRET not in response.text + repr(logs.records)
+
+
 def test_settings_only_approval_uses_empty_targets(workspace: TestClient, service: SetupService) -> None:
     assert isinstance(service.result, WaitingForUser)
     service.result = replace(service.result, http_targets=())
@@ -218,6 +236,7 @@ def test_setup_reports_configuration_changed(workspace: TestClient, service: Set
     ({"origin": "https://api.example", "authentication_type": "none", "bearer_token": _SECRET}, "bearer_token"),
     ({"origin": "https://api.example", "authentication_type": "bearer"}, "bearer_token"),
     ({"origin": "https://api.example", "authentication_type": "bearer", "bearer_token": "x" * 4097}, "bearer_token"),
+    ({"origin": "https://api.example", "authentication_type": "header_token", "header_token": _SECRET + " "}, "header_token"),
     ({"authentication_type": _SECRET}, "authentication_type"),
     ({"origin": _SECRET}, "authentication_type"),
 ])

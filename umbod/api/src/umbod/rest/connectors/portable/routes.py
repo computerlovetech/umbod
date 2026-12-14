@@ -25,7 +25,7 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_VALUE_LENGTH,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
-    MAX_PORTABLE_BEARER_TOKEN_LENGTH, PortableHttpAuthenticationError,
+    MAX_PORTABLE_TOKEN_LENGTH, PortableHttpAuthenticationError,
     PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
 )
 from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableSourceUnavailable
@@ -69,6 +69,7 @@ from .models import (
     PORTABLE_HTTP_AUTHENTICATION_INPUT,
     PortableHttpAuthenticationResponse,
     PutBearerPortableHttpInput,
+    PutHeaderTokenPortableHttpInput,
     PutUnauthenticatedPortableHttpInput,
     RevisionReviewResponse,
     RevisionStatusResponse,
@@ -122,6 +123,7 @@ _HTTP_AUTHENTICATION_BODY = {
                 "schema": {"oneOf": [
                     PutUnauthenticatedPortableHttpInput.model_json_schema(),
                     PutBearerPortableHttpInput.model_json_schema(),
+                    PutHeaderTokenPortableHttpInput.model_json_schema(),
                 ]},
             },
         },
@@ -129,6 +131,7 @@ _HTTP_AUTHENTICATION_BODY = {
 }
 _HTTP_AUTHENTICATION_ERROR_STATUS = {
     PortableHttpAuthenticationErrorCode.STALE: 409,
+    PortableHttpAuthenticationErrorCode.TYPE_MISMATCH: 422,
     PortableHttpAuthenticationErrorCode.TARGET_UNDECLARED: 404,
     PortableHttpAuthenticationErrorCode.SECRET_UNAVAILABLE: 503,
     PortableHttpAuthenticationErrorCode.WRITE_UNCONFIRMED: 503,
@@ -278,7 +281,7 @@ async def put_portable_http_authentication(
     try:
         body = PORTABLE_HTTP_AUTHENTICATION_INPUT.validate_python(
             await json_object(
-                request, 6 * MAX_PORTABLE_BEARER_TOKEN_LENGTH + 1024,
+                request, 6 * MAX_PORTABLE_TOKEN_LENGTH + 1024,
                 too_large_code="invalid_portable_request",
             ),
         )

@@ -5,7 +5,7 @@ from umbod.core.invocation.failure_evidence import InvocationFailureOrigin, exce
 from umbod.core.signals import SignalPublisher
 
 from .models import (
-    ApplicationFailure, ApplicationFailureKind, ConnectorLookupFailureContext,
+    ApplicationFailure, ApplicationFailureKind,
     CorrelatedFailureContext, FailureAttribute, FailureContext, NoFailureContext,
     RestFailureContext, RuntimeProjectionFailureContext, SignalFailureContext,
 )
@@ -51,9 +51,6 @@ def capture_application_failure(
             and len(route) <= 512 and not any(marker in route for marker in ("?", "#", "://"))
             else "unmatched"
         )
-    if event is ApplicationFailureKind.CONNECTOR_LOOKUP and isinstance(context, ConnectorLookupFailureContext):
-        attributes["connector.id_hash"] = _identifier_fingerprint(context.connector_id)
-        attributes["operation.name_hash"] = _identifier_fingerprint(context.operation_name)
     if event is ApplicationFailureKind.SIGNAL_RECEIVER and isinstance(context, SignalFailureContext):
         known_receivers = {
             "mcp.invocation.logging", "mcp.invocation.metrics",

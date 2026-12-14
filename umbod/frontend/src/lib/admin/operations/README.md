@@ -12,7 +12,6 @@ description: "Typed browser mutation dispatch for administration forms."
 - [contracts.ts](./contracts.ts) — Operation results and failures.
 - [downstream-mcp-connectors.ts](./downstream-mcp-connectors.ts) — MCP connector mutations.
 - [group-permissions.ts](./group-permissions.ts) — Permission group registration and deletion forms.
-- [openapi-connectors.ts](./openapi-connectors.ts) — OpenAPI connector mutations.
 - [operation-state.svelte.ts](./operation-state.svelte.ts) — Submission feedback state.
 - [operation-state.test.ts](./operation-state.test.ts) — Feedback lifetime tests.
 - [operations.test.ts](./operations.test.ts) — Mutation handler tests.

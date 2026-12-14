@@ -9,7 +9,6 @@ from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.registry import ConnectorRegistry
-from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.connectors.portable.managed.catalog_store import DatabaseManagedConnectorCatalogStore
 from umbod.core.connectors.portable.managed.ports import ManagedPermissionTargetReader
 from umbod.core.permissions import AssignablePermissionCatalog, GroupPermissionStore
@@ -95,7 +94,6 @@ async def get_connector_permission_catalog(
     definitions = dependency_factories.downstream_mcp_definition_store.create()
     return compose_connector_permission_catalog(
         native_catalog,
-        StoreBackedOpenApiCapabilityCatalog(await dependency_factories.openapi_connector_store.create()),
         StoreBackedDownstreamCapabilityCatalog(
             definitions, dependency_factories.downstream_mcp_catalog_store.create(),
         ),
@@ -119,6 +117,6 @@ def get_assignable_permission_catalog(
         prepared.native, registry, configurations, state.publishing, state.activations,
     )
     return compose_connector_permission_catalog(
-        native_catalog, prepared.openapi, prepared.downstream, prepared.definitions,
+        native_catalog, prepared.downstream, prepared.definitions,
         state.publishing, state.activations, portable_targets,
     )

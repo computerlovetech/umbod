@@ -1,5 +1,5 @@
 from umbod.config.connector_encryption import ConnectorCiphers
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.core.persistence import Database
@@ -137,7 +137,7 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     downstream_client_factory = await create_configured_downstream_client_factory(
         settings, base.database, ciphers=ciphers,
     )
-    context = await public_app.create_runtime_context(config, downstream_client_factory=downstream_client_factory, openapi_adapters=create_configured_openapi_runtime_adapters(settings), ciphers=ciphers)
+    context = await public_app.create_runtime_context(config, downstream_client_factory=downstream_client_factory, ciphers=ciphers)
     return DownstreamHttpJourney(await public_app.build_starlette_app(context), token, admin, connector_id, downstream, context)
 
 @pytest.mark.asyncio

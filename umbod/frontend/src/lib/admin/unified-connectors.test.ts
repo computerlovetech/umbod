@@ -18,7 +18,6 @@ function nativeConnector(id: string, name: string, status: ConnectorApiItem['pub
 function inventoryApi(overrides: Partial<InventoryApi>): InventoryApi {
   return {
     connectors: { connectors: { list: async () => ({ connectors: [] }) } },
-    openApiConnectors: { connectors: { list: async () => ({ connectors: [] }) } },
     downstreamMcpConnectors: { list: async () => ({ connectors: [] }) },
     portableConnectors: { list: async () => ({ connectors: [] }) },
     ...overrides
@@ -29,13 +28,11 @@ describe('loadUnifiedConnectorInventory', () => {
   test('sorts the mixed inventory and reserves unconfigured native connectors for setup', async (): Promise<void> => {
     const api = inventoryApi({
       connectors: { connectors: { list: async () => ({ connectors: [nativeConnector('same', 'Zulu', 'published'), nativeConnector('setup', 'Setup', 'unconfigured')] }) } },
-      openApiConnectors: { connectors: { list: async () => ({ connectors: [{ connector_id: 'same', display_name: 'Alpha', publication_status: 'draft', available_actions: [] }] }) } },
       downstreamMcpConnectors: { list: async () => ({ connectors: [{ ...summaryFixture('same'), display_name: 'Middle', icon_url: 'https://example.com/icon.svg' }] }) }
     });
     const { inventory, native } = await loadUnifiedConnectorInventory(api);
     expect(inventory).toEqual({
       unifiedRows: [
-        { kind: 'openapi', id: 'same', name: 'Alpha', status: 'Draft' },
         { kind: 'mcp', id: 'same', name: 'Middle', status: 'Unpublished', iconDataUrl: 'https://example.com/icon.svg' },
         { kind: 'native', id: 'same', name: 'Zulu', status: 'Published' }
       ],
@@ -58,11 +55,11 @@ describe('loadUnifiedConnectorInventory', () => {
   test('isolates invalid upstream payloads without losing healthy inventory', async (): Promise<void> => {
     const api = inventoryApi({
       connectors: { connectors: { list: async () => ({ connectors: [nativeConnector('native', 'Native', 'published')] }) } },
-      openApiConnectors: { connectors: { list: async () => { throw new SyntaxError('Invalid JSON'); } } },
+      portableConnectors: { list: async () => { throw new SyntaxError('Invalid JSON'); } },
       downstreamMcpConnectors: { list: async () => { throw new SchemaValidationError('inbound', []); } }
     });
     const { inventory } = await loadUnifiedConnectorInventory(api);
-    expect(inventory.unavailableKinds).toEqual(['openapi', 'mcp']);
+    expect(inventory.unavailableKinds).toEqual(['mcp', 'portable']);
     expect(inventory.unifiedRows.map((row) => row.name)).toEqual(['Native']);
   });
 

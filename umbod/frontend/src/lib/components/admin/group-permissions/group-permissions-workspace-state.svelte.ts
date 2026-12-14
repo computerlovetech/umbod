@@ -1,4 +1,4 @@
-import { exactMatchGuidance, mapGroupPermissionSummary, type GroupPermissionsInitialTarget } from '#lib/admin/group-permissions.js';
+import { exactMatchGuidance, mapGroupPermissionSummary } from '#lib/admin/group-permissions.js';
 import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
 import type { NamespaceAdministration } from '#lib/admin/filesystem/namespaces-port.js';
 import { NamespaceManagementState } from '../filesystem/namespace-management-state.svelte';
@@ -26,7 +26,6 @@ export class GroupPermissionsWorkspaceState {
     private readonly catalogue: () => CatalogueGroup[],
     private readonly loader: GroupPermissionsLoader,
     private readonly saver: GroupPermissionsSaver,
-    private readonly target: () => GroupPermissionsInitialTarget | null,
     namespaceAdministration: NamespaceAdministration,
     readonly skills: SkillGrantsState,
     initialGroupId: string | null = null,
@@ -79,15 +78,12 @@ export class GroupPermissionsWorkspaceState {
         groups: this.summaries,
         preloadedGroup: null,
         assignableTargets: [],
-        exactMatchGuidance,
-        initialTarget: null,
-        originHref: null
-      }, null, this.selectedGroupId, this.loader, this.saver, this.target);
+        exactMatchGuidance
+      }, null, this.selectedGroupId, this.loader, this.saver);
     }
     this.connectorState.synchronizeCatalogue(this.summaries);
     const selectedGroupId = this.selectedGroupId;
     if (selectedGroupId !== null) this.connectorState.ensureSelection(selectedGroupId);
-    this.connectorState.refreshRouteTarget();
   }
 
   requestSelection = (id: string): void => {

@@ -8,7 +8,7 @@ const navigation = createRawSnippet(() => ({ render: (): string => '<nav aria-la
 const children = createRawSnippet(() => ({ render: (): string => '<section aria-label="Selected content">Current page</section>' }));
 
 describe('shared subpage presentation', (): void => {
-  test.each(['Connectors', 'OpenAPI connectors', 'MCP connectors', 'Getting started'])('renders one %s heading with navigation and selected content', (title: string): void => {
+  test.each(['Connectors', 'Portable connectors', 'MCP connectors', 'Getting started'])('renders one %s heading with navigation and selected content', (title: string): void => {
     const body = render(SubpageContainer, { props: { title, lede: 'Choose a section.', headingId: 'page-title', navigation, children } }).body;
     expect(body.match(/<h1\b/g)).toHaveLength(1);
     expect(body).toContain(`id="page-title" tabindex="-1">${title}</h1>`);

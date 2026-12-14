@@ -6,9 +6,17 @@ const dnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const numericSuffix = /^(?:[0-9]+|0x[0-9a-f]*)$/;
 
 export const httpsOriginMessage = 'Enter an HTTPS origin with a DNS name and no port, path, query, credentials, or fragment.';
-export const bearerTokenMaxLength = 4096;
-export const bearerTokenSchema = z.string().max(bearerTokenMaxLength).regex(/^[A-Za-z0-9._~+/-]+=*(?![\s\S])/);
-export const httpAuthenticationTypeSchema = z.enum(['none', 'bearer']);
+export const httpTokenMaxLength = 4096;
+const bearerTokenSchema = z.string().max(httpTokenMaxLength).regex(/^[A-Za-z0-9._~+/-]+=*(?![\s\S])/);
+const headerTokenSchema = z.string().min(1).max(httpTokenMaxLength).regex(/^[!-~]+$/);
+export const tokenHeaderSchema = z.preprocess((value) => value === null ? undefined : value, z.string().optional());
+export const httpAuthenticationTypeSchema = z.enum(['none', 'bearer', 'header_token']);
+export const selectableAuthenticationSchema = httpAuthenticationTypeSchema.exclude(['header_token']);
+
+export const tokenFields = {
+  bearer: { name: 'bearer_token', schema: bearerTokenSchema, error: 'Enter a valid bearer token without spaces.' },
+  header_token: { name: 'header_token', schema: headerTokenSchema, error: 'Enter 1–4096 visible ASCII characters without spaces.' }
+} as const;
 
 export const httpsOriginSchema = z.string().trim().transform((value, context): string => {
   const hostname = originPattern.exec(value)?.[1]?.toLowerCase();
@@ -23,19 +31,33 @@ const metadata = z.strictObject({ origin: httpsOriginSchema, authentication_type
 const target = z.strictObject({
   target_id: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
   description: z.string().trim().min(1).max(256),
+  token_header: tokenHeaderSchema,
   authentication: metadata.nullable()
-});
+}).refine(({ token_header, authentication }) =>
+  !authentication || Boolean(token_header) === (authentication.authentication_type === 'header_token'));
 
 export const portableHttpAuthenticationSchema = z.strictObject({
   active_revision_id: revisionId,
   targets: z.array(target).max(16).refine((targets) => new Set(targets.map(({ target_id }) => target_id)).size === targets.length)
 });
 
-const updateScope = { expected_active_revision_id: revisionId, origin: httpsOriginSchema };
+const noAuthInput = z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('none') });
+const bearerInput = z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('bearer'), bearer_token: bearerTokenSchema });
+const headerInput = z.strictObject({ origin: httpsOriginSchema, authentication_type: z.literal('header_token'), header_token: headerTokenSchema });
+export const approvedHttpTargetSchema = z.discriminatedUnion('authentication_type', [noAuthInput, bearerInput, headerInput]);
+
+const revisionScope = { expected_active_revision_id: revisionId };
 export const portableHttpAuthenticationUpdateSchema = z.discriminatedUnion('authentication_type', [
-  z.strictObject({ ...updateScope, authentication_type: z.literal('none') }),
-  z.strictObject({ ...updateScope, authentication_type: z.literal('bearer'), bearer_token: bearerTokenSchema })
+  noAuthInput.extend(revisionScope), bearerInput.extend(revisionScope), headerInput.extend(revisionScope)
 ]);
+
+export function httpTargetInput(origin: string, type: HttpAuthenticationType, token: string): z.infer<typeof approvedHttpTargetSchema> {
+  switch (type) {
+    case 'none': return { origin, authentication_type: type };
+    case 'bearer': return { origin, authentication_type: type, bearer_token: token };
+    case 'header_token': return { origin, authentication_type: type, header_token: token };
+  }
+}
 
 export const portableHttpAuthenticationRemoveSchema = z.strictObject({ expected_active_revision_id: revisionId });
 

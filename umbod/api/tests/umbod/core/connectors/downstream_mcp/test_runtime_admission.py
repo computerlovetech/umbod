@@ -62,7 +62,7 @@ async def test_inmemory_runtime_resolves_only_explicit_complete_identity() -> No
     resolver: DownstreamRuntimeResolver = InMemoryDownstreamRuntimeResolver({identity(): shared})
     assert await resolver.resolve(identity()) == shared
     for changes in (
-        {"connector_kind": "openapi"}, {"connector_id": "other"},
+        {"connector_kind": "native"}, {"connector_id": "other"},
         {"capability_kind": "prompt"}, {"capability_key": "other"},
     ):
         with pytest.raises(DownstreamRuntimeUnavailable):
@@ -133,7 +133,7 @@ async def test_shared_runtime_checks_current_full_availability(stage: str) -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("changes", [
-    {"connector_kind": "openapi"}, {"connector_id": "other"},
+    {"connector_kind": "native"}, {"connector_id": "other"},
     {"capability_kind": "prompt"}, {"capability_key": "other"},
 ])
 async def test_shared_runtime_does_not_substitute_a_different_capability(changes: dict[str, str]) -> None:

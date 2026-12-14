@@ -38,13 +38,6 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
     ToolCatalogRecord,
 )
 from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
-from umbod.core.connectors.openapi.models import OpenApiMetadata
-from umbod.core.connectors.openapi.stores.schema import (
-    CONNECTOR_TABLE,
-    CURRENT_CATALOG_HEADER_TABLE,
-    ConnectorRecord,
-    CurrentCatalogHeaderRecord,
-)
 from umbod.core.groups.stores.schema import GROUP_TABLE, PermissionGroupRecord
 from umbod.core.persistence import Database, DatabaseSession, InsertCommand, Query, ReadSession, Table, TransactionMode
 from umbod.core.persistence.query import AllOf, AnyOf, Equals, Fields, OneOf
@@ -83,8 +76,6 @@ class OverviewCountingReadSession(CountingReadSession):
     ) -> Sequence[ResultT]:
         projections = {
             "connector_configurations": {"connector_id"},
-            "openapi_connectors": {"connector_id"},
-            "openapi_current_catalog_headers": {"connector_id", "operation_ids"},
             "downstream_mcp_connector_definitions": {"connector_id", "document"},
             "mcp_permission_groups": {"group_id"},
             "capability_activation_states": {"connector_kind", "connector_id", "capability_key"},
@@ -220,23 +211,13 @@ async def seed_inventory(database: Database, tool_count: int) -> None:
         await insert(session, CONNECTOR_CONFIGURATION_TABLE, ConnectorConfigurationRecord(
             connector_id="native", ciphertext="not decryptable", updated_at="now",
         ))
-        await insert(session, CONNECTOR_TABLE, ConnectorRecord(
-            connector_id="openapi", document="not a source document",
-        ))
-        await insert(session, CURRENT_CATALOG_HEADER_TABLE, CurrentCatalogHeaderRecord(
-            connector_id="openapi", catalog_id="current",
-            metadata=OpenApiMetadata(title="API", version="1", description="API"),
-            server_candidates=(), approved_hosts=(), selected_server_url="https://example.invalid",
-            operation_ids=tuple(f"tool_{index}" for index in range(tool_count)), imported_at="now",
-        ))
         await seed_shared(session, "shared", tool_count, "shared")
         await seed_shared(session, "personal", tool_count, "personal")
-        for connector_id in ("native", "openapi", "shared"):
+        for connector_id, connector_kind in (("native", "native"), ("shared", "downstream_mcp")):
             await insert(session, PUBLICATION_STATE_TABLE, PublicationStateRecord(
                 connector_id=connector_id, published=True, previously_published=True,
                 revision=1, updated_at="now",
             ))
-            connector_kind = {"native": "native", "openapi": "openapi", "shared": "downstream_mcp"}[connector_id]
             for index in range(tool_count):
                 await insert(session, CAPABILITY_ACTIVATION_STATE_TABLE, CapabilityActivationStateRecord(
                     connector_kind=connector_kind, connector_id=connector_id,
@@ -246,7 +227,7 @@ async def seed_inventory(database: Database, tool_count: int) -> None:
         for connector_kind, capability_kind, key in (
             ("native", "tool", "stale"),
             ("native", "prompt", "tool_0"),
-            ("openapi", "tool", "tool_0"),
+            ("native", "tool", "tool_0"),
         ):
             await insert(session, CAPABILITY_ACTIVATION_STATE_TABLE, CapabilityActivationStateRecord(
                 connector_kind=connector_kind, connector_id="shared", capability_kind=capability_kind,
@@ -268,16 +249,16 @@ async def test_fixed_connector_inventory_has_constant_reads_and_one_session(
 
     snapshot = await DatabaseOverviewReader(db, registry(("native",), tool_count)).read()
 
-    assert [family.kind for family in snapshot.breakdown] == ["catalog", "openapi", "mcp"]
+    assert [family.kind for family in snapshot.breakdown] == ["catalog", "mcp"]
     for family in snapshot.breakdown:
         assert family.tools == Available(status="available", value=ToolCounts(known=tool_count, enabled=tool_count))
         assert isinstance(family.connectors, Available)
         assert family.connectors.value.configured == 1
         assert family.connectors.value.published == 1
-    assert snapshot.breakdown[2].connectors.value.unhealthy == 1
+    assert snapshot.breakdown[1].connectors.value.unhealthy == 1
     assert snapshot.permission_groups == Available(status="available", value=2)
     assert counts.sessions == 1
-    assert len(counts.reads) == 9
+    assert len(counts.reads) == 7
     assert all(count == 1 for count in counts.reads.values())
     assert not counts.writes
     assert counts.schema_calls == 0
@@ -313,10 +294,10 @@ async def test_unknown_health_and_missing_catalog_do_not_invent_unhealthy_or_too
             connector_id="shared", document={"status": "unknown"},
         ))
     snapshot = await DatabaseOverviewReader(db, registry((), 0)).read()
-    assert snapshot.breakdown[2].connectors == Available(status="available", value=ConnectorCounts(
+    assert snapshot.breakdown[1].connectors == Available(status="available", value=ConnectorCounts(
         configured=1, published=0, unconfigured=0, draft=0, unpublished=1, unhealthy=0,
     ))
-    assert snapshot.breakdown[2].tools == Available(status="available", value=ToolCounts(known=0, enabled=0))
+    assert snapshot.breakdown[1].tools == Available(status="available", value=ToolCounts(known=0, enabled=0))
 
 
 @pytest.mark.parametrize(
@@ -334,46 +315,33 @@ async def test_publication_precedence_counts_published_and_previously_published_
 ) -> None:
     db, _ = database
     async with db.session(mode=TransactionMode.READ_WRITE) as session:
-        await insert(session, CONNECTOR_TABLE, ConnectorRecord(connector_id="openapi", document="unused"))
-        for connector_id in ("native", "openapi"):
-            await insert(session, PUBLICATION_STATE_TABLE, PublicationStateRecord(
-                connector_id=connector_id, published=published, previously_published=previous,
-                revision=1, updated_at="now",
-            ))
+        await insert(session, PUBLICATION_STATE_TABLE, PublicationStateRecord(
+            connector_id="native", published=published, previously_published=previous,
+            revision=1, updated_at="now",
+        ))
         if has_configuration:
             await insert(session, CONNECTOR_CONFIGURATION_TABLE, ConnectorConfigurationRecord(
                 connector_id="native", ciphertext="invalid ciphertext", updated_at="now",
             ))
-            await insert(session, CURRENT_CATALOG_HEADER_TABLE, CurrentCatalogHeaderRecord(
-                connector_id="openapi", catalog_id="current",
-                metadata=OpenApiMetadata(title="API", version="1", description="API"),
-                server_candidates=(), approved_hosts=(), selected_server_url="", operation_ids=(),
-                imported_at="now",
-            ))
     snapshot = await DatabaseOverviewReader(db, registry(("native",), 0)).read()
-    for family in snapshot.breakdown[:2]:
-        assert isinstance(family.connectors, Available)
-        actual = family.connectors.value
-        assert getattr(actual, expected_status) == 1
-        assert actual.configured == int(expected_status != "unconfigured")
-        assert sum((actual.published, actual.unpublished, actual.draft, actual.unconfigured)) == 1
+    family = snapshot.breakdown[0]
+    assert isinstance(family.connectors, Available)
+    actual = family.connectors.value
+    assert getattr(actual, expected_status) == 1
+    assert actual.configured == int(expected_status != "unconfigured")
+    assert sum((actual.published, actual.unpublished, actual.draft, actual.unconfigured)) == 1
 
 
-async def test_header_and_state_reads_are_bounded_by_connector_batches(
+async def test_configuration_and_state_reads_are_bounded_by_connector_batches(
     database: tuple[Database, QueryCounts],
 ) -> None:
     db, counts = database
     identifiers = tuple(f"connector-{index}" for index in range(201))
-    async with db.session(mode=TransactionMode.READ_WRITE) as session:
-        for connector_id in identifiers:
-            await insert(session, CONNECTOR_TABLE, ConnectorRecord(connector_id=connector_id, document="unused"))
     counts.reset()
 
     snapshot = await DatabaseOverviewReader(db, registry(identifiers, 0)).read()
 
     assert snapshot.breakdown[0].connectors.value.unconfigured == 201
-    assert snapshot.breakdown[1].connectors.value.unconfigured == 201
-    assert counts.reads["openapi_current_catalog_headers"] == 2
     assert counts.reads["connector_configurations"] == 2
     assert counts.reads["connector_publication_states"] == 2
     assert counts.reads["capability_activation_states"] == 2
@@ -391,7 +359,6 @@ async def test_activation_requires_exact_current_tool_and_connector_kind(
             ("native", "tool", "stale", "enabled"),
             ("native", "prompt", "tool_1", "enabled"),
             ("native", "resource", "tool_1", "enabled"),
-            ("openapi", "tool", "tool_1", "enabled"),
             ("downstream_mcp", "tool", "tool_1", "enabled"),
         ):
             await insert(session, CAPABILITY_ACTIVATION_STATE_TABLE, CapabilityActivationStateRecord(
@@ -428,9 +395,9 @@ async def test_shared_catalog_and_health_reads_batch_only_shared_definitions(
 
     snapshot = await DatabaseOverviewReader(db, registry((), 0)).read()
 
-    assert snapshot.breakdown[2].connectors.value.configured == 201
-    assert snapshot.breakdown[2].connectors.value.unhealthy == 201
-    assert snapshot.breakdown[2].tools == Available(status="available", value=ToolCounts(known=201, enabled=0))
+    assert snapshot.breakdown[1].connectors.value.configured == 201
+    assert snapshot.breakdown[1].connectors.value.unhealthy == 201
+    assert snapshot.breakdown[1].tools == Available(status="available", value=ToolCounts(known=201, enabled=0))
     for table_name in ("downstream_mcp_tool_catalogs", "downstream_mcp_connector_health"):
         reads = [(predicate, rows) for table, predicate, rows in counts.observations if table == table_name]
         assert len(reads) == counts.reads[table_name] == 2
@@ -462,7 +429,7 @@ async def test_dependent_plan_failure_propagates_without_partial_summary(
 
     completed = {table for table, _, _ in counts.observations}
     assert {
-        "openapi_current_catalog_headers", "downstream_mcp_tool_catalogs",
+        "downstream_mcp_tool_catalogs",
         "downstream_mcp_connector_health", "connector_publication_states",
     } <= completed
     assert counts.sessions == 1

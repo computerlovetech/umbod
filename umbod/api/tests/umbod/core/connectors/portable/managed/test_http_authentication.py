@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.configuration import PrefixedTestCipher, UnavailableConfigurationCipher
@@ -18,7 +18,7 @@ from umbod.core.connectors.portable.drafts.queries import revision_filter
 from umbod.core.connectors.portable.drafts.schema import REVISION_TABLE
 from umbod.core.connectors.portable.managed.deletion_store import DatabaseManagedConnectorDeletion
 from umbod.core.connectors.portable.managed.http_authentication import (
-    BearerPortableHttp, PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
+    BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthenticationError, PortableHttpAuthenticationErrorCode, PortableHttpAuthenticationKey,
     PortableHttpAuthorizationUnavailable, UnauthenticatedPortableHttp,
 )
 from umbod.core.connectors.portable.managed.http_authentication_store import DatabasePortableHttpAuthenticationStore
@@ -29,12 +29,12 @@ from umbod.core.connectors.portable.managed.pinned_source import PinnedPortableS
 from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE, MANAGED_HTTP_TARGET_TABLE,
-    ManagedActiveRevision, ManagedHttpAuthenticationRow, ManagedHttpTargetRow,
+    ManagedActiveRevision, ManagedHttpAuthenticationRow, ManagedHttpTargetKey, ManagedHttpTargetRow,
 )
 from umbod.core.connectors.portable.managed.store import DatabaseManagedConnectorStore
 from umbod.core.persistence import (
     AllFields, Database, DeleteQuery, InsertCommand, NoFilter, PersistenceDecodingError, PersistenceOperationError,
-    Query, ReadSession, TransactionMode, Unordered,
+    Query, ReadSession, TransactionMode, Unordered, UpsertCommand,
 )
 
 _SECRET = "test-portable-configuration-secret"
@@ -57,7 +57,7 @@ class ManagedHttpFixture:
         return PortableHttpAuthenticationKey(self.connector_id, self.receipt.revision_id, _TARGET)
 
 
-async def _prepare(database: Database) -> ManagedHttpFixture:
+async def _prepare(database: Database, token_header: str = "") -> ManagedHttpFixture:
     author = DraftAuthor("test-issuer", "test-admin")
     admin = AdministratorDraftAuthor(author)
     drafts = PortableConnectorDrafts(DatabaseDraftStore(database))
@@ -72,12 +72,69 @@ async def _prepare(database: Database) -> ManagedHttpFixture:
             configuration_schema_json='{"type":"object","properties":{},"additionalProperties":false}',
             tools=(PortableToolDescription(operation_name="probe", description="Probe", input_schema={}),),
             capability_description="Read issue data",
-            http_targets=(ManagedHttpTargetDeclaration(target_id=_TARGET, description="Read issues"),),
+            http_targets=(ManagedHttpTargetDeclaration(target_id=_TARGET, description="Read issues", token_header=token_header),),
         ),
         author,
     ))
     assert isinstance(managed, ManagedConnectorReceipt)
     return ManagedHttpFixture(database, managed.connector_id, admin, receipt)
+
+
+@pytest.mark.parametrize("value", ["", "a b", "a\t", "a\r\n", "a\x00", "\x7f", "é", "x" * 4097])
+def test_header_token_rejects_non_visible_ascii_or_invalid_lengths(value: str) -> None:
+    with pytest.raises(ValidationError):
+        HeaderTokenPortableHttp(origin=_AUTHENTICATION.origin, authentication_type="header_token", header_token=SecretStr(value))
+
+
+@pytest.mark.asyncio
+async def test_header_tokens_are_bound_to_the_declared_header_and_version() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database, "X-API-Key")
+    store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+    token = SecretStr("!~:" + "a" * 4093)
+    await store.put(fixture.key, HeaderTokenPortableHttp(
+        origin=_AUTHENTICATION.origin, authentication_type="header_token", header_token=token,
+    ))
+
+    saved = await store.read(fixture.connector_id)
+    version = saved.configured[_TARGET].version
+    assert saved.ready
+    assert await store.header_token_for(fixture.key, version, "X-API-Key") == token
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await store.header_token_for(fixture.key, version, "X-Other")
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await store.header_token_for(fixture.key, uuid4(), "X-API-Key")
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await store.bearer_token_for(fixture.key, version)
+    unavailable = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher("other"), bearer_encryption_available=True)
+    assert not (await unavailable.read(fixture.connector_id)).ready
+    revisions = {str(fixture.connector_id): str(saved.active_revision_id)}
+    async with runtime.database.read_session() as session:
+        assert await store.configured_connectors(session, revisions) == revisions.keys()
+        assert not await unavailable.configured_connectors(session, revisions)
+        row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+    assert token.get_secret_value() not in row.encrypted_bearer_token
+
+
+@pytest.mark.asyncio
+async def test_header_token_is_unavailable_after_stored_origin_changes() -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    fixture = await _prepare(runtime.database, "X-API-Key")
+    store = DatabasePortableHttpAuthenticationStore(runtime.database, AuthenticatedTextCipher(_SECRET), bearer_encryption_available=True)
+    await store.put(fixture.key, HeaderTokenPortableHttp(
+        origin=_AUTHENTICATION.origin, authentication_type="header_token", header_token=SecretStr(_TOKEN),
+    ))
+    async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        row, = await session.find_many(MANAGED_HTTP_AUTHENTICATION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+        key = ManagedHttpTargetKey(connector_id=row.connector_id, revision_id=row.revision_id, target_id=row.target_id)
+        await session.upsert(MANAGED_HTTP_AUTHENTICATION_TABLE, UpsertCommand(
+            key=key, row=row.model_copy(update={"origin": "https://other.example"}),
+        ))
+    assert not (await store.read(fixture.connector_id)).ready
+    with pytest.raises(PortableHttpAuthorizationUnavailable):
+        await store.header_token_for(fixture.key, UUID(row.version), "X-API-Key")
 
 
 @pytest.mark.asyncio

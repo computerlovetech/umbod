@@ -18,7 +18,7 @@ def test_identity_is_stable_across_display_renames_and_aliases() -> None:
 
 
 @pytest.mark.parametrize('other', [
-    connector('id-b'), connector('id-a', kind='openapi'),
+    connector('id-b'), connector('id-a', kind='downstream_mcp'),
     connector('id-a', capability='write'), connector('id-a' + 'x' * 300),
     BuiltinUsageToolTarget(kind='builtin', registered_name='read'),
 ])

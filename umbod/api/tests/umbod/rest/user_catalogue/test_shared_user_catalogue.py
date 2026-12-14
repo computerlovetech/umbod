@@ -1,10 +1,20 @@
 import pytest
+from fastapi import FastAPI
+from starlette.routing import Mount
+
+from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
+from umbod.rest.user_catalogue.dependencies import get_personal_catalogue_store_supplier
 
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
 from tests.umbod.rest.connectors.downstream_mcp.test_routes_acceptance import (
     _downstream_client_with_tool, connector_availability as connector_availability,
 )
+
+
+class ForbiddenPersonalCatalogueStoreSupplier:
+    async def create(self) -> DownstreamMcpStores:
+        raise AssertionError("Personal dependencies must remain unresolved")
 
 
 @pytest.mark.parametrize(("icon_src", "expected_icon"), [
@@ -15,13 +25,16 @@ from tests.umbod.rest.connectors.downstream_mcp.test_routes_acceptance import (
     ("file:///tmp/logo.png", {}),
 ])
 def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation(
-    icon_src: str, expected_icon: dict[str, str],
+    icon_src: str, expected_icon: dict[str, str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     icons = (
         DiscoveredServerIcon(src=icon_src),
         DiscoveredServerIcon(src="https://icons.example.test/alternate.png"),
     ) if icon_src else ()
     client, connector_id = _downstream_client_with_tool(icons)
+    assert isinstance(client.app, FastAPI)
+    app = next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/me")
+    monkeypatch.setitem(app.dependency_overrides, get_personal_catalogue_store_supplier, ForbiddenPersonalCatalogueStoreSupplier)
     with client:
         url = f"/api/admin/connectors/mcp/{connector_id}"
         client.put(url + "/publication").raise_for_status()
@@ -39,6 +52,9 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
         }]})
         response = client.get("/api/me/catalogue")
         assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json()["personal_enabled"] is False
+        assert client.get("/api/me/connectors/mcp").status_code == 404
         if expected_icon:
             assert client.get(url).json()["icon_url"] == expected_icon["icon_url"]
         assert response.json()["connectors"] == [{

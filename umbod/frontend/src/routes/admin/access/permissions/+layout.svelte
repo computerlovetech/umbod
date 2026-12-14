@@ -23,7 +23,7 @@
   const api = adminApi();
   const state = new GroupPermissionsWorkspaceState(
     () => data.permissionGroups, new BrowserGroupPermissionsLoader(), new BrowserGroupPermissionsSaver(),
-    () => route.initialTarget, api.namespaces, new SkillGrantsState(api.skillGrants, api.skillSources),
+    api.namespaces, new SkillGrantsState(api.skillGrants, api.skillSources),
     untrack(() => route.requestedGroupId), updateGroupLink
   );
   setGroupPermissionsWorkspace(state);
@@ -37,7 +37,7 @@
   onDestroy(state.dispose);
 </script>
 
-<GroupPermissionsPage activeTab={route.activeTab} selectedGroupId={state.selectedGroupId} target={route.initialTarget} description={route.description} backHref={route.backHref}>
+<GroupPermissionsPage activeTab={route.activeTab} selectedGroupId={state.selectedGroupId} description={route.description}>
   <GroupPermissionsWorkspace {state}>
     {@render children()}
   </GroupPermissionsWorkspace>

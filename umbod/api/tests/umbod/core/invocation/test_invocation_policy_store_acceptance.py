@@ -25,7 +25,7 @@ async def policy_store(request: pytest.FixtureRequest) -> ConnectorInvocationPol
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('connector_kind', ['native', 'openapi', 'downstream_mcp'])
+@pytest.mark.parametrize('connector_kind', ['native', 'portable', 'downstream_mcp'])
 async def test_compare_and_set_contract_is_atomic_for_every_connector_kind(
     connector_kind: ConnectorKind, policy_store: ConnectorInvocationPolicyStore,
 ) -> None:
@@ -50,7 +50,7 @@ async def test_compare_and_set_contract_is_atomic_for_every_connector_kind(
     assert tuple((record.mode if record is not None else None for record in persisted)) == ('ask', None)
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('connector_kind', ['native', 'openapi', 'downstream_mcp'])
+@pytest.mark.parametrize('connector_kind', ['native', 'portable', 'downstream_mcp'])
 async def test_connector_deletion_removes_only_matching_policy_rows(connector_kind: ConnectorKind) -> None:
     database = create_inmemory_runtime().database
     await database.ensure_schema((CONNECTOR_INVOCATION_POLICY_TABLE,))

@@ -9,8 +9,8 @@ import anyio
 import pytest
 from pydantic import SecretStr
 from umbod_sdk.connectors.api.http import (
+    HttpJsonRequest,
     HttpPolicyDenied,
-    HttpPostRequest,
     HttpRequest,
     HttpRequestBoundary,
     HttpTransport,
@@ -21,6 +21,7 @@ from umbod.core.connectors.http_authorization import (
     NoTrustedAuthorization,
     TrustedAuthorization,
     TrustedBearerAuthorization,
+    TrustedHeaderAuthorization,
 )
 from umbod.core.connectors.portable import PortableHttpAccess
 from umbod.infrastructure.portable_connectors.https import BoundPortableHttpsTransport, PortableHttpsDestination
@@ -150,15 +151,17 @@ async def test_revocation_discovered_after_tls_prevents_request_write(network: C
     assert writer.aborted
 
 
+@pytest.mark.parametrize("method", ["GET", "DELETE", "HEAD"])
 @pytest.mark.asyncio
-async def test_get_uses_bound_host_and_one_vetted_ip_with_verified_tls(
-    transport: HttpTransport, network: ControlledNetwork, monkeypatch: pytest.MonkeyPatch,
+async def test_bodyless_requests_use_bound_host_and_one_vetted_ip_with_verified_tls(
+    method: str, transport: HttpTransport, network: ControlledNetwork, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.test:8080")
     network.answers = (_PUBLIC_IPV6, _PUBLIC_IPV4)
-    response = await transport.send(HttpRequest("api", "GET", ("a;b@c", "🌐"), (("q", "a&b"), ("q", "#+%")), "json"))
+    mode = "status" if method == "HEAD" else "json"
+    response = await transport.send(HttpRequest("api", method, ("a;b@c", "🌐"), (("q", "a&b"), ("q", "#+%")), mode))
 
-    assert response == RawHttpResponse(200, b"{}")
+    assert response == RawHttpResponse(200, b"" if method == "HEAD" else b"{}")
     assert network.lookups == [(_HOST + ".", 443, socket.SOCK_STREAM)]
     [attempt] = network.attempts
     assert (attempt.address, attempt.port, attempt.hostname) == (_PUBLIC_IPV6, 443, _HOST)
@@ -166,7 +169,7 @@ async def test_get_uses_bound_host_and_one_vetted_ip_with_verified_tls(
     assert attempt.tls.check_hostname and attempt.tls.verify_mode == ssl.CERT_REQUIRED
     [writer] = network.writers
     assert writer.writes == [
-        b"GET /a%3Bb%40c/%F0%9F%8C%90?q=a%26b&q=%23%2B%25 HTTP/1.1\r\n"
+        method.encode("ascii") + b" /a%3Bb%40c/%F0%9F%8C%90?q=a%26b&q=%23%2B%25 HTTP/1.1\r\n"
         b"Host: api.example.test\r\nAuthorization: Bearer host-only-token\r\n"
         b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
     ]
@@ -213,24 +216,21 @@ async def test_monty_receives_neither_host_authentication_nor_upstream_headers(
         assert writer.aborted
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH"])
 @pytest.mark.asyncio
-async def test_post_writes_json_with_byte_length_and_host_authorization(
-    transport: HttpTransport, network: ControlledNetwork,
+async def test_json_request_writes_byte_length_and_host_authorization(
+    method: str, transport: HttpTransport, network: ControlledNetwork,
 ) -> None:
-    boundary = HttpRequestBoundary(targets={"api": "service"}, transport=transport)
     body = '{"name":"café"}'.encode("utf-8")
+    request = HttpJsonRequest("api", method, ("records", "café"), (("tag", "a&b"), ("tag", "#")), "status", body)
 
-    assert await boundary.dispatch({
-        "target": "api", "method": "POST", "path": ["records", "café"],
-        "query": [["tag", "a&b"], ["tag", "#"]], "response_mode": "status",
-        "json_body": {"name": "café"}, "request_schema": {"type": "object"},
-    }) == {"status": 200, "body": {"kind": "no_content"}}
+    assert await transport.send(request) == RawHttpResponse(200, b"")
     assert network.lookups == [(_HOST + ".", 443, socket.SOCK_STREAM)]
     [attempt] = network.attempts
     assert (attempt.address, attempt.port, attempt.hostname) == (_PUBLIC_IPV4, 443, _HOST)
     [writer] = network.writers
     assert b"".join(writer.writes) == (
-        b"POST /records/caf%C3%A9?tag=a%26b&tag=%23 HTTP/1.1\r\n"
+        method.encode("ascii") + b" /records/caf%C3%A9?tag=a%26b&tag=%23 HTTP/1.1\r\n"
         b"Host: api.example.test\r\nAuthorization: Bearer host-only-token\r\n"
         b"Accept-Encoding: identity\r\nConnection: close\r\n"
         b"Content-Type: application/json\r\nContent-Length: 16\r\n\r\n" + body
@@ -238,13 +238,91 @@ async def test_post_writes_json_with_byte_length_and_host_authorization(
     assert writer.aborted
 
 
+@pytest.mark.asyncio
+async def test_mapped_token_is_injected_only_on_the_wire(network: ControlledNetwork) -> None:
+    async def authorize_header() -> TrustedHeaderAuthorization:
+        return TrustedHeaderAuthorization(header_name="X-API-Key", token=SecretStr(_CREDENTIAL))
+
+    transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, authorize_header)})
+    boundary = HttpRequestBoundary(targets={"api": "List records"}, transport=transport, operations={
+        "list": {"target": "api", "method": "GET", "path": ["records"], "headers": {
+            "X-API-Key": {"source": "token"}, "X-Version": {"type": "string", "const": "v1"},
+            "X-Request-ID": {"type": "string"},
+        }, "response_schema": {"type": "string"}},
+    })
+    request = {"operation": "list", "path": {}, "query": {}, "headers": {"X-Request-ID": "abc"}}
+    body = b'"host-only-\\u0074oken"'
+    network.response = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+    assert await boundary.dispatch(request) == {"error": "transport_error"}
+    [writer] = network.writers
+    [wire] = writer.writes
+    assert b"X-API-Key: host-only-token\r\n" in wire
+    assert b"X-Version: v1\r\n" in wire
+    assert b"X-Request-ID: abc\r\n" in wire
+    assert b"Authorization:" not in wire
+
+
+@pytest.mark.asyncio
+async def test_header_token_echo_check_does_not_match_json_syntax(network: ControlledNetwork) -> None:
+    async def authorize_header() -> TrustedHeaderAuthorization:
+        return TrustedHeaderAuthorization(header_name="X-API-Key", token=SecretStr('"'))
+
+    transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, authorize_header)})
+    request = HttpRequest("api", "GET", (), (), "json", token_header="X-API-Key")
+    body = b'{"value":true}'
+    network.response = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+    assert await transport.send(request) == RawHttpResponse(200, body)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["", "X-Other"])
+async def test_transport_refuses_mismatched_mapped_credentials(name: str, network: ControlledNetwork) -> None:
+    async def authorize_header() -> TrustedHeaderAuthorization:
+        return TrustedHeaderAuthorization(header_name="X-API-Key", token=SecretStr(_CREDENTIAL))
+
+    transport = BoundPortableHttpsTransport({"api": PortableHttpsDestination(_HOST, authorize_header)})
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(HttpRequest("api", "GET", (), (), "status", token_header=name))
+    assert not network.writers[0].writes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [
+    (("hOsT", "invalid"),), (("Authorization", "invalid"),), (("X-Test", "a\r\nb"),),
+    (("X-Version", "v1"), ("x-version", "v2")), (("X-API-Key", "invalid"),),
+])
+async def test_transport_denies_invalid_headers_before_dns(
+    headers: tuple[tuple[str, str], ...], network: ControlledNetwork, transport: HttpTransport,
+) -> None:
+    with pytest.raises(HttpPolicyDenied):
+        await transport.send(HttpRequest("api", "GET", (), (), "status", headers=headers))
+    assert not network.lookups
+
+
+class DerivedRequest(HttpRequest):
+    pass
+
+
+class DerivedJsonRequest(HttpJsonRequest):
+    pass
+
+
 @pytest.mark.parametrize("request_value", [
     HttpRequest("missing", "GET", (), (), "status"),
     HttpRequest("api", "POST", (), (), "status"),
-    HttpPostRequest("api", "GET", (), (), "status", b"{}"),
-    HttpPostRequest("api", "PATCH", (), (), "status", b"{}"),
-    HttpPostRequest("api", "POST", (), (), "status", b""),
-    HttpPostRequest("api", "POST", (), (), "status", b'"' + b"x" * (1048576 - 1) + b'"'),
+    HttpRequest("api", "PUT", (), (), "status"),
+    HttpRequest("api", "PATCH", (), (), "status"),
+    HttpRequest("api", "HEAD", (), (), "json"),
+    HttpRequest("api", "OPTIONS", (), (), "status"),
+    HttpJsonRequest("api", "GET", (), (), "status", b"{}"),
+    HttpJsonRequest("api", "DELETE", (), (), "status", b"{}"),
+    HttpJsonRequest("api", "HEAD", (), (), "status", b"{}"),
+    HttpJsonRequest("api", "OPTIONS", (), (), "status", b"{}"),
+    DerivedRequest("api", "DELETE", (), (), "status"),
+    DerivedJsonRequest("api", "PUT", (), (), "status", b"{}"),
+    HttpJsonRequest("api", "PATCH", (), (), "status", cast(bytes, bytearray(b"{}"))),
+    HttpJsonRequest("api", "POST", (), (), "status", b""),
+    HttpJsonRequest("api", "POST", (), (), "status", b'"' + b"x" * (1048576 - 1) + b'"'),
     HttpRequest("api", "GET", ("..",), (), "status"),
     HttpRequest("api", "GET", ("embedded/slash",), (), "status"),
     HttpRequest("api", "GET", ("literal%",), (), "status"),
@@ -256,9 +334,11 @@ async def test_post_writes_json_with_byte_length_and_host_authorization(
     HttpRequest("api", "GET", ("\ud800",), (), "status"),
     HttpRequest("api", "GET", (), (("q", "\ud800"),), "status"),
     HttpRequest("api", "GET", (), (), "unsupported"),
-    HttpPostRequest("api", "POST", ("invalid/path",), (), "status", b"{}"),
+    HttpJsonRequest("api", "POST", ("invalid/path",), (), "status", b"{}"),
 ], ids=[
-    "missing-target", "post-without-post-shape", "get-with-post-shape", "unsupported-method",
+    "missing-target", "post-without-body", "put-without-body", "patch-without-body", "head-json-response",
+    "unsupported-bodyless-method", "get-with-body", "delete-with-body", "head-with-body", "unsupported-json-method",
+    "derived-request", "derived-json-request", "mutable-body",
     "empty-post-body", "oversized-post-body", "dot-segment", "embedded-slash", "literal-percent",
     "oversized-utf8-path", "oversized-encoded-query", "too-many-query-pairs", "empty-query-key", "malformed-query-pair",
     "unencodable-path", "unencodable-query", "unsupported-response-mode", "invalid-post-path",
@@ -358,7 +438,7 @@ async def test_chunked_identity_response_at_body_limit_is_received(
 
 @pytest.mark.parametrize("request_value", [
     HttpRequest("api", "GET", (), (), "json"),
-    HttpPostRequest("api", "POST", (), (), "json", b"{}"),
+    HttpJsonRequest("api", "POST", (), (), "json", b"{}"),
 ], ids=["get", "post"])
 @pytest.mark.asyncio
 async def test_connection_failure_is_sanitized_and_never_retried(
@@ -381,7 +461,7 @@ async def test_post_is_not_retried_after_request_was_written(
     network.response = b""
 
     with pytest.raises(RuntimeError, match=r"^Portable HTTPS request failed$"):
-        await transport.send(HttpPostRequest("api", "POST", (), (), "status", b"{}"))
+        await transport.send(HttpJsonRequest("api", "POST", (), (), "status", b"{}"))
 
     assert len(network.attempts) == 1
     [writer] = network.writers

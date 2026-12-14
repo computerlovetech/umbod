@@ -23,7 +23,6 @@ from umbod.core.connectors.downstream_mcp.stores import (
     ReplaceToolCatalog,
     SaveConnectorDefinition,
 )
-from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, PortableConnectorDrafts
 from umbod.core.connectors.portable.drafts.schema import DRAFT_TABLE, SHARED_DRAFT_TABLE
@@ -102,11 +101,10 @@ def test_empty_assignable_inventory_does_not_read_publication_or_activation(
 
     assert targets.model_dump() == {"connectors": [], "capabilities": []}
     assert counts.reads == Counter({
-        CONNECTOR_TABLE.name: 1,
         CONNECTOR_DEFINITION_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 3
+    assert counts.sessions == 2
 
 
 def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_reads(
@@ -134,13 +132,12 @@ def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_re
         "capabilities": [],
     }
     assert counts.reads == Counter({
-        CONNECTOR_TABLE.name: 1,
         CONNECTOR_DEFINITION_TABLE.name: 1,
         TOOL_CATALOG_TABLE.name: 2,
         PUBLICATION_STATE_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 6
+    assert counts.sessions == 5
 
     client.portal.call(withdraw_personal_publication, factories, connector_ids[0])
 
@@ -189,7 +186,7 @@ def test_activation_snapshot_distinguishes_capability_kinds_with_the_same_key(
     }
     assert counts.reads[PUBLICATION_STATE_TABLE.name] == 1
     assert counts.reads[CAPABILITY_ACTIVATION_STATE_TABLE.name] == 1
-    assert counts.sessions == 5
+    assert counts.sessions == 4
 
 
 def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
@@ -221,14 +218,13 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
         ],
     }
     assert counts.reads == Counter({
-        CONNECTOR_TABLE.name: 1,
         CONNECTOR_DEFINITION_TABLE.name: 1,
         TOOL_CATALOG_TABLE.name: 2,
         PUBLICATION_STATE_TABLE.name: 1,
         CAPABILITY_ACTIVATION_STATE_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 6
+    assert counts.sessions == 5
 
 
 def test_portable_tools_are_assignable_without_reading_publication_or_activation(
@@ -267,7 +263,7 @@ def test_portable_tools_are_assignable_without_reading_publication_or_activation
         ],
     }
     assert counts.reads == Counter({
-        CONNECTOR_TABLE.name: 1, CONNECTOR_DEFINITION_TABLE.name: 1,
+        CONNECTOR_DEFINITION_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1, MANAGED_TOOL_CATALOG_TABLE.name: 1,
         DRAFT_TABLE.name: 1, SHARED_DRAFT_TABLE.name: 1,
     })

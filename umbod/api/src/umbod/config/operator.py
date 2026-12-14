@@ -151,25 +151,6 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         default="",
         validation_alias="UMBOD_ROOT_SECRET",
     )
-    openapi_json_import_max_bytes: int = Field(
-        default=defaults.OPENAPI_JSON_IMPORT_MAX_BYTES,
-        gt=0,
-    )
-    openapi_url_retrieval_timeout_seconds: float = Field(
-        default=defaults.OPENAPI_URL_RETRIEVAL_TIMEOUT_SECONDS, gt=0
-    )
-    openapi_execution_connect_timeout_seconds: float = Field(
-        default=defaults.OPENAPI_EXECUTION_CONNECT_TIMEOUT_SECONDS, gt=0
-    )
-    openapi_execution_read_timeout_seconds: float = Field(
-        default=defaults.OPENAPI_EXECUTION_READ_TIMEOUT_SECONDS, gt=0
-    )
-    openapi_execution_write_timeout_seconds: float = Field(
-        default=defaults.OPENAPI_EXECUTION_WRITE_TIMEOUT_SECONDS, gt=0
-    )
-    openapi_execution_pool_timeout_seconds: float = Field(
-        default=defaults.OPENAPI_EXECUTION_POOL_TIMEOUT_SECONDS, gt=0
-    )
     cors_origins: Annotated[Optional[list[str]], NoDecode] = Field(
         default=None,
         validation_alias="UMBOD_CORS_ORIGINS",

@@ -7,7 +7,7 @@ describe('submission feedback ownership', () => {
     state.replace({ status: 'failed', values: { host: 'billing.example.test' } }, { route: '/admin/connectors', connectorId: 'billing' });
     expect(state.forOwner({ route: '/admin/connectors', connectorId: 'billing' })).toMatchObject({ status: 'failed' });
     expect(state.forOwner({ route: '/admin/connectors', connectorId: 'other' })).toBeNull();
-    expect(state.forOwner({ route: '/admin/openapi-connectors', connectorId: 'billing' })).toBeNull();
+    expect(state.forOwner({ route: '/admin/downstream-mcp-connectors', connectorId: 'billing' })).toBeNull();
   });
   test('clears feedback when the navigation location changes', () => {
     const state = new OperationState();

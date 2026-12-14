@@ -63,11 +63,11 @@ def _initial_records(connector_id: str) -> Records:
             updated_at="2026-01-02T03:04:05.123456+00:00",
         ),
         ConnectorInvocationPolicyRow(
-            connector_kind="openapi", connector_id=connector_id,
+            connector_kind="native", connector_id=connector_id,
             operation_name="shared-operation", mode="ask", revision=1,
         ),
         CapabilityDescriptionOverrideRecord(
-            connector_id=connector_id, connector_kind="openapi", state="overridden",
+            connector_id=connector_id, connector_kind="native", state="overridden",
             description='Initial 雪\n"quoted" \\path', revision=1,
         ),
     )
@@ -191,8 +191,8 @@ async def test_sqlite_configuration_record_updates_survive_runtime_recreation(
         for row in (neighbor[1], updated[1])
     ]
     assert raw_descriptions == [
-        (neighbor[2].connector_id, "openapi", "overridden", neighbor[2].description, "text", 1, "integer"),
-        ("target", "openapi", state, description if state == "overridden" else None,
+        (neighbor[2].connector_id, "native", "overridden", neighbor[2].description, "text", 1, "integer"),
+        ("target", "native", state, description if state == "overridden" else None,
          "text" if state == "overridden" else "null", 2, "integer"),
     ]
     database_bytes = path.read_bytes()

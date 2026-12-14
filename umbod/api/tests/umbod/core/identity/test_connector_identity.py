@@ -15,7 +15,7 @@ class StaticIdentitySource:
         return self._identities
 
 
-@pytest.mark.parametrize("existing_type", ["built_in", "openapi", "downstream_mcp"])
+@pytest.mark.parametrize("existing_type", ["built_in", "portable", "downstream_mcp"])
 @pytest.mark.asyncio
 async def test_cross_type_connector_id_conflict_is_rejected(existing_type: str) -> None:
     catalog = AggregateConnectorIdentityCatalog(

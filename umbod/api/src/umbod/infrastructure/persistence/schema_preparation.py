@@ -39,12 +39,6 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
     CONNECTOR_HEALTH_TABLE,
     TOOL_CATALOG_TABLE,
 )
-from umbod.core.connectors.openapi.stores import (
-    CATALOG_OPERATION_TABLE,
-    CATALOG_SOURCE_TABLE,
-    CONNECTOR_TABLE,
-    CURRENT_CATALOG_HEADER_TABLE,
-)
 from umbod.core.connectors.portable.drafts.schema import PORTABLE_CONNECTOR_DRAFT_TABLES
 from umbod.core.connectors.portable.managed.schema import PORTABLE_MANAGED_CONNECTOR_TABLES
 from umbod.core.connectors.downstream_setup_schema import SETUPS as DOWNSTREAM_MCP_SETUPS
@@ -117,10 +111,6 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     CONNECTOR_PERMISSION_TABLE,
     CAPABILITY_PERMISSION_TABLE,
     CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
-    CONNECTOR_TABLE,
-    CURRENT_CATALOG_HEADER_TABLE,
-    CATALOG_SOURCE_TABLE,
-    CATALOG_OPERATION_TABLE,
     CONNECTOR_DEFINITION_TABLE,
     CONNECTOR_CREDENTIAL_TABLE,
     PERSONAL_CONNECTION_TABLE,

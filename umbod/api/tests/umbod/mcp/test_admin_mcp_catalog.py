@@ -10,7 +10,6 @@ from umbod.core.administrator.connector_configuration.catalog import ConnectorCo
 from umbod.core.capabilities import CapabilityIdentity
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.registry.inmemory import InMemoryConnectorRegistry
-from umbod.core.connectors.openapi.stores import OpenApiConnectorStore
 from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate,
     DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, ToolCatalogSnapshot,
@@ -51,7 +50,6 @@ async def test_administrator_catalog_includes_unavailable_registered_native_capa
     )
     catalog: ConnectorConfigurationCatalog = AdministratorConfigurationCatalog(
         lambda: registry,
-        create_autospec(OpenApiConnectorStore),
         create_autospec(ConnectorDefinitionStore),
         create_autospec(ToolCatalogStore),
     )
@@ -98,7 +96,7 @@ async def test_administrator_catalog_reads_only_requested_persisted_downstream_s
         )))
     stores = await create_downstream_mcp_stores("test-secret", runtime.database)
     catalog: ConnectorConfigurationCatalog = AdministratorConfigurationCatalog(
-        lambda: InMemoryConnectorRegistry([], []), create_autospec(OpenApiConnectorStore),
+        lambda: InMemoryConnectorRegistry([], []),
         stores.definitions, stores.catalogs,
     )
     connector = ConnectorReference(connector_kind="downstream_mcp", connector_id="inventory")

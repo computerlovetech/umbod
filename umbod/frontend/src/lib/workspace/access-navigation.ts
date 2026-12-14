@@ -1,6 +1,5 @@
 import { resolve } from '$app/paths';
 import type { ResolvedPathname } from '$app/types';
-import type { GroupPermissionsInitialTarget } from '#lib/admin/group-permissions.js';
 
 const access = '/admin/access';
 const permissions = `${access}/permissions`;
@@ -37,11 +36,6 @@ export function permissionGroupHref(tab: GroupPermissionsTab, location: URL, gro
   return resolve(`admin/access/permissions/${tab}?${query}${location.hash}`);
 }
 
-export function permissionEditorHref(tab: GroupPermissionsTab, groupId: string | null = null, target: GroupPermissionsInitialTarget | null = null): PermissionEditorPath | `${PermissionEditorPath}?${string}` {
-  const parameters: string[] = [];
-  if (groupId !== null) parameters.push(`group=${encodeURIComponent(groupId)}`);
-  if (tab === 'connectors' && target !== null) {
-    parameters.push(`connector=${encodeURIComponent(target.connectorId)}`, `operation=${encodeURIComponent(target.operationId)}`);
-  }
-  return parameters.length ? `${accessPaths[tab]}?${parameters.join('&')}` : accessPaths[tab];
+export function permissionEditorHref(tab: GroupPermissionsTab, groupId: string | null = null): PermissionEditorPath | `${PermissionEditorPath}?${string}` {
+  return groupId === null ? accessPaths[tab] : `${accessPaths[tab]}?group=${encodeURIComponent(groupId)}`;
 }

@@ -7,7 +7,7 @@ from .models import GroupMembership
 
 class LegacyGroupClaimPolicy(Enum):
     RUNTIME = auto()
-    OPENAPI = auto()
+    LOCAL_TEST = auto()
     PERSONAL = auto()
 
 
@@ -18,15 +18,15 @@ def resolve_legacy_group_membership(
     match policy:
         case LegacyGroupClaimPolicy.RUNTIME:
             return _group_membership_from_values(values)
-        case LegacyGroupClaimPolicy.OPENAPI:
-            return _group_membership_from_values(_openapi_group_values(value) for value in values)
+        case LegacyGroupClaimPolicy.LOCAL_TEST:
+            return _group_membership_from_values(_local_test_group_values(value) for value in values)
         case LegacyGroupClaimPolicy.PERSONAL:
             groups = {group for value in values for group in validated_group_claim_values(value)}
             return GroupMembership(group_ids=tuple(sorted(groups)))
     assert_never(policy)
 
 
-def _openapi_group_values(value: object) -> tuple[str, ...]:
+def _local_test_group_values(value: object) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,) if value else ()
     if isinstance(value, (list, tuple)):

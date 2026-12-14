@@ -56,18 +56,4 @@ describe('persistent group permissions layout', () => {
       '/admin/access/permissions/connectors', '/admin/access/permissions/skills', '/admin/access/permissions/filesystem'
     ]);
   });
-
-  test('keeps validated targeting on the connector link and leaves the other links group-only', (): void => {
-    const document = renderPermissions('connectors', '?operation=read%20details&connector=billing%2Freports&group=admin');
-    const backLink = document.querySelector('section[aria-labelledby="group-permissions-title"] a[href="/admin/openapi-connectors/billing%2Freports"]');
-    const heading = document.getElementById('group-permissions-title');
-    expect(backLink?.textContent).toContain('Back to OpenAPI connector');
-    const following = document.defaultView!.Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(backLink && heading && (backLink.compareDocumentPosition(heading) & following)).toBe(following);
-    expect([...document.querySelectorAll('nav a')].map((link) => link.getAttribute('href'))).toEqual([
-      '/admin/access/permissions/connectors?group=admin&connector=billing%2Freports&operation=read%20details',
-      '/admin/access/permissions/skills?group=admin',
-      '/admin/access/permissions/filesystem?group=admin'
-    ]);
-  });
 });

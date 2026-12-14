@@ -18,7 +18,7 @@ def _caller(user_id: str) -> ApprovalCallerBinding:
 
 def _invocation(arguments: Mapping[str, object] | None = None) -> ConnectorInvocation:
     return ConnectorInvocation.create(
-        connector_kind="openapi",
+        connector_kind="native",
         connector_id="payments",
         operation_name="create_payment",
         public_tool_name="payments_create_payment",

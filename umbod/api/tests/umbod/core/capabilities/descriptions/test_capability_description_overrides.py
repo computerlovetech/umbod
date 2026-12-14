@@ -23,7 +23,6 @@ from umbod.core.capabilities.descriptions import CapabilityDescriptionOverrideRe
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionFound, ConnectorDefinitionStore, ConnectorIdQuery
 from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
-from umbod.core.connectors.openapi.management.models import OpenApiConnector
 from umbod.proxies import Model
 
 @pytest_asyncio.fixture
@@ -72,12 +71,12 @@ async def test_stale_set_and_clear_are_rejected(store: ConnectorCapabilityDescri
 async def test_connector_kind_mismatch_is_rejected(store: ConnectorCapabilityDescriptionOverrideStore) -> None:
     await store.set(SetCapabilityDescriptionOverride(key=_key(), description='first', expected_revision=0))
     with pytest.raises(ConnectorKindMismatchError):
-        await store.get(_key('openapi'))
+        await store.get(_key('downstream_mcp'))
 
 @pytest.mark.asyncio
 async def test_batch_lookup_preserves_missing_and_persisted_states(store: ConnectorCapabilityDescriptionOverrideStore) -> None:
     await store.set(SetCapabilityDescriptionOverride(key=_key(), description='first', expected_revision=0))
-    missing = _connector_key('openapi', 'other')
+    missing = _connector_key('downstream_mcp', 'other')
     assert await store.get_many((_key(), missing)) == (OverriddenCapabilityDescription(key=_key(), description='first', revision=1), SystemCapabilityDescription(key=missing, revision=0))
 
 @pytest.mark.parametrize('description', ['', '   ', 'a' * 301, 'bad\ntext'])
@@ -127,24 +126,6 @@ class _DownstreamStore:
         definition = NoAuthConnectorDefinition(connector_id='downstream-id', display_name='Downstream', capability_description='downstream base', endpoint_url='https://example.com/mcp', public_path='/mcp/proxies/downstream-id')
         return ConnectorDefinitionFound(definition=definition)
 
-class _OpenApiReader:
-
-    async def get_connector(self, connector_id: str) -> OpenApiConnector:
-        if connector_id != 'openapi-id':
-            raise KeyError(connector_id)
-        return OpenApiConnector(
-            connector_id='openapi-id',
-            display_name='OpenAPI',
-            tool_name_prefix='openapi',
-            capability_description='openapi base',
-            created_at='2026-01-01T00:00:00Z',
-            updated_at='2026-01-01T00:00:00Z',
-            icon_url='',
-        )
-
-    async def list_connectors(self) -> tuple[OpenApiConnector, ...]:
-        return (await self.get_connector('openapi-id'),)
-
 class _PortableReader:
     async def read(self, connector_id: UUID) -> str:
         assert connector_id == UUID("3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189")
@@ -153,17 +134,16 @@ class _PortableReader:
 
 @pytest.mark.asyncio
 async def test_composite_base_reader_reads_all_connector_kinds() -> None:
-    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _OpenApiReader(), _PortableReader())
+    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _PortableReader())
     assert await reader.read(_connector_key('native', 'native-id')) == 'native base'
     assert await reader.read(_connector_key('downstream_mcp', 'downstream-id')) == 'downstream base'
-    assert await reader.read(_connector_key('openapi', 'openapi-id')) == 'openapi base'
     assert await reader.read(
         _connector_key('portable', 'portable:3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189')
     ) == 'portable base'
 
 @pytest.mark.asyncio
 async def test_composite_base_reader_rejects_missing_target() -> None:
-    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _OpenApiReader(), _PortableReader())
+    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _PortableReader())
     with pytest.raises(CapabilityDescriptionTargetNotFoundError):
         await reader.read(_connector_key('native', 'missing'))
 

@@ -27,7 +27,7 @@ from ..managed.catalog_models import SavedConfiguration, UnsavedConfiguration
 from ..managed.configuration_schema import MAX_HTTP_TARGETS, UnsupportedManagedConfiguration, pinned_configuration_fields
 from ..managed.http_authentication import (
     PortableHttpAuthentication, PortableHttpAuthenticationError, PortableHttpAuthenticationMetadata,
-    PortableHttpAuthenticationSnapshot,
+    PortableHttpAuthenticationSnapshot, accepts_authentication,
 )
 from ..managed.pinned_source import PinnedPortableSourceUnavailable, read_managed_connector
 from ..managed.ports import ManagedConnectorNotFound
@@ -153,6 +153,8 @@ class HttpSetupService:
         approved = dict(authentications)
         if approved.keys() != {item.target_id for item in review.http_targets}:
             return SetupFailure("ineligible")
+        if any(not accepts_authentication(item.token_header, approved[item.target_id].authentication_type) for item in review.http_targets):
+            return SetupFailure("ineligible")
         checked = check_configuration(review.configuration_fields, configuration)
         if not isinstance(checked, SavedConfiguration):
             return SetupFailure("configuration_failed")
@@ -253,7 +255,9 @@ class HttpSetupService:
         versions = {}
         for item in current.http_targets:
             key = _target(current.connector_id, current.active_revision_id, item.target_id)
-            versions[item.target_id] = await self._bindings.save_in_session(session, key, approval.authentications[item.target_id])
+            versions[item.target_id] = await self._bindings.save_in_session(
+                session, key, approval.authentications[item.target_id], item.token_header,
+            )
         saved = Saved(kind="saved", versions=versions, configuration_generation=generation)
         await _save(session, _close(row, saved, now))
         return Ready(current.setup_id, current.expires_at, current.connector_id)
@@ -318,7 +322,7 @@ async def _review_targets(
     reviews = []
     for item in state.targets:
         target_id = item.target_id
-        if target_id not in declarations:
+        if target_id not in declarations or not accepts_authentication(declarations[target_id].token_header, item.authentication_type):
             return "connector_unavailable"
         if (target_id in snapshot.configured) != (item.action == "replace"):
             return "binding_changed"
@@ -326,6 +330,7 @@ async def _review_targets(
         if await _generation(session, key) != item.generation:
             return "binding_changed"
         reviews.append(HttpTargetReview(
-            target_id, declarations[target_id].description, item.origin, item.authentication_type, item.action,
+            target_id, declarations[target_id].description, declarations[target_id].token_header,
+            item.origin, item.authentication_type, item.action,
         ))
     return tuple(reviews)

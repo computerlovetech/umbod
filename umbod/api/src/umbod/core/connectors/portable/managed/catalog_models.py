@@ -35,6 +35,8 @@ class ManagedPermissionTarget:
 @dataclass(frozen=True, slots=True)
 class ManagedToolInventoryAvailable:
     tools: tuple[PortableToolDescription, ...]
+    http_operations_sha256: str = ""
+    token_headers: dict[str, str] = field(default_factory=dict)
 
 
 class ManagedToolInventoryUnavailable(Enum):

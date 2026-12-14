@@ -105,7 +105,7 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
         descriptions,
         FailingPermissionMutation(permissions),
     )
-    connector = ConnectorReference(connector_kind="openapi", connector_id="inventory")
+    connector = ConnectorReference(connector_kind="native", connector_id="inventory")
     request = UpsertConnectorConfiguration(
         principal=AdministratorPrincipal(memberships=("umbod-administrators",)),
         connector=connector,
@@ -149,13 +149,13 @@ async def test_mutation_port_rolls_back_prior_writes_when_persistence_fails() ->
         await mutation.upsert(request)
 
     activation = await activations.get_status(
-        CapabilityRef("openapi", "inventory", "tool", "listItems")
+        CapabilityRef("native", "inventory", "tool", "listItems")
     )
     policy = await policies.get(
-        ConnectorInvocationPolicyKey("openapi", "inventory", "listItems")
+        ConnectorInvocationPolicyKey("native", "inventory", "listItems")
     )
     description = await descriptions.get(
-        ConnectorCapabilityDescriptionKey(kind="openapi", connector_id="inventory")
+        ConnectorCapabilityDescriptionKey(kind="native", connector_id="inventory")
     )
     group_permissions = await permissions.list_group_permissions("engineering")
 

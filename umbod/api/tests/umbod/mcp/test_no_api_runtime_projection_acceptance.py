@@ -1,6 +1,6 @@
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 import asyncio
 from datetime import UTC, datetime
 
@@ -42,7 +42,7 @@ async def test_http_without_api_url_consumes_durable_permission_description_and_
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=None, connector_publishing_store=None, connector_tool_mappings=[])
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=True, api_base_url=None, persistence_runtime=persistence, group_permission_runtime_state=permissions)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     app = await build_starlette_app(context)
     health = context.mcp.runtime_projection_health
     assert not health.ready

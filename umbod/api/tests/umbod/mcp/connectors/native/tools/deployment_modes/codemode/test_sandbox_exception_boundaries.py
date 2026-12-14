@@ -5,7 +5,6 @@ from typing import Any, Literal, cast
 import pytest
 from fastmcp.tools import ToolResult
 from mcp.types import TextContent
-from pydantic import JsonValue
 
 from umbod.mcp.connectors.native.tools.deployment_modes.codemode import sandbox
 from umbod.mcp.connectors.native.tools.discovery.search import ConnectorToolSearchCandidate
@@ -59,40 +58,8 @@ def make_adapter(monkeypatch: pytest.MonkeyPatch) -> Callable[[FakeRuntime], san
     return make
 
 
-async def _unused_openapi_executor(invocation: sandbox.OpenApiCodeModeInvocation) -> JsonValue:
-    raise AssertionError("OpenAPI executor should not be called")
-
-
 async def _successful_connector() -> ToolResult:
     return ToolResult(structured_content={"completed": True})
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("error_type", "safe_error"),
-    [(ValueError, "openapi_execution_failed"), (TimeoutError, "openapi_timeout")],
-)
-async def test_openapi_binding_records_only_safe_failure_details(
-    error_type: type[Exception], safe_error: str
-) -> None:
-    async def executor(invocation: sandbox.OpenApiCodeModeInvocation) -> JsonValue:
-        raise error_type("private executor diagnostics")
-
-    calls: list[sandbox.NestedConnectorCall] = []
-    bound = sandbox.OpenApiSandboxBinding().bind(executor, calls)
-
-    with pytest.raises(RuntimeError, match=f"^{safe_error}$") as failure:
-        await bound(
-            connector_id="fake", operation_id="test", path={}, query={},
-            headers={"X-Test": "private header"}, body="private body",
-        )
-
-    assert failure.value.__context__ is None
-    assert calls == [
-        sandbox.FailedNestedConnectorCall(
-            tool_name="execute_openapi", arguments={"connector_id": "fake", "operation_id": "test"}, error=safe_error
-        )
-    ]
 
 
 @pytest.mark.asyncio
@@ -123,7 +90,7 @@ async def test_connector_failure_is_sanitized_and_recorded_once(
 
     result = await make_adapter(run).execute(
         "42", cast(RuntimeConnectorToolRegistry, FakeRegistry(execute)),
-        UnrestrictedConnectorTools(), _unused_openapi_executor,
+        UnrestrictedConnectorTools(),
     )
 
     assert [str(error) for error in bridge_errors] == ["connector_execution_failed"]
@@ -155,7 +122,7 @@ async def test_sandbox_runtime_failure_preserves_completed_calls_and_printed_out
 
     result = await make_adapter(run).execute(
         "42", cast(RuntimeConnectorToolRegistry, FakeRegistry(_successful_connector)),
-        UnrestrictedConnectorTools(), _unused_openapi_executor,
+        UnrestrictedConnectorTools(),
     )
 
     assert result == outcome_type(
@@ -167,10 +134,10 @@ async def test_sandbox_runtime_failure_preserves_completed_calls_and_printed_out
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("boundary", ["openapi", "connector", "runtime"])
+@pytest.mark.parametrize("boundary", ["connector", "runtime"])
 async def test_caller_cancellation_propagates_through_sandbox_boundaries(
     make_adapter: Callable[[FakeRuntime], sandbox.FastMcpMontyCodeModeAdapter],
-    boundary: Literal["openapi", "connector", "runtime"],
+    boundary: Literal["connector", "runtime"],
 ) -> None:
     entered = asyncio.Event()
     blocked = asyncio.Event()
@@ -183,23 +150,15 @@ async def test_caller_cancellation_propagates_through_sandbox_boundaries(
         await wait_for_cancellation()
         return await _successful_connector()
 
-    async def executor(invocation: sandbox.OpenApiCodeModeInvocation) -> JsonValue:
-        await wait_for_cancellation()
-        return {}
-
     async def run(functions: ExternalFunctions) -> object:
         if boundary == "connector":
             return await functions["fake_tool"]()
-        if boundary == "openapi":
-            return await functions["execute_openapi"](
-                connector_id="fake", operation_id="test", path={}, query={}, headers={}, body={}
-            )
         return await wait_for_cancellation()
 
     async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
         task = tasks.create_task(make_adapter(run).execute(
             "42", cast(RuntimeConnectorToolRegistry, FakeRegistry(connector)),
-            UnrestrictedConnectorTools(), executor,
+            UnrestrictedConnectorTools(),
         ))
         await entered.wait()
         task.cancel()

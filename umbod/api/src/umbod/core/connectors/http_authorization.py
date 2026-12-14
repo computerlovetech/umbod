@@ -22,7 +22,15 @@ class TrustedBearerAuthorization(Model):
     token: SecretStr
 
 
-type TrustedAuthorization = NoTrustedAuthorization | TrustedBearerAuthorization
+class TrustedHeaderAuthorization(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kind: Literal["header_token"] = "header_token"
+    header_name: str
+    token: SecretStr
+
+
+type TrustedAuthorization = NoTrustedAuthorization | TrustedBearerAuthorization | TrustedHeaderAuthorization
 
 
 def is_bearer_token68(value: str) -> bool:
@@ -35,4 +43,6 @@ def apply_trusted_authorization(
     result = {name: value for name, value in headers.items() if name.lower() != "authorization"}
     if isinstance(authorization, TrustedBearerAuthorization):
         result["Authorization"] = f"Bearer {authorization.token.get_secret_value()}"
+    elif isinstance(authorization, TrustedHeaderAuthorization):
+        result[authorization.header_name] = authorization.token.get_secret_value()
     return result

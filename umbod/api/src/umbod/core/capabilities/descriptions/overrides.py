@@ -6,7 +6,7 @@ from umbod.proxies import Model
 from umbod.core.capabilities.descriptions.domain import CapabilityDescription
 from umbod.core.identity.portable import managed_id_from_permission_id
 
-ConnectorKind = Literal["native", "downstream_mcp", "openapi", "portable"]
+ConnectorKind = Literal["native", "downstream_mcp", "portable"]
 ConnectorId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 

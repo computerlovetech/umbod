@@ -27,6 +27,7 @@ def main() -> int:
             display_name=manifest["display_name"],
             description=manifest["description"],
             http_targets=manifest["http_targets"],
+            http_operations=manifest.get("http_operations", {}),
             capability_description=manifest["capability_description"],
             configuration_schema_json=json_snapshot(manifest["configuration_schema"]),
             tools=tuple(

@@ -7,6 +7,7 @@ from umbod.core.connectors.http_authorization import (
     NoTrustedAuthorization,
     TrustedAuthorization,
     TrustedBearerAuthorization,
+    TrustedHeaderAuthorization,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
     PortableHttpAuthenticationKey, PortableHttpAuthenticationSnapshot, PortableHttpAuthorizationUnavailable,
@@ -33,15 +34,28 @@ class AdmittedPortableHttpsTransport:
         if entry is None or not entry.available:
             raise HttpPolicyDenied("Portable HTTPS request denied")
 
+        declared_header = next(
+            (target.token_header for target in self._snapshot.targets if target.target_id == request.target), "",
+        )
+        mode = entry.authentication.authentication_type
+        if bool(declared_header) != (mode == "header_token") or request.token_header not in ("", declared_header):
+            raise HttpPolicyDenied("Portable HTTPS token mapping unavailable")
+        if declared_header and any(name.lower() == declared_header.lower() for name, _ in request.headers):
+            raise HttpPolicyDenied("Portable HTTPS header conflict")
+
         async def authorize() -> TrustedAuthorization:
             authorization: TrustedAuthorization = NoTrustedAuthorization()
-            if entry.authentication.authentication_type == "bearer":
+            if mode == "bearer" or request.token_header:
                 key = PortableHttpAuthenticationKey(
                     self._connector_id, self._snapshot.active_revision_id, request.target,
                 )
                 try:
-                    token = await self._authentication_store.bearer_token_for(key, entry.version)
-                    authorization = TrustedBearerAuthorization(token=token)
+                    if request.token_header:
+                        token = await self._authentication_store.header_token_for(key, entry.version, declared_header)
+                        authorization = TrustedHeaderAuthorization(header_name=declared_header, token=token)
+                    else:
+                        token = await self._authentication_store.bearer_token_for(key, entry.version)
+                        authorization = TrustedBearerAuthorization(token=token)
                 except PortableHttpAuthorizationUnavailable:
                     raise HttpPolicyDenied("Portable HTTPS credential unavailable") from None
             await self._revalidate()

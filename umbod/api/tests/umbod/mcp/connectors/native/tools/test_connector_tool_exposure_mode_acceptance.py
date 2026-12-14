@@ -102,7 +102,6 @@ async def test_default_exposure_mode_preserves_direct_connector_tools() -> None:
     assert 'slack_list_readable_channels' in tool_names
     assert 'search_tools' not in tool_names
     assert 'execute_tool' not in tool_names
-    assert not {'search_openapi_capabilities', 'describe_openapi_capability', 'execute_openapi_capability'}.intersection(tool_names)
 
 @pytest.mark.asyncio
 async def test_deferred_mode_exposes_deferred_tools_instead_of_connector_tools() -> None:
@@ -119,22 +118,15 @@ async def test_deferred_mode_exposes_deferred_tools_instead_of_connector_tools()
     assert set(search_schema['required']) == {'query'}
     assert search_schema['properties']['connector_ids'] == {'default': [], 'description': 'Optional connector IDs from the capability manifest used to narrow search results.', 'items': {'type': 'string'}, 'type': 'array'}
     assert set(tools_by_name['execute_tool'].input_schema['required']) == {'tool_name', 'arguments'}
-    names = [tool.name for tool in tools]
-    assert 'search_openapi_capabilities' not in names
-    assert 'describe_openapi_capability' not in names
-    assert 'execute_openapi_capability' not in names
 
 @pytest.mark.asyncio
-async def test_codemode_exposes_unified_openapi_discovery_without_openapi_execution() -> None:
+async def test_codemode_exposes_unified_discovery_and_code_execution() -> None:
     mcp = await ConnectorToolExposureMcpBuilder().in_codemode().build()
     async with Client(mcp) as client:
         tools = await client.list_tools()
     names = [tool.name for tool in tools]
     assert 'execute_code' in names
     assert names.count('search_tools') == 1
-    assert 'search_openapi_capabilities' not in names
-    assert 'describe_openapi_capability' not in names
-    assert 'execute_openapi_capability' not in names
 
 @pytest.mark.asyncio
 async def test_deferred_search_scope_preserves_legacy_fields_and_hides_unknown_ids() -> None:

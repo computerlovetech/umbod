@@ -141,6 +141,54 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
 
 
 @pytest.mark.asyncio
+async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(runtime_endpoints: RuntimeEndpoints) -> None:
+    if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
+        pytest.skip("Requires the runner's signed personal-runtime phase")
+    tls = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
+    source = _SOURCE_FIXTURE.with_name("items.py").read_text(encoding="utf-8")
+    with (
+        httpx.Client(base_url=runtime_endpoints.api_base_url,
+                     headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}, timeout=30) as admin,
+        httpx.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=tls, timeout=30) as identity,
+    ):
+        admin_url = runtime_endpoints.admin_mcp_url
+        async with mcp_client(admin_url, proxy_token(admin_url, runtime_endpoints.bearer_token, identity)) as author:
+            assert checked(admin.patch(_SETTINGS, json={"enabled": True})) == {"enabled": True}
+            try:
+                created = await author.call_tool(_CREATE, {"source": source})
+                assert created.structured_content is not None
+                submitted = await author.call_tool(_SUBMIT, {
+                    key: created.structured_content[key] for key in ("draft_id", "revision_id")
+                })
+                receipt = submitted.structured_content
+                assert receipt is not None and receipt["status"] == "inactive"
+                connector = f"{_CATALOG}/{managed_id_from_permission_id(receipt['connector_id'])}"
+                checked(admin.put(f"{connector}/configuration", json={"configuration": {}}))
+                authentication = f"{connector}/http-authentication"
+                assert checked(admin.get(authentication))["targets"][0]["token_header"] == "X-API-Key"
+                inspected = await author.call_tool("connector_inspect_setup", {"request": {
+                    "operation": "inspect_existing",
+                    "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
+                }})
+                assert inspected.structured_content is not None
+                assert inspected.structured_content["result"]["token_headers"] == {"api": "X-API-Key"}
+                await _review_http_setup(author, receipt, {"origin": "https://items.example", "authentication_type": "header_token"}, "api", "X-API-Key")
+                token = "kind-header-token-not-for-egress"
+                assert admin.put(f"{authentication}/api", json={
+                    "expected_active_revision_id": receipt["revision_id"],
+                    "origin": "https://items.example", "authentication_type": "header_token", "header_token": token,
+                }).status_code == 204
+                assert token not in admin.get(authentication).text
+                assert admin.put(f"{connector}/publication").status_code == 200
+                try:
+                    assert checked(admin.get(f"{connector}/runtime"))["ready"]
+                finally:
+                    assert admin.delete(f"{connector}/publication").status_code == 200
+            finally:
+                assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
+
+
+@pytest.mark.asyncio
 async def test_portable_http_target_binding_is_required_to_publish(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
@@ -178,7 +226,8 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert checked(admin.get(authentication_url)) == {
                     "active_revision_id": revision_id,
                     "targets": [{
-                        "target_id": "tracker", "description": "Read and create project issues", "authentication": None,
+                        "target_id": "tracker", "description": "Read and create project issues",
+                        "token_header": "", "authentication": None,
                     }],
                 }
                 saved = checked(admin.put(f"{connector}/configuration", json={"configuration": {"project": "kind"}}))
@@ -214,16 +263,18 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert revoked["published"] and not revoked["ready"]
                 assert revoked["diagnostic"] == "missing_http_authentication"
                 assert admin.delete(f"{connector}/publication").status_code == 200
-                await _review_http_setup(author, receipt.structured_content, metadata)
+                await _review_http_setup(author, receipt.structured_content, metadata, "tracker", "")
             finally:
                 assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
 
 
-async def _review_http_setup(author: Client[Any], receipt: dict[str, Any], metadata: dict[str, str]) -> None:
+async def _review_http_setup(
+    author: Client[Any], receipt: dict[str, Any], metadata: dict[str, str], target: str, token_header: str,
+) -> None:
     prepared = await author.call_tool("connector_prepare_setup", {"request": {
         "operation": "configure", "connector": {"connector_kind": "portable", "connector_id": receipt["connector_id"]},
         "expected_revision": receipt["active_revision_id"],
-        "configuration": {"http_targets": [{"target_id": "tracker", **metadata}]},
+        "configuration": {"http_targets": [{"target_id": target, **metadata}]},
         "idempotency_key": str(uuid4()),
     }})
     assert prepared.structured_content is not None
@@ -242,9 +293,12 @@ async def _review_http_setup(author: Client[Any], receipt: dict[str, Any], metad
         assert checked(review)["status"] == "waiting_for_user"
         assert review.headers["cache-control"] == "no-store"
         assert browser.post(f"{path}/cancel", headers={"Origin": "https://foreign.example"}).status_code == 404
-        assert checked(review)["http_targets"][0]["target_id"] == "tracker"
+        [review_target] = checked(review)["http_targets"]
+        assert review_target["target_id"] == target
+        assert review_target["token_header"] == token_header
+        secret_field = "header_token" if token_header else "bearer_token"
         approved = browser.post(f"{path}/approve", json={
-            "http_targets": {"tracker": {**metadata, "bearer_token": "kind-review-only"}}, "configuration": {},
+            "http_targets": {target: {**metadata, secret_field: "kind-review-only"}}, "configuration": {},
         })
         assert checked(approved) == {"status": "ready", "connector_id": str(managed_id_from_permission_id(receipt["connector_id"]))}
     status = await author.call_tool("connector_get_setup_status", {"request": {

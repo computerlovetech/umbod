@@ -24,7 +24,7 @@ from tests.umbod.mcp.connectors.downstream_mcp.test_provider import RecordingInv
 from umbod.core.connectors.downstream_mcp.personal.connections import CanonicalPrincipal, SetPersonalConnectionEnabled
 from umbod.core.invocation import ConnectorInvocation, ConnectorInvocationPolicy, PermitAllConnectorInvocationPolicy
 from umbod.mcp.connectors.native.tools import ConnectorToolSearchCandidate
-from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import FailedNestedConnectorCall, FastMcpMontyCodeModeAdapter, OpenApiCodeModeInvocation
+from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import FailedNestedConnectorCall, FastMcpMontyCodeModeAdapter
 from umbod.mcp.connectors.native.tools.infrastructure.authorization import ConnectorToolAuthorizationScope, UnrestrictedConnectorTools
 from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, UnrestrictedDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_runtime import personal_tool_permission_check
@@ -119,11 +119,6 @@ class ProviderGateway:
         return await self._provider.execute_tool(tool_name, arguments)
 
 
-class RejectingOpenApiExecutor:
-    async def execute(self, invocation: OpenApiCodeModeInvocation) -> object:
-        raise AssertionError("No OpenAPI fallback")
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exposure", ("direct", "deferred", "codemode"))
 @pytest.mark.parametrize("is_error", (False, True), ids=("success", "downstream_validation_error"))
@@ -141,7 +136,7 @@ async def test_personal_exposure_modes_preserve_downstream_outcome_and_telemetry
             return await provider.execute_tool("Personal_read", {"value": "same"})
     async with Client(public) as client:
         if exposure == "codemode":
-            result = await FastMcpMontyCodeModeAdapter(5).execute('Personal_read(value="same")', ProviderGateway(provider), UnrestrictedConnectorTools(), RejectingOpenApiExecutor())
+            result = await FastMcpMontyCodeModeAdapter(5).execute('Personal_read(value="same")', ProviderGateway(provider), UnrestrictedConnectorTools())
             if is_error:
                 assert result.outcome == "failure"
                 call = result.nested_calls[0]

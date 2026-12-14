@@ -10,7 +10,6 @@ class InvocationFailureOrigin(StrEnum):
     CLIENT_INPUT = "client_input"
     INTERNAL = "internal"
     CONNECTOR = "connector_execution"
-    OPENAPI = "downstream_openapi"
     MCP = "downstream_mcp"
 
 

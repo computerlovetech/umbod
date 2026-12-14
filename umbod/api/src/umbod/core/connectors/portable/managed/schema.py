@@ -1,3 +1,4 @@
+from operator import not_
 from typing import Self, cast
 
 from pydantic import ConfigDict, Field as ModelField, RootModel
@@ -126,6 +127,8 @@ class ManagedToolDescriptions(Model):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     tools: list[PortableToolDescription]
+    token_headers: dict[str, str] = ModelField(default_factory=dict, exclude_if=not_)
+    http_operations_sha256: str = ModelField(default="", pattern=r"^(?:[0-9a-f]{64})?$", exclude_if=not_)
 
 
 class ManagedToolCatalogKey(Model):

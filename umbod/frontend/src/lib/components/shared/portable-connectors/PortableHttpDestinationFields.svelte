@@ -4,10 +4,11 @@
   import Select from '#lib/components/admin/shared/Select.svelte';
   import { httpAuthenticationOptions } from './http-setup-presentation.js';
 
-  let { id, origin, originInvalid, authenticationType, authenticationInvalid = false, disabled, changeOrigin, changeAuthentication }: {
+  let { id, origin, originInvalid, tokenHeader, authenticationType, authenticationInvalid = false, disabled, changeOrigin, changeAuthentication }: {
     id: string;
     origin: string;
     originInvalid: boolean;
+    tokenHeader: string | undefined;
     authenticationType: string;
     authenticationInvalid?: boolean;
     disabled: boolean;
@@ -24,9 +25,13 @@
   type="url" autocomplete="off" readonly={disabled} value={origin}
   invalid={originInvalid} helperText={originInvalid ? httpsOriginMessage : undefined}
   oninput={inputOrigin} />
-<Select id={`${id}-type`} label="Authentication type" value={authenticationType}
-  options={httpAuthenticationOptions} {disabled} invalid={authenticationInvalid}
-  describedBy={authenticationInvalid ? `${id}-type-error` : undefined} onchange={changeAuthentication} />
-{#if authenticationInvalid}
-  <p id={`${id}-type-error`}>Choose no authentication or bearer token.</p>
+{#if tokenHeader}
+  <AdminConfigurationField id={`${id}-header`} name="token_header" label="Token header" readonly value={tokenHeader} />
+{:else}
+  <Select id={`${id}-type`} label="Authentication type" value={authenticationType}
+    options={httpAuthenticationOptions} {disabled} invalid={authenticationInvalid}
+    describedBy={authenticationInvalid ? `${id}-type-error` : undefined} onchange={changeAuthentication} />
+  {#if authenticationInvalid}
+    <p id={`${id}-type-error`}>Choose no authentication or bearer token.</p>
+  {/if}
 {/if}

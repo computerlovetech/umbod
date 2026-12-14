@@ -72,7 +72,7 @@ function show(
   capability: 'tools' | 'prompts' | 'resources' | 'configuration' = 'tools',
   apiOverrides: Partial<OptionalApi> = {},
   connector = selected,
-  rows: readonly UnifiedConnectorRow[] = [selected, second, { kind: 'openapi', id: 'other', name: 'Other connector', status: 'Draft' }]
+  rows: readonly UnifiedConnectorRow[] = [selected, second, { kind: 'native', id: 'other', name: 'Other connector', status: 'Draft' }]
 ): {
   url: SvelteURL;
   getConfiguration: ReturnType<typeof vi.fn<PortableConnectors['getConfiguration']>>;
@@ -281,6 +281,64 @@ test('stages both steps and saves configuration and authentication together', as
   expect(button('Publish')).toBeDefined();
   expect(getRuntime).toHaveBeenCalledTimes(2);
   expect(navigate).not.toHaveBeenCalled();
+});
+
+test('rotates a mapped token without reusing drafts after origin changes or removal', async (): Promise<void> => {
+  const target = { ...httpAuthentication.targets[0], token_header: 'X-Api-Key' };
+  const stored: PortableHttpAuthentication = {
+    ...httpAuthentication, targets: [{ ...target, authentication: { origin: httpOrigin, authentication_type: 'header_token' } }]
+  };
+  const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>()
+    .mockResolvedValueOnce(stored).mockResolvedValueOnce(stored).mockResolvedValue({ ...httpAuthentication, targets: [target] });
+  const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockResolvedValue(undefined);
+  const removeHttpAuthentication = vi.fn<PortableConnectors['removeHttpAuthentication']>().mockResolvedValue(undefined);
+  const { getConfiguration } = show(() => Promise.resolve(toolsResponse), 'tools', {
+    getHttpAuthentication, saveHttpAuthentication, removeHttpAuthentication
+  });
+  getConfiguration.mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  await openConfiguration();
+  const header = element<HTMLInputElement>('dialog input[name="token_header"]');
+  expect(header.value).toBe('X-Api-Key');
+  expect(header.readOnly).toBe(true);
+  expect(document.querySelector('dialog [role="combobox"]')).toBeNull();
+  const selector = 'dialog input[name="header_token"]';
+  const token = element<HTMLInputElement>(selector);
+  expect(token.type).toBe('password');
+  expect(token.value).toBe('');
+  expect(token.required).toBe(false);
+  expect(button('Save configuration')?.disabled).toBe(true);
+  fill(selector, 'discard');
+  await tick();
+  fill('dialog input[name="origin"]', 'https://other.example');
+  await tick();
+  expect(token.value).toBe('');
+  expect(token.required).toBe(true);
+  expect(button('Save configuration')?.disabled).toBe(true);
+  fill('dialog input[name="origin"]', httpOrigin);
+  fill(selector, 'discard');
+  press('Remove');
+  await tick();
+  press('Undo removal');
+  await tick();
+  expect(element<HTMLInputElement>(selector).value).toBe('');
+  fill(selector, 'key:1!');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('HTTP authentication saved.'));
+  expect(saveHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', {
+    expected_active_revision_id: activeRevision, origin: httpOrigin, authentication_type: 'header_token', header_token: 'key:1!'
+  }, expect.any(AbortSignal));
+  expect(element<HTMLInputElement>(selector).value).toBe('');
+  expect(element('dialog').textContent).toContain('Header token stored');
+  press('Remove');
+  await tick();
+  press('Save configuration');
+  await afterPendingUpdates(() => expect(element('dialog').textContent).toContain('Not configured'));
+  expect(removeHttpAuthentication).toHaveBeenCalledExactlyOnceWith(selected.id, 'tracker', activeRevision, expect.any(AbortSignal));
+  fill('dialog input[name="origin"]', httpOrigin);
+  await tick();
+  expect(element<HTMLInputElement>(selector).required).toBe(true);
+  expect(button('Save configuration')?.disabled).toBe(true);
 });
 
 test('sets and removes explicit no authentication even without ordinary configuration fields', async (): Promise<void> => {
@@ -543,7 +601,7 @@ test('a Tools deep link loads declarations without configuration and keeps the t
   expect(document.body.textContent).toContain('Loading tools');
   expect(getConfiguration).not.toHaveBeenCalled();
   expect(document.querySelector('article a[href*="access/permissions/connectors"]')).toBeNull();
-  expect(element('a[href*="openapi-connectors"]').getAttribute('href')).toBe('/admin/openapi-connectors?connector=other&capability=tools');
+  expect(element('a[href^="/admin/connectors?"]').getAttribute('href')).toBe('/admin/connectors?connector=other&capability=tools');
   await afterPendingUpdates(() => expect(getTools).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal)));
   expect(getConfiguration).not.toHaveBeenCalled();
 

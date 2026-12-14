@@ -21,6 +21,9 @@ description: Public connector authoring contracts, capability metadata and plugi
 - [api](./api/) — Connector definitions, parameters and registration.
 - [manifest.py](./api/manifest.py) — Host-side validation of explicit schemas and portable manifests.
 - [HTTP request boundary](./api/http.py) — Validates relative requests and upstream response contracts over an injected transport.
+- [HTTP operations](./api/http_operations.py) — Validates named contracts, resolves calls and projects response fields.
+- [HTTP headers](./api/http_headers.py) — Header name and value rules for ordinary headers and administrator token mappings.
+- [HTTP paths](./api/http_path.py) — Shared path segment validation for declarations and requests.
 - [HTTP invocation scope](./api/http_scope.py) — Owns and cancels asynchronous host requests for one invocation.
 
 # Related guidance

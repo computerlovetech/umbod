@@ -3,8 +3,10 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 
 from pydantic import ConfigDict, Field, TypeAdapter, ValidationError, with_config
 
+from umbod_sdk.connectors.api.http_operations import token_headers_by_target
+
 from ..draft_validation.models import PortableToolDescription, ValidatedManifestSnapshot
-from ..validation import json_snapshot
+from ..validation import http_operations_digest, json_snapshot
 from .catalog_models import ManagedConfigurationField
 from .models import InactiveConnectorSnapshot, ManagedHttpTargetDeclaration
 
@@ -90,16 +92,20 @@ def inactive_connector_snapshot(manifest: ValidatedManifestSnapshot) -> Inactive
         ),
         capability_description=manifest.capability_description,
         http_targets=http_targets,
+        http_operations_sha256=http_operations_digest(manifest.http_operations),
     )
 
 
 def _managed_http_targets(manifest: ValidatedManifestSnapshot) -> tuple[ManagedHttpTargetDeclaration, ...]:
     targets = manifest.http_targets
+    token_headers = token_headers_by_target(manifest.http_operations)
     if len(targets) > MAX_HTTP_TARGETS:
         raise UnsupportedManagedManifest()
     try:
         return tuple(
-            ManagedHttpTargetDeclaration(target_id=target_id, description=description)
+            ManagedHttpTargetDeclaration(
+                target_id=target_id, description=description, token_header=token_headers.get(target_id, ""),
+            )
             for target_id, description in sorted(targets.items())
         )
     except ValidationError:

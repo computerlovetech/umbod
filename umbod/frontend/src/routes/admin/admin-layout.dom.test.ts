@@ -53,7 +53,6 @@ function sidebar(): HTMLElement | null {
 
 const destinations = [
   ['/admin/connectors', 'Connectors', true],
-  ['/admin/openapi-connectors', 'Connectors', true],
   ['/admin/downstream-mcp-connectors', 'Connectors', true],
   ['/admin/portable-connectors', 'Connectors', true],
   ['/admin/connectors/example/configuration', 'Connectors', false],

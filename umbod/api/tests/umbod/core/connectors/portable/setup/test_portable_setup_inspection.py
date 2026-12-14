@@ -14,7 +14,7 @@ from umbod.core.connectors.portable.managed.catalog_store import DatabaseManaged
 from umbod.core.connectors.portable.managed.schema import (
     MANAGED_ACTIVE_REVISION_TABLE, MANAGED_CONNECTOR_TABLE, MANAGED_HTTP_AUTHENTICATION_TABLE,
     MANAGED_HTTP_TARGET_TABLE, ManagedActiveRevision, ManagedConnectorRow, ManagedHttpAuthenticationRow,
-    ManagedHttpTargetRow,
+    MANAGED_TOOL_CATALOG_TABLE, ManagedHttpTargetRow, ManagedToolCatalogRow, ManagedToolDescriptions,
 )
 from umbod.core.connectors.portable.setup.inspection import PortableSetupSnapshot, inspect_portable_setup
 from umbod.core.connectors.setup import SetupFailure
@@ -52,6 +52,10 @@ async def connector(database: Database) -> tuple[UUID, DraftReceipt]:
     )
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.insert(MANAGED_CONNECTOR_TABLE, InsertCommand(row=row))
+        descriptions = ManagedToolDescriptions(tools=[], token_headers={"reports": "X-API-Key"})
+        await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(
+            row=ManagedToolCatalogRow.from_descriptions(row.connector_id, descriptions),
+        ))
         for target in ("reports", "accounts", "listings"):
             await session.insert(MANAGED_HTTP_TARGET_TABLE, InsertCommand(row=ManagedHttpTargetRow(
                 connector_id=row.connector_id, revision_id=row.revision_id, target_id=target, description=target,
@@ -81,7 +85,7 @@ async def test_only_current_connector_and_revision_bindings_exclude_targets(
     assert result == PortableSetupSnapshot(
         active_revision_id=receipt.revision_id, published=False, configuration_saved=True,
         fields=(ManagedConfigurationField("team", "Team", True, 0, 20, ()),),
-        target_ids=("accounts", "listings", "reports"), bound_target_ids=frozenset({"listings"}),
+        target_ids=("accounts", "listings", "reports"), bound_target_ids=frozenset({"listings"}), token_headers={"reports": "X-API-Key"},
     )
     assert result.eligible_target_ids == ("accounts", "reports")
 

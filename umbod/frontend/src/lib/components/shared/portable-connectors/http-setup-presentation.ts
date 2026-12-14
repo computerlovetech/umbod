@@ -1,6 +1,7 @@
 export const httpAuthenticationLabels = {
   none: 'No authentication',
-  bearer: 'Bearer token'
+  bearer: 'Bearer token',
+  header_token: 'Header token'
 } as const;
 
 export const httpAuthenticationOptions = [

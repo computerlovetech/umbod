@@ -1,7 +1,7 @@
 from tests.support.connector_grant_http import patch_connector_grants_async
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -13,7 +13,15 @@ import httpx2
 import jwt
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from fastmcp import Client
+from umbod.core.connectors.downstream_mcp.probe import (
+    DiscoveredCapabilities,
+    DiscoveredCapabilityTool,
+    ProbeCapabilities,
+    ScriptedDownstreamMcpProbe,
+)
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.tools import ToolResult
 from starlette.applications import Starlette
@@ -148,7 +156,6 @@ def settings(
     return AppConfig(
         connector_store={"type": "inmemory"},
         rest={"metrics_enabled": False},
-        openapi_connectors={"json_import_max_bytes": 4096},
         mcp=McpConfig(
             metrics_enabled=False,
             auth_mode="single_test_user",
@@ -180,57 +187,60 @@ def token_for(principal: AdministratorPrincipal, include_memberships: bool = Tru
     return jwt.encode(claims, key="", algorithm="none")
 
 
-def inventory_document() -> dict[str, Any]:
-    return {
-        "openapi": "3.1.0",
-        "info": {"title": "Inventory", "version": "1"},
-        "servers": [{"url": "https://inventory.example.test"}],
-        "paths": {
-            "/items": {
-                "get": {
-                    "operationId": "listItems",
-                    "summary": "List items",
-                    "responses": {"200": {"description": "ok"}},
-                }
-            }
-        },
-    }
+def inventory_probe() -> ScriptedDownstreamMcpProbe:
+    tool = DiscoveredCapabilityTool(
+        name="listItems", title="List items", description="List inventory items",
+        input_schema={"type": "object"},
+    )
+    return ScriptedDownstreamMcpProbe((
+        ProbeCapabilities(
+            capabilities=DiscoveredCapabilities(tools=(tool,)),
+            endpoint_url="https://inventory.example.test/mcp",
+        ),
+    ))
 
 
-async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
+async def create_inventory(
+    admin: httpx2.AsyncClient, name: str, mode: Literal["ask", "direct"],
+) -> ConnectorReference:
     response = await admin.post(
-        "/api/admin/connectors/openapi",
-        json={"display_name": "Acceptance inventory", "capability_description": "Read inventory"},
+        "/api/admin/connectors/mcp",
+        json={
+            "metadata": {
+                "display_name": name,
+                "capability_description": "Read inventory",
+                "public_path": f"/mcp/proxies/{name}",
+            },
+            "configuration": {
+                "endpoint_url": "https://inventory.example.test/mcp",
+                "auth_mode": "static_bearer",
+                "bearer_token": "acceptance-secret-token",
+            },
+        },
     )
-    assert response.status_code == 201
-    connector = ConnectorReference("openapi", response.json()["connector_id"])
-    document = inventory_document()
-    imported = await admin.post(
-        f"/api/admin/connectors/openapi/{connector.connector_id}/imports",
-        json={"document": document, "approved_hosts": ["inventory.example.test"]},
-    )
-    assert imported.status_code == 201
-    configured = await admin.put(
-        f"/api/admin/connectors/openapi/{connector.connector_id}/configuration",
-        json={"authentication_type": "bearer", "bearer_token": "acceptance-secret-token"},
-    )
-    assert configured.status_code == 200
+    assert response.status_code == 201, response.text
+    connector = ConnectorReference("downstream_mcp", response.json()["connector_id"])
     activation = await admin.put(
-        f"/api/admin/connectors/openapi/{connector.connector_id}/tools/activation",
+        f"/api/admin/connectors/mcp/{connector.connector_id}/tools/activation",
         json={
             "tools": [
                 {
                     "tool_id": "listItems",
                     "activation_status": "enabled",
-                    "invocation_mode": "ask",
+                    "invocation_mode": mode,
                     "expected_policy_revision": 0,
                 }
             ]
         },
     )
     assert activation.status_code == 200
+    return connector
+
+
+async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
+    connector = await create_inventory(admin, "inventory", "ask")
     description = await admin.put(
-        f"/api/admin/connector-capability-descriptions/openapi/{connector.connector_id}",
+        f"/api/admin/connector-capability-descriptions/downstream_mcp/{connector.connector_id}",
         json={"action": "set", "description": "Custom inventory", "expected_revision": 0},
     )
     assert description.status_code == 200
@@ -252,33 +262,7 @@ async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
 
 
 async def prepare_duplicate_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
-    document = inventory_document()
-    duplicate_response = await admin.post(
-        "/api/admin/connectors/openapi",
-        json={"display_name": "Second inventory", "capability_description": "Read inventory"},
-    )
-    assert duplicate_response.status_code == 201
-    duplicate_connector = ConnectorReference("openapi", duplicate_response.json()["connector_id"])
-    duplicate_import = await admin.post(
-        f"/api/admin/connectors/openapi/{duplicate_connector.connector_id}/imports",
-        json={"document": document, "approved_hosts": ["inventory.example.test"]},
-    )
-    assert duplicate_import.status_code == 201
-    duplicate_activation = await admin.put(
-        f"/api/admin/connectors/openapi/{duplicate_connector.connector_id}/tools/activation",
-        json={
-            "tools": [
-                {
-                    "tool_id": "listItems",
-                    "activation_status": "enabled",
-                    "invocation_mode": "direct",
-                    "expected_policy_revision": 0,
-                }
-            ]
-        },
-    )
-    assert duplicate_activation.status_code == 200
-    return duplicate_connector
+    return await create_inventory(admin, "second-inventory", "direct")
 
 
 @dataclass(frozen=True)
@@ -339,6 +323,9 @@ class AdminConnectorConfigurationJourneyFactory:
         seed_settings.admin_authentication.simulated_admin = True
         factories = ConnectorApiDependencyFactories.from_settings(seed_settings, runtime, [])
         app = create_app_with_dependency_factories(factories)
+        mounted_admin = next(route.app for route in app.routes if route.path == "/api/admin")
+        assert isinstance(mounted_admin, FastAPI)
+        mounted_admin.dependency_overrides[get_downstream_connector_probe] = inventory_probe
         async with app.router.lifespan_context(app), httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=app), base_url="http://testserver",
         ) as admin:
@@ -395,7 +382,6 @@ class AdminConnectorConfigurationJourneyFactory:
                     config.settings, config.persistence_runtime.database,
                     ciphers=ciphers,
                 ),
-                openapi_adapters=create_configured_openapi_runtime_adapters(config.settings),
                 ciphers=ciphers,
             )
             app = await public_app.build_starlette_app(context)
@@ -455,7 +441,7 @@ async def test_administrator_can_discover_and_read_connector_configuration(
     assert ADMIN_TOOLS <= await configuration.available_tools()
     result = await configuration.read()
     assert result.is_error is False
-    assert _connector_state(result)["connector"]["connector_kind"] == "openapi"
+    assert _connector_state(result)["connector"]["connector_kind"] == "downstream_mcp"
     assert _connector_state(result)["capabilities"] == [
         {
             "capability_kind": "tool",
@@ -897,7 +883,7 @@ async def test_unknown_activation_targets_are_rejected_before_any_write(
     )
     after = await configuration.read()
     unknown_connector = AdminConnectorConfigurationDsl(
-        journey, ConnectorReference("openapi", "unknown-connector")
+        journey, ConnectorReference("downstream_mcp", "unknown-connector")
     )
     unknown_connector_result = await unknown_connector.upsert_raw(
         {

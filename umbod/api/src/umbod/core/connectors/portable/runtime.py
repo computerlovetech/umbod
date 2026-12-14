@@ -10,7 +10,7 @@ from umbod_sdk.connectors.api.http_scope import HttpInvocation
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from .check_result import checked_configuration_result
-from .contracts import PortableExecutionLimits, PortableHttpAccess, PreparedPortableConnector
+from .contracts import PortableExecutionLimits, PortableHttpAccess, PortableManifest, PreparedPortableConnector
 from .ports import HttpDispatch, PortableExecutionError, PortableExecutionTimeout, PortableSandbox, PortableSession
 from .validation import (
     check_manifest_handlers,
@@ -114,7 +114,7 @@ class PortableConnectorRuntime:
             return await active_dispatch(request)
 
         async with self._verified_session(connector, dispatch, check_deadline) as session:
-            async with self._http_scope(manifest["http_targets"], access, transport) as invocation_dispatch:
+            async with self._http_scope(manifest, access, transport) as invocation_dispatch:
                 active_dispatch = invocation_dispatch
                 try:
                     return await session.run(handler_id, arguments)
@@ -136,11 +136,12 @@ class PortableConnectorRuntime:
 
     @asynccontextmanager
     async def _http_scope(
-        self, declarations: dict[str, str], access: PortableHttpAccess, transport: HttpTransport,
+        self, manifest: PortableManifest, access: PortableHttpAccess, transport: HttpTransport,
     ) -> AsyncIterator[HttpDispatch]:
         boundary = HttpRequestBoundary(
-            targets=declarations,
+            targets=manifest["http_targets"],
             transport=_TargetScopedTransport(access, transport),
+            **({"operations": manifest["http_operations"]} if "http_operations" in manifest else {}),
         )
         async with HttpInvocation(boundary) as invocation:
             remaining_calls = self._limits.max_http_calls

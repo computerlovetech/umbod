@@ -12,7 +12,6 @@ from tests.umbod.rest.user_catalogue.test_catalogue_query_budget import seed_sha
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_DEFINITION_TABLE, TOOL_CATALOG_TABLE
-from umbod.core.connectors.openapi.stores.schema import CONNECTOR_TABLE
 from umbod.core.connectors.portable.managed.schema import MANAGED_CONNECTOR_TABLE
 from umbod.core.groups.stores.schema import GROUP_TABLE
 from umbod.core.permissions import AssignablePermissionCatalog
@@ -32,14 +31,13 @@ def test_assignable_targets_read_and_session_budgets_do_not_grow_with_shared_too
 
     assert_shared_targets(targets, {f"read_{index}" for index in range(tool_count)})
     assert counts.reads == Counter({
-        CONNECTOR_TABLE.name: 1,
         CONNECTOR_DEFINITION_TABLE.name: 1,
         TOOL_CATALOG_TABLE.name: 1,
         PUBLICATION_STATE_TABLE.name: 1,
         CAPABILITY_ACTIVATION_STATE_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1,
     })
-    assert counts.sessions == 5
+    assert counts.sessions == 4
 
 
 async def set_shared_publication(

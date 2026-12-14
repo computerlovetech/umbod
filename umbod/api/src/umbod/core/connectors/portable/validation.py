@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+from hashlib import sha256
 from json import dumps
 from typing import Any
 
@@ -72,6 +74,10 @@ def enforce_schema(schema: dict[str, Any], value: JsonValue, failure: str) -> No
         raise PortableExecutionError(failure) from None
     if not matches:
         raise PortableExecutionError(failure)
+
+
+def http_operations_digest(operations: Mapping[str, object]) -> str:
+    return sha256(json_snapshot(operations).encode("ascii")).hexdigest() if operations else ""
 
 
 def json_snapshot(value: object) -> str:

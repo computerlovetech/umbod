@@ -82,7 +82,7 @@ async def test_invocation_receiver_failure_publishes_safe_event_and_preserves_re
     result = await pipeline.execute(
         ToolExecutionRequest(
             identity=CapabilityIdentity(
-                connector_kind="openapi", connector_id="private-connector-id",
+                connector_kind="downstream_mcp", connector_id="private-connector-id",
                 capability_kind="tool", capability_key="private-operation",
             ),
             public_tool_name="private-tool", arguments={"token": "private-payload"},

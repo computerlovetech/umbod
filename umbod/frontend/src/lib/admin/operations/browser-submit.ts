@@ -6,7 +6,6 @@ import { adminApi, type AdminApi } from '../infrastructure/admin-api';
 import { AuthenticationRequiredError, HttpError } from '../infrastructure/transport';
 import { connectorsOperations } from './connectors';
 import { downstreamMcpConnectorsOperations } from './downstream-mcp-connectors';
-import { openApiConnectorsOperations } from './openapi-connectors';
 import { groupPermissionsOperations } from './group-permissions';
 import { OperationFailure, OperationRedirect, type BrowserOperations } from './contracts';
 import { operationState, type FeedbackOwner } from './operation-state.svelte';
@@ -113,7 +112,7 @@ export function createBrowserSubmit(dependencies: BrowserSubmitDependencies): Br
 }
 
 export const browserSubmit: BrowserSubmitAction = createBrowserSubmit({
-  operations: { connectors: connectorsOperations, 'downstream-mcp-connectors': downstreamMcpConnectorsOperations, 'openapi-connectors': openApiConnectorsOperations, 'group-permissions': groupPermissionsOperations },
+  operations: { connectors: connectorsOperations, 'downstream-mcp-connectors': downstreamMcpConnectorsOperations, 'group-permissions': groupPermissionsOperations },
   api: () => adminApi(),
   pathname: () => window.location.pathname,
   location: () => `${window.location.pathname}${window.location.search}`,

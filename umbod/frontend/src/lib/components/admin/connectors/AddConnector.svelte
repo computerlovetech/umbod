@@ -28,7 +28,6 @@
   const id = $props.id();
   const choices: readonly { kind: ConnectorSetupKind; label: string; description: string; icon: string }[] = [
     { kind: 'native', label: 'Native connector', description: 'Set up a connector already available in your Umbod catalog.', icon: 'catalog' },
-    { kind: 'openapi', label: 'OpenAPI specification', description: 'Turn a REST API into tools using an OpenAPI JSON file or HTTPS link.', icon: 'document' },
     { kind: 'mcp', label: 'MCP server', description: 'Find a server in the official MCP Registry or enter its endpoint URL.', icon: 'link' },
     { kind: 'portable', label: 'Portable connector', description: 'Configure a portable connector that’s already been submitted.', icon: 'portable' }
   ];
@@ -165,7 +164,6 @@
           <span class="icon" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
               {#if choice.icon === 'catalog'}<path d="M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z" />
-              {:else if choice.icon === 'document'}<path d="M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6" />
               {:else if choice.icon === 'portable'}<path d="M3 8l9-5 9 5v8l-9 5-9-5z M3 8l9 5 9-5 M12 13v8" />
               {:else}<path d="m10 13 4-4 M9 16l-2 2a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0 M13 8l2-2a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0" />{/if}
             </svg>
@@ -184,7 +182,7 @@
   h3 { margin: 0 0 .75rem; font-size: 1.0625rem; letter-spacing: -.02em; }
   .initial-progress { position: relative; }
   .branch-preview { position: absolute; inset: -.15rem auto auto 4rem; width: min(10rem, 60%); height: 1.875rem; color: var(--admin-muted); pointer-events: none; }
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .625rem; }
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .625rem; }
   .tiles :global(.connector-type-tile) { display: grid; align-content: start; justify-items: start; gap: .5rem; height: auto; min-width: 0; padding: .75rem; border-radius: 16px; border: 1px solid var(--admin-border-strong); text-align: start; white-space: normal; line-height: 1.4; background: var(--admin-soft); }
   .tiles :global(.connector-type-tile:not(:disabled):hover), .tiles :global(.connector-type-tile[aria-pressed='true']) { background: var(--admin-accent-soft); border-color: var(--admin-accent); }
   .description { color: var(--admin-muted); font-size: .75rem; font-weight: 400; }

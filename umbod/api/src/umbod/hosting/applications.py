@@ -19,7 +19,7 @@ from umbod.mcp.public_app import (
     load_configured_public_app_config,
 )
 from umbod.config.connector_encryption import ConnectorCiphers
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.rest.main import create_app as _create_rest_app
 
 
@@ -63,9 +63,8 @@ async def create_mcp_app(
         downstream_client_factory = await create_configured_downstream_client_factory(
             config.settings, config.persistence_runtime.database, ciphers=ciphers,
         )
-        openapi_adapters = create_configured_openapi_runtime_adapters(config.settings)
         return await build_starlette_app(await create_runtime_context(
-            config, downstream_client_factory=downstream_client_factory, openapi_adapters=openapi_adapters, ciphers=ciphers,
+            config, downstream_client_factory=downstream_client_factory, ciphers=ciphers,
         ))
     except BaseException:
         await config.persistence_runtime.shutdown()

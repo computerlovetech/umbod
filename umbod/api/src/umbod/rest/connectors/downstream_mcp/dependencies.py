@@ -45,7 +45,6 @@ from umbod.core.connectors.downstream_mcp.management import (
 from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, ConnectorHealthStore, EncryptedCredentialStore, ToolCatalogStore
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
-from umbod.core.connectors.openapi.stores import OpenApiConnectorStore
 from umbod.core.permissions import GroupPermissionStore
 from umbod.core.connectors.downstream_mcp.adapters.settings import (
     downstream_mcp_infrastructure_settings_from_app_config,
@@ -178,14 +177,6 @@ class RegistryIdentitySource:
     async def identities(self) -> tuple[ConnectorIdentity, ...]:
         return tuple((ConnectorIdentity(connector_id=item.metadata.id, connector_type='built_in') for item in self._registry.list_connector_definitions(ConnectorDefinitionFilter(availability='registered'))))
 
-class OpenApiIdentitySource:
-
-    def __init__(self, store: OpenApiConnectorStore) -> None:
-        self._store = store
-
-    async def identities(self) -> tuple[ConnectorIdentity, ...]:
-        return tuple((ConnectorIdentity(connector_id=item.connector_id, connector_type='openapi') for item in await self._store.list_connectors()))
-
 class DownstreamIdentitySource:
 
     def __init__(self, store: ConnectorDefinitionStore) -> None:
@@ -194,8 +185,8 @@ class DownstreamIdentitySource:
     async def identities(self) -> tuple[ConnectorIdentity, ...]:
         return tuple((ConnectorIdentity(connector_id=item.connector_id, connector_type='downstream_mcp') for item in (await self._store.list()).definitions))
 
-async def get_connector_identity_catalog(registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)], factories: Factories, definitions: Annotated[ConnectorDefinitionStore, Depends(get_definition_store)]) -> AggregateConnectorIdentityCatalog:
-    return AggregateConnectorIdentityCatalog((RegistryIdentitySource(registry), OpenApiIdentitySource(await factories.openapi_connector_store.create()), DownstreamIdentitySource(definitions)))
+def get_connector_identity_catalog(registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)], definitions: Annotated[ConnectorDefinitionStore, Depends(get_definition_store)]) -> AggregateConnectorIdentityCatalog:
+    return AggregateConnectorIdentityCatalog((RegistryIdentitySource(registry), DownstreamIdentitySource(definitions)))
 
 def get_downstream_connector_creator(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], identity_catalog: Annotated[AggregateConnectorIdentityCatalog, Depends(get_connector_identity_catalog)], preparation: Annotated[DownstreamConnectorPreparation, Depends(get_downstream_connector_preparation)]) -> DownstreamConnectorCreator:
     return DownstreamConnectorCreator(stores.definitions, UuidDownstreamConnectorIdGenerator(), identity_catalog, preparation, stores.unit_of_work)

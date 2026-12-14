@@ -5,7 +5,6 @@ from umbod.mcp.tools.registration import McpObservedToolRegistrar
 from collections.abc import Sequence
 
 from fastmcp import FastMCP
-from fastmcp.server.dependencies import get_server
 from fastmcp.server.transforms import Transform
 from fastmcp.tools import Tool
 from pydantic import Field
@@ -15,11 +14,6 @@ from umbod.mcp.connectors.native.tools.discovery.manifest import (
     ConnectorCapabilityManifestService,
 )
 from umbod.mcp.authorization import agent_platform_tool_auth
-from umbod.mcp.connectors.openapi.discovery_runtime import AuthorizedOpenApiDiscoveryCatalog
-from umbod.mcp.connectors.native.tools.discovery.openapi import (
-    NormalizedOpenApiConnectorDiscovery,
-    OpenApiConnectorDiscovery,
-)
 from umbod.mcp.connectors.native.tools.discovery.search import (
     ConnectorToolSearchInput,
     ConnectorToolSearchOutput,
@@ -29,7 +23,6 @@ from umbod.mcp.connectors.native.tools.infrastructure.dependencies import (
     get_connector_tool_registry,
     get_connector_tool_search,
 )
-from umbod.mcp.connectors.openapi.deps import capture_openapi_permissions
 
 SearchQuery = Annotated[str, Field(description="Text used to find accessible connector tools.")]
 SearchLimit = Annotated[
@@ -54,18 +47,10 @@ async def search_tools(
     limit: SearchLimit,
     connector_ids: ConnectorIds,
 ) -> ConnectorToolSearchOutput:
-    server = get_server()
     search = get_connector_tool_search()
     registry = get_connector_tool_registry()
     allowed_tool_refs = get_allowed_connector_tool_refs()
-    discovery = (
-        await _openapi_discovery(server)
-        if getattr(server, "include_openapi_in_connector_search", False)
-        else None
-    )
     candidates = await registry.eligible_search_candidates(allowed_tool_refs)
-    if discovery is not None:
-        candidates.extend((await discovery.search(query)).candidates)
     return search.search(
         ConnectorToolSearchInput(
             query=query,
@@ -76,13 +61,6 @@ async def search_tools(
     )
 
 
-async def _openapi_discovery(server: FastMCP) -> OpenApiConnectorDiscovery:
-    capabilities = server.openapi_discovery_catalog.snapshot()
-    permissions = await capture_openapi_permissions(server)
-    catalog = AuthorizedOpenApiDiscoveryCatalog(capabilities, permissions.reader, permissions.groups)
-    return NormalizedOpenApiConnectorDiscovery(catalog)
-
-
 class ConnectorSearchManifestTransform(Transform):
     def __init__(self, base_description: str, character_budget: int) -> None:
         self._base_description = base_description
@@ -90,17 +68,9 @@ class ConnectorSearchManifestTransform(Transform):
         self._formatter = ConnectorCapabilityManifestFormatter(character_budget)
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
-        server = get_server()
         registry = get_connector_tool_registry()
         authorization_scope = get_allowed_connector_tool_refs()
-        discovery = (
-            await _openapi_discovery(server)
-            if getattr(server, "include_openapi_in_connector_search", False)
-            else None
-        )
         candidates = await registry.eligible_search_candidates(authorization_scope)
-        if discovery is not None:
-            candidates.extend((await discovery.enumerate()).candidates)
         manifest = self._manifest_service.derive(candidates)
         description = self._formatter.format(self._base_description, manifest)
         return tuple(

@@ -75,7 +75,7 @@ _CHECKS = (
     _Check(
         "__umbod_description_kind",
         _DESCRIPTION_TABLE,
-        "(connector_kind = ANY (ARRAY['native'::text, 'downstream_mcp'::text, 'openapi'::text, 'portable'::text]))",
+        "(connector_kind = ANY (ARRAY['native'::text, 'downstream_mcp'::text, 'portable'::text]))",
     ),
     _Check("__umbod_description_revision", _DESCRIPTION_TABLE, "(revision > 0)"),
     _Check(

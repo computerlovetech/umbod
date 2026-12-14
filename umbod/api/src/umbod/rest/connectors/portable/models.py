@@ -19,7 +19,7 @@ from umbod.core.connectors.portable.managed.configuration_schema import (
     MAX_CONFIGURATION_FIELDS,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
-    BearerPortableHttp, PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, UnauthenticatedPortableHttp,
+    BearerPortableHttp, HeaderTokenPortableHttp, PortableHttpAuthenticationMetadata, PortableHttpAuthenticationSnapshot, UnauthenticatedPortableHttp,
 )
 from umbod.core.connectors.portable.managed.models import ManagedHttpTargetDeclaration
 from umbod.core.connectors.portable.managed.revision_comparison import (
@@ -48,8 +48,12 @@ class PutBearerPortableHttpInput(BearerPortableHttp):
     expected_active_revision_id: UUID = Field(strict=False)
 
 
+class PutHeaderTokenPortableHttpInput(HeaderTokenPortableHttp):
+    expected_active_revision_id: UUID = Field(strict=False)
+
+
 PORTABLE_HTTP_AUTHENTICATION_INPUT = TypeAdapter(Annotated[
-    PutUnauthenticatedPortableHttpInput | PutBearerPortableHttpInput,
+    PutUnauthenticatedPortableHttpInput | PutBearerPortableHttpInput | PutHeaderTokenPortableHttpInput,
     Field(discriminator="authentication_type"),
 ])
 
@@ -68,7 +72,7 @@ def http_authentication_response(snapshot: PortableHttpAuthenticationSnapshot) -
         active_revision_id=snapshot.active_revision_id,
         targets=tuple(
             PortableHttpAuthenticationTargetResponse(
-                target_id=target.target_id, description=target.description,
+                target_id=target.target_id, description=target.description, token_header=target.token_header,
                 authentication=(
                     snapshot.configured[target.target_id].authentication
                     if target.target_id in snapshot.configured else None

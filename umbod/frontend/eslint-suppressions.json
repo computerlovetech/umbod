@@ -89,16 +89,6 @@
       "count": 1
     }
   },
-  "src/lib/admin/openapi-connectors-api.spec.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 4
-    }
-  },
-  "src/lib/admin/openapi-connectors-api.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 9
-    }
-  },
   "src/lib/admin/operations/browser-submit.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 3
@@ -171,7 +161,7 @@
   },
   "src/lib/admin/unified-connectors.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 16
+      "count": 14
     }
   },
   "src/lib/agent-behaviour/in-memory.test-support.ts": {
@@ -390,59 +380,6 @@
   "src/lib/components/admin/insights/insights-state.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
       "count": 1
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/OpenApiConnectorList.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 10
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/import-catalog-state.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-connector-list-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 2
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-connector-list-state.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 8
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-connector-setup-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 3
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-connector-setup-state.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 5
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-operation-catalog-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 3
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-publication-state.test.ts": {
-    "@typescript-eslint/unbound-method": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-tool-catalog-state.svelte.ts": {
-    "svelte/prefer-svelte-reactivity": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/openapi-connectors/openapi-tool-catalog-state.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 3
     }
   },
   "src/lib/components/admin/personal-mcp-servers/PersonalOAuthSetupDialog.svelte": {
@@ -1010,14 +947,6 @@
       "count": 1
     }
   },
-  "src/routes/admin/(connector-workspace)/openapi-connectors/+page.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 5
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 6
-    }
-  },
   "src/routes/admin/(connector-workspace)/portable-connectors/+page.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 2
@@ -1030,7 +959,7 @@
   },
   "src/routes/admin/personal-mcp-servers/navigation.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 3
+      "count": 2
     }
   },
   "tests/support/filesystem/in-memory-namespace-administration.ts": {

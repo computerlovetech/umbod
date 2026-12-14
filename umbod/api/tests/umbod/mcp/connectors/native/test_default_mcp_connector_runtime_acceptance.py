@@ -1,7 +1,7 @@
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 import asyncio
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 
 from umbod.mcp.messaging import RuntimeProjectionHealth
 from messaging.models import MessagingEvent
@@ -43,7 +43,7 @@ def UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH(tmp_path: Path, monkeypatch: p
 async def test_default_public_mcp_has_connector_tool_registry_without_initial_connector_tools() -> None:
     config = await _default_public_app_config()
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     assert context.persistence_runtime is config.persistence_runtime
     assert context.mcp.persistence_runtime is config.persistence_runtime
     async with Client(context.mcp) as client:
@@ -57,7 +57,7 @@ async def test_default_public_mcp_has_connector_tool_registry_without_initial_co
 async def test_projection_replays_native_activation_and_advances_delivery_checkpoint() -> None:
     config = await _default_public_app_config()
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     try:
         app = await build_starlette_app(context)
         async with app.router.lifespan_context(app):
@@ -77,7 +77,7 @@ async def test_projection_replays_native_activation_and_advances_delivery_checkp
 async def test_missing_api_base_url_bootstraps_durable_projection_without_http_source_options() -> None:
     config = await _default_public_app_config()
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     try:
         app = await build_starlette_app(context)
         async with app.router.lifespan_context(app):
@@ -97,7 +97,7 @@ async def test_no_api_bootstrap_preserves_explicit_host_owned_initial_configurat
     await source_publishing.publish_connector('test')
     config = replace(await _default_public_app_config(), source_stores=ConnectorRuntimeSourceStores(connector_configuration_store=source_configuration, connector_publishing_store=source_publishing))
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     try:
         app = await build_starlette_app(context)
         async with app.router.lifespan_context(app):
@@ -123,7 +123,7 @@ async def test_default_mcp_runtime_filters_built_ins_by_declared_ids_in_order(tm
 async def test_public_mcp_published_test_runtime_state_without_tool_state_hides_default_test_tools() -> None:
     config = await _default_public_app_config()
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     await _configure_connector(context.mcp, 'test', True)
     await context.mcp.connector_tool_registry.reconcile_all()
     async with Client(context.mcp) as client:
@@ -138,7 +138,7 @@ async def test_public_mcp_enabled_tool_state_hides_enabled_tool_without_group_pe
     runtime_state_store.save_runtime_state(ConnectorToolRuntimeState(key=ConnectorToolRef(connector_id='test', operation_name='echo'), status='enabled'))
     config = await _default_public_app_config(runtime_state_store)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
-    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), openapi_adapters=create_configured_openapi_runtime_adapters(config.settings), ciphers=ciphers)
+    context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     await _configure_connector(context.mcp, 'test', True)
     await context.mcp.connector_tool_registry.reconcile_all()
     async with Client(context.mcp) as client:

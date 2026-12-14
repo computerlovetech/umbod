@@ -128,7 +128,6 @@ def test_catalog_order_is_deterministic_and_canonical_variables_are_unique() -> 
         "identity",
         "storage",
         "filesystem",
-        "openapi",
         "security",
     ]
 

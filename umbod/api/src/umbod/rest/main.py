@@ -43,7 +43,6 @@ from umbod.rest.capability_descriptions import router as capability_description_
 from umbod.rest.connectors import (
     downstream_mcp_router as downstream_mcp_connector_router,
     native_router as connector_router,
-    openapi_router as openapi_connector_router,
 )
 from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
 from umbod.rest.factories import (
@@ -210,7 +209,6 @@ def _mount_admin_app(
     admin_router.include_router(admin_overview_router)
     admin_router.include_router(agent_behaviour_router)
     admin_router.include_router(telemetry_analytics_router)
-    admin_router.include_router(openapi_connector_router)
     admin_router.include_router(oauth_router)
     admin_router.include_router(downstream_setup_router)
     admin_router.include_router(http_setup_router)

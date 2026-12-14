@@ -33,7 +33,9 @@ def test_native_bearer_client_can_read_public_api_contract(
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
         response = client.get("/api/admin/openapi.json")
     assert response.status_code == 200
-    assert "/connectors/openapi" in response.json()["paths"]
+    paths = response.json()["paths"]
+    assert "/connectors/catalog" in paths
+    assert not any(path.startswith("/connectors/openapi") for path in paths)
 
 
 def test_native_bearer_client_can_register_permission_group(
@@ -55,44 +57,6 @@ def test_native_bearer_client_can_register_permission_group(
         finally:
             removed = client.request("DELETE", path, json={"group_id": group_id})
             assert removed.status_code == 204, removed.text
-
-
-def test_native_client_can_complete_openapi_setup_in_one_request(
-    runtime_endpoints: RuntimeEndpoints,
-) -> None:
-    headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
-    request = {
-        "display_name": f"Native setup {uuid4()}",
-        "tool_name_prefix": "native_runtime",
-        "capability_description": "Runtime verification of client-independent setup",
-        "document": {
-            "openapi": "3.0.3",
-            "info": {"title": "Runtime API", "version": "1.0"},
-            "servers": [{"url": "https://runtime.invalid"}],
-            "paths": {
-                "/status": {
-                    "get": {
-                        "operationId": "status",
-                        "responses": {"200": {"description": "Status"}},
-                    }
-                }
-            },
-        },
-        "approved_hosts": ["runtime.invalid"],
-        "authentication_type": "none",
-        "bearer_token": "",
-    }
-    with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
-        response = client.post("/api/admin/connectors/openapi/setup", json=request)
-        assert response.status_code == 201
-        connector_id = response.json()["connector_id"]
-        path = f"/api/admin/connectors/openapi/{connector_id}"
-        try:
-            tools = client.get(f"{path}/tools")
-            assert tools.status_code == 200
-            assert [tool["operation_id"] for tool in tools.json()["tools"]] == ["status"]
-        finally:
-            client.delete(path)
 
 
 def test_cookie_mutation_without_browser_csrf_header_is_rejected(

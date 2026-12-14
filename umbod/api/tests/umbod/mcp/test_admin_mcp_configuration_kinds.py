@@ -51,7 +51,7 @@ from umbod.mcp.administrator.operation_registration import register_administrato
 from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.registration import McpInvocationPublisher
 
-ConnectorKind = Literal["native", "openapi", "downstream_mcp"]
+ConnectorKind = Literal["native", "downstream_mcp"]
 
 
 def inspect_arguments(connector: dict[str, str]) -> dict[str, Any]:
@@ -92,7 +92,7 @@ def authenticated_administrator() -> Iterator[None]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["native", "openapi", "downstream_mcp"])
+@pytest.mark.parametrize("kind", ["native", "downstream_mcp"])
 async def test_mcp_configuration_roundtrip_conflict_and_isolation(
     kind: ConnectorKind,
     monkeypatch: pytest.MonkeyPatch,

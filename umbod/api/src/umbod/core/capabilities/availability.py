@@ -99,34 +99,6 @@ class CatalogCapabilityReadiness:
         return True
 
 
-class AvailabilityAwareCapabilityAuthorizer:
-    def __init__(
-        self,
-        authorizer: object,
-        availability: CapabilityAvailability,
-        connector_kind: ConnectorKind,
-    ) -> None:
-        self._authorizer = authorizer
-        self._availability = availability
-        self._connector_kind = connector_kind
-
-    async def allows(
-        self,
-        groups: tuple[str, ...],
-        connector_id: str,
-        operation_id: str,
-    ) -> bool:
-        identity = CapabilityIdentity(
-            connector_kind=self._connector_kind,
-            connector_id=connector_id,
-            capability_kind="tool",
-            capability_key=operation_id,
-        )
-        if not await self._availability.is_available(identity):
-            return False
-        return await self._authorizer.allows(groups, connector_id, operation_id)
-
-
 class UnrestrictedCapabilityPublication:
     async def is_published(self, identity: CapabilityIdentity) -> bool:
         return True

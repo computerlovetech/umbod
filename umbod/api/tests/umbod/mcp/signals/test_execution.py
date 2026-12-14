@@ -68,7 +68,7 @@ class RecordingInvocationPublisher(McpInvocationPublishing):
 @pytest.fixture
 def execution_request() -> ToolExecutionRequest:
     return ToolExecutionRequest(
-        identity=CapabilityIdentity(connector_kind="openapi", connector_id="connector", capability_kind="tool", capability_key="operation"),
+        identity=CapabilityIdentity(connector_kind="downstream_mcp", connector_id="connector", capability_kind="tool", capability_key="operation"),
         public_tool_name="tool",
         arguments={},
     )
@@ -118,7 +118,7 @@ async def test_injected_publisher_receives_classifier_error(execution_request: T
 
 
 @pytest.mark.asyncio
-async def test_returned_openapi_failure_has_origin_without_exception(execution_request: ToolExecutionRequest) -> None:
+async def test_returned_downstream_mcp_failure_has_origin_without_exception(execution_request: ToolExecutionRequest) -> None:
     signals = McpSignals(InMemorySignalFailureHandler())
     events: list[McpToolInvocationCompleted] = []
     signals.invocation_completed.connect("capture", events.append)
@@ -133,7 +133,7 @@ async def test_returned_openapi_failure_has_origin_without_exception(execution_r
     event = events[0]
     assert isinstance(event, McpToolInvocationFailed)
     assert event.failure_category == McpToolInvocationFailureCategory.TOOL_ERROR
-    assert event.evidence == InvocationReturnedFailure(InvocationFailureOrigin.OPENAPI)
+    assert event.evidence == InvocationReturnedFailure(InvocationFailureOrigin.MCP)
     assert isinstance(event.diagnostic, NoInvocationFailureDiagnostic)
 
 
@@ -431,13 +431,13 @@ async def test_backend_diagnostic_maps_returned_failure_to_connector_error(execu
     assert isinstance(event, McpToolInvocationFailed)
     assert event.failure_category == McpToolInvocationFailureCategory.CONNECTOR_ERROR
     assert event.diagnostic is diagnostic
-    assert event.evidence == InvocationReturnedFailure(InvocationFailureOrigin.OPENAPI)
+    assert event.evidence == InvocationReturnedFailure(InvocationFailureOrigin.MCP)
     assert outcome.result is response
     assert response == {"error": "unchanged"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("connector_kind", ["native", "downstream_mcp", "openapi"])
+@pytest.mark.parametrize("connector_kind", ["native", "downstream_mcp"])
 async def test_returned_failure_preserves_recorded_origin(
     execution_request: ToolExecutionRequest, connector_kind: str,
 ) -> None:
@@ -475,7 +475,7 @@ async def test_successful_result_publishes_success_without_changing_response(exe
     assert len(events) == 1
     assert isinstance(events[0], McpToolInvocationSucceeded)
     assert events[0].started.tool.usage_target == ConnectorUsageToolTarget(
-        kind='connector', connector_kind='openapi', connector_id='connector', capability_key='operation',
+        kind='connector', connector_kind='downstream_mcp', connector_id='connector', capability_key='operation',
     )
     assert outcome.result is response
     assert response == {"content": [{"text": "unchanged"}]}
@@ -540,7 +540,7 @@ async def test_modern_approval_required_does_not_publish_completion(execution_re
     interceptor = ConnectorInvocationSignalInterceptor("name", McpInvocationPublisher(signals), classifier)
     state = await interceptor.before_tool_preparation(execution_request)
     invocation = ConnectorInvocation.create(
-        connector_kind="openapi", connector_id="connector", operation_name="operation", public_tool_name="tool", arguments={},
+        connector_kind="downstream_mcp", connector_id="connector", operation_name="operation", public_tool_name="tool", arguments={},
     )
     error = ModernConnectorApprovalRequired(invocation, 1, Mock())
 

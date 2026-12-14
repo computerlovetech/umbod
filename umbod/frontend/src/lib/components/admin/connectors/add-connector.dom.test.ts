@@ -47,12 +47,12 @@ function pickerDialog(): HTMLDialogElement | null {
 
 async function startHandoff(): Promise<AddConnectorState> {
   const state = new AddConnectorState();
-  state.registerSetup({ kind: 'mcp', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create: vi.fn() });
+  state.registerSetup({ kind: 'mcp', nativeAvailable: () => true, nativeUnavailable: () => false, disabled: () => false, create: vi.fn() });
   component = mount(AddConnector, { target: document.body, props: { state } });
   await tick();
   button('Add connector').click();
   await tick();
-  button('OpenAPI specification').click();
+  button('Native connector').click();
   await tick();
   expect(goto).not.toHaveBeenCalled();
   return state;
@@ -77,8 +77,8 @@ test('keeps the same open picker while loading and hands off when the destinatio
   expect(goto).toHaveBeenCalledTimes(1);
 
   const create = vi.fn<(trigger: HTMLButtonElement) => void>(() => { expect(pickerDialog()).toBe(picker); });
-  navigation.state = { openConnectorSetup: 'openapi' };
-  state.registerSetup({ kind: 'openapi', nativeAvailable: () => false, nativeUnavailable: () => false, disabled: () => false, create });
+  navigation.state = { openConnectorSetup: 'native' };
+  state.registerSetup({ kind: 'native', nativeAvailable: () => true, nativeUnavailable: () => false, disabled: () => false, create });
   await vi.waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(button('Add connector')));
   expect(pickerDialog()).toBeNull();
   cleanup.reject(new Error('History update failed'));
@@ -132,14 +132,14 @@ test('keeps the selected type and re-enables Next when navigation fails', async 
   expect(document.activeElement).toBe(next);
 
   expect(pickerDialog()).toBe(picker);
-  expect(button('OpenAPI specification').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Native connector').getAttribute('aria-pressed')).toBe('true');
   expect(button('Close').disabled).toBe(false);
   expect(toastError).toHaveBeenCalledTimes(1);
 });
 
 test('keeps the picker usable when clearing an unsuccessful handoff fails', async (): Promise<void> => {
   vi.mocked(goto).mockImplementation((): Promise<void> => {
-    navigation.state = { openConnectorSetup: 'openapi' };
+    navigation.state = { openConnectorSetup: 'native' };
     return Promise.resolve();
   });
   vi.mocked(replaceState).mockRejectedValueOnce(new Error('History update failed'));

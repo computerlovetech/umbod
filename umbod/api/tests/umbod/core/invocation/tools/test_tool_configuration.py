@@ -102,7 +102,7 @@ async def test_service_evaluates_activation_publication_after_mutation() -> None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("connector_kind", ["native", "openapi"])
+@pytest.mark.parametrize("connector_kind", ["native", "downstream_mcp"])
 async def test_service_emits_activation_and_policy_events_for_standard_connectors(
     connector_kind: ConnectorKind,
 ) -> None:
@@ -156,7 +156,7 @@ async def test_service_propagates_conflict_without_events_or_activation_change()
     service = SetConnectorToolConfiguration(adapter, stream, AlwaysPublishActivationEvents())
     await service.execute(
         SetConnectorToolConfigurationCommand(
-            connector_kind="openapi",
+            connector_kind="downstream_mcp",
             connector_id="connector",
             items=(
                 SetConnectorToolInvocationPolicy(
@@ -167,7 +167,7 @@ async def test_service_propagates_conflict_without_events_or_activation_change()
     )
     stream.events.clear()
 
-    conflict = await service.execute(_command("openapi", 0))
+    conflict = await service.execute(_command("downstream_mcp", 0))
 
     assert isinstance(conflict, ConnectorInvocationPolicyRevisionConflict)
     assert conflict.conflicts[0].current_revision == 1
@@ -175,7 +175,7 @@ async def test_service_propagates_conflict_without_events_or_activation_change()
     assert stream.events == []
     result = await service.execute(
         SetConnectorToolConfigurationCommand(
-            connector_kind="openapi",
+            connector_kind="downstream_mcp",
             connector_id="connector",
             items=(
                 SetConnectorToolInvocationPolicy(

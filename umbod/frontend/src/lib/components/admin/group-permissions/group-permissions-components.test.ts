@@ -16,9 +16,7 @@ const initialData = (): GroupPermissionsInitialData => ({
     capabilities: [{ connectorId: 'capability-only', kind: 'tool', key: 'saved-tool' }]
   },
   assignableTargets: [{ id: 'available', displayName: 'Available server', description: '', capabilities: [] }],
-  exactMatchGuidance: '',
-  initialTarget: null,
-  originHref: null
+  exactMatchGuidance: ''
 });
 
 describe('unavailable saved grant presentation', () => {

@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from fastmcp.experimental.transforms.code_mode import MontySandboxProvider
 from fastmcp.tools import ToolResult
-from pydantic import ConfigDict, JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 from umbod.proxies import Model
 from umbod.mcp.connectors.native.tools.infrastructure.authorization import (
@@ -35,22 +35,6 @@ class FailedNestedConnectorCall(Model):
 
 
 NestedConnectorCall = SuccessfulNestedConnectorCall | FailedNestedConnectorCall
-
-
-class OpenApiNestedCallArguments(Model):
-    connector_id: str
-    operation_id: str
-
-
-class OpenApiCodeModeInvocation(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    connector_id: str
-    operation_id: str
-    path: dict[str, JsonValue]
-    query: dict[str, JsonValue]
-    headers: dict[str, JsonValue]
-    body: JsonValue
 
 
 class SuccessfulCodeExecution(Model):
@@ -98,88 +82,22 @@ class _AwaitConnectorCalls(ast.NodeTransformer):
         return updated
 
 
-OpenApiCodeModeExecutor = Callable[[OpenApiCodeModeInvocation], Awaitable[JsonValue]]
-
-_JSON_VALUE_ADAPTER = TypeAdapter(JsonValue)
 _PORTABLE_ARGUMENTS_ADAPTER = TypeAdapter(dict[str, JsonValue])
-_OPENAPI_FUNCTION_NAME = "execute_openapi"
 _CONNECTOR_EXECUTION_FAILED = "connector_execution_failed"
-_RESERVED_FUNCTION_NAMES = frozenset(("print", "_codemode_print", "_codemode_print_empty", _OPENAPI_FUNCTION_NAME))
+_RESERVED_FUNCTION_NAMES = frozenset(("print", "_codemode_print", "_codemode_print_empty"))
 NestedToolInvoker = Callable[[str, dict[str, Any]], Awaitable[Any]]
-
-
-class OpenApiSandboxBinding:
-    def bind(
-        self,
-        executor: OpenApiCodeModeExecutor,
-        nested_calls: list[NestedConnectorCall],
-    ) -> Any:
-        async def call(
-            *,
-            connector_id: str,
-            operation_id: str,
-            path: dict[str, JsonValue],
-            query: dict[str, JsonValue],
-            headers: dict[str, JsonValue],
-            body: JsonValue,
-        ) -> JsonValue:
-            safe_arguments = OpenApiNestedCallArguments(
-                connector_id=connector_id,
-                operation_id=operation_id,
-            ).model_dump()
-            try:
-                invocation = OpenApiCodeModeInvocation.model_validate(
-                    {
-                        "connector_id": connector_id,
-                        "operation_id": operation_id,
-                        "path": path,
-                        "query": query,
-                        "headers": headers,
-                        "body": body,
-                    }
-                )
-                result = _JSON_VALUE_ADAPTER.validate_python(await executor(invocation))
-            except Exception as error:
-                safe_error = self._safe_error(error)
-            else:
-                nested_calls.append(
-                    SuccessfulNestedConnectorCall(
-                        tool_name=_OPENAPI_FUNCTION_NAME,
-                        arguments=safe_arguments,
-                        result=result,
-                    )
-                )
-                return result
-            nested_calls.append(
-                FailedNestedConnectorCall(
-                    tool_name=_OPENAPI_FUNCTION_NAME,
-                    arguments=safe_arguments,
-                    error=safe_error,
-                )
-            )
-            raise RuntimeError(safe_error) from None
-
-        return call
-
-    @staticmethod
-    def _safe_error(error: Exception) -> str:
-        if _is_timeout_error(error):
-            return "openapi_timeout"
-        return "openapi_execution_failed"
 
 
 class FastMcpMontyCodeModeAdapter:
     def __init__(self, timeout_seconds: float) -> None:
         self._sandbox = MontySandboxProvider(limits={"max_feed_duration_secs": timeout_seconds})
         self._timeout_seconds = timeout_seconds
-        self._openapi_binding = OpenApiSandboxBinding()
 
     async def execute(
         self,
         code: str,
         registry: RuntimeConnectorToolRegistry,
         authorization_scope: ConnectorToolAuthorizationScope,
-        openapi_executor: OpenApiCodeModeExecutor,
     ) -> CodeExecutionResult:
         request_context = copy_context()
         candidates = await registry.eligible_search_candidates(authorization_scope)
@@ -211,10 +129,6 @@ class FastMcpMontyCodeModeAdapter:
         external_functions["_codemode_print_empty"] = capture_empty_print
         external_functions["_codemode_print"] = capture_print
         tool_names.add("print")
-        external_functions[_OPENAPI_FUNCTION_NAME] = self._openapi_binding.bind(
-            openapi_executor, nested_calls
-        )
-        tool_names.add(_OPENAPI_FUNCTION_NAME)
         try:
             tree = ast.parse(code)
             transformed = _AwaitConnectorCalls(tool_names).visit(tree)

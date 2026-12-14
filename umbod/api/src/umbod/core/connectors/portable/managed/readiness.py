@@ -1,9 +1,10 @@
 from uuid import UUID
 
+from umbod_sdk.connectors.api.http_operations import token_headers_by_target
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from ..contracts import PortableHttpAccess, PreparedPortableConnector
 from ..ports import PortableExecutionError, PortableExecutionTimeout
-from ..validation import json_snapshot
+from ..validation import http_operations_digest, json_snapshot
 from .catalog_models import SavedConfiguration
 from .evidence import runtime_inventory_tools
 from .pinned_source import PinnedPortableBundle, PinnedPortableBundleReader, PinnedPortableSourceUnavailable
@@ -91,6 +92,8 @@ async def prepare_portable_bundle(
     if (
         manifest["manifest_version"] != 2
         or manifest["http_targets"] != expected_targets
+        or token_headers_by_target(manifest.get("http_operations", {})) != inventory.token_headers
+        or http_operations_digest(manifest.get("http_operations", {})) != inventory.http_operations_sha256
         or prepared.source != source.source
         or prepared.source_sha256 != source.source_sha256
     ):

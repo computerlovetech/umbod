@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { bearerTokenMaxLength } from '#lib/admin/portable-connectors/domain/http-authentication.js';
+  import { httpTokenMaxLength, tokenFields } from '#lib/admin/portable-connectors/domain/http-authentication.js';
+  import { httpAuthenticationLabels } from '#lib/components/shared/portable-connectors/http-setup-presentation.js';
   import PortableHttpDestinationFields from '#lib/components/shared/portable-connectors/PortableHttpDestinationFields.svelte';
   import Button from '../shared/Button.svelte';
-  import WriteOnlyBearerTokenField from '../shared/WriteOnlyBearerTokenField.svelte';
+  import WriteOnlyTokenField from '../shared/WriteOnlyTokenField.svelte';
   import type { PortableHttpAuthenticationState } from './portable-http-authentication-state.svelte.js';
 
   let { state, reload, disabled }: { state: PortableHttpAuthenticationState; reload: () => Promise<void>; disabled: boolean } = $props();
   const id = $props.id();
-  const storedLabels = { none: 'No authentication', bearer: 'Bearer token stored' };
+  const storedLabels = { none: 'No authentication', bearer: 'Bearer token stored', header_token: 'Header token stored' };
 </script>
 
 <div class="targets">
@@ -28,14 +29,15 @@
         <p>{target.description}</p>
         {#if !target.remove}
           <PortableHttpDestinationFields id={targetId} origin={target.origin} originInvalid={target.originInvalid}
-            authenticationType={target.authenticationType} {disabled}
+            tokenHeader={target.tokenHeader} authenticationType={target.authenticationType} {disabled}
             changeOrigin={(value) => state.changeOrigin(target.id, value)}
             changeAuthentication={(value) => state.changeAuthenticationType(target.id, value)} />
-          {#if target.authenticationType === 'bearer'}
-            <WriteOnlyBearerTokenField id={`${targetId}-token`} name="bearer_token"
+          {#if target.authenticationType !== 'none'}
+            <WriteOnlyTokenField id={`${targetId}-token`}
+              name={tokenFields[target.authenticationType].name} label={httpAuthenticationLabels[target.authenticationType]}
               entry={target.tokenRequired ? 'required' : 'replace'}
-              readonly={disabled} maxlength={bearerTokenMaxLength}
-              error={target.tokenInvalid ? 'Enter a valid bearer token without spaces.' : target.tokenRequired && !target.token ? 'Enter a bearer token.' : undefined}
+              readonly={disabled} maxlength={httpTokenMaxLength}
+              error={target.tokenError}
               draft={{ value: target.token, change: (value) => state.changeToken(target.id, value) }} />
           {/if}
         {/if}

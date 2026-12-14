@@ -36,8 +36,6 @@ from umbod.core.connectors.native.configuration_adapter import ConnectorConfigur
 from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.connectors.native.setup import NativeSetupService
-from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
-from umbod.core.connectors.openapi.stores.factories import ConfiguredOpenApiConnectorStoreFactory
 from umbod.core.connectors.portable.draft_validation import PortableDraftValidation
 from umbod.core.connectors.portable.draft_validation.ports import DraftSourceValidator
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, PortableConnectorDrafts
@@ -223,7 +221,6 @@ async def _register_administrator_operations(
     portable_execution_available: Callable[[], bool],
 ) -> None:
     group_permissions = await create_group_permission_store(database)
-    openapi = await ConfiguredOpenApiConnectorStoreFactory(database).create()
     activations = await create_capability_activation_store(database)
     publishing = runtime.connector_publishing_store
     if publishing is None:
@@ -248,7 +245,6 @@ async def _register_administrator_operations(
 
     permission_targets = compose_connector_permission_catalog(
         native_permissions,
-        StoreBackedOpenApiCapabilityCatalog(openapi),
         StoreBackedDownstreamCapabilityCatalog(downstream.definitions, downstream.catalogs),
         downstream.definitions, publishing, activations,
         portable_catalog,
@@ -257,7 +253,7 @@ async def _register_administrator_operations(
         group_permissions, permission_targets, NoopPermissionChangeNotifier(),
     )
     catalog = AdministratorConfigurationCatalog(
-        lambda: native, openapi, downstream.definitions, downstream.catalogs,
+        lambda: native, downstream.definitions, downstream.catalogs,
     )
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
     reader = CatalogAdministratorConnectorConfigurationReader(
@@ -278,7 +274,7 @@ async def _register_administrator_operations(
     groups = create_group_management(database)
     facade = AdministratorOperationFacade(
         AdministratorDiscovery(
-            access, CatalogConnectorInventory(native, openapi, downstream.definitions, publishing, portable_catalog),
+            access, CatalogConnectorInventory(native, downstream.definitions, publishing, portable_catalog),
             groups, permission_targets,
             DatabaseIdentityDirectory(database), namespaces, registry=_PublicMcpRegistry(),
             issuer=identity.directory_issuer,

@@ -181,7 +181,7 @@ async def read_pinned_revision(session: ReadSession, receipt: DraftReceipt) -> P
 
 
 async def _read_http_targets(
-    session: ReadSession, connector_id: UUID, pin: EffectivePortablePin,
+    session: ReadSession, connector_id: UUID, pin: EffectivePortablePin, token_headers: dict[str, str],
 ) -> tuple[ManagedHttpTargetDeclaration, ...]:
     rows = await session.find_many(
         MANAGED_HTTP_TARGET_TABLE,
@@ -192,7 +192,9 @@ async def _read_http_targets(
     )
     try:
         return tuple(
-            ManagedHttpTargetDeclaration(target_id=row.target_id, description=row.description)
+            ManagedHttpTargetDeclaration(
+                target_id=row.target_id, description=row.description, token_header=token_headers.get(row.target_id, ""),
+            )
             for row in sorted(rows, key=lambda row: row.target_id)
         )
     except ValidationError:
@@ -219,7 +221,12 @@ async def find_pinned_http_targets(session: ReadSession, connector_id: UUID) -> 
     pin = await find_effective_pin_metadata(session, managed)
     if isinstance(pin, _UnavailablePinnedEvidence):
         return pin
-    return PinnedPortableHttpTargets(pin, await _read_http_targets(session, connector_id, pin))
+    inventory = await read_tool_inventory(session, managed.connector_id)
+    headers = inventory.token_headers if isinstance(inventory, ManagedToolInventoryAvailable) else {}
+    targets = await _read_http_targets(session, connector_id, pin, headers)
+    if targets and not isinstance(inventory, ManagedToolInventoryAvailable):
+        return _UnavailablePinnedEvidence.UNAVAILABLE
+    return PinnedPortableHttpTargets(pin, targets)
 
 
 async def _find_pinned_source(session: ReadSession, connector_id: UUID) -> PinnedRead[PinnedPortableSource]:
@@ -243,7 +250,8 @@ async def _find_pinned_bundle(session: ReadSession, connector_id: UUID) -> Pinne
     source = await find_pinned_revision(session, pin.revision)
     if isinstance(source, _UnavailablePinnedEvidence):
         return source
-    return PinnedPortableBundle(pin, source, inventory, await _read_http_targets(session, connector_id, pin))
+    targets = await _read_http_targets(session, connector_id, pin, inventory.token_headers)
+    return PinnedPortableBundle(pin, source, inventory, targets)
 
 
 class DatabasePinnedPortableSourceReader:

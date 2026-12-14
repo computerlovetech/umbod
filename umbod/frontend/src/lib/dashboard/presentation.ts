@@ -2,7 +2,6 @@ import type { CatalogueConnector } from './domain/schemas';
 
 export const connectorKindLabels: Record<CatalogueConnector['kind'], string> = {
   native: 'Native',
-  openapi: 'OpenAPI',
   downstream_mcp: 'MCP server'
 };
 

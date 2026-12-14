@@ -6,7 +6,7 @@ import type { Transport, TransportRequest } from './infrastructure/transport';
 describe('capability description override contract', () => {
   test('parses discriminated system and overridden resolved states', () => {
     expect(capabilityDescriptionResponseSchema.parse({ connector_kind: 'native', connector_id: 'slack', base_description: 'System text', effective_description: 'System text', override: { state: 'system', revision: 0 } }).override.state).toBe('system');
-    expect(capabilityDescriptionResponseSchema.parse({ connector_kind: 'openapi', connector_id: 'billing', base_description: 'Base', effective_description: 'Custom', override: { state: 'overridden', description: 'Custom', revision: 2 } }).override.state).toBe('overridden');
+    expect(capabilityDescriptionResponseSchema.parse({ connector_kind: 'downstream_mcp', connector_id: 'billing', base_description: 'Base', effective_description: 'Custom', override: { state: 'overridden', description: 'Custom', revision: 2 } }).override.state).toBe('overridden');
   });
 
   test('uses validated GET and PUT route payloads', async () => {

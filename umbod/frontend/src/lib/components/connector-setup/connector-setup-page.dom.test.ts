@@ -131,6 +131,41 @@ test('reviews settings alone and preserves corrections across configuration erro
   expect(document.querySelector('form')).toBeNull();
 });
 
+test('requires a new masked token for a fixed header and clears it on destination edits and rejection', async (): Promise<void> => {
+  const review = waiting('none', 60_000, { http_targets: [
+    { target_id: 'listings', description: 'Get listings', origin, token_header: 'X-Api-Key', authentication_type: 'header_token', action: 'replace' }
+  ] });
+  const approve = vi.fn<HttpSetup['approve']>().mockResolvedValue({ kind: 'invalid', fields: [['body', 'http_targets', 'listings', 'header_token']] });
+  show({ get: () => Promise.resolve(review), approve });
+  await shows('Saving will replace this connection');
+  const header = control<HTMLInputElement>('input[name="token_header"]');
+  expect(header.value).toBe('X-Api-Key');
+  expect(header.readOnly).toBe(true);
+  expect(document.querySelector('[role="combobox"]')).toBeNull();
+  const selector = 'input[name="header_token"]';
+  const token = control<HTMLInputElement>(selector);
+  expect(token.type).toBe('password');
+  expect(token.required).toBe(true);
+  expect(token.value).toBe('');
+  await change(selector, 'bad token');
+  submit();
+  await shows('visible ASCII');
+  await change(selector, 'discard');
+  await change('input[name="origin"]', corrected);
+  expect(token.value).toBe('');
+  submit();
+  expect(approve).not.toHaveBeenCalled();
+  await change(selector, 'key:1!');
+  submit();
+  await shows('The connection was not saved');
+  expect(approve).toHaveBeenCalledExactlyOnceWith(id, {
+    configuration: {}, http_targets: { listings: { origin: corrected, authentication_type: 'header_token', header_token: 'key:1!' } }
+  }, expect.any(AbortSignal));
+  expect(control<HTMLInputElement>(selector).value).toBe('');
+  expect(control<HTMLInputElement>(selector).getAttribute('aria-invalid')).toBe('true');
+  expect(document.body.textContent).not.toContain('key:1!');
+});
+
 test('warns before replacement and isolates credentials, edits and validation by target', async (): Promise<void> => {
   const review = waiting('none', 60_000, { http_targets: [
     { target_id: 'listings', description: 'Get listings', origin, authentication_type: 'bearer', action: 'configure' },

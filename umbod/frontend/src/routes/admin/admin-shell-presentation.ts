@@ -27,7 +27,7 @@ export function adminShellPresentation(urlPathname: string): AdminShellPresentat
   if (pathname === systemSettingsHref) {
     return { activeItem: 'systemSettings', contentWidth: 'wide', contentScrollScope: 'system-settings' };
   }
-  const standaloneConnectorPage = /^\/admin\/(?:connectors\/[^/]+\/configuration|openapi-connectors\/[^/]+)$/.test(pathname);
+  const standaloneConnectorPage = /^\/admin\/connectors\/[^/]+\/configuration$/.test(pathname);
   return standaloneConnectorPage
     ? { activeItem: 'connectors', contentWidth: 'default', contentScrollScope: 'standalone-connector' }
     : { activeItem: 'connectors', contentWidth: 'wide', contentScrollScope: 'connector-inventory' };

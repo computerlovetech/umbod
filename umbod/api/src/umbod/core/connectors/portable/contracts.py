@@ -21,6 +21,7 @@ class PortableManifest(TypedDict):
     configuration_check_handler_id: str
     tools: list[PortableTool]
     http_targets: dict[str, str]
+    http_operations: NotRequired[dict[str, dict[str, Any]]]
 
 
 @dataclass(frozen=True, slots=True)

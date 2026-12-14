@@ -19,7 +19,7 @@
 
 Connect your internal APIs and MCP servers to the agents your teams use. Umbod gives you one place to configure connectors, publish tools, and control access by group—all running on your own infrastructure.
 
-- **Connect once.** Bring OpenAPI services and downstream MCP servers together, or build a custom connector.
+- **Connect once.** Connect existing MCP servers or build custom integrations with the Umbod SDK.
 - **Control access.** Decide which groups can use which tools through a shared administration interface.
 - **Share files.** Upload files and share individual files or folders with registered groups or users already observed by Umbod.
 - **Keep your choice of agent.** Keep connectors and access rules independent of your agent vendor.
@@ -66,7 +66,7 @@ This local setup uses development authentication. For a shared cluster, follow t
 
 ## Give your agents something to work with
 
-1. **Add a connector.** Connect an internal API through its OpenAPI specification, or register an existing MCP server.
+1. **Add a connector.** Use a portable connector for an internal API, or register an existing MCP server.
 2. **Publish its tools.** Configure the connector and choose the tools to make available.
 3. **Grant access.** Set group permissions, then connect a compatible MCP client.
 
@@ -98,7 +98,7 @@ Try it with an integration your team actually needs. [Report an issue](https://g
 | --- | :---: | :---: | --- |
 | Connector administration | ✅ Complete | 🟡 Evolving | Configure, publish, and unpublish registered connectors from the admin UI. |
 | Dynamic MCP tool publication | ✅ Complete | 🟡 Evolving | Reconcile connector tools into the running MCP server without restarting it. |
-| OpenAPI connectors | ✅ Complete | 🟡 Evolving | Create connectors from OpenAPI documents and configure their authentication. |
+| Portable connectors | ✅ Complete | 🟡 Evolving | Author sandboxed tools with the SDK and configure approved HTTPS targets. |
 | Downstream MCP connectors | ✅ Complete | 🟡 Evolving | Register downstream MCP servers and expose their tools through Umbod. |
 | Group permissions | ✅ Complete | 🟡 Evolving | Manage group-level access to MCP tools from the admin UI. |
 | Authentication and deployment profiles | ✅ Complete | 🟡 Evolving | Support local development authentication and production OIDC-based deployments. |

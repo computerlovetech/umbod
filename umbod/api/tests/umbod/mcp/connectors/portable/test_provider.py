@@ -142,10 +142,9 @@ from umbod.mcp.live_permission_updates import (
     DatabaseGroupPermissionReader,
     GroupPermissionStateReloader,
 )
-from umbod.mcp.public_app import build_mcp_with_openapi_adapters
+from umbod.mcp.public_app import build_mcp_with_adapters
 from umbod.mcp.runtime_adapters import (
     create_configured_downstream_client_factory,
-    create_configured_openapi_runtime_adapters,
 )
 from umbod.mcp.settings import MCPAppSettings, MCPSettings, OIDCSettings
 from umbod.mcp.signals.events import (
@@ -488,7 +487,7 @@ async def _session(
         )
         await reloader.reload_group_permissions()
         ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-        server = await build_mcp_with_openapi_adapters(
+        server = await build_mcp_with_adapters(
             settings,
             UnauthenticatedMcpTransport() if anonymous else AuthenticatedMcpTransport(auth),
             ConnectorRuntime(
@@ -498,7 +497,6 @@ async def _session(
                 connector_tool_mappings=[],
             ),
             (None, permissions),
-            create_configured_openapi_runtime_adapters(settings),
             persistence,
             telemetry=create_configured_mcp_telemetry(settings),
             downstream_client_factory=await create_configured_downstream_client_factory(

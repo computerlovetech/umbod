@@ -3,17 +3,13 @@ from typing import Annotated
 from umbod.mcp.tools.registration import McpObservedToolRegistrar
 
 from fastmcp import FastMCP
-from fastmcp.dependencies import CurrentFastMCP
-from fastmcp.server.dependencies import get_server
 from fastmcp.tools import ToolResult
-from pydantic import Field, JsonValue
+from pydantic import Field
 
 from umbod.mcp.authorization import agent_platform_tool_auth
 from umbod.mcp.connectors.native.approval import codemode_invocation_scope
 from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import (
     FastMcpMontyCodeModeAdapter,
-    OpenApiCodeModeExecutor,
-    OpenApiCodeModeInvocation,
 )
 from umbod.mcp.connectors.native.tools.infrastructure.dependencies import (
     get_allowed_connector_tool_refs,
@@ -36,11 +32,7 @@ CODEMODE_SEARCH_DESCRIPTION = (
     "goal and domain instead of guessing tool names. Results include executable tool names and input schemas."
 )
 CODEMODE_EXECUTE_DESCRIPTION = (
-    "Execute sandboxed Python using accessible connector tools and the controlled execute_openapi function. "
-    "Call execute_openapi with keyword-only connector_id, operation_id, path, query, headers, and body JSON values. "
-    "Body is always tagged: use {'state': 'missing'} when absent and {'state': 'present', 'value': value} "
-    "when present; an empty JSON object is {'state': 'present', 'value': {}} and is not missing. "
-    "Before OpenAPI calls, use search_tools to discover the operation and its complete input schema. "
+    "Execute sandboxed Python using accessible connector tools. "
     "Before writing code, use search_tools to "
     "discover required tool names and schemas unless they were already returned in this conversation. Use "
     "code_function_name as the Python function when present and pass the tool input as a dictionary "
@@ -50,32 +42,14 @@ CODEMODE_EXECUTE_DESCRIPTION = (
 )
 
 
-class UnavailableOpenApiCodeModeExecutor:
-    async def __call__(self, invocation: OpenApiCodeModeInvocation) -> JsonValue:
-        raise RuntimeError("OpenAPI execution is unavailable")
-
-
-def get_openapi_codemode_executor(
-    server: Annotated[FastMCP, CurrentFastMCP()],
-) -> OpenApiCodeModeExecutor:
-    try:
-        executor = server.openapi_codemode_executor
-    except AttributeError:
-        return UnavailableOpenApiCodeModeExecutor()
-    if callable(executor):
-        return executor
-    return UnavailableOpenApiCodeModeExecutor()
-
-
 async def execute_code(
     code: CodeInput,
 ) -> ToolResult:
     registry = get_connector_tool_registry()
     allowed_tool_refs = get_allowed_connector_tool_refs()
-    openapi_executor = get_openapi_codemode_executor(get_server())
     adapter: FastMcpMontyCodeModeAdapter = registry.code_mode_adapter
     with codemode_invocation_scope():
-        result = await adapter.execute(code, registry, allowed_tool_refs, openapi_executor)
+        result = await adapter.execute(code, registry, allowed_tool_refs)
     return ToolResult(structured_content=result.model_dump(mode="json"))
 
 

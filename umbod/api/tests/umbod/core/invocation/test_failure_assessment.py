@@ -43,7 +43,7 @@ def test_failure_does_not_downgrade_preserved_server_diagnostic(
     diagnostic: InvocationFailureDiagnostic, preserved_exception: bool, returned_error: bool,
 ) -> None:
     evidence = exception_evidence(RuntimeError("private-underlying"), InvocationFailureOrigin.INTERNAL) if preserved_exception else NoInvocationFailureEvidence()
-    assessment = assess_returned_invocation_failure("openapi", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
+    assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
         RuntimeError("private-denial"), rejection=InvocationRejectionKind.AUTHORIZATION, diagnostic=diagnostic, evidence=evidence,
     )
 
@@ -52,7 +52,7 @@ def test_failure_does_not_downgrade_preserved_server_diagnostic(
     if preserved_exception:
         assert assessment.evidence is evidence
     elif returned_error:
-        assert assessment.evidence == InvocationReturnedFailure(InvocationFailureOrigin.OPENAPI)
+        assert assessment.evidence == InvocationReturnedFailure(InvocationFailureOrigin.MCP)
     else:
         assert isinstance(assessment.evidence, InvocationExceptionEvidence)
     assert "private-underlying" not in repr(assessment)
@@ -74,7 +74,7 @@ def test_explicit_rejection_diagnostic_overrides_wrapped_exception(
     returned_error: bool, preserved_exception: bool,
 ) -> None:
     evidence = exception_evidence(RuntimeError("private-rejection"), InvocationFailureOrigin.INTERNAL) if preserved_exception else NoInvocationFailureEvidence()
-    assessment = assess_returned_invocation_failure("openapi", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
+    assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
         RuntimeError("private-wrapper"), rejection=InvocationRejectionKind.NONE, diagnostic=diagnostic, evidence=evidence,
     )
 
@@ -143,7 +143,6 @@ def test_non_rejection_raised_failure_preserves_recorded_evidence(evidence: Reco
     [
         ("native", InvocationFailureOrigin.CONNECTOR),
         ("downstream_mcp", InvocationFailureOrigin.MCP),
-        ("openapi", InvocationFailureOrigin.OPENAPI),
         ("unknown", InvocationFailureOrigin.INTERNAL),
         ("", InvocationFailureOrigin.INTERNAL),
     ],
@@ -170,7 +169,7 @@ def test_returned_failure_falls_back_to_connector_origin(connector_kind: str, or
 def test_returned_failure_preserves_evidence_over_connector_fallback(
     evidence: RecordedInvocationEvidence, category: InvocationFailureCategory,
 ) -> None:
-    assessment = assess_returned_invocation_failure("openapi", diagnostic=NoInvocationFailureDiagnostic(), evidence=evidence)
+    assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=NoInvocationFailureDiagnostic(), evidence=evidence)
 
     assert assessment.category == category
     assert assessment.evidence is evidence
@@ -188,7 +187,7 @@ def test_returned_failure_preserves_evidence_over_connector_fallback(
 def test_returned_downstream_tool_error_differs_from_backend_diagnostics(
     diagnostic: InvocationFailureDiagnostic, category: InvocationFailureCategory, preserved_exception: bool,
 ) -> None:
-    evidence = exception_evidence(RuntimeError("private-source"), InvocationFailureOrigin.OPENAPI) if preserved_exception else InvocationReturnedFailure(InvocationFailureOrigin.OPENAPI)
+    evidence = exception_evidence(RuntimeError("private-source"), InvocationFailureOrigin.MCP) if preserved_exception else InvocationReturnedFailure(InvocationFailureOrigin.MCP)
     assessment = assess_returned_invocation_failure("native", diagnostic=diagnostic, evidence=evidence)
 
     assert assessment.category == (InvocationFailureCategory.CONNECTOR_ERROR if preserved_exception else category)
@@ -201,8 +200,8 @@ def test_returned_downstream_tool_error_differs_from_backend_diagnostics(
 def test_assessment_preserves_diagnostic_and_http_response_identity(returned_error: bool) -> None:
     response = DownstreamHttpResponse(status_code=502)
     diagnostic = InvocationFailureDiagnostic(execution_mode="personal", stage="transport", reason="http_rejected", downstream_response=response)
-    evidence = InvocationReturnedFailure(InvocationFailureOrigin.OPENAPI)
-    assessment = assess_returned_invocation_failure("openapi", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
+    evidence = InvocationReturnedFailure(InvocationFailureOrigin.MCP)
+    assessment = assess_returned_invocation_failure("downstream_mcp", diagnostic=diagnostic, evidence=evidence) if returned_error else assess_raised_invocation_failure(
         RuntimeError("private-wrapper"), rejection=InvocationRejectionKind.NONE, diagnostic=diagnostic, evidence=evidence,
     )
 

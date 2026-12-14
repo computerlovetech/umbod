@@ -1,10 +1,9 @@
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from math import isfinite
-from typing import Any, Protocol
-from unicodedata import category
+from typing import Any, Protocol, TypedDict, Unpack
 from urllib.parse import urlencode
 
 from jsonschema import Draft202012Validator
@@ -13,9 +12,15 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
+from umbod_sdk.connectors.api.http_operations import (
+    JSON_METHODS, MAX_QUERY_PAIRS, OPERATION_METHODS, WRITE_METHODS, QueryLimitExceeded,
+    ResolvedHeaders, project_response, resolve_operation, validate_http_operations,
+)
+from umbod_sdk.connectors.api.http_path import checked_path
 from umbod_sdk.connectors.declaration import is_http_target_id
 
 __all__ = [
+    "HttpJsonRequest",
     "HttpPolicyDenied",
     "HttpPostRequest",
     "HttpRequest",
@@ -25,10 +30,8 @@ __all__ = [
 ]
 
 _REQUEST_FIELDS = frozenset({"target", "method", "path", "query", "response_mode"})
-_POST_FIELDS = frozenset({"json_body", "request_schema"})
-_PATH_FORBIDDEN = frozenset("/\\%:?#")
-_MAX_PATH_BYTES = 2 * 1024
-_MAX_QUERY_PAIRS = 32
+_JSON_FIELDS = frozenset({"json_body", "request_schema"})
+_RAW_METHODS = frozenset({"GET", "POST"})
 _MAX_QUERY_BYTES = 4 * 1024
 _MAX_BODY_BYTES = 1024 * 1024
 _MAX_SCHEMA_BYTES = 16 * 1024
@@ -43,11 +46,16 @@ class HttpRequest:
     path: tuple[str, ...]
     query: tuple[tuple[str, str], ...]
     response_mode: str
+    headers: tuple[tuple[str, str], ...] = field(default=(), kw_only=True, repr=False)
+    token_header: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True)
-class HttpPostRequest(HttpRequest):
+class HttpJsonRequest(HttpRequest):
     body: bytes
+
+
+HttpPostRequest = HttpJsonRequest
 
 
 @dataclass(frozen=True)
@@ -70,8 +78,20 @@ class _BoundaryError(ValueError):
         self.code = code
 
 
+class _BoundaryOptions(TypedDict, total=False):
+    operations: dict[str, dict[str, Any]]
+
+
 class HttpRequestBoundary:
-    def __init__(self, *, targets: Mapping[str, str], transport: HttpTransport) -> None:
+    def __init__(
+        self, *, targets: Mapping[str, str], transport: HttpTransport,
+        **options: Unpack[_BoundaryOptions],
+    ) -> None:
+        if options.keys() - {"operations"}:
+            raise TypeError("Unexpected HTTP boundary option")
+        self._operations = _copy_json(options.get("operations", {}))
+        if "operations" in options:
+            validate_http_operations(self._operations, targets)
         self._declared_targets = frozenset(targets)
         self._transport = transport
 
@@ -79,10 +99,23 @@ class HttpRequestBoundary:
         try:
             if not isinstance(request, Mapping):
                 raise _BoundaryError("invalid_request")
-            outgoing = _prepare_request(request)
+            if self._operations:
+                name = request.get("operation")
+                if not isinstance(name, str) or name not in self._operations:
+                    raise _BoundaryError("policy_denied")
+                try:
+                    request, headers = resolve_operation(self._operations[name], request)
+                except QueryLimitExceeded:
+                    raise _BoundaryError("limit_exceeded") from None
+                except (ValueError, TypeError, RecursionError):
+                    raise _BoundaryError("invalid_request") from None
+            else:
+                request = dict(request)
+                headers = ResolvedHeaders((), "")
+            outgoing = _prepare_request(request, OPERATION_METHODS if self._operations else _RAW_METHODS, headers)
             if outgoing.target not in self._declared_targets:
                 raise _BoundaryError("unknown_target")
-            decode_body = _body_decoder(outgoing, request)
+            decode_body = _body_decoder(outgoing, request, project=bool(self._operations))
             response = await self._send(_attach_request_body(outgoing, request))
             return _response_result(response, decode_body)
         except _BoundaryError as error:
@@ -94,12 +127,14 @@ class HttpRequestBoundary:
         except HttpPolicyDenied:
             raise _BoundaryError("policy_denied") from None
         except TimeoutError:
-            raise _BoundaryError("outcome_unknown" if request.method == "POST" else "timeout") from None
+            raise _BoundaryError("outcome_unknown" if request.method in WRITE_METHODS else "timeout") from None
         except Exception:
-            raise _BoundaryError("outcome_unknown" if request.method == "POST" else "transport_error") from None
+            raise _BoundaryError("outcome_unknown" if request.method in WRITE_METHODS else "transport_error") from None
 
 
-def _prepare_request(fields: Mapping[object, object]) -> HttpRequest:
+def _prepare_request(
+    fields: Mapping[object, object], methods: frozenset[str], headers: ResolvedHeaders
+) -> HttpRequest:
     mode = fields.get("response_mode")
     target = fields.get("target")
     if not isinstance(mode, str) or mode not in ("json", "status"):
@@ -108,21 +143,22 @@ def _prepare_request(fields: Mapping[object, object]) -> HttpRequest:
         _REQUEST_FIELDS | {"response_schema"} if mode == "json" else _REQUEST_FIELDS
     )
     method = fields.get("method")
-    if type(method) is not str or method not in ("GET", "POST"):
+    if type(method) is not str or method not in methods:
         raise _BoundaryError("invalid_request")
-    if method == "POST":
-        expected = expected | _POST_FIELDS
+    if method in JSON_METHODS:
+        expected = expected | _JSON_FIELDS
     if set(fields) != expected:
         raise _BoundaryError("invalid_request")
     if not isinstance(target, str) or not is_http_target_id(target):
         raise _BoundaryError("invalid_request")
     return HttpRequest(
-        target, method, _path(fields["path"]), _query(fields["query"]), mode
+        target, method, _path(fields["path"]), _query(fields["query"]), mode,
+        headers=headers.pairs, token_header=headers.token_header,
     )
 
 
 def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) -> HttpRequest:
-    if request.method == "GET":
+    if request.method not in JSON_METHODS:
         return request
     validator = _schema_validator(fields["request_schema"])
     try:
@@ -136,40 +172,23 @@ def _attach_request_body(request: HttpRequest, fields: Mapping[object, object]) 
         validator.validate(payload)
     except ArithmeticError, RecursionError, Unresolvable, ValidationError, ValueError:
         raise _BoundaryError("request_contract_mismatch") from None
-    return HttpPostRequest(request.target, request.method, request.path, request.query, request.response_mode, body)
+    return HttpJsonRequest(
+        request.target, request.method, request.path, request.query, request.response_mode, body,
+        headers=request.headers, token_header=request.token_header,
+    )
 
 
 def _path(value: object) -> tuple[str, ...]:
-    if not isinstance(value, list):
-        raise _BoundaryError("invalid_request")
-    segments: list[str] = []
-    size = max(0, len(value) - 1)
-    for segment in value:
-        if not isinstance(segment, str) or not segment or segment in (".", ".."):
-            raise _BoundaryError("invalid_request")
-        if size + len(segment) > _MAX_PATH_BYTES:
-            raise _BoundaryError("limit_exceeded")
-        if any(
-            character in _PATH_FORBIDDEN
-            or character.isspace()
-            or category(character) in ("Cc", "Cf")
-            for character in segment
-        ):
-            raise _BoundaryError("invalid_request")
-        try:
-            size += len(segment.encode("utf-8"))
-        except UnicodeError:
-            raise _BoundaryError("invalid_request") from None
-        if size > _MAX_PATH_BYTES:
-            raise _BoundaryError("limit_exceeded")
-        segments.append(segment)
-    return tuple(segments)
+    try:
+        return checked_path(value)
+    except ValueError as error:
+        raise _BoundaryError(str(error)) from None
 
 
 def _query(value: object) -> tuple[tuple[str, str], ...]:
     if not isinstance(value, list):
         raise _BoundaryError("invalid_request")
-    if len(value) > _MAX_QUERY_PAIRS:
+    if len(value) > MAX_QUERY_PAIRS:
         raise _BoundaryError("limit_exceeded")
     pairs: list[tuple[str, str]] = []
     size = max(0, len(value) - 1)
@@ -192,12 +211,12 @@ def _query(value: object) -> tuple[tuple[str, str], ...]:
 
 
 def _body_decoder(
-    request: HttpRequest, fields: Mapping[object, object]
+    request: HttpRequest, fields: Mapping[object, object], *, project: bool
 ) -> Callable[[RawHttpResponse], dict[str, Any]]:
     if request.response_mode == "status":
         return _no_content
     validator = _schema_validator(fields["response_schema"])
-    return partial(_json_body, validator=validator)
+    return partial(_json_body, validator=validator, project=project)
 
 
 def _schema_validator(value: object) -> Draft202012Validator:
@@ -298,7 +317,7 @@ def _no_content(_response: RawHttpResponse) -> dict[str, Any]:
 
 
 def _json_body(
-    response: RawHttpResponse, *, validator: Draft202012Validator
+    response: RawHttpResponse, *, validator: Draft202012Validator, project: bool
 ) -> dict[str, Any]:
     body = response.body
     if not isinstance(body, bytes):
@@ -310,6 +329,8 @@ def _json_body(
     except RecursionError, ValueError:
         raise _BoundaryError("invalid_response") from None
     try:
+        if project:
+            decoded = project_response(validator.schema, decoded)
         validator.validate(decoded)
     except ArithmeticError, RecursionError, Unresolvable, ValidationError, ValueError:
         raise _BoundaryError("response_contract_mismatch") from None

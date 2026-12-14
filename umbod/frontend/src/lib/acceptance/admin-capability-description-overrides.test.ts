@@ -7,7 +7,6 @@ describe('shared capability description override UI', () => {
   test.each([
     ['native catalog', '../components/admin/connectors/ConnectorList.svelte'],
     ['downstream workspace', '../components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte'],
-    ['OpenAPI workspace', '../components/admin/openapi-connectors/OpenApiConnectorList.svelte']
   ])('uses a separate capability description menu action and modal in %s', (_label, path) => {
     const text = source(path);
     expect(text).toContain('Edit capability description');
@@ -37,11 +36,5 @@ describe('shared capability description override UI', () => {
     expect(text).toContain('You can customize the agent-facing description after creation.');
     expect(text).not.toContain('initialCapabilityOverride');
     expect(text).not.toContain('Initial capability override');
-  });
-
-  test('OpenAPI creation retains its initial override controls', () => {
-    const text = source('../components/admin/openapi-connectors/OpenApiConnectorCreateForm.svelte');
-    expect(text).toContain('initialCapabilityOverride');
-    expect(text).toContain('Initial capability override');
   });
 });

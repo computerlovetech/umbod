@@ -153,7 +153,7 @@ def test_negative_duration_is_normalized_to_zero(admission: AdmissionCollector, 
 
 @pytest.mark.parametrize('target', [
     BuiltinUsageToolTarget(kind='builtin', registered_name='filesystem_browse'),
-    ConnectorUsageToolTarget(kind='connector', connector_kind='openapi', connector_id='x' * 300, capability_key='read'),
+    ConnectorUsageToolTarget(kind='connector', connector_kind='downstream_mcp', connector_id='x' * 300, capability_key='read'),
 ])
 def test_receiver_queues_canonical_identity_with_bounded_display_snapshots(
     admission: AdmissionCollector, actor: McpInvocationActor,

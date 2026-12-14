@@ -32,8 +32,6 @@ export type GroupPermissionsInitialData = {
   preloadedGroup: GroupPermissionSnapshot | null;
   assignableTargets: ConnectorPermissionTarget[];
   exactMatchGuidance: string;
-  initialTarget: { connectorId: string; operationId: string } | null;
-  originHref: string | null;
 };
 
 type UnsavedChangesDecision = 'cancel' | 'discard';
@@ -233,15 +231,10 @@ export class GroupPermissionsState {
   pageData = $state.raw<Record<string, unknown>>({});
   private saveFeedback = $state<string | null>(null);
   expandedConnectorId = $state<string | null>(null);
-  selectedOperationId = $state<string | null>(null);
   connectors = $state.raw<ConnectorPermissionTarget[]>([]);
   editorStatus = $state<'unselected' | 'loading' | 'ready' | 'failed'>('unselected');
   editorError = $state<string | null>(null);
-  private readonly constructorTarget: { connectorId: string; operationId: string } | null;
-  private appliedTarget: string | undefined;
   private savingInProgress = $state(false);
-  readonly originHref: string | null;
-  deepLinkedTargetAvailable = $state(true);
   private catalogue = $state.raw<GroupPermissionSummary[]>([]);
   private connectorSummaries = $state.raw<ConnectorPresentationSummary[] | null>(null);
   private metadataController: AbortController | null = null;
@@ -258,8 +251,7 @@ export class GroupPermissionsState {
     saveMessage: string | null,
     selectedGroupId: string | null,
     loader: GroupPermissionsLoader = new BrowserGroupPermissionsLoader(),
-    private readonly saver: GroupPermissionsSaver = new BrowserGroupPermissionsSaver(),
-    private readonly routeTarget?: () => { connectorId: string; operationId: string } | null
+    private readonly saver: GroupPermissionsSaver = new BrowserGroupPermissionsSaver()
   ) {
     this.catalogue = data.groups;
     const requestedGroup = data.groups.some((group) => group.groupId === selectedGroupId) ? selectedGroupId : null;
@@ -275,9 +267,6 @@ export class GroupPermissionsState {
     this.serverData = data;
     this.loader = loader;
     this.connectors = data.preloadedGroup === null ? [] : data.assignableTargets;
-    this.constructorTarget = data.initialTarget;
-    this.originHref = data.originHref;
-    this.applyInitialTarget(this.connectors);
     this.editorStatus = selectedGroup === null ? 'unselected' : selectedGroup === data.preloadedGroup?.groupId ? 'ready' : 'loading';
     this.saveFeedback = saveMessage;
     if (this.editorStatus === 'ready') void this.loadConnectorSummaries();
@@ -308,7 +297,6 @@ export class GroupPermissionsState {
       this.editorStatus = 'unselected';
       this.editorError = null;
       this.expandedConnectorId = null;
-      this.selectedOperationId = null;
     }
   };
 
@@ -408,10 +396,6 @@ export class GroupPermissionsState {
     if (selectedGroup !== null) void this.loadSelection(selectedGroup);
   };
 
-  get initialTarget(): { connectorId: string; operationId: string } | null {
-    return this.routeTarget === undefined ? this.constructorTarget : this.routeTarget();
-  }
-
   get saving(): boolean { return this.savingInProgress; }
 
   private selectedSnapshot = $derived(this.selectedGroupId === null ? undefined : persistedSnapshotFromState(this.pageData, this.selectedGroupId));
@@ -431,7 +415,6 @@ export class GroupPermissionsState {
   ensureSelection = (groupId: string): void => {
     if (this.disposed) return;
     if (this.selectedGroupId === groupId && (this.editorStatus === 'ready' || this.editorStatus === 'loading')) {
-      if (this.editorStatus === 'ready') this.applyInitialTarget(this.connectors);
       return;
     }
     this.selectGroup(groupId);
@@ -440,7 +423,6 @@ export class GroupPermissionsState {
   selectGroup = (groupId: string): void => {
     if (this.disposed || this.saving || !this.groupMetadata(groupId)) return;
     if (this.selectedGroupId === groupId && (this.editorStatus === 'ready' || this.editorStatus === 'loading')) {
-      this.refreshRouteTarget();
       return;
     }
     if (this.selectedGroupId !== null && this.selectedGroupId !== groupId && this.hasUnsavedChanges) {
@@ -449,8 +431,6 @@ export class GroupPermissionsState {
     }
 
     this.expandedConnectorId = null;
-    this.selectedOperationId = null;
-    this.appliedTarget = undefined;
     this.saveFeedback = null;
     this.pageData = { ...this.pageData, currentGroupId: groupId };
     void this.loadSelection(groupId);
@@ -510,7 +490,6 @@ export class GroupPermissionsState {
       };
       this.editorStatus = 'ready';
       void this.loadConnectorSummaries();
-      this.applyInitialTarget(targets);
       return true;
     } catch (error) {
       if (!this.isCurrentSelection(groupId, generation)) return false;
@@ -527,35 +506,6 @@ export class GroupPermissionsState {
   private isCurrentSelection(groupId: string, generation: number): boolean {
     return !this.disposed && generation === this.requestGeneration && this.selectedGroupId === groupId;
   }
-
-  refreshRouteTarget = (): void => {
-    if (!this.disposed && this.appliedTarget !== JSON.stringify(this.initialTarget)) this.applyInitialTarget(this.connectors);
-  };
-
-  private applyInitialTarget = (targets: ConnectorPermissionTarget[]): void => {
-    const target = this.initialTarget;
-    const targetKey = JSON.stringify(target);
-    if (target === null) {
-      if (this.appliedTarget === targetKey) return;
-      this.appliedTarget = targetKey;
-      this.deepLinkedTargetAvailable = true;
-      this.expandedConnectorId = null;
-      this.selectedOperationId = null;
-      return;
-    }
-    const available = targets.some(
-      (connector) =>
-        connector.id === target.connectorId &&
-        connector.capabilities.some(
-          (capability) => capability.kind === 'tool' && capability.key === target.operationId
-        )
-    );
-    if (this.appliedTarget === targetKey && this.deepLinkedTargetAvailable === available) return;
-    this.appliedTarget = targetKey;
-    this.deepLinkedTargetAvailable = available;
-    this.expandedConnectorId = available ? target.connectorId : null;
-    this.selectedOperationId = available ? target.operationId : null;
-  };
 
   discardSelectedDraft = (): void => {
     if (this.disposed || this.saving || this.selectedGroupId === null) return;
@@ -666,7 +616,6 @@ export class GroupPermissionsState {
 
   toggleConnectorExpansion = (connectorId: string): void => {
     this.expandedConnectorId = this.expandedConnectorId === connectorId ? null : connectorId;
-    this.selectedOperationId = null;
   };
 
   grantedCapabilityCount = (connectorId: string): number => {

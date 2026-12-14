@@ -38,7 +38,7 @@ async def test_sqlite_activation_records_survive_runtime_recreation(tmp_path: Pa
         initial.model_copy(update={"capability_kind": "prompt"}),
         initial.model_copy(update={"capability_kind": "resource_template", "status": "disabled"}),
         initial.model_copy(update={"connector_kind": "mcp"}),
-        initial.model_copy(update={"connector_kind": "openapi", "status": "disabled"}),
+        initial.model_copy(update={"connector_kind": "portable", "status": "disabled"}),
         initial.model_copy(update={"connector_id": "neighbor"}),
         initial.model_copy(update={"capability_key": "other-key"}),
     )

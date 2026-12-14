@@ -32,20 +32,37 @@ def canonical_http_origin(value: str) -> str:
 
 
 PortableHttpOrigin = Annotated[str, AfterValidator(canonical_http_origin)]
-MAX_PORTABLE_BEARER_TOKEN_LENGTH = 4096
+MAX_PORTABLE_TOKEN_LENGTH = 4096
 
 
 def validate_bearer_token(value: SecretStr) -> SecretStr:
     token = value.get_secret_value()
-    if len(token) > MAX_PORTABLE_BEARER_TOKEN_LENGTH or not is_bearer_token68(token):
+    if len(token) > MAX_PORTABLE_TOKEN_LENGTH or not is_bearer_token68(token):
         raise ValueError("Invalid portable HTTP bearer token")
     return value
 
 
 PortableBearerToken = Annotated[
-    SecretStr, AfterValidator(validate_bearer_token), Field(json_schema_extra={"maxLength": MAX_PORTABLE_BEARER_TOKEN_LENGTH}),
+    SecretStr, AfterValidator(validate_bearer_token), Field(json_schema_extra={"maxLength": MAX_PORTABLE_TOKEN_LENGTH}),
 ]
-PortableHttpAuthenticationType = Literal["none", "bearer"]
+
+
+def validate_header_token(value: SecretStr) -> SecretStr:
+    token = value.get_secret_value()
+    if not 1 <= len(token) <= MAX_PORTABLE_TOKEN_LENGTH or not re.fullmatch(r"[!-~]+", token):
+        raise ValueError("Invalid portable HTTP header token")
+    return value
+
+
+PortableHeaderToken = Annotated[
+    SecretStr, AfterValidator(validate_header_token),
+    Field(json_schema_extra={"minLength": 1, "maxLength": MAX_PORTABLE_TOKEN_LENGTH, "pattern": "^[!-~]+$"}),
+]
+PortableHttpAuthenticationType = Literal["none", "bearer", "header_token"]
+
+
+def accepts_authentication(token_header: str, authentication_type: PortableHttpAuthenticationType) -> bool:
+    return bool(token_header) == (authentication_type == "header_token")
 
 
 class PortableHttpAuthenticationMetadata(Model):
@@ -64,12 +81,18 @@ class BearerPortableHttp(PortableHttpAuthenticationMetadata):
     bearer_token: PortableBearerToken
 
 
-type PortableHttpAuthentication = UnauthenticatedPortableHttp | BearerPortableHttp
+class HeaderTokenPortableHttp(PortableHttpAuthenticationMetadata):
+    authentication_type: Literal["header_token"]
+    header_token: PortableHeaderToken
+
+
+type PortableHttpAuthentication = UnauthenticatedPortableHttp | BearerPortableHttp | HeaderTokenPortableHttp
 
 
 class PortableHttpAuthenticationErrorCode(StrEnum):
     STALE = "portable_http_authentication_revision_stale"
     TARGET_UNDECLARED = "portable_http_target_undeclared"
+    TYPE_MISMATCH = "portable_http_authentication_type_mismatch"
     SECRET_UNAVAILABLE = "portable_http_authentication_secret_unavailable"
     WRITE_UNCONFIRMED = "portable_http_authentication_write_unconfirmed"
 

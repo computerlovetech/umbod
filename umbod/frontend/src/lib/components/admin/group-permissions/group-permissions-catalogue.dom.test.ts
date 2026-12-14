@@ -22,7 +22,7 @@ function initialData(): GroupPermissionsInitialData {
     ],
     preloadedGroup: { groupId: 'a', groupInstance: 'instance-a', connectorIds: [], capabilities: [] },
     assignableTargets: [{ id: 'reports', displayName: 'Reports', description: '', capabilities: [] }],
-    exactMatchGuidance: '', initialTarget: null, originHref: null
+    exactMatchGuidance: ''
   };
 }
 

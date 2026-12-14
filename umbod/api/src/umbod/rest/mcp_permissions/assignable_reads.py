@@ -8,7 +8,6 @@ from umbod.core.capabilities import (
     CachedCapabilityCatalog,
     CapabilityCatalog,
     InMemoryCapabilityCatalog,
-    NormalizedCapability,
 )
 from umbod.core.connectors.downstream_mcp.catalog import StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.downstream_mcp.catalog.definitions import InMemoryConnectorDefinitionReader
@@ -16,7 +15,6 @@ from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionReader
 from umbod.core.connectors.native.capabilities import NativeCapabilityCatalog
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
-from umbod.core.connectors.openapi.catalog import StoreBackedOpenApiCapabilityCatalog
 from umbod.core.permissions.read_state import AssignableReadState, plan_assignable_state
 from umbod.core.persistence import ReadPlan, TransactionMode
 from umbod.infrastructure import create_request_cache
@@ -28,7 +26,6 @@ from umbod.rest.factories import ConnectorApiDependencyFactories
 @dataclass(frozen=True)
 class PreparedAssignableCatalogs:
     native: CapabilityCatalog
-    openapi: CapabilityCatalog
     downstream: CapabilityCatalog
     definitions: ConnectorDefinitionReader
     connector_icons: Mapping[str, str]
@@ -46,15 +43,6 @@ async def get_prepared_assignable_catalogs(
     definition_list = await factories.downstream_mcp_definition_store.create().list()
     definitions = InMemoryConnectorDefinitionReader(definition_list)
     native = NativeCapabilityCatalog.from_registry(registry)
-    openapi_store = await factories.openapi_connector_store.create()
-    openapi_connectors = await openapi_store.list_connectors()
-    openapi_source = StoreBackedOpenApiCapabilityCatalog(openapi_store)
-    openapi_capabilities: list[NormalizedCapability] = []
-    for connector in openapi_connectors:
-        openapi_capabilities.extend(await openapi_source.list_connector_capabilities(connector))
-    openapi = CachedCapabilityCatalog(
-        InMemoryCapabilityCatalog(tuple(openapi_capabilities)), create_request_cache(),
-    )
     downstream_snapshot = await StoreBackedDownstreamCapabilityCatalog(
         definitions, factories.downstream_mcp_catalog_store.create(),
     ).list_snapshot()
@@ -63,7 +51,7 @@ async def get_prepared_assignable_catalogs(
         create_request_cache(),
     )
     activation_ids: set[str] = set()
-    for catalog in (native, openapi, downstream):
+    for catalog in (native, downstream):
         activation_ids.update(
             capability.identity.connector_id for capability in await catalog.list_capabilities()
         )
@@ -77,14 +65,12 @@ async def get_prepared_assignable_catalogs(
             ConnectorDefinitionFilter(availability="available"),
         )
     }
-    openapi_icons = {connector.connector_id: connector.icon_url for connector in openapi_connectors}
     return PreparedAssignableCatalogs(
         native=native,
-        openapi=openapi,
         downstream=downstream,
         definitions=definitions,
         connector_icons=_unambiguous_connector_icons(
-            native_icons, openapi_icons, downstream_snapshot.connector_icons,
+            native_icons, downstream_snapshot.connector_icons,
         ),
         publication_connector_ids=tuple(sorted(publication_ids)),
         activation_connector_ids=tuple(sorted(activation_ids)),

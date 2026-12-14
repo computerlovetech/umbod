@@ -1,5 +1,5 @@
 import {
-  bearerTokenSchema, httpAuthenticationTypeSchema, httpsOriginSchema, type HttpAuthenticationType
+  httpTargetInput, selectableAuthenticationSchema, httpsOriginSchema, tokenFields, type HttpAuthenticationType
 } from '#lib/admin/portable-connectors/domain/http-authentication.js';
 import type { HttpSetupApproval, HttpSetupApprovalField, ProposedTarget } from '#lib/admin/portable-connectors/domain/http-setup.js';
 
@@ -14,7 +14,8 @@ export class TargetDraft {
 
   constructor(readonly proposal: ProposedTarget, destination: Destination, private readonly onChange: () => void) {
     this.origin = destination.origin;
-    this.authenticationType = destination.authentication_type;
+    this.authenticationType = proposal.token_header || destination.authentication_type === 'header_token'
+      ? proposal.authentication_type : destination.authentication_type;
   }
 
   get settings(): Destination {
@@ -22,45 +23,45 @@ export class TargetDraft {
   }
 
   get approval(): HttpSetupApproval['http_targets'][string] {
-    return this.authenticationType === 'bearer'
-      ? { origin: this.origin, authentication_type: 'bearer', bearer_token: this.token }
-      : { origin: this.origin, authentication_type: 'none' };
+    return httpTargetInput(this.origin, this.authenticationType, this.token);
   }
 
   get destination(): string | undefined { return httpsOriginSchema.safeParse(this.origin).data; }
   get originInvalid(): boolean { return this.#invalidFields.includes('origin'); }
   get authenticationInvalid(): boolean { return this.#invalidFields.includes('authentication_type'); }
   get tokenError(): string | undefined {
-    if (!this.#invalidFields.includes('bearer_token')) return undefined;
-    return 'Enter a valid bearer token without spaces.';
+    if (this.authenticationType === 'none') return undefined;
+    const field = tokenFields[this.authenticationType];
+    return this.#invalidFields.includes(field.name) ? field.error : undefined;
   }
 
   changeOrigin = (value: string): void => {
     if (this.origin === value) return;
     this.origin = value;
     this.token = '';
-    this.#clearErrors('origin', 'bearer_token');
+    this.#clearErrors('origin', 'bearer_token', 'header_token');
   };
 
   changeAuthentication = (value: string): void => {
-    if (this.authenticationType === value) return;
-    const type = httpAuthenticationTypeSchema.safeParse(value);
+    if (this.proposal.token_header || this.authenticationType === value) return;
+    const type = selectableAuthenticationSchema.safeParse(value);
     if (!type.success) return;
     this.authenticationType = type.data;
     this.token = '';
-    this.#clearErrors('authentication_type', 'bearer_token');
+    this.#clearErrors('authentication_type', 'bearer_token', 'header_token');
   };
 
   changeToken = (value: string): void => {
-    if (!this.destination || this.authenticationType !== 'bearer') return;
+    if (!this.destination || this.authenticationType === 'none') return;
     this.token = value;
-    this.#clearErrors('bearer_token');
+    this.#clearErrors('bearer_token', 'header_token');
   };
 
   validate(): void {
+    const field = this.authenticationType === 'none' ? undefined : tokenFields[this.authenticationType];
     this.#invalidFields = [
       ...(!this.destination ? ['origin' as const] : []),
-      ...(this.authenticationType === 'bearer' && !bearerTokenSchema.safeParse(this.token).success ? ['bearer_token' as const] : [])
+      ...(field && !field.schema.safeParse(this.token).success ? [field.name] : [])
     ];
   }
 

@@ -7,7 +7,6 @@ from umbod.core.usage.config import PersonalUsageConfig
 from umbod.core.cleanup.config import CleanupConfig
 from umbod.core.connectors.downstream_mcp.config import ConnectorSecurityConfig
 from umbod.core.connectors.downstream_mcp.personal.config import PersonalConnectionsConfig
-from umbod.core.connectors.openapi.config import OpenApiConnectorConfig
 from umbod.hosting.config import (
     EndpointsConfig,
     RuntimeConfig,
@@ -67,9 +66,6 @@ class AppConfig(ConfigModel):
     )
     connector_store: PersistenceConfig = Field(
         default_factory=InMemoryConnectorStoreConfig
-    )
-    openapi_connectors: OpenApiConnectorConfig = Field(
-        default_factory=OpenApiConnectorConfig
     )
     filesystem: FilesystemRuntimeConfig = Field(default_factory=FilesystemRuntimeConfig)
     cors: CorsConfig = Field(default_factory=CorsConfig)

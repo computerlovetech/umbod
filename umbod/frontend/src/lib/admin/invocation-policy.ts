@@ -7,7 +7,7 @@ export const invocationPolicyToolSchema = z.object({
   revision: z.number().int().nonnegative()
 });
 export const invocationPolicyListResponseSchema = z.object({
-  connector_kind: z.enum(['native', 'openapi', 'downstream_mcp']),
+  connector_kind: z.enum(['native', 'downstream_mcp']),
   connector_id: z.string().min(1),
   tools: z.array(invocationPolicyToolSchema)
 });

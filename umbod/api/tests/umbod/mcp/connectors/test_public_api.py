@@ -9,11 +9,11 @@ from umbod.mcp import connectors
 
 
 def test_public_api_exposes_only_connector_kind_namespaces() -> None:
-    assert set(connectors.__all__) == {"downstream_mcp", "native", "openapi"}
+    assert set(connectors.__all__) == {"downstream_mcp", "native"}
     assert set(connectors.__all__).issubset(dir(connectors))
 
 
-@pytest.mark.parametrize("name", ["downstream_mcp", "native", "openapi"])
+@pytest.mark.parametrize("name", ["downstream_mcp", "native"])
 def test_public_namespace_resolves_to_its_connector_package(name: str) -> None:
     namespace = getattr(connectors, name)
 
@@ -37,7 +37,7 @@ def test_importing_connector_api_does_not_load_connector_implementations() -> No
             sys.executable,
             "-c",
             "import sys; import umbod.mcp.connectors as connectors; "
-            "assert connectors.__all__ == ['downstream_mcp', 'native', 'openapi']; "
+            "assert connectors.__all__ == ['downstream_mcp', 'native']; "
             "assert not any(name.startswith('umbod.mcp.connectors.') for name in sys.modules)",
         ],
         capture_output=True,

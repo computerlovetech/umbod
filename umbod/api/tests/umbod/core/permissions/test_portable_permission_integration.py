@@ -11,7 +11,6 @@ from tests.support.connector_permissions import permission_grants
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.native.models import ConnectorMetadata
-from umbod.core.connectors.openapi.management.models import OpenApiConnector
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
 from umbod.core.connectors.portable.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, PortableConnectorDrafts
 from umbod.core.connectors.portable.managed import DatabaseManagedConnectorStore
@@ -155,10 +154,6 @@ async def test_draft_identity_and_unqualified_ids_are_not_portable_targets(porta
     (ConnectorMetadata, "id", {
         "display_name": "Greeting", "description": "Greeting", "capability_description": "Greet a user",
         "extension": {"source": "built-in"},
-    }),
-    (OpenApiConnector, "connector_id", {
-        "display_name": "Greeting", "tool_name_prefix": "greeting", "capability_description": "Greet a user",
-        "created_at": "time", "updated_at": "time",
     }),
     (NoAuthConnectorDefinition, "connector_id", {
         "display_name": "Greeting", "endpoint_url": "https://greeting.example.invalid/mcp",

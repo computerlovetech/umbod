@@ -176,19 +176,12 @@ export type ConnectorCapability = z.infer<typeof connectorCapabilitySchema>;
 export type ConnectorTool = { operationName: string; label: string; description: string };
 export type ConnectorPermissionTarget = z.infer<typeof connectorPermissionTargetSchema>;
 
-export type GroupPermissionsInitialTarget = {
-  connectorId: string;
-  operationId: string;
-};
-
 export type GroupPermissionsPageData = {
   status: 'ready';
   groups: GroupPermissionSummary[];
   preloadedGroup: GroupPermissionSnapshot | null;
   assignableTargets: ConnectorPermissionTarget[];
   exactMatchGuidance: string;
-  initialTarget: GroupPermissionsInitialTarget | null;
-  originHref: string | null;
 };
 
 export type GroupPermissionsActionResult =

@@ -20,7 +20,7 @@ const initialData = (): GroupPermissionsInitialData => ({
   groups: ['a', 'b'].map((groupId) => ({ groupId, label: groupId, description: '', revision: 1 })),
   preloadedGroup: { groupId: 'a', groupInstance: 'instance-a', connectorIds: [], capabilities: [] },
   assignableTargets: [{ id: 'target', displayName: 'Target', description: '', capabilities: [{ kind: 'tool', key: 'operation', label: 'Operation', description: '' }] }],
-  exactMatchGuidance: '', initialTarget: null, originHref: null
+  exactMatchGuidance: ''
 });
 
 const createLoader = () => ({
@@ -198,24 +198,5 @@ describe('state-owned connector permission saves', () => {
     expect(state.expandedConnectorId).toBe('target');
     expect(loader.loadGroup).toHaveBeenCalledTimes(1);
     expect(loader.loadAssignableTargets).toHaveBeenCalledTimes(1);
-  });
-
-  test('refreshes changed route targets and honors explicit null without resetting ordinary tab returns', async (): Promise<void> => {
-    let target: { connectorId: string; operationId: string } | null = { connectorId: 'target', operationId: 'operation' };
-    const state = new GroupPermissionsState({ ...initialData(), preloadedGroup: null, initialTarget: { connectorId: 'fallback', operationId: 'fallback' } }, null, 'a', createLoader(), new ControllableSaver(), () => target);
-    await vi.waitFor(() => expect(state.editorStatus).toBe('ready'));
-    expect(state.expandedConnectorId).toBe('target');
-    expect(state.selectedOperationId).toBe('operation');
-    state.toggleConnectorExpansion('target');
-    state.refreshRouteTarget();
-    state.ensureSelection('a');
-    expect(state.expandedConnectorId).toBeNull();
-    target = null;
-    state.refreshRouteTarget();
-    expect(state.initialTarget).toBeNull();
-    expect(state.deepLinkedTargetAvailable).toBe(true);
-    target = { connectorId: 'target', operationId: 'operation' };
-    state.refreshRouteTarget();
-    expect(state.expandedConnectorId).toBe('target');
   });
 });

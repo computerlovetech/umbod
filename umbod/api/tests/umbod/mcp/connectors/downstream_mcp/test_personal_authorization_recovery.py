@@ -10,7 +10,7 @@ from pydantic import SecretStr
 from tests.umbod.core.connectors.downstream_mcp.test_personal_runtime_authorizations import RuntimeCase, install_authorization, runtime_case
 from umbod.core.connectors.downstream_mcp.personal.oauth.grants.models import authorize_personal_grant
 from tests.umbod.mcp.connectors.downstream_mcp.personal_runtime_support import execution_case
-from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, ProviderGateway, RejectingOpenApiExecutor, provider_for
+from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline import InvocationLog, ProviderGateway, provider_for
 from umbod.mcp.connectors.native.tools.deployment_modes.codemode.sandbox import FastMcpMontyCodeModeAdapter, FailedNestedConnectorCall
 from umbod.mcp.connectors.native.tools.infrastructure.authorization import UnrestrictedConnectorTools
 from umbod.core.connectors.downstream_mcp.personal.connections.health_models import RejectPersonalAuthorization
@@ -76,7 +76,7 @@ async def test_code_mode_preserves_recovery_guidance_in_failed_nested_call(runti
     current = replace(runtime_case, query=runtime_case.query.model_copy(update={"now": runtime_case.query.now + timedelta(days=1)}))
     runtime = McpPersonalToolRuntime(execution.contexts, current.bundle.personal_tool_access, current.bundle.personal_runtime_credentials, execution.transport, lambda: current.query.now, "https://workspace.example")
     provider = await provider_for(replace(execution, case=current, runtime=runtime), PermitAllConnectorInvocationPolicy(), InvocationLog())
-    result = await FastMcpMontyCodeModeAdapter(5).execute('Personal_read(value="same")', ProviderGateway(provider), UnrestrictedConnectorTools(), RejectingOpenApiExecutor())
+    result = await FastMcpMontyCodeModeAdapter(5).execute('Personal_read(value="same")', ProviderGateway(provider), UnrestrictedConnectorTools())
     assert result.outcome == "failure"
     assert len(result.nested_calls) == 1
     call = result.nested_calls[0]

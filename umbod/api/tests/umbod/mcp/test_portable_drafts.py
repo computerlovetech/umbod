@@ -81,7 +81,7 @@ from umbod.mcp.context import PublicAppConfig
 from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationLogFormatter
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, StoreBackedConnectorRuntimeStateSourceStrategy
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from umbod.mcp.telemetry import McpTelemetryDependencies
@@ -289,7 +289,6 @@ async def _public_app(
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(
         config, downstream_client_factory=await create_configured_downstream_client_factory(settings, persistence.database, ciphers=ciphers),
-        openapi_adapters=create_configured_openapi_runtime_adapters(settings),
         ciphers=ciphers,
     )
     return await build_starlette_app(context)
@@ -1166,7 +1165,7 @@ async def test_packaged_setup_discovers_closed_contracts(monkeypatch: pytest.Mon
         assert not prepare_validator.is_valid(arguments)
         assert not prepare_validator.is_valid({"request": _prepare_arguments(str(uuid4()), str(uuid4()))})
         assert not prepare_validator.is_valid({"request": arguments, "extra": True})
-        assert not prepare_validator.is_valid({"request": {**arguments, "operation": "prepare_openapi"}})
+        assert not prepare_validator.is_valid({"request": {**arguments, "operation": "prepare_unknown"}})
         assert not prepare_validator.is_valid({"request": {**arguments, "bearer_token": _PRIVATE_SOURCE}})
         configuration = arguments["configuration"]
         assert prepare_validator.is_valid({"request": {**arguments, "configuration": {**configuration, "settings": {"project": "team"}}}})
@@ -1336,7 +1335,7 @@ async def test_native_setup_allows_browser_entry_but_rejects_secrets_and_invalid
             {"configuration": {"settings": {"bot_token": _PRIVATE_SOURCE}}},
             {"configuration": {"settings": {"workspace_name": 123}}},
             {"expected_revision": _PRIVATE_SOURCE}, {"expected_revision": "a" * 64},
-            {"connector": {**connector, "connector_kind": "openapi"}}, {"operation": "create"},
+            {"connector": {**connector, "connector_kind": "downstream_mcp"}}, {"operation": "create"},
         ):
             arguments = {"request": {**request, **changes, "idempotency_key": str(uuid4())}}
             rejected = await client.call_tool(_PREPARE_SETUP, arguments, raise_on_error=False)

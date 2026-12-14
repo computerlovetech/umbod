@@ -1,8 +1,8 @@
 <script lang="ts">
   import SetupFrame from './SetupFrame.svelte';
-  import { bearerTokenMaxLength } from '#lib/admin/portable-connectors/domain/http-authentication.js';
+  import { httpTokenMaxLength, tokenFields } from '#lib/admin/portable-connectors/domain/http-authentication.js';
   import Button from '#lib/components/admin/shared/Button.svelte';
-  import WriteOnlyBearerTokenField from '#lib/components/admin/shared/WriteOnlyBearerTokenField.svelte';
+  import WriteOnlyTokenField from '#lib/components/admin/shared/WriteOnlyTokenField.svelte';
   import HttpSetupProposal from '#lib/components/shared/portable-connectors/HttpSetupProposal.svelte';
   import PortableConfigurationFields from '#lib/components/shared/portable-connectors/PortableConfigurationFields.svelte';
   import PortableHttpDestinationFields from '#lib/components/shared/portable-connectors/PortableHttpDestinationFields.svelte';
@@ -33,15 +33,16 @@
           {/if}
           <div class="fields">
             <PortableHttpDestinationFields id={targetId} origin={target.origin} originInvalid={target.originInvalid}
-              authenticationType={target.authenticationType} authenticationInvalid={target.authenticationInvalid} disabled={false}
+              tokenHeader={target.proposal.token_header} authenticationType={target.authenticationType} authenticationInvalid={target.authenticationInvalid} disabled={false}
               changeOrigin={target.changeOrigin} changeAuthentication={target.changeAuthentication} />
           </div>
           {#if target.destination}
-            <p class="destination">{target.authenticationType === 'bearer' ? 'Bearer token destination' : 'Connection destination'}: <strong>{target.destination}</strong></p>
+            <p class="destination">{target.authenticationType === 'none' ? 'Connection destination' : `${httpAuthenticationLabels[target.authenticationType]} destination`}: <strong>{target.destination}</strong></p>
           {/if}
-          {#if target.authenticationType === 'bearer'}
-            <WriteOnlyBearerTokenField id={`${targetId}-token`} name="bearer_token" entry="required"
-              maxlength={bearerTokenMaxLength} error={target.tokenError} readonly={!target.destination}
+          {#if target.authenticationType !== 'none'}
+            <WriteOnlyTokenField id={`${targetId}-token`}
+              name={tokenFields[target.authenticationType].name} label={httpAuthenticationLabels[target.authenticationType]} entry="required"
+              maxlength={httpTokenMaxLength} error={target.tokenError} readonly={!target.destination}
               draft={{ value: target.token, change: target.changeToken }} />
           {/if}
         </fieldset>

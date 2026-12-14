@@ -171,6 +171,9 @@ async def test_pinned_bundle_requires_saved_snapshot_evidence(
 
     with pytest.raises(PinnedPortableSourceUnavailable):
         await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_bundle(connector_id)
+    if missing_evidence == "inventory":
+        with pytest.raises(PinnedPortableSourceUnavailable):
+            await DatabasePinnedPortableSourceReader(catalog_database).read_pinned_http_targets(connector_id)
 
 
 def _assert_sanitized(failure: ManagedCatalogUnavailable) -> None:

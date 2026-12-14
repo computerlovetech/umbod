@@ -692,7 +692,6 @@ async def test_sql_bootstrap_without_api_url_never_copies_authoritative_store_st
     context.persistence_runtime.shutdown.side_effect = shutdown
     adapters = SimpleNamespace(create_projection_reader=lambda: events, create_checkpoint_store=lambda: checkpoints)
     monkeypatch.setattr(public_app, 'McpMessagingAdapterFactory', lambda *_args: adapters)
-    monkeypatch.setattr(public_app, 'reconcile_openapi_discovery', AsyncMock())
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):
         assert context.mcp.runtime_projection_health.ready

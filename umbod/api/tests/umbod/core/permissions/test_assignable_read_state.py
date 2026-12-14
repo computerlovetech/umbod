@@ -59,7 +59,7 @@ async def _seed(database: Database) -> None:
         for connector_kind, connector_id, capability_kind, capability_key, status in (
             ("native", "personal", "tool", "same", "enabled"),
             ("native", "other", "tool", "same", "enabled"),
-            ("openapi", "other", "prompt", "same", "enabled"),
+            ("downstream_mcp", "other", "prompt", "same", "enabled"),
             ("native", "other", "tool", "disabled", "disabled"),
         ):
             await session.insert(CAPABILITY_ACTIVATION_STATE_TABLE, InsertCommand(
@@ -144,11 +144,11 @@ async def test_scopes_are_independent_and_activation_requires_complete_identity(
     assert not await state.publishing.was_previously_published("other")
     for ref in (
         CapabilityRef("native", "other", "tool", "same"),
-        CapabilityRef("openapi", "other", "prompt", "same"),
+        CapabilityRef("downstream_mcp", "other", "prompt", "same"),
     ):
         assert await state.activations.get_status(ref) == ActivationStatus.ENABLED
     for ref in (
-        CapabilityRef("openapi", "other", "tool", "same"),
+        CapabilityRef("downstream_mcp", "other", "tool", "same"),
         CapabilityRef("native", "other", "prompt", "same"),
         CapabilityRef("native", "personal", "tool", "same"),
         CapabilityRef("native", "missing", "tool", "same"),

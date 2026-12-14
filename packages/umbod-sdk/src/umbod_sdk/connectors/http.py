@@ -10,6 +10,24 @@ class HttpContext:
     def __init__(self, *, dispatch: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]) -> None:
         self._dispatch = dispatch
 
+    async def call(
+        self,
+        operation: str,
+        *,
+        path: dict[str, str],
+        query: dict[str, str | list[str]],
+        **options: object,
+    ) -> dict[str, Any]:
+        if type(operation) is not str or set(options) - {"json_body", "headers"}:
+            return {"error": "invalid_request"}
+        if "headers" in options and not _valid_parameters(options["headers"], repeated=False):
+            return {"error": "invalid_request"}
+        if not _valid_parameters(path, repeated=False) or not _valid_parameters(query, repeated=True):
+            return {"error": "invalid_request"}
+        request: dict[str, Any] = {"operation": operation, "path": path, "query": query}
+        request.update(options)
+        return await self._dispatch_json(request)
+
     async def request(
         self,
         target: str,
@@ -34,7 +52,6 @@ class HttpContext:
         request["response_mode"] = "status"
         return await self._dispatch(request)
 
-
     async def post(
         self,
         target: str,
@@ -48,7 +65,7 @@ class HttpContext:
         request = _relative_post(target, path, query, json_body, request_schema)
         request["response_mode"] = "json"
         request["response_schema"] = response_schema
-        return await self._dispatch_post(request)
+        return await self._dispatch_json(request)
 
     async def post_status(
         self,
@@ -61,12 +78,25 @@ class HttpContext:
     ) -> dict[str, Any]:
         request = _relative_post(target, path, query, json_body, request_schema)
         request["response_mode"] = "status"
-        return await self._dispatch_post(request)
+        return await self._dispatch_json(request)
 
-    async def _dispatch_post(self, request: dict[str, Any]) -> dict[str, Any]:
+    async def _dispatch_json(self, request: dict[str, Any]) -> dict[str, Any]:
         if not _is_json(request):
             return {"error": "invalid_request"}
         return await self._dispatch(request)
+
+
+def _valid_parameters(parameters: object, *, repeated: bool) -> bool:
+    if type(parameters) is not dict:
+        return False
+    for key, value in parameters.items():
+        if type(key) is not str:
+            return False
+        if type(value) is str:
+            continue
+        if not repeated or type(value) is not list or not all(type(item) is str for item in value):
+            return False
+    return True
 
 
 def _relative_request(method: str, target: str, path: list[str], query: list[list[str]]) -> dict[str, Any]:

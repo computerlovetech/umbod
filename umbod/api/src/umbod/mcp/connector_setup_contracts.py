@@ -56,7 +56,7 @@ class HttpTargetProposal(SetupContract):
         json_schema_extra={"pattern": r"^[Hh][Tt][Tt][Pp][Ss]://[A-Za-z0-9.-]{1,253}/?$"},
         description="Public HTTPS origin with a DNS hostname. No credentials, port, path, query, or fragment. A trailing slash and ASCII host case are normalized. DNS labels are checked by the server.",
     )]
-    authentication_type: Annotated[PortableHttpAuthenticationType, Field(description="Use none for a public service or bearer to request an empty token field in the browser. Do not send a credential.")]
+    authentication_type: Annotated[PortableHttpAuthenticationType, Field(description="Use header_token for a declared token header. Otherwise use none or bearer. Only the administrator enters credentials in the browser.")]
 
 
 class PortableConfiguration(SetupContract):

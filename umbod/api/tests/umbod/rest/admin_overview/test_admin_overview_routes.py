@@ -38,7 +38,7 @@ def test_empty_overview_has_available_zero_counts_and_no_store(client: TestClien
     assert summary.published == Available(status="available", value=0)
     assert summary.tools == Available(status="available", value=ToolCounts(enabled=0, known=0))
     assert summary.permission_groups == Available(status="available", value=0)
-    assert tuple(row.kind for row in summary.breakdown) == ("catalog", "openapi", "mcp")
+    assert tuple(row.kind for row in summary.breakdown) == ("catalog", "mcp")
 
 
 def test_overview_reads_fresh_group_count_without_returning_group_identifiers(client: TestClient) -> None:

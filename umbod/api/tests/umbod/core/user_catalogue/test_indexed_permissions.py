@@ -28,7 +28,7 @@ class CurrentGrants:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("connector_kind", ["native", "openapi", "downstream_mcp"])
+@pytest.mark.parametrize("connector_kind", ["native", "portable", "downstream_mcp"])
 async def test_index_captures_each_group_once_and_reuses_union_for_all_checks(
     connector_kind: ConnectorKind,
 ) -> None:

@@ -51,8 +51,8 @@ def local_mcp_claims(
     claims = simulated_user_claims(identity)
     if not permission_claim or permission_claim in {"iss", "sub", "email", "name"}:
         return claims
-    configured = resolve_legacy_group_membership(claims, (permission_claim,), LegacyGroupClaimPolicy.OPENAPI)
-    test_groups = resolve_legacy_group_membership(token_claims, (permission_claim,), LegacyGroupClaimPolicy.OPENAPI)
+    configured = resolve_legacy_group_membership(claims, (permission_claim,), LegacyGroupClaimPolicy.LOCAL_TEST)
+    test_groups = resolve_legacy_group_membership(token_claims, (permission_claim,), LegacyGroupClaimPolicy.LOCAL_TEST)
     groups = (*configured.group_ids, *(group for group in test_groups.group_ids if group != identity.required_membership))
     if groups:
         claims[permission_claim] = list(dict.fromkeys(groups))

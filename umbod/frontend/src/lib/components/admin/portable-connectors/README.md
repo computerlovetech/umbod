@@ -12,8 +12,8 @@ description: Configuration, HTTP authentication, publication, tool invocation po
 - [Configuration wizard](./PortableConnectorConfiguration.svelte) — Shows applicable connector setup steps with one final Save action.
 - [Wizard state](./portable-configuration-wizard-state.svelte.ts) — Plans steps, runs the connector's offline check before saving when supported, and coordinates staged writes.
 - [Configuration state](./portable-configuration-state.svelte.ts) — Owns draft values, read-only checks, and configuration writes for the selected connector.
-- [HTTP authentication](./PortableConnectorHttpAuthentication.svelte) — Edits HTTPS origins and auth for declared targets, requiring a fresh bearer token when saving bearer changes.
-- [Write-only bearer token field](../shared/WriteOnlyBearerTokenField.svelte) — Shared with OpenAPI; Portable selects fresh-token guidance when a target already has bearer authentication.
+- [HTTP authentication](./PortableConnectorHttpAuthentication.svelte) — Edits HTTPS origins and manages no-auth, bearer, and declared token headers with write-only rotation and removal.
+- [Write-only token field](../shared/WriteOnlyTokenField.svelte) — Portable selects fresh-token guidance when a target already has a stored token.
 - [HTTP authentication state](./portable-http-authentication-state.svelte.ts) — Owns staged target edits and removals, secret clearing, revision guards, and recovery.
 - [Tools inventory](./PortableConnectorTools.svelte) — Pinned tool declarations and a shared Save tools action for staged settings.
 - [Tool settings draft](./portable-tool-settings-draft.svelte.ts) — Stages eligible activation and revisioned Direct/Ask changes for one atomic save.

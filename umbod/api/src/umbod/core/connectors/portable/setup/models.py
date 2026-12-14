@@ -41,6 +41,7 @@ class PrepareHttpSetup:
 class HttpTargetReview:
     target_id: str
     description: str
+    token_header: str
     origin: str
     authentication_type: PortableHttpAuthenticationType
     action: Literal["configure", "replace"]

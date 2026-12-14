@@ -16,12 +16,20 @@ class Connector:
         configuration: object,
         **options: object,
     ) -> None:
-        if set(options) - {"http_targets"}:
+        if set(options) - {"http_targets", "http_operations"}:
             raise TypeError("portable connectors do not support icon or extension options")
         self._explicit_configuration = isinstance(configuration, dict)
         self._http_targets = normalize_http_targets(options.get("http_targets", {}))
         if self._http_targets and not self._explicit_configuration:
             raise ValueError("http_targets require a portable connector with an explicit configuration schema")
+        self._http_operations: dict[str, dict[str, Any]] = {}
+        if "http_operations" in options:
+            if not self._explicit_configuration:
+                raise ValueError("http_operations require a portable connector with an explicit configuration schema")
+            operations = options["http_operations"]
+            if not isinstance(operations, dict) or not operations:
+                raise ValueError("http_operations must be a nonempty object")
+            self._http_operations = dict(operations)
         self._set_declaration_metadata({
             "id": id,
             "name": name,
@@ -83,7 +91,7 @@ class Connector:
             raise ValueError("connector requires a configuration check")
         if not self._tool_manifests:
             raise ValueError("portable connector requires at least one tool")
-        return {
+        manifest: dict[str, Any] = {
             "manifest_version": 2,
             "http_targets": dict(self._http_targets),
             "connector_id": self.id,
@@ -94,6 +102,9 @@ class Connector:
             "configuration_check_handler_id": "configuration_check",
             "tools": list(self._tool_manifests.values()),
         }
+        if self._http_operations:
+            manifest["http_operations"] = dict(self._http_operations)
+        return manifest
 
     def _handler(self, handler_id: str) -> Callable[..., object]:
         return self._handlers[handler_id]

@@ -37,7 +37,6 @@ from umbod.core.persistence import PersistenceRuntime
 from umbod.logging import OpenTelemetryJsonFormatter, create_application_failure_signal
 from umbod.mcp import public_app
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
-from umbod.mcp.runtime_adapters import create_configured_openapi_runtime_adapters
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 
@@ -151,9 +150,9 @@ async def test_public_mcp_emits_one_safe_diagnostic_per_scheduled_failed_discove
     telemetry = replace(create_configured_mcp_telemetry(settings), application_failures=signal)
     monkeypatch.setattr(public_app, "create_downstream_mcp_discovery", Mock(return_value=FailedDiscovery(evidence, reason)))
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-    mcp = await public_app.build_mcp_with_openapi_adapters(
+    mcp = await public_app.build_mcp_with_adapters(
         settings, configured_mcp_transport_authentication(settings), runtime, (None, None),
-        create_configured_openapi_runtime_adapters(settings), persistence,
+        persistence,
         telemetry=telemetry, downstream_client_factory=Mock(),
         ciphers=ciphers,
     )

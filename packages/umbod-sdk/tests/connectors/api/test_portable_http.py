@@ -63,6 +63,7 @@ def test_http_manifest_uses_version_two_without_destination_or_credentials() -> 
 
     assert manifest["manifest_version"] == 2
     assert manifest["http_targets"] == TARGETS
+    assert "http_operations" not in manifest
     manifest["http_targets"].clear()
     assert connector.manifest()["http_targets"] == TARGETS
 
@@ -226,6 +227,8 @@ def _request() -> dict[str, Any]:
         ({"query": [["", "value"]]}, "invalid_request"),
         ({"query": [["key", "á" * 1000]]}, "limit_exceeded"),
         ({"headers": {"Authorization": "no"}}, "invalid_request"),
+        ({"headers": {"X-View": "full"}}, "invalid_request"),
+        ({"token_header": "X-API-Key"}, "invalid_request"),
         ({"response_schema": {}}, "invalid_request"),
         ({"response_schema": {"type": "invalid"}}, "invalid_request"),
         ({"response_schema": {"type": "string", "pattern": "a+"}}, "invalid_request"),

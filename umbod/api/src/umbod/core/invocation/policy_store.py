@@ -97,7 +97,7 @@ def connector_invocation_policy_query(
 def connector_invocation_policy_record(
     row: ConnectorInvocationPolicyRow,
 ) -> ConnectorInvocationPolicyRecord:
-    if row.connector_kind not in ("native", "openapi", "downstream_mcp", "portable"):
+    if row.connector_kind not in ("native", "downstream_mcp", "portable"):
         raise PersistenceDecodingError(_IDENTITY.name, "connector_kind", ValueError("Invalid stored connector kind"))
     if row.mode not in ("direct", "ask"):
         raise PersistenceDecodingError(_IDENTITY.name, "mode", ValueError("Invalid stored invocation policy mode"))

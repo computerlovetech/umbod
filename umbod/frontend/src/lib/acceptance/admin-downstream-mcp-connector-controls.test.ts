@@ -10,7 +10,6 @@ import { serverFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-sup
 import DownstreamMcpWorkspace from '#lib/components/admin/downstream-mcp-connectors/DownstreamMcpWorkspace.svelte';
 import DownstreamMcpSetupModal from '#lib/components/admin/downstream-mcp-connectors/DownstreamMcpSetupModal.svelte';
 import DownstreamMcpToolActivationToggle from '#lib/components/admin/downstream-mcp-connectors/DownstreamMcpToolActivationToggle.svelte';
-import OpenApiToolActivationToggle from '#lib/components/admin/openapi-connectors/OpenApiToolActivationToggle.svelte';
 import { DownstreamMcpWorkspaceState, type DownstreamMcpWorkspaceBundle } from '#lib/components/admin/downstream-mcp-connectors/downstream-mcp-workspace-state.svelte.js';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/downstream-mcp-connectors?capability=tools') } }));
@@ -192,13 +191,10 @@ describe('downstream MCP connector administration', () => {
     expect(menuActionLabels(workspace({ ...sharedConnector(), publication_status: 'published' }))).toContain('Unpublish');
     for (const label of ['Search tools', 'Tools per page', 'search_records activation', 'Save tools']) expect(body).toContain(label);
     const toggle = render(DownstreamMcpToolActivationToggle, { props: { tool, disabled: true, onActivationChange: (): void => {} } }).body;
-    const openApiToggle = render(OpenApiToolActivationToggle, { props: { operationId: tool.name, activationStatus: 'enabled', disabled: true, onActivationChange: (): void => {} } }).body;
-    for (const rendered of [toggle, openApiToggle]) {
-      expect(rendered).toContain('type="checkbox"');
-      expect(rendered).toContain('checked');
-      expect(rendered).toContain('disabled');
-      expect(rendered).toContain('aria-label="search_records activation"');
-    }
+    expect(toggle).toContain('type="checkbox"');
+    expect(toggle).toContain('checked');
+    expect(toggle).toContain('disabled');
+    expect(toggle).toContain('aria-label="search_records activation"');
     expect(toolCatalog).toContain('onActivationChange={catalog.setToolActivation}');
     expect(toolCatalog).toContain('saveToolActivations');
     expect(toolCatalog).toContain('catalog.beginSave()');
@@ -226,7 +222,7 @@ describe('downstream MCP connector administration', () => {
     try {
       browser.document.body.innerHTML = render(DownstreamMcpWorkspace, { props: {
         connectors: [], state, unavailableKinds: ['mcp'], unifiedRows: [
-          { kind: 'openapi', id: 'shared', name: 'Zeta', status: 'Draft' },
+          { kind: 'portable', id: 'shared', name: 'Zeta', description: 'Records', configured: true },
           { kind: 'native', id: 'shared', name: 'Alpha', status: 'Published' }
         ]
       } }).body;
@@ -235,7 +231,7 @@ describe('downstream MCP connector administration', () => {
       const links = Array.from(sidebar?.querySelectorAll('a') ?? []);
       expect(links.map((link) => link.getAttribute('href'))).toEqual([
         '/admin/connectors?connector=shared&capability=tools',
-        '/admin/openapi-connectors?connector=shared&capability=tools'
+        '/admin/portable-connectors?connector=shared&capability=tools'
       ]);
       expect(browser.document.body.textContent).toContain('Could not load connectors: MCP.');
       expect(browser.document.querySelector('[aria-label="Selected MCP connector detail"]')?.textContent?.trim()).toBe('');

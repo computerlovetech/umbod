@@ -12,9 +12,7 @@ const data = (groups: string[]): GroupPermissionsInitialData => ({
   groups: groups.map((groupId) => ({ groupId, label: `Label ${groupId}`, description: 'Group description', revision: 1 })),
   preloadedGroup: null,
   assignableTargets: [],
-  exactMatchGuidance: '',
-  initialTarget: null,
-  originHref: null
+  exactMatchGuidance: ''
 });
 
 const detail = (groupId: string, connectorIds: string[] = []): GroupPermissionSet => ({ groupId, connectorIds, capabilities: [] });

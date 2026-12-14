@@ -14,7 +14,7 @@ description: "Persistent group permissions workspace, tab editors and permission
 - [GroupPermissionsManager.svelte](./GroupPermissionsManager.svelte) — Connector permission detail and state-owned save controls.
 - [GroupPermissionsWorkspace.svelte](./GroupPermissionsWorkspace.svelte) — Persistent group sidebar, selected-group header and editor slot.
 - [group-permissions-context.ts](./group-permissions-context.ts) — Layout-scoped workspace context.
-- [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group, and validated operation deep links.
+- [group-permissions-route-state.svelte.ts](./group-permissions-route-state.svelte.ts) — URL-derived editor, requested group, and group navigation links.
 - [group-permissions-workspace-state.svelte.ts](./group-permissions-workspace-state.svelte.ts) — Layout-owned permission state, lazy loading, shared selection and cross-tab discard guards.
 - [skill-grant-sources.ts](./skill-grant-sources.ts) — Group published skills by source identity and summarize stored grants.
 - [skill-grants-state.svelte.ts](./skill-grants-state.svelte.ts) — Cancellable skill catalogue and source metadata, group-instance-scoped writes, reconciliation, and disclosure.

@@ -24,7 +24,7 @@ export const catalogueCapabilitySchema = z.discriminatedUnion('kind', [
 
 export const catalogueConnectorSchema = z.object({
   connector_id: z.string(),
-  kind: z.enum(['native', 'openapi', 'downstream_mcp']),
+  kind: z.enum(['native', 'downstream_mcp']),
   display_name: z.string(),
   icon_url: z.string().optional(),
   capability_description: z.string(),

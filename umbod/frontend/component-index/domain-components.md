@@ -37,7 +37,7 @@ description: Dashboard charts, insights, file previews, connector and tool prese
 
 ## Connector and catalogue presentation
 
-- [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Persistent setup picker; opens pending MCP endpoint reviews by ID and lists only unconfigured Portable submissions.
+- [AddConnector](../src/lib/components/admin/connectors/AddConnector.svelte) — Native, MCP, and Portable setup picker; opens pending MCP endpoint reviews by ID and lists only unconfigured Portable submissions.
 - [SetupFrame](../src/lib/components/connector-setup/SetupFrame.svelte) — Browser setup shell with status, retry and page lifecycle hooks for native and Portable reviews.
 - [HttpSetupProposal](../src/lib/components/shared/portable-connectors/HttpSetupProposal.svelte) — Read-only Portable setup identity and expandable revision details; callers own target review, settings and approval.
 - [HttpSetupStatus](../src/lib/components/shared/portable-connectors/HttpSetupStatus.svelte) — Nonsecret native and Portable setup progress and outcomes; compose caller-owned recovery actions without coupling to a route or API.

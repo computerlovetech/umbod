@@ -62,9 +62,11 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
   const bearer = { ...scope, authentication_type: 'bearer', bearer_token: 'abc-123=' } as const;
   const noAuthentication = { ...scope, authentication_type: 'none' } as const;
   const metadata = { origin, authentication_type: 'bearer' };
+  const mapped = { ...target, target_id: 'mapped', token_header: 'X-Key', authentication: { origin, authentication_type: 'header_token' } };
+  const header = { ...scope, authentication_type: 'header_token', header_token: '!'.repeat(4095) + '~' } as const;
   const payload = {
     active_revision_id: revision,
-    targets: [target, { ...target, target_id: 'other', authentication: metadata }]
+    targets: [target, { ...target, target_id: 'other', token_header: '', authentication: metadata }, mapped]
   };
   const transport: Transport = {
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
@@ -75,6 +77,11 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
         expect(request.outputSchema.safeParse({
           ...payload, targets: [{ ...target, authentication: { ...metadata, bearer_token: 'unexpected' } }]
         }).success).toBe(false);
+        expect(request.outputSchema.safeParse({
+          ...payload, targets: [{ ...mapped, authentication: { ...mapped.authentication, header_token: 'unexpected' } }]
+        }).success).toBe(false);
+        expect(request.outputSchema.parse({ ...payload, targets: [{ ...target, token_header: null }] }))
+          .toStrictEqual({ ...payload, targets: [{ ...target, token_header: undefined }] });
         return request.outputSchema.parse(payload);
       }
       expect(request.expectedStatus).toBe(204);
@@ -86,6 +93,11 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
           'https://tracker.example/records', 'https://tracker.example?', 'https://name@tracker.example', 'https://tracker.example#']) {
           expect(schema.safeParse({ ...noAuthentication, origin }).success).toBe(false);
         }
+        for (const header_token of [undefined, '', 'a b', 'a\n', '\t', 'é', '\x7f', 'a'.repeat(4097)]) {
+          expect(schema.safeParse({ ...header, header_token }).success).toBe(false);
+        }
+        expect(schema.safeParse({ ...header, bearer_token: 'unexpected' }).success).toBe(false);
+        expect(schema.safeParse({ ...header, token_header: 'X-Other' }).success).toBe(false);
         expect(schema.safeParse({ ...noAuthentication, bearer_token: 'unexpected' }).success).toBe(false);
         expect(schema.safeParse({ ...bearer, bearer_token: undefined }).success).toBe(false);
         expect(schema.safeParse({ ...bearer, bearer_token: 'a b' }).success).toBe(false);
@@ -101,13 +113,15 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
   await expect(api.getHttpAuthentication(id, signal)).resolves.toStrictEqual(payload);
   await expect(api.saveHttpAuthentication(id, 'tracker', { ...bearer, origin: 'https://TRACKER.example/' }, signal)).resolves.toBeUndefined();
   await expect(api.saveHttpAuthentication(id, 'tracker', noAuthentication, signal)).resolves.toBeUndefined();
+  await expect(api.saveHttpAuthentication(id, 'mapped', header, signal)).resolves.toBeUndefined();
   await expect(api.removeHttpAuthentication(id, 'tracker', revision, signal)).resolves.toBeUndefined();
   await expect(api.removeHttpAuthentication(id, 'tracker', 'invalid', signal)).rejects.toMatchObject({ direction: 'outbound' });
-  expect(updates).toEqual([bearer, noAuthentication]);
+  expect(updates).toEqual([bearer, noAuthentication, header]);
   expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
     { method: 'GET', path: root, signal },
     { method: 'PUT', path: `${root}/tracker`, signal },
     { method: 'PUT', path: `${root}/tracker`, signal },
+    { method: 'PUT', path: `${root}/mapped`, signal },
     { method: 'DELETE', path: `${root}/tracker?expected_active_revision_id=${revision}`, signal }
   ]);
 });

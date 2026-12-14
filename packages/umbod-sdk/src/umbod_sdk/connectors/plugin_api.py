@@ -161,6 +161,7 @@ class _ConnectorExtensionOptions(_ConnectorIconOptions):
 
 class _PortableConnectorOptions(TypedDict, total=False):
     http_targets: dict[str, str]
+    http_operations: dict[str, dict[str, Any]]
 
 
 class ConnectorFacade(_ConnectorMetadataMixin):
@@ -212,7 +213,7 @@ class ConnectorFacade(_ConnectorMetadataMixin):
     ) -> None:
         allowed_options = {"extension", "icon"}
         if isinstance(configuration, dict):
-            allowed_options.add("http_targets")
+            allowed_options.update({"http_targets", "http_operations"})
         unknown_options = set(definition_options) - allowed_options
         if unknown_options:
             option = min(unknown_options)

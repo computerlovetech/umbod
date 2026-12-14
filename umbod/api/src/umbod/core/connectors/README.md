@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Connector domains
-description: Native, portable, OpenAPI and downstream MCP connector coordination.
+description: Native, portable and downstream MCP connector coordination.
 ---
 
 # Shared execution
@@ -16,5 +16,4 @@ description: Native, portable, OpenAPI and downstream MCP connector coordination
 - [Native](./native/registry/) — SDK plugin configuration and capability contracts.
 - [Native setup](./native/setup/README.md) — Configuration review for installed connectors.
 - [Portable](./portable/README.md) — Sandboxed execution of pinned single-file SDK connectors.
-- [OpenAPI](./openapi/README.md) — Specification import, catalogue and execution coordination.
 - [Downstream MCP](./downstream_mcp/README.md) — Shared and personal connection lifecycle, authorization and inventories.

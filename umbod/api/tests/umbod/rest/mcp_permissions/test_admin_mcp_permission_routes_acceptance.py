@@ -12,6 +12,8 @@ from httpx import ASGITransport, AsyncClient
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.connector_grant_http import register_group, request_connector_grant_patch
 from tests.support.connector_permissions import connector_permissions_from_assignments
+from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp
+from tests.umbod.rest.user_catalogue.test_catalogue_query_budget import seed_shared_tools
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -208,24 +210,25 @@ def test_diff_update_rejects_disabled_tool_then_succeeds_after_enabling_tool(reg
     assert enable_status == 200
     assert enabled_status == 204
 
-def test_diff_update_openapi_permissions_can_revoke_and_grant_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    availability_path = tmp_path / 'connector-availability.json'
-    availability_path.write_text('{"connectors": []}', encoding='utf-8')
-    monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
-    settings = APISettings(rest={'metrics_enabled': False}, admin_authentication={'mode': 'simulation', 'simulated_admin': True}, connector_store={'type': 'inmemory'})
-    with TestClient(create_app(settings=settings, connector_registrations=[])) as client:
-        api = FastApiAdminMcpPermissionApi(client)
-        register_group(client, 'engineering')
-        created = api.client.post('/api/admin/connectors/openapi', json={'display_name': 'Inventory', 'capability_description': 'Manage inventory resources'})
-        connector_id = str(created.json()['connector_id'])
-        document = {'openapi': '3.1.0', 'info': {'title': 'Inventory', 'version': '1'}, 'servers': [{'url': 'https://api.example.com'}], 'paths': {'/items': {'get': {'operationId': 'listItems', 'responses': {'200': {'description': 'ok'}}}, 'post': {'operationId': 'createItem', 'responses': {'200': {'description': 'ok'}}}}}}
-        assert api.client.post(f'/api/admin/connectors/openapi/{connector_id}/imports', json={'document': document, 'approved_hosts': ['api.example.com']}).status_code == 201
-        assert api.client.put(f'/api/admin/connectors/openapi/{connector_id}/publication').status_code == 200
-        assert api.client.put(f'/api/admin/connectors/openapi/{connector_id}/tools/activation', json={'tools': [{'tool_id': operation_id, 'activation_status': 'enabled'} for operation_id in ('listItems', 'createItem')]}).status_code == 200
-        assert api.grant_tool('engineering', connector_id, 'listItems')[0] == 204
-        (saved_status, _) = api.update_group('engineering', {'connectors': [{'connector_id': connector_id, 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'createItem', 'permission_status': 'enabled'}, {'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'listItems', 'permission_status': 'disabled'}]})
-        assert saved_status == 204
-        assert api.get_group('engineering') == {'group_id': 'engineering', 'connector_ids': [connector_id], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'createItem'}]}
+def test_diff_update_shared_permissions_can_revoke_and_grant_tools(admin_permission_http: AdminPermissionHttp) -> None:
+    client, _, factories, _ = admin_permission_http
+    client.portal.call(seed_shared_tools, factories, 2)
+    api = FastApiAdminMcpPermissionApi(client)
+    register_group(client, 'engineering')
+    assert api.grant_tool('engineering', 'shared', 'read_0')[0] == 204
+    saved_status, _ = api.update_group('engineering', {
+        'connectors': [{'connector_id': 'shared', 'permission_status': 'enabled'}],
+        'capabilities': [
+            {'connector_id': 'shared', 'capability_kind': 'tool', 'capability_key': 'read_1', 'permission_status': 'enabled'},
+            {'connector_id': 'shared', 'capability_kind': 'tool', 'capability_key': 'read_0', 'permission_status': 'disabled'},
+        ],
+    })
+    assert saved_status == 204
+    assert api.get_group('engineering') == {
+        'group_id': 'engineering', 'connector_ids': ['shared'],
+        'capabilities': [{'connector_id': 'shared', 'capability_kind': 'tool', 'capability_key': 'read_1'}],
+    }
+
 
 def test_admin_can_list_assignable_permission_targets(unseeded_api: FastApiAdminMcpPermissionApi) -> None:
     initial_response = unseeded_api.client.get('/api/admin/permissions/assignable-targets')

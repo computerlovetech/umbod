@@ -14,14 +14,6 @@ describe('shared group permissions presentation', () => {
     expect(body).not.toContain('href="/admin/access"');
     expect(body).toContain('Permission editor content');
     expect(body).toMatch(new RegExp('href="/admin/access/permissions/' + activeTab + '"[^>]*aria-current="page"'));
-    expect(body).not.toContain('Back to OpenAPI connector');
-  });
-
-  it('preserves the optional connector return link', (): void => {
-    const children = createRawSnippet(() => ({ render: (): string => '<p>Editor</p>' }));
-    const body = render(GroupPermissionsPage, { props: { activeTab: 'connectors', description: 'Assign access.', backHref: '/admin/openapi-connectors/server', children } }).body;
-    expect(body).toContain('href="/admin/openapi-connectors/server"');
-    expect(body).toContain('Back to OpenAPI connector');
   });
 
   it('renders group metadata with an optional scope badge', (): void => {

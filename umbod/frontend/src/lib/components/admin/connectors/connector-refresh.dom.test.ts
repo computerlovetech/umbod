@@ -4,11 +4,7 @@ import { goto, refreshAll } from '$app/navigation';
 import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js';
 import type { BrowserSubmitFunction, BrowserSubmitUpdate } from '#lib/admin/operations/browser-submit.js';
 import { ConnectorDetailsBrowserRoute, type ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
-import { OpenApiConnectorDetailsBrowserRoute } from '#lib/admin/openapi-connector-details-browser-api.js';
-import { OpenApiConnectorToolsBrowserRoute } from '#lib/admin/openapi-connector-tools-browser-api.js';
-import { OpenApiConnectorsRoute } from '#lib/admin/openapi-connectors-api.js';
 import type { ConnectorListItem } from '#lib/admin/connectors.js';
-import type { OpenApiConnectorListItem } from '#lib/admin/openapi-connectors.js';
 import { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
 import { HttpInstanceConfigurationRoute } from '#lib/admin/instance-configuration-api.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -17,9 +13,6 @@ import { AddConnectorState } from './add-connector-state.svelte.js';
 import DownstreamMcpPageContent from '../downstream-mcp-connectors/DownstreamMcpPageContent.svelte';
 import DownstreamMcpSetupModal from '../downstream-mcp-connectors/DownstreamMcpSetupModal.svelte';
 import { DownstreamMcpWorkspaceState } from '../downstream-mcp-connectors/downstream-mcp-workspace-state.svelte';
-import OpenApiConnectorList from '../openapi-connectors/OpenApiConnectorList.svelte';
-import OpenApiConnectorSetupModal from '../openapi-connectors/OpenApiConnectorSetupModal.svelte';
-import { OpenApiConnectorSetupState } from '../openapi-connectors/openapi-connector-setup-state.svelte';
 import ConnectorList from './ConnectorList.svelte';
 
 const navigation = vi.hoisted(() => ({ path: '/admin/connectors', capability: 'tools', shallowSelection: 'b' }));
@@ -68,15 +61,6 @@ function submitConfiguration(): void {
   expect(form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }))).toBe(false);
 }
 
-test('OpenAPI configuration submits through the browser operation and preserves the form', async (): Promise<void> => {
-  vi.spyOn(OpenApiConnectorsRoute.prototype, 'getConfiguration').mockResolvedValue({ configured: false, authentication_type: 'none', masked_token: null });
-  const state = new OpenApiConnectorSetupState();
-  await state.showConfigure(document.body, 'b', 'Billing', 'billing', 'Billing tools');
-  component = mount(OpenApiConnectorSetupModal, { target: document.body, props: { state } });
-  await tick();
-  submitConfiguration();
-  await afterPendingUpdates(() => expect(submission.update).toHaveBeenCalledExactlyOnceWith({ reset: false }));
-});
 
 test('MCP configuration submits through the browser operation', async (): Promise<void> => {
   const connector = { ...serverFixture(), authorization_mode: 'shared' as const };
@@ -241,54 +225,6 @@ test('MCP refreshed data for A reloads shallow-selected B without seeding A cata
     ]);
     expect(technicalDetails.querySelector('button[aria-label="Copy connector ID"]')?.parentElement?.querySelector('code')?.textContent).toBe('b');
     expect(get).toHaveBeenLastCalledWith('b');
-    await unmount(component);
-    component = undefined;
-  }
-  expect(get).toHaveBeenCalledTimes(2);
-  expect(goto).not.toHaveBeenCalled();
-});
-
-function openApiConnector(id: string): OpenApiConnectorListItem {
-  return { id, name: `OpenAPI ${id}`, toolNamePrefix: id, capabilityDescription: `Description ${id}`, publicationStatus: 'Draft', canPublish: true, canUnpublish: false, canImport: true, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', tools: [] };
-}
-
-test('an outdated OpenAPI bookmark still offers actions for the fallback connector', async (): Promise<void> => {
-  navigation.path = '/admin/openapi-connectors';
-  navigation.capability = 'prompts';
-  navigation.shallowSelection = 'removed';
-  component = mount(OpenApiConnectorList, { target: document.body, props: {
-    data: { status: 'ready', connectors: [openApiConnector('a'), openApiConnector('b')], selectedConnectorId: 'a', selectedDetail: openApiConnector('a') },
-    onconfigure: vi.fn()
-  } });
-  await tick();
-  const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Open actions for OpenAPI a"]');
-  if (!trigger) throw new Error('Missing actions for the selected connector');
-  expect(document.querySelector('button[aria-label="Open actions for OpenAPI b"]')).toBeNull();
-  trigger.click();
-  await tick();
-  expect(trigger.getAttribute('aria-expanded')).toBe('true');
-  expect(document.querySelector('[role="menu"]')?.textContent).toContain('Configure');
-  expect(document.querySelector('[aria-current="page"]')?.textContent).toContain('Prompts');
-});
-
-test.each(['tools', 'prompts'])('OpenAPI refreshed data for A reloads shallow-selected B on %s without changing the URL', async (capability): Promise<void> => {
-  navigation.path = '/admin/openapi-connectors';
-  navigation.capability = capability;
-  const get = vi.spyOn(OpenApiConnectorDetailsBrowserRoute.prototype, 'get').mockResolvedValue({ connector: openApiConnector('b'), invocationPolicies: [] });
-  vi.spyOn(OpenApiConnectorToolsBrowserRoute.prototype, 'list').mockResolvedValue([]);
-  for (let refresh = 0; refresh < 2; refresh += 1) {
-    component = mount(OpenApiConnectorList, { target: document.body, props: {
-      data: { status: 'ready', connectors: [openApiConnector('a'), openApiConnector('b')], selectedConnectorId: 'a', selectedDetail: openApiConnector('a'), selectedDetailFailed: true, invocationPolicies: [{ tool_id: 'a-tool', mode: 'ask', revision: 1 }] },
-      onconfigure: (): void => {}
-    } });
-    await vi.waitFor(() => expect(document.querySelector('#selected-openapi-connector-heading')?.textContent).toBe('OpenAPI b'));
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Description b'));
-    expect(document.body.textContent).not.toContain('Description a');
-    const indicators = document.querySelector('[aria-label="Connector indicators"]');
-    expect(Array.from(indicators?.querySelectorAll('dt') ?? [], (term): string => term.textContent.trim())).toEqual(['Updated']);
-    expect(indicators?.querySelector('time')?.dateTime).toBe('2026-01-02T00:00:00.000Z');
-    expect(document.querySelector('[aria-label="Status spotlight"]')).toBeNull();
-    expect(get).toHaveBeenLastCalledWith('b', expect.any(AbortSignal));
     await unmount(component);
     component = undefined;
   }

@@ -71,18 +71,21 @@ test('requires field metadata and suggestions on pending reviews and sends exact
 
 test('accepts distinct review targets up to the limit and rejects credentials in a proposal', async (): Promise<void> => {
   const target = { target_id: 'listings', description: 'Get listings', origin: 'https://listings.example', authentication_type: 'bearer', action: 'replace' };
-  const targets = Array.from({ length: 16 }, (_, index) => ({ ...target, target_id: `listings_${index}` }));
+  const mapped = { ...target, authentication_type: 'header_token', token_header: 'X-Api-Key' };
+  const targets = [mapped, ...Array.from({ length: 15 }, (_, index) => ({ ...target, target_id: `listings_${index}` }))];
   const review = {
     status: 'waiting_for_user', connector_id: ready.connector_id, connector_name: 'Listings', active_revision_id: id,
     http_targets: targets, configuration_fields: [], configuration: {}, expires_at: '2030-01-01T00:00:00Z'
   };
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(Response.json(review))
-    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [...targets, target] }))
+    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [...targets, { ...target, target_id: 'extra' }] }))
     .mockResolvedValueOnce(Response.json({ ...review, http_targets: [target, target] }))
+    .mockResolvedValueOnce(Response.json({ ...review, http_targets: [{ ...mapped, header_token: 'private' }] }))
     .mockResolvedValueOnce(Response.json({ ...review, http_targets: [{ ...target, bearer_token: 'private' }] }));
   const setup = adapter(fetch);
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'review', review });
+  await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
   await expect(setup.get(id, signal)).resolves.toEqual({ kind: 'unknown' });
@@ -100,9 +103,12 @@ test('exposes only recognized field identifiers for validation errors', async ()
   const setup = adapter(() => Promise.resolve(Response.json({ detail: [
     { loc: ['body', 'configuration'] },
     { loc: ['body', 'http_targets', 'listings', 'bearer_token'], input: 'secret-echo', msg: 'secret-echo' },
+    { loc: ['body', 'http_targets', 'archive', 'header_token'], input: 'secret-echo', msg: 'secret-echo' },
     { loc: ['body', 'secret-echo'], input: 'secret-echo' }
   ] }, { status: 422 })));
-  await expect(setup.cancel(id, signal)).resolves.toEqual({ kind: 'invalid', fields: [['body', 'configuration'], ['body', 'http_targets', 'listings', 'bearer_token']] });
+  await expect(setup.cancel(id, signal)).resolves.toEqual({ kind: 'invalid', fields: [
+    ['body', 'configuration'], ['body', 'http_targets', 'listings', 'bearer_token'], ['body', 'http_targets', 'archive', 'header_token']
+  ] });
 });
 
 test.each([Response.json({ ...ready, connector_id: 'https://foreign.example' }), Response.json({ ...ready, bearer_token: 'secret-echo' }), Response.json({ detail: 'private' }, { status: 503 })])(

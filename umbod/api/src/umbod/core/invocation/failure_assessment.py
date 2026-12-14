@@ -90,7 +90,6 @@ def assess_returned_invocation_failure(
         origin = {
             "native": InvocationFailureOrigin.CONNECTOR,
             "downstream_mcp": InvocationFailureOrigin.MCP,
-            "openapi": InvocationFailureOrigin.OPENAPI,
         }.get(connector_kind, InvocationFailureOrigin.INTERNAL)
         evidence = InvocationReturnedFailure(origin)
     category = InvocationFailureCategory.TOOL_ERROR

@@ -47,7 +47,6 @@ def compose_native_permission_catalog(
 
 def compose_connector_permission_catalog(
     native_catalog: AssignablePermissionCatalog,
-    openapi: CapabilityCatalog,
     downstream: CapabilityCatalog,
     definitions: ConnectorDefinitionReader,
     publishing: ConnectorPublicationReader,
@@ -56,27 +55,9 @@ def compose_connector_permission_catalog(
 ) -> AssignablePermissionCatalog:
     return CompositeConnectorToolPermissionCatalog((
         native_catalog,
-        _openapi_permission_catalog(openapi, publishing, activations),
         _downstream_permission_catalog(downstream, definitions, publishing, activations),
         PortablePermissionCatalog(portable_targets),
     ))
-
-
-def _openapi_permission_catalog(
-    capabilities: CapabilityCatalog,
-    publishing: ConnectorPublicationReader,
-    activations: CapabilityActivationReader,
-) -> AssignablePermissionCatalog:
-    return CapabilityPermissionCatalog(
-        capabilities,
-        "openapi",
-        ConnectorStoreCapabilityPublication("openapi", publishing),
-        ConnectorStoreCapabilityActivation("openapi", activations),
-        CatalogCapabilityReadiness(capabilities),
-        validate_connector_availability=False,
-        validate_tool_availability=False,
-        include_connector_without_tools=False,
-    )
 
 
 def _downstream_permission_catalog(

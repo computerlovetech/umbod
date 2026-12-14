@@ -97,7 +97,6 @@ async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch:
     effective_transport = transport if api_url else "sql"
     uses_http_readers = source == "http" and bool(api_url)
     needs_http_client = effective_transport == "http" or uses_http_readers
-    monkeypatch.setattr(public_app, "reconcile_openapi_discovery", AsyncMock())
     native_sync = SimpleNamespace(sync_all=AsyncMock())
     native_sync_factory = Mock(return_value=native_sync)
     monkeypatch.setattr(public_app, "create_connector_runtime_state_synchronizer", native_sync_factory)
@@ -207,7 +206,6 @@ async def test_usage_shutdown_failure_still_closes_owned_persistence(monkeypatch
     context.group_permission_runtime_state = None
     failure = TimeoutError('Usage shutdown budget exceeded')
     context.mcp.usage_runtime.stop.side_effect = failure
-    monkeypatch.setattr(public_app, 'reconcile_openapi_discovery', AsyncMock())
     app = await public_app.build_starlette_app(context)
 
     with pytest.raises(TimeoutError) as raised:
@@ -223,7 +221,6 @@ async def test_usage_shutdown_failure_still_closes_owned_persistence(monkeypatch
 async def test_non_http_event_adapter_does_not_require_an_api_url(monkeypatch: pytest.MonkeyPatch, messaging_adapter_factory: Mock) -> None:
     context = runtime_context("database", "independent-adapter", "")
     context.group_permission_runtime_state = None
-    monkeypatch.setattr(public_app, "reconcile_openapi_discovery", AsyncMock())
 
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):

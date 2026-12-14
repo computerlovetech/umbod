@@ -45,7 +45,7 @@ class ConnectorCounts(AttentionCounts):
 class OverviewBreakdown(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    kind: Literal["catalog", "openapi", "mcp"]
+    kind: Literal["catalog", "mcp"]
     connectors: Union[Available[ConnectorCounts], Unavailable]
     tools: Union[Available[ToolCounts], Unavailable]
 
@@ -53,7 +53,7 @@ class OverviewBreakdown(Model):
 class OverviewSnapshot(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    breakdown: tuple[OverviewBreakdown, OverviewBreakdown, OverviewBreakdown]
+    breakdown: tuple[OverviewBreakdown, OverviewBreakdown]
     permission_groups: Union[Available[Count], Unavailable]
 
 

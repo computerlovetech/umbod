@@ -12,7 +12,6 @@ import pytest
 
 from umbod.core.diagnostics import (
     ApplicationFailureKind,
-    ConnectorLookupFailureContext,
     CorrelatedFailureContext,
     NoFailureContext,
     RestFailureContext,
@@ -320,14 +319,6 @@ def test_exception_groups_and_chains_export_only_safe_evidence() -> None:
     ("event", "context", "expected"),
     [
         (
-            ApplicationFailureKind.CONNECTOR_LOOKUP,
-            ConnectorLookupFailureContext("secret-canary-connector", "secret-canary-operation"),
-            {
-                "connector.id_hash": sha256(b"secret-canary-connector").hexdigest(),
-                "operation.name_hash": sha256(b"secret-canary-operation").hexdigest(),
-            },
-        ),
-        (
             ApplicationFailureKind.SIGNAL_RECEIVER,
             SignalFailureContext("secret-canary-receiver"),
             {"receiver.name_hash": sha256(b"secret-canary-receiver").hexdigest()},
@@ -341,7 +332,7 @@ def test_exception_groups_and_chains_export_only_safe_evidence() -> None:
 )
 def test_failure_context_retains_only_approved_bounded_fields(
     event: ApplicationFailureKind,
-    context: ConnectorLookupFailureContext | SignalFailureContext | RestFailureContext,
+    context: SignalFailureContext | RestFailureContext,
     expected: dict[str, Any],
     caplog: pytest.LogCaptureFixture,
 ) -> None:

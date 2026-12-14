@@ -26,9 +26,7 @@ test('writes one atomic patch with the token from the original read, then reload
     groups: [{ groupId, label: 'Team', description: '', revision: 1 }],
     preloadedGroup: null,
     assignableTargets: [],
-    exactMatchGuidance: '',
-    initialTarget: null,
-    originHref: null
+    exactMatchGuidance: ''
   }, null, groupId);
   try {
     await vi.waitFor(() => expect(state.editorStatus).toBe('ready'));

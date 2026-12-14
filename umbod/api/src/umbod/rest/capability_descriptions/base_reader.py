@@ -12,7 +12,6 @@ from umbod.core.connectors.downstream_mcp.stores import (
 from typing import Protocol
 from uuid import UUID
 
-from umbod.core.connectors.openapi.stores import OpenApiConnectorReader
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.identity.portable import managed_id_from_permission_id
 
@@ -26,12 +25,10 @@ class CompositeConnectorCapabilityBaseDescriptionReader:
         self,
         native_registry: ConnectorRegistry,
         downstream_store: ConnectorDefinitionStore,
-        openapi_reader: OpenApiConnectorReader,
         portable_reader: ManagedPortableCapabilityDescriptionReader,
     ) -> None:
         self._native_registry = native_registry
         self._downstream_store = downstream_store
-        self._openapi_reader = openapi_reader
         self._portable_reader = portable_reader
 
     async def read(self, key: ConnectorCapabilityDescriptionKey) -> CapabilityDescription:
@@ -54,8 +51,4 @@ class CompositeConnectorCapabilityBaseDescriptionReader:
                 return await self._portable_reader.read(managed_id_from_permission_id(key.connector_id))
             except (ManagedConnectorNotFound, ValueError) as error:
                 raise CapabilityDescriptionTargetNotFoundError(key.connector_id) from error
-        try:
-            connector = await self._openapi_reader.get_connector(key.connector_id)
-            return connector.capability_description
-        except KeyError as error:
-            raise CapabilityDescriptionTargetNotFoundError(key.connector_id) from error
+        raise CapabilityDescriptionTargetNotFoundError(key.connector_id)

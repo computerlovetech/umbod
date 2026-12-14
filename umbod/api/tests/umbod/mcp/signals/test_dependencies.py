@@ -28,7 +28,6 @@ def test_signal_public_interfaces_import_without_ordering_dependencies(statement
     "tools/invocation/telemetry.py",
     "connectors/native/tools/invocation/lifecycle.py",
     "connectors/native/tools/invocation/telemetry.py",
-    "connectors/openapi/metrics.py",
 ))
 def test_removed_invocation_implementations_and_compatibility_paths_are_absent(module_path: str) -> None:
     source_root = Path(__file__).resolve().parents[4] / "src" / "umbod" / "mcp"
@@ -57,7 +56,6 @@ def test_source_imports_use_only_canonical_invocation_modules() -> None:
         "umbod.mcp.tools.invocation",
         "umbod.mcp.connectors.native.tools.invocation.lifecycle",
         "umbod.mcp.connectors.native.tools.invocation.telemetry",
-        "umbod.mcp.connectors.openapi.metrics",
     )
     violations: list[str] = []
     for path in source_root.rglob("*.py"):
@@ -80,8 +78,6 @@ CONCRETE_MODULES = (
     "connectors/downstream_mcp/provider.py",
     "connectors/downstream_mcp/tool_invocation.py",
     "connectors/downstream_mcp/inventory.py",
-    "connectors/openapi/codemode_execution.py",
-    "connectors/openapi/inventory.py",
     "tools/registration.py",
 )
 

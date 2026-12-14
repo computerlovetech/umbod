@@ -19,7 +19,7 @@ from umbod.rest.connectors.downstream_mcp.errors import present_downstream_mcp_e
 def _identity_conflict() -> Exception:
     return ConnectorIdentityConflictError(
         ConnectorIdentity(connector_id="one", connector_type="downstream_mcp"),
-        ConnectorIdentity(connector_id="one", connector_type="openapi"),
+        ConnectorIdentity(connector_id="one", connector_type="built_in"),
     )
 
 

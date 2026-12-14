@@ -28,10 +28,7 @@ from umbod.mcp.public_app import (
     load_configured_public_app_config,
 )
 from umbod.config.connector_encryption import ConnectorCiphers
-from umbod.mcp.runtime_adapters import (
-    create_configured_downstream_client_factory,
-    create_configured_openapi_runtime_adapters,
-)
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 
 
 def validate_listener_ports(settings: AppConfig, port: int) -> None:
@@ -89,7 +86,6 @@ async def serve_configured_mcp(
                 context = await create_runtime_context(
                     config,
                     downstream_client_factory=downstream_clients,
-                    openapi_adapters=create_configured_openapi_runtime_adapters(settings),
                     ciphers=ciphers,
                 )
                 application = await build_starlette_app_with_shared_persistence(context)

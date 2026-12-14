@@ -52,8 +52,8 @@ from umbod.mcp.auth.agent_tokens import create_public_agent_auth
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
-from umbod.mcp.public_app import build_mcp_with_openapi_adapters
-from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory, create_configured_openapi_runtime_adapters
+from umbod.mcp.public_app import build_mcp_with_adapters
+from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.mcp.settings import MCPAppSettings, MCPSettings, OIDCOAuthStorageSettings, OIDCSettings
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 
@@ -136,9 +136,9 @@ async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> 
         composite = create_public_agent_auth(oauth, create_agent_credential_verifier(runtime.database))
         invocations: list[str] = []
         ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-        server = await build_mcp_with_openapi_adapters(
+        server = await build_mcp_with_adapters(
             settings, AuthenticatedMcpTransport(composite), await _connector_runtime(invocations), (),
-            create_configured_openapi_runtime_adapters(settings), runtime,
+            runtime,
             telemetry=create_configured_mcp_telemetry(settings),
             downstream_client_factory=await create_configured_downstream_client_factory(settings, runtime.database, ciphers=ciphers),
             ciphers=ciphers,

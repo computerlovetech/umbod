@@ -54,7 +54,7 @@ async def test_empty_sqlite_database_gets_current_schema_and_indexes(tmp_path: P
         )
         definition_indexes = {str(row[1]) for row in await definition_index_cursor.fetchall()}
         await definition_index_cursor.close()
-    assert "openapi_connector_catalogs" not in table_names
+    assert not any(name.startswith("openapi_") for name in table_names)
     assert "personal_access_tokens" in table_names
     assert "messaging_events_type_sequence_idx" in event_indexes
     assert "downstream_mcp_connector_definitions_public_path_uq" in definition_indexes
@@ -211,7 +211,7 @@ async def test_description_override_schema_rejects_invalid_states(
         "INSERT INTO connector_capability_description_overrides "
         "(connector_id, connector_kind, state, description, revision) VALUES (?, ?, ?, ?, ?)"
     )
-    valid = [("system", "native", "system", None, 1), ("overridden", "openapi", "overridden", "a" * 300, 2)]
+    valid = [("system", "native", "system", None, 1), ("overridden", "downstream_mcp", "overridden", "a" * 300, 2)]
     with closing(sqlite3.connect(path)) as connection:
         with connection:
             connection.executemany(statement, valid)

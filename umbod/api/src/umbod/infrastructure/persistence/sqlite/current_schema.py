@@ -6,7 +6,7 @@ from umbod.core.persistence.runtime import PersistenceStartupError
 
 _CREATE_CAPABILITY_DESCRIPTION_OVERRIDES = """CREATE TABLE IF NOT EXISTS connector_capability_description_overrides (
     connector_id TEXT PRIMARY KEY NOT NULL,
-    connector_kind TEXT NOT NULL CHECK (connector_kind IN ('native', 'downstream_mcp', 'openapi', 'portable')),
+    connector_kind TEXT NOT NULL CHECK (connector_kind IN ('native', 'downstream_mcp', 'portable')),
     state TEXT NOT NULL CHECK (state IN ('system', 'overridden')),
     description TEXT,
     revision INTEGER NOT NULL CHECK (revision > 0),

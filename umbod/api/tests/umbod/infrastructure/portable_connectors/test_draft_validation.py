@@ -210,7 +210,7 @@ async def test_output_schema_survives_offline_manifest_validation(
     tool = next(tool for tool in result.manifest.tools if tool.operation_name == "read")
     output = AbsentOutputSchema(state="absent") if expected is None else DeclaredOutputSchema(state="declared", json_schema=expected)
     assert tool.output_schema == output
-    assert validator.profile_id.endswith("-rules-3")
+    assert validator.profile_id.endswith("-rules-4")
 
 
 @pytest.mark.parametrize(
@@ -318,6 +318,17 @@ async def test_offline_manifest_validation_preserves_declared_http_targets(
     assert isinstance(result, ValidatedSource)
     assert result.manifest.manifest_version == 2
     assert result.manifest.http_targets == targets
+    assert result.manifest.http_operations == {}
+    assert result.checks.handler_execution == "not_checked"
+
+
+async def test_draft_rejects_an_operation_with_an_undeclared_target(validator: MontyDraftSourceValidator) -> None:
+    source = (_FIXTURES / "items.py").read_text(encoding="utf-8").replace('"target": "api"', '"target": "other"')
+
+    result = await validator.validate(source)
+
+    assert result.status == "invalid"
+    assert result.checks.manifest == "failed"
     assert result.checks.handler_execution == "not_checked"
 
 

@@ -66,7 +66,7 @@ async def test_list_and_resolve_share_one_snapshot(
 async def test_resolve_uses_complete_kind_qualified_identity(
     capability: NormalizedCapability,
 ) -> None:
-    connector_kinds: tuple[ConnectorKind, ...] = ("native", "openapi", "downstream_mcp")
+    connector_kinds: tuple[ConnectorKind, ...] = ("native", "portable", "downstream_mcp")
     capability_kinds: tuple[CapabilityKind, ...] = (
         "tool", "prompt", "resource", "resource_template",
     )

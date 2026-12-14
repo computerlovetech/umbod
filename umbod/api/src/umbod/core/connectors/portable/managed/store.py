@@ -106,7 +106,10 @@ async def _insert_submission_evidence(
 ) -> None:
     snapshot = submission.snapshot
     catalog = ManagedToolCatalogRow.from_descriptions(
-        connector_id, ManagedToolDescriptions(tools=list(snapshot.tools)),
+        connector_id, ManagedToolDescriptions(
+            tools=list(snapshot.tools), http_operations_sha256=snapshot.http_operations_sha256,
+            token_headers={target.target_id: target.token_header for target in snapshot.http_targets if target.token_header},
+        ),
     )
     if not await session.insert(MANAGED_TOOL_CATALOG_TABLE, InsertCommand(row=catalog)):
         raise ManagedSubmissionWriteUnconfirmed()

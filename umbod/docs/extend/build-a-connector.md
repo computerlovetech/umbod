@@ -4,7 +4,7 @@ description: Write a custom Umbod connector in Python, package it as a plugin im
 
 # Build a connector
 
-Write a connector in Python when an [OpenAPI or MCP connector](../use/connectors.md) is not enough. A connector is a Python package, shipped to Umbod in a container image called a plugin image. Custom connectors need a self-hosted Umbod.
+Use a native Python plugin when an integration needs dependencies or system access unavailable to a [portable connector](../use/connectors.md#add-an-api). Package the plugin in a container image and install it on a self-hosted Umbod instance.
 
 For a sandboxed connector submitted through administrator MCP instead of an installed plugin, see [HTTP in portable connectors](portable-connector-http.md).
 

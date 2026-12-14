@@ -101,6 +101,7 @@ def test_openapi_and_docs_use_canonical_mount_prefix(
     assert "/users" not in response.json()["paths"]
     assert "/profile" not in response.json()["paths"]
     assert "/overview" in response.json()["paths"]
+    assert not any(path.startswith("/connectors/openapi") for path in response.json()["paths"])
     docs = client.get("/api/admin/docs", headers=bearer_headers)
     assert docs.status_code == 200
     assert "/api/admin/openapi.json" in docs.text
@@ -111,7 +112,7 @@ def test_openapi_and_docs_use_canonical_mount_prefix(
     ("GET", "/users"), ("GET", "/docs"), ("GET", "/openapi.json"),
     ("POST", "/groups"),
     ("PATCH", "/permissions/group-grants?group_id=legacy"),
-    ("PATCH", "/connectors/openapi/legacy"),
+    ("PATCH", "/connectors/mcp/legacy"),
     ("DELETE", "/groups"),
 ])
 @pytest.mark.parametrize("authenticated", [False, True])

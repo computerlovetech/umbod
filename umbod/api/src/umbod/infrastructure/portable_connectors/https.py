@@ -11,11 +11,16 @@ from unicodedata import category
 from urllib.parse import quote, urlencode
 
 import h11
-from umbod_sdk.connectors.api.http import HttpPolicyDenied, HttpPostRequest, HttpRequest, HttpTransport, RawHttpResponse
+from umbod_sdk.connectors.api.http import HttpJsonRequest, HttpPolicyDenied, HttpRequest, HttpTransport, RawHttpResponse
+
+from umbod_sdk.connectors.api.http_headers import (
+    MAX_HEADERS, validate_header_name, validate_header_value, validate_token_header_name,
+)
 
 from umbod.core.connectors.http_authorization import (
     TrustedAuthorization,
     TrustedBearerAuthorization,
+    TrustedHeaderAuthorization,
     apply_trusted_authorization,
     is_bearer_token68,
 )
@@ -68,6 +73,7 @@ class BoundPortableHttpsTransport(HttpTransport):
 
     async def send(self, request: HttpRequest) -> RawHttpResponse:
         body = _request_body(request)
+        _validate_headers(request)
         if type(request.target) is not str or request.target not in self._destinations:
             raise HttpPolicyDenied("Portable HTTPS request denied")
         destination = self._destinations[request.target]
@@ -101,13 +107,9 @@ class BoundPortableHttpsTransport(HttpTransport):
         )
         try:
             authorization = await destination.authorize()
-            credential = ""
-            if isinstance(authorization, TrustedBearerAuthorization):
-                credential = authorization.token.get_secret_value()
-                if not is_bearer_token68(credential):
-                    raise HttpPolicyDenied("Portable HTTPS credential unavailable")
+            credential = _credential(authorization, request.token_header)
             protocol = h11.Connection(h11.CLIENT)
-            headers = _request_headers(destination.host, authorization, body)
+            headers = _request_headers(destination.host, authorization, request.headers, body)
             message = h11.Request(method=request.method, target=target.value, headers=headers.items())
             writer.write(_encode_request(protocol, message, body))
             await writer.drain()
@@ -133,16 +135,55 @@ async def _resolve_address(host: str) -> IPv4Address | IPv6Address:
 
 
 def _request_body(request: HttpRequest) -> bytes:
-    if type(request) is HttpRequest and type(request.method) is str and request.method == "GET":
+    if type(request) is HttpRequest and type(request.method) is str and request.method in ("GET", "DELETE", "HEAD"):
         return b""
-    if type(request) is HttpPostRequest and type(request.method) is str and request.method == "POST":
+    if type(request) is HttpJsonRequest and type(request.method) is str and request.method in ("POST", "PUT", "PATCH"):
         if type(request.body) is bytes and 0 < len(request.body) <= _MAX_BODY_BYTES:
             return request.body
     raise HttpPolicyDenied("Portable HTTPS request denied")
 
 
-def _request_headers(host: str, authorization: TrustedAuthorization, body: bytes) -> dict[str, str]:
-    headers = apply_trusted_authorization({"Host": host}, authorization)
+def _validate_headers(request: HttpRequest) -> None:
+    try:
+        if type(request.headers) is not tuple or len(request.headers) + bool(request.token_header) > MAX_HEADERS:
+            raise ValueError
+        names: set[str] = set()
+        if request.token_header != "":
+            validate_token_header_name(request.token_header)
+            names.add(request.token_header.lower())
+        for pair in request.headers:
+            if type(pair) is not tuple or len(pair) != 2:
+                raise ValueError
+            name, value = pair
+            validate_header_name(name)
+            validate_header_value(value)
+            if name.lower() in names:
+                raise ValueError
+            names.add(name.lower())
+    except ValueError:
+        raise HttpPolicyDenied("Portable HTTPS headers denied") from None
+
+
+def _credential(authorization: TrustedAuthorization, token_header: str) -> str:
+    if isinstance(authorization, TrustedHeaderAuthorization):
+        value = authorization.token.get_secret_value()
+        if authorization.header_name != token_header or not token_header or not re.fullmatch(r"[!-~]{1,4096}", value):
+            raise HttpPolicyDenied("Portable HTTPS credential unavailable")
+        return value
+    if token_header:
+        raise HttpPolicyDenied("Portable HTTPS credential unavailable")
+    if isinstance(authorization, TrustedBearerAuthorization):
+        value = authorization.token.get_secret_value()
+        if not is_bearer_token68(value):
+            raise HttpPolicyDenied("Portable HTTPS credential unavailable")
+        return value
+    return ""
+
+
+def _request_headers(
+    host: str, authorization: TrustedAuthorization, custom: tuple[tuple[str, str], ...], body: bytes,
+) -> dict[str, str]:
+    headers = apply_trusted_authorization({"Host": host, **dict(custom)}, authorization)
     headers.update({"Accept-Encoding": "identity", "Connection": "close"})
     if body:
         headers.update({"Content-Type": "application/json", "Content-Length": str(len(body))})
@@ -156,7 +197,9 @@ def _encode_request(protocol: h11.Connection, message: h11.Request, body: bytes)
 
 
 def _validate_request_target(request: HttpRequest) -> _ValidatedRequestTarget | _RequestTargetDenied:
-    if request.response_mode not in ("json", "status"):
+    if type(request.response_mode) is not str or request.response_mode not in ("json", "status"):
+        return _RequestTargetDenied.INVALID
+    if request.method == "HEAD" and request.response_mode != "status":
         return _RequestTargetDenied.INVALID
     if not isinstance(request.path, (tuple, list)) or not all(_is_path_segment(segment) for segment in request.path):
         return _RequestTargetDenied.INVALID
@@ -232,12 +275,22 @@ def _check_response_headers(headers: Iterable[tuple[bytes, bytes]]) -> None:
 def _checked_body(body: bytes, credential: str) -> bytes:
     if not credential:
         return body
-    if credential.encode("ascii") in body:
-        raise ValueError
     try:
-        normalized = json.dumps(json.loads(body.decode("utf-8")), ensure_ascii=False)
+        pending: list[object] = [json.loads(body.decode("utf-8"), parse_int=str, parse_float=str)]
     except (ValueError, RecursionError):
+        if credential.encode("ascii") in body:
+            raise ValueError from None
         return body
-    if credential in normalized:
-        raise ValueError
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, str):
+            if credential in item:
+                raise ValueError
+        elif credential in ("true", "false", "null") and credential == json.dumps(item):
+            raise ValueError
     return body

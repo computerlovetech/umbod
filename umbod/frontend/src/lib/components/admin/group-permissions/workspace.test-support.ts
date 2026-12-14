@@ -35,6 +35,6 @@ export const createWorkspace = (saver?: GroupPermissionsSaver, namespaces: Names
   const writeSelectedGroup = vi.fn<(groupId: string) => void>();
   const skills = new InMemorySkillGrants(catalogue.map(({ group_id }) => ({ group_id, items: [], groupInstance: null })));
   const listSkills = vi.spyOn(skills, 'listForGroup');
-  const state = new GroupPermissionsWorkspaceState(() => catalogue, loader, saver ?? { save }, () => null, namespaces, new SkillGrantsState(skills, new InMemorySkillSources()), null, writeSelectedGroup);
+  const state = new GroupPermissionsWorkspaceState(() => catalogue, loader, saver ?? { save }, namespaces, new SkillGrantsState(skills, new InMemorySkillSources()), null, writeSelectedGroup);
   return { state, catalogue, loader, detail, targets, save, writeSelectedGroup, listSkills };
 };

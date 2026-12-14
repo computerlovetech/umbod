@@ -11,7 +11,6 @@ pytestmark = pytest.mark.live_development
 
 @pytest.mark.parametrize("kind,path,identity_field", [
     ("catalog", "catalog", "id"),
-    ("openapi", "openapi", "connector_id"),
     ("mcp", "mcp", "connector_id"),
 ])
 def test_running_overview_matches_inventory_and_activation_counts(

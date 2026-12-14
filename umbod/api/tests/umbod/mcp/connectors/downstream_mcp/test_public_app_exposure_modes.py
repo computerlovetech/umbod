@@ -30,8 +30,7 @@ from tests.umbod.infrastructure.mcp_client.client_fakes import wrap_proxy_client
 from umbod.infrastructure import DownstreamMcpProxyClient
 from fastmcp.tools import ToolResult
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
-from umbod.mcp.public_app import build_mcp_with_openapi_adapters
-from umbod.mcp.runtime_adapters import create_configured_openapi_runtime_adapters
+from umbod.mcp.public_app import build_mcp_with_adapters
 CONNECTOR_ID = '09ee32b6-a502-4493-977f-baaec560596f'
 OPERATION_NAME = 'list_vikunja_tasks'
 PROXY_TOOL_NAME = f'Vikunja_{OPERATION_NAME}'
@@ -85,7 +84,7 @@ async def _build_public_mcp(exposure_mode: str, input_schema: dict[str, Any] | N
     settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     connector_runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-    return (await build_mcp_with_openapi_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), create_configured_openapi_runtime_adapters(settings), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)
+    return (await build_mcp_with_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)
 
 @pytest.mark.asyncio
 async def test_public_apps_observe_existing_collisions_at_startup_with_independent_fingerprints() -> None:
@@ -119,9 +118,9 @@ async def test_public_apps_observe_existing_collisions_at_startup_with_independe
             )
             recorder = DownstreamInvocationRecorder()
             ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-            await build_mcp_with_openapi_adapters(
+            await build_mcp_with_adapters(
                 settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None),
-                create_configured_openapi_runtime_adapters(settings), persistence,
+                persistence,
                 telemetry=telemetry, downstream_client_factory=recorder,
                 ciphers=ciphers,
             )

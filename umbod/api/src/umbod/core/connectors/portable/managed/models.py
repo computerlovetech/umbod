@@ -23,6 +23,7 @@ class ManagedConnectorReceipt:
 class ManagedHttpTargetDeclaration(Model):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
+    token_header: str = Field(default="", max_length=64)
     target_id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 
@@ -36,6 +37,7 @@ class InactiveConnectorSnapshot:
     tools: tuple[PortableToolDescription, ...]
     capability_description: CapabilityDescription
     http_targets: tuple[ManagedHttpTargetDeclaration, ...] = ()
+    http_operations_sha256: str = ""
 
 
 @dataclass(frozen=True, slots=True)

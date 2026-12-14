@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -131,9 +131,7 @@ async def test_mcp_overrides_preserve_configured_defaults(
     build = AsyncMock(return_value=object())
     monkeypatch.setattr(applications, "load_configured_public_app_config", load)
     downstream = AsyncMock(return_value=object())
-    openapi = Mock(return_value=object())
     monkeypatch.setattr(applications, "create_configured_downstream_client_factory", downstream)
-    monkeypatch.setattr(applications, "create_configured_openapi_runtime_adapters", openapi)
     monkeypatch.setattr(applications, "create_runtime_context", context)
     monkeypatch.setattr(applications, "build_starlette_app", build)
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
@@ -151,9 +149,8 @@ async def test_mcp_overrides_preserve_configured_defaults(
     assert result is build.return_value
     selected_ciphers = context.await_args.kwargs["ciphers"]
     downstream.assert_awaited_once_with(settings, configured.persistence_runtime.database, ciphers=selected_ciphers)
-    openapi.assert_called_once_with(settings)
     assert context.await_args.kwargs == dict(
-        downstream_client_factory=downstream.return_value, openapi_adapters=openapi.return_value,
+        downstream_client_factory=downstream.return_value,
         ciphers=selected_ciphers,
     )
     load.assert_awaited_once_with(settings)
@@ -161,7 +158,7 @@ async def test_mcp_overrides_preserve_configured_defaults(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stage", ["downstream", "openapi", "context", "app"])
+@pytest.mark.parametrize("stage", ["downstream", "context", "app"])
 @pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
 async def test_mcp_construction_failure_closes_persistence(
     settings: AppConfig, monkeypatch: pytest.MonkeyPatch, stage: str, failure: type[BaseException]
@@ -169,7 +166,6 @@ async def test_mcp_construction_failure_closes_persistence(
     persistence = AsyncMock()
     config = ConfigDouble(settings, persistence, None, None, create_configured_mcp_telemetry(settings))
     monkeypatch.setattr(applications, "create_configured_downstream_client_factory", AsyncMock(side_effect=failure() if stage == "downstream" else None))
-    monkeypatch.setattr(applications, "create_configured_openapi_runtime_adapters", Mock(side_effect=failure() if stage == "openapi" else None))
     monkeypatch.setattr(applications, "load_configured_public_app_config", AsyncMock(return_value=config))
     monkeypatch.setattr(applications, "create_runtime_context", AsyncMock(side_effect=failure() if stage == "context" else None))
     monkeypatch.setattr(applications, "build_starlette_app", AsyncMock(side_effect=failure()))

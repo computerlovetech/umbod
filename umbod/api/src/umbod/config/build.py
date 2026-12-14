@@ -20,7 +20,6 @@ from umbod.config.app import (
     McpConfig,
     OAuthStorageConfig,
     OidcConfig,
-    OpenApiConnectorConfig,
     OtlpReceiverConfig,
     PersonalConnectionsConfig,
     CleanupConfig,
@@ -303,14 +302,6 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
             content=_filesystem_content(operator),
             upload_max_bytes=operator.filesystem_upload_max_bytes,
             preview_max_bytes=operator.filesystem_preview_max_bytes,
-        ),
-        openapi_connectors=OpenApiConnectorConfig(
-            json_import_max_bytes=operator.openapi_json_import_max_bytes,
-            url_retrieval_timeout_seconds=operator.openapi_url_retrieval_timeout_seconds,
-            execution_connect_timeout_seconds=operator.openapi_execution_connect_timeout_seconds,
-            execution_read_timeout_seconds=operator.openapi_execution_read_timeout_seconds,
-            execution_write_timeout_seconds=operator.openapi_execution_write_timeout_seconds,
-            execution_pool_timeout_seconds=operator.openapi_execution_pool_timeout_seconds,
         ),
         cors=CorsConfig(origins=_cors_origins(operator)),
         feature_toggles=FeatureTogglesConfig(

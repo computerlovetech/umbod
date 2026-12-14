@@ -5,7 +5,6 @@ from umbod.core.connectors.native.registry import (
     ConnectorDefinitionFilter,
     ConnectorRegistry,
 )
-from umbod.core.connectors.openapi.stores.ports import OpenApiConnectorReader
 from umbod.core.connectors.portable.managed.ports import ManagedConnectorCatalogStore
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.publishing import ConnectorPublicationReader, PublishState
@@ -17,20 +16,17 @@ class CatalogConnectorInventory:
     def __init__(
         self,
         native_registry: ConnectorRegistry,
-        openapi_reader: OpenApiConnectorReader,
         downstream_reader: ConnectorDefinitionReader,
         publication_reader: ConnectorPublicationReader,
         portable: ManagedConnectorCatalogStore,
     ) -> None:
         self._native_registry = native_registry
-        self._openapi_reader = openapi_reader
         self._downstream_reader = downstream_reader
         self._publication_reader = publication_reader
         self._portable = portable
 
     async def list_connectors(self) -> tuple[ConnectorInventoryEntry, ...]:
         entries = await self._list_native()
-        entries.extend(await self._list_openapi())
         entries.extend(await self._list_downstream())
         for item in await self._portable.list_connectors():
             identity = portable_permission_id(item.connector_id)
@@ -62,19 +58,6 @@ class CatalogConnectorInventory:
                 authorization_mode="shared",
             )
             for item in definitions
-        ]
-
-    async def _list_openapi(self) -> list[ConnectorInventoryEntry]:
-        return [
-            ConnectorInventoryEntry(
-                connector=ConnectorReference(
-                    connector_kind="openapi", connector_id=item.connector_id
-                ),
-                display_name=item.display_name,
-                publication_state=await self._publication_state(item.connector_id),
-                authorization_mode="shared",
-            )
-            for item in await self._openapi_reader.list_connectors()
         ]
 
     async def _list_downstream(self) -> list[ConnectorInventoryEntry]:

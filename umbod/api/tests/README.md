@@ -16,7 +16,7 @@ description: Backend behavior, adapter and architecture tests with shared runtim
 - [cli](./umbod/cli/) — CLI behavior tests aligned with the source CLI package.
 - [config](./umbod/config/) — Runtime configuration tests.
 - [core](./umbod/core/) — Core behavior and contract tests aligned with source modules.
-- [Core connectors](./umbod/core/connectors/) — Native, downstream MCP and OpenAPI connector domain tests.
+- [Core connectors](./umbod/core/connectors/) — Native, downstream MCP and portable connector domain tests.
 - [deployment](./deployment/) — Deployment contracts.
 - [hosting](./umbod/hosting/) — Service composition and lifecycle checks.
 - [infrastructure](./umbod/infrastructure/) — Infrastructure checks.

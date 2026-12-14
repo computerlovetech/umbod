@@ -21,15 +21,12 @@ from tests.umbod.mcp.connectors.native.tools.codemode_acceptance import Connecto
 
 
 @pytest.mark.asyncio
-async def test_codemode_exposes_conventional_and_openapi_discovery_without_openapi_execution() -> (
-    None
-):
+async def test_codemode_exposes_only_search_and_execution() -> None:
     agent = await ConnectorCodeMode().running()
 
     tool_names = await agent.list_tool_names()
 
     assert tool_names == {"search_tools", "execute_code"}
-    assert "execute_openapi_capability" not in tool_names
 
 
 @pytest.mark.asyncio

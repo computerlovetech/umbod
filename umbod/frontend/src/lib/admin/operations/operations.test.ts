@@ -4,8 +4,7 @@ import { AuthenticationRequiredError, HttpError, type Transport, type TransportR
 import { connectorsOperations } from './connectors';
 import { downstreamMcpConnectorsOperations } from './downstream-mcp-connectors';
 import { groupPermissionsOperations } from './group-permissions';
-import { openApiConnectorsOperations } from './openapi-connectors';
-import { OperationFailure, OperationRedirect } from './contracts';
+import { OperationFailure } from './contracts';
 
 class InMemoryOperationTransport implements Transport {
   readonly requests: TransportRequest<unknown>[] = [];
@@ -25,54 +24,8 @@ function form(values: Record<string, string>): FormData {
   return data;
 }
 
-function setupForm(): FormData {
-  return form({ displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing', approvedHostname: 'api.example.test', authenticationType: 'none', importMode: 'url', document: JSON.stringify({ openapi: '3.1.0', paths: {} }) });
-}
-
-const connector = {
-  connector_id: 'billing', icon_url: '', display_name: 'Billing', tool_name_prefix: 'billing', capability_description: 'Manage billing', base_capability_description: 'Manage billing', effective_capability_description: 'Manage billing',
-  capability_description_override: { state: 'system', revision: 0 }, created_at: '2026-01-01', updated_at: '2026-01-01', publication_status: 'draft', available_actions: ['publish']
-};
 
 describe('typed browser administration operations', () => {
-  test('sets up an OpenAPI connector with one validated backend request', async () => {
-    const transport = new InMemoryOperationTransport([connector]);
-    const result = await openApiConnectorsOperations.setup(new AdminApi(transport), setupForm());
-    expect(result).toBeInstanceOf(OperationRedirect);
-    expect(transport.requests).toHaveLength(1);
-    expect(transport.requests[0]).toMatchObject({ method: 'POST', path: '/admin/connectors/openapi/setup', body: { display_name: 'Billing', document: { openapi: '3.1.0', paths: {} }, approved_hosts: ['api.example.test'], authentication_type: 'none', bearer_token: '' } });
-  });
-  test('surfaces cleanup failure with connector identity and no compensating browser requests', async () => {
-    const transport = new InMemoryOperationTransport([new HttpError(503, 'Unavailable', { detail: { code: 'openapi_setup_cleanup_failed', connector_id: 'billing' } })]);
-    expect(await openApiConnectorsOperations.setup(new AdminApi(transport), setupForm())).toMatchObject({ status: 'warning', connectorId: 'billing', retryable: false });
-    expect(transport.requests).toHaveLength(1);
-  });
-  test.each(['text/plain', 'application/json'])('rejects invalid file contents before connector creation (%s)', async (type) => {
-    const transport = new InMemoryOperationTransport([]);
-    const data = setupForm(); data.set('importMode', 'file'); data.set('file', new File(['not json'], 'catalog.json', { type }));
-    expect(await openApiConnectorsOperations.setup(new AdminApi(transport), data)).toMatchObject({ status: 'invalid' });
-    expect(transport.requests).toHaveLength(0);
-  });
-  test('parses valid file mode into the setup JSON contract', async () => {
-    const transport = new InMemoryOperationTransport([connector]);
-    const data = setupForm(); data.set('importMode', 'file'); data.set('file', new File(['{"openapi":"3.1.0","paths":{}}'], 'catalog.json', { type: 'application/json' }));
-    expect(await openApiConnectorsOperations.setup(new AdminApi(transport), data)).toBeInstanceOf(OperationRedirect);
-    expect(transport.requests[0].body).toMatchObject({ document: { openapi: '3.1.0', paths: {} } });
-  });
-  test('rejects a file-valued OpenAPI authentication type before creating a connector', async (): Promise<void> => {
-    const transport = new InMemoryOperationTransport([]);
-    const data = setupForm();
-    data.set('authenticationType', new File(['http_bearer'], 'auth.txt'));
-    expect(await openApiConnectorsOperations.setup(new AdminApi(transport), data)).toMatchObject({ status: 'invalid' });
-    expect(transport.requests).toHaveLength(0);
-  });
-  test.each(['url', 'document'])('rejects a file-valued OpenAPI %s before importing a catalog', async (field): Promise<void> => {
-    const transport = new InMemoryOperationTransport([]);
-    const data = form({ connectorId: 'billing', url: 'https://api.example.test/openapi.json', document: '{"openapi":"3.1.0","paths":{}}', approved_hosts: 'api.example.test' });
-    data.set(field, new File(['not a form value'], 'catalog.json'));
-    expect(await openApiConnectorsOperations.importDocument(new AdminApi(transport), data)).toMatchObject({ status: 'invalid', message: 'Enter the URL and document as text.' });
-    expect(transport.requests).toHaveLength(0);
-  });
   test.each(['authMode', 'bearerToken'])('rejects a file-valued downstream %s before saving configuration', async (field): Promise<void> => {
     const transport = new InMemoryOperationTransport([]);
     const data = form({ connectorId: 'billing', displayName: 'Billing', toolNamePrefix: 'billing', capabilityDescription: 'Manage billing', endpointUrl: 'https://api.example.test/mcp', publicPath: '/mcp/proxies/billing', authMode: 'static_bearer', bearerToken: 'replacement-token' });

@@ -12,9 +12,6 @@ from umbod.core.publishing.factories import (
     ConfiguredConnectorPublishingStoreFactory as InfrastructureConnectorPublishingStoreFactory,
 )
 from umbod.core.activation import create_capability_activation_store
-from umbod.core.connectors.openapi.stores.factories import (
-    ConfiguredOpenApiConnectorStoreFactory as InfrastructureOpenApiConnectorStoreFactory,
-)
 from umbod.core.permissions.factories import create_group_permission_store
 
 from collections.abc import Callable, Mapping, Sequence
@@ -75,7 +72,6 @@ from umbod.core.connectors.downstream_mcp.stores.schema import (
     TOOL_CATALOG_TABLE,
 )
 from umbod.core.persistence import Database, PersistenceRuntime
-from umbod.core.connectors.openapi.stores import OpenApiConnectorStore
 from umbod.core.permissions import GroupPermissionStore
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.rest.settings import APISettings
@@ -111,10 +107,6 @@ class EventStreamFactory(Protocol):
 
 class GroupPermissionStoreFactory(Protocol):
     async def create(self) -> GroupPermissionStore: ...
-
-
-class OpenApiConnectorStoreFactory(Protocol):
-    async def create(self) -> OpenApiConnectorStore: ...
 
 
 class DownstreamMcpDefinitionStoreFactory(Protocol):
@@ -242,14 +234,12 @@ class ConnectorApiDependencyFactories:
         capability_activation_store: CapabilityActivationStoreFactory,
         event_stream: EventStreamFactory,
         group_permission_store: GroupPermissionStoreFactory,
-        openapi_connector_store: OpenApiConnectorStoreFactory,
         downstream_mcp_definition_store: DownstreamMcpDefinitionStoreFactory,
         downstream_mcp_credential_store: DownstreamMcpCredentialStoreFactory,
         downstream_mcp_catalog_store: DownstreamMcpCatalogStoreFactory,
         downstream_mcp_health_store: DownstreamMcpHealthStoreFactory,
         personal_catalogue_stores: "PersonalCatalogueStoreSupplier",
         connector_ciphers: ConnectorCiphers,
-        openapi_json_import_max_bytes: int,
         settings: APISettings,
         persistence_runtime: PersistenceRuntime,
         group_membership_source: ConfiguredGroupMembershipSource,
@@ -270,14 +260,12 @@ class ConnectorApiDependencyFactories:
         )
         self.event_stream = event_stream
         self.group_permission_store = group_permission_store
-        self.openapi_connector_store = openapi_connector_store
         self.downstream_mcp_definition_store = downstream_mcp_definition_store
         self.downstream_mcp_credential_store = downstream_mcp_credential_store
         self.downstream_mcp_catalog_store = downstream_mcp_catalog_store
         self.downstream_mcp_health_store = downstream_mcp_health_store
         self.personal_catalogue_stores = personal_catalogue_stores
         self.connector_ciphers = connector_ciphers
-        self.openapi_json_import_max_bytes = openapi_json_import_max_bytes
 
     def validate_startup(self) -> None:
         self.connector_registry.create()
@@ -312,9 +300,6 @@ class ConnectorApiDependencyFactories:
             group_permission_store=ConfiguredGroupPermissionStoreFactory(
                 persistence_runtime.database
             ),
-            openapi_connector_store=ConfiguredOpenApiConnectorStoreFactory(
-                persistence_runtime.database
-            ),
             downstream_mcp_definition_store=ConfiguredDownstreamMcpDefinitionStoreFactory(
                 persistence_runtime.database
             ),
@@ -331,7 +316,6 @@ class ConnectorApiDependencyFactories:
                 connector_ciphers, persistence_runtime
             ),
             connector_ciphers=connector_ciphers,
-            openapi_json_import_max_bytes=settings.openapi_connectors.json_import_max_bytes,
             settings=settings,
             persistence_runtime=persistence_runtime,
             group_membership_source=ConfiguredGroupMembershipSource(settings, persistence_runtime.database),
@@ -465,14 +449,6 @@ class ConfiguredEventStreamFactory:
     @cached_property
     def _event_stream(self) -> EventStream:
         return DatabaseEventStream(self._database)
-
-
-class ConfiguredOpenApiConnectorStoreFactory:
-    def __init__(self, database: Database) -> None:
-        self._factory = InfrastructureOpenApiConnectorStoreFactory(database)
-
-    async def create(self) -> OpenApiConnectorStore:
-        return await self._factory.create()
 
 
 class ConfiguredDownstreamMcpDefinitionStoreFactory:

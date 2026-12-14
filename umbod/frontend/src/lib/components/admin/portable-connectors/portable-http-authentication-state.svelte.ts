@@ -1,7 +1,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import {
-  bearerTokenSchema, httpsOriginSchema, httpAuthenticationTypeSchema,
+  httpTargetInput, httpsOriginSchema, selectableAuthenticationSchema, tokenFields,
   type HttpAuthenticationType, type PortableHttpAuthentication, type PortableHttpAuthenticationUpdate
 } from '#lib/admin/portable-connectors/domain/http-authentication.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
@@ -19,7 +19,8 @@ type TargetView = Draft & Readonly<{
   description: string;
   storedAuthenticationType: HttpAuthenticationType | undefined;
   originInvalid: boolean;
-  tokenInvalid: boolean;
+  tokenHeader: string | undefined;
+  tokenError: string | undefined;
   tokenRequired: boolean;
 }>;
 
@@ -37,15 +38,30 @@ function staleRevision(error: unknown): boolean {
       error.body.detail.code === 'portable_http_authentication_revision_stale';
 }
 
+function initialAuthentication(target: Target): HttpAuthenticationType {
+  return target.token_header ? 'header_token' : target.authentication?.authentication_type ?? 'none';
+}
+
+function tokenError(draft: Draft, required: boolean): string | undefined {
+  if (draft.authenticationType === 'none') return undefined;
+  if (!draft.token) {
+    if (!required) return undefined;
+    return draft.authenticationType === 'bearer' ? 'Enter a bearer token.' : 'Enter a header token.';
+  }
+  const field = tokenFields[draft.authenticationType];
+  return field.schema.safeParse(draft.token).success ? undefined : field.error;
+}
+
 function targetView(target: Target, draft: Draft): TargetView {
   const origin = httpsOriginSchema.safeParse(draft.origin);
-  const tokenValid = bearerTokenSchema.safeParse(draft.token).success;
+  const tokenRequired = target.authentication?.authentication_type !== draft.authenticationType || origin.data !== target.authentication?.origin;
   return {
     ...draft, id: target.target_id, description: target.description,
     storedAuthenticationType: target.authentication?.authentication_type,
-    originInvalid: !origin.success && Boolean(draft.origin || target.authentication || draft.authenticationType === 'bearer'),
-    tokenInvalid: draft.token.length > 0 && !tokenValid,
-    tokenRequired: target.authentication?.authentication_type !== 'bearer' || origin.data !== target.authentication.origin
+    originInvalid: !origin.success && Boolean(draft.origin || draft.token || target.authentication || draft.authenticationType === 'bearer'),
+    tokenHeader: target.token_header,
+    tokenError: tokenError(draft, tokenRequired),
+    tokenRequired
   };
 }
 
@@ -53,13 +69,12 @@ function targetChange(target: Target, draft: Draft, revision: string): TargetCha
   if (draft.remove) return { kind: 'remove' };
   const origin = httpsOriginSchema.safeParse(draft.origin);
   const stored = target.authentication;
-  if (!draft.token && draft.authenticationType === (stored?.authentication_type ?? 'none') &&
+  if (!draft.token && draft.authenticationType === initialAuthentication(target) &&
       (origin.data === stored?.origin && (origin.success || draft.origin === ''))) return { kind: 'unchanged' };
   if (!origin.success) return { kind: 'invalid' };
-  const scope = { expected_active_revision_id: revision, origin: origin.data };
-  if (draft.authenticationType === 'none') return { kind: 'save', update: { ...scope, authentication_type: 'none' } };
-  if (!bearerTokenSchema.safeParse(draft.token).success) return { kind: 'invalid' };
-  return { kind: 'save', update: { ...scope, authentication_type: 'bearer', bearer_token: draft.token } };
+  if (tokenError(draft, true)) return { kind: 'invalid' };
+  const input = httpTargetInput(origin.data, draft.authenticationType, draft.token);
+  return { kind: 'save', update: { expected_active_revision_id: revision, ...input } };
 }
 
 export class PortableHttpAuthenticationState {
@@ -129,12 +144,13 @@ export class PortableHttpAuthenticationState {
   };
 
   changeAuthenticationType = (targetId: string, value: string): void => {
-    const parsed = httpAuthenticationTypeSchema.safeParse(value);
+    if (this.#editableTarget(targetId)?.token_header) return;
+    const parsed = selectableAuthenticationSchema.safeParse(value);
     if (parsed.success) this.#change(targetId, (draft) => ({ ...draft, authenticationType: parsed.data, token: '' }));
   };
 
   changeToken = (targetId: string, token: string): void => {
-    this.#change(targetId, (draft) => draft.authenticationType === 'bearer' ? { ...draft, token } : draft);
+    this.#change(targetId, (draft) => draft.authenticationType === 'none' ? draft : { ...draft, token });
   };
 
   toggleRemoval = (targetId: string): void => {
@@ -183,7 +199,9 @@ export class PortableHttpAuthenticationState {
 
   #draft(target: Target): Draft {
     return this.#drafts.get(target.target_id) ?? {
-      origin: target.authentication?.origin ?? '', authenticationType: target.authentication?.authentication_type ?? 'none', token: '', remove: false
+      origin: target.authentication?.origin ?? '',
+      authenticationType: initialAuthentication(target),
+      token: '', remove: false
     };
   }
 
