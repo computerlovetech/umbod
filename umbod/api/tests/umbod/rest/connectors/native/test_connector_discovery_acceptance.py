@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from pydantic import Field
 from umbod.proxies import Model
 
+from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
 
@@ -248,7 +249,7 @@ def test_connector_without_configuration_schema_fails_startup(
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
 
     with pytest.raises(ValueError, match="connector github needs to have a configuration schema"):
-        create_app(connector_registrations=[connector_registration])
+        create_app(settings=in_memory_app_settings(), connector_registrations=[connector_registration])
 
 
 @pytest.mark.parametrize(
@@ -408,6 +409,7 @@ class _ConnectorAppBuilder:
         deployment_file = self._write_deployment_file(connector_registrations, file_name)
         self.monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
         return create_app(
+            settings=in_memory_app_settings(),
             connector_registrations=self._configured_registrations(connector_registrations)
         )
 

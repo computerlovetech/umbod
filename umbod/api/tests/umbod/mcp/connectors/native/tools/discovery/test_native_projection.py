@@ -12,6 +12,7 @@ from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.configuration import (
     ConnectorCurrentConfigurationStore,
 )
+from tests.support.native_tool_states import native_tool_options
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
 from umbod.core.invocation.policy import PermitAllConnectorInvocationPolicy
@@ -52,7 +53,7 @@ async def _build_mcp(
         connector_publishing_store=publication,
         connector_tool_mappings=[builder._tool_mapping()],
         capability_description_overrides=descriptions,
-        connector_tool_runtime_state_store=runtime_states,
+        **native_tool_options(runtime_states),
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(
             signals, PermitAllConnectorInvocationPolicy(),

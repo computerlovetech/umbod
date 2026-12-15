@@ -1,4 +1,4 @@
-from tests.support.native_tool_states import enabled_native_tool_states
+from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from dataclasses import replace
 from typing import cast
 
@@ -66,7 +66,7 @@ async def metadata_server(case: RuntimeCase, exposure: str) -> FastMCP:
         connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
         connector_publishing_store=case.bundle.publishing,
         connector_tool_mappings=[],
-        connector_tool_runtime_state_store=enabled_native_tool_states(),
+        **native_tool_options(enabled_native_tool_states()),
         connector_tool_exposure_mode=exposure,
     )
     cast(RuntimeConnectorToolRegistry, public.connector_tool_registry).add_gateway_provider(provider)

@@ -8,6 +8,7 @@ from pydantic import ConfigDict, SecretStr
 from umbod.proxies import Model
 
 from umbod.core.connectors.native.deployment import JsonFileDeploymentConnectorAvailabilitySource
+from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
 
@@ -33,7 +34,7 @@ def test_deployment_file_exposes_only_declared_installed_connectors_in_order(
     )
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
 
-    client = TestClient(create_app(connector_registrations=_installed_connectors()))
+    client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=_installed_connectors()))
 
     response = client.get("/api/admin/connectors/catalog")
 
@@ -54,7 +55,7 @@ def test_deployment_available_connector_uses_installed_plugin_metadata(
     )
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
 
-    client = TestClient(create_app(connector_registrations=_installed_connectors()))
+    client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=_installed_connectors()))
 
     response = client.get("/api/admin/connectors/catalog")
 
@@ -78,7 +79,7 @@ def test_empty_deployment_file_exposes_no_connectors(
     deployment_file = _write_deployment_file(tmp_path, {"connectors": []})
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment_file))
 
-    client = TestClient(create_app(connector_registrations=_installed_connectors()))
+    client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=_installed_connectors()))
 
     response = client.get("/api/admin/connectors/catalog")
 
@@ -93,7 +94,7 @@ def test_missing_deployment_file_environment_variable_fails_startup(
 
     registrations = _installed_connectors()
     with pytest.raises(ValueError, match="UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH is required"):
-        create_app(connector_registrations=registrations)
+        create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
 
 
 def test_deployment_file_path_that_does_not_exist_fails_startup(
@@ -105,7 +106,7 @@ def test_deployment_file_path_that_does_not_exist_fails_startup(
 
     registrations = _installed_connectors()
     with pytest.raises(ValueError, match="could not be found") as error:
-        create_app(connector_registrations=registrations)
+        create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
 
     assert str(missing_file) in str(error.value)
 
@@ -120,7 +121,7 @@ def test_invalid_deployment_json_fails_startup(
 
     registrations = _installed_connectors()
     with pytest.raises(ValueError, match="connector availability declaration is invalid"):
-        create_app(connector_registrations=registrations)
+        create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
 
 
 def test_unknown_deployment_connector_id_fails_startup_with_available_ids(
@@ -135,7 +136,7 @@ def test_unknown_deployment_connector_id_fails_startup_with_available_ids(
 
     registrations = _installed_connectors()
     with pytest.raises(ValueError, match="unknown available connector ids: unknown-crm") as error:
-        create_app(connector_registrations=registrations)
+        create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
 
     message = str(error.value)
     assert "slack-read-only" in message
@@ -166,7 +167,7 @@ def test_connector_specific_configuration_data_in_deployment_file_fails_startup(
 
     registrations = _installed_connectors()
     with pytest.raises(ValueError, match="contains unsupported connector fields") as error:
-        create_app(connector_registrations=registrations)
+        create_app(settings=in_memory_app_settings(), connector_registrations=registrations)
 
     assert "api_token" in str(error.value)
 

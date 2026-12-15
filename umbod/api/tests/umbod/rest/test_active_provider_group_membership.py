@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
-from umbod.config import load_app_config_without_env_file
+from tests.support.configuration import in_memory_app_settings
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, DeclaredIssuer, GroupMembership, SubjectIdentity
 from umbod.core.callers.membership import GroupMembershipResolver
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCaller
@@ -84,7 +84,7 @@ def factories(
     }
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    settings = load_app_config_without_env_file()
+    settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
     return ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), ())
 

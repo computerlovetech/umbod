@@ -1,6 +1,6 @@
 import asyncio
 
-from tests.support.native_tool_states import enabled_native_tool_states
+from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from typing import Any
 
 from umbod.logging import create_application_failure_signal
@@ -59,7 +59,7 @@ async def test_codemode_registration_does_not_mutate_unrelated_tools() -> None:
         connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
         connector_publishing_store=InMemoryConnectorPublishingStore(),
         connector_tool_mappings=[],
-        connector_tool_runtime_state_store=enabled_native_tool_states(),
+        **native_tool_options(enabled_native_tool_states()),
         connector_tool_exposure_mode="codemode",
     )
 

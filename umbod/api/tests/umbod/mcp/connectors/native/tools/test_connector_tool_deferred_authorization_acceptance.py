@@ -8,6 +8,9 @@ from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
+from tests.support.connector_permissions import permission_grants
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions import (
     ConnectorToolPermission,
     InMemoryGroupConnectorToolPermissions,
@@ -124,6 +127,11 @@ async def test_deferred_permission_grant_becomes_searchable_and_executable_witho
     with authenticated_groups(("engineering",)):
         assert await _search(mcp) == []
 
+        store = await create_group_permission_store(builder.persistence.database)
+        await store.update_group_permissions(permission_grants(
+            group_id="engineering", connector_ids=("slack",),
+            capabilities=(ConnectorCapabilityRef("slack", "tool", "list_readable_channels"),),
+        ))
         permissions.replace_group_permissions(
             {"engineering": ("slack",)},
             {"engineering": (ConnectorToolPermission("slack", "list_readable_channels"),)},

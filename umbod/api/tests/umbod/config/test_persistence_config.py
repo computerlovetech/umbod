@@ -12,15 +12,32 @@ from umbod.config import (
     SQLiteConnectorStoreConfig,
     build_app_config,
     inspect_app_config,
+    load_server_app_config,
     redact_app_config,
     safe_app_config_dump,
 )
 
 
-@pytest.mark.parametrize("backend", ["sqlite", "inmemory"])
-def test_cluster_rejects_non_postgresql_storage(backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("mode", ["standalone", "cluster"])
+def test_operator_rejects_inmemory_storage(mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", mode)
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "inmemory")
+    with pytest.raises(ValidationError, match="UMBOD_CONNECTOR_STORE"):
+        OperatorSettings(_env_file=None)
+
+
+@pytest.mark.parametrize("path", [":memory:", "file::memory:", "file:db?mode=memory"])
+def test_server_rejects_temporary_sqlite(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str) -> None:
+    monkeypatch.setenv("UMBOD_ROOT_SECRET", "test-root")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "sqlite")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE_SQLITE_PATH", path)
+    with pytest.raises(ValueError, match="persistent storage"):
+        load_server_app_config(str(tmp_path / ".env"))
+
+
+def test_cluster_rejects_sqlite_storage(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", "cluster")
-    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", backend)
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "sqlite")
     with pytest.raises(ValueError, match="requires UMBOD_CONNECTOR_STORE=postgresql"):
         build_app_config(OperatorSettings(_env_file=None))
 
@@ -123,15 +140,14 @@ def test_postgresql_fields_keep_operator_source_precedence(
     ).connector_store_postgresql_dsn == SecretStr("dbname=explicit")
 
 
-@pytest.mark.parametrize("store", ["inmemory", "sqlite"])
-def test_unused_postgresql_fields_are_not_validated(store: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", store)
+def test_sqlite_ignores_unused_postgresql_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "sqlite")
     monkeypatch.setenv("UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN", "invalid conninfo")
     monkeypatch.setenv("UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA", "invalid%")
 
     config = build_app_config(OperatorSettings(_env_file=None))
 
-    assert config.connector_store.type == store
+    assert config.connector_store.type == "sqlite"
 
 
 def test_postgresql_schema_override_keeps_analytics_independent(monkeypatch: pytest.MonkeyPatch) -> None:

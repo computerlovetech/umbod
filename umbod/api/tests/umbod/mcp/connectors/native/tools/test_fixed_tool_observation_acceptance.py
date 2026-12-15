@@ -1,4 +1,4 @@
-from tests.support.native_tool_states import enabled_native_tool_states
+from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 import hashlib
 import json
 from io import StringIO
@@ -61,7 +61,7 @@ async def _observed_server(mode: str, *, timeout_seconds: float = 30.0) -> tuple
         connector_registrations=[{"id": "slack", "display_name": "Slack", "capability_description": "Slack operations", "configuration_schema": SlackAdminConfiguration}],
         connector_configuration_store=configurations,
         connector_publishing_store=publications,
-        connector_tool_runtime_state_store=enabled_native_tool_states(("slack", "first"), ("slack", "second")),
+        **native_tool_options(enabled_native_tool_states(("slack", "first"), ("slack", "second"))),
         connector_tool_mappings=[
             ConnectorToolMapping("slack", "first", "First operation", operation),
             ConnectorToolMapping("slack", "second", "Second operation", operation),

@@ -1,8 +1,18 @@
+from umbod.config import AppConfig, InMemoryConnectorStoreConfig, load_app_config_without_env_file
 from umbod.core.configuration.exceptions import (
     ConnectorConfigurationDecryptionError,
     ConnectorConfigurationSecretUnavailableError,
 )
 from umbod.proxies import Model
+
+
+def in_memory_app_settings() -> AppConfig:
+    settings = load_app_config_without_env_file()
+    return AppConfig.model_validate({
+        **settings.model_dump(),
+        "connector_store": InMemoryConnectorStoreConfig(),
+        "personal_connections": settings.personal_connections.model_copy(update={"oauth_enabled": False}),
+    })
 
 
 class InMemoryConnectorCurrentConfigurationStore:

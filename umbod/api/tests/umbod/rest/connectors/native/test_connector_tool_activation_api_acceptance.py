@@ -301,43 +301,6 @@ def test_admin_enable_and_disable_emit_metadata_only_tool_activation_events(
     )
 
 
-def test_system_connector_tool_runtime_state_returns_latest_activation_status(
-    client: TestClient,
-) -> None:
-    initial_response = client.get("/system/connectors/test/tool/echo")
-    enable_response = client.put(
-        ACTIVATION_PATH,
-        json={"tools": [{"tool_id": "echo", "activation_status": "enabled"}]},
-    )
-    enabled_state_response = client.get("/system/connectors/test/tool/echo")
-    disable_response = client.put(
-        ACTIVATION_PATH,
-        json={"tools": [{"tool_id": "echo", "activation_status": "disabled"}]},
-    )
-    disabled_state_response = client.get("/system/connectors/test/tool/echo")
-
-    assert initial_response.status_code == 200
-    assert initial_response.json() == {
-        "connector_id": "test",
-        "operation_name": "echo",
-        "status": "disabled",
-    }
-    assert enable_response.status_code == 200
-    assert enabled_state_response.status_code == 200
-    assert enabled_state_response.json() == {
-        "connector_id": "test",
-        "operation_name": "echo",
-        "status": "enabled",
-    }
-    assert disable_response.status_code == 200
-    assert disabled_state_response.status_code == 200
-    assert disabled_state_response.json() == {
-        "connector_id": "test",
-        "operation_name": "echo",
-        "status": "disabled",
-    }
-
-
 def test_admin_filters_connector_tools_by_activation_status(client: TestClient) -> None:
     client.put(
         ACTIVATION_PATH,

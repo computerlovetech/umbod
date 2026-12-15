@@ -9,8 +9,8 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 - [Discovery](./native/tools/discovery/README.md) — Search and manifests for accessible connector capabilities.
 - [Invocation](./native/tools/invocation/README.md) — Argument preparation, execution admission and public failure adaptation.
 - [Runtime](./native/tools/runtime/README.md) — Tool exposure, discovery projections and lifecycle reconciliation.
-- [Runtime-state HTTP](./native/infrastructure/runtime_state_http.py) — Shared native connector and tool state GET policy with same-origin redirects.
-- [Public MCP composition](../public_app.py) — Lifespan-owned HTTPX2 runtime-state client retains environment proxy discovery, independent of messaging.
+- [Connector runtime state](./native/runtime_state.py) — Reads local configuration and publication state and reconciles the tool registry.
+- [Public MCP composition](../public_app.py) — Wires native connector state and tool reconciliation into the MCP lifespan.
 
 # Downstream MCP
 

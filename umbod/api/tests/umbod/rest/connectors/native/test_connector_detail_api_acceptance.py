@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from umbod.config import AppConfig
+from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
 from tests.support.connector_plugins import SlackConnectorPlugin, TestConnectorPlugin
@@ -79,7 +80,7 @@ def test_connector_detail_emits_present_output_schema_and_omits_absent_schema(
     }
     descriptions[1]["output_schema_status"] = "absent"
     descriptions[1].pop("output_schema", None)
-    client = TestClient(create_app(connector_registrations=[registration]))
+    client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
 
     response = client.get("/api/admin/connectors/catalog/test")
 
@@ -143,6 +144,7 @@ def test_registered_but_unavailable_connector_returns_helpful_not_found(
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
     client = TestClient(
         create_app(
+            settings=in_memory_app_settings(),
             connector_registrations=[
                 TestConnectorPlugin.registration(),
                 SlackConnectorPlugin.registration(),

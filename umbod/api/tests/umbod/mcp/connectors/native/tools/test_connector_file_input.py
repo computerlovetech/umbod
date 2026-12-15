@@ -1,4 +1,4 @@
-from tests.support.native_tool_states import enabled_native_tool_states
+from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 import base64
 from collections.abc import Callable
 from hashlib import sha256
@@ -155,7 +155,7 @@ async def test_safe_arguments_distinguish_files_with_identical_metadata() -> Non
         connector_registrations=[connector.registration()],
         connector_configuration_store=configuration_store,
         connector_publishing_store=publishing_store,
-        connector_tool_runtime_state_store=enabled_native_tool_states(("files", "upload")),
+        **native_tool_options(enabled_native_tool_states(("files", "upload"))),
         connector_tool_mappings=[ConcreteConnectorToolMapping(
             connector_id="files",
             operation_name="upload",

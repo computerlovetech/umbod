@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
-from umbod.config import load_app_config_without_env_file
+from tests.support.configuration import in_memory_app_settings
 from umbod.core.persistence import (
     DatabaseSession,
     PersistenceBusyError,
@@ -50,7 +50,7 @@ def runtime_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def _settings(auth_mode: str = "jwt") -> APISettings:
-    settings = load_app_config_without_env_file()
+    settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
     settings.admin_authentication.mode = auth_mode
     settings.admin_authentication.jwt_header_name = "Authorization"

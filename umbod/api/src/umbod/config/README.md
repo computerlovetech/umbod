@@ -12,12 +12,12 @@ description: "Operator settings, validation and conversion into runtime applicat
 - [build.py](./build.py) — Operator-to-runtime assembly, S3 backend selection, and local content directory normalization.
 - [connector_encryption.py](./connector_encryption.py) — Shared API and MCP selection of ciphers for saved connector credentials.
 - [defaults.py](./defaults.py) — Configuration defaults.
-- [derive.py](./derive.py) — Configuration loading.
+- [derive.py](./derive.py) — Configuration loading and durable storage checks for API and MCP startup.
 - [group_membership.py](./group_membership.py) — Loads provider mapping rules and registered Umbod group IDs for caller resolution.
 - [identity_policy.py](./identity_policy.py) — Shared local identity eligibility and filesystem managed-issuer selection.
 - [inspection.py](./inspection.py) — Redacted inspection.
 - [mcp_administrator.py](./mcp_administrator.py) — Administrator listener settings and reserved port validation.
-- [operator.py](./operator.py) — Operator settings, validated preview byte limits, public collector URLs and fail-closed filesystem backend combinations.
+- [operator.py](./operator.py) — Deployment storage (SQLite by default or PostgreSQL), validated preview byte limits, public collector URLs and fail-closed filesystem backend combinations.
 - [personal_connection_policy.py](./personal_connection_policy.py) — Personal identity and OAuth policy resolution.
 - [secret_derivation.py](./secret_derivation.py) — Secret derivation.
 - [server_settings.py](./server_settings.py) — Server root-secret preflight.

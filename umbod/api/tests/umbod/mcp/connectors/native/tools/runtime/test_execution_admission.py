@@ -7,6 +7,7 @@ import pytest_asyncio
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
+from tests.support.native_tool_states import native_tool_options
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from tests.support.signals import InMemorySignalFailureHandler
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
@@ -68,7 +69,7 @@ async def registered_tool(monkeypatch: pytest.MonkeyPatch) -> RegisteredTool:
         }],
         connector_configuration_store=configuration,
         connector_publishing_store=publication,
-        connector_tool_runtime_state_store=states,
+        **native_tool_options(states),
         connector_tool_mappings=[ConcreteConnectorToolMapping("native", "read", "Read", operation, {})],
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()),

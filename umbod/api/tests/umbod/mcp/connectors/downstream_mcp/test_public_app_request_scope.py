@@ -47,7 +47,7 @@ from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, Save
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, StoreBackedConnectorRuntimeStateSourceStrategy
+from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 CONNECTOR_ID = 'scope-test'
 PUBLIC_PATH = '/mcp/proxies/scope-test'
@@ -100,7 +100,7 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(mon
     ))
     settings = MCPAppSettings(mcp=MCPSettings(metrics_enabled=False, connector_tool_exposure_mode='direct', downstream_discovery_enabled=False, stateless_http=True, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
-    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=True, api_base_url=None, persistence_runtime=persistence_runtime)
+    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), stateless_http=True, api_base_url=None, persistence_runtime=persistence_runtime)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     principal = Principal(type=PrincipalType.USER, issuer='https://issuer', id='scope-user')
@@ -235,7 +235,7 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     recorder = ExecutionRecorder()
     downstream = FastMCP('approval-downstream')
     downstream.tool(name='search_tools')(recorder.search_tools)
-    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False, api_base_url=None, persistence_runtime=persistence_runtime)
+    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), stateless_http=False, api_base_url=None, persistence_runtime=persistence_runtime)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
     harness = DownstreamApprovalHarness(context, mutation_adapter, ask_result.policies[0].revision, recorder)
@@ -284,7 +284,7 @@ async def test_separate_runtime_contexts_keep_injected_execution_factories_isola
             runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
             downstream = FastMCP('isolated-downstream')
             downstream.tool(name='search_tools')(recorder.search_tools)
-            config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False, api_base_url=None, persistence_runtime=persistence)
+            config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), stateless_http=False, api_base_url=None, persistence_runtime=persistence)
             ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
             context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
             contexts.append(context)

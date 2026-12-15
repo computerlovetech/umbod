@@ -10,7 +10,7 @@ description: Authenticated direct, deferred and codemode MCP discovery and admis
 - [Code bindings](./code_names.py) — Search returns `code_function_name`; pass an `arguments` dictionary. Calls retain the public tool name and verified HTTP caller.
 - [Shared reconciliation](../../public_app.py) — Durable events refresh the snapshot on a one-second poll, plus reconciliation time; calls do not trust that snapshot.
 - [Authoritative state](../../../core/connectors/portable/managed/runtime_projection.py) — Coherent bulk discovery and fresh per-call gates for pinned managed tools.
-- [Permissions](./permissions.py) — Cached group grants for discovery and persisted grants and membership for invocation.
+- [Permissions](./permissions.py) — Cached group grants for portable tool discovery.
 - [Execution](./execution.py) — Pinned preparation, version-scoped Ask approval, and final admission before guest execution.
 - [Responses](./responses.py) — Host-owned messages for explicit SDK failures. Ordinary JSON remains a successful payload.
 - [HTTP access](./http_execution.py) — Rechecks admission before token exchange and API requests, and injects only compatible credentials.

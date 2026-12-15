@@ -37,6 +37,8 @@ from umbod.core.groups import GroupInstance
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
+from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
@@ -122,6 +124,12 @@ async def _agent_session(path: Path, mode: ExposureMode, *, stateless: bool) -> 
     try:
         permissions = await create_group_permission_store(runtime.database)
         await _grant_permissions(permissions, _ALLOWED)
+        activations = await create_capability_activation_store(runtime.database)
+        for ref in (_ALLOWED, _DENIED):
+            await activations.set_status(
+                CapabilityRef("native", ref.connector_id, ref.capability_kind, ref.capability_key),
+                ActivationStatus.ENABLED,
+            )
         credentials = create_agent_credential_service(runtime.database, AdministratorAccess("administrators"))
         issued = await credentials.create(_ADMIN, CreateAgent(
             display_name="Automation", group_id=_GROUP, expires_at=datetime.now(UTC) + timedelta(hours=1),

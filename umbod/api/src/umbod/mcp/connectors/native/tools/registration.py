@@ -32,6 +32,7 @@ from umbod.mcp.connectors.native.tools.deployment_modes import ConnectorToolExpo
 from umbod.mcp.connectors.native.tools.deployment_modes.resolver import (
     connector_tool_deployment_factory,
 )
+from umbod.core.capabilities import CapabilityActivation, CapabilityPermissionPolicy
 from umbod.core.connectors.native.capabilities import ConnectorToolRuntimeStateReader
 from umbod.mcp.connectors.native.tools.invocation.errors import ConnectorToolErrorFormatter
 from umbod.mcp.connectors.native.tools.runtime.registry import (
@@ -61,6 +62,8 @@ class ConnectorToolRegistrationOptions(Model):
     )
     error_formatter: ConnectorToolErrorFormatter | None
     connector_tool_runtime_state_store: SkipValidation[ConnectorToolRuntimeStateReader]
+    execution_activation: SkipValidation[CapabilityActivation]
+    execution_permissions: SkipValidation[CapabilityPermissionPolicy]
     signals: SkipValidation[McpSignals]
     execution_pipelines: SkipValidation[McpToolExecutionPipelineFactory]
     connector_tool_exposure_mode: ConnectorToolExposureMode = "direct"
@@ -170,6 +173,8 @@ async def register_connector_tools(
         connector_tool_runtime_state_store=resolved_options.connector_tool_runtime_state_store,
         execution_pipelines=resolved_options.execution_pipelines,
         execution_authorization_scope=get_allowed_connector_tool_refs,
+        execution_activation=resolved_options.execution_activation,
+        execution_permissions=resolved_options.execution_permissions,
         client_notifier=client_notifier,
         exposure_strategy=exposure_strategy,
     )

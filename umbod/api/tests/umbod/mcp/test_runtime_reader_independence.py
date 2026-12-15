@@ -10,7 +10,6 @@ from tests.support.application_failures import CapturingApplicationFailures
 from tests.support.messaging import InMemoryEventStreamFactory
 from umbod.core.activation import ActivationStatus, ActivationStore
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
-from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
 from umbod.core.network.http import AsyncHttpClient
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.ports import GroupPermissionReader
@@ -22,12 +21,10 @@ from umbod.mcp.connectors.downstream_mcp.coordinator import DownstreamDiscoveryC
 from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
 from umbod.mcp.connectors.native.tools.runtime.registry import RuntimeConnectorToolRegistry
 from umbod.mcp.messaging import McpHttpClientDisabled, McpMessagingAdapterFactory, RuntimeProjectionHealth, RuntimeProjectionSynchronizer
-from umbod.mcp.runtime_options import ConnectorRuntimeStateSourceStrategy, HttpConnectorRuntimeStateSourceStrategy, LocalConnectorRuntimeStateSourceStrategy, StoreBackedConnectorRuntimeStateSourceStrategy
+from umbod.mcp.runtime_options import ConnectorRuntimeStateSourceStrategy, LocalConnectorRuntimeStateSourceStrategy, StoreBackedConnectorRuntimeStateSourceStrategy
 
 
 def runtime_source(source: str) -> ConnectorRuntimeStateSourceStrategy:
-    if source == "http":
-        return HttpConnectorRuntimeStateSourceStrategy()
     if source == "local":
         return LocalConnectorRuntimeStateSourceStrategy(Mock(), Mock())
     return StoreBackedConnectorRuntimeStateSourceStrategy()
@@ -83,25 +80,20 @@ def messaging_adapter_factory(monkeypatch: pytest.MonkeyPatch) -> Mock:
 @pytest.mark.parametrize(
     "source,transport,api_url",
     [
-        ("http", "http", "http://data-service"),
-        ("http", "sql", "http://data-service"),
         ("database", "http", "http://data-service"),
         ("database", "sql", "http://data-service"),
         ("local", "http", "http://data-service"),
         ("local", "sql", "http://data-service"),
-        ("http", "http", ""),
+        ("database", "http", ""),
     ],
 )
 async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch: pytest.MonkeyPatch, messaging_adapter_factory: Mock, source: str, transport: str, api_url: str) -> None:
     context = runtime_context(source, transport, api_url)
     effective_transport = transport if api_url else "sql"
-    uses_http_readers = source == "http" and bool(api_url)
-    needs_http_client = effective_transport == "http" or uses_http_readers
+    needs_http_client = effective_transport == "http"
     native_sync = SimpleNamespace(sync_all=AsyncMock())
     native_sync_factory = Mock(return_value=native_sync)
-    monkeypatch.setattr(public_app, "create_connector_runtime_state_synchronizer", native_sync_factory)
-    native_reader_factory = Mock(wraps=public_app.HttpConnectorRuntimeStateReader)
-    monkeypatch.setattr(public_app, "HttpConnectorRuntimeStateReader", native_reader_factory)
+    monkeypatch.setattr(public_app, "ConnectorRuntimeStateSynchronizer", native_sync_factory)
     http_client = Mock(spec=AsyncHttpClient)
     create_http_client = Mock(return_value=http_client)
     client_factory = Mock(return_value=SimpleNamespace(create=create_http_client))
@@ -123,17 +115,10 @@ async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch:
         monkeypatch.setattr(RuntimeProjectionSynchronizer, "run", run_until_cancelled)
         http_client.aclose.side_effect = close_http_client
     key = ConnectorToolRef("connector", "read")
-    http_tools = SimpleNamespace(get_runtime_state=AsyncMock(return_value=ConnectorToolRuntimeState(key=key, status="enabled")))
-    tool_reader_factory = Mock(return_value=http_tools)
-    monkeypatch.setattr(public_app, "HttpConnectorToolRuntimeStateReader", tool_reader_factory)
     database_permissions = Mock(spec=GroupPermissionReader)
     database_permissions.list_all_group_permissions.return_value = []
-    http_permissions = Mock(spec=GroupPermissionReader)
-    http_permissions.list_all_group_permissions.return_value = []
     database_reader_factory = Mock(return_value=database_permissions)
-    http_reader_factory = Mock(return_value=http_permissions)
     monkeypatch.setattr(public_app, "DatabaseGroupPermissionReader", database_reader_factory)
-    monkeypatch.setattr(public_app, "HttpGroupPermissionReader", http_reader_factory)
 
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):
@@ -155,23 +140,12 @@ async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch:
             http_client.aclose.assert_not_awaited()
         else:
             client_factory.assert_not_called()
-        if uses_http_readers:
+        if source == "local":
             native_sync.sync_all.assert_awaited_once()
-            native_reader_factory.assert_called_once_with(api_url, http_client)
-            tool_reader_factory.assert_called_once_with(api_url, http_client)
-            http_permissions.list_all_group_permissions.assert_awaited_once()
-            database_reader_factory.assert_not_called()
-            context.mcp.capability_activation_store.get_status.assert_not_called()
         else:
-            if source == "local":
-                native_sync.sync_all.assert_awaited_once()
-            else:
-                native_sync.sync_all.assert_not_awaited()
-            native_reader_factory.assert_not_called()
-            tool_reader_factory.assert_not_called()
-            database_permissions.list_all_group_permissions.assert_awaited_once()
-            http_reader_factory.assert_not_called()
-            context.mcp.capability_activation_store.get_status.assert_awaited_once()
+            native_sync.sync_all.assert_not_awaited()
+        database_permissions.list_all_group_permissions.assert_awaited_once()
+        context.mcp.capability_activation_store.get_status.assert_awaited_once()
     if needs_http_client:
         http_client.aclose.assert_awaited_once()
     else:
@@ -181,9 +155,9 @@ async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source,transport", [("http", "sql"), ("database", "http")])
-async def test_runtime_http_client_closes_when_projection_startup_fails(monkeypatch: pytest.MonkeyPatch, messaging_adapter_factory: Mock, source: str, transport: str) -> None:
-    context = runtime_context(source, transport, "http://data-service")
+@pytest.mark.parametrize("source", ["local", "database"])
+async def test_runtime_http_client_closes_when_projection_startup_fails(monkeypatch: pytest.MonkeyPatch, messaging_adapter_factory: Mock, source: str) -> None:
+    context = runtime_context(source, "http", "http://data-service")
     client = Mock(spec=AsyncHttpClient)
     factory = Mock(return_value=SimpleNamespace(create=Mock(return_value=client)))
     monkeypatch.setattr(public_app, "OutboundHttpClientFactory", factory)

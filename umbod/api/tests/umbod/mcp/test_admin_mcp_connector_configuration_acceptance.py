@@ -37,7 +37,6 @@ from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.metrics import CompletedToolInvocation, InvocationOutcome, InvocationScope
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.mcp.context import PublicAppConfig
-from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
@@ -308,7 +307,7 @@ class AdminConnectorConfigurationJourneyFactory:
         )
         config = replace(
             config, persistence_runtime=application_runtime,
-            configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), api_base_url=None,
+            api_base_url=None,
         )
         if telemetry_bundles:
             config = replace(config, telemetry=telemetry_bundles[0])

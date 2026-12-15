@@ -8,6 +8,7 @@ from pydantic import ConfigDict, SecretStr
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.proxies import Model
 
+from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
 
@@ -31,6 +32,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
     return TestClient(
         create_app(
+            settings=in_memory_app_settings(),
             connector_registrations=[
                 {
                     "id": "slack",
@@ -69,7 +71,7 @@ def test_default_built_in_slack_connector_can_be_configured(
     availability_path = tmp_path / "connector-availability.json"
     availability_path.write_text(json.dumps({"connectors": [{"id": "slack"}]}))
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
-    default_client = TestClient(create_app())
+    default_client = TestClient(create_app(settings=in_memory_app_settings()))
 
     response = default_client.get("/api/admin/connectors/catalog/slack/configuration")
 
@@ -85,7 +87,7 @@ def test_default_built_in_test_connector_is_available_for_flow_testing(
     availability_path = tmp_path / "connector-availability.json"
     availability_path.write_text(json.dumps({"connectors": [{"id": "test"}]}))
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
-    default_client = TestClient(create_app())
+    default_client = TestClient(create_app(settings=in_memory_app_settings()))
 
     response = default_client.get("/api/admin/connectors/catalog/test/configuration")
 
@@ -420,7 +422,7 @@ def test_current_global_configuration_is_in_memory_only(
             "configuration_schema": SlackAdminConfiguration,
         }
     ]
-    first_client = TestClient(create_app(connector_registrations=registrations))
+    first_client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=registrations))
     first_client.put(
         "/api/admin/connectors/catalog/slack/configuration",
         json={
@@ -432,7 +434,7 @@ def test_current_global_configuration_is_in_memory_only(
         },
     )
 
-    restarted_client = TestClient(create_app(connector_registrations=registrations))
+    restarted_client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=registrations))
     response = restarted_client.get("/api/admin/connectors/catalog/slack/configuration")
 
     assert response.status_code == 200

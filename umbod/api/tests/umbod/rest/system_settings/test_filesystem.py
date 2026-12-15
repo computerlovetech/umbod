@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.system_settings import read_raw_settings, save_raw_settings
-from umbod.config import load_app_config_without_env_file
+from tests.support.configuration import in_memory_app_settings
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -67,7 +67,7 @@ def test_simulated_admin_reset_uses_startup_deployment_default(
     monkeypatch.setenv("UMBOD_PROFILE", "local")
     monkeypatch.setenv("UMBOD_AUTH", "dev")
     monkeypatch.setenv("UMBOD_REQUIRE_MCP_FILE_DELETION_APPROVAL", "off")
-    settings = load_app_config_without_env_file()
+    settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
     with TestClient(create_app(settings, [])) as client:
         deployment_default = {_FIELD: {"value": False, "source": "deployment_default"}}

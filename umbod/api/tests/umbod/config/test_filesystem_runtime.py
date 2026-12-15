@@ -30,19 +30,16 @@ def test_embedded_filesystem_defaults_to_inmemory_content() -> None:
     }
 
 
-@pytest.mark.parametrize("store", ["inmemory", "sqlite"])
-def test_operator_filesystem_content_is_local_and_independent_of_database(
-    monkeypatch: MonkeyPatch, store: str
-) -> None:
+def test_operator_defaults_to_local_content_and_sqlite(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.delenv("UMBOD_CONNECTOR_STORE_SQLITE_PATH", raising=False)
     monkeypatch.setenv("UMBOD_DATA_DIR", "/app/data/")
-    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", store)
+    monkeypatch.delenv("UMBOD_CONNECTOR_STORE", raising=False)
     config = build_app_config(OperatorSettings(_env_file=None))
 
     assert isinstance(config.filesystem.content, LocalFilesystemContentConfig)
     assert config.filesystem.content.directory == Path("/app/data/filesystem-content")
     assert config.filesystem.upload_max_bytes == 10 * 1024 * 1024
-    assert config.connector_store.type == store
+    assert config.connector_store.type == "sqlite"
     assert config.connector_store.sqlite_path == "/app/data/umbod.sqlite3"
 
 

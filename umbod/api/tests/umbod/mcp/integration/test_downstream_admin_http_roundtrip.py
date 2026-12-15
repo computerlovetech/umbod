@@ -4,7 +4,6 @@ from umbod.core.permissions.factories import create_group_permission_store
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.core.persistence import Database
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 from contextlib import AsyncExitStack
 from ssl import SSLContext
 import httpx
@@ -103,7 +102,6 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     config = replace(
         configured,
         persistence_runtime=AppPersistenceRuntime(database=base.database, readiness=base.readiness),
-        configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
         api_base_url=None,
     )
     capability = DiscoveredCapabilityTool(name=TOOL_NAME, title='Lookup record', description='Look up a deterministic record', input_schema={'type': 'object', 'properties': {'record_id': {'type': 'integer'}}, 'required': ['record_id']}, output_schema={'type': 'object'})

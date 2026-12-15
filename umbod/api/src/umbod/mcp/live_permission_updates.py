@@ -1,23 +1,16 @@
 from umbod.core.persistence import Database
 from umbod.core.permissions.factories import create_group_permission_store
-import asyncio
-import json
-
 from dataclasses import dataclass
-from typing import Any, Protocol
-from urllib.request import urlopen
+from typing import Protocol
 
-
-from umbod.core.permissions import ConnectorCapabilityRef as PermissionConnectorCapabilityRef
 from umbod.core.permissions import (
+    ConnectorCapabilityPermission,
     GroupPermissionReader,
     GroupPermissionSet,
     GroupPermissionSummary,
-)
-from umbod.core.permissions import (
-    ConnectorCapabilityPermission,
     InMemoryGroupConnectorToolPermissions,
 )
+
 
 @dataclass(frozen=True)
 class PermissionRuntimeSyncResult:
@@ -52,59 +45,6 @@ class DatabaseGroupPermissionReader:
     async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]:
         store = await create_group_permission_store(self._database)
         return await store.list_all_group_permissions()
-
-
-class HttpGroupPermissionReader:
-    def __init__(self, api_base_url: str) -> None:
-        self._api_base_url = api_base_url.rstrip("/")
-
-    async def list_group_identifiers(self) -> tuple[GroupPermissionSummary, ...]:
-        return tuple(
-            GroupPermissionSummary(group_id=permission_set.group_id)
-            for permission_set in await self.list_all_group_permissions()
-        )
-
-    async def list_group_permissions(self, group_id: str) -> GroupPermissionSet:
-        for permission_set in await self.list_all_group_permissions():
-            if permission_set.group_id == group_id:
-                return permission_set
-        return GroupPermissionSet(group_id=group_id, connector_ids=(), capabilities=())
-
-    async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]:
-        return await asyncio.to_thread(self._list_all_group_permissions_sync)
-
-    def _list_all_group_permissions_sync(self) -> tuple[GroupPermissionSet, ...]:
-        url = f"{self._api_base_url}/mcp-permissions/groups"
-        with urlopen(url, timeout=10) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        return tuple(
-            self._permission_set_from_payload(group_payload)
-            for group_payload in payload.get("groups", [])
-        )
-
-    def _permission_set_from_payload(self, payload: dict[str, Any]) -> GroupPermissionSet:
-        capabilities = payload.get("capabilities")
-        if capabilities is None:
-            capabilities = [
-                {
-                    "connector_id": tool["connector_id"],
-                    "capability_kind": "tool",
-                    "capability_key": tool["operation_name"],
-                }
-                for tool in payload.get("tools", [])
-            ]
-        return GroupPermissionSet(
-            group_id=payload["group_id"],
-            connector_ids=tuple(payload.get("connector_ids", [])),
-            capabilities=tuple(
-                PermissionConnectorCapabilityRef(
-                    connector_id=item["connector_id"],
-                    capability_kind=item["capability_kind"],
-                    capability_key=item["capability_key"],
-                )
-                for item in capabilities
-            ),
-        )
 
 
 class GroupPermissionStateReloader:

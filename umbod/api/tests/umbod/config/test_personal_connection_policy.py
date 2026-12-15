@@ -34,24 +34,22 @@ def test_operator_personal_modes_default_to_automatic() -> None:
 
 
 @pytest.mark.parametrize(
-    "namespace,store,path,secret,selection,oauth",
+    "namespace,path,secret,selection,oauth",
     [
-        ("", "sqlite", "durable.sqlite", "secret", True, True),
-        ("test:local", "inmemory", "durable.sqlite", "secret", True, False),
-        ("test:local", "sqlite", "", "secret", True, False),
-        ("test:local", "sqlite", " ", "secret", True, False),
-        ("test:local", "sqlite", ":memory:", "secret", True, False),
-        ("test:local", "sqlite", "file::memory:", "secret", True, False),
-        ("test:local", "sqlite", "file:db?mode=memory", "secret", True, False),
-        ("test:local", "sqlite", "durable.sqlite", "", True, False),
-        ("test:local", "sqlite", "durable.sqlite", " \t", True, False),
-        ("test:local", "sqlite", "durable.sqlite", "secret", True, True),
-        ("test:local", "sqlite", "file:db?mode=rwc", "secret", True, True),
+        ("", "durable.sqlite", "secret", True, True),
+        ("test:local", "", "secret", True, False),
+        ("test:local", " ", "secret", True, False),
+        ("test:local", ":memory:", "secret", True, False),
+        ("test:local", "file::memory:", "secret", True, False),
+        ("test:local", "file:db?mode=memory", "secret", True, False),
+        ("test:local", "durable.sqlite", "", True, False),
+        ("test:local", "durable.sqlite", " \t", True, False),
+        ("test:local", "durable.sqlite", "secret", True, True),
+        ("test:local", "file:db?mode=rwc", "secret", True, True),
     ],
 )
 def test_automatic_personal_policy_resolves_prerequisites_and_inspects_booleans(
     namespace: str,
-    store: str,
     path: str,
     secret: str,
     selection: bool,
@@ -61,7 +59,7 @@ def test_automatic_personal_policy_resolves_prerequisites_and_inspects_booleans(
         OperatorSettings(
             _env_file=None,
             personal_connections_identity_namespace=namespace,
-            connector_store=store,
+            connector_store="sqlite",
             connector_store_sqlite_path=path,
             root_secret=secret,
         )
@@ -142,7 +140,6 @@ def test_automatic_selection_rejects_unauthenticated_deployment() -> None:
     "overrides,error",
     [
         ({"personal_connections_enabled": False}, "personal connections to be enabled"),
-        ({"connector_store": "inmemory"}, "persistent storage"),
         ({"connector_store_sqlite_path": ":memory:"}, "persistent storage"),
         ({"connector_store_sqlite_path": "file:db?mode=memory"}, "persistent storage"),
         ({"connector_store_sqlite_path": " "}, "persistent storage"),

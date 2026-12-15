@@ -1,6 +1,7 @@
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 from tests.persistence_runtime import create_inmemory_runtime
+from umbod.core.activation import ActivationStatus, CapabilityRef
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -106,7 +107,7 @@ async def _runtime(initially_eligible: bool, missing: str='') -> DeferredRuntime
     def operation(limit: int) -> dict[str, Any]:
         invocations.append({'limit': limit})
         return {'channels': []}
-    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode='deferred', _env_file=None), _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode='deferred', auth_mode='none', _env_file=None), _env_file=None)
     mcp = await build_test_mcp(settings, None, connector_registrations=[{'id': 'slack', 'display_name': 'Slack', 'capability_description': 'Access connector capabilities.', 'description': 'Slack', 'configuration_schema': SlackAdminConfiguration}], connector_configuration_store=configurations, connector_publishing_store=publications, connector_tool_mappings=[ConnectorToolMapping('slack', 'list_readable_channels', 'List Slack channels readable by the configured account.', operation)], connector_tool_runtime_state_store=activations)
     return DeferredRuntime(mcp, configurations, publications, activations, invocations)
 
@@ -117,6 +118,9 @@ async def _make_eligible(runtime: DeferredRuntime, change: str) -> None:
         await runtime.configurations.save_current_configuration('slack', _configuration())
         await runtime.reconcile()
     else:
+        await runtime.mcp.capability_activation_store.set_status(
+            CapabilityRef('native', 'slack', 'tool', 'list_readable_channels'), ActivationStatus.ENABLED,
+        )
         runtime.activations.save_runtime_state(ConnectorToolRuntimeState(key=_ref(), status='enabled'))
         await runtime.reconcile()
 
@@ -127,6 +131,9 @@ async def _make_ineligible(runtime: DeferredRuntime, change: str) -> None:
         await runtime.configurations.save_current_configuration('slack', InvalidSlackConfiguration(organization='computerlove'))
         await runtime.reconcile()
     else:
+        await runtime.mcp.capability_activation_store.set_status(
+            CapabilityRef('native', 'slack', 'tool', 'list_readable_channels'), ActivationStatus.DISABLED,
+        )
         runtime.activations.save_runtime_state(ConnectorToolRuntimeState(key=_ref(), status='disabled'))
         await runtime.reconcile()
 

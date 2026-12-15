@@ -28,7 +28,6 @@ def register_agent_behaviour(
 def register_configured_agent_behaviour(
     server: FastMCP, registrar: McpObservedToolRegistrar, database: Database, *, allow_local: bool,
     reporting_enabled_by_default: bool,
-) -> AgentBehaviourService:
+) -> None:
     service = create_agent_behaviour_service_with_defaults(database, reporting_enabled=reporting_enabled_by_default)
     register_agent_behaviour(server, registrar, service, CurrentDiagnosticCallerCapture(server), allow_local=allow_local)
-    return service

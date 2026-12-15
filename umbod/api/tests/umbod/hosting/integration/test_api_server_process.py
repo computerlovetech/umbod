@@ -117,7 +117,6 @@ def test_api_command_serves_private_collector_and_shared_analytics(
             "UMBOD_TELEMETRY_ANALYTICS_SQLITE_PATH": str(
                 tmp_path / "analytics.sqlite3"
             ),
-            "UMBOD_CONNECTOR_STORE": "inmemory",
             "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH": str(declaration),
             "UMBOD_DATA_DIR": str(tmp_path / "data"),
             "LISTENER_TEST_PID_PATH": str(pids),
@@ -134,6 +133,9 @@ def test_api_command_serves_private_collector_and_shared_analytics(
         "--host",
         "127.0.0.1",
     ]
+    subprocess.run(
+        [*arguments[:3], "migrate", "apply"], cwd=tmp_path, env=environment, check=True, timeout=30,
+    )
     with log.open("wb") as output, httpx.Client(trust_env=False) as client:
         process = subprocess.Popen(
             arguments,

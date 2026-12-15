@@ -142,5 +142,5 @@ def test_default_load_is_zero_config_local() -> None:
 
     assert config.admin_authentication.mode == "simulation"
     assert config.mcp.auth_mode == "single_test_user"
-    assert config.connector_store.type == "inmemory"
+    assert config.connector_store.type == "sqlite"
     assert config.cors.origins == ["http://localhost:3010"]

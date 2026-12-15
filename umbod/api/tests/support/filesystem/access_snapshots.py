@@ -6,11 +6,7 @@ from unittest.mock import Mock
 import pytest
 from pydantic import BaseModel
 
-from umbod.core.filesystem.models import NodeId, Principal
-from umbod.core.filesystem.ports import AccessControlDriver
-from umbod.core.filesystem.transactions import FilesystemSession, FilesystemTransactions
-
-
+from umbod.core.filesystem.models import NodeId
 from umbod.core.filesystem.stores.schema import GRANT_TABLE, GrantRecord
 from umbod.core.persistence import Database, DatabaseSession, PersistenceDecodingError, Query, Table, TransactionMode
 
@@ -38,20 +34,3 @@ def fail_stored_grant_decoding(database: Database, node_id: NodeId, monkeypatch:
             yield failing
 
     monkeypatch.setattr(database, "session", failing_session)
-
-
-class RevokeAfterCommitTransactions:
-    def __init__(
-        self, transactions: FilesystemTransactions, policies: AccessControlDriver,
-        node_id: NodeId, principal: Principal,
-    ) -> None:
-        self._transactions = transactions
-        self._policies = policies
-        self._node_id = node_id
-        self._principal = principal
-
-    @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[FilesystemSession]:
-        async with self._transactions.transaction() as session:
-            yield session
-        await self._policies.remove_grant(self._node_id, self._principal)

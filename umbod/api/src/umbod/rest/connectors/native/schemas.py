@@ -21,16 +21,13 @@ from umbod.rest.connectors.schemas import (
     ResourceActivationBatchResponse,
     ResourceActivationBatchResponseItem,
     ToolActivationBatchRequest,
-    ToolActivationBatchRequestItem,
     ToolActivationBatchResponse,
     ToolActivationBatchResponseItem,
 )
 
 ConnectorToolActivationBatchRequest = ToolActivationBatchRequest
-ConnectorToolActivationBatchRequestItem = ToolActivationBatchRequestItem
 ConnectorToolActivationItemResponse = ToolActivationBatchResponseItem
 ConnectorToolActivationListResponse = ToolActivationBatchResponse
-ConnectorToolActivationBatchResponse = ToolActivationBatchResponse
 ConnectorPromptActivationBatchRequest = PromptActivationBatchRequest
 ConnectorPromptActivationBatchResponse = PromptActivationBatchResponse
 ConnectorPromptActivationBatchResponseItem = PromptActivationBatchResponseItem

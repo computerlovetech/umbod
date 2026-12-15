@@ -31,7 +31,7 @@ from tests.support.application_failures import CapturingApplicationFailures
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from tests.support.connector_plugins import SlackAdminConfiguration
 from umbod.config.connector_encryption import ConnectorCiphers
-from umbod.config import load_app_config_without_env_file
+from tests.support.configuration import in_memory_app_settings
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.operations import AdministratorAccess
@@ -84,7 +84,7 @@ from umbod.mcp.logging.invocation.formatting import StructuredMcpToolInvocationL
 from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, StoreBackedConnectorRuntimeStateSourceStrategy
+from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from umbod.mcp.telemetry import McpTelemetryDependencies
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
@@ -294,7 +294,7 @@ async def _public_app(
         await (await create_connector_publishing_store(persistence.database)).publish_connector("scope-test")
     config = PublicAppConfig(
         settings=settings, connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(),
-        configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=False,
+        stateless_http=False,
         api_base_url=None, persistence_runtime=persistence, auth_provider=provider, telemetry=telemetry,
     )
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
@@ -363,12 +363,11 @@ async def test_local_dev_http_profile_and_mcp_draft_author_agree(
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
     monkeypatch.setenv("UMBOD_PROFILE", "local")
     monkeypatch.setenv("UMBOD_AUTH", "dev")
-    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "inmemory")
     monkeypatch.setenv("UMBOD_MCP_TEST_BEARER_TOKEN", token)
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN", str(simulated_admin))
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME", "Configured Name")
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_EMAIL", "configured@example.com")
-    settings = load_app_config_without_env_file()
+    settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False
     settings.mcp.metrics_enabled = False
     app = create_app(settings, [])

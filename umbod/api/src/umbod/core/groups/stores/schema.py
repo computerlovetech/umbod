@@ -98,5 +98,3 @@ GROUP_INSTANCE_RESERVATION_TABLE = Table(
     RowCodec(GroupInstanceReservation, _RESERVATION_FIELDS),
     KeyCodec(GroupInstanceReservation, _RESERVATION_FIELDS),
 )
-
-GROUPS = GROUP_TABLE

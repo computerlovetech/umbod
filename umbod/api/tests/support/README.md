@@ -12,7 +12,7 @@ description: Test-only adapters and acceptance drivers for backend behavior test
 - [admin_overview.py](./admin_overview.py) — In-memory administration snapshot reader.
 - [administrator_configuration.py](./administrator_configuration.py) — In-memory administrator connector configuration catalogue.
 - [approval_nonces.py](./approval_nonces.py) — In-memory approval nonce consumption.
-- [configuration.py](./configuration.py) — In-memory current configurations and unavailable-secret adapter.
+- [configuration.py](./configuration.py) — Isolated application settings, in-memory current configurations and unavailable-secret adapter.
 - [connector_capabilities.py](./connector_capabilities.py) — Connector capability test support.
 - [connector_plugins.py](./connector_plugins.py) — Connector plugin test support.
 - [downstream_mcp_aggregates.py](./downstream_mcp_aggregates.py) — Database-backed connector aggregate arrangements.

@@ -42,7 +42,10 @@ def load_server_app_config(env_file: str) -> AppConfig:
     operator = OperatorSettings(_env_file=env_file)
     if not operator.root_secret.strip():
         raise ValueError(_SERVER_ROOT_SECRET_ERROR)
-    return build_app_config(operator)
+    config = build_app_config(operator)
+    if not config.connector_store.is_durable:
+        raise ValueError("API and MCP servers require persistent storage. Configure a SQLite file or PostgreSQL.")
+    return config
 
 
 def load_app_config(env_file: str) -> AppConfig:

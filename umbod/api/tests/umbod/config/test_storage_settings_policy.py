@@ -9,10 +9,10 @@ def _config(monkeypatch: MonkeyPatch, **env: str) -> AppConfig:
     return build_app_config(OperatorSettings(_env_file=None))
 
 
-def test_connector_store_defaults_to_inmemory() -> None:
+def test_connector_store_defaults_to_sqlite() -> None:
     settings = load_app_config_without_env_file()
 
-    assert settings.connector_store.type == "inmemory"
+    assert settings.connector_store.type == "sqlite"
     assert settings.connector_store.sqlite_path == ".data/umbod.sqlite3"
 
 

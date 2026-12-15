@@ -280,12 +280,6 @@ def test_permissions_remain_visible_through_recreated_app(tmp_path: Path, monkey
 
         first_api.client.portal.call(read_recreated_group)
 
-def test_runtime_can_read_current_group_permissions(api: FastApiAdminMcpPermissionApi) -> None:
-    api.grant_tool('engineering', 'test', 'echo')
-    response = api.client.get('/system/mcp-permissions/groups')
-    assert response.status_code == 200
-    assert response.json() == {'groups': [{'group_id': 'engineering', 'connector_ids': [], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo'}]}]}
-
 def test_admin_connector_grant_and_revoke_publish_permission_change_events(api: FastApiAdminMcpPermissionApi) -> None:
     (grant_status, _) = api.grant_connector('engineering', 'test')
     (revoke_status, _) = api.revoke_connector('engineering', 'test')

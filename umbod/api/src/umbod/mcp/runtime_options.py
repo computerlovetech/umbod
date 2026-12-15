@@ -33,10 +33,6 @@ class ConnectorStorePair:
     connector_publishing_store: ConnectorPublishingStore | None
 
 @dataclass(frozen=True)
-class HttpConnectorRuntimeStateSourceStrategy:
-    pass
-
-@dataclass(frozen=True)
 class StoreBackedConnectorRuntimeStateSourceStrategy:
     pass
 
@@ -44,13 +40,13 @@ class StoreBackedConnectorRuntimeStateSourceStrategy:
 class LocalConnectorRuntimeStateSourceStrategy:
     connector_configuration_store: ConnectorCurrentConfigurationStore
     connector_publishing_store: ConnectorPublishingStore
-ConnectorRuntimeStateSourceStrategy = HttpConnectorRuntimeStateSourceStrategy | StoreBackedConnectorRuntimeStateSourceStrategy | LocalConnectorRuntimeStateSourceStrategy
+ConnectorRuntimeStateSourceStrategy = StoreBackedConnectorRuntimeStateSourceStrategy | LocalConnectorRuntimeStateSourceStrategy
 
-def resolve_connector_runtime_state_source_strategy(source_stores: ConnectorRuntimeSourceStores, configured_strategy: ConnectorRuntimeStateSourceStrategy) -> ConnectorRuntimeStateSourceStrategy:
+def resolve_connector_runtime_state_source_strategy(source_stores: ConnectorRuntimeSourceStores) -> ConnectorRuntimeStateSourceStrategy:
     configuration_store = source_stores.connector_configuration_store
     publishing_store = source_stores.connector_publishing_store
     if configuration_store is None and publishing_store is None:
-        return configured_strategy
+        return StoreBackedConnectorRuntimeStateSourceStrategy()
     if configuration_store is None or publishing_store is None:
         raise ValueError('connector runtime source stores must provide both configuration and publishing stores')
     return LocalConnectorRuntimeStateSourceStrategy(configuration_store, publishing_store)

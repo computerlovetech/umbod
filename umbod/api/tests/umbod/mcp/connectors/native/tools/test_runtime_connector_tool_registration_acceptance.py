@@ -1,4 +1,4 @@
-from tests.support.native_tool_states import enabled_native_tool_states
+from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 from umbod.logging import create_application_failure_signal
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
@@ -66,7 +66,7 @@ async def test_connector_tool_invocation_emits_invocation_and_audit_logs() -> No
         connector_configuration_store=configuration_store,
         connector_publishing_store=publishing_store,
         connector_tool_mappings=[_tool_mapping('slack', 'search_messages')],
-        connector_tool_runtime_state_store=enabled_native_tool_states(("slack", "search_messages")),
+        **native_tool_options(enabled_native_tool_states(("slack", "search_messages"))),
     )
     async with Client(mcp) as client:
         await client.call_tool('slack_search_messages', {})
@@ -91,9 +91,9 @@ async def test_registration_observes_all_configured_tools_before_publication() -
             signals, PermitAllConnectorInvocationPolicy()
         ),
         connector_registrations=[SLACK_REGISTRATION, GITHUB_REGISTRATION],
-        connector_tool_runtime_state_store=enabled_native_tool_states(
+        **native_tool_options(enabled_native_tool_states(
             ("slack", "search_messages"), ("github", "list_repositories"),
-        ),
+        )),
         connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(),
         connector_publishing_store=ConnectorPublishingStoreService(
             create_inmemory_runtime().database, PUBLICATION_STATE_TABLE
@@ -341,7 +341,7 @@ async def _build_mcp_with_runtime_state(configuration_store: InMemoryConnectorCu
         connector_configuration_store=configuration_store,
         connector_publishing_store=publishing_store,
         connector_tool_mappings=[_tool_mapping('slack', 'search_messages')],
-        connector_tool_runtime_state_store=runtime_state_store,
+        **native_tool_options(runtime_state_store),
     )
     return mcp
 
@@ -349,7 +349,9 @@ async def _build_mcp_with_runtime_state(configuration_store: InMemoryConnectorCu
 @pytest.mark.parametrize("state_options", [{}, {"connector_tool_runtime_state_store": None}])
 async def test_registration_requires_an_explicit_activation_reader(state_options: dict[str, object]) -> None:
     signals = McpSignals(InMemorySignalFailureHandler())
-    with pytest.raises(ValidationError):
+    options = native_tool_options(enabled_native_tool_states())
+    del options["connector_tool_runtime_state_store"]
+    with pytest.raises(ValidationError, match="connector_tool_runtime_state_store"):
         await register_connector_tools(
             FastMCP("missing-activation"),
             signals=signals,
@@ -360,7 +362,7 @@ async def test_registration_requires_an_explicit_activation_reader(state_options
                 create_inmemory_runtime().database, PUBLICATION_STATE_TABLE,
             ),
             connector_tool_mappings=[],
-            **state_options,
+            **options, **state_options,
         )
 
 

@@ -140,8 +140,8 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         return self
 
     data_dir: str = defaults.DATA_DIR
-    connector_store: Literal["inmemory", "sqlite", "postgresql"] = Field(
-        default="inmemory",
+    connector_store: Literal["sqlite", "postgresql"] = Field(
+        default="sqlite",
         validation_alias="UMBOD_CONNECTOR_STORE",
     )
     connector_store_sqlite_path: Optional[str] = Field(

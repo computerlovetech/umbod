@@ -1,11 +1,15 @@
+import asyncio
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate,
+    ConnectorCapabilityRef,
+    UpdateGroupPermissionsRequest,
+)
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.infrastructure import AppPersistenceRuntime
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from contextlib import AsyncExitStack
 from tests.persistence_runtime import create_inmemory_runtime
@@ -28,7 +32,8 @@ from umbod.config.identity_policy import filesystem_managed_issuer
 from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
 from tests.umbod.mcp.filesystem.conftest import caller_snapshot
-from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
+from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService
+from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
 from tests.support.connector_permissions import permission_grants
 from umbod.core.connectors.native.deployment.availability import DeploymentConnectorAvailability
 from umbod.core.connectors.native.runtime import assemble_connector_runtime
@@ -37,12 +42,10 @@ from umbod.core.activation import (
     CapabilityRef,
     create_capability_activation_store,
 )
-from umbod.core.capabilities.tools.refs import ConnectorToolRef
-from umbod.core.connectors.native.tools.runtime_state import ConnectorToolRuntimeState
-from umbod.mcp.connectors.native.tools import ConnectorToolRuntimeStateSynchronizer, InMemoryConnectorToolRuntimeStateStore
 from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
-from umbod.mcp.public_app import build_starlette_app, create_runtime_context
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, LocalConnectorRuntimeStateSourceStrategy
+from umbod.mcp.messaging import RuntimeProjectionSynchronizer
+from umbod.mcp.public_app import build_starlette_app_with_shared_persistence, create_runtime_context
+from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
@@ -73,21 +76,24 @@ def _echo_connector() -> Connector:
         return f'Echo resource: {message}'
     return connector
 
-async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode']='direct') -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
+async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode']='direct', *, tool_status: ActivationStatus = ActivationStatus.ENABLED) -> tuple[Starlette, str, PublicAppRuntimeContext, ConnectorPublishingStoreService]:
     token = jwt.encode({'email': 'agent@example.com', 'groups': ['agents']}, key='', algorithm='none')
     settings = MCPAppSettings(filesystem={'preview_max_bytes': 37}, rest={'metrics_enabled': False}, mcp=MCPSettings(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, stateless_http=True, _env_file=None), endpoints={'mcp_base_url': 'http://localhost'}, connector_store=InMemoryConnectorStoreConfig(), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'}, _env_file=None)
     persistence_runtime = create_inmemory_runtime()
     runtime_resources.push_async_callback(persistence_runtime.shutdown)
     await persistence_runtime.readiness.ensure_ready()
-    configuration_store = InMemoryConnectorCurrentConfigurationStore()
+    ciphers = ConnectorCiphers.from_settings(settings.connector_security)
+    configuration_store = ConnectorConfigurationService(
+        registry=ConnectorConfigurationRegistry(schemas={'echo': EchoConfiguration}),
+        store=await create_encrypted_connector_configuration_store(persistence_runtime.database),
+        cipher=ciphers.configuration,
+    )
     publishing_store = ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE)
     await configuration_store.save_current_configuration('echo', EchoConfiguration(api_token=SecretStr('valid-token')))
     await publishing_store.publish_connector('echo')
     connector_runtime = assemble_connector_runtime(plugins=[_echo_connector()], availability=DeploymentConnectorAvailability.from_mapping({'connectors': [{'id': 'echo'}]}), configuration_store=configuration_store, publishing_store=publishing_store)
-    tool_state_store = InMemoryConnectorToolRuntimeStateStore()
-    tool_state_store.save_runtime_state(ConnectorToolRuntimeState(key=ConnectorToolRef('echo', 'echo_message'), status='enabled'))
     activation_store = await create_capability_activation_store(persistence_runtime.database)
-    await activation_store.set_status(CapabilityRef('native', 'echo', 'tool', 'echo_message'), ActivationStatus.ENABLED)
+    await activation_store.set_status(CapabilityRef('native', 'echo', 'tool', 'echo_message'), tool_status)
     permission_store = await create_group_permission_store(persistence_runtime.database)
     await permission_store.update_group_permissions(permission_grants(group_id='agents', connector_ids=('echo',), capabilities=(ConnectorCapabilityRef('echo', 'tool', 'echo_message'), ConnectorCapabilityRef('echo', 'prompt', 'repeat_message'), ConnectorCapabilityRef('echo', 'resource_template', 'echo://messages/{message}'))))
     await activation_store.set_status(
@@ -100,28 +106,24 @@ async def _build_public_app(runtime_resources: AsyncExitStack, exposure_mode: Li
         ),
         ActivationStatus.ENABLED,
     )
-    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=connector_runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=LocalConnectorRuntimeStateSourceStrategy(configuration_store, publishing_store), stateless_http=True, api_base_url=None, persistence_runtime=AppPersistenceRuntime(database=persistence_runtime.database, readiness=persistence_runtime.readiness), connector_tool_runtime_state_store=tool_state_store)
-    ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
+    config = PublicAppConfig(
+        settings=settings,
+        telemetry=create_configured_mcp_telemetry(settings),
+        connector_runtime=connector_runtime,
+        source_stores=ConnectorRuntimeSourceStores(),
+        stateless_http=True,
+        api_base_url=None,
+        persistence_runtime=persistence_runtime,
+    )
     context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
-    context.group_permission_runtime_state.grant_connector('agents', 'echo')
-    context.group_permission_runtime_state.grant_tool('agents', 'echo', 'echo_message')
-    context.group_permission_runtime_state.grant_capability(
-        'agents', 'echo', 'prompt', 'repeat_message'
-    )
-    context.group_permission_runtime_state.grant_capability(
-        'agents', 'echo', 'resource_template', 'echo://messages/{message}'
-    )
-    return (await build_starlette_app(context), token, context, publishing_store)
+    return (await build_starlette_app_with_shared_persistence(context), token, context, publishing_store)
 
 
 async def _admin_client(
     runtime_resources: AsyncExitStack, context: PublicAppRuntimeContext,
 ) -> httpx.AsyncClient:
-    runtime = AppPersistenceRuntime(
-        database=context.persistence_runtime.database, readiness=context.persistence_runtime.readiness,
-    )
     factories = ConnectorApiDependencyFactories.from_settings(
-        APISettings.model_validate(context.settings.model_dump()), runtime, [_echo_connector().registration()],
+        APISettings.model_validate(context.settings.model_dump()), context.persistence_runtime, [_echo_connector().registration()],
     )
     app = create_app_with_dependency_factories(factories)
     await runtime_resources.enter_async_context(app.router.lifespan_context(app))
@@ -129,24 +131,15 @@ async def _admin_client(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver",
     ))
 
-class _RestConnectorToolRuntimeStateReader:
 
-    def __init__(self, admin: httpx.AsyncClient) -> None:
-        self._admin = admin
+async def _wait_for_echo_discovery(client: Client, *, visible: bool) -> set[str]:
+    async with asyncio.timeout(5):
+        while True:
+            names = {tool.name for tool in await client.list_tools()}
+            if ('echo_echo_message' in names) == visible:
+                return names
+            await asyncio.sleep(0.05)
 
-    async def get_runtime_state(self, key: ConnectorToolRef) -> Optional[ConnectorToolRuntimeState]:
-        response = await self._admin.get(f'/system/connectors/{key.connector_id}/tool/{key.operation_name}')
-        if response.status_code == 404:
-            return None
-        response.raise_for_status()
-        status = response.json()['status']
-        if status not in ('enabled', 'disabled'):
-            raise ValueError(f'Unexpected connector tool status: {status}')
-        return ConnectorToolRuntimeState(key=key, status=status)
-
-async def _synchronize_echo_tool_runtime_state(admin: httpx.AsyncClient, context: PublicAppRuntimeContext) -> None:
-    synchronizer = ConnectorToolRuntimeStateSynchronizer(reader=_RestConnectorToolRuntimeStateReader(admin), store=context.connector_tool_runtime_state_store, reconciler=context.mcp.connector_tool_registry)
-    await synchronizer.sync_runtime_state(ConnectorToolRef('echo', 'echo_message'))
 
 def _http_transport(app: Starlette, token: Optional[str], request_hook: Optional[Callable[[httpx2.Request], Awaitable[None]]]=None) -> StreamableHttpTransport:
     asgi_transport = httpx2.ASGITransport(app=app)
@@ -274,17 +267,18 @@ async def test_admin_activation_changes_public_tool_discovery_and_stale_invocati
     availability_path = tmp_path / 'connector-availability.json'
     availability_path.write_text('{"connectors": [{"id": "echo"}]}', encoding='utf-8')
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
-    (app, token, context, _publishing_store) = await _build_public_app(runtime_resources)
+    app, token, context, _publishing_store = await _build_public_app(
+        runtime_resources, tool_status=ActivationStatus.DISABLED,
+    )
     admin = await _admin_client(runtime_resources, context)
     activation_path = '/api/admin/connectors/catalog/echo/tools/activation'
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
+            assert 'echo_echo_message' not in {tool.name for tool in await client.list_tools()}
             enabled_response = await admin.put(activation_path, json={'tools': [{'tool_id': 'echo_message', 'activation_status': 'enabled'}]})
-            await _synchronize_echo_tool_runtime_state(admin, context)
-            names_when_enabled = {tool.name for tool in await client.list_tools()}
+            names_when_enabled = await _wait_for_echo_discovery(client, visible=True)
             disabled_response = await admin.put(activation_path, json={'tools': [{'tool_id': 'echo_message', 'activation_status': 'disabled'}]})
-            await _synchronize_echo_tool_runtime_state(admin, context)
-            names_when_disabled = {tool.name for tool in await client.list_tools()}
+            names_when_disabled = await _wait_for_echo_discovery(client, visible=False)
             with pytest.raises(ToolError) as rejection:
                 await client.call_tool('echo_echo_message', {'message': 'stale'})
     assert enabled_response.status_code == 200
@@ -294,6 +288,93 @@ async def test_admin_activation_changes_public_tool_discovery_and_stale_invocati
     assert disabled_response.json()['tools'][0]['activation_status'] == 'disabled'
     assert 'echo_echo_message' not in names_when_disabled
     assert str(rejection.value) == "Authorization failed for tool 'echo_echo_message': not found or not authorized"
+
+async def _revoke_echo_permission(context: PublicAppRuntimeContext) -> None:
+    permission_store = await create_group_permission_store(context.persistence_runtime.database)
+    await permission_store.update_group_permissions(UpdateGroupPermissionsRequest(
+        group_id='agents',
+        connectors=(),
+        capabilities=(CapabilityPermissionUpdate(
+            ConnectorCapabilityRef('echo', 'tool', 'echo_message'), 'disabled',
+        ),),
+    ))
+
+
+@pytest.fixture
+def paused_event_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def pause(_synchronizer: RuntimeProjectionSynchronizer) -> None:
+        await asyncio.Future[None]()
+
+    monkeypatch.setattr(RuntimeProjectionSynchronizer, 'run', pause)
+
+
+@pytest.mark.usefixtures('paused_event_delivery')
+@pytest.mark.parametrize('change', ['activation', 'permission'])
+@pytest.mark.parametrize(('mode', 'tool', 'arguments'), [
+    ('direct', 'echo_echo_message', {'message': 'echo'}),
+    ('deferred', 'execute_tool', {'tool_name': 'echo_echo_message', 'arguments': {'message': 'echo'}}),
+    ('codemode', 'execute_code', {'code': 'echo_echo_message(message="echo")'}),
+])
+@pytest.mark.asyncio
+async def test_stale_discovery_cannot_authorize_execution(
+    runtime_resources: AsyncExitStack, change: str, mode: Literal['direct', 'deferred', 'codemode'],
+    tool: str, arguments: dict[str, object],
+) -> None:
+    app, token, context, _publishing_store = await _build_public_app(runtime_resources, mode)
+    async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
+        before = await client.call_tool(tool, arguments)
+        if mode == 'codemode':
+            assert before.structured_content['outcome'] == 'success'
+        else:
+            assert before.structured_content == {'message': 'echo'}
+        if change == 'activation':
+            await context.mcp.capability_activation_store.set_status(
+                CapabilityRef('native', 'echo', 'tool', 'echo_message'), ActivationStatus.DISABLED,
+            )
+        else:
+            await _revoke_echo_permission(context)
+        if mode == 'direct':
+            assert 'echo_echo_message' in {entry.name for entry in await client.list_tools()}
+        else:
+            search = await client.call_tool('search_tools', {'query': 'echo message'})
+            assert 'echo_echo_message' in str(search.structured_content)
+        result = await client.call_tool(tool, arguments, raise_on_error=False)
+        if mode == 'codemode':
+            assert result.structured_content['outcome'] == 'failure'
+            assert result.structured_content['nested_calls'][0]['outcome'] == 'failure'
+        else:
+            assert result.is_error
+            assert 'Connector invocation denied' in str(result.content)
+
+
+@pytest.mark.usefixtures('paused_event_delivery')
+@pytest.mark.asyncio
+async def test_permission_revoked_during_approval_blocks_execution(
+    runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    availability_path = tmp_path / 'connector-availability.json'
+    availability_path.write_text('{"connectors": [{"id": "echo"}]}', encoding='utf-8')
+    monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
+    app, token, context, _publishing_store = await _build_public_app(runtime_resources)
+    admin = await _admin_client(runtime_resources, context)
+    response = await admin.put('/api/admin/connectors/catalog/echo/tools/activation', json={
+        'tools': [{'tool_id': 'echo_message', 'invocation_mode': 'ask', 'expected_policy_revision': 0}],
+    })
+    assert response.status_code == 200
+    approved = asyncio.Event()
+
+    async def confirm(_message: str, *_args: object) -> dict[str, bool]:
+        await _revoke_echo_permission(context)
+        approved.set()
+        return {'value': True}
+
+    async with app.router.lifespan_context(app):
+        async with Client(_http_transport(app, token), elicitation_handler=confirm) as client:
+            result = await client.call_tool('echo_echo_message', {'message': 'stale'}, raise_on_error=False)
+            assert approved.is_set()
+            assert result.is_error
+            assert 'Connector invocation denied' in str(result.content)
+
 
 @pytest.mark.parametrize('approved', [True, False], ids=['accepted', 'rejected'])
 @pytest.mark.asyncio
@@ -373,7 +454,7 @@ async def test_agent_loses_discovery_and_execution_when_connector_is_unpublished
         async with Client(_http_transport(app, token)) as client:
             names_before = {tool.name for tool in await client.list_tools()}
             await publishing_store.unpublish_connector('echo')
-            names_after = {tool.name for tool in await client.list_tools()}
+            names_after = await _wait_for_echo_discovery(client, visible=False)
             with pytest.raises(ToolError) as rejection:
                 await client.call_tool('echo_echo_message', {'message': 'stale'})
     assert 'echo_echo_message' in names_before
@@ -386,8 +467,8 @@ async def test_agent_loses_discovery_and_execution_when_permission_is_revoked(ru
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             names_before = {tool.name for tool in await client.list_tools()}
-            context.group_permission_runtime_state.replace_group_permissions({}, {})
-            names_after = {tool.name for tool in await client.list_tools()}
+            await _revoke_echo_permission(context)
+            names_after = await _wait_for_echo_discovery(client, visible=False)
             with pytest.raises(ToolError) as rejection:
                 await client.call_tool('echo_echo_message', {'message': 'stale'})
     assert 'echo_echo_message' in names_before

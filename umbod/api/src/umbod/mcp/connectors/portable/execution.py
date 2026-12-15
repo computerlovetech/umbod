@@ -64,7 +64,7 @@ from umbod.mcp.connectors.native.approval import (
     require_supported_connector_approval_protocol,
 )
 from umbod.mcp.connectors.portable.http_execution import AdmittedPortableHttpsTransport
-from umbod.mcp.connectors.portable.permissions import PersistedPortableToolAuthority
+from umbod.mcp.auth.tool_permissions import PersistedToolAuthority
 from umbod.mcp.connectors.portable.request import PortableRequestCaller
 from umbod.mcp.responses.progress import operation_completed, operation_started
 from umbod.mcp.signals.execution import McpToolExecutionPipelineFactory
@@ -151,7 +151,7 @@ class PortableToolExecution:
     def __init__(
         self,
         database: Database,
-        authority: PersistedPortableToolAuthority,
+        authority: PersistedToolAuthority,
         pool: PortableToolRuntimePool,
         caller: PortableRequestCaller,
         execution_pipelines: McpToolExecutionPipelineFactory,
@@ -302,7 +302,9 @@ class PortableToolExecution:
             "portable", operation.permission_ref.connector_id, operation.operation_name
         )
         async with self._database.read_session() as session:
-            if not await self._authority.allows(session, token, operation.permission_ref):
+            if not await self._authority.allows(
+                session, token, operation.permission_ref, allow_connector_grant=True
+            ):
                 raise _PortableAdmissionDenied()
             admission = await read_portable_admission(
                 session, operation.connector_id, operation.operation_name

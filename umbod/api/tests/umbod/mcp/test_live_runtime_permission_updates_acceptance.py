@@ -1,6 +1,4 @@
-import json
 from importlib import import_module
-from typing import Any
 
 from umbod.core.callers import GroupMembership
 
@@ -80,55 +78,6 @@ async def test_group_permission_state_reloader_refreshes_runtime_permissions_for
     await reloader.reload_group_permissions()
 
     _assert_engineering_cannot_see_github_create_issue(permissions, membership)
-
-
-@pytest.mark.asyncio
-async def test_http_group_permission_reader_lists_all_group_permissions(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    module = import_module("umbod.mcp.live_permission_updates")
-    monkeypatch.setattr(module, "urlopen", _group_permissions_urlopen, raising=False)
-    reader = module.HttpGroupPermissionReader(api_base_url="http://api.test/system")
-
-    permission_sets = await reader.list_all_group_permissions()
-
-    assert permission_sets == (
-        GroupPermissionSet(
-            group_id="engineering",
-            connector_ids=("github",),
-            capabilities=(PermissionToolRef(connector_id="github", operation_name="create_issue").as_capability(),),
-        ),
-    )
-
-
-def _group_permissions_urlopen(url: str, timeout: int) -> "JsonResponse":
-    assert url == "http://api.test/system/mcp-permissions/groups"
-    assert timeout == 10
-    return JsonResponse(
-        {
-            "groups": [
-                {
-                    "group_id": "engineering",
-                    "connector_ids": ["github"],
-                    "capabilities": [{"connector_id": "github", "capability_kind": "tool", "capability_key": "create_issue"}],
-                }
-            ]
-        }
-    )
-
-
-class JsonResponse:
-    def __init__(self, payload: dict[str, Any]) -> None:
-        self._payload = payload
-
-    def __enter__(self) -> "JsonResponse":
-        return self
-
-    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        return None
-
-    def read(self) -> bytes:
-        return json.dumps(self._payload).encode("utf-8")
 
 
 def _engineering_github_permissions() -> GroupPermissionSet:

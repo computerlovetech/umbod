@@ -126,14 +126,13 @@ import uvicorn
 import umbod.config
 import umbod.hosting.applications as applications
 from umbod.mcp.context import PublicAppConfig
-from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 
 configured_loader = applications.load_configured_public_app_config
 
 async def load_memory_config(settings: umbod.config.AppConfig) -> PublicAppConfig:
     config = await configured_loader(settings)
     return replace(
-        config, configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
+        config,
         api_base_url=None,
     )
 

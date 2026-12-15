@@ -55,6 +55,8 @@ If the Job fails, leave the core stopped and inspect `kubectl -n umbod logs job/
 
 ### Application database migrations
 
+Standalone servers default to file-backed SQLite. The in-memory adapter is for tests only; API and MCP servers reject `UMBOD_CONNECTOR_STORE=inmemory` and temporary SQLite databases.
+
 Use the **target release** with the same environment, working directory, database credentials and storage mounts as the services. Rehearse on a copy and take a backup before changing the live database. Stop old writers before upgrading; the migration lock does not make different application versions compatible.
 
 - `umbod migrate status` reads applied and pending revisions without creating the database or migration history. It checks revision history, not every table or stored value.
@@ -84,7 +86,7 @@ OAuth sign-ins get ordinary group permissions only from saved mappings. After de
 
 Umbod uses the configured OAuth issuer and `UMBOD_MCP_PERMISSION_CLAIM` for all mappings. Review saved mappings before changing either setting. Administrator membership is configured separately and does not depend on mappings. The Google MCP adapter does not currently expose the upstream issuer, so ordinary group mappings do not apply to those sign-ins.
 
-Saved changes take effect on subsequent REST and MCP requests without a restart. Removing all mappings revokes ordinary OAuth group access. The API and MCP workers must share the same application database, as they do in the standard Helm and Compose installations. Separate in-memory stores do not share saved mappings.
+Saved changes take effect on subsequent REST and MCP requests without a restart. Removing all mappings revokes ordinary OAuth group access. The API and MCP workers must share the same application database, as they do in the standard Helm and Compose installations.
 
 ## MCP agent tokens
 

@@ -17,6 +17,7 @@ description: Provider composition, explicit transport authentication, caller cap
 - [factory.py](./factory.py) — Configured provider construction.
 - [groups.py](./groups.py) — Capture administrator membership from token claims.
 - [local_test_auth.py](./local_test_auth.py) — Single-test-user OAuth provider.
+- [tool_permissions.py](./tool_permissions.py) — Rechecks group membership and persisted grants for native and portable tool execution.
 - [membership.py](./membership.py) — Binds human mappings or instance-checked agent grants to the current MCP message.
 - [scoped_consent_store.py](./scoped_consent_store.py) — Pending consent records in FastMCP’s encrypted OAuth storage.
 - [scoped_oauth.py](./scoped_oauth.py) — FastMCP adapter for public OIDC callbacks, authorization codes, and refresh.

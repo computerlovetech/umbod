@@ -22,7 +22,7 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.mcp.context import PublicAppConfig
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
-from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores, StoreBackedConnectorRuntimeStateSourceStrategy
+from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
 
 
 @pytest.mark.asyncio
@@ -40,7 +40,7 @@ async def test_http_without_api_url_consumes_durable_permission_description_and_
     await stores.activations.set_status(ref, ActivationStatus.ENABLED)
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=('groups',))
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=None, connector_publishing_store=None, connector_tool_mappings=[])
-    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(), stateless_http=True, api_base_url=None, persistence_runtime=persistence, group_permission_runtime_state=permissions)
+    config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), stateless_http=True, api_base_url=None, persistence_runtime=persistence, group_permission_runtime_state=permissions)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
     app = await build_starlette_app(context)

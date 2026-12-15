@@ -137,7 +137,7 @@ def test_system_alias_is_equivalent_and_public(client: TestClient) -> None:
     assert original.json() == alias.json()
 
 
-@pytest.mark.parametrize("route", ["/events", "/connectors/runtime-state", "/mcp-permissions/groups", "/docs", "/openapi.json"])
+@pytest.mark.parametrize("route", ["/events", "/docs", "/openapi.json"])
 def test_system_alias_does_not_expose_internal_routes(
     client: TestClient, bearer_headers: dict[str, str], route: str,
 ) -> None:

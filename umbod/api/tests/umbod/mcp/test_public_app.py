@@ -7,25 +7,17 @@ from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PersistenceCon
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.mcp import public_app
-from umbod.mcp.runtime_options import (
-    HttpConnectorRuntimeStateSourceStrategy,
-    StoreBackedConnectorRuntimeStateSourceStrategy,
-)
+from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
 
 
-@pytest.mark.parametrize(
-    "storage,expected_strategy",
-    [
-        ({"type": "inmemory"}, HttpConnectorRuntimeStateSourceStrategy),
-        ({"type": "sqlite", "sqlite_path": ":memory:"}, StoreBackedConnectorRuntimeStateSourceStrategy),
-        ({"type": "sqlite", "sqlite_path": "store.sqlite3"}, StoreBackedConnectorRuntimeStateSourceStrategy),
-        ({"type": "postgresql", "dsn": "dbname=umbod"}, StoreBackedConnectorRuntimeStateSourceStrategy),
-    ],
-)
+@pytest.mark.parametrize("storage", [
+    {"type": "inmemory"},
+    {"type": "sqlite", "sqlite_path": "store.sqlite3"},
+    {"type": "postgresql", "dsn": "dbname=umbod"},
+])
 @pytest.mark.asyncio
-async def test_public_mcp_selects_a_projection_source_by_configured_backend(
+async def test_public_mcp_uses_configured_persistence_without_external_source_stores(
     storage: dict[str, str],
-    expected_strategy: type[HttpConnectorRuntimeStateSourceStrategy | StoreBackedConnectorRuntimeStateSourceStrategy],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -47,6 +39,7 @@ async def test_public_mcp_selects_a_projection_source_by_configured_backend(
     try:
         config = await public_app.load_configured_public_app_config(settings)
 
-        assert isinstance(config.configured_source_strategy, expected_strategy)
+        assert config.persistence_runtime is runtime
+        assert config.source_stores == ConnectorRuntimeSourceStores()
     finally:
         await runtime.shutdown()

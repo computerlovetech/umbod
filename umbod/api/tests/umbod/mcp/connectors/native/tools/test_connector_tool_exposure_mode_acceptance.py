@@ -11,6 +11,7 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 from tests.support.connector_plugins import SlackAdminConfiguration
 from tests.mcp_fixtures import build_test_mcp
+from tests.persistence_runtime import create_inmemory_runtime
 
 @dataclass
 class ConnectorPublishingRecord:
@@ -39,6 +40,7 @@ class ConnectorToolMapping:
 class ConnectorToolExposureMcpBuilder:
 
     def __init__(self) -> None:
+        self.persistence = create_inmemory_runtime()
         self._exposure_mode = 'direct'
         self._code_execution_timeout_seconds = 30.0
         self._operation: Callable[..., dict[str, object]] = self._list_channels
@@ -71,10 +73,10 @@ class ConnectorToolExposureMcpBuilder:
         publishing_store = InMemoryConnectorPublishingStore()
         if self._published:
             await publishing_store.publish_connector('slack')
-        return await build_test_mcp(self._settings(), None, connector_registrations=[self._connector_registration()], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[self._tool_mapping()], group_permission_runtime_state=self._permissions)
+        return await build_test_mcp(self._settings(), None, persistence=self.persistence, connector_registrations=[self._connector_registration()], connector_configuration_store=configuration_store, connector_publishing_store=publishing_store, connector_tool_mappings=[self._tool_mapping()], group_permission_runtime_state=self._permissions)
 
     def _settings(self) -> MCPAppSettings:
-        return MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode=self._exposure_mode, connector_code_execution_timeout_seconds=self._code_execution_timeout_seconds, auth_mode='single_test_user', test_bearer_token=self.token, _env_file=None), _env_file=None)
+        return MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode=self._exposure_mode, connector_code_execution_timeout_seconds=self._code_execution_timeout_seconds, auth_mode='none' if self._permissions is None else 'single_test_user', test_bearer_token=self.token, _env_file=None), _env_file=None)
 
     async def _configured_connector_store(self) -> InMemoryConnectorCurrentConfigurationStore:
         store = InMemoryConnectorCurrentConfigurationStore()

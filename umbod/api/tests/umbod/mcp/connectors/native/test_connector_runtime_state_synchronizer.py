@@ -10,8 +10,6 @@ from tests.support.connector_plugins import TestConnectorPlugin as test_connecto
 from umbod.mcp.connectors.native import (
     ConnectorRuntimeState,
     ConnectorRuntimeStateSynchronizer,
-    HttpConnectorRuntimeStateSynchronizationSource,
-    LocalConnectorRuntimeStateSynchronizationSource,
     SQLiteConnectorRuntimeStateReader,
 )
 
@@ -50,22 +48,22 @@ async def test_sqlite_reader_returns_none_for_unknown_connector() -> None:
     assert await reader.get_connector_runtime_state('unknown') is None
 
 class RecordingRuntimeStateReader:
-
-    def __init__(self, states: dict[str, ConnectorRuntimeState], single_requests: list[str]) -> None:
-        self.states = states
-        self.single_requests = single_requests
-
-    async def get_connector_runtime_state(self, connector_id: str) -> ConnectorRuntimeState | None:
-        self.single_requests.append(connector_id)
-        return self.states.get(connector_id)
+    def __init__(self) -> None:
+        self.reads = 0
 
     async def list_connector_runtime_states(self) -> list[ConnectorRuntimeState]:
-        return list(self.states.values())
+        self.reads += 1
+        return [
+            ConnectorRuntimeState(
+                connector_id='slack', available=True, published=True,
+                configuration={'workspace_name': 'Acme', 'bot_token': 'xoxb-secret', 'default_channel_id': 'C123'},
+            ),
+            ConnectorRuntimeState(connector_id='calendar', available=True, published=False),
+        ]
+
 
 class RecordingToolRegistry:
-
     def __init__(self) -> None:
-        self.reconciled_connectors: list[str] = []
         self.reconciled_all = False
 
     def configuration_schema_for_connector(self, connector_id: str) -> type[Model] | None:
@@ -73,43 +71,33 @@ class RecordingToolRegistry:
             return SlackAdminConfiguration
         return None
 
-    async def reconcile_connector(self, connector_id: str) -> None:
-        self.reconciled_connectors.append(connector_id)
-
     async def reconcile_all(self) -> None:
         self.reconciled_all = True
 
-def make_slack_runtime_state(published: bool) -> ConnectorRuntimeState:
-    return ConnectorRuntimeState(connector_id='slack', available=True, published=published, configuration={'workspace_name': 'Acme', 'bot_token': 'xoxb-secret', 'default_channel_id': 'C123'})
-
-def make_reader_with_slack_state(published: bool) -> RecordingRuntimeStateReader:
-    return RecordingRuntimeStateReader(states={'slack': make_slack_runtime_state(published=published)}, single_requests=[])
-
-ConnectorStores = tuple[InMemoryConnectorCurrentConfigurationStore, ConnectorPublishingStoreService]
-
-
-def make_runtime_synchronizer(reader: RecordingRuntimeStateReader, target_stores: ConnectorStores, tool_registry: RecordingToolRegistry, source_stores: ConnectorStores | None) -> ConnectorRuntimeStateSynchronizer:
-    synchronization_source = HttpConnectorRuntimeStateSynchronizationSource(reader) if source_stores is None else LocalConnectorRuntimeStateSynchronizationSource(source_stores[0], source_stores[1])
-    return ConnectorRuntimeStateSynchronizer(reader=reader, configuration_store=target_stores[0], publishing_store=target_stores[1], tool_registry=tool_registry, synchronization_source=synchronization_source)
-
-async def save_source_slack_configuration(configuration_store: InMemoryConnectorCurrentConfigurationStore, publishing_store: ConnectorPublishingStoreService) -> None:
-    await configuration_store.save_current_configuration('slack', SlackAdminConfiguration(workspace_name='Acme', bot_token=SecretStr('xoxb-source'), default_channel_id='C123'))
-    await publishing_store.publish_connector('slack')
-
-async def make_source_slack_stores() -> tuple[InMemoryConnectorCurrentConfigurationStore, ConnectorPublishingStoreService]:
-    configuration_store = InMemoryConnectorCurrentConfigurationStore()
-    publishing_store = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
-    await save_source_slack_configuration(configuration_store=configuration_store, publishing_store=publishing_store)
-    return (configuration_store, publishing_store)
 
 @pytest.mark.asyncio
-async def test_sync_all_updates_all_states_before_reconcile_all() -> None:
+@pytest.mark.parametrize('shared_stores', [True, False])
+async def test_bulk_sync_reads_and_reconciles_but_only_copies_between_distinct_stores(shared_stores: bool) -> None:
     configuration_store = InMemoryConnectorCurrentConfigurationStore()
     publishing_store = ConnectorPublishingStoreService(create_inmemory_runtime().database, PUBLICATION_STATE_TABLE)
+    await publishing_store.publish_connector('calendar')
     tool_registry = RecordingToolRegistry()
-    reader = make_reader_with_slack_state(published=False)
-    runtime_synchronizer = make_runtime_synchronizer(reader=reader, target_stores=(configuration_store, publishing_store), tool_registry=tool_registry, source_stores=None)
-    await runtime_synchronizer.sync_all()
-    assert await configuration_store.get_current_configuration('slack') is not None
-    assert await publishing_store.is_published('slack') is False
-    assert tool_registry.reconciled_all is True
+    reader = RecordingRuntimeStateReader()
+    synchronizer = ConnectorRuntimeStateSynchronizer(
+        reader=reader, configuration_store=configuration_store, publishing_store=publishing_store,
+        tool_registry=tool_registry, shared_stores=shared_stores,
+    )
+
+    await synchronizer.sync_all()
+
+    assert reader.reads == 1
+    assert tool_registry.reconciled_all
+    assert await publishing_store.is_published('calendar') is shared_stores
+    configuration = await configuration_store.get_current_configuration('slack')
+    if shared_stores:
+        assert configuration is None
+        assert not await publishing_store.is_published('slack')
+    else:
+        assert isinstance(configuration, SlackAdminConfiguration)
+        assert configuration.workspace_name == 'Acme'
+        assert await publishing_store.is_published('slack')

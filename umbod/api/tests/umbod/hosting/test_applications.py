@@ -23,7 +23,6 @@ from umbod.hosting import (
 from umbod.hosting import applications
 from umbod.mcp import public_app
 from umbod.mcp.context import PublicAppConfig
-from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 
 
 class OwnerVerifier:
@@ -96,7 +95,7 @@ async def test_actual_mcp_app_serves_health_and_enters_lifespan(
     async def load_memory_config(selected_settings: AppConfig) -> PublicAppConfig:
         config = await configured_loader(selected_settings)
         return replace(
-            config, configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
+            config,
             api_base_url=None,
         )
 

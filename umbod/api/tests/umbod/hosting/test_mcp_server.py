@@ -15,7 +15,6 @@ from umbod.core.persistence import Database, PersistenceReadiness, PersistenceRu
 from umbod.hosting import mcp_server
 from umbod.hosting.listeners import HttpListener, ListenerStartup
 from umbod.mcp.context import PublicAppConfig
-from umbod.mcp.runtime_options import StoreBackedConnectorRuntimeStateSourceStrategy
 
 
 @dataclass
@@ -54,7 +53,6 @@ async def configured_runtime(
     persistence = TrackedPersistence(config.persistence_runtime, asyncio.Event())
     config = replace(
         config, persistence_runtime=persistence,
-        configured_source_strategy=StoreBackedConnectorRuntimeStateSourceStrategy(),
         api_base_url=None,
     )
     monkeypatch.setattr(mcp_server, "load_configured_public_app_config", AsyncMock(return_value=config))

@@ -7,18 +7,13 @@ from fastmcp.server.auth import AuthProvider
 from starlette.applications import Starlette
 
 from umbod.core.connectors.native.runtime import ConnectorRuntime
-from umbod.core.persistence import Database, PersistenceRuntime
-from umbod.mcp.connectors.native import (
-    ConnectorRuntimeStateReader,
-    ConnectorRuntimeStateSynchronizationSource,
-)
+from umbod.core.persistence import PersistenceRuntime
 from umbod.mcp.connectors.native.tools import InMemoryConnectorToolRuntimeStateStore
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.runtime_options import (
     ConnectorRuntimeSourceStores,
     ConnectorRuntimeStateSourceStrategy,
     ConnectorStorePair,
-    LocalConnectorRuntimeStateSourceStrategy,
 )
 from umbod.mcp.settings import MCPAppSettings
 
@@ -28,7 +23,6 @@ class PublicAppConfig:
     settings: MCPAppSettings
     connector_runtime: ConnectorRuntime
     source_stores: ConnectorRuntimeSourceStores
-    configured_source_strategy: ConnectorRuntimeStateSourceStrategy
     stateless_http: bool
     api_base_url: str | None
     persistence_runtime: PersistenceRuntime
@@ -36,16 +30,6 @@ class PublicAppConfig:
     auth_provider: AuthProvider | None = None
     connector_tool_runtime_state_store: InMemoryConnectorToolRuntimeStateStore | None = None
     group_permission_runtime_state: InMemoryGroupConnectorToolPermissions | None = None
-
-
-@dataclass(frozen=True)
-class ConnectorRuntimeStateSynchronizerOptions:
-    mcp: FastMCP
-    settings: MCPAppSettings
-    database: Database
-    target_stores: LocalConnectorRuntimeStateSourceStrategy
-    reader: ConnectorRuntimeStateReader
-    synchronization_source: ConnectorRuntimeStateSynchronizationSource
 
 
 @dataclass(frozen=True)

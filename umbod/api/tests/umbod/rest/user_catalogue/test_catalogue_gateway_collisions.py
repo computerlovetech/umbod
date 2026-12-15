@@ -1,5 +1,5 @@
 from tests.support.connector_grant_http import patch_connector_grants, register_group
-from tests.support.native_tool_states import enabled_native_tool_states
+from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -166,9 +166,9 @@ async def test_actual_runtime_rejects_gateway_collisions_without_disabling_unrel
         connector_configuration_store=configurations,
         connector_publishing_store=publishing,
         connector_tool_mappings=mappings,
-        connector_tool_runtime_state_store=enabled_native_tool_states(
+        **native_tool_options(enabled_native_tool_states(
             *((mapping.connector_id, mapping.operation_name) for mapping in mappings)
-        ),
+        )),
         connector_tool_exposure_mode=mode,
     )
     if mode == "direct":

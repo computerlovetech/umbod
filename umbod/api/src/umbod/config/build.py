@@ -5,7 +5,6 @@ from umbod.config.app import (
     AdminAuthConfig,
     AppConfig,
     ConnectorSecurityConfig,
-    InMemoryConnectorStoreConfig,
     PersistenceConfig,
     PostgreSQLConnectorStoreConfig,
     SQLiteConnectorStoreConfig,
@@ -217,10 +216,7 @@ def _build_connector_store(operator: OperatorSettings) -> PersistenceConfig:
             dsn=operator.connector_store_postgresql_dsn,
             schema=operator.connector_store_postgresql_schema,
         )
-    sqlite_path = _sqlite_path(operator)
-    if operator.connector_store == "sqlite":
-        return SQLiteConnectorStoreConfig(sqlite_path=sqlite_path)
-    return InMemoryConnectorStoreConfig(sqlite_path=sqlite_path)
+    return SQLiteConnectorStoreConfig(sqlite_path=_sqlite_path(operator))
 
 
 def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConfig:

@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
 from tests.support.connector_plugins import TestConnectorPlugin
@@ -42,7 +43,7 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
             "uri": "kb://articles/{article_id}",
         },
     ]
-    return TestClient(create_app(connector_registrations=[registration]))
+    return TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
 
 
 def test_prompt_activation_put_emits_capability_activation_changed_event(client: TestClient) -> None:

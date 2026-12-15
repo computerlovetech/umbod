@@ -4,12 +4,6 @@ from pydantic import ConfigDict, Field, model_validator
 from umbod.rest.proxies import Model
 
 
-class ConnectorCapabilityPermissionResponse(Model):
-    connector_id: str
-    capability_kind: Literal["tool", "prompt", "resource", "resource_template"]
-    capability_key: str
-
-
 class AssignableConnectorPermissionTargetResponse(Model):
     connector_id: str
     display_name: str
@@ -26,16 +20,6 @@ class AssignableCapabilityPermissionTargetResponse(Model):
 class AssignablePermissionTargetsResponse(Model):
     connectors: list[AssignableConnectorPermissionTargetResponse]
     capabilities: list[AssignableCapabilityPermissionTargetResponse]
-
-
-class GroupPermissionResponse(Model):
-    group_id: str
-    connector_ids: list[str]
-    capabilities: list[ConnectorCapabilityPermissionResponse]
-
-
-class GroupPermissionDetailListResponse(Model):
-    groups: list[GroupPermissionResponse]
 
 
 class ConnectorPermissionUpdateRequest(Model):

@@ -1,15 +1,11 @@
-import json
 from typing import Any, Protocol
 
-from pydantic import SecretStr, TypeAdapter
+from pydantic import SecretStr
 
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
-from umbod.core.network.http import AsyncHttpClient
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.mcp.proxies import Model
-
-from .infrastructure.runtime_state_http import get_optional_runtime_state_body, get_runtime_state_body
 
 
 class ConnectorRuntimeState(Model):
@@ -21,10 +17,6 @@ class ConnectorRuntimeState(Model):
 
 
 class ConnectorRuntimeStateReader(Protocol):
-    async def get_connector_runtime_state(
-        self, connector_id: str
-    ) -> ConnectorRuntimeState | None: ...
-
     async def list_connector_runtime_states(self) -> list[ConnectorRuntimeState]: ...
 
 
@@ -93,103 +85,7 @@ SQLiteConnectorRuntimeStateReader = StoreBackedConnectorRuntimeStateReader
 class RuntimeConnectorToolReconciler(Protocol):
     def configuration_schema_for_connector(self, connector_id: str) -> type[Model] | None: ...
 
-    async def reconcile_connector(self, connector_id: str) -> None: ...
-
     async def reconcile_all(self) -> None: ...
-
-
-class HttpConnectorRuntimeStateReader:
-    def __init__(self, api_base_url: str, client: AsyncHttpClient) -> None:
-        self._api_base_url = api_base_url.rstrip("/")
-        self._client = client
-        self._state_adapter = TypeAdapter(ConnectorRuntimeState)
-        self._states_adapter = TypeAdapter(list[ConnectorRuntimeState])
-
-    async def get_connector_runtime_state(self, connector_id: str) -> ConnectorRuntimeState | None:
-        url = f"{self._api_base_url}/system/connectors/{connector_id}/runtime-state"
-        body = await get_optional_runtime_state_body(self._client, url)
-        if body is None:
-            return None
-        return self._state_adapter.validate_python(json.loads(body.decode("utf-8")))
-
-    async def list_connector_runtime_states(self) -> list[ConnectorRuntimeState]:
-        url = f"{self._api_base_url}/system/connectors/runtime-state"
-        body = await get_runtime_state_body(self._client, url)
-        return self._states_adapter.validate_python(json.loads(body.decode("utf-8")))
-
-
-class ConnectorRuntimeStateSink(Protocol):
-    async def apply_runtime_state(self, state: ConnectorRuntimeState) -> None: ...
-
-    async def apply_connector_store_state(
-        self,
-        connector_id: str,
-        configuration_store: ConnectorCurrentConfigurationStore,
-        publishing_store: ConnectorPublishingStore,
-    ) -> None: ...
-
-
-class ConnectorRuntimeStateSynchronizationSource(Protocol):
-    async def synchronize(self, connector_id: str, sink: ConnectorRuntimeStateSink) -> bool: ...
-
-    async def synchronize_all(
-        self, reader: ConnectorRuntimeStateReader, sink: ConnectorRuntimeStateSink
-    ) -> None: ...
-
-
-class HttpConnectorRuntimeStateSynchronizationSource:
-    def __init__(self, reader: ConnectorRuntimeStateReader) -> None:
-        self._reader = reader
-
-    async def synchronize(self, connector_id: str, sink: ConnectorRuntimeStateSink) -> bool:
-        state = await self._reader.get_connector_runtime_state(connector_id)
-        if state is None:
-            return False
-        await sink.apply_runtime_state(state)
-        return True
-
-    async def synchronize_all(
-        self, reader: ConnectorRuntimeStateReader, sink: ConnectorRuntimeStateSink
-    ) -> None:
-        for state in await reader.list_connector_runtime_states():
-            await sink.apply_runtime_state(state)
-
-
-class StoreBackedConnectorRuntimeStateSynchronizationSource:
-    def __init__(self, reader: ConnectorRuntimeStateReader) -> None:
-        self._reader = reader
-
-    async def synchronize(self, connector_id: str, sink: ConnectorRuntimeStateSink) -> bool:
-        return await self._reader.get_connector_runtime_state(connector_id) is not None
-
-    async def synchronize_all(
-        self, reader: ConnectorRuntimeStateReader, sink: ConnectorRuntimeStateSink
-    ) -> None:
-        await reader.list_connector_runtime_states()
-
-
-class LocalConnectorRuntimeStateSynchronizationSource:
-    def __init__(
-        self,
-        configuration_store: ConnectorCurrentConfigurationStore,
-        publishing_store: ConnectorPublishingStore,
-    ) -> None:
-        self._configuration_store = configuration_store
-        self._publishing_store = publishing_store
-
-    async def synchronize(self, connector_id: str, sink: ConnectorRuntimeStateSink) -> bool:
-        await sink.apply_connector_store_state(
-            connector_id,
-            self._configuration_store,
-            self._publishing_store,
-        )
-        return True
-
-    async def synchronize_all(
-        self, reader: ConnectorRuntimeStateReader, sink: ConnectorRuntimeStateSink
-    ) -> None:
-        for state in await reader.list_connector_runtime_states():
-            await sink.apply_runtime_state(state)
 
 
 class ConnectorRuntimeStateSynchronizer:
@@ -200,62 +96,21 @@ class ConnectorRuntimeStateSynchronizer:
         configuration_store: ConnectorCurrentConfigurationStore,
         publishing_store: ConnectorPublishingStore,
         tool_registry: RuntimeConnectorToolReconciler,
-        synchronization_source: ConnectorRuntimeStateSynchronizationSource,
+        shared_stores: bool,
     ) -> None:
         self._reader = reader
         self._configuration_store = configuration_store
         self._publishing_store = publishing_store
         self._tool_registry = tool_registry
-        self._synchronization_source = synchronization_source
-
-    async def sync_connector(self, connector_id: str) -> None:
-        synchronized = await self._synchronization_source.synchronize(connector_id, self)
-        if synchronized:
-            await self._tool_registry.reconcile_connector(connector_id)
+        self._shared_stores = shared_stores
 
     async def sync_all(self) -> None:
-        await self._synchronization_source.synchronize_all(self._reader, self)
+        states = await self._reader.list_connector_runtime_states()
+        if not self._shared_stores:
+            for state in states:
+                await self._sync_configuration(state)
+                await self._sync_publication(state)
         await self._tool_registry.reconcile_all()
-
-    async def apply_runtime_state(self, state: ConnectorRuntimeState) -> None:
-        await self._sync_configuration(state)
-        await self._sync_publication(state)
-
-    async def apply_connector_store_state(
-        self,
-        connector_id: str,
-        configuration_store: ConnectorCurrentConfigurationStore,
-        publishing_store: ConnectorPublishingStore,
-    ) -> None:
-        await self._sync_configuration_from_store(connector_id, configuration_store)
-        await self._sync_publication_from_store(connector_id, publishing_store)
-
-    async def _sync_configuration_from_store(
-        self,
-        connector_id: str,
-        source_configuration_store: ConnectorCurrentConfigurationStore,
-    ) -> None:
-        schema = self._tool_registry.configuration_schema_for_connector(connector_id)
-        if schema is None:
-            return
-        configuration = await source_configuration_store.get_current_configuration(connector_id)
-        if configuration is None:
-            await self._configuration_store.delete_current_configuration(connector_id)
-            return
-        await self._configuration_store.save_current_configuration(
-            connector_id,
-            schema.model_validate(configuration),
-        )
-
-    async def _sync_publication_from_store(
-        self,
-        connector_id: str,
-        source_publishing_store: ConnectorPublishingStore,
-    ) -> None:
-        if await source_publishing_store.is_published(connector_id):
-            await self._publishing_store.publish_connector(connector_id)
-        else:
-            await self._publishing_store.unpublish_connector(connector_id)
 
     async def _sync_configuration(self, state: ConnectorRuntimeState) -> None:
         schema = self._tool_registry.configuration_schema_for_connector(state.connector_id)

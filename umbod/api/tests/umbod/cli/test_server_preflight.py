@@ -83,7 +83,7 @@ def test_valid_root_reports_unrelated_port_error_without_disclosing_root_or_bind
 
 @pytest.mark.parametrize("service", ["api", "mcp"])
 @pytest.mark.parametrize("backend,required", [
-    ("inmemory", "UMBOD_CONNECTOR_STORE=postgresql"),
+    ("sqlite", "UMBOD_CONNECTOR_STORE=postgresql"),
     ("postgresql", "UMBOD_FILESYSTEM_CONTENT_BACKEND=s3"),
 ])
 def test_cluster_without_shared_storage_fails_before_binding(

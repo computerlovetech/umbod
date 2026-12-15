@@ -40,7 +40,11 @@ from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCa
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
+from tests.support.connector_permissions import permission_grants
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.mcp.auth.tool_permissions import PersistedToolAuthority
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
@@ -102,6 +106,33 @@ async def build_test_server(
         connector_publishing_store=None, connector_tool_mappings=[],
     )
     return await build_mcp(settings, provider, connectors, persistence, None, permissions)
+
+
+@pytest.mark.asyncio
+async def test_native_authority_rechecks_oidc_mapping_for_the_same_token(
+    persistence: PersistenceRuntime, entra_settings: AppConfig,
+) -> None:
+    await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
+    mapping = create_provider_group_mappings_service(persistence.database)
+    await mapping.replace("administrator", (_GROUP_RULE,))
+    ref = ConnectorCapabilityRef("connector", "tool", "read")
+    store = await create_group_permission_store(persistence.database)
+    await store.update_group_permissions(permission_grants("internal", ("connector",), (ref,)))
+    permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
+    server = await build_test_server(entra_settings, persistence, permissions)
+    authority = PersistedToolAuthority(
+        server, ConfiguredGroupMembershipSource(entra_settings, persistence.database),
+        permissions.group_claim_fields,
+    )
+    token = AccessToken(
+        token="accepted", client_id="mcp-client", scopes=["read"],
+        claims={"iss": _ISSUER, "sub": "member", _PERMISSION_CLAIM: ["external"]},
+    )
+    async with persistence.database.read_session() as session:
+        assert await authority.allows(session, token, ref, allow_connector_grant=False)
+    await mapping.reset("administrator")
+    async with persistence.database.read_session() as session:
+        assert not await authority.allows(session, token, ref, allow_connector_grant=False)
 
 
 def _wire_token_transport(app: ASGIApp, path: str, bearer: str) -> StreamableHttpTransport:

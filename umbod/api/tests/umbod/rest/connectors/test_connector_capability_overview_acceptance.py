@@ -14,6 +14,7 @@ from umbod.core.connectors.downstream_mcp.probe import (
     ScriptedDownstreamMcpProbe,
 )
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
+from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
 from umbod.rest.settings import APISettings
@@ -60,7 +61,7 @@ def programmed_driver(
             "uri": "kb://articles/{article_id}",
         },
     ]
-    client = TestClient(create_app(connector_registrations=[registration]))
+    client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
     return ConnectorCapabilityAdminDriver(client)
 
 
