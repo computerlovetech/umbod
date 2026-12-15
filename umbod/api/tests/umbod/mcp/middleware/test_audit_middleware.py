@@ -92,6 +92,7 @@ def _middleware(sink: RecordingSink) -> McpAuditMiddleware:
         identity_source=FakeIdentitySource(),
         exposure_mode="direct",
         sensitive_tool_names=frozenset(),
+        administrator_tools_enabled=False,
     )
 
 
@@ -171,6 +172,7 @@ async def test_debug_output_keeps_privacy_and_does_not_change_audit_identity(
     middleware = McpAuditMiddleware(
         McpAuditRecorder(sink, "umbod", application_failures=create_application_failure_signal()),
         CanaryIdentitySource(), exposure_mode, sensitive_tool_names=frozenset(),
+        administrator_tools_enabled=False,
     )
 
     async def private_tool() -> str:

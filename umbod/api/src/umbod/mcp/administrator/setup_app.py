@@ -11,14 +11,14 @@ from umbod.mcp.portable_drafts import PortableDraftAccess
 
 
 SETUP_APP_URI = "ui://umbod/connector-setup/index.html"
-_BUNDLE = Path(__file__).parents[2] / "hosting/frontend_assets/connector-setup/index.html"
+SETUP_APP_BUNDLE = Path(__file__).parents[2] / "hosting/frontend_assets/connector-setup/index.html"
 _API = Path(__file__).parents[4]
 _LOCAL_BUILD = _API.parent / "frontend/build/connector-setup/index.html"
 
 
 def _asset() -> Path:
-    if _BUNDLE.is_file() or not (_API / "pyproject.toml").is_file():
-        return _BUNDLE
+    if SETUP_APP_BUNDLE.is_file() or not (_API / "pyproject.toml").is_file():
+        return SETUP_APP_BUNDLE
     return _LOCAL_BUILD
 
 

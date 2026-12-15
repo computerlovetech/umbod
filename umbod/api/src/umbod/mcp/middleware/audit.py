@@ -41,7 +41,7 @@ class McpAuditMiddleware(Middleware):
         exposure_mode: str,
         *,
         sensitive_tool_names: frozenset[str],
-        administrator_tools_enabled: bool = False,
+        administrator_tools_enabled: bool,
     ) -> None:
         self._recorder = recorder
         self._identity_source = identity_source

@@ -14,9 +14,16 @@ from tests.umbod.mcp.test_portable_drafts import (
 from umbod.mcp.administrator import setup_app
 
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("setup_bundle")]
 _ACTION = "connector_setup_action"
 _SETTINGS = {"workspace": "private-review-workspace", "mode": "preview"}
+
+
+@pytest.fixture
+def setup_bundle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    asset = tmp_path / "index.html"
+    asset.write_text("<main>Review</main>", encoding="utf-8")
+    monkeypatch.setattr(setup_app, "SETUP_APP_BUNDLE", asset)
 
 
 @pytest.fixture
@@ -25,7 +32,6 @@ def app_client(monkeypatch: pytest.MonkeyPatch) -> None:
         return extension_id == UI_EXTENSION_ID
 
     monkeypatch.setattr(Context, "client_supports_extension", supports_ui)
-    monkeypatch.setattr(setup_app, "_asset", lambda: Path(__file__))
 
 
 async def _prepare(client: Client, *, http: bool = False) -> dict[str, Any]:
@@ -47,12 +53,7 @@ async def _prepare(client: Client, *, http: bool = False) -> dict[str, Any]:
     }
 
 
-async def test_app_client_discovers_and_reads_the_bundled_review(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> None:
-    asset = tmp_path / "index.html"
-    asset.write_text("<main>Review</main>", encoding="utf-8")
-    monkeypatch.setattr(setup_app, "_asset", lambda: asset)
+async def test_app_client_discovers_and_reads_the_bundled_review(monkeypatch: pytest.MonkeyPatch) -> None:
     async with _harness(monkeypatch) as harness:
         await harness.set_enabled(True)
         async with Client(
