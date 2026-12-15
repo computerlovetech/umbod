@@ -1,7 +1,7 @@
 import type { PersonalConnectionController } from './state/port';
 
 export type ConnectionAction = 'retry-tools' | 'toggle' | 'sign-in' | 'continue-sign-in' | 'discover' | 'renew' | 'refresh' | 'check' | 'cancel' | 'disconnect';
-export type AccessTone = 'success' | 'warning' | 'neutral' | 'pending';
+type AccessTone = 'success' | 'warning' | 'neutral' | 'pending';
 
 export interface AccessStatus {
   readonly label: string;

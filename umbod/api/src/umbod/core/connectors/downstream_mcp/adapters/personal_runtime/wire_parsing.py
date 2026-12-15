@@ -41,8 +41,6 @@ class ProtocolInputValidator:
         message = JSON_RPC_MESSAGE.validate_python(value, strict=True, extra="forbid", by_alias=True, by_name=False)
         if isinstance(message, types.JSONRPCResponse) and message.id in self._state.call_request_ids:
             StrictCallToolResult.model_validate(value["result"], strict=True, extra="forbid", by_alias=True, by_name=False)
-        return
-        self._state.reject("protocol_rejected")
 
     def frame(self, lines: list[str]) -> bytes:
         data: list[str] = []
@@ -97,7 +95,6 @@ class EventFrameBuffer:
 
     def _decode(self, value: bytes) -> str:
         return value.decode("utf-8", errors="strict")
-        self._state.reject("protocol_rejected")
 
 
 class ValidatedProtocolStream(httpx2.AsyncByteStream):

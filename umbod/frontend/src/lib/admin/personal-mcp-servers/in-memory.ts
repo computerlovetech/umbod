@@ -3,7 +3,7 @@ import { HttpError } from '../infrastructure/transport';
 import type { PersonalServerAdministration } from './administration';
 import { createPersonalServerSchema, personalServerSchema, policySchema, replacePolicySchema, type PersonalPolicy, type PersonalPolicyReplace, type PersonalServerCreate, type PersonalSettings } from './domain/schemas';
 
-export function projectClient(client: PersonalSettings['client']): PersonalPolicy['client'] {
+function projectClient(client: PersonalSettings['client']): PersonalPolicy['client'] {
   if (client.kind !== 'preconfigured_confidential') return { ...client };
   return { kind: client.kind, issuer_url: client.issuer_url, client_id: client.client_id, token_endpoint_auth_method: client.token_endpoint_auth_method, client_secret_configured: true };
 }

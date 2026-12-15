@@ -1,6 +1,6 @@
 import type { ConnectorToolActivationStatus } from './connectors';
 
-export type ToolActivationDraft = {
+type ToolActivationDraft = {
   operationName: string;
   activationStatus: ConnectorToolActivationStatus;
 };

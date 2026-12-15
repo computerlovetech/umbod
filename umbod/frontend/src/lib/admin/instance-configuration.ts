@@ -1,13 +1,5 @@
 import { z } from "zod";
 
-export const instanceConfigurationValueTypeSchema = z.enum([
-  "string",
-  "integer",
-  "number",
-  "boolean",
-  "string_list",
-]);
-
 const valueByType = {
   string: z.string(),
   integer: z.number().int(),
@@ -16,7 +8,7 @@ const valueByType = {
   string_list: z.array(z.string()),
 } as const;
 
-export const instanceConfigurationEntrySchema = z.discriminatedUnion("type", [
+const instanceConfigurationEntrySchema = z.discriminatedUnion("type", [
   z.object({
     variable: z.string(),
     label: z.string(),
@@ -65,6 +57,3 @@ export const instanceConfigurationSchema = z.object({
 });
 
 export type InstanceConfiguration = z.infer<typeof instanceConfigurationSchema>;
-export type InstanceConfigurationEntry = z.infer<
-  typeof instanceConfigurationEntrySchema
->;

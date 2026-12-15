@@ -13,7 +13,7 @@ export const mcpRegistrySearchSchema = z.strictObject({
   cursor: cursorSchema.optional()
 });
 
-export const mcpRegistryServerSchema = z.strictObject({
+const mcpRegistryServerSchema = z.strictObject({
   name: nonBlankTextSchema,
   title: nonBlankTextSchema,
   description: z.string(),

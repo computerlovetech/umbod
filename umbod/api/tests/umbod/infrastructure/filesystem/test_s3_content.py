@@ -187,8 +187,9 @@ async def test_independent_writes_publish_distinct_immutable_keys(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", [0, 8, 9, 16, 29])
+@pytest.mark.usefixtures("small_parts")
 async def test_streaming_part_bounds_and_partial_last_part(
-    backend: FakeBackend, content: ContentDriver, small_parts: None, size: int,
+    backend: FakeBackend, content: ContentDriver, size: int,
 ) -> None:
     data = bytes(range(size))
     reference = await content.put(chunks(data[:3], data[3:7], data[7:]))
@@ -215,8 +216,9 @@ async def test_real_part_size_accepts_large_single_chunk(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("data", [b"old", b"x" * 19])
+@pytest.mark.usefixtures("small_parts")
 async def test_conditional_collision_never_overwrites_existing_object(
-    backend: FakeBackend, small_parts: None, monkeypatch: pytest.MonkeyPatch, data: bytes,
+    backend: FakeBackend, monkeypatch: pytest.MonkeyPatch, data: bytes,
 ) -> None:
     monkeypatch.setattr("umbod.infrastructure.filesystem.s3_content.uuid4", lambda: UUID(int=1))
     content: ContentDriver = S3Content(configuration(), backend.provider)
@@ -250,8 +252,9 @@ async def test_invalid_key_is_rejected_before_client_access(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["upload", "complete"])
+@pytest.mark.usefixtures("small_parts")
 async def test_sdk_failure_aborts_multipart_and_sanitizes_errors(
-    backend: FakeBackend, content: ContentDriver, small_parts: None, failure: str,
+    backend: FakeBackend, content: ContentDriver, failure: str,
 ) -> None:
     backend.failure = failure
     with pytest.raises(StorageFailure) as error:
@@ -265,8 +268,9 @@ async def test_sdk_failure_aborts_multipart_and_sanitizes_errors(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("invalid_chunk", [True, False])
+@pytest.mark.usefixtures("small_parts")
 async def test_input_failure_after_multipart_started_aborts(
-    backend: FakeBackend, content: ContentDriver, small_parts: None, invalid_chunk: bool,
+    backend: FakeBackend, content: ContentDriver, invalid_chunk: bool,
 ) -> None:
     async def failing() -> AsyncIterator[bytes]:
         yield b"x" * 17
@@ -283,8 +287,9 @@ async def test_input_failure_after_multipart_started_aborts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("small_parts")
 async def test_part_limit_aborts_without_publishing(
-    backend: FakeBackend, content: ContentDriver, small_parts: None, monkeypatch: pytest.MonkeyPatch,
+    backend: FakeBackend, content: ContentDriver, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("umbod.infrastructure.filesystem.s3_content.MAX_PARTS", 2)
     with pytest.raises(StorageFailure):
@@ -296,8 +301,9 @@ async def test_part_limit_aborts_without_publishing(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["enter", "create", "upload", "complete", "put"])
+@pytest.mark.usefixtures("small_parts")
 async def test_cancelled_write_settles_remote_operation_and_closes_client(
-    backend: FakeBackend, content: ContentDriver, small_parts: None, operation: str,
+    backend: FakeBackend, content: ContentDriver, operation: str,
 ) -> None:
     backend.block = operation
     task = asyncio.create_task(content.put(chunks(b"x" * (3 if operation == "put" else 19))))
@@ -392,8 +398,9 @@ async def test_malformed_metadata_closes_body(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["put", "upload", "complete"])
+@pytest.mark.usefixtures("small_parts")
 async def test_malformed_write_response_is_not_published_as_reference(
-    backend: FakeBackend, content: ContentDriver, small_parts: None, operation: str,
+    backend: FakeBackend, content: ContentDriver, operation: str,
 ) -> None:
     backend.malformed = operation
     with pytest.raises(StorageFailure):
@@ -403,8 +410,9 @@ async def test_malformed_write_response_is_not_published_as_reference(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("small_parts")
 async def test_abort_failure_preserves_cancelled_error_and_closes_client(
-    backend: FakeBackend, content: ContentDriver, small_parts: None,
+    backend: FakeBackend, content: ContentDriver,
 ) -> None:
     backend.block = "upload"
     backend.failure = "abort"

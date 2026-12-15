@@ -11,7 +11,7 @@ def installed_test_connector_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     from umbod.mcp import public_app, runtime_options
     from umbod.rest import factories
 
-    def load_test_plugins(include_diagnostics: bool = False) -> list[object]:
+    def load_test_plugins(_include_diagnostics: bool = False) -> list[object]:
         return [TestConnectorPlugin, SlackConnectorPlugin]
 
     for module in (default_runtime, public_app, runtime_options, factories):

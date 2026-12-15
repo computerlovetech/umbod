@@ -4,6 +4,7 @@ import pytest
 from starlette.requests import ClientDisconnect
 from starlette.types import Message, Scope
 
+from tests.support.generators import fail_before_yield
 from umbod.core.filesystem import ByteStream, NodeKind, NodeMetadata, StorageFailure
 from umbod.core.filesystem.browsing import summary
 from umbod.core.filesystem.content import ContentDownload
@@ -53,8 +54,7 @@ async def test_first_read_storage_failure_returns_safe_error_and_closes_stream()
 
     async def chunks() -> ByteStream:
         try:
-            raise StorageFailure("Private storage details")
-            yield b""
+            yield fail_before_yield(StorageFailure("Private storage details"))
         finally:
             closed.append(True)
 

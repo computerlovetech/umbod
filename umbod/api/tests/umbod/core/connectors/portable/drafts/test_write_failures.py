@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from tests.support.generators import fail_before_yield
 from umbod.core.connectors.portable.drafts import (
     AdministratorDraftAuthor,
     DatabaseDraftStore,
@@ -44,8 +45,7 @@ async def test_unavailable_session_entry_reports_that_no_draft_write_was_attempt
 ) -> None:
     @asynccontextmanager
     async def unavailable(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
-        raise PersistenceBusyError(_PRIVATE)
-        yield
+        yield fail_before_yield(PersistenceBusyError(_PRIVATE))
 
     monkeypatch.setattr(draft_database, "session", unavailable)
     with pytest.raises(DraftReadUnavailable, match="no write was attempted") as failure:

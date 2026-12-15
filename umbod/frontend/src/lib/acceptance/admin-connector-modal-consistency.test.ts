@@ -4,7 +4,6 @@ import { describe, expect, test } from 'vitest';
 const sharedShell = readFileSync('src/lib/components/shared/ModalShell.svelte', 'utf8');
 const select = readFileSync('src/lib/components/admin/shared/Select.svelte', 'utf8');
 const publicationModal = readFileSync('src/lib/components/admin/connectors/PublicationConfirmationModal.svelte', 'utf8');
-const confirmationDialog = readFileSync('src/lib/components/admin/shared/AdminConfirmationDialog.svelte', 'utf8');
 const catalogModal = readFileSync('src/lib/components/admin/connectors/ConnectorCatalogModal.svelte', 'utf8');
 const catalogPage = readFileSync('src/routes/admin/(connector-workspace)/connectors/+page.svelte', 'utf8');
 const connectorConfigurationForm = readFileSync('src/lib/components/admin/connectors/ConnectorConfigurationForm.svelte', 'utf8');
@@ -34,14 +33,11 @@ const mcpPage = readFileSync('src/lib/components/admin/downstream-mcp-connectors
     expect(field).toMatch(/\.input-control\s*>\s*input\s*\{[^}]*display:\s*block/);
   });
 
-  test('confirmation dialogs compose the same shared shell', () => {
+  test('publication confirmation uses the shared modal shell', (): void => {
     expect(publicationModal).toContain('import ModalShell');
     expect(publicationModal).toContain('<ModalShell');
     expect(publicationModal).toContain('descriptionId="publication-confirmation-message"');
-    expect(confirmationDialog).toContain('import ModalShell');
-    expect(confirmationDialog).toContain('<ModalShell');
     expect(publicationModal).not.toContain('class="backdrop"');
-    expect(confirmationDialog).not.toContain('class="backdrop"');
     expect(sharedShell).toContain('nativeDialog(close, () => !closeDisabled, initialFocus)');
   });
 

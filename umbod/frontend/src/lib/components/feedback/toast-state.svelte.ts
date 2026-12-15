@@ -22,7 +22,7 @@ const defaultToastTimerApi: ToastTimerApi = {
   clearTimeout: (timer: ToastTimer): void => globalThis.clearTimeout(timer)
 };
 
-export type Toast = {
+type Toast = {
   id: number;
   message: string;
   variant: ToastVariant;

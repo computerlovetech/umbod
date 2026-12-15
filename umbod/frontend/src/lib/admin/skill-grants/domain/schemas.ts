@@ -30,5 +30,5 @@ export const skillGrantConflictSchema = z.object({ detail: z.object({ code: z.en
 
 export type GroupSkill = z.infer<typeof groupSkillSchema>;
 export type GroupSkills = z.infer<typeof groupSkillsSchema>;
-export type SkillGrantPatch = z.infer<typeof skillGrantPatchSchema>;
+type SkillGrantPatch = z.infer<typeof skillGrantPatchSchema>;
 export type SkillGrantChange = { operation: SkillGrantPatch['operation']; sourceId: GroupSkill['source_id']; name: GroupSkill['name'] };

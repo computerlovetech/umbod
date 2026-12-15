@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Literal, Protocol
 
 from umbod.core.configuration import (
@@ -17,8 +17,7 @@ from umbod.core.connectors.native.runtime import ConnectorRuntime, assemble_conn
 from umbod.proxies import Model, is_pydantic_model_class
 
 
-class ConnectorPluginLoader(Protocol):
-    def __call__(self, include_diagnostics: Literal[False]) -> list[ConnectorPlugin]: ...
+type ConnectorPluginLoader = Callable[[Literal[False]], list[ConnectorPlugin]]
 
 
 class EncryptedConnectorConfigurationStoreFactory(Protocol):

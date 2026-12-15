@@ -1,4 +1,4 @@
-export type OutcomeKey = 'success' | 'failure' | 'cancelled' | 'unknown';
+type OutcomeKey = 'success' | 'failure' | 'cancelled' | 'unknown';
 
 export type OutcomeSegment = {
   readonly key: OutcomeKey;
@@ -15,7 +15,7 @@ export type OutcomeChart = {
   readonly label: string;
 };
 
-export type OperationSegment = {
+type OperationSegment = {
   readonly key: 'tool' | 'resource' | 'prompt';
   readonly label: string;
   readonly count: number;

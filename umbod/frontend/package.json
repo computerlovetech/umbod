@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "knip": "svelte-kit sync && knip",
     "lint": "svelte-kit sync && eslint .",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -33,6 +34,7 @@
     "globals": "^17.15.0",
     "happy-dom": "^21.0.4",
     "jsdom": "^29",
+    "knip": "6.56.0",
     "svelte": "^5.57.3",
     "svelte-check": "^4.7.8",
     "typescript": "^6.0.3",

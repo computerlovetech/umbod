@@ -26,6 +26,7 @@ from mcp.types import TextContent, TextResourceContents
 from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.generators import fail_before_yield
 from tests.support.application_failures import CapturingApplicationFailures
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from tests.support.connector_plugins import SlackAdminConfiguration
@@ -760,8 +761,7 @@ async def test_create_storage_errors_distinguish_unavailability_from_an_unexpect
 ) -> None:
     @asynccontextmanager
     async def unavailable(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
-        raise error(_PRIVATE_SOURCE)
-        yield
+        yield fail_before_yield(error(_PRIVATE_SOURCE))
 
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
@@ -817,8 +817,7 @@ async def test_uncertain_draft_write_requires_inspection_and_hides_storage_error
 async def test_validator_startup_failure_reports_that_validation_did_not_start(monkeypatch: pytest.MonkeyPatch) -> None:
     @asynccontextmanager
     async def validation_unavailable(*, max_processes: int, deadline_seconds: float) -> AsyncIterator[Never]:
-        raise OSError(_PRIVATE_SOURCE)
-        yield
+        yield fail_before_yield(OSError(_PRIVATE_SOURCE))
 
     monkeypatch.setattr("umbod.mcp.administrator.composition.open_portable_draft_validator", validation_unavailable)
     async with _harness(monkeypatch) as harness, harness.connect("admin") as client:

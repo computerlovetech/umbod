@@ -4,7 +4,7 @@ const nonblankText = z.string().refine((value: string): boolean => value.trim().
 const expiration = z.iso.datetime({ offset: true }).nullable();
 export const agentIdSchema = z.string().length(32).regex(/^[0-9a-f]+$/);
 
-export const agentTokenMetadataSchema = z.strictObject({
+const agentTokenMetadataSchema = z.strictObject({
   agent_id: agentIdSchema,
   display_name: nonblankText,
   group_id: nonblankText,

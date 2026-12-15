@@ -1,21 +1,21 @@
 import { z } from 'zod';
 import { HttpError, NetworkError } from './infrastructure/transport';
 
-export const downstreamMcpErrorCodeSchema = z.enum([
+const downstreamMcpErrorCodeSchema = z.enum([
   'endpoint_not_found', 'auth_rejected', 'unreachable', 'timeout', 'invalid_mcp_protocol',
   'downstream_discovery_failed', 'connector_not_found', 'connector_identity_conflict', 'public_path_conflict',
   'public_tool_name_conflict', 'downstream_connector_grants_conflict', 'credential_missing',
   'connector_unavailable', 'connector_conflict', 'tool_not_found'
 ]);
-export const downstreamMcpErrorDetailSchema = z.object({
+const downstreamMcpErrorDetailSchema = z.object({
   code: downstreamMcpErrorCodeSchema,
   message: z.string().min(1),
   phase: z.enum(['validation', 'discovery', 'identity', 'publication', 'permission', 'credentials', 'connector']),
   retryable: z.boolean(),
   context: z.record(z.string(), z.union([z.string(), z.array(z.string())]))
 }).strict();
-export const downstreamMcpErrorEnvelopeSchema = z.object({ detail: downstreamMcpErrorDetailSchema }).strict();
-export type DownstreamMcpErrorCode = z.infer<typeof downstreamMcpErrorCodeSchema>;
+const downstreamMcpErrorEnvelopeSchema = z.object({ detail: downstreamMcpErrorDetailSchema }).strict();
+type DownstreamMcpErrorCode = z.infer<typeof downstreamMcpErrorCodeSchema>;
 export type DownstreamMcpErrorEnvelope = z.infer<typeof downstreamMcpErrorEnvelopeSchema>;
 export type DownstreamMcpActionError = { statusCode: number; data: { status: string; message: string } };
 

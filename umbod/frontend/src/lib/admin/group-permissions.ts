@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { nullishOptional } from './infrastructure/schema';
 
-export const capabilityKindSchema = z.enum(['tool', 'prompt', 'resource', 'resource_template']);
+const capabilityKindSchema = z.enum(['tool', 'prompt', 'resource', 'resource_template']);
 export type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 
 const filesystemGrantActionSchema = z.enum(['discover', 'read', 'write', 'delete', 'share']);
@@ -48,28 +48,20 @@ const apiGroupGrantSchema = z.union([
   })
 ]);
 
-export const apiGroupGrantAssignmentsSchema = z.strictObject({
+const apiGroupGrantAssignmentsSchema = z.strictObject({
   group_id: z.string(),
   resource_kind: z.literal('all'),
   grants: z.array(apiGroupGrantSchema)
 });
 
-export const apiGroupPermissionSummarySchema = z.object({
-  group_id: z.string()
-});
-
-export const apiGroupPermissionsResponseSchema = z.object({
-  groups: z.array(apiGroupPermissionSummarySchema)
-});
-
-export const apiAssignableConnectorSchema = z.object({
+const apiAssignableConnectorSchema = z.object({
   connector_id: z.string(),
   display_name: z.string(),
   description: nullishOptional(z.string()),
   icon_url: nullishOptional(z.string())
 });
 
-export const apiAssignableCapabilitySchema = z.object({
+const apiAssignableCapabilitySchema = z.object({
   connector_id: z.string(),
   capability_kind: capabilityKindSchema,
   capability_key: z.string(),
@@ -94,7 +86,7 @@ const capabilityPermissionUpdateSchema = z.strictObject({
   permission_status: permissionStatusSchema
 });
 
-export const updateGroupPermissionsRequestSchema = z.strictObject({
+const updateGroupPermissionsRequestSchema = z.strictObject({
   connectors: z.array(connectorPermissionUpdateSchema).default([]),
   capabilities: z.array(capabilityPermissionUpdateSchema).default([])
 }).superRefine((request, context) => {
@@ -127,54 +119,40 @@ export const groupInstanceChangedErrorSchema = z.object({
 });
 
 type ApiGroupGrantAssignments = z.infer<typeof apiGroupGrantAssignmentsSchema>;
-export type ApiGroupPermissionSummary = z.infer<typeof apiGroupPermissionSummarySchema>;
-export type ApiGroupPermissionsResponse = z.infer<typeof apiGroupPermissionsResponseSchema>;
 export type ApiAssignableTargetsResponse = z.infer<typeof apiAssignableTargetsResponseSchema>;
 export type UpdateGroupPermissionsRequest = z.infer<typeof updateGroupPermissionsRequestSchema>;
 
-export const groupPermissionCapabilityRefSchema = z.object({
-  connectorId: z.string(),
-  kind: capabilityKindSchema,
-  key: z.string()
-});
-
-export const groupPermissionSummarySchema = z.object({
-  groupId: z.string(),
-  label: z.string(),
-  description: z.string(),
-  revision: z.number().int().positive()
-});
-
-export const groupPermissionSetSchema = z.object({
-  groupId: z.string(),
-  connectorIds: z.array(z.string()),
-  capabilities: z.array(groupPermissionCapabilityRefSchema)
-});
-
-export const connectorCapabilitySchema = z.object({
-  kind: capabilityKindSchema,
-  key: z.string(),
-  label: z.string(),
-  description: z.string()
-});
-
-export const connectorPermissionTargetSchema = z.object({
-  id: z.string(),
-  displayName: z.string(),
-  description: z.string(),
-  iconUrl: z.string().optional(),
-  capabilities: z.array(connectorCapabilitySchema)
-});
-
-export type GroupPermissionCapabilityRef = z.infer<typeof groupPermissionCapabilityRefSchema>;
-export type GroupPermissionToolRef = { connectorId: string; operationName: string };
-export type GroupPermissionSummary = z.infer<typeof groupPermissionSummarySchema>;
-export type GroupPermissionSet = z.infer<typeof groupPermissionSetSchema>;
+export type GroupPermissionCapabilityRef = {
+  connectorId: string;
+  kind: CapabilityKind;
+  key: string;
+};
+export type GroupPermissionSummary = {
+  groupId: string;
+  label: string;
+  description: string;
+  revision: number;
+};
+export type GroupPermissionSet = {
+  groupId: string;
+  connectorIds: string[];
+  capabilities: GroupPermissionCapabilityRef[];
+};
 export type GroupPermissionSnapshot = GroupPermissionSet & { groupInstance?: string };
 export type ConnectorPermissionWriteResult = 'saved' | 'group_instance_changed';
-export type ConnectorCapability = z.infer<typeof connectorCapabilitySchema>;
-export type ConnectorTool = { operationName: string; label: string; description: string };
-export type ConnectorPermissionTarget = z.infer<typeof connectorPermissionTargetSchema>;
+export type ConnectorCapability = {
+  kind: CapabilityKind;
+  key: string;
+  label: string;
+  description: string;
+};
+export type ConnectorPermissionTarget = {
+  id: string;
+  displayName: string;
+  description: string;
+  iconUrl?: string | undefined;
+  capabilities: ConnectorCapability[];
+};
 
 export type GroupPermissionsPageData = {
   status: 'ready';

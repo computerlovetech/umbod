@@ -71,10 +71,8 @@ export const unavailableActivityOverviewSchema = activityOverviewShape.extend({
 }).readonly();
 
 export type ActivityOverview = z.infer<typeof activityOverviewSchema>;
-export type HarnessActivitySummary = z.infer<typeof harnessSummarySchema>;
 
-export const harnessSourceSchema = z.enum(['claude-code', 'claude-code-desktop', 'codex', 'codex_exec']);
-export type HarnessSource = z.infer<typeof harnessSourceSchema>;
+const harnessSourceSchema = z.enum(['claude-code', 'claude-code-desktop', 'codex', 'codex_exec']);
 
 const sessionIdSchema = z.string().refine((value): boolean =>
   Array.from(value).length <= 1024 && hasNonBlankBackendText(value)

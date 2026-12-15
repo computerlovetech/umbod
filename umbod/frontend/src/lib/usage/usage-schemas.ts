@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 export const usageDaysSchema = z.union([z.literal(7), z.literal(30)]);
 export type UsageDays = z.infer<typeof usageDaysSchema>;
-export const usageCategories = ['tool', 'resource', 'prompt'] as const;
-export const usageOutcomes = ['success', 'failure', 'cancelled'] as const;
+const usageCategories = ['tool', 'resource', 'prompt'] as const;
+const usageOutcomes = ['success', 'failure', 'cancelled'] as const;
 
 const outcomesSchema = z.strictObject({
   success: z.number().int().nonnegative(),

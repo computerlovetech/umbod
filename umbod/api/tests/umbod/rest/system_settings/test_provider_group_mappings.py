@@ -40,7 +40,7 @@ def _headers(group: str) -> dict[str, str]:
 _ADMIN = _headers("umbod-admins")
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def runtime_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     availability = tmp_path / "availability.json"
     availability.write_text('{"connectors":[]}', encoding="utf-8")
@@ -62,7 +62,7 @@ def _client(auth_mode: str = "jwt") -> TestClient:
 
 
 @pytest.fixture
-def client(runtime_environment: None) -> Iterator[TestClient]:
+def client() -> Iterator[TestClient]:
     with _client() as transport:
         yield transport
 
@@ -233,7 +233,7 @@ def test_deletion_rejects_live_mapping_targets(client: TestClient) -> None:
 
 
 def test_group_deletion_fails_closed_when_transaction_is_unavailable(
-    runtime_environment: None, monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(_settings(), runtime, [])
@@ -279,7 +279,6 @@ def test_provider_claim_mapping_does_not_grant_admin_access(
 @pytest.mark.parametrize("method", ["GET", "PATCH"])
 @pytest.mark.parametrize("mode", ["jwt", "disabled"])
 def test_non_authenticated_or_disabled_mode_cannot_use_resource(
-    runtime_environment: None,
     method: str,
     mode: str,
 ) -> None:
@@ -292,7 +291,6 @@ def test_non_authenticated_or_disabled_mode_cannot_use_resource(
 
 
 def test_database_read_failure_does_not_return_built_in_default(
-    runtime_environment: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime = create_inmemory_runtime()
@@ -312,7 +310,6 @@ def test_database_read_failure_does_not_return_built_in_default(
 
 @pytest.mark.parametrize("body", [{"operation": "set", "mappings": []}, _RESET])
 def test_write_failure_before_commit_preserves_saved_override(
-    runtime_environment: None,
     monkeypatch: pytest.MonkeyPatch,
     body: dict[str, object],
 ) -> None:
@@ -344,7 +341,7 @@ class UnavailableReadiness:
         raise OSError("Private readiness information")
 
 
-def test_request_time_readiness_failure_is_sanitized(runtime_environment: None) -> None:
+def test_request_time_readiness_failure_is_sanitized() -> None:
     runtime = AppPersistenceRuntime(
         create_inmemory_runtime().database, UnavailableReadiness()
     )

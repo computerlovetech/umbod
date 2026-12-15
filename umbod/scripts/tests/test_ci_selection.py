@@ -302,10 +302,12 @@ def test_quality_jobs_use_locked_dependencies_and_python_314(
 
 def test_lint_checks_api_and_sdk_without_command_line_policy_overrides(workflow: dict[str, Any]) -> None:
     steps = workflow["jobs"]["lint"]["steps"]
-    commands = [step for step in steps if "run" in step]
-    assert {step["working-directory"] for step in commands} == {"umbod/api", "packages/umbod-sdk"}
-    assert len(commands) == 2
-    assert all(step["run"] == "uv run --locked ruff check ." for step in commands)
+    commands = [(step["working-directory"], step["run"]) for step in steps if "run" in step]
+    assert commands == [
+        ("umbod/api", "uv run --locked ruff check ."),
+        ("umbod/api", "uv run --locked vulture"),
+        ("packages/umbod-sdk", "uv run --locked ruff check ."),
+    ]
     setup = next(step for step in steps if step.get("uses") == "astral-sh/setup-uv@v7")
     assert set(setup["with"]["cache-dependency-glob"].splitlines()) == {"umbod/api/uv.lock", "packages/umbod-sdk/uv.lock"}
 

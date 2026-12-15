@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { issuerSchema, scopesSchema } from './schemas';
 
 export const setupRequestSchema = z.object({ expected_revision: z.string().min(1).max(128) }).strict();
-export const setupDiscoverySchema = z.object({
+const setupDiscoverySchema = z.object({
   issuer_url: issuerSchema,
   redirect_uri: z.string().url(),
   available_scopes: scopesSchema,
@@ -11,7 +11,7 @@ export const setupDiscoverySchema = z.object({
 const resultFields = { discovery: setupDiscoverySchema, returned_scopes: scopesSchema };
 const completedFields = { checked_at: z.string().datetime({ offset: true }) };
 const responseEvidenceSchema = z.discriminatedUnion('kind', [z.object({ kind: z.literal('no_response') }).strict(), z.object({ kind: z.literal('http_response'), status_code: z.number().int().min(100).max(599) }).strict()]);
-export const setupStateSchema = z.discriminatedUnion('status', [
+const setupStateSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('required') }).strict(),
   z.object({ status: z.literal('in_progress'), operation: z.enum(['discovery', 'validation']), attempt_id: z.string().min(1), lease_expires_at: z.string().datetime({ offset: true }) }).strict(),
   z.object({ status: z.literal('discovered'), ...completedFields, discovery: setupDiscoverySchema }).strict(),

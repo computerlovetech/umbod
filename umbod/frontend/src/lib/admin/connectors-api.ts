@@ -4,7 +4,6 @@ import {
   connectorConfigurationApiResponseSchema,
   connectorConfigurationCheckResultSchema,
   connectorDetailApiResponseSchema,
-  connectorToolActivationApiResponseSchema,
   connectorToolActivationBatchRequestSchema,
   connectorToolActivationBatchResponseSchema,
   formatConnectorConfigurationError,
@@ -133,7 +132,7 @@ class ConnectorToolsRoute implements ToolActivationCapability {
     return this.transport.request({
       method: 'GET',
       path: `${connectorPath(connectorId)}/tools`,
-      outputSchema: connectorToolActivationApiResponseSchema
+      outputSchema: connectorToolActivationBatchResponseSchema
     });
   }
 

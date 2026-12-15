@@ -3,6 +3,9 @@
 .claude/skills/
 .github/skills/
 /.pi/
+/slopo.db*
+/slopo-report/
+/slopo.agent.log
 __pycache__/
 .coverage
 .coverage.*

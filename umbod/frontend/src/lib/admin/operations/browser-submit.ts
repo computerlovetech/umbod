@@ -11,7 +11,7 @@ import { OperationFailure, OperationRedirect, type BrowserOperations } from './c
 import { operationState, type FeedbackOwner } from './operation-state.svelte';
 import { formText } from '../form-data-text';
 
-export type BrowserOperationResult =
+type BrowserOperationResult =
   | { type: 'success' | 'failure'; status: number; data: Record<string, unknown> }
   | { type: 'redirect'; status: number; location: ResolvedPathname }
   | { type: 'error'; status: number; error: Error };

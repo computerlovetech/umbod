@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const invocationPolicyModeSchema = z.enum(['direct', 'ask']);
-export const invocationPolicyToolSchema = z.object({
+const invocationPolicyToolSchema = z.object({
   tool_id: z.string().min(1),
   mode: invocationPolicyModeSchema,
   revision: z.number().int().nonnegative()
@@ -11,7 +11,7 @@ export const invocationPolicyListResponseSchema = z.object({
   connector_id: z.string().min(1),
   tools: z.array(invocationPolicyToolSchema)
 });
-export const invocationPolicyUpdateToolSchema = z.object({
+const invocationPolicyUpdateToolSchema = z.object({
   tool_id: z.string().min(1),
   mode: invocationPolicyModeSchema,
   expected_revision: z.number().int().nonnegative()
@@ -39,5 +39,4 @@ export const invocationPolicyConflictResponseSchema = z.object({
 export type InvocationPolicyConflict = z.infer<typeof invocationPolicyConflictSchema>;
 export type InvocationPolicyMode = z.infer<typeof invocationPolicyModeSchema>;
 export type InvocationPolicyTool = z.infer<typeof invocationPolicyToolSchema>;
-export type InvocationPolicyListResponse = z.infer<typeof invocationPolicyListResponseSchema>;
 export type InvocationPolicyBatchUpdateRequest = z.infer<typeof invocationPolicyBatchUpdateRequestSchema>;

@@ -12,11 +12,11 @@ export const filesystemNamespaceSchema = z.strictObject({
 export const filesystemNamespacesSchema = z.strictObject({ namespaces: z.array(filesystemNamespaceSchema) });
 export type FilesystemNamespace = z.infer<typeof filesystemNamespaceSchema>;
 const emptyObjectSchema = z.strictObject({});
-export const metadataSchema = z.object({
+const metadataSchema = z.object({
   content_type: z.union([z.string(), emptyObjectSchema]),
   attributes: z.record(z.string(), z.string())
 });
-export const nodePermissionsSchema = z.strictObject({
+const nodePermissionsSchema = z.strictObject({
   can_discover: z.boolean(),
   can_read: z.boolean(),
   can_write: z.boolean(),
@@ -44,7 +44,7 @@ export const nodeSummarySchema = z.strictObject({
   updated_at: z.iso.datetime({ offset: true, local: true }),
   revision: z.number().int().min(1)
 });
-export const breadcrumbItemSchema = z.strictObject({
+const breadcrumbItemSchema = z.strictObject({
   id: nodeIdSchema,
   name: z.string(),
   kind: z.enum(['directory', 'file'])
@@ -53,7 +53,7 @@ export const breadcrumbsSchema = z.strictObject({
   items: z.array(breadcrumbItemSchema).nonempty(),
   complete: z.boolean()
 });
-export const browseCapabilitiesSchema = z.strictObject({
+const browseCapabilitiesSchema = z.strictObject({
   node_id: nodeIdSchema,
   rename: z.boolean(),
   move: z.boolean(),
@@ -109,22 +109,22 @@ export const updateNodeSchema = z.strictObject({
   }).refine((metadata) => metadata.content_type !== undefined || Object.keys(metadata.attributes ?? {}).length > 0, 'Provide a metadata change.').optional()
 }).refine((input) => input.name !== undefined || input.parent_id !== undefined || input.metadata !== undefined, 'Provide a change.');
 export type UpdateNode = z.infer<typeof updateNodeSchema>;
-export const uploadAuthorizationSchema = z.discriminatedUnion('type', [
+const uploadAuthorizationSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('same_origin') }),
   z.strictObject({ type: z.literal('none') })
 ]);
-export const uploadHeadersSchema = z.record(
+const uploadHeadersSchema = z.record(
   z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/),
   z.string().regex(/^[^\r\n]*$/)
 ).refine((headers) => Object.entries(headers).some(([name, value]) => name.toLowerCase() === 'content-type' && value.trim().length > 0), 'Content-Type is required.');
-export const singleUploadTransferSchema = z.strictObject({
+const singleUploadTransferSchema = z.strictObject({
   type: z.literal('single'),
   method: z.literal('PUT'),
   url: z.string().min(1),
   headers: uploadHeadersSchema,
   authorization: uploadAuthorizationSchema
 });
-export const unavailableUploadTransferSchema = z.strictObject({
+const unavailableUploadTransferSchema = z.strictObject({
   type: z.literal('unavailable'),
   reason: z.enum(['expired', 'completed'])
 });

@@ -2,7 +2,7 @@ import { browserTransport, type Transport } from '#lib/admin/infrastructure/tran
 import type { DashboardApi } from '../api';
 import { CatalogueRoute } from './catalogue-route';
 
-export class HttpDashboardApi implements DashboardApi {
+class HttpDashboardApi implements DashboardApi {
   readonly catalogue: CatalogueRoute;
 
   constructor(transport: Transport) {

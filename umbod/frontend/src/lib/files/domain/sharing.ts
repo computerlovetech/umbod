@@ -2,11 +2,11 @@ import { z } from 'zod';
 import { nodeIdSchema, nodeVisibilitySchema } from './schemas';
 
 export const sharingRevisionSchema = z.string().regex(/^[\x21\x23-\x2b\x2d-\x7e]+$/);
-export const sharingPermissionSchema = z.enum(['discover', 'read', 'write', 'delete', 'share']);
+const sharingPermissionSchema = z.enum(['discover', 'read', 'write', 'delete', 'share']);
 const groupIdSchema = z.string().min(1);
 const permissionsSchema = z.array(sharingPermissionSchema).nonempty().refine((values) => new Set(values).size === values.length);
 export const sharingRecipientTypeSchema = z.enum(['group', 'user']);
-export const sharingRecipientTargetSchema = z.discriminatedUnion('type', [
+const sharingRecipientTargetSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('group'), group_id: groupIdSchema }),
   z.strictObject({ type: z.literal('user'), user_id: z.string().min(1) })
 ]);
@@ -21,11 +21,10 @@ export const nodeAccessSchema = z.strictObject({ node_id: nodeIdSchema, revision
 export const nodeAccessWriteSchema = nodeAccessSchema.extend({ visible_to: nodeVisibilitySchema });
 export type NodeAccessWrite = z.infer<typeof nodeAccessWriteSchema>;
 export type SharingRecipientType = z.infer<typeof sharingRecipientTypeSchema>;
-export const sharingRecipientSearchQuerySchema = z.string().trim().min(1).max(200);
+const sharingRecipientSearchQuerySchema = z.string().trim().min(1).max(200);
 export const sharingRecipientSearchSchema = z.strictObject({ query: sharingRecipientSearchQuerySchema, recipient_type: sharingRecipientTypeSchema.optional() });
 export const sharingRecipientSearchResultSchema = z.strictObject({ recipients: z.array(sharingRecipientSchema), has_more: z.boolean() });
 export type SharingRecipient = z.infer<typeof sharingRecipientSchema>;
-export type SharingRecipientTarget = z.infer<typeof sharingRecipientTargetSchema>;
 export type SharingRecipientSearchResult = z.infer<typeof sharingRecipientSearchResultSchema>;
 export type SharingPermission = z.infer<typeof sharingPermissionSchema>;
 export type NodeAccess = z.infer<typeof nodeAccessSchema>;
