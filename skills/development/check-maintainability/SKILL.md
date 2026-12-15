@@ -24,7 +24,7 @@ Identify code the change made obsolete or duplicated, including in untouched fil
 
 ## Workflow
 
-1. For API changes, run `uv run --locked vulture` in `umbod/api` for unreachable code and unused arguments. After refactors, also run `uv run --locked vulture --min-confidence 60` for unused functions and classes.
+1. For API changes, run `uv run --locked vulture` in `umbod/api`. Keep the 90% minimum confidence configured in `pyproject.toml`. Do not lower it, even after refactors.
 2. For frontend changes, run `bun run knip` in `umbod/frontend` for unused files, exports, types and dependencies.
 3. For Python or TypeScript changes, run `uvx --python 3.14 slopo@0.9.1 agent-review --config-version=1` from the repository root for similar logic. Append `--base=<ref>` for branch reviews. Slopo does not scan Svelte markup.
 4. Trace removed callers and compare old and new implementations. Separate regressions from existing findings and rerun affected checks after fixes.
@@ -42,7 +42,8 @@ Identify code the change made obsolete or duplicated, including in untouched fil
 
 Return:
 - Findings attributable to the change, with file locations and recommended actions.
-- Checks run and any gaps in coverage.
+- Checks run and their results.
+- Any gaps in coverage.
 
 ## Completion criteria
 
