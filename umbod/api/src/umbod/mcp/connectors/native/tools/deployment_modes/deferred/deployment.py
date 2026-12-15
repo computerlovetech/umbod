@@ -29,6 +29,7 @@ class DeferredConnectorToolDeploymentFactory:
         invoker_factory: Callable[[ConnectorToolMapping], ConnectorToolInvoker],
         client_notifier: ToolListChangedClientNotifier,
     ) -> ConnectorToolExposureStrategy:
+        del mcp, invoker_factory
         return DeferredConnectorToolExposureStrategy(client_notifier)
 
     def register_fixed_tools(
@@ -37,6 +38,7 @@ class DeferredConnectorToolDeploymentFactory:
         registry: RuntimeConnectorToolRegistry,
         registrar: McpObservedToolRegistrar,
     ) -> None:
+        del registry
         setattr(mcp, "connector_tool_search", InMemoryFuzzyConnectorToolSearch())
         register_connector_search_tool(mcp, DEFERRED_SEARCH_DESCRIPTION, registrar, tag="deferred")
         register_connector_execute_tool(mcp, registrar)

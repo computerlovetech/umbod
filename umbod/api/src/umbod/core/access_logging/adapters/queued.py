@@ -80,6 +80,7 @@ class QueuedAccessLog:
         self._observations.send(observation)
 
     def handles(self, receiver_name: str, error: Exception) -> None:
+        del receiver_name, error
         self.observation_failed()
 
     def observation_failed(self) -> None:

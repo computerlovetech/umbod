@@ -38,6 +38,7 @@ class DisabledTelemetryAnalyticsRuntime:
             raise TelemetryAnalyticsUnavailable("Telemetry analytics is disabled")
 
     async def count_logs(self, query: LogCountQuery) -> LogCountResult:
+        del query
         raise TelemetryAnalyticsUnavailable("Telemetry analytics is disabled")
 
 

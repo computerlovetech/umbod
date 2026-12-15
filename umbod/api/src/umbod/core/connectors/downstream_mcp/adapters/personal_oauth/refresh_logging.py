@@ -9,6 +9,7 @@ _refresh_logging_active: ContextVar[bool] = ContextVar("personal_oauth_refresh_l
 
 class _RefreshNetworkLogFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
+        del record
         return not _refresh_logging_active.get()
 
 

@@ -31,7 +31,7 @@ def _unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return members
 
 
-def _reject_constant(value: str) -> object:
+def _reject_constant(_value: str) -> object:
     raise ValueError("Invalid JSON constant")
 
 

@@ -101,6 +101,7 @@ async def read_activity_session(
     identity: VerifiedActivityIdentity,
     service: ActivityService,
 ) -> ActivitySessionResponse:
+    del query
     try:
         session = await service.get_session(owner, SessionKey(source=source, session_id=session_id))
     except ActivitySourceUnavailable:

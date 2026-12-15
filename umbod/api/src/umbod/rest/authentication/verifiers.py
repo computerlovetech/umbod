@@ -71,11 +71,13 @@ class SimulatedJwtVerifier:
         )
 
     def verify(self, token: str) -> JwtClaims:
+        del token
         return JwtClaims(claims=simulated_user_claims(self._identity))
 
 
 class RejectingJwtVerifier:
     def verify(self, token: str) -> JwtClaims:
+        del token
         raise JwtVerificationError("Authentication unavailable")
 
 

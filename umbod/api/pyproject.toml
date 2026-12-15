@@ -133,6 +133,7 @@ ignore_decorators = [
 select = [
     "E4", "E7", "E9", "F",
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204",
+    "ARG001", "ARG002", "ARG003", "ARG004", "ARG005",
     "ASYNC210", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250", "ASYNC251",
     "B006", "B017", "B018", "B023", "B025", "B033", "B904", "B905",
     "PLR0912",
@@ -141,6 +142,8 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ARG"]
+"live_runtime_tests/**" = ["ARG"]
 "tests/umbod/mcp/usage/test_writer_shutdown.py" = ["ASYNC251"]
 
 [tool.pytest.ini_options]

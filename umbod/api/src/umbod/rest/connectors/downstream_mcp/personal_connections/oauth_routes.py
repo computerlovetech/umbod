@@ -57,6 +57,7 @@ async def start_personal_oauth(
     body: Annotated[PersonalOAuthStartRequest, Depends(require_empty_oauth_body)],
     service: Service, response: Response,
 ) -> PersonalOAuthStartResponse:
+    del body
     result = await safe_oauth_operation(service.start(connector_id))
     response.headers["Cache-Control"] = "no-store"
     return PersonalOAuthStartResponse(

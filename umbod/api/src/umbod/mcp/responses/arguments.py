@@ -119,7 +119,7 @@ class ArgumentDiagnostics:
     truncated: bool
 
 
-def generic_correction(kind: str, path: tuple[str, ...], fields: DeclaredArgumentFields, name: str) -> str:
+def generic_correction(kind: str, path: tuple[str, ...], fields: DeclaredArgumentFields, _name: str) -> str:
     if kind == "extra_forbidden":
         return "Remove undeclared fields."
     if kind == "missing":

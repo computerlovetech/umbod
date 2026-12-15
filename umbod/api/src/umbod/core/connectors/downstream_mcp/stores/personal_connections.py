@@ -72,6 +72,7 @@ class EncryptedPersonalConnectionStore:
     async def _validate_target(
         self, session: DatabaseSession, key: PersonalConnectionKey
     ) -> None:
+        del session, key
         return None
 
     async def _mutate(

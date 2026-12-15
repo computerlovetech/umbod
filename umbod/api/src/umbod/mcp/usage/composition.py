@@ -37,6 +37,7 @@ class McpUsageRuntime:
 
     @asynccontextmanager
     async def lifespan(self, server: FastMCP) -> AsyncIterator[dict[str, object]]:
+        del server
         self.start()
         try:
             yield {}

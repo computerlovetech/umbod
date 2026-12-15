@@ -25,6 +25,7 @@ class DiagnosticCallerPolicy:
         return caller
 
     def authorize(self, context: AuthContext) -> bool:
+        del context
         try:
             self.require()
         except CallerNotAuthorized:

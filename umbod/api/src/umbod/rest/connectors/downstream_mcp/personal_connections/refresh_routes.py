@@ -56,6 +56,7 @@ async def refresh_personal_authorization(
     service: Annotated[PersonalRefreshService, Depends(get_personal_refresh_service)],
     response: Response,
 ) -> PersonalRefreshResponse:
+    del body
     response.headers["Cache-Control"] = "no-store"
     try:
         await service.refresh(connector_id)

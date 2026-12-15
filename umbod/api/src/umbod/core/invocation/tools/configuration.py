@@ -29,11 +29,13 @@ class ActivationEventPublicationPolicy(Protocol):
 
 class AlwaysPublishActivationEvents:
     async def should_publish(self, connector_kind: ConnectorKind, connector_id: str) -> bool:
+        del connector_kind, connector_id
         return True
 
 
 class SuppressActivationEvents:
     async def should_publish(self, connector_kind: ConnectorKind, connector_id: str) -> bool:
+        del connector_kind, connector_id
         return False
 
 

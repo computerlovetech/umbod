@@ -43,6 +43,7 @@ async def get_personal_oauth_provider(
     enabled: Annotated[None, Depends(require_personal_oauth)],
     factories: Factories,
 ) -> AsyncIterator[PersonalOAuthProvider]:
+    del enabled
     async with configured_personal_oauth_provider(
         callback_policy, stores.personal_oauth_applications, require_public_ip=factories.settings.mcp.require_public_ip,
     ) as provider:
@@ -76,4 +77,5 @@ async def get_personal_oauth_callback_service(
     provider: Annotated[PersonalOAuthProvider, Depends(get_personal_oauth_provider)],
     failures: Annotated[PersonalOAuthFailureObserver, Depends(get_oauth_failure_observer)],
 ) -> PersonalOAuthCallbackService:
+    del enabled
     return PersonalOAuthCallbackService(stores.personal_oauth_attempts, provider, oauth_clock, failures=failures)

@@ -118,7 +118,7 @@ async def test_detached_probe_refresh_exports_into_preparation_without_shared_st
 
     monkeypatch.setattr(FastMCPOAuthConnection, "create_client", refreshing_client)
     factory = FastMCPDownstreamConnectionFactory(True, store, oauth_enabled=True)
-    preparation = DownstreamConnectorPreparation(FastMCPDownstreamConnection(True, 5, factory))
+    preparation = DownstreamConnectorPreparation(FastMCPDownstreamConnection(5, factory))
     definition = OAuthConnectorDefinition(
         connector_id="one",
         display_name="OAuth",

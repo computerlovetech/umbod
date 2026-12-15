@@ -24,6 +24,7 @@ class PrivateInboxOnlyPolicy:
     async def resolve_grants(
         self, caller: CallerContext, destination: EventDestination
     ) -> EventFeedGrants | RoutedEventReadDenied:
+        del caller
         if not isinstance(destination, PrivateInbox):
             return RoutedEventReadDenied()
         return EventFeedGrants(

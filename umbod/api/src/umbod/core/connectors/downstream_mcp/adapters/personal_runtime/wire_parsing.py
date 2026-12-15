@@ -21,7 +21,7 @@ def unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def reject_json_constant(value: str) -> object:
+def reject_json_constant(_value: str) -> object:
     raise ValueError("Invalid protocol JSON")
 
 

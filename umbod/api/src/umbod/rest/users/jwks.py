@@ -11,6 +11,7 @@ from umbod.rest.users.signing_keys import SigningKeyResolver, SigningKeySetSourc
 
 class DisabledSigningKeyResolver:
     def resolve(self, token: str) -> PyJWK:
+        del token
         raise JwtVerificationError("ID-token profiles are disabled")
 
     def clear(self) -> None:

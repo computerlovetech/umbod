@@ -50,6 +50,7 @@ def _validate_result(tool: DiscoveredTool, result: PersonalToolResult) -> None:
 
 class DisabledPersonalToolRuntime:
     async def execute(self, command: InvokePersonalTool) -> PersonalToolResult:
+        del command
         raise PersonalRuntimeUnavailable("Personal tool unavailable")
 
 

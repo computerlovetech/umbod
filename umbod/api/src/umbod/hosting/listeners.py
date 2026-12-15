@@ -400,7 +400,7 @@ def capture_shutdown_signals(shutdown_requested: asyncio.Event) -> Iterator[None
         return
     loop = asyncio.get_running_loop()
 
-    def request_shutdown(signum: int, frame: object) -> None:
+    def request_shutdown(_signum: int, _frame: object) -> None:
         loop.call_soon_threadsafe(shutdown_requested.set)
 
     previous = {

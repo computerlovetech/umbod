@@ -38,7 +38,7 @@ class CatalogOperationNames:
     names: frozenset[str]
 
 
-def default_unknown_tool_error(operation_name: str) -> HTTPException:
+def default_unknown_tool_error(_operation_name: str) -> HTTPException:
     return HTTPException(status_code=404, detail="Connector tool was not found")
 
 

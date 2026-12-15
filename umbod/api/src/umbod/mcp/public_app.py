@@ -53,7 +53,7 @@ from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.connectors.native.bootstrap import DefaultConnectorRuntimeFactory
-from umbod.core.invocation import ConnectorInvocationPolicy, StoredConnectorInvocationPolicy
+from umbod.core.invocation import StoredConnectorInvocationPolicy
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, InMemoryConnectorRegistry
 from umbod.core.connectors.native.runtime import ConnectorRuntime
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoveryStores as DownstreamRuntimeStores, DownstreamDiscoveryUnavailable, create_downstream_discovery_runtime
@@ -253,7 +253,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
     await _register_connector_capabilities(mcp, runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, settings.mcp.connector_tool_exposure_mode, settings.mcp.connector_code_execution_timeout_seconds, settings.mcp.maximum_uploaded_file_bytes, execution_permissions=execution_permissions, reserved_tool_names=reserved_builtin_names)
     shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
-    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, execution_permissions, membership_source, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=reserved_builtin_names)
+    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, execution_permissions, membership_source, persistence_runtime.database, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=reserved_builtin_names)
     if portable_pool is not None and group_permission_runtime_state is not None:
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
@@ -299,7 +299,7 @@ def _unrestricted_shared_capability(_context: AuthContext) -> bool:
     return True
 
 
-async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, execution_permissions: CapabilityPermissionPolicy, membership_source: ConfiguredGroupMembershipSource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
+async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, execution_permissions: CapabilityPermissionPolicy, membership_source: ConfiguredGroupMembershipSource, database: Database, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
     infrastructure_settings = downstream_mcp_infrastructure_settings_from_app_config(settings)
     stores = await create_downstream_mcp_stores(
         ciphers.downstream_mcp, database,

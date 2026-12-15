@@ -85,7 +85,7 @@ def create_connector_tool_invoker_factory(
             execution_admission=dependencies.execution_admission,
             execution_pipeline=dependencies.execution_pipelines.create(
                 dependencies.connector_display_names.get(mapping.connector_id, mapping.connector_id),
-                result_is_error=lambda result: False,
+                result_is_error=lambda _result: False,
             ),
         )
 

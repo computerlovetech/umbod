@@ -47,4 +47,4 @@ class DirectConnectorToolDeploymentFactory:
         registry: RuntimeConnectorToolRegistry,
         registrar: McpObservedToolRegistrar,
     ) -> None:
-        return None
+        del mcp, registry, registrar

@@ -6,6 +6,7 @@ from umbod.core.capabilities.tools.refs import ConnectorToolRef
 @dataclass(frozen=True)
 class UnrestrictedConnectorTools:
     def allows(self, tool_ref: ConnectorToolRef) -> bool:
+        del tool_ref
         return True
 
 

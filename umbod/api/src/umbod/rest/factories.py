@@ -294,9 +294,7 @@ class ConnectorApiDependencyFactories:
             capability_activation_store=ConfiguredCapabilityActivationStoreFactory(
                 persistence_runtime.database
             ),
-            event_stream=ConfiguredEventStreamFactory(
-                settings, persistence_runtime.database
-            ),
+            event_stream=ConfiguredEventStreamFactory(persistence_runtime.database),
             group_permission_store=ConfiguredGroupPermissionStoreFactory(
                 persistence_runtime.database
             ),
@@ -430,7 +428,7 @@ class ConfiguredCapabilityActivationStoreFactory:
 
 
 class ConfiguredEventStreamFactory:
-    def __init__(self, settings: APISettings, database: Database) -> None:
+    def __init__(self, database: Database) -> None:
         self._database = database
 
     def create(self) -> EventStream:

@@ -23,6 +23,7 @@ from umbod.proxies import Model, is_pydantic_model_class
 
 
 def default_configuration_check(configuration: Model) -> ConnectorConfigurationCheckResult:
+    del configuration
     return ConnectorConfigurationCheckResult(valid=True)
 
 

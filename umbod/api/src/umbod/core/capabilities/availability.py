@@ -101,19 +101,23 @@ class CatalogCapabilityReadiness:
 
 class UnrestrictedCapabilityPublication:
     async def is_published(self, identity: CapabilityIdentity) -> bool:
+        del identity
         return True
 
 
 class UnrestrictedCapabilityActivation:
     async def is_enabled(self, identity: CapabilityIdentity) -> bool:
+        del identity
         return True
 
 
 class UnrestrictedCapabilityReadiness:
     async def is_ready(self, identity: CapabilityIdentity) -> bool:
+        del identity
         return True
 
 
 class UnrestrictedCapabilityPermissionPolicy:
     async def allows(self, identity: CapabilityIdentity) -> bool:
+        del identity
         return True

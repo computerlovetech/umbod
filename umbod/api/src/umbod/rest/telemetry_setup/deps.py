@@ -54,4 +54,5 @@ def get_telemetry_setup(
     owner: Annotated[TokenOwner, Depends(get_telemetry_owner)],
     configuration: Annotated[TelemetrySetup, Depends(get_telemetry_setup_configuration)],
 ) -> TelemetrySetup:
+    del owner
     return configuration

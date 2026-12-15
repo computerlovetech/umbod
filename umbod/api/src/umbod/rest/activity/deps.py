@@ -37,12 +37,15 @@ from .models import ActivityIdentity
 
 class DisabledHarnessActivityReader:
     async def summarize(self, owner: OwnedLog, window: TimeRange) -> HarnessSummary:
+        del owner, window
         raise ActivitySourceUnavailable()
 
     async def list_sessions(self, query: SessionListQuery) -> SessionSlice:
+        del query
         raise ActivitySourceUnavailable()
 
     async def get_session(self, query: SessionDetailQuery) -> SessionReport | MissingSession:
+        del query
         raise ActivitySourceUnavailable()
 
 

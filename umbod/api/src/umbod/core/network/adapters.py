@@ -65,6 +65,7 @@ class AddressCheckedNetworkBackend(httpcore.AsyncNetworkBackend):
         timeout: Optional[float],
         socket_options: Optional[Iterable[tuple[int, int, object]]],
     ) -> httpcore.AsyncNetworkStream:
+        del path, timeout, socket_options
         raise ValueError("Unix sockets are unsupported")
 
     async def sleep(self, seconds: float) -> None:

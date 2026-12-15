@@ -60,6 +60,7 @@ async def get_setup_provider(
     enabled: Annotated[None, Depends(require_personal_oauth)],
     factories: Factories,
 ) -> AsyncIterator[PersonalOAuthSetupProvider]:
+    del enabled
     async with configured_personal_oauth_setup_provider(callback_policy, require_public_ip=factories.settings.mcp.require_public_ip) as provider:
         yield provider
 

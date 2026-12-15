@@ -103,6 +103,7 @@ class InvocationPolicyToolExecutionInterceptor:
         self._invocation_policy = invocation_policy
 
     async def before_tool_preparation(self, request: ToolExecutionRequest) -> object:
+        del request
         return None
 
     async def before_tool_execution(
@@ -110,6 +111,7 @@ class InvocationPolicyToolExecutionInterceptor:
         context: ToolExecutionContext,
         state: object,
     ) -> None:
+        del state
         try:
             await evaluate_direct_invocation(self._invocation_policy, context.invocation)
         except ConnectorInvocationDenied:
@@ -123,6 +125,7 @@ class InvocationPolicyToolExecutionInterceptor:
         outcome: ToolExecutionOutcome,
         state: object,
     ) -> None:
+        del request, outcome, state
         return None
 
 

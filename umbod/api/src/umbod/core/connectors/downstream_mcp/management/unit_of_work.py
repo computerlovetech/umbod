@@ -181,4 +181,5 @@ DownstreamConnectorMutationFault = Callable[[str], None]
 
 
 def no_downstream_connector_mutation_fault(phase: str) -> None:
+    del phase
     return None

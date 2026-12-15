@@ -89,6 +89,7 @@ async def require_http_setup_access(
     settings: SystemSettingsAccess,
     access: Annotated[None, Depends(require_setup_access)],
 ) -> None:
+    del access
     if not await _authoring_enabled(settings):
         raise setup_not_found()
 

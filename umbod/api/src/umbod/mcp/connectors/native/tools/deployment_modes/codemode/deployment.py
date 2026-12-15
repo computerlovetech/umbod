@@ -32,6 +32,7 @@ class CodeModeConnectorToolDeploymentFactory:
         invoker_factory: Callable[[ConnectorToolMapping], ConnectorToolInvoker],
         client_notifier: ToolListChangedClientNotifier,
     ) -> ConnectorToolExposureStrategy:
+        del mcp, invoker_factory
         return CodeModeConnectorToolExposureStrategy(client_notifier)
 
     def register_fixed_tools(

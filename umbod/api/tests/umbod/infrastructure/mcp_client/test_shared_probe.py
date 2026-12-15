@@ -97,7 +97,7 @@ async def test_probe_reports_sanitized_connection_setup_failure(
     oauth_enabled: bool, authorization: str, expected_code: ProbeFailureCode, exception_type: str,
 ) -> None:
     factory = FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=oauth_enabled)
-    probe = FastMCPDownstreamConnection(True, 1, factory)
+    probe = FastMCPDownstreamConnection(1, factory)
 
     failure = await probe.probe(OAuthConnectionConfiguration(
         endpoint_url="https://tools.example/mcp",
@@ -121,7 +121,7 @@ async def test_probe_reports_sanitized_connection_setup_failure(
 @pytest.mark.parametrize("error_type", [RuntimeError, CancelledError])
 async def test_probe_propagates_unclassified_setup_failure(error_type: type[BaseException]) -> None:
     error = error_type("connection setup interrupted")
-    probe = FastMCPDownstreamConnection(True, 1, FailingSetupFactory(error))
+    probe = FastMCPDownstreamConnection(1, FailingSetupFactory(error))
 
     with pytest.raises(error_type) as raised:
         await probe.probe(NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp"))
@@ -140,7 +140,7 @@ def redirect_factory(endpoint: str, location: str) -> ProbeFactory:
 @pytest.mark.asyncio
 async def test_safe_redirect_accepts_same_origin_https_trailing_slash() -> None:
     factory = redirect_factory("https://example.com/mcp", "https://example.com/mcp/")
-    result = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    result = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
@@ -154,7 +154,7 @@ async def test_safe_redirect_accepts_same_origin_https_trailing_slash() -> None:
 @pytest.mark.asyncio
 async def test_safe_redirect_rejects_cross_origin_before_retry() -> None:
     factory = redirect_factory("https://example.com/mcp", "https://other.example/mcp/")
-    result = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    result = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
@@ -168,7 +168,7 @@ async def test_safe_redirect_rejects_cross_origin_before_retry() -> None:
 @pytest.mark.asyncio
 async def test_safe_redirect_accepts_same_origin_loopback_http() -> None:
     factory = redirect_factory("http://localhost:8000/mcp", "http://localhost:8000/mcp/")
-    result = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    result = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="http://localhost:8000/mcp")
     )
 
@@ -182,7 +182,7 @@ async def test_safe_redirect_accepts_same_origin_loopback_http() -> None:
 @pytest.mark.asyncio
 async def test_safe_redirect_rejects_malformed_location_port() -> None:
     factory = redirect_factory("https://example.com/mcp", "https://example.com:invalid/mcp/")
-    result = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    result = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
@@ -196,7 +196,7 @@ async def test_safe_redirect_rejects_malformed_location_port() -> None:
 @pytest.mark.asyncio
 async def test_safe_redirect_rewrites_proxy_trailing_slash_downgrade_to_https() -> None:
     factory = redirect_factory("https://example.com/mcp", "http://example.com/mcp/")
-    result = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    result = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
@@ -210,7 +210,7 @@ async def test_safe_redirect_rewrites_proxy_trailing_slash_downgrade_to_https() 
 @pytest.mark.asyncio
 async def test_safe_redirect_rejects_genuine_https_downgrade() -> None:
     factory = redirect_factory("https://example.com/mcp", "http://example.com/other")
-    result = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    result = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
     )
 
@@ -226,7 +226,7 @@ async def test_safe_redirect_rejects_proxy_rewrite_when_query_changes() -> None:
     factory = redirect_factory(
         "https://example.com/mcp?page=1", "http://example.com/mcp/?page=2"
     )
-    result = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    result = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp?page=1")
     )
 
@@ -243,7 +243,7 @@ async def test_exception_classification_terminates_for_cyclic_exception_chain() 
     transport_error = httpx2.ConnectError("connection failed")
     outer_error.__cause__ = transport_error
     transport_error.__context__ = outer_error
-    connection = FastMCPDownstreamConnection(True, 1, ProbeFactory(outer_error))
+    connection = FastMCPDownstreamConnection(1, ProbeFactory(outer_error))
 
     result = await connection.probe(
         NoAuthConnectionConfiguration(endpoint_url="https://example.com/mcp")
@@ -304,7 +304,7 @@ async def test_catalog_respects_probe_deadline(deadline: float, succeeds: bool) 
                     if task.done():
                         await task
                     await asyncio.sleep(0.01)
-            probe = FastMCPDownstreamConnection(True, deadline, FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=False))
+            probe = FastMCPDownstreamConnection(deadline, FastMCPDownstreamConnectionFactory(True, MemoryCredentialStore(), oauth_enabled=False))
             result = await probe.probe(NoAuthConnectionConfiguration(endpoint_url=endpoint))
             if succeeds:
                 assert isinstance(result, ProbeCapabilities)
@@ -351,7 +351,7 @@ async def test_nested_unauthorized_response_is_not_reported_as_invalid_mcp() -> 
         def export_authorization(self) -> SecretStr | None:
             return None
 
-    failure = await FastMCPDownstreamConnection(True, 1, UnauthorizedConnection()).probe(
+    failure = await FastMCPDownstreamConnection(1, UnauthorizedConnection()).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
     )
     assert isinstance(failure, ProbeFailed)
@@ -368,7 +368,7 @@ async def test_downstream_http_failure_records_status_without_downstream_secrets
     error = httpx2.HTTPStatusError(secret, request=response.request, response=response)
     factory = ProbeFactory(ExceptionGroup(secret, [error]))
 
-    failure = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    failure = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url=endpoint)
     )
 
@@ -389,7 +389,7 @@ async def test_downstream_http_failure_records_status_without_downstream_secrets
 async def test_unexpected_error_is_distinct_from_protocol_failure_in_diagnostics(timeout_seconds: float) -> None:
     factory = ProbeFactory(RuntimeError("private implementation details"))
 
-    failure = await FastMCPDownstreamConnection(True, timeout_seconds, factory).probe(
+    failure = await FastMCPDownstreamConnection(timeout_seconds, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
     )
 
@@ -407,7 +407,7 @@ async def test_unexpected_error_is_distinct_from_protocol_failure_in_diagnostics
 async def test_oauth_token_failure_keeps_safe_status_without_changing_auth_classification() -> None:
     factory = ProbeFactory(OAuthTokenResponseFailure("token exchange failed", 400))
 
-    failure = await FastMCPDownstreamConnection(True, 1, factory).probe(
+    failure = await FastMCPDownstreamConnection(1, factory).probe(
         NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
     )
 
@@ -448,7 +448,7 @@ class FailingCatalogFactory(ProbeStrategy):
 @pytest.mark.asyncio
 async def test_probe_preserves_original_listing_failure_if_cleanup_also_fails() -> None:
     configuration = NoAuthConnectionConfiguration(endpoint_url="https://tools.example/mcp")
-    probe = FastMCPDownstreamConnection(True, 1, FailingCatalogFactory(configuration, None))
+    probe = FastMCPDownstreamConnection(1, FailingCatalogFactory(configuration, None))
 
     failure = await probe.probe(configuration)
 

@@ -44,7 +44,6 @@ from umbod.core.connectors.downstream_mcp.probe import (
 from .shared_connection import (
     FastMCPConnectionFactory,
     FastMCPConnectionStrategy,
-    TlsVerification,
 )
 
 
@@ -55,7 +54,6 @@ class _MissingNegotiatedCapabilities(ValueError):
 class FastMCPDownstreamConnection:
     def __init__(
         self,
-        tls_verification: TlsVerification,
         timeout_seconds: float,
         connection_factory: FastMCPConnectionFactory,
     ) -> None:

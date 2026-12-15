@@ -38,6 +38,7 @@ class TelemetryPersonalAccessTokenVerifier(Protocol):
 
 class UnavailableTelemetryTokenVerifier:
     async def verify(self, token: SecretStr) -> TokenOwner:
+        del token
         raise TelemetryHttpError(401, "Invalid bearer credentials")
 
 

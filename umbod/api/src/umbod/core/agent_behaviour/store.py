@@ -123,7 +123,7 @@ class DatabaseAgentBehaviourStore:
             return DiagnosticReceipt(report_id=report_id, received_at=now, duplicate=False)
 
     async def list_reports(self, query: ReportQuery, now: datetime) -> ReportPage:
-        return await self._list_reports(query, now, lambda summary: True)
+        return await self._list_reports(query, now, lambda _: True)
 
     async def list_owned_reports(self, owner: SubjectIdentity, query: ReportQuery, now: datetime) -> ReportPage:
         return await self._list_reports(query, now, lambda summary: summary.caller.subject == owner)
@@ -148,6 +148,7 @@ class DatabaseAgentBehaviourStore:
         return report
 
     async def delete_report(self, report_id: UUID, now: datetime) -> None:
+        del now
         async with self._write() as session:
             await session.delete(REPORT_TABLE, DeleteQuery(Equals(REPORT_ID, str(report_id))))
             await session.delete(REPORT_LIST_TABLE, DeleteQuery(Equals(LIST_ID, str(report_id))))

@@ -28,7 +28,6 @@ def create_downstream_mcp_connections(
         oauth_enabled=settings.oauth_enabled,
     )
     connection = FastMCPDownstreamConnection(
-        settings.tls_verification,
         settings.connection_timeout_seconds,
         connection_factory,
     )
@@ -62,7 +61,7 @@ def create_downstream_mcp_probe(
     credentials: EncryptedCredentialStore,
 ) -> FastMCPDownstreamConnection:
     return FastMCPDownstreamConnection(
-        settings.tls_verification, settings.connection_timeout_seconds,
+        settings.connection_timeout_seconds,
         _create_connection_factory(settings, credentials),
     )
 

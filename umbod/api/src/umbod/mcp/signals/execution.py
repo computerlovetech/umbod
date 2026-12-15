@@ -60,7 +60,7 @@ class ConnectorInvocationSignalInterceptor:
         return self._publisher.start(connector_identity)
 
     async def before_tool_execution(self, context: ToolExecutionContext, state: object) -> None:
-        return None
+        del context, state
 
     async def after_tool_execution(self, request: ToolExecutionRequest, outcome: ToolExecutionOutcome, state: object) -> None:
         if not isinstance(state, (McpToolInvocationLifecycle, UnavailableToolInvocationLifecycle)):

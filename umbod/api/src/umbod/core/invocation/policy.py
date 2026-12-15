@@ -209,6 +209,7 @@ class StoredConnectorInvocationPolicy:
 
 class PermitAllConnectorInvocationPolicy:
     async def evaluate(self, invocation: ConnectorInvocation) -> ConnectorInvocationDecision:
+        del invocation
         return DIRECT_INVOCATION
 
 

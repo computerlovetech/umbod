@@ -43,9 +43,11 @@ class UnmodifiedToolResponseAdapter:
         return nullcontext()
 
     def prepare(self, result: ToolResult, arguments: dict[str, Any]) -> ToolResult:
+        del arguments
         return result
 
     def prepare_failure(self, error: Exception, arguments: dict[str, Any]) -> ToolResult | None:
+        del error, arguments
         return None
 
     def completed(self) -> None:

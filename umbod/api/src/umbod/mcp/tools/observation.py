@@ -49,9 +49,10 @@ class ObservedToolSignalInterceptor:
         return self._publisher.start(request)
 
     async def before_tool_execution(self, context: None, state: object) -> None:
-        return None
+        del context, state
 
     async def after_tool_execution(self, request: McpToolIdentity, outcome: ToolExecutionOutcome, state: object) -> None:
+        del request
         if not isinstance(state, (McpToolInvocationLifecycle, UnavailableToolInvocationLifecycle)):
             return
         if isinstance(outcome, ToolExecutionFailed):

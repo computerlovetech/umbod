@@ -25,6 +25,7 @@ async def get_personal_refresh_provider(
     callback_policy: Annotated[CallbackURLPolicy, Depends(get_personal_callback_policy)],
     factories: Factories,
 ) -> AsyncIterator[PersonalOAuthRefreshProvider]:
+    del enabled
     async with configured_personal_oauth_refresh_provider(
         callback_policy, stores.personal_oauth_applications, require_public_ip=factories.settings.mcp.require_public_ip,
     ) as provider:

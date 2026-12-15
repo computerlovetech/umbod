@@ -7,4 +7,5 @@ class DownstreamActivationEventPublicationPolicy:
         self._queries = queries
 
     async def should_publish(self, connector_kind: ConnectorKind, connector_id: str) -> bool:
+        del connector_kind
         return await self._queries.is_published(connector_id)

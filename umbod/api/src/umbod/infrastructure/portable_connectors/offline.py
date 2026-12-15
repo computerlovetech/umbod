@@ -11,6 +11,7 @@ from .sandbox import MontyPortableSandbox, portable_sdk_mount
 
 class DeniedPortableHttpTransport:
     async def send(self, request: HttpRequest) -> RawHttpResponse:
+        del request
         raise PortableExecutionError("Managed portable tools have no HTTP access")
 
 

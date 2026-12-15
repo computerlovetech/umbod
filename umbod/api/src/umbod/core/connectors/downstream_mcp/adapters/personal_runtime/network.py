@@ -59,6 +59,7 @@ class PinnedPublicNetworkBackend(httpcore2.AsyncNetworkBackend):
         timeout: float | None,
         socket_options: Iterable[httpcore2.SOCKET_OPTION] | None,
     ) -> httpcore2.AsyncNetworkStream:
+        del path, timeout, socket_options
         raise PersonalRuntimeUnavailable("Personal MCP unavailable")
 
     async def sleep(self, seconds: float) -> None:

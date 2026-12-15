@@ -103,7 +103,7 @@ def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
     return result
 
 
-def _reject_constant(value: str) -> JsonValue:
+def _reject_constant(_value: str) -> JsonValue:
     raise ValueError
 
 

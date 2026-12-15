@@ -114,14 +114,17 @@ class SystemConnectorCapabilityDescriptionOverrideStore:
     async def set(
         self, command: SetCapabilityDescriptionOverride
     ) -> OverriddenCapabilityDescription:
+        del command
         raise RuntimeError("Capability description overrides are unavailable")
 
     async def clear(
         self, command: ClearCapabilityDescriptionOverride
     ) -> SystemCapabilityDescription:
+        del command
         raise RuntimeError("Capability description overrides are unavailable")
 
     async def delete(self, key: ConnectorCapabilityDescriptionKey) -> None:
+        del key
         raise RuntimeError("Capability description overrides are unavailable")
 
 

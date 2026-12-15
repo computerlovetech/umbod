@@ -28,12 +28,14 @@ class ScopedBrowsing:
         return self.nodes.get(node_id)
 
     async def get_node(self, caller: CallerSnapshot, node_id: NodeId) -> NodeSummary:
+        del caller
         node = await self._discover(node_id)
         if node is None:
             raise discover_denied(node_id)
         return node
 
     async def get_breadcrumbs(self, caller: CallerSnapshot, node_id: NodeId) -> Breadcrumbs:
+        del caller
         return await discoverable_breadcrumbs(node_id, self._discover, self.namespace_roots)
 
     async def list_children(self, caller: CallerSnapshot, parent_id: NodeId) -> list[NodeSummary]:

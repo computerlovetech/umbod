@@ -73,12 +73,15 @@ async def require_grant_application(session: DatabaseSession, cipher: TextCipher
 
 class UnavailablePersonalOAuthApplicationStore:
     async def reserve(self, binding: OAuthApplicationBinding) -> ClaimedOAuthApplication | ReadyOAuthApplication:
+        del binding
         raise OAuthApplicationUnavailable()
 
     async def complete(self, command: CompleteOAuthApplication) -> ReadyOAuthApplication:
+        del command
         raise OAuthApplicationUnavailable()
 
     async def resolve(self, query: ResolveOAuthApplication) -> ReadyOAuthApplication:
+        del query
         raise OAuthApplicationUnavailable()
 
 

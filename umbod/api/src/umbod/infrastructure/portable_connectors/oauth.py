@@ -36,7 +36,7 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _invalid_constant(value: str) -> object:
+def _invalid_constant(_value: str) -> object:
     raise ValueError
 
 

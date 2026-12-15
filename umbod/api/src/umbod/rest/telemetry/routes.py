@@ -96,6 +96,7 @@ async def receive_metrics(
     config: Annotated[OtlpReceiverConfig, Depends(get_receiver_config)],
     sink: Annotated[TelemetrySink, Depends(get_telemetry_sink)],
 ) -> Response:
+    del owner
     _, media_type, _ = await _deliver_export(TelemetrySignal.METRICS, request, config, sink, outages)
     return export_success_response(media_type)
 
@@ -108,5 +109,6 @@ async def receive_traces(
     config: Annotated[OtlpReceiverConfig, Depends(get_receiver_config)],
     sink: Annotated[TelemetrySink, Depends(get_telemetry_sink)],
 ) -> Response:
+    del owner
     _, media_type, _ = await _deliver_export(TelemetrySignal.TRACES, request, config, sink, outages)
     return export_success_response(media_type)

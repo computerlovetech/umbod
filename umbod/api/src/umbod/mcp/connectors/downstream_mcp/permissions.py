@@ -77,9 +77,11 @@ class InstanceAwareDownstreamToolPermissionPolicy:
 
 class _UnrestrictedCapturedDownstreamToolPermissionPolicy:
     def allows(self, connector_id: str, operation_name: str) -> bool:
+        del connector_id, operation_name
         return True
 
     def allows_capability(self, connector_id: str, capability_kind: str, capability_key: str) -> bool:
+        del connector_id, capability_kind, capability_key
         return True
 
 
