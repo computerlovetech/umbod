@@ -125,7 +125,7 @@ def logs() -> MemoryAccessLogSink:
     return MemoryAccessLogSink()
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def empty_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     deployment = tmp_path / "availability.json"
     deployment.write_text('{"connectors":[]}', encoding="utf-8")
@@ -134,7 +134,7 @@ def empty_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(params=[True, False], ids=["packaged", "development"])
 def workspace(
-    service: SetupService, logs: MemoryAccessLogSink, empty_availability: None, request: pytest.FixtureRequest,
+    service: SetupService, logs: MemoryAccessLogSink, request: pytest.FixtureRequest,
 ) -> Iterator[TestClient]:
     with _workspace(_settings(packaged=request.param, administrator=True), service, logs, caller=None) as client:
         enabled = client.patch("/api/admin/system-settings/portable-connectors", json={"enabled": True}, headers=_HEADERS)
@@ -396,7 +396,6 @@ def test_setup_rechecks_authoring_switch(
 ])
 def test_setup_denies_non_administrator_or_mismatched_simulation_identity(
     service: SetupService, logs: MemoryAccessLogSink, packaged: bool, administrator: bool, subject: str | None,
-    empty_availability: None,
 ) -> None:
     caller = CallerContext(
         authentication=AuthenticationProvenance.LOCAL_SIMULATION,

@@ -91,6 +91,9 @@ jobs:
       - name: Lint API
         working-directory: umbod/api
         run: uv run --locked ruff check .
+      - name: Check API source and tests with Vulture (100% confidence)
+        working-directory: umbod/api
+        run: uv run --locked vulture
       - name: Lint SDK
         working-directory: packages/umbod-sdk
         run: uv run --locked ruff check .

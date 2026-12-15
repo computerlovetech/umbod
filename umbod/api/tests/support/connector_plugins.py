@@ -71,6 +71,7 @@ def read_messages(channel_id: Annotated[str, Field(description='Slack channel ID
 
 @SlackConnectorPlugin.tool(description='Read a Slack message thread from a configured channel.')
 def read_thread(channel_id: Annotated[str, Field(description='Slack channel ID containing the thread.')], parent_ts: Annotated[str, Field(description='Slack timestamp of the parent message.')], configuration: SlackAdminConfiguration) -> dict[str, Any]:
+    del channel_id, parent_ts, configuration
     raise RuntimeError('Slack access is unavailable')
 
 

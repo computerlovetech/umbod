@@ -17,6 +17,7 @@ description: Test-only adapters and acceptance drivers for backend behavior test
 - [connector_plugins.py](./connector_plugins.py) — Connector plugin test support.
 - [downstream_mcp_aggregates.py](./downstream_mcp_aggregates.py) — Database-backed connector aggregate arrangements.
 - [filesystem](./filesystem/) — Filesystem acceptance drivers, policy decoding failures, and test adapters.
+- [generators.py](./generators.py) — Test generators that fail before producing their first value.
 - [groups.py](./groups.py) — In-memory group catalogue with transactional rollback.
 - [icons.py](./icons.py) — Scripted favicon HTTP and discovery adapters.
 - [mcp_metrics.py](./mcp_metrics.py) — Test-only in-memory invocation metric aggregation.

@@ -18,7 +18,7 @@ from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.connectors.native.runtime import ConnectorRuntime, ConnectorToolMapping
 
-def empty_connector_plugins(include_diagnostics: bool = False) -> list[object]:
+def empty_connector_plugins(_include_diagnostics: bool = False) -> list[object]:
     return []
 
 

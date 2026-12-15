@@ -202,7 +202,7 @@ class FastMCPPersonalMcpTransport:
     def _client(self, bridge: PersonalHttpTransport, target: PersonalRuntimeTarget, budget: float) -> DownstreamMcpClient:
         parent = trace.get_current_span()
 
-        def client_factory(**sdk_options: object) -> httpx2.AsyncClient:
+        def client_factory(**_sdk_options: object) -> httpx2.AsyncClient:
             return _PersonalHttpClient(
                 parent,
                 transport=bridge, trust_env=False, follow_redirects=False, auth=None,

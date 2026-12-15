@@ -14,6 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 
+from tests.support.generators import fail_before_yield
 from umbod.hosting import listeners as hosting
 from umbod.hosting.listener_sockets import ListenerBindError
 from umbod.hosting.listeners import HttpListener, run_listeners, serve_listeners
@@ -266,8 +267,7 @@ async def test_lifespan_startup_failure_exits_previous_lifespan_and_releases_por
 
     @asynccontextmanager
     async def failing_lifespan(app: FastAPI) -> AsyncIterator[None]:
-        raise RuntimeError("startup failed")
-        yield
+        yield fail_before_yield(RuntimeError("startup failed"))
 
     listeners = (
         replace(_listener("first", FastAPI(lifespan=first_lifespan)), access_log_enabled=True),
