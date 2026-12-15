@@ -318,7 +318,7 @@ def test_quality_jobs_use_locked_dependencies_and_python_314(
     workflow: dict[str, Any], job: str
 ) -> None:
     steps = workflow["jobs"][job]["steps"]
-    assert steps[0]["uses"] == "useblacksmith/checkout@v1"
+    assert steps[0]["uses"] == "actions/checkout@v6"
     setup = next(step for step in steps if step.get("uses") == "astral-sh/setup-uv@v7")
     assert setup["with"]["python-version"] == "3.14"
     assert setup["with"]["enable-cache"] == "true"

@@ -24,7 +24,7 @@ env:
 jobs:
   plan:
     name: Plan and preflight release
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
@@ -35,7 +35,7 @@ jobs:
       chart_version: ${{ steps.resolve.outputs.chart_version }}
       release_sha: ${{ steps.provenance.outputs.release_sha }}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -106,9 +106,9 @@ jobs:
   python-build:
     name: Build and verify Python distributions
     needs: plan
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.release_sha }}
       - uses: astral-sh/setup-uv@v7
@@ -273,7 +273,7 @@ jobs:
   sdk-publish:
     name: Publish SDK to PyPI
     needs: python-build
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: umbod-pypi
     permissions:
       id-token: write
@@ -287,7 +287,7 @@ jobs:
   app-publish:
     name: Publish app to PyPI
     needs: sdk-publish
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: umbod-pypi
     permissions:
       id-token: write
@@ -301,7 +301,7 @@ jobs:
   images:
     name: Publish ${{ matrix.name }} image
     needs: [plan, app-publish]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
@@ -313,12 +313,11 @@ jobs:
           - {name: core, image: ghcr.io/computerlovetech/umbod, context: ., file: umbod/api/Dockerfile, cache: umbod-release}
           - {name: frontend, image: ghcr.io/computerlovetech/umbod-frontend, context: umbod/frontend, file: umbod/frontend/Dockerfile, cache: umbod-frontend-release}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.release_sha }}
       - uses: docker/setup-qemu-action@v4
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@v1
+      - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v3
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
       - name: Stamp SDK in image build context
@@ -349,8 +348,10 @@ jobs:
       - name: Smoke test core image in Local mode
         if: ${{ matrix.name == 'core' }}
         run: bash umbod/deploy/standalone/smoke.sh umbod-sdk-release-check
-      - uses: useblacksmith/build-push-action@v2
+      - uses: docker/build-push-action@v7.1.0
         with:
+          cache-from: type=gha,scope=${{ matrix.cache }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           platforms: linux/amd64,linux/arm64
@@ -371,12 +372,12 @@ jobs:
   chart:
     name: Publish Helm chart
     needs: [plan, images]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.release_sha }}
       - uses: azure/setup-helm@v4.3.0
@@ -438,14 +439,14 @@ jobs:
   website:
     name: Promote released website to production branch
     needs: [plan, chart]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     concurrency:
       group: website-production
       cancel-in-progress: false
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan.outputs.release_sha }}
           fetch-depth: 0

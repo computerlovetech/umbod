@@ -19,7 +19,7 @@ jobs:
   changes:
     needs: harness-linting
     name: Detect relevant changes
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: read
@@ -58,7 +58,7 @@ jobs:
           echo 'full=true' >> "$GITHUB_OUTPUT"
 
       - if: steps.recovery.outputs.full != 'true'
-        uses: useblacksmith/checkout@v1
+        uses: actions/checkout@v6
 
       - id: filter
         if: steps.recovery.outputs.full != 'true'
@@ -78,11 +78,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.lint == 'true'
     name: Python correctness lint
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.14'
@@ -104,14 +104,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.semgrep == 'true'
     name: Shared Semgrep rules
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     defaults:
       run:
         working-directory: umbod
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.14'
@@ -128,12 +128,12 @@ jobs:
     needs: changes
     if: needs.changes.outputs.sdk == 'true'
     name: Umbod SDK Tests and Installed Wheel
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: packages/umbod-sdk
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.14'
@@ -195,7 +195,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     name: umbod Backend Tests
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:19
@@ -213,7 +213,7 @@ jobs:
       run:
         working-directory: umbod/api
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -250,12 +250,12 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
     name: Repository script tests
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: umbod/api
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.14'
@@ -276,9 +276,9 @@ jobs:
     name: umbod Core Docker Build
     needs: changes
     if: needs.changes.outputs.core == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
 
       - name: Build image
         uses: ./.github/actions/docker-build
@@ -298,9 +298,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.connector == 'true'
     name: umbod Connector Builder Image
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
 
       - name: Build image
         run: |
@@ -321,9 +321,9 @@ jobs:
     name: umbod Frontend Docker Build
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
 
       - name: Set up Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -379,12 +379,12 @@ jobs:
     needs: changes
     if: needs.changes.outputs.helm == 'true'
     name: umbod Helm Chart
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: umbod
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
 
       - uses: azure/setup-helm@v4.3.0
         with:
@@ -409,7 +409,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.helm == 'true'
     name: umbod Helm Chart (Kubernetes ${{ matrix.kubernetes-version }})
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -422,7 +422,7 @@ jobs:
       run:
         working-directory: umbod
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
 
       - uses: azure/setup-helm@v4.3.0
         with:
@@ -443,12 +443,12 @@ jobs:
     name: umbod Helm Chart Kind Install
     needs: changes
     if: needs.changes.outputs.kind == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: umbod
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
 
       - uses: azure/setup-helm@v4.3.0
         with:
@@ -466,7 +466,7 @@ jobs:
     name: umbod CI
     needs: [harness-linting, changes, docs, lint, semgrep, sdk-tests, backend-tests, script-tests, plugin-installers, core, connector-builder, frontend, helm, helm-kubernetes-schema, helm-kind-install]
     if: always()
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: umbod-ci
     steps:
       - name: Fail if any required job failed
@@ -519,7 +519,7 @@ jobs:
         github.ref == 'refs/heads/main' &&
         github.repository == 'computerlovetech/umbod'
       }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
@@ -531,14 +531,15 @@ jobs:
           - {name: core, image: ghcr.io/computerlovetech/umbod, context: ., file: umbod/api/Dockerfile, cache: umbod-release}
           - {name: frontend, image: ghcr.io/computerlovetech/umbod-frontend, context: umbod/frontend, file: umbod/frontend/Dockerfile, cache: umbod-frontend-release}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v6
       - uses: docker/setup-qemu-action@v4
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@v1
+      - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v3
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
-      - uses: useblacksmith/build-push-action@v2
+      - uses: docker/build-push-action@v7.1.0
         with:
+          cache-from: type=gha,scope=${{ matrix.cache }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           platforms: linux/amd64,linux/arm64
@@ -563,12 +564,11 @@ jobs:
         github.ref == 'refs/heads/main' &&
         github.repository == 'computerlovetech/umbod'
       }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       packages: write
     steps:
-      - name: Setup Blacksmith Builder
-        uses: useblacksmith/setup-docker-builder@v1
+      - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v3
         with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
       - name: Promote and verify image manifests
