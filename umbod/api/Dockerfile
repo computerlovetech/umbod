@@ -42,7 +42,10 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 FROM golang:1.27-alpine AS gosu-builder
-RUN CGO_ENABLED=0 go install -trimpath github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4
+WORKDIR /build/gosu
+RUN go mod init umbod.local/gosu-builder \
+    && go mod edit -require=github.com/tianon/gosu@v0.0.0-20261025094355-29b939aa5bd4 -require=golang.org/x/sys@v0.44.0 \
+    && CGO_ENABLED=0 go build -mod=mod -trimpath -o /go/bin/gosu github.com/tianon/gosu
 
 FROM python:3.14-slim AS python-runtime
 RUN python -m pip uninstall --yes pip \
