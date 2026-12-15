@@ -1,5 +1,6 @@
 from tests.support.application_failures import CapturingApplicationFailures
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
+from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import CapturedCapabilityPermissions
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores, create_downstream_discovery_runtime
 from umbod.mcp.signals import SignalToolExecutionPipelineFactory
 from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_signals
@@ -146,7 +147,7 @@ async def create_ownership(invocation_policy: ConnectorInvocationPolicy) -> Owne
     provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(), reserved_tool_names=frozenset(),
         definitions=stores.definitions, credentials=stores.credentials,
         catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations,
-        client_factory=factory, permission_policy=permissions,
+        client_factory=factory, execution_permissions=CapturedCapabilityPermissions(permissions),
         connector_scope="",
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, invocation_policy),

@@ -23,17 +23,17 @@ from umbod.mcp.auth.caller import authentication_provenance_for_token
 from umbod.mcp.auth.scoped_token import resolve_mcp_groups
 
 
-class ToolMembershipRules(Protocol):
+class CapabilityMembershipRules(Protocol):
     async def capture_in_session(
         self, session: ReadSession
     ) -> GroupMembershipResolver: ...
 
 
-class PersistedToolAuthority:
+class PersistedCapabilityAuthority:
     def __init__(
         self,
         server: FastMCP,
-        memberships: ToolMembershipRules,
+        memberships: CapabilityMembershipRules,
         claim_fields: Sequence[str],
     ) -> None:
         self._server = server
@@ -91,8 +91,8 @@ class PersistedToolAuthority:
         return ()
 
 
-class PersistedNativeToolPermissions:
-    def __init__(self, database: Database, authority: PersistedToolAuthority) -> None:
+class PersistedCapabilityPermissions:
+    def __init__(self, database: Database, authority: PersistedCapabilityAuthority) -> None:
         self._database = database
         self._authority = authority
 
@@ -103,7 +103,10 @@ class PersistedNativeToolPermissions:
         ref = ConnectorCapabilityRef(
             identity.connector_id, identity.capability_kind, identity.capability_key
         )
-        async with self._database.read_session() as session:
-            return await self._authority.allows(
-                session, token, ref, allow_connector_grant=False
-            )
+        try:
+            async with self._database.read_session() as session:
+                return await self._authority.allows(
+                    session, token, ref, allow_connector_grant=False
+                )
+        except Exception:
+            return False

@@ -8,6 +8,7 @@ from umbod.proxies import Model as ConnectorConfigurationModel
 from umbod.proxies import is_pydantic_model_class
 
 from umbod.core.activation import ActivationStore
+from umbod.core.capabilities import CapabilityPermissionPolicy
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.publishing import (
     ConnectorPublishStateChangeSource,
@@ -29,6 +30,7 @@ class ConnectorPromptRegistrationOptions(Model):
     connector_configuration_store: SkipValidation[ConnectorCurrentConfigurationStore | None]
     connector_publishing_store: SkipValidation[ConnectorPublishingStore | None]
     activation_store: SkipValidation[ActivationStore | None]
+    execution_permissions: SkipValidation[CapabilityPermissionPolicy]
     connector_prompt_mappings: SkipValidation[Sequence[ConnectorPromptMapping] | None]
 
 
@@ -50,6 +52,7 @@ async def register_connector_prompts(
             ConnectorPublishingStore, options.connector_publishing_store
         ),
         activation_store=cast(ActivationStore, options.activation_store),
+        execution_permissions=options.execution_permissions,
         connector_prompt_mappings=cast(
             Sequence[ConnectorPromptMapping], options.connector_prompt_mappings
         ),

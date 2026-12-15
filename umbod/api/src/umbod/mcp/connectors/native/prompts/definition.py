@@ -17,9 +17,10 @@ class FastMcpConnectorPromptRegistrar:
         self,
         mcp: FastMCP,
         mapping: ConnectorPromptMapping,
+        operation: Callable[..., Any],
     ) -> None:
-        def connector_prompt(**arguments: Any) -> Any:
-            return mapping.operation(**arguments)
+        async def connector_prompt(**arguments: Any) -> Any:
+            return await operation(**arguments)
 
         connector_prompt.__signature__ = connector_prompt_signature(mapping.operation)
         connector_prompt.__annotations__ = connector_prompt_annotations(

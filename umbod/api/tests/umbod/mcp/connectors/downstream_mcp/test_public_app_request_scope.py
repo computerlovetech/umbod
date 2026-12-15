@@ -11,6 +11,9 @@ from umbod.core.agent_behaviour import PublishConfiguration, create_agent_behavi
 from umbod.core.activation import CapabilityRef, create_capability_activation_store
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
 from umbod.core.persistence import Database
+from tests.support.connector_permissions import permission_grants
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.factories import create_group_permission_store
 from tests.persistence_runtime import prepared_inmemory_runtime
 import asyncio
 import json
@@ -189,6 +192,15 @@ class ExecutionRecorder:
         return {'executed': True}
 
 
+async def _grant_search(context: PublicAppRuntimeContext, group: str) -> None:
+    store = await create_group_permission_store(context.persistence_runtime.database)
+    await store.update_group_permissions(permission_grants(
+        group, (CONNECTOR_ID,), (ConnectorCapabilityRef(CONNECTOR_ID, "tool", "search_tools"),),
+    ))
+    context.group_permission_runtime_state.grant_connector(group, CONNECTOR_ID)
+    context.group_permission_runtime_state.grant_tool(group, CONNECTOR_ID, 'search_tools')
+
+
 class DownstreamApprovalHarness:
 
     def __init__(self, context: PublicAppRuntimeContext, mutation_adapter: DatabaseConnectorToolConfigurationMutationAdapter, ask_revision: int, recorder: ExecutionRecorder) -> None:
@@ -239,9 +251,7 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
     harness = DownstreamApprovalHarness(context, mutation_adapter, ask_result.policies[0].revision, recorder)
-    for group in ('test', settings.mcp.test_user_group):
-        context.group_permission_runtime_state.grant_connector(group, CONNECTOR_ID)
-        context.group_permission_runtime_state.grant_tool(group, CONNECTOR_ID, 'search_tools')
+    await _grant_search(context, settings.mcp.test_user_group)
     token = auth_context_var.set(AuthenticatedUser(AccessToken(token=settings.mcp.test_bearer_token, client_id='acceptance-user', scopes=[], claims={'sub': 'acceptance-user', 'groups': [settings.mcp.test_user_group]})))
     yield harness
     auth_context_var.reset(token)
@@ -288,8 +298,7 @@ async def test_separate_runtime_contexts_keep_injected_execution_factories_isola
             ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
             context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
             contexts.append(context)
-            context.group_permission_runtime_state.grant_connector(settings.mcp.test_user_group, CONNECTOR_ID)
-            context.group_permission_runtime_state.grant_tool(settings.mcp.test_user_group, CONNECTOR_ID, 'search_tools')
+            await _grant_search(context, settings.mcp.test_user_group)
         token = auth_context_var.set(AuthenticatedUser(AccessToken(token=settings.mcp.test_bearer_token, client_id='isolation-user', scopes=[], claims={'sub': 'isolation-user', 'groups': [settings.mcp.test_user_group]})))
         try:
             for context, expected_counts in ((contexts[0], (1, 0)), (contexts[1], (1, 1)), (contexts[0], (2, 1))):

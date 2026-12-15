@@ -1,17 +1,16 @@
 from dataclasses import dataclass
+from functools import partial
+from inspect import signature
 
 import pytest
 
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from tests.support.activation import InMemoryActivationStore
-from umbod.mcp.connectors.native.prompts.eligibility import (
-    ConnectorPromptEligibilityContext,
-    is_connector_prompt_eligible,
+from umbod.core.capabilities import (
+    CapabilityIdentity, CapabilityKind, ConnectorStoreCapabilityActivation,
+    UnrestrictedCapabilityPermissionPolicy,
 )
-from umbod.mcp.connectors.native.resources.eligibility import (
-    ConnectorResourceEligibilityContext,
-    is_connector_resource_eligible,
-)
+from umbod.mcp.connectors.native.availability import NativeCapabilityAccess
 from umbod.proxies import Model
 
 
@@ -35,69 +34,43 @@ class StubConfigurationStore:
         return self.configuration
 
 
+@pytest.mark.parametrize(("kind", "key"), [
+    ("prompt", "forecast_prompt"), ("resource_template", "data://weather/{city}"),
+])
 @pytest.mark.asyncio
-async def test_native_prompt_eligibility_requires_activation() -> None:
+async def test_native_discovery_and_execution_require_activation(kind: CapabilityKind, key: str) -> None:
     activations = InMemoryActivationStore()
-    context = ConnectorPromptEligibilityContext(
-        schemas={"weather": ConfigModel},
-        connector_configuration_store=StubConfigurationStore(ConfigModel(token="secret")),
-        connector_publishing_store=StubPublishingStore(True),
-        activation_store=activations,
+    activation = ConnectorStoreCapabilityActivation("native", activations)
+    access = NativeCapabilityAccess(
+        {"weather": ConfigModel}, StubConfigurationStore(ConfigModel(token="secret")),
+        StubPublishingStore(True), activation, activation, UnrestrictedCapabilityPermissionPolicy(),
     )
-    assert (
-        await is_connector_prompt_eligible(
-            connector_id="weather", prompt_name="forecast_prompt", context=context
-        )
-        is False
+    identity = CapabilityIdentity(
+        connector_kind="native", connector_id="weather", capability_kind=kind, capability_key=key,
     )
-    await activations.set_status(
-        CapabilityRef(
-            connector_kind="native",
-            connector_id="weather",
-            capability_kind="prompt",
-            capability_key="forecast_prompt",
-        ),
-        ActivationStatus.ENABLED,
-    )
-    assert (
-        await is_connector_prompt_eligible(
-            connector_id="weather", prompt_name="forecast_prompt", context=context
-        )
-        is True
-    )
+    assert not await access.discovery.is_available(identity)
+    assert not await access.execution.is_available(identity)
+    await activations.set_status(CapabilityRef("native", "weather", kind, key), ActivationStatus.ENABLED)
+    assert await access.discovery.is_available(identity)
+    assert await access.execution.is_available(identity)
 
 
 @pytest.mark.asyncio
-async def test_native_resource_eligibility_requires_activation() -> None:
+async def test_guard_preserves_partial_operation_signature() -> None:
+    def forecast(prefix: str, city: str) -> str:
+        return prefix + city
+
     activations = InMemoryActivationStore()
-    context = ConnectorResourceEligibilityContext(
-        schemas={"weather": ConfigModel},
-        connector_configuration_store=StubConfigurationStore(ConfigModel(token="secret")),
-        connector_publishing_store=StubPublishingStore(True),
-        activation_store=activations,
+    activation = ConnectorStoreCapabilityActivation("native", activations)
+    access = NativeCapabilityAccess(
+        {"weather": ConfigModel}, StubConfigurationStore(ConfigModel(token="secret")),
+        StubPublishingStore(True), activation, activation, UnrestrictedCapabilityPermissionPolicy(),
     )
-    assert (
-        await is_connector_resource_eligible(
-            connector_id="weather",
-            uri_template="data://weather/{city}",
-            context=context,
-        )
-        is False
+    identity = CapabilityIdentity(
+        connector_kind="native", connector_id="weather", capability_kind="prompt", capability_key="forecast",
     )
-    await activations.set_status(
-        CapabilityRef(
-            connector_kind="native",
-            connector_id="weather",
-            capability_kind="resource_template",
-            capability_key="data://weather/{city}",
-        ),
-        ActivationStatus.ENABLED,
-    )
-    assert (
-        await is_connector_resource_eligible(
-            connector_id="weather",
-            uri_template="data://weather/{city}",
-            context=context,
-        )
-        is True
-    )
+    await activations.set_status(CapabilityRef("native", "weather", "prompt", "forecast"), ActivationStatus.ENABLED)
+    operation = partial(forecast, "City: ")
+    guarded = access.guarded(identity, operation)
+    assert signature(guarded) == signature(operation)
+    assert await guarded(city="Oslo") == "City: Oslo"

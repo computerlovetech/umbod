@@ -43,7 +43,6 @@ from umbod.core.activation import (
     create_capability_activation_store,
 )
 from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
-from umbod.mcp.messaging import RuntimeProjectionSynchronizer
 from umbod.mcp.public_app import build_starlette_app_with_shared_persistence, create_runtime_context
 from umbod.mcp.runtime_options import ConnectorRuntimeSourceStores
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
@@ -300,14 +299,6 @@ async def _revoke_echo_permission(context: PublicAppRuntimeContext) -> None:
     ))
 
 
-@pytest.fixture
-def paused_event_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def pause(_synchronizer: RuntimeProjectionSynchronizer) -> None:
-        await asyncio.Future[None]()
-
-    monkeypatch.setattr(RuntimeProjectionSynchronizer, 'run', pause)
-
-
 @pytest.mark.usefixtures('paused_event_delivery')
 @pytest.mark.parametrize('change', ['activation', 'permission'])
 @pytest.mark.parametrize(('mode', 'tool', 'arguments'), [
@@ -429,6 +420,38 @@ async def test_admin_changes_observed_ask_policy_to_direct_without_further_elici
     assert direct_response.json()['tools'][0]['policy_revision'] == 2
     assert direct_result.is_error is False
     assert direct_result.structured_content == {'message': 'direct next'}
+
+@pytest.mark.usefixtures('paused_event_delivery')
+@pytest.mark.parametrize('change', ['activation', 'permission'])
+@pytest.mark.parametrize(('kind', 'key'), [
+    ('prompt', 'repeat_message'), ('resource_template', 'echo://messages/{message}'),
+])
+@pytest.mark.asyncio
+async def test_retained_native_capabilities_recheck_access(
+    runtime_resources: AsyncExitStack, change: str,
+    kind: Literal['prompt', 'resource_template'], key: str,
+) -> None:
+    app, token, context, _publishing_store = await _build_public_app(runtime_resources)
+    async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
+        if change == 'activation':
+            await context.mcp.capability_activation_store.set_status(
+                CapabilityRef('native', 'echo', kind, key), ActivationStatus.DISABLED,
+            )
+        else:
+            store = await create_group_permission_store(context.persistence_runtime.database)
+            await store.update_group_permissions(UpdateGroupPermissionsRequest(
+                group_id='agents', connectors=(),
+                capabilities=(CapabilityPermissionUpdate(ConnectorCapabilityRef('echo', kind, key), 'disabled'),),
+            ))
+        if kind == 'prompt':
+            assert 'echo_repeat_message' in {prompt.name for prompt in await client.list_prompts()}
+            with pytest.raises(MCPError, match='Connector invocation denied'):
+                await client.get_prompt('echo_repeat_message', {'message': 'stale'})
+        else:
+            assert key in {entry.uri_template for entry in await client.list_resource_templates()}
+            with pytest.raises(MCPError, match='Connector invocation denied'):
+                await client.read_resource('echo://messages/stale')
+
 
 @pytest.mark.asyncio
 async def test_authenticated_agent_discovers_and_uses_prompt_and_resource_over_http(runtime_resources: AsyncExitStack) -> None:

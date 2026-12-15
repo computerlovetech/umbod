@@ -16,7 +16,7 @@ from umbod.infrastructure import create_personal_mcp_transport, oauth_token_prov
 from umbod.core.connectors.downstream_mcp.management import utc_clock
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime, PersonalToolRuntime
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
-from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime, PersonalDiscoveryMiddleware, PersonalToolReservationMiddleware, personal_tool_permission_check
+from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, McpPersonalToolRuntime, PersonalExecutionCaller, PersonalDiscoveryMiddleware, PersonalToolReservationMiddleware, personal_tool_permission_check
 
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
@@ -69,7 +69,7 @@ from umbod.mcp.portable_drafts import PortableDraftValidationRuntime
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.connectors.portable.execution import PortableToolExecution, PortableToolRuntimePool
 from umbod.mcp.connectors.portable.permissions import CachedPortableToolAuthority
-from umbod.mcp.auth.tool_permissions import PersistedNativeToolPermissions, PersistedToolAuthority
+from umbod.mcp.auth.capability_permissions import PersistedCapabilityPermissions, PersistedCapabilityAuthority
 from umbod.core.capabilities import (
     CapabilityPermissionPolicy, ConnectorStoreCapabilityActivation, UnrestrictedCapabilityPermissionPolicy,
 )
@@ -241,19 +241,19 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
         allow_local=settings.admin_authentication.environment != 'production',
         reporting_enabled_by_default=settings.mcp.packaged_local_mode,
     )
-    tool_authority = PersistedToolAuthority(
+    capability_authority = PersistedCapabilityAuthority(
         mcp, membership_source,
         group_permission_runtime_state.group_claim_fields if group_permission_runtime_state is not None else (settings.mcp.permission_group_claim,),
     )
-    native_permissions = (
-        PersistedNativeToolPermissions(persistence_runtime.database, tool_authority)
+    execution_permissions = (
+        PersistedCapabilityPermissions(persistence_runtime.database, capability_authority)
         if group_permission_runtime_state is not None or auth_provider is not None or settings.mcp.auth_mode != "none"
         else UnrestrictedCapabilityPermissionPolicy()
     )
-    await _register_connector_capabilities(mcp, runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, settings.mcp.connector_tool_exposure_mode, settings.mcp.connector_code_execution_timeout_seconds, settings.mcp.maximum_uploaded_file_bytes, execution_permissions=native_permissions, reserved_tool_names=reserved_builtin_names)
+    await _register_connector_capabilities(mcp, runtime, connector_tool_runtime_state_store, signals, mcp.execution_pipelines, settings.mcp.connector_tool_exposure_mode, settings.mcp.connector_code_execution_timeout_seconds, settings.mcp.maximum_uploaded_file_bytes, execution_permissions=execution_permissions, reserved_tool_names=reserved_builtin_names)
     shared_downstream_permissions = GroupDownstreamToolPermissionPolicy(group_permission_runtime_state, mcp) if group_permission_runtime_state is not None else UnrestrictedDownstreamToolPermissionPolicy()
     downstream_permission_policy = InstanceAwareDownstreamToolPermissionPolicy(mcp, shared_downstream_permissions)
-    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=reserved_builtin_names)
+    await _register_downstream_mcp_provider(mcp, settings, downstream_permission_policy, execution_permissions, membership_source, persistence_runtime.database, invocation_policy, runtime, downstream_client_factory=downstream_client_factory, application_failures=telemetry.application_failures, ciphers=ciphers, reserved_tool_names=reserved_builtin_names)
     if portable_pool is not None and group_permission_runtime_state is not None:
         portable_caller = PortableRequestCaller(mcp)
         portable_visibility = PortableToolVisibility(portable_caller, CachedPortableToolAuthority(mcp, group_permission_runtime_state), portable_pool)
@@ -262,7 +262,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
             bearer_encryption_available=ciphers.bearer_encryption_available,
         )
         portable_execution = PortableToolExecution(
-            persistence_runtime.database, tool_authority, portable_pool, portable_caller,
+            persistence_runtime.database, capability_authority, portable_pool, portable_caller,
             mcp.execution_pipelines, portable_http_authentication, oauth_token_provider(),
         )
         portable_provider = ManagedPortableToolProvider(
@@ -299,7 +299,7 @@ def _unrestricted_shared_capability(_context: AuthContext) -> bool:
     return True
 
 
-async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
+async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettings, permission_policy: DownstreamToolPermissionPolicySource, execution_permissions: CapabilityPermissionPolicy, membership_source: ConfiguredGroupMembershipSource, database: Database, invocation_policy: ConnectorInvocationPolicy, *native_runtimes: ConnectorRuntime, downstream_client_factory: DownstreamClientFactory, application_failures: SignalPublisher[ApplicationFailure], ciphers: ConnectorCiphers, reserved_tool_names: frozenset[str]) -> None:
     infrastructure_settings = downstream_mcp_infrastructure_settings_from_app_config(settings)
     stores = await create_downstream_mcp_stores(
         ciphers.downstream_mcp, database,
@@ -322,10 +322,10 @@ async def _register_downstream_mcp_provider(mcp: FastMCP, settings: MCPAppSettin
     if settings.personal_connections.enabled and settings.personal_connections.oauth_enabled:
         personal_transport = create_personal_mcp_transport(require_public_ip=settings.mcp.require_public_ip)
         personal_runtime = McpPersonalToolRuntime(
-            callers, stores.personal_tool_access, stores.personal_runtime_credentials,
+            PersonalExecutionCaller(callers, membership_source), stores.personal_tool_access, stores.personal_runtime_credentials,
             personal_transport, utc_clock, settings.endpoints.site_base_url,
         )
-    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_runtime=personal_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=downstream_client_factory, permission_policy=permission_policy, connector_scope='', signals=mcp.invocation_signals, execution_pipelines=mcp.execution_pipelines, reserved_tool_names=reserved_tool_names)
+    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_runtime=personal_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=downstream_client_factory, execution_permissions=execution_permissions, connector_scope='', signals=mcp.invocation_signals, execution_pipelines=mcp.execution_pipelines, reserved_tool_names=reserved_tool_names)
     mcp.invocation_signals.tool_inventory_observed.send(shared_tool_inventory(discovery_runtime.capture().records))
     mcp.downstream_mcp_tool_provider = provider
     mcp.middleware.insert(0, PersonalDiscoveryMiddleware(provider))
@@ -358,7 +358,7 @@ async def _register_connector_capabilities(mcp: FastMCP, runtime: ConnectorRunti
         execution_activation=ConnectorStoreCapabilityActivation("native", mcp.capability_activation_store),
         execution_permissions=execution_permissions,
         connector_registrations=runtime.connector_registrations, connector_configuration_store=runtime.connector_configuration_store, connector_publishing_store=runtime.connector_publishing_store, connector_tool_mappings=runtime.connector_tool_mappings, capability_description_overrides=mcp.capability_description_overrides, connector_tool_runtime_state_store=connector_tool_runtime_state_store, signals=signals, execution_pipelines=execution_pipelines, connector_tool_exposure_mode=connector_tool_exposure_mode, connector_code_execution_timeout_seconds=connector_code_execution_timeout_seconds, maximum_uploaded_file_bytes=maximum_uploaded_file_bytes)
-    connector_options = {'connector_registrations': runtime.connector_registrations, 'connector_configuration_store': runtime.connector_configuration_store, 'connector_publishing_store': runtime.connector_publishing_store, 'activation_store': mcp.capability_activation_store}
+    connector_options = {'connector_registrations': runtime.connector_registrations, 'connector_configuration_store': runtime.connector_configuration_store, 'connector_publishing_store': runtime.connector_publishing_store, 'activation_store': mcp.capability_activation_store, 'execution_permissions': execution_permissions}
     await register_connector_prompts(mcp, ConnectorPromptRegistrationOptions(**connector_options, connector_prompt_mappings=runtime.connector_prompt_mappings))
     await register_connector_resources(mcp, ConnectorResourceRegistrationOptions(**connector_options, connector_resource_mappings=runtime.connector_resource_mappings))
 

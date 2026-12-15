@@ -10,6 +10,7 @@ from umbod.proxies import Model
 
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.invocation import ConnectorInvocationDenied
+from umbod.mcp.connectors.native.availability import NativeCapabilityAccess
 from umbod.core.capabilities.descriptions import (
     ConnectorCapabilityDescriptionOverrideStore,
 )
@@ -19,17 +20,13 @@ from umbod.core.publishing import (
 )
 from umbod.core.capabilities import (
     CapabilityActivation,
-    CapabilityAvailability,
     CapabilityPermissionPolicy,
     CapabilityIdentity,
-    ConnectorStoreCapabilityPublication,
-    UnrestrictedCapabilityPermissionPolicy,
 )
 from umbod.core.connectors.native.capabilities import (
     ConnectorToolRuntimeStateReader,
     NativeCapabilityActivation,
     NativeCapabilityCatalog,
-    NativeCapabilityReadiness,
 )
 from umbod.core.connectors.native.runtime.tools import ConnectorToolMapping
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
@@ -129,25 +126,21 @@ class _RegistryState:
 def _create_native_runtime(
     configuration: _NativeRuntimeConfiguration,
 ) -> NativeCapabilityRuntime:
-    publication = ConnectorStoreCapabilityPublication("native", configuration.publishing_store)
-    readiness = NativeCapabilityReadiness(configuration.schemas, configuration.configuration_store)
-    discovery = CapabilityAvailability(
-        publication, NativeCapabilityActivation(configuration.runtime_state_store),
-        readiness, UnrestrictedCapabilityPermissionPolicy(),
-    )
-    execution = CapabilityAvailability(
-        publication, configuration.execution_activation, readiness, configuration.execution_permissions,
+    access = NativeCapabilityAccess(
+        configuration.schemas, configuration.configuration_store, configuration.publishing_store,
+        NativeCapabilityActivation(configuration.runtime_state_store),
+        configuration.execution_activation, configuration.execution_permissions,
     )
 
     async def admit_execution(identity: CapabilityIdentity) -> None:
         tool_ref = ConnectorToolRef(identity.connector_id, identity.capability_key)
         try:
-            scope = configuration.execution_authorization_scope()
-            if scope.allows(tool_ref) and await execution.is_available(identity):
-                return
+            allowed = configuration.execution_authorization_scope().allows(tool_ref)
         except Exception:
             raise ConnectorInvocationDenied("Connector invocation denied") from None
-        raise ConnectorInvocationDenied("Connector invocation denied")
+        if not allowed:
+            raise ConnectorInvocationDenied("Connector invocation denied")
+        await access.admit(identity)
 
     invoker_factory = create_connector_tool_invoker_factory(
         ConnectorToolInvokerDependencies(
@@ -159,7 +152,7 @@ def _create_native_runtime(
     )
     return NativeCapabilityRuntime(
         NativeCapabilityCatalog.from_mappings(configuration.mappings),
-        discovery,
+        access.discovery,
         invoker_factory,
         admit_execution,
     )

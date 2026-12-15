@@ -23,6 +23,7 @@ from starlette.applications import Starlette
 from umbod.config import AppConfig, McpConfig
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, ProbeCapabilities, ScriptedDownstreamMcpProbe
 from umbod.core.permissions import ConnectorToolRef
+from umbod.core.permissions.domain import CapabilityPermissionUpdate, UpdateGroupPermissionsRequest
 from tests.mcp_fixtures import empty_connector_plugins
 from tests.support.connector_permissions import permission_grants
 from umbod.mcp import public_app
@@ -169,6 +170,39 @@ async def test_downstream_validation_failure_reaches_the_public_mcp_client(runti
     assert result.meta['example.test/validation'] == {'retryable': True}
     assert 'Deterministic_downstream_lookup_record' in tools_after_failure
     assert journey.downstream.invocations == [{'record_id': 7}]
+
+@pytest.mark.usefixtures('paused_event_delivery')
+@pytest.mark.asyncio
+async def test_downstream_grant_revoked_during_approval_blocks_dispatch(
+    runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    journey = await _build_journey(tmp_path, monkeypatch, runtime_resources)
+    policy = await journey.admin.put(
+        f'/api/admin/connectors/mcp/{journey.connector_id}/tools/activation',
+        json={'tools': [{'tool_id': TOOL_NAME, 'invocation_mode': 'ask', 'expected_policy_revision': 0}]},
+    )
+    assert policy.status_code == 200
+    approvals: list[str] = []
+
+    async def revoke_and_approve(message: str, *_args: object) -> dict[str, bool]:
+        store = await create_group_permission_store(journey.context.persistence_runtime.database)
+        ref = ConnectorToolRef(journey.connector_id, TOOL_NAME).as_capability()
+        await store.update_group_permissions(UpdateGroupPermissionsRequest(
+            group_id='engineering', connectors=(), capabilities=(CapabilityPermissionUpdate(ref, 'disabled'),),
+        ))
+        approvals.append(message)
+        return {'value': True}
+
+    async with journey.app.router.lifespan_context(journey.app):
+        journey.grant_permissions()
+        async with Client(journey.transport(), elicitation_handler=revoke_and_approve) as client:
+            result = await client.call_tool(
+                'Deterministic_downstream_lookup_record', {'record_id': 7}, raise_on_error=False,
+            )
+    assert len(approvals) == 1
+    assert result.is_error
+    assert journey.downstream.invocations == []
+
 
 @pytest.mark.parametrize('approved', [False, True], ids=['rejected', 'accepted'])
 @pytest.mark.asyncio

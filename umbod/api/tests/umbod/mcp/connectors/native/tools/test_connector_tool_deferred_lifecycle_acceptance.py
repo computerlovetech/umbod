@@ -29,7 +29,7 @@ async def test_deferred_mode_leaves_connector_prompts_and_resources_independentl
     await _configure(runtime, "knowledge_base")
     await _publish(runtime, "knowledge_base")
     settings = MCPAppSettings(
-        mcp=MCPSettings(connector_tool_exposure_mode="deferred", _env_file=None),
+        mcp=MCPSettings(connector_tool_exposure_mode="deferred", auth_mode="none", _env_file=None),
         _env_file=None,
     )
     mcp = await build_test_mcp(settings, connector_runtime=runtime)

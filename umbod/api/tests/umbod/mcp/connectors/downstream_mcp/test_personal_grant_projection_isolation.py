@@ -34,6 +34,7 @@ from tests.umbod.mcp.connectors.downstream_mcp.test_personal_execution_pipeline 
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_oauth_guards import (
     RejectingDownstreamFactory,
 )
+from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import CapturedCapabilityPermissions
 from umbod.core.capabilities.descriptions import (
     SystemConnectorCapabilityDescriptionOverrideStore,
 )
@@ -200,7 +201,7 @@ async def projected_provider(
         publishing=stores.publishing,
         activations=stores.activations,
         client_factory=RejectingDownstreamFactory(),
-        permission_policy=policy,
+        execution_permissions=CapturedCapabilityPermissions(policy),
         connector_scope="",
         signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(

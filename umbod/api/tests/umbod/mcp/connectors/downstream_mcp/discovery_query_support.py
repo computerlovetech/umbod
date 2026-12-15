@@ -1,4 +1,5 @@
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
+from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoveryStores, create_downstream_discovery_runtime
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -16,7 +17,7 @@ from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, UnrestrictedDownstreamToolPermissionPolicy
+from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider
 from umbod.mcp.connectors.downstream_mcp.ports import DownstreamClientFactory
 from tests.support import InMemoryMcpMetricsRecorder
 from tests.support.application_failures import CapturingApplicationFailures
@@ -57,7 +58,7 @@ async def discovery_query_case(tool_count: int) -> DiscoveryQueryCase:
     signals = invocation_signals(InMemoryMcpMetricsRecorder())
     discovery_runtime = create_downstream_discovery_runtime(DownstreamDiscoveryStores(definitions=counted_definitions, credentials=counted_credentials, catalogs=counted_catalogs, publishing=counted_publishing, activations=activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), CapturingApplicationFailures())
     await discovery_runtime.reconcile()
-    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), definitions=counted_definitions, credentials=counted_credentials, catalogs=counted_catalogs, publishing=counted_publishing, activations=activations, client_factory=clients, permission_policy=UnrestrictedDownstreamToolPermissionPolicy(), connector_scope="", signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), personal_runtime=DisabledPersonalToolRuntime(), reserved_tool_names=frozenset())
+    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), definitions=counted_definitions, credentials=counted_credentials, catalogs=counted_catalogs, publishing=counted_publishing, activations=activations, client_factory=clients, execution_permissions=UnrestrictedCapabilityPermissionPolicy(), connector_scope="", signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), personal_runtime=DisabledPersonalToolRuntime(), reserved_tool_names=frozenset())
     for store in (counted_definitions, counted_catalogs, counted_credentials, counted_publishing):
         store.reset_mock()
     return DiscoveryQueryCase(provider, counted_definitions, counted_catalogs, counted_credentials, counted_publishing, clients, discovery_runtime)

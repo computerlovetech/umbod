@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from tests.support.activation import InMemoryActivationStore
 from umbod.mcp.connectors.native.resources.registry import RuntimeConnectorResourceRegistry
 from umbod.proxies import Model
@@ -82,6 +83,7 @@ async def test_resource_registry_reconcile_connector_registers_and_removes_by_ac
         connector_configuration_store=StubConfigurationStore(ConfigModel(token="secret")),
         connector_publishing_store=StubPublishingStore(True),
         activation_store=activations,
+        execution_permissions=UnrestrictedCapabilityPermissionPolicy(),
         connector_resource_mappings=[mapping],
     )
 

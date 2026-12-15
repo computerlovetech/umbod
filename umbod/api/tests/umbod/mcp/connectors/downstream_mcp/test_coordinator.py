@@ -1,6 +1,7 @@
 from psycopg_pool import PoolTimeout
 
 from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import empty_personal_discovery
+from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.capabilities.tools.names import PublicToolIdentity
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorUnitOfWorkService, no_downstream_connector_mutation_fault, utc_clock
@@ -28,7 +29,7 @@ from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionList,
 from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
 from umbod.mcp.connectors.native.tools import install_tool_list_changed_notifier
 from umbod.core.connectors.downstream_mcp.personal.tools import DisabledPersonalToolRuntime
-from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, UnrestrictedDownstreamToolPermissionPolicy
+from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider
 from umbod.mcp.connectors.downstream_mcp.capability_notifications import CapabilityListChangeNotifier, NativeCapabilityProjection
 from umbod.mcp.connectors.downstream_mcp.coordinator import DownstreamDiscoveryAdapters, DownstreamDiscoveryCoordinator, DownstreamDiscoveryCoordinatorOptions, DownstreamDiscoveryStores, create_downstream_discovery_coordinator
 from tests.support import InMemoryMcpMetricsRecorder
@@ -496,7 +497,7 @@ async def test_catalog_reconciliation_notifies_connected_session_and_updates_exp
 
     discovery_runtime = create_downstream_discovery_runtime(RuntimeDiscoveryStores(definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, descriptions=SystemConnectorCapabilityDescriptionOverrideStore()), fixture.application_failures)
     await discovery_runtime.reconcile()
-    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(), definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, client_factory=InMemoryClientFactory(downstream), permission_policy=UnrestrictedDownstreamToolPermissionPolicy(), connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), reserved_tool_names=frozenset())
+    provider = ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=empty_personal_discovery(discovery_runtime), personal_runtime=DisabledPersonalToolRuntime(), definitions=fixture.definitions, credentials=fixture.credentials, catalogs=fixture.catalogs, publishing=fixture.publishing, activations=fixture.activations, client_factory=InMemoryClientFactory(downstream), execution_permissions=UnrestrictedCapabilityPermissionPolicy(), connector_scope='', signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, PermitAllConnectorInvocationPolicy()), reserved_tool_names=frozenset())
     public.add_provider(provider)
     coordinator = fixture.build_coordinator(provider, notifier, 2, 10)
     fixture.discovery.results['weather'].append(_success('weather', 'alerts'))

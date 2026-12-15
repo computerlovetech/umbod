@@ -6,7 +6,6 @@ from umbod.mcp.connectors.downstream_mcp.resource_access import AccessCheckedTem
 
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
 from umbod.mcp.connector_scope import _REQUEST_CONNECTOR_SCOPE as _REQUEST_CONNECTOR_SCOPE
 from umbod.mcp.connector_scope import current_request_connector_scope
 from umbod.mcp.connector_scope import reset_request_connector_scope as reset_request_connector_scope
@@ -31,9 +30,8 @@ from mcp.types import Prompt as McpPrompt, Resource as McpResource, ResourceTemp
 from umbod.core.capabilities import (
     CapabilityAvailability,
     CapabilityIdentity,
-    CapabilityNotFoundError,
+    CatalogCapabilityReadiness,
     CapabilityPermissionPolicy,
-    CapabilityReadiness,
     ConnectorStoreCapabilityActivation,
     ConnectorStoreCapabilityPublication,
 )
@@ -41,11 +39,9 @@ from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNameConflictError, mangle_public_tool_name, validate_unique_public_tool_names
 from umbod.core.activation import ActivationStore
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamCapabilityRecord, StoreBackedDownstreamCapabilityCatalog
-from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredTool, uses_personal_oauth
-from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionFound, ConnectorDefinitionStore, ConnectorIdQuery, CredentialFound, EncryptedCredentialStore, ToolCatalogFound, ToolCatalogStore
-from umbod.core.connectors.downstream_mcp.probe import DiscoverDownstreamTools
-from umbod.core.connectors.downstream_mcp.runtime import DownstreamRuntimeResolver, DownstreamRuntimeUnavailable, SharedDownstreamRuntimeResolver
-from umbod.mcp.connectors.downstream_mcp.permissions import DownstreamToolPermissionPolicy, DownstreamToolPermissionPolicySource
+from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredTool
+from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, EncryptedCredentialStore, ToolCatalogFound, ToolCatalogStore
+from umbod.core.connectors.downstream_mcp.runtime import DownstreamRuntimeUnavailable, SharedDownstreamRuntimeResolver
 from umbod.mcp.connectors.native.tools import (
     ConnectorToolSearchCandidate,
 )
@@ -77,68 +73,18 @@ class NativeCapabilityProviderView(Provider):
     async def _list_prompts(self) -> Sequence[Prompt]:
         return await self._provider.list_prompts()
 
-class ConnectorStoreService:
-
-    def __init__(self, definitions: ConnectorDefinitionStore, credentials: EncryptedCredentialStore, catalogs: ToolCatalogStore, publishing: ConnectorPublishingStore, activations: ActivationStore) -> None:
-        self.definitions = definitions
-        self.credentials = credentials
-        self.catalogs = catalogs
-        self.publishing = publishing
-        self.activations = activations
-
-    async def prepare(self, connector_id: str) -> DiscoverDownstreamTools | None:
-        query = ConnectorIdQuery(connector_id=connector_id)
-        definition = await self.definitions.get(query)
-        if not isinstance(definition, ConnectorDefinitionFound) or uses_personal_oauth(definition.definition):
-            return None
-        credential = await self.credentials.get(query)
-        if not isinstance(credential, CredentialFound):
-            return None
-        return DiscoverDownstreamTools(definition=definition.definition, credential=credential.credential)
-
-class _DownstreamCapabilityReadiness(CapabilityReadiness):
-
-    def __init__(self, stores: ConnectorStoreService, capabilities: StoreBackedDownstreamCapabilityCatalog) -> None:
-        self._stores = stores
-        self._capabilities = capabilities
-
-    async def is_ready(self, identity: CapabilityIdentity) -> bool:
-        if not await self._stores.prepare(identity.connector_id):
-            return False
-        try:
-            await self._capabilities.resolve(identity)
-        except CapabilityNotFoundError:
-            return False
-        return True
-
-class _DownstreamCapabilityPermissions(CapabilityPermissionPolicy):
-
-    def __init__(self, policy: DownstreamToolPermissionPolicy) -> None:
-        self._policy = policy
-
-    async def allows(self, identity: CapabilityIdentity) -> bool:
-        return self._policy.allows_capability(
-            identity.connector_id, identity.capability_kind, identity.capability_key
-        )
-
-@dataclass(frozen=True)
-class _AvailabilityDependencies:
-    stores: ConnectorStoreService
-    capabilities: StoreBackedDownstreamCapabilityCatalog
-    publishing: ConnectorPublishingStore
-    activations: ActivationStore
-    permissions: DownstreamToolPermissionPolicy
-
-def _availability(dependencies: _AvailabilityDependencies) -> CapabilityAvailability:
-    return CapabilityAvailability(ConnectorStoreCapabilityPublication('downstream_mcp', dependencies.publishing), ConnectorStoreCapabilityActivation('downstream_mcp', dependencies.activations), _DownstreamCapabilityReadiness(dependencies.stores, dependencies.capabilities), _DownstreamCapabilityPermissions(dependencies.permissions))
-
 class DownstreamMcpToolRuntimeProvider(Provider):
 
-    def __init__(self, *, definitions: ConnectorDefinitionStore, credentials: EncryptedCredentialStore, catalogs: ToolCatalogStore, publishing: ConnectorPublishingStore, activations: ActivationStore, client_factory: DownstreamClientFactory, permission_policy: DownstreamToolPermissionPolicySource, connector_scope: str, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, personal_runtime: PersonalToolRuntime, personal_discovery: PersonalDiscoveryOperations, discovery_runtime: DownstreamDiscoveryRuntime, reserved_tool_names: frozenset[str]) -> None:
+    def __init__(self, *, definitions: ConnectorDefinitionStore, credentials: EncryptedCredentialStore, catalogs: ToolCatalogStore, publishing: ConnectorPublishingStore, activations: ActivationStore, client_factory: DownstreamClientFactory, execution_permissions: CapabilityPermissionPolicy, connector_scope: str, signals: McpSignals, execution_pipelines: McpToolExecutionPipelineFactory, personal_runtime: PersonalToolRuntime, personal_discovery: PersonalDiscoveryOperations, discovery_runtime: DownstreamDiscoveryRuntime, reserved_tool_names: frozenset[str]) -> None:
         self._tool_name_available = partial(connector_tool_name_available, additional_reserved_names=reserved_tool_names)
-        self._stores = ConnectorStoreService(definitions, credentials, catalogs, publishing, activations)
-        self._capabilities = StoreBackedDownstreamCapabilityCatalog(definitions, catalogs)
-        self._permission_policy = permission_policy
+        catalog = StoreBackedDownstreamCapabilityCatalog(definitions, catalogs)
+        availability = CapabilityAvailability(
+            ConnectorStoreCapabilityPublication("downstream_mcp", publishing),
+            ConnectorStoreCapabilityActivation("downstream_mcp", activations),
+            CatalogCapabilityReadiness(catalog),
+            execution_permissions,
+        )
+        self._runtime = SharedDownstreamRuntimeResolver(availability, definitions, credentials)
         self._downstream_client_factory = client_factory
         self._connector_scope = connector_scope
         self._signals = signals
@@ -151,29 +97,15 @@ class DownstreamMcpToolRuntimeProvider(Provider):
     async def reconcile_runtime(self) -> None:
         await self._discovery_runtime.reconcile()
 
-    def _operation_availability(self) -> CapabilityAvailability:
-        policy = self._permission_policy.capture()
-        dependencies = _AvailabilityDependencies(
-            self._stores, self._capabilities, self._stores.publishing, self._stores.activations, policy,
-        )
-        return _availability(dependencies)
-
-    def _operation_runtime(self) -> DownstreamRuntimeResolver:
-        return SharedDownstreamRuntimeResolver(
-            self._operation_availability(), self._stores.definitions, self._stores.credentials,
-        )
-
     async def _ensure_capability_access(self, identity: CapabilityIdentity) -> None:
-        runtime = self._operation_runtime()
         try:
-            await runtime.resolve(identity)
+            await self._runtime.resolve(identity)
         except DownstreamRuntimeUnavailable as error:
             raise ToolError("Downstream capability is not available") from error
 
     async def _create_capability_client(self, identity: CapabilityIdentity) -> DownstreamMcpProxyClient:
-        runtime = self._operation_runtime()
         try:
-            shared = await runtime.resolve(identity)
+            shared = await self._runtime.resolve(identity)
         except DownstreamRuntimeUnavailable as error:
             raise ToolError("Downstream capability is not available") from error
         return self._downstream_client_factory.create(shared.command)

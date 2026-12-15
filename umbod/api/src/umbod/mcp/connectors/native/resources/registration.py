@@ -6,6 +6,7 @@ from pydantic import ConfigDict, SkipValidation
 
 from umbod.mcp.proxies import Model
 from umbod.core.activation import ActivationStore
+from umbod.core.capabilities import CapabilityPermissionPolicy
 from umbod.core.configuration import ConnectorCurrentConfigurationStore
 from umbod.core.publishing import (
     ConnectorPublishStateChangeSource,
@@ -29,6 +30,7 @@ class ConnectorResourceRegistrationOptions(Model):
     connector_configuration_store: SkipValidation[ConnectorCurrentConfigurationStore | None]
     connector_publishing_store: SkipValidation[ConnectorPublishingStore | None]
     activation_store: SkipValidation[ActivationStore | None]
+    execution_permissions: SkipValidation[CapabilityPermissionPolicy]
     connector_resource_mappings: SkipValidation[Sequence[ConnectorResourceMapping] | None]
 
 
@@ -50,6 +52,7 @@ async def register_connector_resources(
             ConnectorPublishingStore, options.connector_publishing_store
         ),
         activation_store=cast(ActivationStore, options.activation_store),
+        execution_permissions=options.execution_permissions,
         connector_resource_mappings=cast(
             Sequence[ConnectorResourceMapping], options.connector_resource_mappings
         ),

@@ -38,7 +38,9 @@ from umbod.mcp.signals.diagnostics import invocation_failure
 
 from .personal_recovery import personal_authorization_failure, personal_inventory_failure, validate_recovery_origin
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
-from umbod.mcp.auth.membership import verified_mcp_caller
+from umbod.mcp.auth.membership import GroupMembershipRulesSource, verified_mcp_caller
+from umbod.mcp.auth.scoped_token import resolve_mcp_groups
+from fastmcp.server.auth import AccessToken
 
 from .namespaces import PersonalToolNameMatcher, PersonalToolNamespace
 from .tool_invocation import AuthorizedPersonalTool
@@ -52,10 +54,15 @@ class McpPersonalCallerProvider:
 
     async def get_caller(self) -> PersonalCaller | UnavailablePersonalCaller:
         token = get_access_token()
+        if token is None:
+            return UnavailablePersonalCaller(kind="unavailable")
+        return self.resolve(token)
+
+    def resolve(self, token: AccessToken) -> PersonalCaller | UnavailablePersonalCaller:
         authentication = authentication_provenance_for_token(self._server.auth, token)
         if authentication in {
             AuthenticationProvenance.AGENT_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE,
-        } or token is None or not isinstance(token.claims, Mapping):
+        } or not isinstance(token.claims, Mapping):
             return UnavailablePersonalCaller(kind="unavailable")
         claims = token.claims
         resolution = canonical_principal(self._policy, personal_identity_facts(claims))
@@ -72,6 +79,32 @@ class McpPersonalCallerProvider:
             )
         caller = caller_context_from_access_token(token, authentication)
         return PersonalCaller(caller=caller, principal=resolution.principal, groups=groups)
+
+
+class PersonalExecutionCaller:
+    def __init__(self, callers: McpPersonalCallerProvider, memberships: GroupMembershipRulesSource) -> None:
+        self._callers = callers
+        self._memberships = memberships
+
+    async def get_caller(self) -> PersonalCaller | UnavailablePersonalCaller:
+        token = get_access_token()
+        if token is None:
+            return UnavailablePersonalCaller(kind="unavailable")
+        caller = self._callers.resolve(token)
+        if isinstance(caller, UnavailablePersonalCaller):
+            return caller
+        if caller.caller.authentication is not AuthenticationProvenance.UPSTREAM_VERIFIED:
+            return caller
+        try:
+            current = resolve_mcp_groups(await self._memberships.capture(), token)
+        except Exception:
+            return UnavailablePersonalCaller(kind="unavailable")
+        return PersonalCaller(
+            caller=caller.caller, principal=caller.principal,
+            groups=GroupMembership(group_ids=tuple(
+                group for group in caller.groups.group_ids if group in current.group_ids
+            )),
+        )
 
 
 class McpPersonalToolRuntime:

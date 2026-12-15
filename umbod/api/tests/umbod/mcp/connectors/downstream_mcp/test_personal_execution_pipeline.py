@@ -1,4 +1,5 @@
 from tests.support.application_failures import CapturingApplicationFailures
+from umbod.core.capabilities import UnrestrictedCapabilityPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperations
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryStores, create_downstream_discovery_runtime
@@ -65,7 +66,7 @@ async def provider_for(execution: ExecutionCase, policy: ConnectorInvocationPoli
     for group in execution.case.query.group_ids:
         permissions.grant_connector(group, "personal")
     personal_discovery = PersonalDiscoveryOperations(discovery_runtime, execution.contexts, stores.personal_tool_discovery, permissions, lambda: execution.case.query.now, UnrestrictedDownstreamToolPermissionPolicy())
-    return ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=RejectingDownstreamFactory(), permission_policy=UnrestrictedDownstreamToolPermissionPolicy(), connector_scope="", signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, policy), personal_runtime=execution.runtime, reserved_tool_names=frozenset())
+    return ConnectorAwareDownstreamMcpToolProvider(discovery_runtime=discovery_runtime, personal_discovery=personal_discovery, definitions=stores.definitions, credentials=stores.credentials, catalogs=stores.catalogs, publishing=stores.publishing, activations=stores.activations, client_factory=RejectingDownstreamFactory(), execution_permissions=UnrestrictedCapabilityPermissionPolicy(), connector_scope="", signals=signals, execution_pipelines=SignalToolExecutionPipelineFactory(signals, policy), personal_runtime=execution.runtime, reserved_tool_names=frozenset())
 
 
 @pytest.mark.asyncio

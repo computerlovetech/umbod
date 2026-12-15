@@ -14,10 +14,15 @@ from umbod.core.connectors.native.runtime import ConnectorResourceMapping
 from umbod.proxies import Model
 
 from umbod.mcp.authorization import agent_capability_component_auth
-from umbod.mcp.connectors.native.resources.eligibility import (
-    ConnectorResourceEligibilityContext,
-    is_connector_resource_eligible,
-)
+from umbod.core.capabilities import CapabilityIdentity, CapabilityPermissionPolicy, ConnectorStoreCapabilityActivation
+from umbod.mcp.connectors.native.availability import NativeCapabilityAccess
+
+
+def _identity(mapping: ConnectorResourceMapping) -> CapabilityIdentity:
+    return CapabilityIdentity(
+        connector_kind="native", connector_id=mapping.connector_id,
+        capability_kind="resource_template", capability_key=mapping.uri_template,
+    )
 
 
 class RuntimeConnectorResourceRegistry:
@@ -29,13 +34,15 @@ class RuntimeConnectorResourceRegistry:
         connector_configuration_store: ConnectorCurrentConfigurationStore,
         connector_publishing_store: ConnectorPublishingStore,
         activation_store: ActivationStore,
+        execution_permissions: CapabilityPermissionPolicy,
         connector_resource_mappings: Sequence[ConnectorResourceMapping],
     ) -> None:
         self._mcp = mcp
-        self._schemas = schemas
-        self._connector_configuration_store = connector_configuration_store
-        self._connector_publishing_store = connector_publishing_store
-        self._activation_store = activation_store
+        activation = ConnectorStoreCapabilityActivation("native", activation_store)
+        self._access = NativeCapabilityAccess(
+            schemas, connector_configuration_store, connector_publishing_store,
+            activation, activation, execution_permissions,
+        )
         self._connector_resource_mappings = connector_resource_mappings
         self._registered_uri_templates_by_connector_id: dict[str, set[str]] = {}
 
@@ -59,7 +66,7 @@ class RuntimeConnectorResourceRegistry:
                     description=getattr(mapping, "description", None),
                     meta=_resource_meta(mapping),
                     **auth_options,
-                )(_resource_reader(mapping))
+                )(self._access.guarded(_identity(mapping), _resource_reader(mapping)))
                 self._registered_uri_templates_by_connector_id.setdefault(connector_id, set()).add(
                     mapping.uri_template
                 )
@@ -83,12 +90,6 @@ class RuntimeConnectorResourceRegistry:
     async def _eligible_mappings_for_connector(
         self, connector_id: str
     ) -> list[ConnectorResourceMapping]:
-        context = ConnectorResourceEligibilityContext(
-            schemas=self._schemas,
-            connector_configuration_store=self._connector_configuration_store,
-            connector_publishing_store=self._connector_publishing_store,
-            activation_store=self._activation_store,
-        )
         mappings: list[ConnectorResourceMapping] = []
         seen_uri_templates: set[str] = set()
         for mapping in self._connector_resource_mappings:
@@ -97,11 +98,7 @@ class RuntimeConnectorResourceRegistry:
                 continue
             if mapping.uri_template in seen_uri_templates:
                 continue
-            if await is_connector_resource_eligible(
-                connector_id=connector_id,
-                uri_template=mapping.uri_template,
-                context=context,
-            ):
+            if await self._access.discovery.is_available(_identity(mapping)):
                 mappings.append(mapping)
                 seen_uri_templates.add(mapping.uri_template)
         return mappings

@@ -81,7 +81,7 @@ async def _build_public_mcp(exposure_mode: str, input_schema: dict[str, Any] | N
     persistence_runtime = await prepared_inmemory_runtime()
     await _persist_downstream_state(persistence_runtime.database, input_schema)
     recorder = DownstreamInvocationRecorder()
-    settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
+    settings = MCPAppSettings(mcp=MCPSettings(auth_mode="none", connector_tool_exposure_mode=exposure_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     connector_runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
     return (await build_mcp_with_adapters(settings, configured_mcp_transport_authentication(settings), connector_runtime, (None, None), persistence_runtime, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)

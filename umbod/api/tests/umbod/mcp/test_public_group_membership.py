@@ -44,7 +44,7 @@ from tests.support.connector_permissions import permission_grants
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.mcp.auth.tool_permissions import PersistedToolAuthority
+from umbod.mcp.auth.capability_permissions import PersistedCapabilityAuthority
 from umbod.core.persistence import PersistenceRuntime
 from umbod.core.system_settings.provider_group_mappings import ProviderGroupMapping, create_provider_group_mappings_service
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
@@ -52,7 +52,7 @@ from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, McpGroupScope, OneMcpGrou
 from umbod.mcp.auth.scoped_token import GroupScopedAccessToken
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.connectors.downstream_mcp.permissions import GroupDownstreamToolPermissionPolicy
-from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider
+from umbod.mcp.connectors.downstream_mcp.personal_runtime import McpPersonalCallerProvider, PersonalExecutionCaller
 from umbod.mcp.connectors.native.tools.infrastructure.dependencies import get_allowed_connector_tool_refs
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture, RuntimeFilesystemGroupClaimFields, StaticFilesystemGroupClaimFields
 from umbod.mcp.messaging import RuntimeProjectionHealth
@@ -120,7 +120,7 @@ async def test_native_authority_rechecks_oidc_mapping_for_the_same_token(
     await store.update_group_permissions(permission_grants("internal", ("connector",), (ref,)))
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
     server = await build_test_server(entra_settings, persistence, permissions)
-    authority = PersistedToolAuthority(
+    authority = PersistedCapabilityAuthority(
         server, ConfiguredGroupMembershipSource(entra_settings, persistence.database),
         permissions.group_claim_fields,
     )
@@ -426,6 +426,13 @@ async def test_public_mcp_uses_one_live_snapshot_across_access_adapters(
                 assert personal.caller is snapshot.caller
                 assert personal.groups is snapshot.groups
                 assert personal.principal.subject == "tenant:account"
+                execution_caller = await PersonalExecutionCaller(
+                    McpPersonalCallerProvider(settings, server),
+                    ConfiguredGroupMembershipSource(settings, persistence.database),
+                ).get_caller()
+                assert isinstance(execution_caller, PersonalCaller)
+                assert execution_caller.principal == personal.principal
+                assert execution_caller.groups.group_ids == ("a-team",)
 
                 permissions.group_claim_fields = ("roles",)
                 assert not filesystem_runtime.capture().groups.group_ids

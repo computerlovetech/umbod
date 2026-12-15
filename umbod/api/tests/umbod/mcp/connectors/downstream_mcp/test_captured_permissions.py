@@ -2,6 +2,7 @@ from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support impor
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from tests.umbod.mcp.connectors.downstream_mcp.discovery_operation_support import CapturedCapabilityPermissions
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperation
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -12,6 +13,17 @@ import pytest
 import pytest_asyncio
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import AccessToken
+from mcp.shared.exceptions import MCPError
+from tests.support.connector_permissions import permission_grants
+from umbod.config.group_membership import ConfiguredGroupMembershipSource
+from umbod.core.capabilities import CapabilityPermissionPolicy
+from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate, ConnectorCapabilityRef, UpdateGroupPermissionsRequest,
+)
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.mcp.auth.capability_permissions import PersistedCapabilityPermissions, PersistedCapabilityAuthority
+from umbod.mcp.settings import MCPAppSettings
 from fastmcp.server.auth.providers.azure import AzureProvider
 from fastmcp.tools import ToolResult
 
@@ -105,6 +117,7 @@ async def _provider(
     invocation_policy: ConnectorInvocationPolicy,
     definition_mutation: Callable[[], None],
     discovery_mutation: Callable[[], None],
+    execution_permissions: CapabilityPermissionPolicy | None = None,
 ) -> tuple[ConnectorAwareDownstreamMcpToolProvider, InMemoryServerClientFactory]:
     database = persistence_runtime.database
     definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
@@ -136,7 +149,10 @@ async def _provider(
         discovery_runtime=discovery, personal_discovery=MutatingPersonalDiscovery(discovery, personal_discovery_mutation, permissions), personal_runtime=DisabledPersonalToolRuntime(),
         definitions=MutatingDefinitionStore(database, definition_mutation), credentials=credentials,
         catalogs=catalogs, publishing=publishing, activations=activations,
-        client_factory=factory, permission_policy=GroupDownstreamToolPermissionPolicy(permissions, FastMCP()),
+        client_factory=factory,
+        execution_permissions=execution_permissions or CapturedCapabilityPermissions(
+            GroupDownstreamToolPermissionPolicy(permissions, FastMCP())
+        ),
         connector_scope="", signals=signals,
         execution_pipelines=SignalToolExecutionPipelineFactory(signals, invocation_policy),
     )
@@ -427,6 +443,54 @@ async def test_held_tool_recaptures_changed_caller_after_approval(
 
     assert result.is_error
     assert factory.created == []
+
+
+@pytest.mark.asyncio
+async def test_persisted_revocation_denies_downstream_prompts_and_resources_before_reconciliation(
+    monkeypatch: pytest.MonkeyPatch, persistence_runtime: PersistenceRuntime,
+) -> None:
+    token = AccessToken(token="test", client_id="test", scopes=[], claims={"groups": ["engineering"]})
+    monkeypatch.setattr(permission_boundary, "get_access_token", lambda: token)
+    monkeypatch.setattr("umbod.mcp.auth.capability_permissions.get_access_token", lambda: token)
+    database = persistence_runtime.database
+    public = FastMCP("public")
+    authority = PersistedCapabilityAuthority(
+        public, ConfiguredGroupMembershipSource(MCPAppSettings(), database), ("groups",),
+    )
+    refs = (
+        ConnectorCapabilityRef("weather", "prompt", "weather_prompt"),
+        ConnectorCapabilityRef("weather", "resource", "data://weather/weather"),
+        ConnectorCapabilityRef("weather", "resource_template", "data://weather/{city}"),
+    )
+    store = await create_group_permission_store(database)
+    await store.update_group_permissions(permission_grants("engineering", ("weather",), refs))
+    provider, factory = await _provider(
+        persistence_runtime, {"weather": _downstream()}, _permissions(),
+        personal_discovery_mutation=lambda: None,
+        invocation_policy=PermitAllConnectorInvocationPolicy(),
+        definition_mutation=lambda: None, discovery_mutation=lambda: None,
+        execution_permissions=PersistedCapabilityPermissions(database, authority),
+    )
+    public.add_provider(provider)
+    async with Client(public) as client:
+        await client.get_prompt("weather_weather_prompt", {"city": "Oslo"})
+        await client.read_resource("data://weather/weather")
+        await client.read_resource("data://weather/Oslo")
+        factory.created.clear()
+        await store.update_group_permissions(UpdateGroupPermissionsRequest(
+            group_id="engineering", connectors=(),
+            capabilities=tuple(CapabilityPermissionUpdate(ref, "disabled") for ref in refs),
+        ))
+        assert await client.list_prompts()
+        assert await client.list_resources()
+        assert await client.list_resource_templates()
+        with pytest.raises(MCPError):
+            await client.get_prompt("weather_weather_prompt", {"city": "Oslo"})
+        with pytest.raises(MCPError):
+            await client.read_resource("data://weather/weather")
+        with pytest.raises(MCPError):
+            await client.read_resource("data://weather/Oslo")
+        assert not factory.created
 
 
 @pytest.mark.asyncio

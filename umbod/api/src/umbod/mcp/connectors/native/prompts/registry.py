@@ -11,11 +11,16 @@ from umbod.core.connectors.native.runtime import ConnectorPromptMapping
 from umbod.proxies import Model
 
 from umbod.mcp.connectors.native.prompts.definition import FastMcpConnectorPromptRegistrar
-from umbod.mcp.connectors.native.prompts.eligibility import (
-    ConnectorPromptEligibilityContext,
-    is_connector_prompt_eligible,
-)
+from umbod.core.capabilities import CapabilityIdentity, CapabilityPermissionPolicy, ConnectorStoreCapabilityActivation
+from umbod.mcp.connectors.native.availability import NativeCapabilityAccess
 from umbod.mcp.connectors.native.prompts.naming import prompt_name
+
+
+def _identity(mapping: ConnectorPromptMapping) -> CapabilityIdentity:
+    return CapabilityIdentity(
+        connector_kind="native", connector_id=mapping.connector_id,
+        capability_kind="prompt", capability_key=mapping.name,
+    )
 
 
 class RuntimeConnectorPromptRegistry:
@@ -27,13 +32,15 @@ class RuntimeConnectorPromptRegistry:
         connector_configuration_store: ConnectorCurrentConfigurationStore,
         connector_publishing_store: ConnectorPublishingStore,
         activation_store: ActivationStore,
+        execution_permissions: CapabilityPermissionPolicy,
         connector_prompt_mappings: Sequence[ConnectorPromptMapping],
     ) -> None:
         self._mcp = mcp
-        self._schemas = schemas
-        self._connector_configuration_store = connector_configuration_store
-        self._connector_publishing_store = connector_publishing_store
-        self._activation_store = activation_store
+        activation = ConnectorStoreCapabilityActivation("native", activation_store)
+        self._access = NativeCapabilityAccess(
+            schemas, connector_configuration_store, connector_publishing_store,
+            activation, activation, execution_permissions,
+        )
         self._connector_prompt_mappings = connector_prompt_mappings
         self._registered_prompt_names_by_connector_id: dict[str, set[str]] = {}
 
@@ -53,7 +60,9 @@ class RuntimeConnectorPromptRegistry:
                 and name in eligible_prompt_names
                 and name not in registered_prompt_names
             ):
-                FastMcpConnectorPromptRegistrar().register(self._mcp, mapping)
+                FastMcpConnectorPromptRegistrar().register(
+                    self._mcp, mapping, self._access.guarded(_identity(mapping), mapping.operation),
+                )
                 self._registered_prompt_names_by_connector_id.setdefault(connector_id, set()).add(
                     name
                 )
@@ -70,18 +79,8 @@ class RuntimeConnectorPromptRegistry:
         return {mapping.connector_id for mapping in self._connector_prompt_mappings}
 
     async def _eligible_prompt_names(self, connector_id: str) -> set[str]:
-        context = ConnectorPromptEligibilityContext(
-            schemas=self._schemas,
-            connector_configuration_store=self._connector_configuration_store,
-            connector_publishing_store=self._connector_publishing_store,
-            activation_store=self._activation_store,
-        )
         eligible_names: set[str] = set()
         for mapping in self._connector_prompt_mappings:
-            if mapping.connector_id == connector_id and await is_connector_prompt_eligible(
-                connector_id=mapping.connector_id,
-                prompt_name=mapping.name,
-                context=context,
-            ):
+            if mapping.connector_id == connector_id and await self._access.discovery.is_available(_identity(mapping)):
                 eligible_names.add(prompt_name(mapping))
         return eligible_names
