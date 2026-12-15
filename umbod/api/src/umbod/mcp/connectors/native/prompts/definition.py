@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping
 from inspect import Signature, signature
-from typing import Annotated, Any, Protocol, get_args, get_origin
+from typing import Annotated, Any, get_args, get_origin
 
 from fastmcp import FastMCP
 from pydantic import Field
@@ -10,14 +10,6 @@ from umbod.core.connectors.native.runtime import ConnectorPromptMapping
 
 from umbod.mcp.authorization import agent_capability_component_auth
 from umbod.mcp.connectors.native.prompts.naming import prompt_name
-
-
-class ConnectorPromptRegistrar(Protocol):
-    def register(
-        self,
-        mcp: FastMCP,
-        mapping: ConnectorPromptMapping,
-    ) -> None: ...
 
 
 class FastMcpConnectorPromptRegistrar:

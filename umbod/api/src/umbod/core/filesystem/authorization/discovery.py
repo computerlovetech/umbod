@@ -158,14 +158,6 @@ class EffectivePermissionEvaluator:
         return self._inherited[node_id]
 
 
-def effective_permissions(
-    principals: frozenset[Principal], node_id: NodeId,
-    ownerships: Iterable[Ownership], grants: Iterable[AccessGrant | AuthorizationGrant],
-    nodes: Iterable[AuthorizationNode], namespaces: Iterable[NamespacePolicy],
-) -> frozenset[Permission]:
-    return EffectivePermissionEvaluator(principals, nodes, ownerships, grants, namespaces).permissions(node_id)
-
-
 def permitted_operations(
     snapshot: FilesystemAuthorizationSnapshot, identity: ResolvedIdentity
 ) -> frozenset[FilesystemOperation]:

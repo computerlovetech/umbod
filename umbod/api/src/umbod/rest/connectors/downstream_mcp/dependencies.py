@@ -42,7 +42,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorQueries,
     DownstreamConnectorUpdater,
 )
-from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, ConnectorHealthStore, EncryptedCredentialStore, ToolCatalogStore
+from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, ToolCatalogStore
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.permissions import GroupPermissionStore
@@ -113,14 +113,8 @@ def get_downstream_connector_inventory_reader(
     )
 
 
-def get_credential_store(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)]) -> EncryptedCredentialStore:
-    return stores.credentials
-
 def get_catalog_store(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)]) -> ToolCatalogStore:
     return stores.catalogs
-
-def get_health_store(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)]) -> ConnectorHealthStore:
-    return stores.health
 
 def get_downstream_connections(settings: Annotated[DownstreamMcpInfrastructureSettings, Depends(get_downstream_infrastructure_settings)], stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)]) -> DownstreamMcpConnections:
     return create_downstream_mcp_connections(settings, stores.credentials)

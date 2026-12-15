@@ -1,8 +1,7 @@
 """Shared public-client OAuth policy layered on the SDK adapter."""
 
 import time
-from collections.abc import Callable
-from typing import Literal, Never, Unpack
+from typing import Literal, Unpack
 
 from mcp.shared.auth import OAuthMetadata
 
@@ -122,35 +121,9 @@ class InteractiveConnectorOAuth(ConnectorOAuth):
         return refreshed
 
 
-class RuntimeOAuth(InteractiveConnectorOAuth):
-    """Background use reports reauthentication without launching a browser."""
-
-    def __init__(
-        self, storage: ConnectorOAuthStorage, sign_in_required: Callable[[], None]
-    ) -> None:
-        super().__init__(storage)
-        self.sign_in_required = sign_in_required
-
-    async def _perform_authorization(self) -> Never:
-        from umbod.core.connectors.downstream_mcp.adapters.fastmcp.oauth import (
-            SignInRequired,
-        )
-
-        self.sign_in_required()
-        raise SignInRequired()
-
-
 def registration_mode(
     metadata: OAuthMetadata,
 ) -> Literal["hosted_metadata", "automatic", "manual"]:
     if metadata.client_id_metadata_document_supported:
         return "hosted_metadata"
     return "automatic" if metadata.registration_endpoint else "manual"
-
-
-def response_authentication_status(status_code: int, authorized: bool) -> str | None:
-    if status_code == 401:
-        return "sign_in_required"
-    if status_code == 200:
-        return "signed_in" if authorized else "signed_out"
-    return None
