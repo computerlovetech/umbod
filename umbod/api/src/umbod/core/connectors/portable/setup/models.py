@@ -66,6 +66,7 @@ class WaitingForUser(SetupReceipt):
 @dataclass(frozen=True, slots=True)
 class Ready(SetupReceipt):
     connector_id: UUID
+    active_revision_id: UUID
 
 
 type SetupStatus = WaitingForUser | Ready | NeedsAttention

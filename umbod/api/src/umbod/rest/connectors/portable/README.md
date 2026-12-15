@@ -7,7 +7,7 @@ description: Administrator inventory, configuration checks, publication, revisio
 # REST interface
 
 - [Canonical routes](./routes.py) — Manages connector configuration and HTTP authentication, revision dependency review and application, publication, and tool activation.
-- [Setup handoff routes](./setup_routes.py) — Reviews, approves, and cancels settings and HTTP targets together without publishing the connector.
+- [Setup handoff routes](./setup_routes.py) — Reviews, approves, or cancels connector setup and handles explicit publication against the reviewed revision.
 
 # Files
 - [dependencies.py](./dependencies.py) — Resolves administrator identity and injects request-scoped stores into shared portable administration.

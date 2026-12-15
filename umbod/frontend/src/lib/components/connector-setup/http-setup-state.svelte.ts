@@ -7,9 +7,22 @@ import type { HttpSetupProposal, HttpSetupStatus } from '#lib/components/shared/
 
 type PendingReview = Extract<HttpSetupReview, { status: 'waiting_for_user' }>;
 
+type ReviewedSetup = Readonly<{
+  setupId: string;
+  connectorId: string;
+  revisionId: string;
+  name: string;
+  expiresAt: number;
+}>;
+
+type Publication = ReviewedSetup & Readonly<{
+  status: 'ready' | 'publishing' | Awaited<ReturnType<HttpSetup['publish']>>;
+}>;
+
 const requestTimeout = 15_000;
 
 export class HttpSetupState {
+  #publication = $state.raw<Publication>();
   #review = $state.raw<PendingReview>();
   #status = $state.raw<HttpSetupStatus | undefined>({ kind: 'loading' });
   targets = $state.raw<readonly TargetDraft[]>([]);
@@ -19,6 +32,7 @@ export class HttpSetupState {
   #deadline: ReturnType<typeof setTimeout> | undefined;
   #operation: AbortController | undefined;
   #retryDraft: Readonly<{
+    identity: ReviewedSetup;
     destinations: Readonly<Record<string, Destination>>;
     configuration: ConfigurationDraft;
   }> | undefined;
@@ -29,6 +43,7 @@ export class HttpSetupState {
     private readonly openConnector: (connectorId: string) => void
   ) {}
 
+  get publication(): Publication | undefined { return this.#publication; }
   get status(): HttpSetupStatus | undefined { return this.#status; }
   get notice(): string { return this.#notice; }
   get proposal(): HttpSetupProposal | undefined {
@@ -61,6 +76,7 @@ export class HttpSetupState {
   };
 
   close = (): void => {
+    this.#publication = undefined;
     this.#retryDraft = undefined;
     this.#operation?.abort();
     this.#operation = undefined;
@@ -78,7 +94,8 @@ export class HttpSetupState {
 
   approve = (): void => {
     const id = this.#actionableId();
-    if (!id) return;
+    const review = this.#review;
+    if (!id || !review) return;
     this.#submitted = true;
     const configuration = this.#configuration.validate(this.fields);
     for (const target of this.targets) target.validate();
@@ -95,12 +112,16 @@ export class HttpSetupState {
     if (!approval.success) return;
     for (const target of this.targets) target.clearToken();
     this.#notice = '';
-    void this.#completeApproval(this.#run('saving', (signal) => this.api.approve(id, approval.data, signal)));
+    const identity: ReviewedSetup = {
+      setupId: id, connectorId: review.connector_id, revisionId: review.active_revision_id,
+      name: review.connector_name, expiresAt: Date.parse(review.expires_at)
+    };
+    void this.#run('saving', (signal) => this.api.approve(id, approval.data, signal),
+      (result) => this.#completeApproval(result, identity));
   };
 
-  async #completeApproval(pending: Promise<HttpSetupResult | undefined>): Promise<void> {
-    const result = await pending;
-    if (result?.kind === 'invalid' && this.#review && this.#unexpired(this.#review)) {
+  #completeApproval(result: HttpSetupResult, identity: ReviewedSetup): void {
+    if (result.kind === 'invalid' && this.#review && this.#unexpired(this.#review)) {
       for (const target of this.targets) target.reject(result.fields);
       this.#notice = result.fields.some((location) => location[1] === 'configuration') || !this.targets.length
         ? 'Nothing was saved. Umbod could not validate the connector configuration. Review the settings and try again.'
@@ -108,21 +129,48 @@ export class HttpSetupState {
       this.#status = undefined;
       return;
     }
-    if (result?.kind === 'unknown' || (result?.kind === 'review' && result.review.status === 'waiting_for_user')) {
+    if (result.kind === 'unknown' || (result.kind === 'review' && result.review.status === 'waiting_for_user')) {
       this.#retryDraft = {
+        identity,
         destinations: Object.fromEntries(this.targets.map((target) => [target.proposal.target_id, target.settings])),
         configuration: this.#configuration
       };
     }
-    await this.#finishWrite(result);
+    if (result.kind === 'review') {
+      this.#accept(result, identity);
+      return;
+    }
+    this.#finishWrite(result);
   }
 
-  cancel = async (): Promise<void> => {
+  publish = (): void => {
+    const saved = this.#publication;
+    if (!saved || saved.status !== 'ready' || this.#operation || saved.setupId !== this.id) return;
+    if (saved.expiresAt <= Date.now()) {
+      this.#publication = undefined;
+      this.#status = { kind: 'needs_attention', reason: 'expired' };
+      return;
+    }
+    this.#publication = { ...saved, status: 'publishing' };
+    void this.#request(
+      (signal) => this.api.publish(saved.setupId, saved.connectorId, saved.revisionId, signal),
+      'unknown',
+      (status) => { this.#publication = { ...saved, status }; }
+    );
+  };
+
+  finish = (): void => {
+    const saved = this.#publication;
+    if (!saved || this.#operation || saved.status === 'publishing') return;
+    this.#publication = undefined;
+    this.#openConnector(saved.connectorId);
+  };
+
+  cancel = (): void => {
     const id = this.#actionableId();
     if (!id) return;
     this.#resetReview();
-    const result = await this.#run('cancelling', (signal) => this.api.cancel(id, signal));
-    await this.#finishWrite(result);
+    void this.#run('cancelling', (signal) => this.api.cancel(id, signal), (result) => this.#finishWrite(result));
   };
 
   #actionableId(): string | undefined {
@@ -132,42 +180,50 @@ export class HttpSetupState {
     return undefined;
   }
 
-  async #finishWrite(result: HttpSetupResult | undefined): Promise<void> {
-    if (!result) return;
+  #finishWrite(result: HttpSetupResult): void {
     if (result.kind === 'unavailable' || (result.kind === 'review' && result.review.status !== 'waiting_for_user')) {
       this.#accept(result);
       return;
     }
-    await this.#read('checking');
+    void this.#read('checking');
   }
 
   async #read(progress: 'loading' | 'checking'): Promise<void> {
-    if (this.#operation) return;
+    if (this.#operation || this.#publication) return;
     this.#resetReview();
     const id = this.id;
     if (!id) {
       this.#status = { kind: 'unavailable' };
       return;
     }
-    const result = await this.#run(progress, (signal) => this.api.get(id, signal));
-    if (result) this.#accept(result);
+    await this.#run(progress, (signal) => this.api.get(id, signal), (result) => this.#accept(result, this.#retryDraft?.identity));
   }
 
   async #run(
     progress: 'loading' | 'checking' | 'saving' | 'cancelling',
-    operation: (signal: AbortSignal) => Promise<HttpSetupResult>
-  ): Promise<HttpSetupResult | undefined> {
-    const controller = new AbortController();
-    this.#operation = controller;
+    operation: (signal: AbortSignal) => Promise<HttpSetupResult>,
+    complete: (result: HttpSetupResult) => void
+  ): Promise<void> {
     this.#status = { kind: progress };
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeout)]);
-    const result = await operation(signal);
-    if (this.#operation !== controller) return undefined;
-    this.#operation = undefined;
-    return result;
+    await this.#request(operation, { kind: 'unknown' }, complete);
   }
 
-  #accept(result: HttpSetupResult): void {
+  async #request<T>(operation: (signal: AbortSignal) => Promise<T>, unknown: T, complete: (result: T) => void): Promise<void> {
+    const controller = new AbortController();
+    this.#operation = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(requestTimeout)]);
+    const result = await operation(signal).catch((): T => unknown);
+    if (this.#operation !== controller) return;
+    this.#operation = undefined;
+    complete(signal.aborted ? unknown : result);
+  }
+
+  #openConnector(connectorId: string): void {
+    this.#status = { kind: 'opening' };
+    this.openConnector(connectorId);
+  }
+
+  #accept(result: HttpSetupResult, identity?: ReviewedSetup): void {
     this.#resetReview();
     const previous = this.#retryDraft;
     if (result.kind !== 'unknown') this.#retryDraft = undefined;
@@ -178,11 +234,23 @@ export class HttpSetupState {
     const review = result.review;
     switch (review.status) {
       case 'ready':
-        this.#status = { kind: 'opening' };
-        this.openConnector(review.connector_id);
+        if (!identity) {
+          this.#openConnector(review.connector_id);
+        } else if (identity.setupId !== this.id || identity.connectorId !== review.connector_id) {
+          this.#status = { kind: 'unavailable' };
+        } else if (identity.expiresAt <= Date.now()) {
+          this.#status = { kind: 'needs_attention', reason: 'expired' };
+        } else {
+          this.#publication = { ...identity, status: 'ready' };
+          this.#status = undefined;
+        }
         break;
       case 'needs_attention': this.#status = { kind: 'needs_attention', reason: review.reason }; break;
       case 'waiting_for_user':
+        if (identity && (identity.connectorId !== review.connector_id || identity.revisionId !== review.active_revision_id)) {
+          this.#status = { kind: 'needs_attention', reason: 'revision_changed' };
+          return;
+        }
         this.#openReview(review, previous?.destinations);
         if (previous && this.#review) {
           if (this.fields.length) this.#configuration = previous.configuration;

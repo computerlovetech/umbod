@@ -11,7 +11,9 @@
   },
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "vite build && bun run build:setup",
+    "build:setup": "vite build --config vite.setup.config.ts",
+    "dev:setup": "vite --config vite.setup.config.ts",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
@@ -40,9 +42,11 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.75.0",
     "vite": "^8.3.8",
+    "vite-plugin-singlefile": "^2.3.4",
     "vitest": "5.1.0"
   },
   "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "dompurify": "^3.5.1",
     "highlight.js": "^11.12.0",
     "markdown-it": "^15.0.3",

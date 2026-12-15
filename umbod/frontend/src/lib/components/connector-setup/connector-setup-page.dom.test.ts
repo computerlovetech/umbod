@@ -7,6 +7,8 @@ import { HttpSetupState } from './http-setup-state.svelte.js';
 
 const id = 'c512de22-f875-4883-95b3-d68b6f93e7cb';
 const connectorId = 'cf32c49b-75ad-4109-a3d5-f13eff60b20e';
+const revisionId = 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf';
+const publish = vi.fn<HttpSetup['publish']>();
 const openConnector = vi.fn<(connectorId: string) => void>();
 const ready = { status: 'ready', connector_id: connectorId } as const;
 const origin = 'https://listings.example';
@@ -20,7 +22,7 @@ function waiting(authenticationType: 'none' | 'bearer' = 'bearer', milliseconds 
   suggestions: Suggestions = {}): HttpSetupResult {
   return { kind: 'review', review: {
     status: 'waiting_for_user', connector_id: connectorId, connector_name: 'Listings <b>catalogue</b>',
-    active_revision_id: 'd1a42d53-b1c6-40ea-b2c9-22fa31fe6fcf',
+    active_revision_id: revisionId,
     http_targets: [{ target_id: 'listings', description: '<img src="local"> Get listings', origin, token_headers: {}, authentication_type: authenticationType, action: 'configure' }],
     configuration_fields: [], configuration: {}, ...suggestions, expires_at: new Date(Date.now() + milliseconds).toISOString()
   } };
@@ -30,7 +32,7 @@ function outcome(review: HttpSetupReview): HttpSetupResult { return { kind: 'rev
 
 function show(overrides: Partial<HttpSetup>, setupId: string | null = id): void {
   const unexpected = (): never => { throw new Error('Unexpected request'); };
-  const api: HttpSetup = { get: unexpected, approve: unexpected, cancel: unexpected, ...overrides };
+  const api: HttpSetup = { get: unexpected, approve: unexpected, cancel: unexpected, publish, ...overrides };
   rendered = mount(ConnectorSetupPage, {
     target: document.body,
     props: { state: new HttpSetupState(setupId ?? undefined, api, openConnector) }
@@ -77,6 +79,7 @@ afterEach(async (): Promise<void> => {
   if (rendered) await unmount(rendered);
   rendered = undefined;
   openConnector.mockClear();
+  publish.mockReset();
   document.body.replaceChildren();
   vi.useRealTimers();
 });
@@ -100,7 +103,12 @@ test('authorizes before displaying review, treats authored content as text and s
   expect(approve).not.toHaveBeenCalled();
 
   button('Save connection').click();
+  await shows('Publish connector');
+  expect(publish).not.toHaveBeenCalled();
+  expect(openConnector).not.toHaveBeenCalled();
+  button('Finish without publishing').click();
   await shows('Opening connector');
+  expect(publish).not.toHaveBeenCalled();
   expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
   expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: {}, http_targets: { listings: { origin, authentication_type: 'none' } } }, expect.any(AbortSignal));
   expect(document.body.textContent).not.toContain('Connection saved');
@@ -163,7 +171,7 @@ test('closing review clears every named credential from the draft', async (): Pr
     { target_id: 'listings', description: 'Get listings', origin, token_headers: { key: 'X-Key', client: 'X-Client' }, authentication_type: 'header_token', action: 'configure' }
   ] });
   const unexpected = (): never => { throw new Error('Unexpected request'); };
-  const state = new HttpSetupState(id, { get: () => Promise.resolve(review), approve: unexpected, cancel: unexpected }, openConnector);
+  const state = new HttpSetupState(id, { get: () => Promise.resolve(review), approve: unexpected, cancel: unexpected, publish }, openConnector);
   rendered = mount(ConnectorSetupPage, { target: document.body, props: { state } });
   await shows('Get listings');
   const draft = state.targets[0];
@@ -281,6 +289,21 @@ test('clears credentials on destination and authentication edits and sends only 
 
   expect(openConnector).not.toHaveBeenCalled();
   write.resolve(outcome(ready));
+  await shows('Publish connector');
+  expect(publish).not.toHaveBeenCalled();
+  expect(openConnector).not.toHaveBeenCalled();
+  const result = Promise.withResolvers<'published'>();
+  publish.mockReturnValue(result.promise);
+  const action = button('Publish connector');
+  action.click();
+  action.click();
+  button('Finish without publishing').click();
+  await shows('Publishing…');
+  expect(openConnector).not.toHaveBeenCalled();
+  expect(publish).toHaveBeenCalledExactlyOnceWith(id, connectorId, revisionId, expect.any(AbortSignal));
+  result.resolve('published');
+  await shows('Connector published.');
+  button('Finish').click();
   await shows('Opening connector');
   expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
   expect(document.documentElement.outerHTML).not.toContain(secret);
@@ -305,6 +328,87 @@ test('clears the draft on cancel without saving and displays the authoritative o
   expect(openConnector).not.toHaveBeenCalled();
 });
 
+test.each(['rejected', 'unknown', 'network'] as const)('does not retry or report success for %s publication', async (failure): Promise<void> => {
+  if (failure === 'network') publish.mockRejectedValue(new Error(secret));
+  else publish.mockResolvedValue(failure);
+  show({ get: () => Promise.resolve(waiting('none')), approve: () => Promise.resolve(outcome(ready)) });
+  await shows('Save connection');
+  submit();
+  await shows('Publish connector');
+  button('Publish connector').click();
+  await shows(failure === 'rejected' ? 'Publication was rejected' : 'Could not confirm publication');
+  expect(document.body.textContent).not.toContain(secret);
+  expect(document.body.textContent).not.toContain('Publish connector');
+  expect(openConnector).not.toHaveBeenCalled();
+  button(failure === 'rejected' ? 'Finish without publishing' : 'Finish').click();
+  await shows('Opening connector');
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+test('rejects a save confirmed for a different connector', async (): Promise<void> => {
+  show({ get: () => Promise.resolve(waiting('none')), approve: () => Promise.resolve(outcome({ ...ready, connector_id: id })) });
+  await shows('Save connection');
+  submit();
+  await shows('This setup link is unavailable');
+  expect(publish).not.toHaveBeenCalled();
+  expect(openConnector).not.toHaveBeenCalled();
+});
+
+test('does not reuse approval after an uncertain save returns a different revision', async (): Promise<void> => {
+  const changed = waiting('none');
+  if (changed.kind !== 'review' || changed.review.status !== 'waiting_for_user') throw new Error('Expected review');
+  const get = vi.fn<HttpSetup['get']>().mockResolvedValueOnce(waiting('none'))
+    .mockResolvedValueOnce(outcome({ ...changed.review, active_revision_id: id }));
+  show({ get, approve: () => Promise.resolve({ kind: 'unknown' }) });
+  await shows('Save connection');
+  submit();
+  await shows('The connector revision changed');
+  expect(document.querySelector('button')).toBeNull();
+  expect(publish).not.toHaveBeenCalled();
+  expect(openConnector).not.toHaveBeenCalled();
+});
+
+test('a concurrent save confirmed during cancellation never offers publication', async (): Promise<void> => {
+  show({ get: () => Promise.resolve(waiting('none')), cancel: () => Promise.resolve(outcome(ready)) });
+  await shows('Cancel setup');
+  button('Cancel setup').click();
+  await shows('Opening connector');
+  expect(publish).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain('Publish connector');
+});
+
+test('does not publish an expired review after saving', async (): Promise<void> => {
+  vi.useFakeTimers();
+  show({ get: () => Promise.resolve(waiting('none', 1000)), approve: () => Promise.resolve(outcome(ready)) });
+  await shows('Save connection');
+  submit();
+  await shows('Publish connector');
+  await vi.advanceTimersByTimeAsync(1000);
+  button('Publish connector').click();
+  await shows('This link expired');
+  expect(publish).not.toHaveBeenCalled();
+});
+
+test('page hide aborts publication and restoration discards its late result and reviewed identity', async (): Promise<void> => {
+  const request = Promise.withResolvers<'published'>();
+  publish.mockReturnValue(request.promise);
+  const get = vi.fn<HttpSetup['get']>().mockResolvedValueOnce(waiting('none')).mockResolvedValueOnce(outcome(ready));
+  show({ get, approve: () => Promise.resolve(outcome(ready)) });
+  await shows('Save connection');
+  submit();
+  await shows('Publish connector');
+  button('Publish connector').click();
+  window.dispatchEvent(new Event('pagehide'));
+  expect(publish.mock.calls[0][3].aborted).toBe(true);
+  window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+  await shows('Opening connector');
+  request.resolve('published');
+  await tick();
+  expect(document.body.textContent).not.toContain('Connector published.');
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
+});
+
 test('reopening a saved setup opens its connector without another write', async (): Promise<void> => {
   show({ get: () => Promise.resolve(outcome(ready)) });
   await shows('Opening connector');
@@ -327,9 +431,14 @@ test('re-reads after an uncertain save and blocks all writes while the read outc
   expect(get).toHaveBeenCalledTimes(2);
   expect(document.body.textContent).not.toContain(secret);
 
+  expect(publish).not.toHaveBeenCalled();
   button('Check status').click();
-  await shows('Opening connector');
-  expect(openConnector).toHaveBeenCalledExactlyOnceWith(connectorId);
+  await shows('Publish connector');
+  expect(openConnector).not.toHaveBeenCalled();
+  publish.mockResolvedValue('published');
+  button('Publish connector').click();
+  await shows('Connector published.');
+  expect(publish).toHaveBeenCalledExactlyOnceWith(id, connectorId, revisionId, expect.any(AbortSignal));
   expect(get).toHaveBeenCalledTimes(3);
   expect(approve).toHaveBeenCalledTimes(1);
 });
@@ -383,7 +492,7 @@ test('validates partial suggestions and retains exact corrections but not creden
   expect(control<HTMLInputElement>('input[type="password"]').value).toBe('');
   await change('input[type="password"]', 'replacement');
   submit();
-  await shows('Opening connector');
+  await shows('Publish connector');
   expect(approve).toHaveBeenLastCalledWith(id, {
     http_targets: { listings: { origin, authentication_type: 'bearer', bearer_token: 'replacement' } }, configuration: { site: ' 𐐀x ', mode: 'Test' }
   }, expect.any(AbortSignal));
@@ -398,7 +507,7 @@ test('sends an empty configuration when all declared fields are omitted', async 
   show({ get: () => Promise.resolve(review), approve });
   await shows('Save connection');
   submit();
-  await shows('Opening connector');
+  await shows('Publish connector');
   expect(approve).toHaveBeenCalledExactlyOnceWith(id, { configuration: {}, http_targets: { listings: { origin, authentication_type: 'none' } } }, expect.any(AbortSignal));
 });
 

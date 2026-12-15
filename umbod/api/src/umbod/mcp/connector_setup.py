@@ -76,7 +76,12 @@ def _status_payload(result: ConnectorSetupStatus, workspace_origin: str) -> tupl
         case NativePending():
             return _waiting(result, f"{workspace_origin}/setup/native")
         case WaitingForUser():
-            return _waiting(result, f"{workspace_origin}/setup")
+            waiting, guidance = _waiting(result, f"{workspace_origin}/setup")
+            return waiting, (
+                "Ask the user to finish configuration in the setup app when available or use the secure link. "
+                "Publication is a separate choice after saving. Never assume publication from a saved setup. "
+                f"{guidance}"
+            )
         case RegisteredDownstreamSetup():
             return (
                 RegisteredOutput(

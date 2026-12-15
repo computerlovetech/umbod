@@ -51,10 +51,21 @@ class PortableRuntimeReadiness(Protocol):
     ) -> ConnectorConfigurationCheckResult: ...
 
 
+@dataclass(frozen=True, slots=True)
+class SetupPublication:
+    setup_id: UUID
+    expected_revision_id: UUID
+
+
+type PublicationSource = SetupPublication | Literal["direct"]
+
+
 class PortablePublication(Protocol):
+    async def setup_matches(self, connector_id: UUID, source: SetupPublication) -> bool: ...
+
     async def is_published(self, connector_id: UUID) -> bool: ...
 
-    async def publish_if_ready(self, connector_id: UUID) -> bool: ...
+    async def publish_if_ready(self, connector_id: UUID, source: PublicationSource) -> bool: ...
 
     async def unpublish(self, connector_id: UUID) -> None: ...
 
@@ -137,8 +148,13 @@ class ManagedPortableAdministration:
         )
 
     async def publish(self, connector_id: UUID) -> None:
-        inventory = await self._catalog.read_tool_inventory(connector_id)
-        await self._publish(connector_id, inventory)
+        await self._publish(connector_id, "direct")
+
+    async def publish_setup(self, connector_id: UUID, setup_id: UUID, expected_revision_id: UUID) -> None:
+        source = SetupPublication(setup_id, expected_revision_id)
+        if not await _confirmed(self._publication.setup_matches(connector_id, source)):
+            raise PortableRuntimeConflict("unchecked")
+        await self._publish(connector_id, source)
 
     async def unpublish(self, connector_id: UUID) -> None:
         await self._catalog.require_connector(connector_id)
@@ -207,11 +223,12 @@ class ManagedPortableAdministration:
         except (PortableRuntimeUnavailable, ManagedConnectorNotFound):
             return "unavailable"
 
-    async def _publish(self, connector_id: UUID, inventory: ManagedToolInventory) -> None:
+    async def _publish(self, connector_id: UUID, source: PublicationSource) -> None:
+        inventory = await self._catalog.read_tool_inventory(connector_id)
         await self._require_runtime_support(connector_id, inventory)
         await self._require_http_authentication(connector_id)
         if await _confirmed(self._publication.is_published(connector_id)):
-            if await _confirmed(self._publication.publish_if_ready(connector_id)):
+            if await _confirmed(self._publication.publish_if_ready(connector_id, source)):
                 return
         readiness = await _confirmed(self._readiness.recheck(connector_id))
         if readiness == "unavailable":
@@ -222,7 +239,7 @@ class ManagedPortableAdministration:
                 raise PortableRuntimeUnavailable()
             reason = "preparation_failed" if diagnostic in ("ready", "unchecked") else diagnostic
             raise PortableRuntimeConflict(reason)
-        if not await _confirmed(self._publication.publish_if_ready(connector_id)):
+        if not await _confirmed(self._publication.publish_if_ready(connector_id, source)):
             raise PortableRuntimeConflict("unchecked")
 
     async def _runtime_support(self, connector_id: UUID, inventory: ManagedToolInventory) -> PortableRuntimeSupport:

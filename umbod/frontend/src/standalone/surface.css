@@ -1,0 +1,24 @@
+body {
+  margin: 0;
+  color: var(--admin-ink);
+  background: var(--admin-panel);
+  font: 1rem/1.45 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --admin-panel: #17201c;
+    --admin-soft: #23322c;
+    --admin-ink: #edf5f1;
+    --admin-muted: #b7c8bf;
+    --admin-border: #41544a;
+    --admin-border-strong: #71887b;
+    --admin-danger: #ffa8a1;
+    --admin-focus: #7ee4bf;
+    --admin-action: #ade9d2;
+    --admin-action-hover: #c7f5e4;
+    --admin-on-action: #14201c;
+    color-scheme: dark;
+  }
+}

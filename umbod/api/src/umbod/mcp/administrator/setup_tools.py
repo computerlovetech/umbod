@@ -23,6 +23,7 @@ from umbod.mcp.connector_setup_inspection import (
 from umbod.mcp.portable_draft_names import PORTABLE_DRAFT_TOOL_NAMES
 
 from .operation_inputs import ApplyOperation, InspectOperation
+from .setup_app import with_setup_app
 from .operation_results import AdminResponse, ApplyResult, InspectResult
 
 
@@ -81,7 +82,7 @@ class ConnectorAuthoringVisibility(Middleware):
         tools = await call_next(context)
         author = self._access.has_author()
         if author and await self._access.discoverable():
-            return tools
+            return with_setup_app(tools)
         return [self._restricted(tool, author) for tool in tools if tool.name not in PORTABLE_DRAFT_TOOL_NAMES]
 
     def _restricted(self, tool: Tool, author: bool) -> Tool:

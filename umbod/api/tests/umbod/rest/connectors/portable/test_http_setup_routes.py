@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic_ns
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,6 +16,8 @@ from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
 from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
+from umbod.core.connectors.portable.managed.administration import ManagedPortableAdministration, PortableRuntimeConflict, PortableRuntimeUnavailable
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, SetupResult, WaitingForUser, utc_now
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
@@ -28,6 +31,8 @@ _ORIGIN = "http://127.0.0.1:24911"
 _HEADERS = {"Origin": _ORIGIN, "X-Umbod-Web-Request": "1"}
 _SETUP_ID = uuid4()
 _CONNECTOR_ID = uuid4()
+_REVISION_ID = uuid4()
+_PUBLICATION = {"connector_id": str(_CONNECTOR_ID), "active_revision_id": str(_REVISION_ID)}
 _PATH = f"/api/admin/connectors/portable/http-setup/{_SETUP_ID}"
 _SECRET = "unique-token-dont-echo"
 _NOT_FOUND = {"detail": {"code": "http_setup_not_found"}}
@@ -66,7 +71,7 @@ class SetupService:
     ) -> SetupResult:
         self.calls.append(("approve", setup_id))
         self.approvals.append((authentications, configuration))
-        return Ready(setup_id, utc_now(), _CONNECTOR_ID)
+        return Ready(setup_id, utc_now(), _CONNECTOR_ID, _REVISION_ID)
 
     async def cancel(self, setup_id: UUID) -> SetupResult:
         self.calls.append(("cancel", setup_id))
@@ -317,6 +322,70 @@ def test_approval_bounds_targets_with_maximum_escaped_tokens(
     assert bool(service.approvals) == (status == 200)
 
 
+@pytest.fixture
+def publish_setup(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    publish = AsyncMock(return_value=None)
+    monkeypatch.setattr(ManagedPortableAdministration, "publish_setup", publish)
+    return publish
+
+
+def test_setup_publication_confirms_only_the_requested_revision(
+    workspace: TestClient, publish_setup: AsyncMock, service: SetupService,
+) -> None:
+    response = workspace.post(f"{_PATH}/publish", json=_PUBLICATION, headers=_HEADERS)
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    publish_setup.assert_awaited_once_with(_CONNECTOR_ID, _SETUP_ID, _REVISION_ID)
+    assert not service.calls
+
+
+@pytest.mark.parametrize("error,status", [
+    (ManagedConnectorNotFound(), 404),
+    (PortableRuntimeConflict("unchecked"), 409),
+    (PortableRuntimeUnavailable(), 503),
+    (ManagedCatalogUnavailable(), 503),
+])
+def test_setup_publication_never_confirms_failed_or_uncertain_writes(
+    workspace: TestClient, publish_setup: AsyncMock, error: Exception, status: int,
+) -> None:
+    publish_setup.side_effect = error
+
+    response = workspace.post(f"{_PATH}/publish", json=_PUBLICATION, headers=_HEADERS)
+
+    assert response.status_code == status
+    assert response.headers["Cache-Control"] == "no-store"
+    if status == 404:
+        assert response.json() == _NOT_FOUND
+
+
+@pytest.mark.parametrize("body", [
+    {"connector_id": str(_CONNECTOR_ID)},
+    {"active_revision_id": str(_REVISION_ID)},
+    {**_PUBLICATION, "connector_id": _SECRET},
+    {**_PUBLICATION, "active_revision_id": _REVISION_ID.hex},
+    {**_PUBLICATION, "active_revision_id": 1},
+    {**_PUBLICATION, "token": _SECRET},
+])
+def test_setup_publication_requires_exact_identifiers(
+    workspace: TestClient, publish_setup: AsyncMock, body: dict[str, object],
+) -> None:
+    response = workspace.post(f"{_PATH}/publish", json=body, headers=_HEADERS)
+
+    assert response.status_code == 422
+    assert _SECRET not in response.text
+    publish_setup.assert_not_awaited()
+
+
+def test_setup_publication_rejects_non_json_content_type(workspace: TestClient, publish_setup: AsyncMock) -> None:
+    response = workspace.post(f"{_PATH}/publish", json=_PUBLICATION, headers={**_HEADERS, "Content-Type": "text/plain"})
+
+    assert response.status_code == 422
+    publish_setup.assert_not_awaited()
+
+
 def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
     workspace: TestClient, service: SetupService,
 ) -> None:
@@ -340,6 +409,8 @@ def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
     ("/approve", b'{"http_targets":{}}'),
     ("/approve", b'{"bearer_token":"unique-token-dont-echo"'),
     ("/cancel", b'{"bearer_token":"unique-token-dont-echo"}'),
+    ("/publish", f'{{"connector_id":"{_SECRET}","connector_id":"{_CONNECTOR_ID}","active_revision_id":"{_REVISION_ID}"}}'.encode()),
+    ("/publish", b" " * 1025),
 ])
 def test_setup_invalid_bodies_never_reach_service_or_echo_data(
     workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink, suffix: str, body: bytes,
@@ -365,17 +436,18 @@ def test_setup_invalid_bodies_never_reach_service_or_echo_data(
     {"Origin": _ORIGIN, "Authorization": "Bearer umbod_agent_v1_untrusted"},
     {},
 ])
+@pytest.mark.parametrize("action", ["cancel", "publish"])
 def test_setup_post_denies_foreign_missing_origin_or_explicit_credentials(
-    workspace: TestClient, service: SetupService, headers: dict[str, str],
+    workspace: TestClient, service: SetupService, headers: dict[str, str], action: str,
 ) -> None:
-    response = workspace.post(f"{_PATH}/cancel", headers=headers)
+    response = workspace.post(f"{_PATH}/{action}", headers=headers, json=_PUBLICATION if action == "publish" else None)
 
     assert response.status_code == 404
     assert response.json() == _NOT_FOUND
     assert service.calls == []
 
 
-@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
+@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel"), ("POST", "/publish")])
 def test_setup_rechecks_authoring_switch(
     workspace: TestClient, service: SetupService, method: str, suffix: str,
 ) -> None:

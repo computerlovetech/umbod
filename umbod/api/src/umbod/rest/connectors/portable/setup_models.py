@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, field_validator
 from pydantic_core import ErrorDetails
 
 from umbod.core.connectors.portable.managed.catalog_models import ManagedConfigurationField
@@ -12,6 +12,20 @@ from umbod.core.connectors.portable.setup.models import ConfigurationInput, Http
 from umbod.proxies import Model
 
 from .models import TargetAuthentication
+
+
+class SetupPublication(Model):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+    connector_id: UUID
+    active_revision_id: UUID
+
+    @field_validator("connector_id", "active_revision_id", mode="before")
+    @classmethod
+    def canonical_id(cls, value: object) -> UUID:
+        if not isinstance(value, str) or str(identifier := UUID(value)) != value:
+            raise ValueError("Expected a canonical UUID")
+        return identifier
 
 
 class SetupApproval(Model):

@@ -1,5 +1,5 @@
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from secrets import token_urlsafe
@@ -88,6 +88,8 @@ from .group_operations import AdministratorGroupOperations
 from .operation_facade import AdministratorOperationFacade
 from .portable import PortableOperations
 from .operation_registration import register_administrator_operation_tools
+from .setup_actions import register_setup_actions
+from .setup_app import register_setup_app
 from .setup_tools import ConnectorAuthoringVisibility
 
 
@@ -190,9 +192,20 @@ async def register_administrator_tools(
         database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
     )
     native_setup = NativeSetupService(database, native, credential_encryption_available=ciphers.bearer_encryption_available, clock=utc_now)
+
+    @asynccontextmanager
+    async def portable_administration() -> AsyncIterator[ManagedPortableAdministration]:
+        async with open_admin_portable_runtime() as preparation:
+            yield await create_managed_portable_administration(
+                database, preparation,
+                http_store,
+                supported_deployment=portable_execution_available(),
+            )
+
+    portable_setup = HttpSetupService(database, http_store, clock=utc_now)
     setup = ConnectorSetupOperations(
         native=native_setup,
-        portable=HttpSetupService(database, http_store, clock=utc_now),
+        portable=portable_setup,
         downstream=DownstreamSetupService(database, clock=utc_now),
         portable_access=access.check_access,
     )
@@ -200,8 +213,10 @@ async def register_administrator_tools(
     visibility = await _register_administrator_operations(
         registrar, identity, runtime, database, native=native, downstream=downstream, ciphers=ciphers,
         setup=ConnectorSetup(access, inspector, setup, workspace_origin),
-        portable_execution_available=portable_execution_available,
+        portable_administration=portable_administration,
     )
+    register_setup_app(server, access)
+    register_setup_actions(registrar, access, portable_setup, portable_administration)
     register_portable_drafts(
         server, registrar, database, access, draft_validation,
         submission_presentation=submission_presentation(database),
@@ -220,7 +235,7 @@ async def _register_administrator_operations(
     native: ConnectorRegistry,
     downstream: DownstreamMcpStores,
     setup: ConnectorSetup,
-    portable_execution_available: Callable[[], bool],
+    portable_administration: Callable[[], AbstractAsyncContextManager[ManagedPortableAdministration]],
 ) -> ConnectorAuthoringVisibility:
     group_permissions = await create_group_permission_store(database)
     activations = await create_capability_activation_store(database)
@@ -233,17 +248,6 @@ async def _register_administrator_operations(
         publishing, activations,
     )
     portable_catalog = DatabaseManagedConnectorCatalogStore(database)
-
-    @asynccontextmanager
-    async def portable_administration() -> AsyncIterator[ManagedPortableAdministration]:
-        async with open_admin_portable_runtime() as preparation:
-            yield await create_managed_portable_administration(
-                database, preparation,
-                DatabasePortableHttpAuthenticationStore(
-                    database, ciphers.portable_http, bearer_encryption_available=ciphers.bearer_encryption_available,
-                ),
-                supported_deployment=portable_execution_available(),
-            )
 
     permission_targets = compose_connector_permission_catalog(
         native_permissions,

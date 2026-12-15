@@ -34,7 +34,7 @@ description: Workspace frames, navigation, identity, dashboard layout, and share
 
 ## Shared styling foundations
 
-- [Theme tokens](../src/lib/styles/admin.css) — Shared colours, radii, shadows, and focus styling; use the semantic --admin-* variables across features, not just administration.
+- [Theme tokens](../src/lib/styles/theme.css) — Shared colours, radii, shadows, and focus styling; use the semantic --admin-* variables across features, not just administration.
 - [Insights styling](../src/lib/styles/insights.css) — Common headings, query-field layout, result frames and pagination for separate Insights views.
 - [Subpage navigation styling](../src/lib/styles/subpage-navigation.css) — Underline presentation for route links and in-place tabs; preserves each control's navigation and keyboard semantics.
 - [Page typography and back links](../src/lib/styles/admin.css) — Shared .admin-title, .admin-lede, and .admin-back-link styles; use for consistent page introductions and back navigation.

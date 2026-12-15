@@ -1,12 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
+  import McpSetupFields from '../shared/connector-setup/McpSetupFields.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
   import { authenticationLabel, setupMessages } from '../admin/downstream-mcp-connectors/mcp-handoff.js';
   import type { McpSetupReviewState } from './mcp-setup-review-state.svelte.js';
 
   let { state }: { state: McpSetupReviewState } = $props();
 
+  const id = $props.id();
   const actions = {
     preserve: 'Keep current credentials',
     replace: 'Use a new token',
@@ -47,17 +49,13 @@
     <form method="post" onsubmit={submit}>
       <fieldset disabled={state.busy}>
         <legend>Connector: <bdi>{proposal.connector_id}</bdi></legend>
-        <AdminConfigurationField id="mcp-name" name="display_name" label="Display name" value={proposal.display_name} required />
-        <AdminConfigurationField id="mcp-prefix" name="tool_name_prefix" label="Tool name prefix" value={proposal.tool_name_prefix} required />
-        <AdminConfigurationField id="mcp-description" name="capability_description" label="Default capability description" value={proposal.capability_description} maxlength={300} required />
-        <AdminConfigurationField id="mcp-path" name="public_path" label="Dedicated MCP path" value={proposal.public_path} required />
-        <AdminConfigurationField id="mcp-endpoint" name="endpoint_url" type="url" label="Downstream endpoint" value={proposal.endpoint_url} readonly={state.endpointLocked} oninput={endpointChanged} required />
+        <McpSetupFields details={proposal} endpointLocked={state.endpointLocked} onEndpointInput={endpointChanged} />
         <div>
           <p>Authentication: <strong><bdi>{authenticationLabel(proposal.authentication)}</bdi></strong></p>
           <p>Credentials: {actions[proposal.credential_action]} ({proposal.credential_configured ? 'currently configured' : 'not configured'})</p>
         </div>
         {#if proposal.credential_action === 'replace'}
-          <AdminConfigurationField id="mcp-token" name="bearer_token" label="New token" type="password" autocomplete="new-password" required />
+          <AdminConfigurationField id={`${id}-token`} name="bearer_token" label="New token" type="password" autocomplete="new-password" required />
         {/if}
         <p class="warning">Changing the endpoint, authentication or credentials unpublishes this connector. Run discovery again before publishing.</p>
         {#if state.error}<p role="alert">{state.error}</p>{/if}

@@ -1,3 +1,4 @@
+import type { SetupDestination } from '../shared/connector-setup/PortableSetupTarget.svelte';
 import type { TokenField } from '#lib/portable-http.js';
 import type { HttpSetupApprovalField, ProposedTarget } from '#lib/admin/portable-connectors/domain/http-setup.js';
 import { HttpTargetDraft } from '#lib/components/shared/portable-connectors/http-target-draft.svelte.js';
@@ -17,6 +18,14 @@ export class TargetDraft extends HttpTargetDraft {
         else this.#invalidFields = this.#invalidFields.filter((name) => name !== field);
         onChange();
       });
+  }
+
+  get destinationFields(): SetupDestination {
+    return {
+      origin: this.origin, originInvalid: this.originInvalid, destination: this.destination,
+      allowed: this.allowed, authenticationType: this.authenticationType, authenticationInvalid: this.authenticationInvalid,
+      changeOrigin: this.changeOrigin, changeAuthentication: this.changeAuthentication
+    };
   }
 
   get settings(): Destination {

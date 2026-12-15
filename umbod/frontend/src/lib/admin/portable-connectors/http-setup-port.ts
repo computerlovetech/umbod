@@ -8,5 +8,6 @@ export type HttpSetupResult =
 export interface HttpSetup {
   get(id: string, signal: AbortSignal): Promise<HttpSetupResult>;
   approve(id: string, approval: HttpSetupApproval, signal: AbortSignal): Promise<HttpSetupResult>;
+  publish(setupId: string, connectorId: string, activeRevisionId: string, signal: AbortSignal): Promise<'published' | 'rejected' | 'unknown'>;
   cancel(id: string, signal: AbortSignal): Promise<HttpSetupResult>;
 }

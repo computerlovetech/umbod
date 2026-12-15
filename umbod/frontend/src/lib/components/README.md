@@ -7,7 +7,8 @@ description: "Reusable and actor-owned Svelte presentation and interaction modul
 # Files
 
 - [admin/](./admin/README.md) — Administration workspaces, permissions and shared controls.
-- [Connector setup](./connector-setup/README.md) — Browser-only approval and recovery for a Portable connector handoff.
+- [Connector setup](./connector-setup/README.md) — Browser approval, publication and recovery for connector handoffs.
+- [Standalone setup](./standalone-setup/README.md) — MCP App for editing portable settings, opening secure review and publishing approved changes.
 - [Workspace frame](./workspace/README.md) — Route-group-owned sidebar, profile access and scoped page lifetimes.
 - [Dashboard and Connectors](./dashboard/README.md) — Account-scoped Dashboard composition, catalogue workspace, and standalone design preview.
 - [feedback/](./feedback/) — Toast presentation and state.

@@ -3,7 +3,7 @@
   import type { NativeField } from '#lib/admin/native-setup/domain.js';
   import AdminConfigurationField from '#lib/components/admin/shared/AdminConfigurationField.svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
-  import Select from '#lib/components/admin/shared/Select.svelte';
+  import NativeSetupField from '../shared/connector-setup/NativeSetupField.svelte';
   import SetupFrame from './SetupFrame.svelte';
   import type { NativeSetupState } from './native-setup-state.svelte.js';
 
@@ -30,18 +30,15 @@
       {@const fieldId = `${id}-${field.name}`}
       {@const message = state.error(field)}
       {@const label = formatFieldLabel(field.name)}
-      {#if field.type === 'boolean' && !field.secret}
-        <Select id={fieldId} {label} value={state.value(field)}
-          options={[{ value: '', label: 'Choose a value' }, { value: 'true', label: 'True' }, { value: 'false', label: 'False' }]}
-          invalid={Boolean(message)} describedBy={message ? `${fieldId}-error` : undefined}
-          onchange={(value: string): void => state.change(field, value)} />
-      {:else}
-        <AdminConfigurationField id={fieldId} name={field.name} {label} type={field.secret ? 'password' : 'text'}
-          value={state.value(field)} required={field.required} configuredSecret={field.secret && state.retainSecrets}
+      {#if field.secret}
+        <AdminConfigurationField id={fieldId} name={field.name} {label} type="password"
+          value={state.value(field)} required={field.required} configuredSecret={state.retainSecrets}
           autocomplete="off" invalid={Boolean(message)} describedBy={message ? `${fieldId}-error` : undefined}
           oninput={(event: Event): void => change(field, event)} />
+        {#if message}<span id={`${fieldId}-error`} role="alert">{message}</span>{/if}
+      {:else}
+        <NativeSetupField {field} {label} {message} value={state.value(field)} change={(value: string): void => state.change(field, value)} />
       {/if}
-      {#if message}<span id={`${fieldId}-error`} role="alert">{message}</span>{/if}
     {/each}
     {#if state.notice}<p role="alert">{state.notice}</p>{/if}
     <div class="actions">

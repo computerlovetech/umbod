@@ -204,6 +204,10 @@ Read `umbod://admin/portable-connectors/authoring` for the draft workflow and li
 
 ### Hand off connector setup for browser review
 
+In MCP Apps hosts, `admin_apply` can open a prefilled portable connector review. The app-only `connector_setup_action` is not an agent tool. Settings-only requests can be saved inline. Use the secure browser link for credentials and for native or downstream MCP setup. Hosts without UI support continue to receive the same review link.
+
+After portable setup is saved, choose **Publish connector** or **Finish without publishing**. Publication checks the approved connector, active revision, settings and target bindings again. If they changed, request a fresh review. Publishing does not activate tools or grant access.
+
 In Local mode and shared deployments, sign in as an administrator with access to all groups. Setup requests are shared across administrators of the same instance. Any administrator can open the review link in the workspace and confirm or cancel the request. Agent credentials and connector-scoped proxies cannot use these tools. Portable inspection, HTTP preparation and access to portable setup records require portable connector authoring to be enabled.
 
 Use `admin_inspect` for setup requirements, status and recovery. Each operation takes its fields directly in `request`.
