@@ -17,7 +17,7 @@ from threading import Event, Thread
 
 import pytest
 
-from test_plugin_installers import COMPLETION_ICON, ENDPOINT, INSTALLERS, MARKETPLACE, STUB, InstallerDriver, completion_message
+from test_plugin_installers import COMPLETION_ICON, ENDPOINT, INSTALLERS, MARKETPLACE, SKILL_FILES, STUB, InstallerDriver, completion_message
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Native Windows PowerShell installer behavior requires Windows")
 
@@ -213,7 +213,8 @@ def test_windows_fresh_install_and_identical_rerun_are_verified(windows_installe
     assert Path(registrations[0][4]).is_absolute()
     assert len(list(windows_installer.installation_parent.glob("*/plugins/umbod/.mcp.json"))) == 1
     installed_package = Path(registrations[0][4])
-    assert (installed_package / "plugins/umbod/skills/run-diagnostics/SKILL.md").read_text() == "Umbod run diagnostics skill"
+    for path, content in SKILL_FILES.items():
+        assert (installed_package / path).read_bytes() == content
     assert len(list(windows_installer.installation_parent.glob("*/.umbod-install.json"))) == 1
     assert not (windows_installer.installation_parent / ".install.lock").exists()
     if windows_installer.package.harness == "claude-code":
@@ -225,8 +226,9 @@ def test_windows_fresh_install_and_identical_rerun_are_verified(windows_installe
         assert all(call == ["codex", "plugin", "list", "--json", "--marketplace", MARKETPLACE] for call in listings)
 
 
-def test_windows_rejects_missing_skill_without_installation(windows_installer: WindowsInstallerDriver) -> None:
-    windows_installer.package.write_archive(missing="plugins/umbod/skills/run-diagnostics/SKILL.md")
+@pytest.mark.parametrize("missing", list(SKILL_FILES))
+def test_windows_rejects_missing_skill_without_installation(missing: str, windows_installer: WindowsInstallerDriver) -> None:
+    windows_installer.package.write_archive(missing=missing)
     public = windows_installer.package.root / "public" / "api" / "install" / "v1" / windows_installer.package.harness
     for name in ("package.zip", "package.sha256"):
         shutil.copyfile(windows_installer.package.downloads / name, public / name)

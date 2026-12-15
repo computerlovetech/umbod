@@ -5,6 +5,7 @@
 !packages/umbod-sdk/src/
 !packages/umbod-sdk/src/**
 !skills/integrations/run-diagnostics/SKILL.md
+!skills/integrations/create-portable-connector/SKILL.md
 !umbod/api/README.md
 !umbod/api/pyproject.toml
 !umbod/api/uv.lock

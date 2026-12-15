@@ -18,6 +18,10 @@ import pytest
 INSTALLERS = Path(__file__).resolve().parents[2] / "api/src/umbod/rest/install/assets"
 ENDPOINT = "https://example.test/mcp"
 MARKETPLACE = "umbod-" + hashlib.sha256(ENDPOINT.encode()).hexdigest()[:12]
+SKILL_FILES = {
+    "plugins/umbod/skills/run-diagnostics/SKILL.md": b"Umbod run diagnostics skill\n",
+    "plugins/umbod/skills/create-portable-connector/SKILL.md": b"Umbod create portable connector skill\n",
+}
 COMPLETION_ICON = "\n".join(["      |", "      |", "     /|\\", "    / | \\", "   |  |  |", "   |     |", "", "   Umbod"])
 
 
@@ -160,9 +164,9 @@ class InstallerDriver:
         source: str | dict[str, str] = {"source": "local", "path": "./plugins/umbod"} if self.harness == "codex" else "./plugins/umbod"
         files = {
             catalog: json.dumps({"name": marketplace, "owner": {"name": "Umbod"}, "plugins": [{"name": "umbod", "source": source, "policy": {"installation": "AVAILABLE", "authentication": "ON_USE"}}]}),
-            manifest: json.dumps({"name": "umbod", "version": "0.1.0", "skills": "./skills/", "mcpServers": "./.mcp.json"}),
+            manifest: json.dumps({"name": "umbod", "version": "0.1.1", "skills": "./skills/", "mcpServers": "./.mcp.json"}),
             "plugins/umbod/.mcp.json": json.dumps({"mcpServers": {"umbod": {"type": "http", "url": endpoint}}}),
-            "plugins/umbod/skills/run-diagnostics/SKILL.md": "Umbod run diagnostics skill",
+            **SKILL_FILES,
             "plugins/umbod/LICENSE": "MIT",
         }
         if missing:
@@ -198,6 +202,31 @@ def installer(tmp_path: Path, request: pytest.FixtureRequest) -> InstallerDriver
     return driver
 
 
+@pytest.mark.parametrize("installer", ["claude-code"], indirect=True)
+def test_claude_upgrade_preserves_old_registration_until_explicit_removal(installer: InstallerDriver) -> None:
+    old = installer.installation_parent / ("a" * 64)
+    plugin = old / "plugins/umbod"
+    diagnostics = plugin / "skills/run-diagnostics/SKILL.md"
+    diagnostics.parent.mkdir(parents=True)
+    diagnostics.write_bytes(b"previous diagnostics skill")
+    markets = installer.root / "claude-marketplaces.json"
+    installed = installer.root / "claude-installed.json"
+    markets.write_text(json.dumps([{"name": MARKETPLACE, "path": str(old), "root": str(old)}]))
+    installed.write_text(json.dumps([{
+        "id": f"umbod@{MARKETPLACE}", "enabled": True, "scope": "user", "readFromFolder": str(plugin),
+    }]))
+    previous = installed.read_bytes(), markets.read_bytes()
+    conflict = installer.run()
+    assert conflict.returncode != 0 and "another source or scope" in conflict.stderr
+    assert (installed.read_bytes(), markets.read_bytes()) == previous
+    installed.unlink()
+    markets.unlink()
+    assert installer.run().returncode == 0
+    current = Path(json.loads(installed.read_text())[0]["readFromFolder"])
+    assert (current / "skills/create-portable-connector/SKILL.md").is_file()
+    assert diagnostics.read_bytes() == b"previous diagnostics skill"
+
+
 def test_installs_verified_package_and_reruns_without_duplicate_marketplace(installer: InstallerDriver) -> None:
     first = installer.run(environment={"NO_COLOR": "1", "TERM": "dumb"})
     second = installer.run(environment={"NO_COLOR": "1", "TERM": "dumb"})
@@ -217,7 +246,8 @@ def test_installs_verified_package_and_reruns_without_duplicate_marketplace(inst
     assert Path(registrations[0][4]).is_absolute()
     assert len(list(installer.installation_parent.glob("*/plugins/umbod/.mcp.json"))) == 1
     installed_package = Path(registrations[0][4])
-    assert (installed_package / "plugins/umbod/skills/run-diagnostics/SKILL.md").read_text() == "Umbod run diagnostics skill"
+    for path, content in SKILL_FILES.items():
+        assert (installed_package / path).read_bytes() == content
     assert not (installer.installation_parent / ".install.lock").exists()
     installations = [call for call in installer.calls() if call[1:3] == ["plugin", "add" if installer.harness == "codex" else "install"] and "--help" not in call]
     assert len(installations) == 1
@@ -336,8 +366,9 @@ def test_rejects_unexpected_and_traversing_zip_entries(installer: InstallerDrive
     assert not installer.installation_parent.exists()
 
 
-def test_rejects_missing_skill_without_installation(installer: InstallerDriver) -> None:
-    installer.write_archive(missing="plugins/umbod/skills/run-diagnostics/SKILL.md")
+@pytest.mark.parametrize("missing", list(SKILL_FILES))
+def test_rejects_missing_skill_without_installation(missing: str, installer: InstallerDriver) -> None:
+    installer.write_archive(missing=missing)
     result = installer.run()
     assert result.returncode != 0
     assert "unsafe ZIP entries" in result.stderr

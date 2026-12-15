@@ -33,9 +33,11 @@ The link expires after 15 minutes. You can cancel before registration. Once regi
 
 ### Finish a portable connector setup
 
-After submitting a portable connector, your agent can give you a **Finish connector setup** link for each unconfigured HTTP target. Open it in the local workspace, check the exact HTTPS destination, and correct it if necessary. Choose **No authentication** or enter a **Bearer token** directly in Umbod. Never paste the token into chat or connector source.
+For an unpublished portable connector, your agent can give you a **Finish connector setup** link to review settings, one or more HTTP targets, or both. Open it in the local workspace. Review the suggested settings, such as a workspace ID or region, and complete any missing required fields. Approved changes update saved values; omitted settings keep their current values.
 
-Review the suggested settings, such as a workspace ID or region, and complete any missing required fields. Enter credentials only in the dedicated token field. **Save connection** checks the settings offline, saves them together with the connection and opens the connector in Administration. Existing settings are never replaced. Once all targets and settings are configured, you can choose **Publish**. Saving does not test the service, publish the connector, or grant access to its tools. For an existing binding, change or remove credentials in **Administration → Connectors → Configuration**.
+Check each HTTPS destination before entering credentials. Depending on the target, choose no authentication, a Bearer token, OAuth 2.0 client credentials or named header tokens. Enter [credentials](operate.md#portable-connector-http-credentials) only in Umbod, never in chat or connector source. If you explicitly requested a replacement, enter all required credentials again.
+
+Choose **Save connection** or, for settings alone, **Save settings**. Umbod checks the settings offline and saves the reviewed changes together. Saving does not test the service, publish the connector, or grant access to its tools. Once all targets and settings are configured, you can choose **Publish**. To change or remove credentials after publication, use **Administration → Connectors → Configuration**.
 
 The link expires after 15 minutes. Closing it leaves the request pending; **Cancel setup** prevents later approval. If another edit changes the target, review the current configuration before requesting another link. Local mode trusts processes on your computer, so use it only on a trusted workstation.
 

@@ -19,14 +19,18 @@ If you ran [`umbod local serve`](../self-host/local.md), use the MCP URL printed
 
 **Check:** In Direct mode, the agent lists individual connector tools. In Deferred and Codemode, use `search_tools` to find a tool your group can access. See [how each mode runs tools](../reference/built-in-tools.md#connector-discovery-and-execution).
 
-The installer adds the Umbod MCP connection and the `run-diagnostics` skill. It needs no administrator rights and stores no credentials.
+The installer adds one Umbod MCP connection and two skills: `run-diagnostics` and `create-portable-connector`. Installation needs no system administrator rights and stores no credentials.
+
+To build an integration, ask your agent something like “Build a Slack integration that sends direct and channel messages.” The skill reads the connected instance’s authoring guide. Authoring must be enabled and requires Umbod administrator access. If your deployment uses a separate administrator MCP endpoint, connect to it for authoring.
 
 | Platform | Requires |
 | --- | --- |
 | macOS, Linux, WSL | Bash, curl, Python 3.8 or newer |
 | Windows | PowerShell 5.1 or newer |
 
-To upgrade, run the current command from **Getting started** again and restart the agent.
+To upgrade Codex, run the current command from **Getting started** again and restart the agent.
+
+For Claude Code, use `/plugin` to uninstall the old Umbod plugin and remove its matching local `umbod-…` marketplace first. Leave other marketplaces in place. Then run the current **Getting started** command and restart Claude Code. The installer will not replace a plugin registered from another directory.
 
 ## With any MCP client
 
@@ -48,6 +52,6 @@ An administrator must [enable collection](../self-host/telemetry.md) first.
 | --- | --- |
 | Sign-in fails | Ask your administrator to check the public addresses and [sign-in routes](../self-host/install.md#3-put-a-sign-in-gateway-in-front) |
 | No tools appear | Your group has no access yet. See [why a user cannot see a tool](connectors.md#when-a-user-cannot-see-or-use-a-tool) |
-| The skill is missing | Start a new session and check that the plugin is enabled in `/plugins` |
+| A skill is missing | Start a new session and check that the plugin is enabled in `/plugins` |
 | The installer stops with a conflict | An older Umbod connection or plugin exists. Remove it as the installer describes, then run the command again |
 | `codex plugin` is not a command | Update Codex. The installer was verified with Codex CLI 0.167.0 |

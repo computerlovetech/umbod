@@ -6,7 +6,7 @@ from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 Harness = Literal["codex", "claude-code"]
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.1.1"
 
 
 def normalize_endpoint(value: str) -> str:
@@ -51,12 +51,11 @@ def render_package(
     license_text: str,
     harness: Harness,
     run_diagnostics_skill: str,
+    create_portable_connector_skill: str,
 ) -> Mapping[str, str]:
     if harness not in {"codex", "claude-code"}:
         raise ValueError("Unsupported harness")
     selected_endpoint = normalize_endpoint(endpoint)
-    if not all(content.strip() for content in (license_text, run_diagnostics_skill)):
-        raise ValueError("The canonical skill and license must not be empty")
     marketplace = {
         "name": marketplace_name(selected_endpoint),
         "interface": {"displayName": "Umbod"},
@@ -79,7 +78,7 @@ def render_package(
         }
         marketplace_path = ".claude-plugin/marketplace.json"
         manifest_directory = ".claude-plugin"
-    plugin = _plugin_entries(selected_endpoint, manifest_directory, license_text, run_diagnostics_skill)
+    plugin = _plugin_entries(selected_endpoint, manifest_directory, license_text, run_diagnostics_skill, create_portable_connector_skill)
     return {
         marketplace_path: json.dumps(marketplace, indent=2) + "\n",
         **{f"plugins/umbod/{path}": content for path, content in plugin.items()},
@@ -90,8 +89,9 @@ def render_claude_browser_plugin(
     endpoint: str,
     license_text: str,
     run_diagnostics_skill: str,
+    create_portable_connector_skill: str,
 ) -> Mapping[str, str]:
-    return _plugin_entries(normalize_endpoint(endpoint), ".claude-plugin", license_text, run_diagnostics_skill)
+    return _plugin_entries(normalize_endpoint(endpoint), ".claude-plugin", license_text, run_diagnostics_skill, create_portable_connector_skill)
 
 
 def _plugin_entries(
@@ -99,7 +99,10 @@ def _plugin_entries(
     manifest_directory: str,
     license_text: str,
     run_diagnostics_skill: str,
+    create_portable_connector_skill: str,
 ) -> Mapping[str, str]:
+    if not all(content.strip() for content in (license_text, run_diagnostics_skill, create_portable_connector_skill)):
+        raise ValueError("The canonical skills and license must not be empty")
     manifest = {
         "name": "umbod",
         "version": PLUGIN_VERSION,
@@ -116,5 +119,6 @@ def _plugin_entries(
         f"{manifest_directory}/plugin.json": json.dumps(manifest, indent=2) + "\n",
         ".mcp.json": json.dumps(mcp, indent=2) + "\n",
         "skills/run-diagnostics/SKILL.md": run_diagnostics_skill,
+        "skills/create-portable-connector/SKILL.md": create_portable_connector_skill,
         "LICENSE": license_text,
     }

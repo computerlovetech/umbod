@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 from scripts.build_codex_plugin import (
+    CREATE_PORTABLE_CONNECTOR_SKILL_PATH,
     PLUGIN_VERSION,
     RUN_DIAGNOSTICS_SKILL_PATH,
     build_package,
@@ -58,9 +59,9 @@ def test_marketplace_identity_is_stable_per_endpoint_and_distinguishes_deploymen
     assert marketplace_name("https://one.test") != marketplace_name("https://two.test")
 
 
-def test_package_wires_mcp_and_canonical_diagnostic_skill_without_credentials() -> None:
+def test_package_wires_mcp_and_canonical_skills_without_credentials() -> None:
     files = render_package(
-        "https://umbod.test/team/mcp", "license", "run diagnostics skill",
+        "https://umbod.test/team/mcp", "license", "run diagnostics skill", "create portable connector skill",
     )
     catalog = json.loads(files[".agents/plugins/marketplace.json"])
     manifest = json.loads(files["plugins/umbod/.codex-plugin/plugin.json"])
@@ -74,30 +75,33 @@ def test_package_wires_mcp_and_canonical_diagnostic_skill_without_credentials() 
     assert mcp == {"mcpServers": {"umbod": {"type": "http", "url": "https://umbod.test/team/mcp"}}}
     assert {path for path in files if path.startswith("plugins/umbod/skills/")} == {
         "plugins/umbod/skills/run-diagnostics/SKILL.md",
+        "plugins/umbod/skills/create-portable-connector/SKILL.md",
     }
     assert files["plugins/umbod/skills/run-diagnostics/SKILL.md"] == "run diagnostics skill"
+    assert files["plugins/umbod/skills/create-portable-connector/SKILL.md"] == "create portable connector skill"
     assert files["plugins/umbod/LICENSE"] == "license"
 
 
-@pytest.mark.parametrize("field", ["license_text", "run_diagnostics_skill"])
+@pytest.mark.parametrize("field", ["license_text", "run_diagnostics_skill", "create_portable_connector_skill"])
 @pytest.mark.parametrize("content", ["", " "], ids=["empty", "blank"])
 def test_package_rejects_missing_distribution_content(field: str, content: str) -> None:
     resources = {
         "license_text": "license",
         "run_diagnostics_skill": "run diagnostics skill",
+        "create_portable_connector_skill": "create portable connector skill",
     }
     resources[field] = content
     with pytest.raises(ValueError, match="must not be empty"):
         render_package("https://umbod.test", **resources)
 
 
-def test_build_copies_diagnostic_skill_source_and_preserves_existing_destination(tmp_path: Path) -> None:
+def test_build_copies_skill_sources_and_preserves_existing_destination(tmp_path: Path) -> None:
     destination = tmp_path / "marketplace"
     name = build_package("https://umbod.test", destination)
     assert name == marketplace_name("https://umbod.test")
-    assert (destination / "plugins/umbod/skills/run-diagnostics/SKILL.md").read_text(encoding="utf-8") == (
-        RUN_DIAGNOSTICS_SKILL_PATH.read_text(encoding="utf-8")
-    )
+    skills = destination / "plugins/umbod/skills"
+    assert (skills / "run-diagnostics/SKILL.md").read_bytes() == RUN_DIAGNOSTICS_SKILL_PATH.read_bytes()
+    assert (skills / "create-portable-connector/SKILL.md").read_bytes() == CREATE_PORTABLE_CONNECTOR_SKILL_PATH.read_bytes()
     sentinel = destination / "keep.txt"
     sentinel.write_text("keep")
     with pytest.raises(FileExistsError):
@@ -234,8 +238,9 @@ def test_codex_installs_generated_plugin_and_loads_its_http_server(tmp_path: Pat
     assert plugin["enabled"] is True
     skills = loaded_codex_skills(tmp_path, environment)
     selected = [skill for skill in skills if skill.get("pluginId") == f"umbod@{name}"]
-    assert [skill["name"] for skill in selected] == ["umbod:run-diagnostics"]
-    assert selected[0]["enabled"] is True
+    assert len(selected) == 2
+    assert {skill["name"] for skill in selected} == {"umbod:run-diagnostics", "umbod:create-portable-connector"}
+    assert all(skill["enabled"] is True for skill in selected)
     codex("plugin", "remove", f"umbod@{name}")
     codex("plugin", "marketplace", "remove", name)
     assert codex("mcp", "list") == []

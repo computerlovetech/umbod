@@ -23,7 +23,8 @@ def test_claude_download_contains_the_plugin_at_archive_root(client: TestClient)
     assert client.get(_CLAUDE_PATH).content == response.content
     with ZipFile(BytesIO(response.content)) as archive:
         assert set(archive.namelist()) == {
-            ".claude-plugin/plugin.json", ".mcp.json", "skills/run-diagnostics/SKILL.md", "LICENSE",
+            ".claude-plugin/plugin.json", ".mcp.json", "skills/run-diagnostics/SKILL.md",
+            "skills/create-portable-connector/SKILL.md", "LICENSE",
         }
         manifest = json.loads(archive.read(".claude-plugin/plugin.json"))
         assert manifest["name"] == "umbod"
@@ -33,6 +34,9 @@ def test_claude_download_contains_the_plugin_at_archive_root(client: TestClient)
             "mcpServers": {"umbod": {"type": "http", "url": "https://configured.test/team/mcp"}},
         }
         assert archive.read("skills/run-diagnostics/SKILL.md") == _SKILL
+        authoring = (_ROOT / "skills/integrations/create-portable-connector/SKILL.md").read_bytes()
+        assert archive.read("skills/create-portable-connector/SKILL.md") == authoring
+        assert b"umbod://admin/portable-connectors/authoring" in authoring
         assert archive.read("LICENSE") == _LICENSE
 
 

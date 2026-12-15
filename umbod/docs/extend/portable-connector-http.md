@@ -72,7 +72,9 @@ For non-secret headers, use a string schema with `const` for a fixed API version
 
 ## Update a published connector
 
-Save a new revision of the same draft. In the portable connector workspace, review the candidate against the live revision. Adding or removing HTTP support does not require a new connector. Review any change from named operations to raw requests carefully: raw GET and JSON POST are not limited to the old named paths.
+With portable connector authoring enabled, save a new revision of the same shared draft. The portable connector workspace offers the latest saved revision for review only when the connector is published and the draft head differs from the active revision.
+
+The connector must be ready and have a saved configuration. Review validates both revisions automatically. Compare the candidate against the live revision before applying it. Adding or removing HTTP support does not require a new connector. Review any change from named operations to raw requests carefully: raw GET and JSON POST are not limited to the old named paths.
 
 Umbod retains the approved origin and re-encrypts available credentials when the target ID and credential mapping are unchanged and the approved provider and scopes still meet the requirements. For new targets, incompatible providers, missing scopes or changed mappings, enter the destination and authentication in the review. Removed targets lose their bindings. Changing an existing destination separately requires fresh credentials; reopen the review after any such change.
 

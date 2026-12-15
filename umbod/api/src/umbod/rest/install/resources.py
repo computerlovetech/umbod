@@ -19,11 +19,16 @@ class BundledInstallerSourceReader:
 class BundledPackageResourceReader:
     def read(self) -> PackageResources:
         resources = distribution("umbod").locate_file("umbod/harness_plugin_resources")
-        with resources.joinpath("RUN_DIAGNOSTICS_SKILL.md").open("rb") as stream:
-            run_diagnostics_skill = stream.read(262145).decode("utf-8")
-        with resources.joinpath("LICENSE").open("rb") as stream:
-            license_text = stream.read(262145).decode("utf-8")
+
+        def read_resource(name: str) -> str:
+            with resources.joinpath(name).open("rb") as stream:
+                content = stream.read(262145)
+            if len(content) > 262144:
+                raise ValueError("Plugin resource exceeds the resource limit")
+            return content.decode("utf-8")
+
         return PackageResources(
-            run_diagnostics_skill=run_diagnostics_skill,
-            license_text=license_text,
+            run_diagnostics_skill=read_resource("RUN_DIAGNOSTICS_SKILL.md"),
+            create_portable_connector_skill=read_resource("CREATE_PORTABLE_CONNECTOR_SKILL.md"),
+            license_text=read_resource("LICENSE"),
         )
