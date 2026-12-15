@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.personal_applications import personal_application
 from tests.support.telemetry_runtime import InMemoryTelemetryAnalyticsRuntime
 from umbod.config import AppConfig
 from umbod.core.activity.models import (
@@ -226,6 +227,17 @@ def disabled_harness_api(settings: AppConfig, signing_key: rsa.RSAPrivateKey) ->
         settings, signing_key, create_inmemory_runtime(), create_disabled_analytics_runtime(),
     ) as activity_api:
         yield activity_api
+
+
+@pytest.fixture
+def validation_api(settings: AppConfig, signing_key: rsa.RSAPrivateKey) -> Iterator[ActivityApi]:
+    persistence = create_inmemory_runtime()
+    root = personal_application(settings, persistence, _verifier(signing_key))
+    personal = next(route.app for route in root.routes if isinstance(route, Mount) and route.path == "/api/me")
+    assert isinstance(personal, FastAPI)
+    personal.dependency_overrides[get_activity_clock] = _provide_clock
+    with TestClient(root) as client:
+        yield ActivityApi(client, personal, signing_key, settings, persistence)
 
 
 @pytest.fixture

@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock
@@ -6,7 +6,13 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.capability_operations import activate, invocation_policy
+from umbod.rest.connectors import downstream_mcp_router
+from umbod.rest.connectors.configuration import router as configuration_router
+from umbod.rest.connectors.capabilities import router as capabilities_router
+from umbod.rest.connectors.inventory import router as inventory_router
 from tests.support.activation import InMemoryActivationStore
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.rest.connectors.dependencies import get_capability_activation_store
@@ -42,17 +48,53 @@ def _probe(results: Sequence[DownstreamConnectorValidationResult], canonical_end
 def _client(admin: bool=True, validation_results: Sequence[DownstreamConnectorValidationResult]=(DownstreamConnectorValidationSucceeded(),) * 20, canonical_endpoint_url: str='https://example.test/mcp', capabilities: DiscoveredCapabilities=DiscoveredCapabilities(tools=())) -> TestClient:
     settings = APISettings(connector_store={'type': 'inmemory'}, admin_authentication={'mode': 'simulation', 'simulated_admin': admin}, rest={'metrics_enabled': False})
     app = create_app(settings=settings, connector_registrations=[])
-    probe = _probe(validation_results, canonical_endpoint_url, capabilities)
+    _install_probe(app, _probe(validation_results, canonical_endpoint_url, capabilities))
+    return TestClient(app)
 
+
+def _install_probe(app: FastAPI, probe: ScriptedDownstreamMcpProbe) -> None:
     def probe_override() -> ScriptedDownstreamMcpProbe:
         return probe
-    admin_app = cast(FastAPI, next((route.app for route in app.routes if route.path == '/api/admin')))
-    admin_app.dependency_overrides[get_downstream_connector_probe] = probe_override
-    def probe_factory() -> ProbeFactory:
-        return lambda _stores: nullcontext(probe_override())
 
+    def probe_factory() -> ProbeFactory:
+        return lambda _stores: nullcontext(probe)
+
+    admin_app = cast(FastAPI, next(route.app for route in app.routes if route.path == "/api/admin"))
+    admin_app.dependency_overrides[get_downstream_connector_probe] = probe_override
     admin_app.dependency_overrides[get_configuration_probe_factory] = probe_factory
-    return TestClient(app)
+
+
+@pytest.fixture(scope="module")
+def connector_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(
+        downstream_mcp_router, configuration_router, capabilities_router, inventory_router, reuse_routes=reuse_admin_routes,
+    )
+
+
+@pytest.fixture
+def validation_app(connector_routes: FastApiTestApplicationFactory) -> FastAPI:
+    settings = APISettings(
+        connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True},
+        rest={"metrics_enabled": False},
+    )
+    return admin_application(connector_routes.create(), settings)
+
+
+@pytest.fixture
+def validation_client(validation_app: FastAPI) -> Iterator[TestClient]:
+    _install_probe(validation_app, _probe(
+        (DownstreamConnectorValidationSucceeded(),), "https://example.test/mcp", DiscoveredCapabilities(tools=()),
+    ))
+    with TestClient(validation_app) as client:
+        yield client
+
+
+@pytest.fixture
+def capability_client(validation_app: FastAPI) -> Iterator[TestClient]:
+    _install_probe(validation_app, _probe((DownstreamConnectorValidationSucceeded(),), "https://example.test/mcp", _echo_catalog()))
+    with TestClient(validation_app) as client:
+        yield client
+
 
 def _payload(token: str='secret') -> dict[str, Any]:
     return {'metadata': {'display_name': 'Alpha', 'capability_description': 'Manage downstream tools', 'public_path': '/mcp/proxies/alpha'}, 'configuration': {'endpoint_url': 'https://example.test/mcp', 'auth_mode': 'static_bearer', 'bearer_token': token}}
@@ -105,8 +147,8 @@ def test_rejected_configuration_operations_leave_downstream_connector_unchanged(
     {"header_type": "basic"},
     {"header_type": "custom", "custom_header_name": "X-Token"},
 ])
-def test_saved_token_cannot_be_probed_against_a_changed_destination(changes: dict[str, str]) -> None:
-    client = _client(validation_results=(DownstreamConnectorValidationSucceeded(),))
+def test_saved_token_cannot_be_probed_against_a_changed_destination(validation_client: TestClient, changes: dict[str, str]) -> None:
+    client = validation_client
     created = client.post("/api/admin/connectors/mcp", json=_payload()).raise_for_status().json()
     connector_id = created["connector_id"]
     response = client.put(
@@ -366,10 +408,10 @@ async def test_crud_masks_bearer_and_blank_update_retains_credential(retained_be
 
 @pytest.mark.parametrize('endpoint', ['http://example.test/mcp', 'https://user:pass@example.test/mcp', 'not-a-url'])
 @pytest.mark.asyncio
-async def test_create_rejects_invalid_endpoint_urls(endpoint: str) -> None:
+async def test_create_rejects_invalid_endpoint_urls(validation_client: TestClient, endpoint: str) -> None:
     payload = _payload()
     payload['configuration']['endpoint_url'] = endpoint
-    assert _client().post('/api/admin/connectors/mcp', json=payload).status_code == 422
+    assert validation_client.post('/api/admin/connectors/mcp', json=payload).status_code == 422
 
 @pytest.mark.asyncio
 async def test_duplicate_display_names_are_allowed_but_public_paths_conflict() -> None:
@@ -493,13 +535,17 @@ def test_downstream_mixed_capabilities_preserve_schemas_and_reject_unknown_targe
     assert client.get(path).json() == body
 
 
+def _echo_catalog(server_icons: tuple[DiscoveredServerIcon, ...] = ()) -> DiscoveredCapabilities:
+    return DiscoveredCapabilities(
+        tools=(DiscoveredCapabilityTool(name='echo', title='Echo', description='Echo', input_schema={'type': 'object'}),),
+        server_icons=server_icons,
+    )
+
+
 def _downstream_client_with_tool(
     server_icons: tuple[DiscoveredServerIcon, ...] = (),
 ) -> tuple[TestClient, str]:
-    client = _client(capabilities=DiscoveredCapabilities(
-        tools=(DiscoveredCapabilityTool(name='echo', title='Echo', description='Echo', input_schema={'type': 'object'}),),
-        server_icons=server_icons,
-    ))
+    client = _client(capabilities=_echo_catalog(server_icons))
     connector_id = client.post('/api/admin/connectors/mcp', json=_payload()).json()['connector_id']
     return (client, connector_id)
 
@@ -552,8 +598,11 @@ async def test_downstream_activation_route_handles_noop_conflict_and_unknown_ato
     for fields in ({}, {"mode": "ask"}, {"expected_revision": 0}, {"mode": "ask", "expected_revision": -1})
 ])
 @pytest.mark.asyncio
-async def test_downstream_activation_route_rejects_malformed_partial_items(item: dict[str, Any]) -> None:
-    (client, connector_id) = _downstream_client_with_tool()
+async def test_downstream_activation_route_rejects_malformed_partial_items(
+    capability_client: TestClient, item: dict[str, Any],
+) -> None:
+    client = capability_client
+    connector_id = client.post('/api/admin/connectors/mcp', json=_payload()).raise_for_status().json()['connector_id']
     path = f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools'
     response = client.patch(path, json={"operations": [item]})
     duplicate = client.patch(path, json={"operations": [activate("tool", "echo", "enabled"), activate("tool", "echo", "disabled")]})

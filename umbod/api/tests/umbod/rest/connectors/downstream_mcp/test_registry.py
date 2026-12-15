@@ -15,6 +15,8 @@ from umbod.core.mcp_registry import (
     RegistryUnavailable,
 )
 from umbod.rest.connectors.downstream_mcp import registry
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -53,13 +55,13 @@ def registry_provider(monkeypatch: pytest.MonkeyPatch) -> InMemoryRegistry:
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+def registry_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> APISettings:
     availability = tmp_path / "availability.json"
     availability.write_text('{"connectors": []}', encoding="utf-8")
     monkeypatch.setenv(
         "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability)
     )
-    settings = APISettings(
+    return APISettings(
         connector_store={"type": "inmemory"},
         rest={"metrics_enabled": False},
         admin_authentication={
@@ -68,7 +70,17 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
             "jwt_header_name": "Authorization",
         },
     )
-    with TestClient(create_app(settings, [])) as transport:
+
+
+@pytest.fixture
+def validation_client(downstream_routes: FastApiTestApplicationFactory, registry_settings: APISettings) -> Iterator[TestClient]:
+    with TestClient(admin_application(downstream_routes.create(), registry_settings)) as transport:
+        yield transport
+
+
+@pytest.fixture
+def client(registry_settings: APISettings) -> Iterator[TestClient]:
+    with TestClient(create_app(registry_settings, [])) as transport:
         yield transport
 
 
@@ -180,13 +192,21 @@ def test_registry_search_returns_empty_page_with_default_pagination(
     ],
 )
 def test_registry_search_rejects_invalid_query_without_searching(
-    client: TestClient,
+    validation_client: TestClient,
     registry_provider: InMemoryRegistry,
     admin_headers: dict[str, str],
     params: dict[str, str],
 ) -> None:
-    response = client.get(_SEARCH_PATH, params=params, headers=admin_headers)
+    response = validation_client.get(_SEARCH_PATH, params=params, headers=admin_headers)
 
+    assert response.status_code == 422
+    assert not registry_provider.queries
+
+
+def test_mounted_registry_rejects_invalid_limit_before_search(
+    client: TestClient, registry_provider: InMemoryRegistry, admin_headers: dict[str, str],
+) -> None:
+    response = client.get(_SEARCH_PATH, params={"term": "demo", "limit": "invalid"}, headers=admin_headers)
     assert response.status_code == 422
     assert not registry_provider.queries
 

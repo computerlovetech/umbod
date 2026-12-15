@@ -7,7 +7,9 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastmcp import Client
-from jsonschema import ValidationError as SchemaValidationError, validate
+from jsonschema import ValidationError as SchemaValidationError
+
+from tests.support.fastmcp_applications import CheckedToolSchemas
 
 from umbod.core.callers import AuthenticationProvenance, CallerSnapshot
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
@@ -48,6 +50,7 @@ def returned_nodes(variant: str, data: dict[str, Any]) -> list[dict[str, Any]]:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("variant", VARIANTS)
 async def test_restricted_reads_omit_grants_in_every_read_variant(
+    tool_schemas: CheckedToolSchemas,
     filesystem_invocation_mcp: FilesystemMcp, variant: str,
 ) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
@@ -64,7 +67,7 @@ async def test_restricted_reads_omit_grants_in_every_read_variant(
         tool, arguments = request(variant, root)
         result = await client.call_tool(tool, arguments)
         descriptor = next(item for item in await client.list_tools() if item.name == tool)
-    validate(result.structured_content, descriptor.output_schema)
+    tool_schemas.validate(result.structured_content, descriptor.output_schema)
     nodes = returned_nodes(variant, result.structured_content)
     assert all(node["sharing"] == {"can_share": False} for node in nodes)
     for node in nodes:
@@ -87,6 +90,7 @@ class RecordingSharing:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("variant", VARIANTS)
 async def test_all_read_variants_advertise_and_return_required_sharing(
+    tool_schemas: CheckedToolSchemas,
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, variant: str,
 ) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
@@ -99,16 +103,16 @@ async def test_all_read_variants_advertise_and_return_required_sharing(
         tool, arguments = request(variant, owned)
         result = await client.call_tool(tool, arguments)
         descriptor = next(item for item in await client.list_tools() if item.name == tool)
-    validate(result.structured_content, descriptor.output_schema)
+    tool_schemas.validate(result.structured_content, descriptor.output_schema)
     nodes = returned_nodes(variant, result.structured_content)
     incomplete = deepcopy(result.structured_content)
     returned_nodes(variant, incomplete)[0].pop("sharing")
     with pytest.raises(SchemaValidationError):
-        validate(incomplete, descriptor.output_schema)
+        tool_schemas.validate(incomplete, descriptor.output_schema)
     invalid_restricted = deepcopy(result.structured_content)
     returned_nodes(variant, invalid_restricted)[0]["sharing"] = {"can_share": False, "grants": []}
     with pytest.raises(SchemaValidationError):
-        validate(invalid_restricted, descriptor.output_schema)
+        tool_schemas.validate(invalid_restricted, descriptor.output_schema)
     for node in nodes:
         assert node["sharing"] == ({"can_share": False} if node["id"] == root else {"can_share": True, "grants": []})
     assert filesystem_invocation_mcp.callers.count == captures + 1
@@ -159,6 +163,7 @@ async def test_sharing_batch_contains_only_returned_nodes_after_limits_and_visib
 @pytest.mark.asyncio
 @pytest.mark.parametrize("variant", VARIANTS)
 async def test_read_sharing_projects_current_exact_recipients_and_protects_other_grants(
+    tool_schemas: CheckedToolSchemas,
     filesystem_invocation_mcp: FilesystemMcp, variant: str,
 ) -> None:
     identifier = ' Team/"\n '
@@ -198,7 +203,7 @@ async def test_read_sharing_projects_current_exact_recipients_and_protects_other
         tool, arguments = request(variant, target)
         result = await client.call_tool(tool, arguments)
         descriptor = next(item for item in await client.list_tools() if item.name == tool)
-    validate(result.structured_content, descriptor.output_schema)
+    tool_schemas.validate(result.structured_content, descriptor.output_schema)
     nodes = returned_nodes(variant, result.structured_content)
     node = next(node for node in nodes if node["id"] == target_node)
     expected_grants = [{

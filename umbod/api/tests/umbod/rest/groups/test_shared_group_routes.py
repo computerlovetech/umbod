@@ -11,7 +11,10 @@ from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.core.filesystem.models import AccessGrant, Principal, PrincipalType
 from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
+from tests.support.admin_applications import admin_application
 from tests.support.connector_grant_http import patch_connector_grants
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
+from umbod.rest.groups import router as groups_router
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -28,15 +31,28 @@ def connector_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
-    settings = APISettings(
+def group_settings() -> APISettings:
+    return APISettings(
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         connector_store={"type": "inmemory"},
         rest={"metrics_enabled": False},
     )
-    with TestClient(
-        create_app(settings=settings, connector_registrations=[])
-    ) as client:
+
+
+@pytest.fixture
+def client(group_settings: APISettings) -> Iterator[TestClient]:
+    with TestClient(create_app(settings=group_settings, connector_registrations=[])) as client:
+        yield client
+
+
+@pytest.fixture(scope="module")
+def group_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(groups_router, reuse_routes=reuse_admin_routes)
+
+
+@pytest.fixture
+def validation_client(group_routes: FastApiTestApplicationFactory, group_settings: APISettings) -> Iterator[TestClient]:
+    with TestClient(admin_application(group_routes.create(), group_settings)) as client:
         yield client
 
 
@@ -174,17 +190,23 @@ def test_metadata_roundtrip_conflict_and_missing(client: TestClient) -> None:
     {"expected_revision": True}, {"expected_revision": "1"},
     {"group_id": 12}, {"issuer": "authority"}, {"permissions": []},
 ])
-def test_metadata_update_rejects_invalid_or_authority_fields(client: TestClient, payload: dict[str, object]) -> None:
+def test_metadata_update_rejects_invalid_or_authority_fields(validation_client: TestClient, payload: dict[str, object]) -> None:
     request = {"group_id": "team", "label": "Team", "description": "", "expected_revision": 1, **payload}
-    assert client.put("/api/admin/groups", json=request).status_code == 422
+    assert validation_client.put("/api/admin/groups", json=request).status_code == 422
 
 
 @pytest.mark.parametrize("payload", [
     {"label": ""}, {"label": " "}, {"label": "x" * 201}, {"label": None},
     {"description": "x" * 2001}, {"revision": 1}, {"permissions": []},
 ])
-def test_registration_rejects_invalid_metadata(client: TestClient, payload: dict[str, object]) -> None:
-    assert client.post("/api/admin/groups", json={"group_id": "team", **payload}).status_code == 422
+def test_registration_rejects_invalid_metadata(validation_client: TestClient, payload: dict[str, object]) -> None:
+    assert validation_client.post("/api/admin/groups", json={"group_id": "team", **payload}).status_code == 422
+
+
+def test_mounted_registration_rejects_injected_permissions_without_creating_group(client: TestClient) -> None:
+    response = client.post("/api/admin/groups", json={"group_id": "team", "permissions": ["admin"]})
+    assert response.status_code == 422
+    assert client.get("/api/admin/groups").json() == {"groups": []}
 
 
 def test_unknown_permission_reads_do_not_register_groups(client: TestClient) -> None:
@@ -205,10 +227,10 @@ def test_unknown_permission_reads_do_not_register_groups(client: TestClient) -> 
     ],
 )
 def test_registration_validates_json_body(
-    client: TestClient, payload: dict[str, object]
+    validation_client: TestClient, payload: dict[str, object]
 ) -> None:
-    assert client.post("/api/admin/groups", json=payload).status_code == 422
-    assert client.get("/api/admin/groups").json() == {"groups": []}
+    assert validation_client.post("/api/admin/groups", json=payload).status_code == 422
+    assert validation_client.get("/api/admin/groups").json() == {"groups": []}
 
 
 def test_filesystem_reference_blocks_group_deletion(client: TestClient) -> None:

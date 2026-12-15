@@ -34,12 +34,23 @@ def test_admin_replaces_personal_tool_contracts_with_cas_without_enabling_runtim
     assert client.get(personal_api.url, headers=personal_api.headers("alice")).json()["runtime_available"] is False
 
 
-@pytest.mark.parametrize("invalidity", ("foreign", "duplicate", "bad_schema", "secret_extra", "remote_ref"))
-def test_admin_rejects_invalid_tool_contracts_without_reflecting_documents(personal_api: PersonalApi, invalidity: str) -> None:
+def test_admin_rejects_invalid_tool_contracts_without_reflecting_documents(
+    personal_api: PersonalApi, subtests: pytest.Subtests,
+) -> None:
     url = f"/api/admin/connectors/mcp/{personal_api.connector_id}/personal-tools"
     initial = personal_api.client.get(url, headers=personal_api.admin_headers).json()
-    item = tool(personal_api.connector_id)
-    request = {"expected_revision": initial["revision"], "tools": [item]}
+    for invalidity in ("foreign", "duplicate", "bad_schema", "secret_extra", "remote_ref"):
+        with subtests.test(invalidity=invalidity):
+            request = _invalid_contract(personal_api.connector_id, initial["revision"], invalidity)
+            response = personal_api.client.put(url, headers=personal_api.admin_headers, json=request)
+            assert response.status_code == 422
+            assert "invalid-tool-secret-never-reflected" not in response.text
+            assert personal_api.client.get(url, headers=personal_api.admin_headers).json() == initial
+
+
+def _invalid_contract(connector_id: str, revision: str, invalidity: str) -> dict[str, object]:
+    item = tool(connector_id)
+    request: dict[str, object] = {"expected_revision": revision, "tools": [item]}
     if invalidity == "foreign":
         item["identity"] = {"connector_id": "other", "downstream_name": "lookup"}
     elif invalidity == "duplicate":
@@ -50,10 +61,7 @@ def test_admin_rejects_invalid_tool_contracts_without_reflecting_documents(perso
         item["input_schema"] = {"$ref": "https://private.example/schema"}
     else:
         request["client_secret"] = "invalid-tool-secret-never-reflected"
-    response = personal_api.client.put(url, headers=personal_api.admin_headers, json=request)
-    assert response.status_code == 422
-    assert "invalid-tool-secret-never-reflected" not in response.text
-    assert personal_api.client.get(url, headers=personal_api.admin_headers).json() == initial
+    return request
 
 
 class CaptureDiscovery:
@@ -85,12 +93,19 @@ def test_discovery_identity_and_groups_come_only_from_verified_request(personal_
     assert all(query.key.connector_id == personal_api.connector_id for query in discovery_capture.calls)
 
 
-@pytest.mark.parametrize("body", ({"owner": "bob"}, {"scopes": ["admin"]}, {"authorization": "never-reflect-discovery-secret"}, {"padding": "x" * 4097}))
-def test_discovery_rejects_overrides_without_io_or_secret_reflection(personal_api: PersonalApi, discovery_capture: CaptureDiscovery, body: dict[str, object]) -> None:
-    response = personal_api.client.post(personal_api.url + "/tools/discovery", headers=personal_api.headers("alice"), json=body)
-    assert response.status_code == 422
-    assert "never-reflect-discovery-secret" not in response.text
-    assert discovery_capture.calls == []
+def test_discovery_rejects_overrides_without_io_or_secret_reflection(
+    personal_api: PersonalApi, discovery_capture: CaptureDiscovery, subtests: pytest.Subtests,
+) -> None:
+    for field, value in (
+        ("owner", "bob"), ("scopes", ["admin"]), ("authorization", "never-reflect-discovery-secret"), ("padding", "x" * 4097),
+    ):
+        with subtests.test(field=field):
+            response = personal_api.client.post(
+                personal_api.url + "/tools/discovery", headers=personal_api.headers("alice"), json={field: value},
+            )
+            assert response.status_code == 422
+            assert "never-reflect-discovery-secret" not in response.text
+            assert discovery_capture.calls == []
 
 
 def test_discovery_authentication_and_administrator_separation(personal_api: PersonalApi, discovery_capture: CaptureDiscovery) -> None:

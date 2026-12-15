@@ -451,19 +451,23 @@ async def test_administrator_discovers_and_reads_portable_authoring_guide(
                 await client.read_resource(uri)
 
 
-@pytest.mark.parametrize(("surface", "token"), [
-    ("public", "member"), ("public", "missing_issuer"), ("separate_public", "admin"),
-    ("administrator", "member"), ("administrator", "missing_issuer"),
+@pytest.mark.parametrize(("surface", "tokens"), [
+    ("public", ("member", "missing_issuer")), ("separate_public", ("admin",)),
+    ("administrator", ("member", "missing_issuer")),
 ])
 async def test_authoring_guide_is_unavailable_outside_verified_administrator_access(
-    surface: Literal["public", "administrator", "separate_public"], token: str, monkeypatch: pytest.MonkeyPatch,
+    surface: Literal["public", "administrator", "separate_public"], tokens: tuple[str, ...],
+    monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
-    async with _harness(monkeypatch, surface=surface) as harness, harness.connect(token) as client:
+    async with _harness(monkeypatch, surface=surface) as harness:
         await harness.set_enabled(True)
-        assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
-        for uri in _AUTHORING_RESOURCES:
-            with pytest.raises(MCPError, match="not found"):
-                await client.read_resource(uri)
+        for token in tokens:
+            with subtests.test(token=token):
+                async with harness.connect(token) as client:
+                    assert not _AUTHORING_RESOURCES.intersection(str(resource.uri) for resource in await client.list_resources())
+                    for uri in _AUTHORING_RESOURCES:
+                        with pytest.raises(MCPError, match="not found"):
+                            await client.read_resource(uri)
 
 
 async def test_same_administrator_session_observes_portable_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -524,26 +528,32 @@ async def test_administrator_mcp_rejects_unauthenticated_authoring_requests(monk
 
 
 @pytest.mark.parametrize("surface", ["administrator", "public"])
-@pytest.mark.parametrize("token", ["member", "former_admin", "missing_issuer", "scoped_admin"])
 async def test_administrator_mcp_denies_authoring_without_instance_wide_verified_admin_access(
-    surface: Literal["administrator", "public"], token: str, monkeypatch: pytest.MonkeyPatch,
+    surface: Literal["administrator", "public"], monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
     source = _SUBMISSION_FIXTURE.read_text(encoding="utf-8")
-    async with _harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as owner, harness.connect(token) as client:
+    async with _harness(monkeypatch, surface=surface) as harness, harness.connect("admin") as owner:
         await harness.set_enabled(True)
         receipt = _payload(await owner.call_tool(_CREATE, {"source": source}))
         state = await harness.authoring_state()
-        assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
-        unknown_name = "unknown_authoring_tool"
-        unknown = await client.call_tool(unknown_name, {}, raise_on_error=False)
-        assert unknown.is_error and unknown.structured_content is None
-        assert isinstance(unknown.content[0], TextContent)
-        for name, arguments in _authoring_calls(source, receipt["draft_id"], receipt["revision_id"]).items():
-            denied = await client.call_tool(name, arguments, raise_on_error=False)
-            assert denied.is_error and denied.structured_content is None
-            assert isinstance(denied.content[0], TextContent)
-            assert denied.content[0].text == unknown.content[0].text.replace(unknown_name, name)
-        assert await harness.authoring_state() == state
+        for token in ("member", "former_admin", "missing_issuer", "scoped_admin"):
+            with subtests.test(token=token):
+                async with harness.connect(token) as client:
+                    await _assert_authoring_denied(client, _authoring_calls(source, receipt["draft_id"], receipt["revision_id"]))
+                assert await harness.authoring_state() == state
+
+
+async def _assert_authoring_denied(client: Client, calls: dict[str, dict[str, str]]) -> None:
+    assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
+    unknown_name = "unknown_authoring_tool"
+    unknown = await client.call_tool(unknown_name, {}, raise_on_error=False)
+    assert unknown.is_error and unknown.structured_content is None
+    assert isinstance(unknown.content[0], TextContent)
+    for name, arguments in calls.items():
+        denied = await client.call_tool(name, arguments, raise_on_error=False)
+        assert denied.is_error and denied.structured_content is None
+        assert isinstance(denied.content[0], TextContent)
+        assert denied.content[0].text == unknown.content[0].text.replace(unknown_name, name)
 
 
 async def test_shared_mcp_hides_draft_authoring_from_authenticated_agent_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -695,6 +705,7 @@ async def test_draft_list_rejects_invalid_page_arguments(
         await harness.set_enabled(True)
         result = await client.call_tool(_LIST, arguments, raise_on_error=False)
         assert _failure(result)["error"]["code"] == "invalid_arguments"
+        assert await harness.authoring_state() == ([], [], [])
 
 
 async def test_google_verified_subject_can_author_without_an_issuer_claim(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -731,6 +742,7 @@ async def test_create_rejects_bad_arguments_without_echoing_values(
         result = await client.call_tool(_CREATE, arguments, raise_on_error=False)
         assert _failure(result)["error"]["code"] == expected_code
         assert _PRIVATE_SOURCE not in repr(result)
+        assert await harness.authoring_state() == ([], [], [])
 
 
 async def test_draft_tools_are_not_exposed_on_a_connector_scoped_proxy(monkeypatch: pytest.MonkeyPatch) -> None:

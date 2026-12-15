@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -69,7 +71,7 @@ def test_analysis_defaults_can_be_overridden_with_pytest_arguments(separator: li
     assert runner.calls[0][0][9:] == ("--durations=10", "--durations-min=0.01", *arguments)
 
 
-@pytest.mark.parametrize("argument", ["--help", "--analyse"])
+@pytest.mark.parametrize("argument", ["--help", "--analyse", "--cpu"])
 def test_separator_prevents_runner_from_consuming_pytest_arguments(argument: str) -> None:
     runner = RecordingRunner(0)
     assert main(["core", "--", argument], runner) == 0
@@ -176,6 +178,37 @@ def test_progress_is_omitted_but_results_and_failure_details_are_preserved(
     captured = capsys.readouterr()
     assert captured.out == report
     assert captured.err == "diagnostic\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Requires POSIX child process accounting")
+@pytest.mark.parametrize("arguments", [["--cpu", "core"], ["core", "--cpu"]])
+def test_cpu_merges_worker_totals_and_preserves_failed_results(
+    arguments: list[str], capsys: pytest.CaptureFixture[str],
+) -> None:
+    directories: list[Path] = []
+
+    def workers(
+        command: Sequence[str], *, cwd: Path, check: bool,
+        capture_output: bool, text: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        assert cwd == Path(__file__).resolve().parents[2] / "api"
+        assert not check and capture_output and text
+        directory = Path(next(arg.split("=", 1)[1] for arg in command if arg.startswith("--cpu-directory=")))
+        directories.append(directory)
+        assert "--cpu" not in command
+        assert command[-3:] == ["--durations=10", "--durations-min=0.01", "-x"]
+        for worker, seconds in enumerate([1.5, 2.0]):
+            data = {"Top files": {"shared.py": seconds, f"worker{worker}.py": 2.5}}
+            (directory / f"{worker}.json").write_text(json.dumps(data))
+        return subprocess.CompletedProcess(command, 1, stdout="1 failed\n", stderr="diagnostic\n")
+
+    assert main([*arguments, "--analyse", "--", "-x"], workers) == 1
+    captured = capsys.readouterr()
+    assert captured.out.startswith("1 failed\nProcess tree CPU:")
+    assert "user " in captured.out and "system " in captured.out and "wall " in captured.out
+    assert captured.out.index("3.5000  shared.py") < captured.out.index("2.5000  worker0.py")
+    assert captured.err == "diagnostic\n"
+    assert not directories[0].exists()
 
 
 def test_keyboard_interrupt_returns_interrupt_exit_code() -> None:

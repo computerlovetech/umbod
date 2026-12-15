@@ -106,13 +106,13 @@ def test_portable_only_row_preserves_approval_fallback_after_save_and_reset(
     ],
 )
 def test_patch_rejects_non_boolean_or_extra_fields(
-    client: TestClient, admin_headers: dict[str, str], payload: dict[str, object]
+    validation_client: TestClient, admin_headers: dict[str, str], payload: dict[str, object]
 ) -> None:
-    response = client.patch(_PORTABLE_PATH, json=payload, headers=admin_headers)
+    response = validation_client.patch(_PORTABLE_PATH, json=payload, headers=admin_headers)
 
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
-    assert client.get(_PORTABLE_PATH, headers=admin_headers).json() == {
+    assert validation_client.get(_PORTABLE_PATH, headers=admin_headers).json() == {
         "enabled": False
     }
 

@@ -23,7 +23,7 @@ from umbod.rest.connectors.downstream_mcp.personal_oauth_metadata import (
     get_metadata_provider,
 )
 
-from .test_personal_catalogue import client as client
+from .test_personal_catalogue import client as client, validation_client as validation_client
 from .test_personal_oauth_metadata import admin_app
 
 URL = "/api/admin/connectors/mcp/check-access"
@@ -43,6 +43,15 @@ class RejectedInitialization:
 
 @pytest.fixture
 def initialization(client: TestClient) -> RejectedInitialization:
+    return _initialization(client)
+
+
+@pytest.fixture
+def validation_initialization(validation_client: TestClient) -> RejectedInitialization:
+    return _initialization(validation_client)
+
+
+def _initialization(client: TestClient) -> RejectedInitialization:
     probe = RejectedInitialization()
     metadata = InMemoryPersonalOAuthMetadataProvider(
         DiscoveredPersonalOAuthMetadata(
@@ -96,16 +105,16 @@ def test_check_access_returns_separate_evidence_without_registering_connector(
     ],
 )
 def test_check_access_rejects_invalid_body_without_echoing_it(
-    client: TestClient, initialization: RejectedInitialization, body: bytes, status: int
+    validation_client: TestClient, validation_initialization: RejectedInitialization, body: bytes, status: int
 ) -> None:
-    response = client.post(
+    response = validation_client.post(
         URL, content=body, headers={"Content-Type": "application/json"}
     )
 
     assert response.status_code == status
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {"detail": {"code": "invalid_mcp_endpoint_access_check"}}
-    assert initialization.commands == []
+    assert validation_initialization.commands == []
 
 
 def test_check_access_is_admin_only(oauth_api: OAuthApi) -> None:

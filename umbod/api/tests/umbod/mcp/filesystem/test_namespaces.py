@@ -4,7 +4,9 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastmcp import Client
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
+
+from tests.support.fastmcp_applications import CheckedToolSchemas
 
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem.namespace import ROOT_ID
@@ -21,6 +23,7 @@ from .test_visibility import select_caller
 
 @pytest.mark.asyncio
 async def test_namespace_listing_provisions_one_private_namespace_and_publishes_its_schema(
+    tool_schemas: CheckedToolSchemas,
     filesystem_mcp: FilesystemMcp,
 ) -> None:
     select_caller(filesystem_mcp, "new-user")
@@ -30,12 +33,12 @@ async def test_namespace_listing_provisions_one_private_namespace_and_publishes_
             value for value in descriptor.input_schema["oneOf"]
             if value["properties"]["operation"]["const"] == "namespaces"
         )
-        validate({"operation": "namespaces"}, branch)
+        tool_schemas.validate({"operation": "namespaces"}, branch)
         with pytest.raises(ValidationError):
-            validate({"operation": "namespaces", "target": {"type": "root"}}, branch)
+            tool_schemas.validate({"operation": "namespaces", "target": {"type": "root"}}, branch)
         result = await client.call_tool("filesystem_browse", {"operation": "namespaces"})
         repeated = await client.call_tool("filesystem_browse", {"operation": "namespaces"})
-    validate(result.structured_content, descriptor.output_schema)
+    tool_schemas.validate(result.structured_content, descriptor.output_schema)
     assert result.structured_content == repeated.structured_content
     namespaces = result.structured_content["result"]["namespaces"]
     assert len(namespaces) == 1
@@ -169,13 +172,14 @@ async def test_mcp_discovery_drops_only_the_deleted_shared_namespace(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("extra", [{"target": {"type": "root"}}, {"user": "other"}, {"issuer": "other"}])
 async def test_namespace_listing_rejects_client_authority_before_caller_capture(
-    filesystem_invocation_mcp: FilesystemMcp, extra: dict[str, Any],
+    browse_validation_mcp: FilesystemMcp, extra: dict[str, Any],
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    captures = browse_validation_mcp.callers.count
+    async with Client(browse_validation_mcp.server) as client:
         result = await client.call_tool("filesystem_browse", {"operation": "namespaces", **extra}, raise_on_error=False)
     assert result.is_error
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert result.content[0].text.startswith("filesystem_invalid_browse:")
+    assert browse_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio

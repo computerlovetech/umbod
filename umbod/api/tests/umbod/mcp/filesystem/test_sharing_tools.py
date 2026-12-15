@@ -7,8 +7,9 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastmcp import Client
-from jsonschema import ValidationError as SchemaValidationError, validate
+from jsonschema import SchemaError, ValidationError as SchemaValidationError
 
+from tests.support.fastmcp_applications import CheckedToolSchemas
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.core.filesystem.sharing import (
@@ -39,8 +40,18 @@ def arguments(tool: str, node_id: str) -> dict[str, Any]:
     return {"node_id": node_id, **({"group_id": "writers", "permissions": ["read"]} if tool == SHARE else {"query": "writers"})}
 
 
+def test_checked_tool_schemas_revalidate_changed_schemas_and_every_payload(tool_schemas: CheckedToolSchemas) -> None:
+    schema: dict[str, Any] = {"type": "object", "properties": {"query": {"type": "string"}}}
+    tool_schemas.validate({"query": "name"}, schema)
+    with pytest.raises(SchemaValidationError):
+        tool_schemas.validate({"query": 1}, schema)
+    schema["properties"]["query"]["type"] = "invalid"
+    with pytest.raises(SchemaError):
+        tool_schemas.validate({}, schema)
+
+
 @pytest.mark.asyncio
-async def test_advertised_schemas_and_annotations_are_exact(filesystem_invocation_mcp: FilesystemMcp) -> None:
+async def test_advertised_schemas_and_annotations_are_exact(tool_schemas: CheckedToolSchemas, filesystem_invocation_mcp: FilesystemMcp) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         descriptors = {tool.name: tool for tool in await client.list_tools()}
     for name in (LIST, SHARE):
@@ -53,7 +64,7 @@ async def test_advertised_schemas_and_annotations_are_exact(filesystem_invocatio
                 assert branch["additionalProperties"] is False
                 assert branch["properties"]["node_id"]["format"] == "uuid"
             for scope in ({}, {"recipient_type": "group"}, {"recipient_type": "user"}):
-                validate({"node_id": str(uuid4()), "query": "writers", **scope}, schema)
+                tool_schemas.validate({"node_id": str(uuid4()), "query": "writers", **scope}, schema)
         assert descriptor.annotations.read_only_hint == (name == LIST)
         assert descriptor.annotations.destructive_hint is False
         assert descriptor.annotations.idempotent_hint is True
@@ -79,8 +90,8 @@ async def test_advertised_schemas_and_annotations_are_exact(filesystem_invocatio
             assert definitions[name]["additionalProperties"] is False
             assert definitions[name]["properties"]["permissions"]["minItems"] == 1
     for recipient in ({"type": "group", "group_id": "writers"}, {"type": "user", "user_id": "observed"}):
-        validate({"node_id": str(uuid4()), "recipient": recipient, "permissions": ["read"]}, share.input_schema)
-    validate(arguments(SHARE, str(uuid4())), share.input_schema)
+        tool_schemas.validate({"node_id": str(uuid4()), "recipient": recipient, "permissions": ["read"]}, share.input_schema)
+    tool_schemas.validate(arguments(SHARE, str(uuid4())), share.input_schema)
     listing = descriptors[LIST].output_schema
     assert set(listing["properties"]) == set(listing["required"]) == {"recipients", "has_more"}
     assert listing["additionalProperties"] is False
@@ -94,6 +105,7 @@ async def test_advertised_schemas_and_annotations_are_exact(filesystem_invocatio
 @pytest.mark.parametrize("kind", ["file", "directory"])
 async def test_additive_union_retry_preserves_other_grants_and_exact_ids(
     filesystem_invocation_mcp: FilesystemMcp, kind: str,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     group_id = ' Team/"\n '
     groups = create_group_management(database=filesystem_invocation_mcp.database)
@@ -120,7 +132,7 @@ async def test_additive_union_retry_preserves_other_grants_and_exact_ids(
     assert second.structured_content == {"node_id": node_id, "group_id": group_id, "permissions": ["discover", "read"], "recursive": kind == "directory", "changed": True, "visible_to": second.structured_content["visible_to"], "view_url": f"https://admin.example/files?node={node_id}"}
     assert retry.structured_content == {**second.structured_content, "changed": False}
     for result in (first, second, retry):
-        validate(result.structured_content, descriptor.output_schema)
+        tool_schemas.validate(result.structured_content, descriptor.output_schema)
         assert json.loads(result.content[0].text) == result.structured_content
         assert json.dumps(group_id) in result.content[0].text
     grants = await policies.list_grants(UUID(node_id))
@@ -133,7 +145,7 @@ async def test_additive_union_retry_preserves_other_grants_and_exact_ids(
 
 
 @pytest.mark.asyncio
-async def test_eligible_groups_use_current_metadata_and_exclude_protected_collisions(filesystem_invocation_mcp: FilesystemMcp) -> None:
+async def test_eligible_groups_use_current_metadata_and_exclude_protected_collisions(tool_schemas: CheckedToolSchemas, filesystem_invocation_mcp: FilesystemMcp) -> None:
     groups = create_group_management(database=filesystem_invocation_mcp.database)
     group_id = ' Exact/"\n '
     label = 'Current "label"\nnext'
@@ -152,7 +164,7 @@ async def test_eligible_groups_use_current_metadata_and_exclude_protected_collis
     assert result.structured_content == {
         "recipients": [{"type": "group", "group_id": group_id, "label": label}], "has_more": False,
     }
-    validate(result.structured_content, descriptor.output_schema)
+    tool_schemas.validate(result.structured_content, descriptor.output_schema)
     assert json.loads(result.content[0].text) == result.structured_content
     assert json.dumps(label) in result.content[0].text
     for failure in (blocked, unknown):
@@ -167,14 +179,14 @@ async def test_eligible_groups_use_current_metadata_and_exclude_protected_collis
     *[{field: "SECRET"} for field in ("caller", "owner", "issuer", "recursive", "revision", "principal")],
 ])
 async def test_invalid_arguments_rejected_before_caller_capture(
-    filesystem_invocation_mcp: FilesystemMcp, tool: str, patch: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, tool: str, patch: dict[str, Any],
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    captures = sharing_validation_mcp.callers.count
+    async with Client(sharing_validation_mcp.server) as client:
         result = await client.call_tool(tool, {**arguments(tool, str(uuid4())), **patch}, raise_on_error=False)
     assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
     assert result.structured_content is None
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert sharing_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio
@@ -185,13 +197,13 @@ async def test_invalid_arguments_rejected_before_caller_capture(
       for value in ([], ["READ"], ["unknown"], [None], [True], "read", None)],
 ])
 async def test_share_requires_explicit_nonempty_valid_permissions_and_group(
-    filesystem_invocation_mcp: FilesystemMcp, payload: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, payload: dict[str, Any],
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    captures = sharing_validation_mcp.callers.count
+    async with Client(sharing_validation_mcp.server) as client:
         result = await client.call_tool(SHARE, payload, raise_on_error=False)
     assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert sharing_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio
@@ -222,6 +234,7 @@ async def test_missing_and_private_nodes_are_indistinguishable_without_direct_au
 @pytest.mark.parametrize("tool,recipient_type", [(LIST, "legacy"), (SHARE, "legacy"), (SHARE, "group"), (SHARE, "user")])
 async def test_discovery_has_no_io_and_each_invocation_captures_and_calls_once(
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, tool: str, recipient_type: str,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     snapshot = filesystem_invocation_mcp.callers.current.get()
     node_id = uuid4()
@@ -251,7 +264,7 @@ async def test_discovery_has_no_io_and_each_invocation_captures_and_calls_once(
             if tool == SHARE:
                 assert response.structured_content["view_url"] is None
                 assert json.loads(response.content[0].text) == response.structured_content
-                validate(response.structured_content, descriptors[SHARE].output_schema)
+                tool_schemas.validate(response.structured_content, descriptors[SHARE].output_schema)
             if recipient_type != "legacy":
                 assert response.structured_content == {**authoritative.model_dump(mode="json"), "visible_to": {"type": "restricted"}, "view_url": None}
     assert filesystem_invocation_mcp.callers.count == captures + 2
@@ -348,10 +361,12 @@ async def test_direct_authority_is_fresh_and_concurrent_callers_are_isolated(
 @pytest.mark.parametrize("tool_type", [FilesystemSearchSharingRecipientsTool, FilesystemShareTool])
 @pytest.mark.parametrize("stage", ["capture", "factory", "service"])
 async def test_cancellation_propagates(
-    filesystem_invocation_mcp: FilesystemMcp, tool_type: type[FilesystemSearchSharingRecipientsTool | FilesystemShareTool], stage: str,
+    tool_type: type[FilesystemSearchSharingRecipientsTool | FilesystemShareTool], stage: str,
 ) -> None:
     callers = Mock(spec=FilesystemCallerCapture)
-    callers.capture.return_value = filesystem_invocation_mcp.callers.current.get()
+    callers.capture.return_value = caller_snapshot(
+        "alice", "https://issuer", ("writers",), AuthenticationProvenance.UPSTREAM_VERIFIED,
+    )
     service = Mock(spec=FilesystemSharing)
     service.search_recipients = AsyncMock(side_effect=asyncio.CancelledError())
     service.share = AsyncMock(side_effect=asyncio.CancelledError())
@@ -372,6 +387,7 @@ async def test_cancellation_propagates(
 @pytest.mark.parametrize("kind", ["file", "directory"])
 async def test_canonical_recipients_union_retry_and_direct_node_access(
     filesystem_invocation_mcp: FilesystemMcp, recipient_type: str, kind: str,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     directory = DatabaseIdentityDirectory(filesystem_invocation_mcp.database)
     await directory.observe(IdentityObservation(
@@ -396,7 +412,7 @@ async def test_canonical_recipients_union_retry_and_direct_node_access(
         assert second.structured_content == {**command, "permissions": ["discover", "read"], "recursive": kind == "directory", "changed": True, "visible_to": second.structured_content["visible_to"], "view_url": f"https://admin.example/files?node={node_id}"}
         assert retry.structured_content == {**second.structured_content, "changed": False}
         for response in (first, second, retry):
-            validate(response.structured_content, descriptor.output_schema)
+            tool_schemas.validate(response.structured_content, descriptor.output_schema)
             assert json.loads(response.content[0].text) == response.structured_content
         filesystem_invocation_mcp.callers.current.set(caller_snapshot(
             "bob", "https://issuer", ("writers",) if recipient_type == "group" else (),
@@ -424,19 +440,20 @@ async def test_canonical_recipients_union_retry_and_direct_node_access(
       for field in ("issuer", "subject", "recursive", "owner", "label")],
 ])
 async def test_malformed_recipient_never_captures_or_invokes_core(
-    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, recipient: Any,
+    sharing_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, recipient: Any,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     factory = Mock()
-    monkeypatch.setattr(filesystem_invocation_mcp.services, "sharing", factory)
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    monkeypatch.setattr(sharing_validation_mcp.services, "sharing", factory)
+    captures = sharing_validation_mcp.callers.count
+    async with Client(sharing_validation_mcp.server) as client:
         descriptor = next(tool for tool in await client.list_tools() if tool.name == SHARE)
         payload = {"node_id": str(uuid4()), "recipient": recipient, "permissions": ["read"]}
         with pytest.raises(SchemaValidationError):
-            validate(payload, descriptor.input_schema)
+            tool_schemas.validate(payload, descriptor.input_schema)
         result = await client.call_tool(SHARE, payload, raise_on_error=False)
     assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert sharing_validation_mcp.callers.count == captures
     factory.assert_not_called()
 
 
@@ -473,16 +490,16 @@ async def test_omitted_scope_preserves_legacy_grant_until_explicit_upgrade(
     {"recipient": {"type": "group", "group_id": " \n"}},
 ])
 async def test_canonical_request_rejects_mixed_legacy_fields_and_authority(
-    filesystem_invocation_mcp: FilesystemMcp, patch: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, patch: dict[str, Any],
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    captures = sharing_validation_mcp.callers.count
+    async with Client(sharing_validation_mcp.server) as client:
         response = await client.call_tool(SHARE, {
             "node_id": str(uuid4()), "recipient": {"type": "user", "user_id": "observed"},
             "permissions": ["read"], **patch,
         }, raise_on_error=False)
     assert response.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert sharing_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio

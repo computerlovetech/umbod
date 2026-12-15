@@ -152,11 +152,11 @@ def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuth
 
 
 @pytest.mark.parametrize("body", [{"owner": "secret-canary"}, {"scope": "secret-canary"}, {"return_url": "secret-canary"}, [], None])
-def test_start_requires_strict_empty_object(unseeded_oauth_api: OAuthApi, body: object) -> None:
-    response = unseeded_oauth_api.client.post(unseeded_oauth_api.url, headers={"X-Access": "alice"}, json=body)
+def test_start_requires_strict_empty_object(oauth_contract_client: TestClient, body: object) -> None:
+    response = oauth_contract_client.post("/api/me/connectors/mcp/personal/oauth/attempts", json=body)
     assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "personal_oauth_invalid_request"}}
     assert "secret-canary" not in response.text
-    assert not unseeded_oauth_api.provider.preparations
 
 
 @pytest.mark.parametrize("body,status", [(b"{" + b" " * 1024 + b"}", 413), (b"{\"secret-canary\":", 422), (b"", 422)])

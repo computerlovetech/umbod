@@ -4,6 +4,8 @@ import subprocess
 import sys
 from functools import cache
 from pathlib import Path
+from typing import NamedTuple
+
 import umbod.infrastructure as infrastructure
 import umbod.core.connectors.downstream_mcp as downstream_mcp
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
@@ -28,6 +30,31 @@ def _read_source(path: Path) -> str:
 @cache
 def _parse_source(path: Path) -> ast.Module:
     return ast.parse(_read_source(path), filename=str(path))
+
+
+class _Import(NamedTuple):
+    lineno: int
+    modules: tuple[str, ...]
+    from_names: tuple[str, ...]
+
+
+class _SourceFacts(NamedTuple):
+    imports: tuple[_Import, ...]
+    definitions: tuple[tuple[int, str], ...]
+
+
+@cache
+def _source_facts(path: Path) -> _SourceFacts:
+    imports: list[_Import] = []
+    definitions: list[tuple[int, str]] = []
+    for node in ast.walk(_parse_source(path)):
+        if isinstance(node, ast.ImportFrom):
+            imports.append(_Import(node.lineno, (node.module or "",), tuple(alias.name for alias in node.names)))
+        elif isinstance(node, ast.Import):
+            imports.append(_Import(node.lineno, tuple(alias.name for alias in node.names), ()))
+        elif isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            definitions.append((node.lineno, node.name))
+    return _SourceFacts(tuple(imports), tuple(definitions))
 
 
 def test_downstream_mcp_package_exports_domain_and_application_interface() -> None:
@@ -63,15 +90,9 @@ def test_downstream_mcp_core_contracts_do_not_import_fastmcp() -> None:
     for path in root.rglob("*.py"):
         if "adapters" in path.parts:
             continue
-        tree = _parse_source(path)
-        for node in ast.walk(tree):
-            modules: list[str] = []
-            if isinstance(node, ast.ImportFrom):
-                modules.append(node.module or "")
-            elif isinstance(node, ast.Import):
-                modules.extend(alias.name for alias in node.names)
-            if any(module == "fastmcp" or module.startswith("fastmcp.") for module in modules):
-                violations.append(f"{path}:{node.lineno}")
+        for statement in _source_facts(path).imports:
+            if any(module == "fastmcp" or module.startswith("fastmcp.") for module in statement.modules):
+                violations.append(f"{path}:{statement.lineno}")
     assert violations == []
 
 
@@ -82,18 +103,11 @@ def test_outbound_fastmcp_client_imports_are_only_in_infrastructure() -> None:
     for path in root.rglob("*.py"):
         if path.is_relative_to(client_root):
             continue
-        for node in ast.walk(_parse_source(path)):
-            if isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                outbound_import = module.startswith("fastmcp.client") or (
-                    module == "fastmcp" and any(alias.name == "Client" for alias in node.names)
-                )
-            elif isinstance(node, ast.Import):
-                outbound_import = any(alias.name.startswith("fastmcp.client") for alias in node.names)
-            else:
-                continue
-            if outbound_import:
-                violations.append(f"{path}:{node.lineno}")
+        for statement in _source_facts(path).imports:
+            if any(module.startswith("fastmcp.client") for module in statement.modules) or (
+                statement.modules == ("fastmcp",) and "Client" in statement.from_names
+            ):
+                violations.append(f"{path}:{statement.lineno}")
     assert violations == []
 
 
@@ -224,16 +238,10 @@ def test_external_modules_do_not_deep_import_infrastructure() -> None:
                 continue
             if path == Path(__file__):
                 continue
-            tree = _parse_source(path)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom):
-                    module = node.module or ''
+            for statement in _source_facts(path).imports:
+                for module in statement.modules:
                     if module.startswith('umbod.infrastructure.'):
-                        violations.append(f'{path}:{node.lineno}:{module}')
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name.startswith('umbod.infrastructure.'):
-                            violations.append(f'{path}:{node.lineno}:{alias.name}')
+                        violations.append(f'{path}:{statement.lineno}:{module}')
     assert violations == []
 
 def test_messaging_composition_uses_runtime_database_without_sqlite_paths() -> None:
@@ -256,14 +264,10 @@ def test_core_does_not_depend_on_infrastructure() -> None:
     core_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'core'
     violations: list[str] = []
     for path in core_root.rglob('*.py'):
-        tree = _parse_source(path)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (node.module or '').startswith('umbod.infrastructure'):
-                violations.append(f'{path}:{node.lineno}')
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.startswith('umbod.infrastructure'):
-                        violations.append(f'{path}:{node.lineno}')
+        for statement in _source_facts(path).imports:
+            for module in statement.modules:
+                if module.startswith('umbod.infrastructure'):
+                    violations.append(f'{path}:{statement.lineno}')
     assert violations == []
 
 def test_removed_persistence_compatibility_modules_are_absent() -> None:
@@ -289,8 +293,7 @@ def test_connector_event_wrappers_are_absent_from_core() -> None:
     forbidden_names = {'InMemoryConnectorPublicationEventCheckpointStore', 'InMemoryConnectorPublicationEventStream', 'InMemoryConnectorRuntimeStateEventStream', 'InMemoryConnectorToolChangeEventCheckpointStore', 'InMemoryConnectorToolChangeEventStream'}
     defined_names: set[str] = set()
     for events_path in event_paths:
-        tree = _parse_source(events_path)
-        defined_names.update(node.name for node in ast.walk(tree) if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
+        defined_names.update(name for _, name in _source_facts(events_path).definitions)
     assert defined_names.isdisjoint(forbidden_names)
 
 def test_core_has_no_thin_backend_named_store_aliases() -> None:
@@ -298,29 +301,21 @@ def test_core_has_no_thin_backend_named_store_aliases() -> None:
     forbidden_names = {'InMemoryEncryptedConnectorConfigurationStore', 'SQLiteEncryptedConnectorConfigurationStore', 'InMemoryConnectorDefinitionStore', 'InMemoryConnectorHealthStore', 'SQLiteConnectorDefinitionStore', 'SQLiteConnectorHealthStore', 'InMemoryConnectorPublishingStore', 'SQLiteConnectorPublishingStore', 'SQLiteActivationStore', 'InMemoryGroupPermissionStore', 'SQLiteGroupPermissionStore', 'InMemoryConnectorCapabilityDescriptionOverrideStore', 'SQLiteConnectorCapabilityDescriptionOverrideStore'}
     violations: list[str] = []
     for path in core_root.rglob('*.py'):
-        tree = _parse_source(path)
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name in forbidden_names:
-                    violations.append(f'{path}:{node.lineno}:{node.name}')
+        for lineno, name in _source_facts(path).definitions:
+            if name in forbidden_names:
+                violations.append(f'{path}:{lineno}:{name}')
     assert violations == []
 
 def test_connector_publishing_core_package_only_imports_core_modules_and_shared_model() -> None:
     publishing_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'core' / 'publishing'
     violations: list[str] = []
     for path in publishing_root.rglob('*.py'):
-        tree = _parse_source(path)
-        for node in ast.walk(tree):
-            imported_modules: list[str] = []
-            if isinstance(node, ast.ImportFrom):
-                if node.module == 'umbod.proxies' and [alias.name for alias in node.names] == ['Model']:
-                    continue
-                imported_modules.append(node.module or '')
-            elif isinstance(node, ast.Import):
-                imported_modules.extend((alias.name for alias in node.names))
-            for module in imported_modules:
-                if module.startswith('umbod.') and (not module.startswith('umbod.core.')):
-                    violations.append(f'{path}:{node.lineno}:{module}')
+        for statement in _source_facts(path).imports:
+            if statement.modules == ('umbod.proxies',) and statement.from_names == ('Model',):
+                continue
+            for module in statement.modules:
+                if module.startswith('umbod.') and not module.startswith('umbod.core.'):
+                    violations.append(f'{path}:{statement.lineno}:{module}')
     assert violations == []
 
 def test_domain_store_services_originate_in_core() -> None:
@@ -339,17 +334,12 @@ def test_domain_store_factories_originate_in_core() -> None:
 
 def test_downstream_connector_health_service_only_imports_core_modules() -> None:
     service_path = Path(__file__).parents[4] / 'src' / 'umbod' / 'core' / 'connectors' / 'downstream_mcp' / 'stores' / 'health.py'
-    tree = _parse_source(service_path)
-    imported_modules = [node.module or '' for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
+    imported_modules = [statement.modules[0] for statement in _source_facts(service_path).imports if statement.from_names]
     assert all((not module.startswith('umbod.') or module.startswith('umbod.core.') for module in imported_modules))
 
-def test_importing_connector_publishing_domain_does_not_load_infrastructure() -> None:
-    result = subprocess.run([sys.executable, '-c', "import sys; import umbod.core.publishing; raise SystemExit(any(name.startswith('umbod.infrastructure') for name in sys.modules))"], check=False, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
+def test_importing_connector_publishing_domain_does_not_load_infrastructure_or_aiosqlite() -> None:
+    _assert_import_does_not_load_persistence_drivers('umbod.core.publishing')
 
-def test_importing_connector_publishing_domain_does_not_load_aiosqlite() -> None:
-    result = subprocess.run([sys.executable, '-c', "import sys; import umbod.core.publishing; raise SystemExit('aiosqlite' in sys.modules)"], check=False, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
 
 def _assert_import_does_not_load_persistence_drivers(module_name: str) -> None:
     command = f"import importlib, sys; importlib.import_module({module_name!r}); loaded = [name for name in sys.modules if name == 'aiosqlite' or name.startswith('umbod.infrastructure')]; sys.exit(','.join(loaded)) if loaded else None"
@@ -458,14 +448,10 @@ def test_messaging_package_does_not_import_umbod() -> None:
     messaging_root = Path(__file__).parents[4] / 'src' / 'messaging'
     violations: list[str] = []
     for path in messaging_root.rglob('*.py'):
-        tree = _parse_source(path)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and (node.module or '').startswith('umbod'):
-                violations.append(f'{path}:{node.lineno}:{node.module}')
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name.startswith('umbod'):
-                        violations.append(f'{path}:{node.lineno}:{alias.name}')
+        for statement in _source_facts(path).imports:
+            for module in statement.modules:
+                if module.startswith('umbod'):
+                    violations.append(f'{path}:{statement.lineno}:{module}')
     assert violations == []
     assert not (messaging_root / 'persistence.py').exists()
 
@@ -529,42 +515,54 @@ def test_sqlite_readiness_uses_current_schema_preparation_and_schema_inventory()
         assert 'apply_migrations' in preparation
     assert not (persistence_root / 'sqlite' / 'persistence_plan.py').exists()
 
+class _McpFacts(NamedTuple):
+    calls: tuple[tuple[int, str], ...]
+    attributes: tuple[tuple[int, str], ...]
+
+
+@cache
+def _mcp_facts(path: Path) -> _McpFacts:
+    calls: list[tuple[int, str]] = []
+    attributes: list[tuple[int, str]] = []
+    loader_nodes: set[ast.AST] = set()
+    for node in ast.walk(_parse_source(path)):
+        if (
+            path.name == 'public_app.py'
+            and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == 'load_configured_public_app_config'
+        ):
+            loader_nodes.update(ast.walk(node))
+        elif isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)):
+            name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+            if name == 'ConfiguredPersistenceRuntimeProvider' and node in loader_nodes:
+                continue
+            calls.append((node.lineno, name))
+        elif isinstance(node, ast.Attribute):
+            if node.attr == 'connector_store' and node in loader_nodes:
+                continue
+            attributes.append((node.lineno, node.attr))
+    return _McpFacts(tuple(calls), tuple(attributes))
+
+
 def test_only_mcp_top_level_loader_constructs_persistence_runtime() -> None:
     mcp_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'mcp'
     violations: list[str] = []
     for path in mcp_root.rglob('*.py'):
-        tree = _parse_source(path)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            called_name = ''
-            if isinstance(node.func, ast.Name):
-                called_name = node.func.id
-            elif isinstance(node.func, ast.Attribute):
-                called_name = node.func.attr
-            if called_name not in {'ConfiguredPersistenceRuntimeProvider', 'SQLiteDatabase', 'InMemoryDatabase'}:
-                continue
-            enclosing_functions = [candidate for candidate in ast.walk(tree) if isinstance(candidate, (ast.FunctionDef, ast.AsyncFunctionDef)) and node in ast.walk(candidate)]
-            allowed = path.name == 'public_app.py' and any((function.name == 'load_configured_public_app_config' for function in enclosing_functions)) and (called_name == 'ConfiguredPersistenceRuntimeProvider')
-            if not allowed:
-                violations.append(f'{path}:{node.lineno}:{called_name}')
+        for lineno, name in _mcp_facts(path).calls:
+            if name in {'ConfiguredPersistenceRuntimeProvider', 'SQLiteDatabase', 'InMemoryDatabase'}:
+                violations.append(f'{path}:{lineno}:{name}')
     assert violations == []
+
 
 def test_nested_mcp_composition_does_not_inspect_persistence_backend_config() -> None:
     mcp_root = Path(__file__).parents[4] / 'src' / 'umbod' / 'mcp'
     violations: list[str] = []
     for path in mcp_root.rglob('*.py'):
-        tree = _parse_source(path)
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Attribute) or node.attr not in {'sqlite_path', 'connector_store', 'type'}:
-                continue
-            if path.name == 'public_app.py' and node.attr == 'connector_store':
-                enclosing_functions = [candidate for candidate in ast.walk(tree) if isinstance(candidate, (ast.FunctionDef, ast.AsyncFunctionDef)) and candidate.name == 'load_configured_public_app_config' and (node in ast.walk(candidate))]
-                if enclosing_functions:
-                    continue
-            if node.attr != 'type':
-                violations.append(f'{path}:{node.lineno}:{node.attr}')
+        for lineno, name in _mcp_facts(path).attributes:
+            if name in {'sqlite_path', 'connector_store'}:
+                violations.append(f'{path}:{lineno}:{name}')
     assert violations == []
+
 
 def test_mcp_public_app_has_no_connector_store_type_branching() -> None:
     source = _read_source(Path(__file__).parents[4] / 'src' / 'umbod' / 'mcp' / 'public_app.py')

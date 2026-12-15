@@ -124,9 +124,9 @@ def test_session_detail_accepts_path_session_id_without_disclosing_foreign_sessi
     (SESSIONS + "/codex/" + "x" * 1025, {}),
 ])
 def test_activity_rejects_invalid_query_and_path_values(
-    disabled_harness_api: ActivityApi, path: str, query: dict[str, str],
+    validation_api: ActivityApi, path: str, query: dict[str, str],
 ) -> None:
-    response = disabled_harness_api.client.get(path, params=query, headers=disabled_harness_api.headers("alice"))
+    response = validation_api.client.get(path, params=query, headers=validation_api.headers("alice"))
 
     assert response.status_code == 422
     assert response.headers["cache-control"] == "no-store"

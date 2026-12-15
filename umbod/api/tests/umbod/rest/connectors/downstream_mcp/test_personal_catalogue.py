@@ -1,4 +1,7 @@
+from collections.abc import Iterator
 from pathlib import Path
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.personal_oauth_setup import install_api_setup_validation
 from typing import Any, cast
@@ -21,32 +24,47 @@ class ForbiddenProbe:
         raise AssertionError("Personal creation must not probe")
 
 
-@pytest.fixture
-def client(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> TestClient:
+def _catalogue_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool) -> APISettings:
     deployment = tmp_path / "deployment.json"
     deployment.write_text('{"connectors": []}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
-    settings = APISettings(
+    return APISettings(
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         personal_connections={
-            "enabled": getattr(request, "param", True), "identity_namespace": "test:catalogue"
+            "enabled": enabled, "identity_namespace": "test:catalogue"
         },
     )
-    app = create_app(settings=settings, connector_registrations=[])
-    admin = cast(FastAPI, next(route.app for route in app.routes if route.path == "/api/admin"))
 
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> TestClient:
+    settings = _catalogue_settings(tmp_path, monkeypatch, getattr(request, "param", True))
+    app = create_app(settings=settings, connector_registrations=[])
+    _forbid_probe(cast(FastAPI, next(route.app for route in app.routes if route.path == "/api/admin")))
+    return TestClient(app)
+
+
+@pytest.fixture
+def validation_client(
+    downstream_routes: FastApiTestApplicationFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[TestClient]:
+    catalogue_settings = _catalogue_settings(tmp_path, monkeypatch, True)
+    admin = downstream_routes.create()
+    _forbid_probe(admin)
+    with TestClient(admin_application(admin, catalogue_settings)) as transport:
+        yield transport
+
+
+def _forbid_probe(admin: FastAPI) -> None:
     def probe() -> DownstreamMcpProbe:
         return ForbiddenProbe()
 
-    admin.dependency_overrides[get_downstream_connector_probe] = probe
     def probe_factory() -> ProbeFactory:
         return lambda _stores: nullcontext(probe())
 
+    admin.dependency_overrides[get_downstream_connector_probe] = probe
     admin.dependency_overrides[get_configuration_probe_factory] = probe_factory
-    return TestClient(app)
 
 
 def payload() -> dict[str, Any]:
@@ -89,12 +107,12 @@ def test_duplicate_path_is_rejected_without_second_definition(client: TestClient
 
 @pytest.mark.parametrize("section,field", [("configuration", "authorization"), ("configuration", "bearer_token"), ("metadata", "owner_id"), ("configuration", "authorization_mode")])
 def test_credentials_and_ownership_fields_are_rejected(
-    client: TestClient, section: str, field: str
+    validation_client: TestClient, section: str, field: str
 ) -> None:
     request = payload()
     request[section][field] = "secret"
-    assert client.post("/api/admin/connectors/mcp/personal-oauth", json=request).status_code == 422
-    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"downstream_mcp": {"status": "available", "connectors": []}}
+    assert validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=request).status_code == 422
+    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"downstream_mcp": {"status": "available", "connectors": []}}
 
 
 def test_publication_allows_group_connector_assignment_without_capabilities(client: TestClient) -> None:

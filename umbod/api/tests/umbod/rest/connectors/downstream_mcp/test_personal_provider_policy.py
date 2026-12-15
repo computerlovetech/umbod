@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -12,17 +14,27 @@ SECRET = "personal-policy-secret-must-not-be-reflected"
 
 
 @pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[TestClient]:
+def policy_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> APISettings:
     deployment = tmp_path / "deployment.json"
     deployment.write_text('{"connectors": []}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(deployment))
-    settings = APISettings(
+    return APISettings(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         connector_security={"configuration_secret": getattr(request, "param", "policy-encryption-key")},
         personal_connections={"enabled": True, "identity_namespace": "test:policy"},
     )
-    with TestClient(create_app(settings=settings, connector_registrations=[])) as transport:
+
+
+@pytest.fixture
+def validation_client(downstream_routes: FastApiTestApplicationFactory, policy_settings: APISettings) -> Iterator[TestClient]:
+    with TestClient(admin_application(downstream_routes.create(), policy_settings)) as transport:
+        yield transport
+
+
+@pytest.fixture
+def client(policy_settings: APISettings) -> Iterator[TestClient]:
+    with TestClient(create_app(settings=policy_settings, connector_registrations=[])) as transport:
         yield transport
 
 
@@ -70,15 +82,15 @@ def test_configured_policy_creation_projection_rotation_and_cas(client: TestClie
     [""], ["read write"], ["read", "read"], ["read\twrite"], ['quote"'], ["back\\slash"], ["é"],
     ["x" * 257], [f"scope{index}" for index in range(65)], [f"scope{index}" + "x" * 230 for index in range(32)],
 ])
-def test_invalid_scope_policies_are_rejected_without_creation(client: TestClient, scopes: list[str]) -> None:
+def test_invalid_scope_policies_are_rejected_without_creation(validation_client: TestClient, scopes: list[str]) -> None:
     settings = {"requested_scopes": scopes, "client": {"kind": "dynamic_public"}}
-    response = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
+    response = validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
     assert response.status_code == 422
-    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"] == []
+    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"] == []
 
 
 @pytest.mark.parametrize("invalidity", ("extra", "unknown_kind", "bad_id", "bad_issuer", "unsupported_method", "missing_secret", "metadata", "bad_scopes"))
-def test_invalid_confidential_requests_never_reflect_secret_inputs(client: TestClient, invalidity: str) -> None:
+def test_invalid_confidential_requests_never_reflect_secret_inputs(validation_client: TestClient, invalidity: str) -> None:
     settings = confidential_settings()
     request = creation(settings)
     configured_client = settings["client"]
@@ -100,13 +112,13 @@ def test_invalid_confidential_requests_never_reflect_secret_inputs(client: TestC
         request["metadata"] = {"display_name": "", "unexpected": SECRET}
     else:
         settings["requested_scopes"] = ["invalid scope"]
-    response = client.post("/api/admin/connectors/mcp/personal-oauth", json=request)
+    response = validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=request)
     assert response.status_code == 422
     assert SECRET not in response.text
-    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"] == []
+    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"] == []
 
 
-@pytest.mark.parametrize("client", [""], indirect=True)
+@pytest.mark.parametrize("policy_settings", [""], indirect=True)
 def test_confidential_writes_require_encryption_before_creation(client: TestClient) -> None:
     response = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(confidential_settings()))
     assert response.status_code == 422
@@ -133,7 +145,7 @@ def test_dynamic_confidential_configuration_has_safe_projection_and_explicit_rec
     assert replaced.json()["revision"] != current["revision"]
 
 
-@pytest.mark.parametrize("client", [""], indirect=True)
+@pytest.mark.parametrize("policy_settings", [""], indirect=True)
 def test_dynamic_confidential_requires_root_encryption_secret(client: TestClient) -> None:
     settings = {"requested_scopes": [], "client": {"kind": "dynamic_confidential", "token_endpoint_auth_method": "client_secret_basic"}}
     response = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
@@ -142,11 +154,11 @@ def test_dynamic_confidential_requires_root_encryption_secret(client: TestClient
 
 
 @pytest.mark.parametrize("extra", [{"client_secret": SECRET}, {"client_id": "forbidden"}])
-def test_dynamic_confidential_rejects_admin_supplied_credentials(client: TestClient, extra: dict[str, str]) -> None:
+def test_dynamic_confidential_rejects_admin_supplied_credentials(validation_client: TestClient, extra: dict[str, str]) -> None:
     settings = {"requested_scopes": [], "client": {
         "kind": "dynamic_confidential", "token_endpoint_auth_method": "client_secret_basic", **extra,
     }}
-    result = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
+    result = validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
     assert result.status_code == 422
     assert SECRET not in result.text
 

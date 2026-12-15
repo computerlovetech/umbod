@@ -23,7 +23,10 @@ from umbod.core.skills.grants import SkillRef
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
+from tests.support.fastmcp_applications import CheckedToolSchemas
+
 from .test_application import application, application_settings, transport
+from .test_application import descriptor_snapshot as descriptor_snapshot
 from .test_application import descriptors as descriptors
 from .test_application import telemetry as telemetry
 
@@ -48,10 +51,10 @@ def _grant(kind: str, action: str, **identity: str) -> dict[str, Any]:
     return {"resource": {"kind": kind, **identity}, "action": action}
 
 
-async def _inspect_output_schema(client: Client[Any]) -> Draft202012Validator:
+async def _inspect_output_schema(client: Client[Any], tool_schemas: CheckedToolSchemas) -> Draft202012Validator:
     descriptor = next(tool for tool in await client.list_tools() if tool.name == "admin_inspect")
     assert descriptor.output_schema is not None
-    Draft202012Validator.check_schema(descriptor.output_schema)
+    tool_schemas.check(descriptor.output_schema, Draft202012Validator)
     return Draft202012Validator(descriptor.output_schema, format_checker=FormatChecker())
 
 
@@ -132,9 +135,10 @@ async def _assigned_group(
 @pytest.mark.parametrize("selector", SELECTORS)
 async def test_read_group_permissions_returns_only_stored_assignments_of_selected_kinds(
     telemetry: McpTelemetryDependencies, selector: str,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     async with _assigned_group(telemetry) as (client, assignments):
-        output = await _inspect_output_schema(client)
+        output = await _inspect_output_schema(client, tool_schemas)
         result = await client.call_tool("admin_inspect", _arguments(GROUP_ID, resource_kind=selector))
 
     assert result.structured_content == _response(
@@ -147,9 +151,10 @@ async def test_read_group_permissions_returns_only_stored_assignments_of_selecte
 @pytest.mark.asyncio
 async def test_read_group_permissions_omission_keeps_connector_only_wire_shape(
     telemetry: McpTelemetryDependencies,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     async with _assigned_group(telemetry) as (client, _):
-        output = await _inspect_output_schema(client)
+        output = await _inspect_output_schema(client, tool_schemas)
         result = await client.call_tool("admin_inspect", _arguments(GROUP_ID))
 
     assert result.structured_content == _response(
@@ -172,10 +177,11 @@ async def test_read_group_permissions_omission_keeps_connector_only_wire_shape(
 )
 async def test_read_group_permissions_preserves_exact_id_and_returns_empty_when_no_grants_match(
     telemetry: McpTelemetryDependencies, group_id: str, selector: str | None, expected: dict[str, Any],
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     selection = {} if selector is None else {"resource_kind": selector}
     async with _assigned_group(telemetry) as (client, _):
-        output = await _inspect_output_schema(client)
+        output = await _inspect_output_schema(client, tool_schemas)
         result = await client.call_tool("admin_inspect", _arguments(group_id, **selection))
 
     assert result.structured_content == _response(group_id, **selection, **expected)
@@ -185,11 +191,12 @@ async def test_read_group_permissions_preserves_exact_id_and_returns_empty_when_
 @pytest.mark.asyncio
 async def test_read_group_permissions_discovery_accepts_only_omission_or_public_selectors(
     telemetry: McpTelemetryDependencies,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     settings = application_settings()
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         descriptor = next(tool for tool in await client.list_tools() if tool.name == "admin_inspect")
-        Draft202012Validator.check_schema(descriptor.input_schema)
+        tool_schemas.check(descriptor.input_schema, Draft202012Validator)
         validator = Draft202012Validator(descriptor.input_schema)
         validator.validate(_arguments(""))
         for selector in SELECTORS:
@@ -252,13 +259,14 @@ async def _seed_pre_catalogue_connector_assignments(database: Database) -> None:
 @pytest.mark.asyncio
 async def test_read_group_permissions_startup_recovers_stale_legacy_connector_assignments(
     telemetry: McpTelemetryDependencies,
+    tool_schemas: CheckedToolSchemas,
 ) -> None:
     settings = application_settings()
     async with (
         application(settings, telemetry, provision_before_readiness=_seed_pre_catalogue_connector_assignments) as app,
         Client(transport(app, settings.mcp.test_bearer_token)) as client,
     ):
-        output = await _inspect_output_schema(client)
+        output = await _inspect_output_schema(client, tool_schemas)
         legacy = await client.call_tool("admin_inspect", _arguments(""))
         selected = await client.call_tool("admin_inspect", _arguments("", resource_kind="all"))
 

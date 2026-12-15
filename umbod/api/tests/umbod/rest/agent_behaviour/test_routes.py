@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.config import AdminAuthConfig, AppConfig
 from umbod.core.agent_behaviour import AgentBehaviourService, StorageUnavailable, SubmitDiagnosticReport, create_agent_behaviour_service
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
@@ -17,6 +19,7 @@ from umbod.core.persistence import Database
 from umbod.rest.agent_behaviour import dependencies
 from umbod.rest.agent_behaviour.dependencies import get_agent_behaviour_service
 from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.agent_behaviour import router as behaviour_router
 from umbod.rest.main import create_app, create_app_with_dependency_factories
 
 PATH = "/api/admin/agent-behaviour"
@@ -46,6 +49,17 @@ def api(settings: AppConfig) -> Iterator[BehaviourApi]:
     assert isinstance(admin, FastAPI)
     with TestClient(root, raise_server_exceptions=False) as client:
         yield BehaviourApi(client, admin, create_agent_behaviour_service(runtime.database))
+
+
+@pytest.fixture(scope="module")
+def behaviour_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(behaviour_router, reuse_routes=reuse_admin_routes)
+
+
+@pytest.fixture
+def validation_client(settings: AppConfig, behaviour_routes: FastApiTestApplicationFactory) -> Iterator[TestClient]:
+    with TestClient(admin_application(behaviour_routes.create(), settings)) as client:
+        yield client
 
 
 def publication() -> dict[str, object]:
@@ -135,8 +149,8 @@ def test_invalid_dependency_rejects_entire_publication(api: BehaviourApi) -> Non
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=101", "offset=-1", "status=unknown", "pattern_id=Bad", "playbook_id=", "unexpected=secret", "limit=1.5"])
-def test_report_query_is_strict_and_errors_do_not_echo_values(api: BehaviourApi, query: str) -> None:
-    response = api.client.get(PATH + "/reports?" + query)
+def test_report_query_is_strict_and_errors_do_not_echo_values(validation_client: TestClient, query: str) -> None:
+    response = validation_client.get(PATH + "/reports?" + query)
     assert response.status_code == 422
     assert response.headers["cache-control"] == "no-store"
     assert "secret" not in response.text
@@ -210,22 +224,30 @@ def test_existing_admin_boundary_denies_direct_access(settings: AppConfig, path:
     {"expected_revision": -1, "reporting_enabled": False, "patterns": [], "playbooks": []},
     {"expected_revision": 1, "reporting_enabled": False, "patterns": [{"id": "Invalid", "description": "private-value"}], "playbooks": []},
 ])
-def test_invalid_publication_has_bounded_safe_field_issues(api: BehaviourApi, payload: dict[str, object]) -> None:
-    response = api.client.put(PATH + "/configuration", json=payload)
+def test_invalid_publication_has_bounded_safe_field_issues(validation_client: TestClient, payload: dict[str, object]) -> None:
+    response = validation_client.put(PATH + "/configuration", json=payload)
     assert response.status_code == 422
     assert response.headers["cache-control"] == "no-store"
     assert "private-value" not in response.text
     assert "private-extra-field" not in response.text
     assert 1 <= len(response.json()["detail"]["issues"]) <= 50
-    assert api.client.get(PATH + "/configuration").json()["revision"] == 1
+    assert validation_client.get(PATH + "/configuration").json()["revision"] == 1
 
 
 @pytest.mark.parametrize("method", ["GET", "DELETE"])
-def test_invalid_report_identifier_is_non_cacheable(api: BehaviourApi, method: str) -> None:
-    response = api.client.request(method, PATH + "/reports/not-a-uuid")
+def test_invalid_report_identifier_is_non_cacheable(validation_client: TestClient, method: str) -> None:
+    response = validation_client.request(method, PATH + "/reports/not-a-uuid")
     assert response.status_code == 422
     assert response.headers["cache-control"] == "no-store"
     assert "not-a-uuid" not in response.text
+
+
+def test_mounted_report_query_rejects_private_fields_without_echoing_them(api: BehaviourApi) -> None:
+    response = api.client.get(PATH + "/reports?unexpected=private-value")
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "no-store"
+    assert "private-value" not in response.text
+    assert "input" not in response.text
 
 
 def test_cookie_csrf_prevents_publication(api: BehaviourApi) -> None:
@@ -278,19 +300,19 @@ def test_request_services_share_only_the_existing_database(api: BehaviourApi, mo
         "pattern_ids": ["fallback"], "enabled": True, "allow_proactive": False,
     }]},
 ])
-def test_rest_rejects_legacy_configuration_payload(api: BehaviourApi, payload: dict[str, object]) -> None:
-    response = api.client.put(PATH + "/configuration", json=payload)
+def test_rest_rejects_legacy_configuration_payload(validation_client: TestClient, payload: dict[str, object]) -> None:
+    response = validation_client.put(PATH + "/configuration", json=payload)
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "validation_error"
-    assert api.client.get(PATH + "/configuration").json()["reporting_enabled"] is False
+    assert validation_client.get(PATH + "/configuration").json()["reporting_enabled"] is False
 
 
 @pytest.mark.parametrize("non_boolean", ["yes", 1])
-def test_rest_rejects_non_boolean_reporting_gate(api: BehaviourApi, non_boolean: str | int) -> None:
-    original = api.client.get(PATH + "/configuration").json()
-    response = api.client.put(PATH + "/configuration", json={**publication(), "reporting_enabled": non_boolean})
+def test_rest_rejects_non_boolean_reporting_gate(validation_client: TestClient, non_boolean: str | int) -> None:
+    original = validation_client.get(PATH + "/configuration").json()
+    response = validation_client.put(PATH + "/configuration", json={**publication(), "reporting_enabled": non_boolean})
     assert response.status_code == 422
-    assert api.client.get(PATH + "/configuration").json() == original
+    assert validation_client.get(PATH + "/configuration").json() == original
 
 
 def test_no_rest_submission_endpoint_is_published(api: BehaviourApi) -> None:

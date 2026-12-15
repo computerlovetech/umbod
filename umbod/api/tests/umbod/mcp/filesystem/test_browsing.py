@@ -4,7 +4,9 @@ from uuid import uuid4
 
 import pytest
 from fastmcp import Client, FastMCP
-from jsonschema import FormatChecker, ValidationError as SchemaValidationError, validate
+from jsonschema import FormatChecker, ValidationError as SchemaValidationError
+
+from tests.support.fastmcp_applications import CheckedToolSchemas
 
 from tests.support.signals import InMemorySignalFailureHandler
 from umbod.core.callers import AuthenticationProvenance
@@ -54,6 +56,7 @@ async def create_node(client: Client, parent: str, name: str, kind: str) -> str:
 
 @pytest.mark.asyncio
 async def test_browse_discovery_declares_operations_without_constructing_services(
+    tool_schemas: CheckedToolSchemas,
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory = Mock(side_effect=AssertionError("Discovery must not access services"))
@@ -70,17 +73,17 @@ async def test_browse_discovery_declares_operations_without_constructing_service
     for branch in branches:
         operation = branch["properties"]["operation"]["const"]
         if operation in {"home", "namespaces"}:
-            validate({"operation": operation}, branch)
+            tool_schemas.validate({"operation": operation}, branch)
             with pytest.raises(SchemaValidationError):
-                validate({"operation": operation, "target": ROOT}, branch)
+                tool_schemas.validate({"operation": operation, "target": ROOT}, branch)
             continue
         for target in (ROOT, {"type": "path", "path": "/projects"},
                        {"type": "node", "node_id": str(uuid4())}):
-            validate({"operation": operation, "target": target}, branch, format_checker=FormatChecker())
+            tool_schemas.validate({"operation": operation, "target": target}, branch, format_checker=FormatChecker())
         for target in ({}, {"type": "node", "node_id": "bad"},
                        {"type": "path", "path": "relative"}, {"type": "root", "extra": True}):
             with pytest.raises(SchemaValidationError):
-                validate({"operation": operation, "target": target}, branch, format_checker=FormatChecker())
+                tool_schemas.validate({"operation": operation, "target": target}, branch, format_checker=FormatChecker())
     assert descriptor.annotations.read_only_hint is False
     assert descriptor.annotations.destructive_hint is False
     assert descriptor.annotations.idempotent_hint is True
@@ -90,6 +93,7 @@ async def test_browse_discovery_declares_operations_without_constructing_service
 
 @pytest.mark.asyncio
 async def test_listing_root_is_one_invocation_with_context_and_structured_entries(
+    tool_schemas: CheckedToolSchemas,
     filesystem_invocation_mcp: FilesystemMcp,
 ) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
@@ -100,7 +104,7 @@ async def test_listing_root_is_one_invocation_with_context_and_structured_entrie
         result = await client.call_tool(TOOL, {"operation": "ls", "target": ROOT})
         descriptor = next(tool for tool in await client.list_tools() if tool.name == TOOL)
     assert filesystem_invocation_mcp.callers.count == captures + 1
-    validate(result.structured_content, descriptor.output_schema)
+    tool_schemas.validate(result.structured_content, descriptor.output_schema)
     listing = result.structured_content["result"]
     assert listing["node"]["id"] == root
     assert listing["breadcrumbs"]["complete"] is True
@@ -226,13 +230,14 @@ async def test_browse_filters_other_owners_and_hides_path_existence(filesystem_i
     {"operation": "tree", "target": ROOT, "depth": 17},
 ])
 async def test_browse_rejects_invalid_commands_before_invocation_caller_capture(
-    filesystem_invocation_mcp: FilesystemMcp, arguments: dict[str, Any],
+    browse_validation_mcp: FilesystemMcp, arguments: dict[str, Any],
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    captures = browse_validation_mcp.callers.count
+    async with Client(browse_validation_mcp.server) as client:
         result = await client.call_tool(TOOL, arguments, raise_on_error=False)
     assert result.is_error
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert result.content[0].text.startswith("filesystem_invalid_browse: Invalid filesystem browsing arguments.")
+    assert browse_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,6 @@
 import json
+from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +10,11 @@ from pydantic import ConfigDict, SecretStr
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
 from umbod.proxies import Model
 
+from tests.support.admin_applications import admin_application, admin_runtime
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.configuration import in_memory_app_settings
+from umbod.core.connectors.native.registry import ConnectorRegistration
+from umbod.rest.connectors.configuration import router as configuration_router
 from umbod.rest.main import create_app
 
 
@@ -26,34 +32,50 @@ class SlackAdminConfiguration(Model):
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
+def registrations(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[ConnectorRegistration]:
     availability_path = tmp_path / "connector-availability.json"
     availability_path.write_text(json.dumps({"connectors": [{"id": "slack"}]}))
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
-    return TestClient(
-        create_app(
-            settings=in_memory_app_settings(),
-            connector_registrations=[
-                {
-                    "id": "slack",
-                    "display_name": "Slack",
-                    "capability_description": "Access connector capabilities.",
-                    "description": "Connects to Slack workspaces and channels",
-                    "extension": {"source": "built-in"},
-                    "configuration_schema": SlackAdminConfiguration,
-                    "configuration_check": check_slack_configuration,
-                },
-                {
-                    "id": "github",
-                    "display_name": "GitHub",
-                    "capability_description": "Access connector capabilities.",
-                    "description": "Connects to GitHub repositories and issues",
-                    "extension": {"source": "built-in"},
-                    "configuration_schema": SlackAdminConfiguration,
-                },
-            ]
-        )
+    return [
+        {
+            "id": "slack",
+            "display_name": "Slack",
+            "capability_description": "Access connector capabilities.",
+            "description": "Connects to Slack workspaces and channels",
+            "extension": {"source": "built-in"},
+            "configuration_schema": SlackAdminConfiguration,
+            "configuration_check": check_slack_configuration,
+        },
+        {
+            "id": "github",
+            "display_name": "GitHub",
+            "capability_description": "Access connector capabilities.",
+            "description": "Connects to GitHub repositories and issues",
+            "extension": {"source": "built-in"},
+            "configuration_schema": SlackAdminConfiguration,
+        },
+    ]
+
+
+@pytest.fixture
+def client(registrations: list[ConnectorRegistration]) -> TestClient:
+    return TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=registrations))
+
+
+@pytest.fixture(scope="module")
+def configuration_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(configuration_router, reuse_routes=reuse_admin_routes)
+
+
+@pytest.fixture
+def validation_client(
+    configuration_routes: FastApiTestApplicationFactory, registrations: list[ConnectorRegistration],
+) -> Iterator[TestClient]:
+    app = admin_application(
+        configuration_routes.create(), in_memory_app_settings(), runtime=partial(admin_runtime, registrations=registrations),
     )
+    with TestClient(app) as transport:
+        yield transport
 
 
 @pytest.mark.parametrize("kind", ["catalog", "unknown"])
@@ -80,16 +102,16 @@ def test_invalid_configuration_kind_cannot_access_or_change_native_settings(
 @pytest.mark.parametrize("headers", [{}, {"Content-Type": "text/vendor+json"}, {"Content-Type": "text/plain"}])
 @pytest.mark.parametrize(("method", "suffix"), [("PUT", ""), ("POST", "/validations")])
 def test_configuration_requires_json_media_type(
-    client: TestClient, headers: dict[str, str], method: str, suffix: str,
+    validation_client: TestClient, headers: dict[str, str], method: str, suffix: str,
 ) -> None:
     url = "/api/admin/connectors/native/slack/configuration"
-    response = client.request(
+    response = validation_client.request(
         method, url + suffix, headers=headers,
         content='{"configuration":{"workspace_name":"Acme","bot_token":"xoxb-valid","default_channel_id":"C123"}}',
     )
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "invalid_configuration_request"}}
-    assert client.get(url).json()["configuration"] is None
+    assert validation_client.get(url).json()["configuration"] is None
 
 
 def test_admin_gets_schema_driven_configuration_form_definition(client: TestClient) -> None:
@@ -268,11 +290,11 @@ def test_admin_updates_non_secret_fields_without_replacing_existing_secret(
     ],
 )
 def test_admin_sees_schema_validation_errors_without_changing_current_configuration(
-    client: TestClient,
+    validation_client: TestClient,
     payload: dict[str, Any],
     field_name: str,
 ) -> None:
-    client.put(
+    validation_client.put(
         "/api/admin/connectors/native/slack/configuration",
         json={
             "configuration": {
@@ -283,10 +305,10 @@ def test_admin_sees_schema_validation_errors_without_changing_current_configurat
         },
     )
 
-    response = client.put(
+    response = validation_client.put(
         "/api/admin/connectors/native/slack/configuration", json={"configuration": payload}
     )
-    current_response = client.get("/api/admin/connectors/native/slack/configuration")
+    current_response = validation_client.get("/api/admin/connectors/native/slack/configuration")
 
     assert response.status_code == 422
     assert field_name in response.text
@@ -297,8 +319,8 @@ def test_admin_sees_schema_validation_errors_without_changing_current_configurat
     }
 
 
-def test_admin_cannot_save_configuration_with_invalid_field_data_types(client: TestClient) -> None:
-    response = client.put(
+def test_admin_cannot_save_configuration_with_invalid_field_data_types(validation_client: TestClient) -> None:
+    response = validation_client.put(
         "/api/admin/connectors/native/slack/configuration",
         json={
             "configuration": {
@@ -386,9 +408,9 @@ def test_admin_checks_configuration_with_existing_secret_when_secret_is_omitted(
 
 
 def test_admin_sees_schema_validation_errors_when_checking_configuration(
-    client: TestClient,
+    validation_client: TestClient,
 ) -> None:
-    response = client.post(
+    response = validation_client.post(
         "/api/admin/connectors/native/slack/configuration/validations",
         json={"configuration": {"workspace_name": "Acme", "bot_token": "xoxb-valid"}},
     )

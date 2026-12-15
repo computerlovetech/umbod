@@ -12,7 +12,7 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport impo
 from umbod.core.connectors.downstream_mcp.personal.oauth.metadata import DiscoveredPersonalOAuthMetadata
 from umbod.rest.connectors.downstream_mcp.personal_oauth_metadata import get_metadata_provider
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_oauth_routes import OAuthApi, oauth_api as oauth_api
-from .test_personal_catalogue import client as client, payload
+from .test_personal_catalogue import client as client, validation_client as validation_client, payload
 
 
 URL = "/api/admin/connectors/mcp/personal-oauth/discovery"
@@ -26,6 +26,15 @@ def admin_app(client: TestClient) -> FastAPI:
 
 @pytest.fixture
 def metadata_provider(client: TestClient) -> InMemoryPersonalOAuthMetadataProvider:
+    return _metadata_provider(client)
+
+
+@pytest.fixture
+def validation_metadata_provider(validation_client: TestClient) -> InMemoryPersonalOAuthMetadataProvider:
+    return _metadata_provider(validation_client)
+
+
+def _metadata_provider(client: TestClient) -> InMemoryPersonalOAuthMetadataProvider:
     provider = InMemoryPersonalOAuthMetadataProvider(DiscoveredPersonalOAuthMetadata(
         endpoint_url="https://resource.example/mcp", issuer_url="https://issuer.example",
         available_scopes=("read",), scope_source="resource", automatic_registration="unavailable",
@@ -49,12 +58,12 @@ def test_preview_is_read_only_without_oauth_execution(client: TestClient, metada
 
 
 @pytest.mark.parametrize("body", [{}, [], {"endpoint_url": "http://private-secret.example", "issuer_selection": {"kind": "automatic"}}, BODY | {"extra": "private-secret"}, BODY | {"issuer_selection": {"kind": "selected"}}, BODY | {"endpoint_url": "https://resource.example/" + "x" * 4096}])
-def test_preview_rejects_invalid_input_without_reflection(client: TestClient, metadata_provider: InMemoryPersonalOAuthMetadataProvider, body: object) -> None:
-    result = client.post(URL, json=body)
+def test_preview_rejects_invalid_input_without_reflection(validation_client: TestClient, validation_metadata_provider: InMemoryPersonalOAuthMetadataProvider, body: object) -> None:
+    result = validation_client.post(URL, json=body)
     assert result.status_code == 422
     assert result.json() == {"detail": {"code": "personal_oauth_discovery_failed", "stage": "discovery", "reason": "invalid_response"}}
     assert result.headers["Cache-Control"] == "no-store"
-    assert metadata_provider.commands == []
+    assert validation_metadata_provider.commands == []
 
 
 def test_preview_accepts_body_at_exact_limit(client: TestClient, metadata_provider: InMemoryPersonalOAuthMetadataProvider) -> None:
@@ -64,11 +73,11 @@ def test_preview_accepts_body_at_exact_limit(client: TestClient, metadata_provid
     assert len(metadata_provider.commands) == 1
 
 
-def test_preview_body_is_bounded_before_provider(client: TestClient, metadata_provider: InMemoryPersonalOAuthMetadataProvider) -> None:
-    result = client.post(URL, content=b" " * 12289, headers={"Content-Type": "application/json"})
+def test_preview_body_is_bounded_before_provider(validation_client: TestClient, validation_metadata_provider: InMemoryPersonalOAuthMetadataProvider) -> None:
+    result = validation_client.post(URL, content=b" " * 12289, headers={"Content-Type": "application/json"})
     assert result.status_code == 413
     assert result.headers["Cache-Control"] == "no-store"
-    assert metadata_provider.commands == []
+    assert validation_metadata_provider.commands == []
 
 
 @pytest.mark.parametrize("client", [False], indirect=True)

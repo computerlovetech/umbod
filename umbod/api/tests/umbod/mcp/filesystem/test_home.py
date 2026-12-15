@@ -2,7 +2,9 @@ from typing import Any
 
 import pytest
 from fastmcp import Client
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
+
+from tests.support.fastmcp_applications import CheckedToolSchemas
 
 from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES
@@ -12,17 +14,18 @@ from .test_visibility import listed_tools, select_caller
 
 @pytest.mark.asyncio
 async def test_targetless_home_resolves_private_upload_destination_without_changing_tools(
+    tool_schemas: CheckedToolSchemas,
     filesystem_mcp: FilesystemMcp,
 ) -> None:
     select_caller(filesystem_mcp, "new-user")
     assert await listed_tools(filesystem_mcp) == FILESYSTEM_TOOL_NAMES
     async with Client(filesystem_mcp.server) as client:
         descriptor = next(tool for tool in await client.list_tools() if tool.name == "filesystem_browse")
-        validate({"operation": "home"}, descriptor.input_schema)
+        tool_schemas.validate({"operation": "home"}, descriptor.input_schema)
         first = await client.call_tool("filesystem_browse", {"operation": "home"})
         repeated = await client.call_tool("filesystem_browse", {"operation": "home"})
         assert first.structured_content == repeated.structured_content
-        validate(first.structured_content, descriptor.output_schema)
+        tool_schemas.validate(first.structured_content, descriptor.output_schema)
         result = first.structured_content["result"]
         node = result["node"]
         assert node["permissions"]["can_write"] is True
@@ -47,12 +50,13 @@ async def test_targetless_home_resolves_private_upload_destination_without_chang
     {"target": {"type": "root"}}, {"user": "mallory"}, {"issuer": "other"}, {"user_id": "mallory"},
 ])
 async def test_home_rejects_target_and_supplied_identity(
+    tool_schemas: CheckedToolSchemas,
     filesystem_mcp: FilesystemMcp, extra: dict[str, Any],
 ) -> None:
     async with Client(filesystem_mcp.server) as client:
         descriptor = next(tool for tool in await client.list_tools() if tool.name == "filesystem_browse")
         with pytest.raises(ValidationError):
-            validate({"operation": "home", **extra}, descriptor.input_schema)
+            tool_schemas.validate({"operation": "home", **extra}, descriptor.input_schema)
         response = await client.call_tool("filesystem_browse", {"operation": "home", **extra}, raise_on_error=False)
     assert response.is_error
 

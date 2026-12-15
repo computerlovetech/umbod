@@ -165,14 +165,14 @@ async def test_authorized_directory_and_root_are_rejected(filesystem_invocation_
       for field in ("caller", "owner", "identity", "groups", "grants", "storage_key", "content")],
 ])
 async def test_delete_rejects_invalid_arguments_without_capturing_identity(
-    filesystem_invocation_mcp: FilesystemMcp, arguments: dict[str, Any],
+    delete_validation_mcp: FilesystemMcp, arguments: dict[str, Any],
 ) -> None:
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server, elicitation_handler=approve_deletion) as client:
+    captures = delete_validation_mcp.callers.count
+    async with Client(delete_validation_mcp.server, elicitation_handler=approve_deletion) as client:
         result = await client.call_tool(TOOL, arguments, raise_on_error=False)
     assert result.is_error
     assert result.content[0].text.startswith("filesystem_invalid_delete: Invalid file deletion arguments. ")
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert delete_validation_mcp.callers.count == captures
 
 
 @pytest.mark.asyncio

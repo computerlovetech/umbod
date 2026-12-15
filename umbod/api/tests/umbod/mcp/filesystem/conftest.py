@@ -1,19 +1,24 @@
+import os
 import secrets
 import time
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from unittest.mock import Mock
 
+import pytest
 import pytest_asyncio
 from fastmcp import FastMCP
 from fastmcp.server.auth import AuthContext
+from fastmcp.tools.base import Tool
 from mcp.server.request_state import RequestStateSecurity
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.connectors.downstream_mcp.provider import _REQUEST_CONNECTOR_SCOPE
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.fastmcp_applications import BuiltinTool, FastMcpTestApplicationFactory
 from umbod.core.callers import (
     AuthenticationProvenance,
     CallerContext,
@@ -37,7 +42,12 @@ from umbod.core.filesystem.content import ContentService, FilesystemContent
 from umbod.core.filesystem.ports import ContentDriver, ByteStream
 from umbod.core.filesystem.models import ContentRef, StorageKey
 from umbod.mcp.filesystem import DatabaseFilesystemServiceFactory, register_filesystem_resources, register_filesystem_tools
+from umbod.mcp.filesystem.argument_errors import FilesystemArgumentErrorsTool
+from umbod.mcp.filesystem.browsing.tool import FilesystemBrowseTool
 from umbod.mcp.filesystem.deletion import McpFilesystemDeletionApproval
+from umbod.mcp.filesystem.deletion.tool import FilesystemDeleteFileTool
+from umbod.mcp.filesystem.uploads.one_shot import FilesystemUploadTool
+from umbod.mcp.filesystem.sharing import FilesystemSearchSharingRecipientsTool, FilesystemShareTool
 from umbod.mcp.filesystem.discovery import FilesystemToolVisibility, FilesystemVisibilityMiddleware
 from tests.support import InMemoryMcpMetricsRecorder
 from umbod.mcp.tools import McpObservedToolRegistrar
@@ -106,57 +116,134 @@ class InvocationFilesystemToolVisibility(FilesystemToolVisibility):
 
 @pytest_asyncio.fixture
 async def filesystem_state() -> AsyncIterator[FilesystemState]:
+    async with open_filesystem_state() as state:
+        yield state
+
+
+@asynccontextmanager
+async def open_filesystem_state() -> AsyncIterator[FilesystemState]:
     runtime = await prepared_inmemory_runtime()
-    await create_group_management(runtime.database).register_group(RegisterGroup(group_id="writers"))
+    try:
+        yield await _prepare_state(runtime.database)
+    finally:
+        await runtime.shutdown()
+
+
+async def _prepare_state(database: Database) -> FilesystemState:
+    await create_group_management(database).register_group(RegisterGroup(group_id="writers"))
     callers = ScopedCallerCapture()
     callers.current.set(caller_snapshot(
         "alice", "https://issuer", ("writers",), AuthenticationProvenance.UPSTREAM_VERIFIED
     ))
     metrics = InMemoryMcpMetricsRecorder()
     content = RecordingContent(create_content_driver(InMemoryContentConfig(type="inmemory")))
-    services = DatabaseFilesystemServiceFactory(runtime.database, content, 20_971_520, "https://issuer", "https://api.example", max_read_bytes=1_048_576, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver())
+    services = DatabaseFilesystemServiceFactory(database, content, 20_971_520, "https://issuer", "https://api.example", max_read_bytes=1_048_576, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver())
     files = ContentService(
-        VerifiedIdentityResolver(), create_filesystem_transactions(database=runtime.database),
+        VerifiedIdentityResolver(), create_filesystem_transactions(database=database),
         content, 20_971_520,
     )
     await services.homes().get_or_provision(callers.current.get())
-    policy = create_system_settings_service(runtime.database)
+    policy = create_system_settings_service(database)
     visibility = InvocationFilesystemToolVisibility(callers, policy, VerifiedIdentityResolver())
     approval = McpFilesystemDeletionApproval(
-        nonce_store=DatabaseApprovalNonceStore(runtime.database),
+        nonce_store=DatabaseApprovalNonceStore(database),
         clock=time.time, random_token=lambda: secrets.token_urlsafe(24),
-        policy=create_system_settings_service(runtime.database),
+        policy=create_system_settings_service(database),
     )
-    try:
-        yield FilesystemState(callers, metrics, services, content, files, runtime.database, visibility, approval)
-    finally:
-        await runtime.shutdown()
+    return FilesystemState(callers, metrics, services, content, files, database, visibility, approval)
+
+
+def _bind(state: FilesystemState, tool: Tool) -> Tool:
+    tool.auth = state.visibility.authorize
+    return FilesystemArgumentErrorsTool(tool)
+
+
+def _browse(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemBrowseTool(state.callers, state.services))
+
+
+def _upload(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemUploadTool(state.callers, state.services))
+
+
+def _delete(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemDeleteFileTool(state.callers, state.services, state.approval))
+
+
+def _search(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemSearchSharingRecipientsTool(state.callers, state.services))
+
+
+def _share(state: FilesystemState) -> Tool:
+    return _bind(state, FilesystemShareTool(state.callers, state.services))
+
+
+BROWSING = FastMcpTestApplicationFactory((BuiltinTool(_browse, frozenset({"ls", "tree", "stat", "home", "namespaces"})),))
+UPLOAD = FastMcpTestApplicationFactory((*BROWSING.tools, BuiltinTool(_upload, frozenset())))
+DELETION = FastMcpTestApplicationFactory((BuiltinTool(_delete, frozenset()),))
+SHARING = FastMcpTestApplicationFactory((BuiltinTool(_search, frozenset()), BuiltinTool(_share, frozenset())))
 
 
 def create_filesystem_server(
     state: FilesystemState, filtered: bool, *, invocation_logs: McpToolInvocationLogSink | None = None,
+    focused: FastMcpTestApplicationFactory[FilesystemState] | None = None,
 ) -> FilesystemMcp:
     application_failures = create_application_failure_signal()
-    server = FastMCP(request_state_security=RequestStateSecurity(
+    security = RequestStateSecurity(
         keys=[secrets.token_urlsafe(48)], ttl=300.0, audience="filesystem-delete-test",
-    ))
-    visibility = FilesystemToolVisibility(state.callers, create_system_settings_service(state.database), VerifiedIdentityResolver()) if filtered else state.visibility
-    if filtered:
-        server.add_middleware(FilesystemVisibilityMiddleware(visibility))
+    )
     signals = create_mcp_signals(
         Mock() if invocation_logs is None else invocation_logs, state.metrics, Mock(),
         application_failures=application_failures,
     )
-    register_filesystem_tools(
-        McpObservedToolRegistrar(server, McpInvocationPublisher(signals)),
-        state.callers, state.services, visibility, state.approval,
-    )
-    register_filesystem_resources(server, state.callers, state.services, application_failures)
+    publisher = McpInvocationPublisher(signals)
+    visibility = FilesystemToolVisibility(state.callers, create_system_settings_service(state.database), VerifiedIdentityResolver()) if filtered else state.visibility
+    if focused is not None:
+        if filtered:
+            raise ValueError("Focused registration is only for invocation tests")
+        server = focused.create(state, publisher, security)
+    else:
+        server = FastMCP(request_state_security=security)
+        if filtered:
+            server.add_middleware(FilesystemVisibilityMiddleware(visibility))
+        register_filesystem_tools(
+            McpObservedToolRegistrar(server, publisher),
+            state.callers, state.services, visibility, state.approval,
+        )
+        register_filesystem_resources(server, state.callers, state.services, application_failures)
     return FilesystemMcp(
         callers=state.callers, metrics=state.metrics, services=state.services, content=state.content,
         files=state.files, database=state.database, visibility=visibility,
         approval=state.approval, server=server, application_failures=application_failures,
     )
+
+
+def _validation_server(
+    state: FilesystemState, factory: FastMcpTestApplicationFactory[FilesystemState],
+) -> FilesystemMcp:
+    if os.environ.get("UMBOD_TEST_FULL_MCP_REGISTRATION") == "1":
+        return create_filesystem_server(state, filtered=False)
+    return create_filesystem_server(state, filtered=False, focused=factory)
+
+
+@pytest.fixture
+def sharing_validation_mcp(filesystem_state: FilesystemState) -> FilesystemMcp:
+    return _validation_server(filesystem_state, SHARING)
+
+
+@pytest.fixture
+def browse_validation_mcp(filesystem_state: FilesystemState) -> FilesystemMcp:
+    return _validation_server(filesystem_state, BROWSING)
+
+
+@pytest.fixture
+def upload_validation_mcp(filesystem_state: FilesystemState) -> FilesystemMcp:
+    return _validation_server(filesystem_state, UPLOAD)
+
+
+@pytest.fixture
+def delete_validation_mcp(filesystem_state: FilesystemState) -> FilesystemMcp:
+    return _validation_server(filesystem_state, DELETION)
 
 
 @pytest_asyncio.fixture

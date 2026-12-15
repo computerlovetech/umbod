@@ -16,6 +16,8 @@ from starlette.routing import Mount
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
+from tests.support.portable_admin_applications import portable_admin_application
 from tests.support.portable_revision_application import CANDIDATE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from tests.umbod.rest.connectors.portable.test_portable_connector_routes import _headers
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
@@ -34,13 +36,16 @@ from umbod.core.system_settings.ports import SettingsNotConfigured
 from umbod.core.system_settings.store import DatabaseSystemSettingsStore
 from umbod.infrastructure import portable_connectors
 from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.connectors.portable import router as portable_router
 from umbod.rest.connectors.portable.dependencies import PortableRevisionAuthoring, get_portable_revision_application
 from umbod.rest.connectors.portable.diagnostics import get_portable_application_failures
 from umbod.portable_runtime import AdminPortableRuntime, BoundedDraftValidator
+from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 from umbod.rest.system_settings.dependencies import AuthorizedSettings
+from umbod.rest.system_settings.routes import router as settings_router
 
 _SETTINGS = "/api/admin/system-settings/portable-connectors"
 _REVISION_ROUTES = [
@@ -72,6 +77,29 @@ def local_admin_client(
         yield client, _seed_revision_scenario(client, scenario)
 
 
+@pytest.fixture(scope="module")
+def revision_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(portable_router, settings_router, reuse_routes=reuse_admin_routes)
+
+
+@pytest.fixture
+def validation_admin_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
+    revision_routes: FastApiTestApplicationFactory,
+) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "jwt", routes=revision_routes) as (client, scenario):
+        yield client, _seed_revision_scenario(client, scenario)
+
+
+@pytest.fixture
+def validation_local_admin_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
+    revision_routes: FastApiTestApplicationFactory,
+) -> Iterator[tuple[TestClient, ApplyPortableRevision]]:
+    with _revision_client(tmp_path, monkeypatch, revision_runtime, "simulation", routes=revision_routes) as (client, scenario):
+        yield client, _seed_revision_scenario(client, scenario)
+
+
 @pytest.fixture
 def unseeded_jwt_revision_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
@@ -91,7 +119,7 @@ def _seed_revision_scenario(client: TestClient, scenario: RevisionApplyScenario)
 @contextmanager
 def _revision_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision_runtime: RevisionTestRuntime,
-    mode: Literal["jwt", "simulation"],
+    mode: Literal["jwt", "simulation"], *, routes: FastApiTestApplicationFactory | None = None,
 ) -> Iterator[tuple[TestClient, RevisionApplyScenario]]:
     deployment = tmp_path / "availability.json"
     deployment.write_text('{"connectors":[]}', encoding="utf-8")
@@ -106,7 +134,6 @@ def _revision_client(
         endpoints={"site_base_url": "https://site.example.com"},
         connector_security={"configuration_secret": "test-revision-secret"},
     )
-    persistence = create_inmemory_runtime()
     runtime = revision_runtime
     validator = BoundedDraftValidator(runtime)
 
@@ -124,6 +151,12 @@ def _revision_client(
     monkeypatch.setattr(AdminPortableRuntime, "draft_validator", open_validator)
     monkeypatch.setattr(AdminPortableRuntime, "prepare", prepare)
     monkeypatch.setattr(AdminPortableRuntime, "check_configuration", check_configuration)
+    if routes is not None:
+        with TestClient(portable_admin_application(routes.create(), settings)) as client:
+            persistence = client.app_state[DEPENDENCY_FACTORIES_STATE_KEY].persistence_runtime
+            yield client, RevisionApplyScenario(persistence.database, runtime)
+        return
+    persistence = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, persistence, [])
     with TestClient(create_app_with_dependency_factories(factories)) as client:
         yield client, RevisionApplyScenario(persistence.database, runtime)
@@ -253,9 +286,9 @@ def test_apply_requires_authoring_enabled(admin_client: tuple[TestClient, ApplyP
     [],
 ])
 def test_apply_rejects_malformed_body(
-    admin_client: tuple[TestClient, ApplyPortableRevision], body: object,
+    validation_admin_client: tuple[TestClient, ApplyPortableRevision], body: object,
 ) -> None:
-    client, command = admin_client
+    client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
     assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200
@@ -333,10 +366,10 @@ def test_inspect_then_apply_configures_new_http_target_without_returning_credent
     }}}),
 ])
 def test_revision_rejects_invalid_review_fields_without_exposing_credentials(
-    local_admin_client: tuple[TestClient, ApplyPortableRevision], operation: str,
+    validation_local_admin_client: tuple[TestClient, ApplyPortableRevision], operation: str,
     fields: dict[str, object], caplog: pytest.LogCaptureFixture,
 ) -> None:
-    client, command = local_admin_client
+    client, command = validation_local_admin_client
     assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
 
     response = client.post(f"{_revision_endpoint(command)}/{operation}", json={**_body(command), **fields})
@@ -658,9 +691,9 @@ def test_inspect_rejection_uses_sanitized_error_envelope(
 
 @pytest.mark.parametrize("operation", ["inspect", "apply"])
 def test_revision_rejects_oversized_pair_without_credentials(
-    local_admin_client: tuple[TestClient, ApplyPortableRevision], operation: str,
+    validation_local_admin_client: tuple[TestClient, ApplyPortableRevision], operation: str,
 ) -> None:
-    client, command = local_admin_client
+    client, command = validation_local_admin_client
     assert client.patch(_SETTINGS, json={"enabled": True}).status_code == 200
     content = json.dumps(_body(command)).ljust(1025)
 
@@ -675,9 +708,9 @@ def test_revision_rejects_oversized_pair_without_credentials(
     '{"candidate_revision_id":1,"candidate_revision_id":2}',
 ])
 def test_inspect_rejects_malformed_body(
-    admin_client: tuple[TestClient, ApplyPortableRevision], content: str,
+    validation_admin_client: tuple[TestClient, ApplyPortableRevision], content: str,
 ) -> None:
-    client, command = admin_client
+    client, command = validation_admin_client
     _admin_app(client).dependency_overrides[get_caller_context] = _verified_subject
     headers = _headers("umbod-admins")
     assert client.patch(_SETTINGS, headers=headers, json={"enabled": True}).status_code == 200

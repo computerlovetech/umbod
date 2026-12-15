@@ -24,7 +24,9 @@ from umbod.mcp.filesystem.nodes import FILE_RESOURCE_TEMPLATE, file_resource_uri
 from umbod.mcp.filesystem import FilesystemServiceFactory
 from umbod.mcp.filesystem.resources import FilesystemFileResource, FilesystemFileResourceTemplate
 
-from .conftest import FilesystemMcp, caller_snapshot
+from umbod.logging import create_application_failure_signal
+
+from .conftest import FilesystemMcp, FilesystemState, caller_snapshot
 from .test_browsing import create_node
 from .test_tools import root_id
 from .test_upload_limits import server_for
@@ -206,17 +208,17 @@ async def test_scope_guard_blocks_retained_resource_before_capture_and_services(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("suffix", ["invalid", "{uuid}/", "{uuid}?revision=1", "{uuid}#old", "{uuid}/content", "{hex}", "{upper}"])
-async def test_noncanonical_uri_fails_before_capture(filesystem_invocation_mcp: FilesystemMcp, suffix: str) -> None:
+async def test_noncanonical_uri_fails_before_capture(filesystem_state: FilesystemState, suffix: str) -> None:
     node_id = uuid4()
     uri = "umbod://filesystem/files/" + suffix.format(uuid=node_id, hex=node_id.hex, upper=str(node_id).upper())
     template = FilesystemFileResourceTemplate(
-        filesystem_invocation_mcp.callers, filesystem_invocation_mcp.services,
-        filesystem_invocation_mcp.application_failures,
+        filesystem_state.callers, filesystem_state.services,
+        create_application_failure_signal(),
     )
-    captures = filesystem_invocation_mcp.callers.count
+    captures = filesystem_state.callers.count
     with pytest.raises(ResourceError, match="filesystem_invalid_read"):
         await template.create_resource(uri, {"node_id": uri.rsplit("/", 1)[-1]})
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert filesystem_state.callers.count == captures
 
 
 @pytest.mark.asyncio
@@ -316,15 +318,15 @@ async def test_directory_resource_is_not_readable(filesystem_invocation_mcp: Fil
 
 @pytest.mark.asyncio
 async def test_nondefault_read_limit_controls_descriptions_links_and_complete_reads(
-    filesystem_invocation_mcp: FilesystemMcp,
+    filesystem_state: FilesystemState,
 ) -> None:
-    filesystem = filesystem_invocation_mcp
+    filesystem = filesystem_state
     services = DatabaseFilesystemServiceFactory(
         filesystem.database, filesystem.content, 1024, "https://issuer", "https://api.example",
         max_read_bytes=37, site_base_url="https://admin.example", resolver=VerifiedIdentityResolver(),
     )
     server = server_for(filesystem, services)
-    register_filesystem_resources(server, filesystem.callers, services, filesystem.application_failures)
+    register_filesystem_resources(server, filesystem.callers, services, create_application_failure_signal())
     async with Client(server) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
         assert "maximum 37 bytes" in tools["filesystem_browse"].description

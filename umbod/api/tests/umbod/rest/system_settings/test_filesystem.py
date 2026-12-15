@@ -104,11 +104,11 @@ def test_simulated_admin_reset_uses_startup_deployment_default(
     ],
 )
 def test_invalid_patch_preserves_override(
-    client: TestClient, admin_headers: dict[str, str], body: str | bytes
+    validation_client: TestClient, admin_headers: dict[str, str], body: str | bytes
 ) -> None:
-    saved = client.patch(_SETTINGS_PATH, json=_SET_FALSE, headers=admin_headers)
+    saved = validation_client.patch(_SETTINGS_PATH, json=_SET_FALSE, headers=admin_headers)
 
-    response = client.patch(
+    response = validation_client.patch(
         _SETTINGS_PATH,
         content=body,
         headers={**admin_headers, "Content-Type": "application/json"},
@@ -116,7 +116,7 @@ def test_invalid_patch_preserves_override(
 
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
-    assert client.get(_SETTINGS_PATH, headers=admin_headers).json() == saved.json()
+    assert validation_client.get(_SETTINGS_PATH, headers=admin_headers).json() == saved.json()
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH"])

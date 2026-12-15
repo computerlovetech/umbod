@@ -1,4 +1,5 @@
 import pytest
+from fastapi.testclient import TestClient
 
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.test_personal_connection_routes import PersonalApi, personal_api, unseeded_personal_api
@@ -36,31 +37,63 @@ class ObservedRefreshService:
             raise failures[self.result]("secret-refresh-token https://issuer.example/token")
 
 
-@pytest.mark.parametrize("body", [b"", b"null", b"[]", b"false", b"{", b'{"refresh_token":"secret"}', b" " * 1025 + b"{}"])
-def test_refresh_requires_bounded_strict_empty_json(unseeded_refresh_api: PersonalApi, body: bytes) -> None:
-    personal_api = unseeded_refresh_api
+_REFRESH_URL = "/api/me/connectors/mcp/personal/authorization/refresh"
+
+
+@pytest.mark.parametrize("body", [b"", b"null", b"[]", b"false", b"{", b'{"refresh_token":"secret"}'])
+def test_refresh_requires_bounded_strict_empty_json(oauth_contract_client: TestClient, body: bytes) -> None:
     service = ObservedRefreshService("success")
-    personal_api.personal_app.dependency_overrides[get_personal_refresh_service] = lambda: service
-    response = personal_api.client.post(personal_api.url + "/authorization/refresh", headers=personal_api.headers("alice"), content=body)
+    oauth_contract_client.app_state["refresh_service"] = service
+    response = oauth_contract_client.post(_REFRESH_URL, content=body)
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "personal_refresh_invalid_request"}}
     assert response.headers["cache-control"] == "no-store"
     assert not service.calls
 
 
-@pytest.mark.parametrize("result,expected", [("success", 200), ("unsupported", 409), ("conflict", 409), ("changed", 409), ("reconnect_required", 409), ("unavailable", 503)])
-def test_refresh_returns_fixed_secret_free_no_store_contract(refresh_api: PersonalApi, result: str, expected: int) -> None:
-    personal_api = refresh_api
+def test_mounted_refresh_rejects_oversized_body(unseeded_refresh_api: PersonalApi) -> None:
+    api = unseeded_refresh_api
+    service = ObservedRefreshService("success")
+    api.personal_app.dependency_overrides[get_personal_refresh_service] = lambda: service
+    response = api.client.post(
+        api.url + "/authorization/refresh", headers=api.headers("alice"), content=b" " * 1025 + b"{}",
+    )
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "personal_refresh_invalid_request"}}
+    assert response.headers["cache-control"] == "no-store"
+    assert not service.calls
+
+
+@pytest.mark.parametrize("result,expected", [("success", 200), ("unavailable", 503)])
+def test_mounted_refresh_returns_secret_free_response(refresh_api: PersonalApi, result: str, expected: int) -> None:
     service = ObservedRefreshService(result)
-    personal_api.personal_app.dependency_overrides[get_personal_refresh_service] = lambda: service
-    response = personal_api.client.post(personal_api.url + "/authorization/refresh", headers=personal_api.headers("alice"), json={})
+    refresh_api.personal_app.dependency_overrides[get_personal_refresh_service] = lambda: service
+    response = refresh_api.client.post(
+        refresh_api.url + "/authorization/refresh", headers=refresh_api.headers("alice"), json={},
+    )
     assert response.status_code == expected
+    assert "secret-refresh-token" not in response.text
+    assert "issuer.example" not in response.text
+    expected_body = (
+        {"status": "refreshed", "discovery_required": True}
+        if result == "success" else {"detail": {"code": "personal_refresh_unavailable"}}
+    )
+    assert response.json() == expected_body
+    assert response.headers["cache-control"] == "no-store"
+    assert service.calls == [refresh_api.connector_id]
+
+
+@pytest.mark.parametrize("result", ["unsupported", "conflict", "changed", "reconnect_required"])
+def test_refresh_conflicts_return_secret_free_response(oauth_contract_client: TestClient, result: str) -> None:
+    service = ObservedRefreshService(result)
+    oauth_contract_client.app_state["refresh_service"] = service
+    response = oauth_contract_client.post(_REFRESH_URL, json={})
+    assert response.status_code == 409
     assert response.headers["cache-control"] == "no-store"
     assert "secret-refresh-token" not in response.text
     assert "issuer.example" not in response.text
-    assert service.calls == [personal_api.connector_id]
-    expected_body = {"status": "refreshed", "discovery_required": True} if result == "success" else {"detail": {"code": "personal_refresh_" + result}}
-    assert response.json() == expected_body
+    assert service.calls == ["personal"]
+    assert response.json() == {"detail": {"code": "personal_refresh_" + result}}
 
 
 @pytest.mark.parametrize("headers,expected", [({}, 401), ({"X-Access": "invalid"}, 401), ({"X-Access": "unmapped"}, 403)])

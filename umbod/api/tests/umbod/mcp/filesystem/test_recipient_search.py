@@ -32,16 +32,16 @@ from .test_tools import root_id
     *[{field: "SECRET"} for field in ("issuer", "subject", "limit", "offset", "unknown")],
 ])
 async def test_invalid_search_never_captures_or_constructs_service(
-    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, patch: dict[str, Any],
+    sharing_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, patch: dict[str, Any],
 ) -> None:
     factory = Mock()
-    monkeypatch.setattr(filesystem_invocation_mcp.services, "sharing", factory)
-    captures = filesystem_invocation_mcp.callers.count
-    async with Client(filesystem_invocation_mcp.server) as client:
+    monkeypatch.setattr(sharing_validation_mcp.services, "sharing", factory)
+    captures = sharing_validation_mcp.callers.count
+    async with Client(sharing_validation_mcp.server) as client:
         result = await client.call_tool(LIST, {"node_id": str(uuid4()), "query": "name", **patch}, raise_on_error=False)
     assert result.content[0].text.startswith("filesystem_invalid_sharing: Invalid filesystem sharing arguments. ")
     assert result.structured_content is None
-    assert filesystem_invocation_mcp.callers.count == captures
+    assert sharing_validation_mcp.callers.count == captures
     factory.assert_not_called()
 
 
@@ -52,18 +52,18 @@ async def test_invalid_search_never_captures_or_constructs_service(
     ({"recipient_type": "user"}, frozenset({"user"})),
 ])
 async def test_boundary_normalizes_scope_and_query(
-    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
+    sharing_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
     scope: dict[str, str], types: frozenset[str],
 ) -> None:
     service = Mock(spec=FilesystemSharing)
     service.search_recipients = AsyncMock(return_value=SharingRecipientSearchResult(recipients=(), has_more=False))
     factory = Mock(return_value=service)
-    monkeypatch.setattr(filesystem_invocation_mcp.services, "sharing", factory)
+    monkeypatch.setattr(sharing_validation_mcp.services, "sharing", factory)
     node_id = uuid4()
-    async with Client(filesystem_invocation_mcp.server) as client:
+    async with Client(sharing_validation_mcp.server) as client:
         await client.call_tool(LIST, {"node_id": str(node_id), "query": "  Name  ", **scope})
     service.search_recipients.assert_awaited_once_with(
-        filesystem_invocation_mcp.callers.current.get(), node_id,
+        sharing_validation_mcp.callers.current.get(), node_id,
         SharingRecipientSearchQuery(query="Name", scope=SharingScope(recipient_types=types)),
     )
     factory.assert_called_once_with()

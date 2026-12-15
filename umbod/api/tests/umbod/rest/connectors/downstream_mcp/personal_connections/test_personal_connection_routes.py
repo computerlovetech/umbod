@@ -3,7 +3,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -183,18 +182,19 @@ def test_authentication_rejects_before_inventory_access(
     assert response.status_code == expected
 
 
-@pytest.mark.parametrize("body", [
-    {"enabled": "true"}, {"enabled": 1}, {"enabled": None},
-    {"enabled": True, "owner_id": "bob"},
-    {"enabled": True, "authorization": "secret-canary"},
-])
 def test_enablement_rejects_non_boolean_and_owner_or_credential_fields(
-    personal_api: PersonalApi, body: dict[str, Any],
+    personal_api: PersonalApi, subtests: pytest.Subtests,
 ) -> None:
     headers = personal_api.headers("alice")
-    response = personal_api.client.put(personal_api.url + "/enablement", headers=headers, json=body)
-    assert response.status_code == 422
-    assert personal_api.client.get(personal_api.url, headers=headers).json()["enabled"] is False
+    for body in (
+        {"enabled": "true"}, {"enabled": 1}, {"enabled": None},
+        {"enabled": True, "owner_id": "bob"},
+        {"enabled": True, "authorization": "secret-canary"},
+    ):
+        with subtests.test(body=body):
+            response = personal_api.client.put(personal_api.url + "/enablement", headers=headers, json=body)
+            assert response.status_code == 422
+            assert personal_api.client.get(personal_api.url, headers=headers).json()["enabled"] is False
 
 
 def test_cookie_mutations_require_trusted_origin_and_marker(personal_api: PersonalApi) -> None:

@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -16,22 +16,16 @@ from umbod.infrastructure import create_filesystem_namespace_management
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from starlette.middleware import Middleware
 from starlette.routing import Mount
 
 from umbod.config import AppConfig, InMemoryConnectorStoreConfig, PersistenceConfig
 from umbod.core.callers import AuthenticationProvenance, CallerContext
-from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider, create_disabled_analytics_runtime
-from umbod.rest.authentication.csrf_middleware import RestCookieCsrfMiddleware
-from umbod.rest.authentication.middleware import JwtVerifierFactory, SuppliedJwtVerifierFactory
-from umbod.rest.authentication.rest_middleware import RestAuthenticationMiddleware
+from umbod.infrastructure import ConfiguredPersistenceRuntimeProvider
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
 from umbod.rest.authentication.deps import get_caller_context
-from umbod.rest.factories import ConnectorApiDependencyFactories, LifespanRootApiAppFactory
-from umbod.rest.filesystem.app import FilesystemRestAppFactory
 from umbod.rest.filesystem.runtime import FilesystemRestRuntime, get_filesystem_runtime
-from umbod.rest.main import _mount_personal_app, create_app
-from umbod.logging import create_application_failure_signal
+from tests.support.personal_applications import personal_application
+from umbod.rest.main import create_app
 
 
 class AcceptedTestVerifier:
@@ -115,38 +109,8 @@ def filesystem_personal_enabled(request: pytest.FixtureRequest) -> bool:
 
 
 def _create_filesystem_app(settings: AppConfig) -> FastAPI:
-    settings.validate_rest_authentication()
     runtime = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
-    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
-    filesystem = FilesystemRestAppFactory(FilesystemRestRuntime(settings, runtime))
-
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[dict[str, object]]:
-        try:
-            await runtime.readiness.ensure_ready()
-            yield {}
-        finally:
-            await runtime.shutdown()
-
-    root = LifespanRootApiAppFactory(settings, lifespan).create()
-    _mount_personal_app(
-        root, settings, factories, create_disabled_analytics_runtime(),
-        create_application_failure_signal(), filesystem,
-    )
-    filesystem.mount_transfer(root)
-    root.user_middleware.extend([
-        Middleware(
-            RestCookieCsrfMiddleware,
-            site_base_url=settings.endpoints.site_base_url,
-            allowed_origins=settings.cors.origins,
-        ),
-        Middleware(
-            RestAuthenticationMiddleware, settings=settings,
-            admin_verifier_factory=JwtVerifierFactory(),
-            user_verifier_factory=SuppliedJwtVerifierFactory(AcceptedTestVerifier()),
-        ),
-    ])
-    return root
+    return personal_application(settings, runtime, AcceptedTestVerifier())
 
 
 @contextmanager

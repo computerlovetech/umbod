@@ -71,6 +71,10 @@ def application_settings(*, administrator: bool = True, enabled: bool = True) ->
 
 @pytest.fixture
 def telemetry() -> McpTelemetryDependencies:
+    return _new_telemetry()
+
+
+def _new_telemetry() -> McpTelemetryDependencies:
     failures = create_application_failure_signal()
     return McpTelemetryDependencies(
         audit_recorder=McpAuditRecorder(RecordingAuditSink(), 'administrator', failures),
@@ -264,11 +268,23 @@ async def test_unavailable_administrator_tools_cannot_be_called(
         assert result.is_error
 
 
-@pytest_asyncio.fixture
-async def descriptors(telemetry: McpTelemetryDependencies) -> dict[str, Tool]:
+async def _discover_descriptors() -> tuple[str, ...]:
     settings = application_settings()
-    async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
-        return {tool.name: tool for tool in await client.list_tools()}
+    async with application(settings, _new_telemetry()) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        tools = await client.list_tools()
+    return tuple(tool.model_dump_json(by_alias=True) for tool in tools)
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def descriptor_snapshot(reuse_tool_schemas: bool) -> tuple[str, ...] | None:
+    return await _discover_descriptors() if reuse_tool_schemas else None
+
+
+@pytest_asyncio.fixture
+async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, Tool]:
+    snapshot = descriptor_snapshot if descriptor_snapshot is not None else await _discover_descriptors()
+    tools = (Tool.model_validate_json(data) for data in snapshot)
+    return {tool.name: tool for tool in tools}
 
 
 @pytest.mark.parametrize(

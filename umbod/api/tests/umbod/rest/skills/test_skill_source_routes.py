@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 from unittest.mock import create_autospec
@@ -9,6 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.config import AdminAuthConfig, AppConfig
 from umbod.core.skills.configuration import (
     ConfiguredSkillSource,
@@ -21,6 +24,7 @@ from umbod.core.skills.ports import (
 )
 from umbod.core.skills.sources import SkillSourceReadFailure
 from umbod.rest.main import create_app
+from umbod.rest.skills import router as skill_sources_router
 from umbod.rest.skills.dependencies import (
     get_skill_source_access_checker,
     get_skill_source_store,
@@ -72,8 +76,25 @@ def checker() -> InMemoryAccessChecker:
 
 @pytest.fixture
 def client(settings: AppConfig, checker: InMemoryAccessChecker) -> Iterator[TestClient]:
-    root = create_app(settings, [])
+    with _checked_client(create_app(settings, []), checker) as mounted:
+        yield mounted
 
+
+@pytest.fixture(scope="module")
+def skill_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(skill_sources_router, reuse_routes=reuse_admin_routes)
+
+
+@pytest.fixture
+def validation_client(
+    settings: AppConfig, checker: InMemoryAccessChecker, skill_routes: FastApiTestApplicationFactory,
+) -> Iterator[TestClient]:
+    with _checked_client(admin_application(skill_routes.create(), settings), checker) as focused:
+        yield focused
+
+
+@contextmanager
+def _checked_client(root: FastAPI, checker: InMemoryAccessChecker) -> Iterator[TestClient]:
     def access_checker() -> SkillSourceAccessChecker:
         return checker
 
@@ -197,9 +218,9 @@ def test_replacement_timeout_keeps_saved_source_and_allows_retry(
     "field,value", [("ref", "private-value..main"), ("directory", "../private-value")]
 )
 def test_validate_rejects_invalid_configuration_without_echoing_input(
-    client: TestClient, checker: InMemoryAccessChecker, field: str, value: str
+    validation_client: TestClient, checker: InMemoryAccessChecker, field: str, value: str
 ) -> None:
-    response = client.post(VALIDATE, json=_github_source(**{field: value}))
+    response = validation_client.post(VALIDATE, json=_github_source(**{field: value}))
 
     assert response.status_code == 422
     detail = response.json()["detail"]
@@ -207,6 +228,19 @@ def test_validate_rejects_invalid_configuration_without_echoing_input(
     assert [issue["path"].split(".")[-1] for issue in detail["issues"]] == [field]
     assert "private-value" not in response.text
     assert checker.checked == []
+
+
+def test_mounted_source_rejects_private_fields_before_access_checks(
+    client: TestClient, checker: InMemoryAccessChecker,
+) -> None:
+    command = _github_source(access={"type": "public", "private-key": "private-value"})
+    response = client.post(SOURCES, json=command)
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "validation_error"
+    assert "private-value" not in response.text
+    assert "private-key" not in response.text
+    assert checker.checked == []
+    assert client.get(SOURCES).json() == {"items": []}
 
 
 def test_replacement_does_not_allow_stale_writes(client: TestClient) -> None:
@@ -284,23 +318,23 @@ def test_missing_source_is_not_implicitly_created(
     ],
 )
 def test_invalid_config_is_rejected_without_echoing_input(
-    client: TestClient, command: dict[str, object]
+    validation_client: TestClient, command: dict[str, object]
 ) -> None:
-    response = client.post(SOURCES, json=command)
+    response = validation_client.post(SOURCES, json=command)
 
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "validation_error"
     assert "private-value" not in response.text
     assert "private-key" not in response.text
-    assert client.get(SOURCES).json() == {"items": []}
+    assert validation_client.get(SOURCES).json() == {"items": []}
 
 
 @pytest.mark.parametrize("version", [True, "1", 1.0, 0])
 def test_replacement_requires_a_positive_integer_version(
-    client: TestClient, version: object
+    validation_client: TestClient, version: object
 ) -> None:
-    location = _create(client)
-    response = client.put(
+    location = _create(validation_client)
+    response = validation_client.put(
         location, json={**_github_source(), "expected_configuration_version": version}
     )
 
@@ -352,11 +386,11 @@ def test_delete_rejects_a_stale_version(client: TestClient) -> None:
     ],
 )
 def test_delete_requires_a_positive_integer_version(
-    client: TestClient, params: dict[str, str]
+    validation_client: TestClient, params: dict[str, str]
 ) -> None:
-    location = _create(client)
+    location = _create(validation_client)
 
-    response = client.delete(location, params=params)
+    response = validation_client.delete(location, params=params)
 
     assert response.status_code == 422
     detail = response.json()["detail"]
@@ -364,7 +398,7 @@ def test_delete_requires_a_positive_integer_version(
     assert [issue["path"] for issue in detail["issues"]] == [
         "query.expected_configuration_version"
     ]
-    assert client.get(location).status_code == 200
+    assert validation_client.get(location).status_code == 200
 
 
 @pytest.mark.parametrize(

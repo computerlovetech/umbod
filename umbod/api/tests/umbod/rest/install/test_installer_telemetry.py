@@ -45,7 +45,7 @@ PAYLOAD = encode(json.dumps({"endpoint": LOGS_ENDPOINT, "token": TOKEN}))
 CLAIM = "A" * 43
 
 
-FAKE_CLIENT = '''#!/usr/bin/env python3
+FAKE_CLIENT = '''
 import os
 import sys
 
@@ -290,7 +290,7 @@ class BashInstallation:
             if choice:
                 os.write(parent, choice)
             attach_terminal = "import fcntl,os,sys,termios; os.setsid(); fcntl.ioctl(0, termios.TIOCSCTTY, 0); os.execvp(sys.argv[1],sys.argv[1:])"
-            result = subprocess.run([sys.executable, "-c", attach_terminal, *arguments], env=env, cwd=self.home, stdin=terminal,
+            result = subprocess.run([sys.executable, "-IS", "-c", attach_terminal, *arguments], env=env, cwd=self.home, stdin=terminal,
                                     stdout=terminal, stderr=subprocess.PIPE, text=True, timeout=30, check=False)
         finally:
             os.close(terminal)
@@ -299,27 +299,31 @@ class BashInstallation:
         return subprocess.CompletedProcess(arguments, result.returncode, output.decode(), result.stderr)
 
 
-@pytest.fixture
-def installation(
-    bash_installers: Mapping[Harness, BashInstallerAssets], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> BashInstallation:
-    home = tmp_path.resolve()
+def _installation(bash_installers: Mapping[Harness, BashInstallerAssets], home: Path) -> BashInstallation:
+    home = home.resolve()
     commands = home / "bin"
     commands.mkdir()
+    interpreter = f"#!{sys.executable} -IS"
+    if len(os.fsencode(interpreter)) > 127 or any(char.isspace() for char in sys.executable):
+        interpreter = "#!/usr/bin/env python3"
     for name in ("claude", "codex", "curl"):
         executable = commands / name
-        executable.write_text(FAKE_CLIENT)
+        executable.write_text(interpreter + FAKE_CLIENT)
         executable.chmod(0o700)
     (home / "artifacts").mkdir()
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    monkeypatch.delenv("umbod_telemetry_payload", raising=False)
-    monkeypatch.delenv("UMBOD_INSTALL_CLAIM", raising=False)
     codex_home = home / "codex-config"
     codex_home.mkdir(mode=0o700)
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith(("CODEX_", "OTEL_"))}
+    for key in ("CLAUDE_CONFIG_DIR", "umbod_telemetry_payload", "UMBOD_INSTALL_CLAIM"):
+        env.pop(key, None)
     env.update(HOME=str(home), CODEX_HOME=str(codex_home), XDG_DATA_HOME=str(home / "data"),
                PATH=str(commands) + os.pathsep + os.environ["PATH"])
     return BashInstallation(bash_installers, home, env)
+
+
+@pytest.fixture
+def installation(bash_installers: Mapping[Harness, BashInstallerAssets], tmp_path: Path) -> BashInstallation:
+    return _installation(bash_installers, tmp_path)
 
 
 @pytest.mark.parametrize("payload", [None, PAYLOAD], ids=["public", "private"])
@@ -403,9 +407,29 @@ def test_bash_renews_matching_claude_telemetry_using_claim(
     assert json.loads(installation.settings.read_text())["env"] == DESIRED
 
 
-def seed_previous_codex_install(installation: BashInstallation) -> tuple[Path, Path]:
-    installed = installation.run(None, "codex")
+@pytest.fixture(scope="module")
+def verified_codex_home(
+    bash_installers: Mapping[Harness, BashInstallerAssets], tmp_path_factory: pytest.TempPathFactory,
+) -> Path:
+    seed = _installation(bash_installers, tmp_path_factory.mktemp("verified-codex"))
+    installed = seed.run(None, "codex")
     assert installed.returncode == 0, installed.stderr
+    return seed.home
+
+
+@pytest.fixture
+def previous_codex_install(installation: BashInstallation, verified_codex_home: Path) -> Path:
+    destination = Path((verified_codex_home / "destination").read_text()).relative_to(verified_codex_home)
+    data = destination.parts[0]
+    shutil.copytree(verified_codex_home / data, installation.home / data, symlinks=True)
+    for name in ("identity", "installed-version"):
+        shutil.copy2(verified_codex_home / name, installation.home / name)
+    (installation.home / "destination").write_text(str(installation.home / destination))
+    previous, _ = _downgrade_codex_install(installation)
+    return previous
+
+
+def _downgrade_codex_install(installation: BashInstallation) -> tuple[Path, Path]:
     registered = installation.home / "destination"
     latest = Path(registered.read_text())
     previous = latest.with_name("a" * 64)
@@ -422,7 +446,9 @@ def seed_previous_codex_install(installation: BashInstallation) -> tuple[Path, P
 def test_bash_upgrades_verified_codex_install_before_redeeming_claim(
     installation: BashInstallation, claim_exchange: ClaimExchange,
 ) -> None:
-    previous, latest = seed_previous_codex_install(installation)
+    installed = installation.run(None, "codex")
+    assert installed.returncode == 0, installed.stderr
+    previous, latest = _downgrade_codex_install(installation)
     result = installation.run(None, "codex", claim_exchange, b"1\n")
     assert result.returncode == 0, result.stderr
     assert (installation.home / "destination").read_text() == str(latest)
@@ -433,9 +459,9 @@ def test_bash_upgrades_verified_codex_install_before_redeeming_claim(
 
 @pytest.mark.parametrize("marker_change", ["missing", "wrong_instance", "symlink"])
 def test_bash_rejects_codex_upgrade_without_a_matching_marker(
-    installation: BashInstallation, claim_exchange: ClaimExchange, marker_change: str,
+    installation: BashInstallation, claim_exchange: ClaimExchange, previous_codex_install: Path, marker_change: str,
 ) -> None:
-    previous, _ = seed_previous_codex_install(installation)
+    previous = previous_codex_install
     marker = previous / ".umbod-install.json"
     if marker_change == "missing":
         marker.unlink()
@@ -453,9 +479,9 @@ def test_bash_rejects_codex_upgrade_without_a_matching_marker(
 
 
 def test_bash_does_not_replace_a_codex_marketplace_with_additional_plugins(
-    installation: BashInstallation, claim_exchange: ClaimExchange,
+    installation: BashInstallation, claim_exchange: ClaimExchange, previous_codex_install: Path,
 ) -> None:
-    previous, _ = seed_previous_codex_install(installation)
+    previous = previous_codex_install
     catalog_path = previous / ".agents/plugins/marketplace.json"
     catalog = json.loads(catalog_path.read_text())
     catalog["plugins"].append({"name": "manual-plugin", "source": {"source": "local", "path": "./plugins/manual"}})
@@ -469,9 +495,9 @@ def test_bash_does_not_replace_a_codex_marketplace_with_additional_plugins(
 
 @pytest.mark.parametrize("failure", ["FAIL_CODEX_UPGRADE", "STALE_CODEX_UPGRADE"])
 def test_bash_restores_previous_codex_registration_when_upgrade_fails(
-    installation: BashInstallation, claim_exchange: ClaimExchange, failure: str,
+    installation: BashInstallation, claim_exchange: ClaimExchange, previous_codex_install: Path, failure: str,
 ) -> None:
-    previous, _ = seed_previous_codex_install(installation)
+    previous = previous_codex_install
     installation.env[failure] = "1"
     result = installation.run(None, "codex", claim_exchange)
     assert result.returncode != 0

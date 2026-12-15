@@ -3,9 +3,15 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
+from tests.support.admin_applications import admin_application
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.config import AdminAuthConfig, AppConfig
+from umbod.rest.dependencies import get_connector_api_dependency_factories
+from umbod.rest.filesystem.runtime import FilesystemRestRuntime, get_filesystem_runtime
+from umbod.rest.filesystem_administration import router as namespace_router
 from umbod.rest.main import create_app
 
 
@@ -23,6 +29,24 @@ def namespace_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppCo
 @pytest.fixture
 def namespace_client(namespace_settings: AppConfig) -> Iterator[TestClient]:
     with TestClient(create_app(namespace_settings, []), raise_server_exceptions=False) as client:
+        yield client
+
+
+@pytest.fixture(scope="module")
+def namespace_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(namespace_router, reuse_routes=reuse_admin_routes)
+
+
+@pytest.fixture
+def validation_client(namespace_routes: FastApiTestApplicationFactory, namespace_settings: AppConfig) -> Iterator[TestClient]:
+    def filesystem_runtime(request: Request) -> FilesystemRestRuntime:
+        factories = get_connector_api_dependency_factories(request)
+        return FilesystemRestRuntime(namespace_settings, factories.persistence_runtime)
+
+    admin = namespace_routes.create()
+    admin.dependency_overrides[get_filesystem_runtime] = filesystem_runtime
+    app = admin_application(admin, namespace_settings, mount_path="/api/admin/filesystem")
+    with TestClient(app, raise_server_exceptions=False) as client:
         yield client
 
 
@@ -84,12 +108,20 @@ def test_namespace_exists_independently_of_groups_and_supports_multiple_group_as
     {"name": "Shared", "groups": [{"group_id": "unknown", "access": "write"}]},
     {"name": "Shared", "groups": [{"group_id": "unknown", "access": "read"}, {"group_id": "unknown", "access": "read_write"}]},
 ])
-def test_invalid_namespace_commands_are_rejected_without_state_mutation(namespace_client: TestClient, body: dict[str, object]) -> None:
-    response = namespace_client.post(PATH, json=body)
+def test_invalid_namespace_commands_are_rejected_without_state_mutation(validation_client: TestClient, body: dict[str, object]) -> None:
+    _assert_invalid_namespace(validation_client, body)
+
+
+def test_mounted_namespace_rejects_untrusted_authority_without_mutation(namespace_client: TestClient) -> None:
+    _assert_invalid_namespace(namespace_client, {"name": "Shared", "groups": [], "owner": "untrusted", "issuer": "client"})
+
+
+def _assert_invalid_namespace(client: TestClient, body: dict[str, object]) -> None:
+    response = client.post(PATH, json=body)
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "filesystem_policy_invalid", "message": "Filesystem policy request failed."}}
     assert response.headers["cache-control"] == "no-store"
-    assert namespace_client.get(PATH).json() == {"namespaces": []}
+    assert client.get(PATH).json() == {"namespaces": []}
 
 
 def test_save_with_unknown_group_preserves_namespace_and_returns_policy_invalid(namespace_client: TestClient) -> None:
@@ -112,11 +144,11 @@ def test_save_with_unknown_group_preserves_namespace_and_returns_policy_invalid(
 
 
 @pytest.mark.parametrize("revision", [0, -1, True, "1", 1.5, None])
-def test_revision_must_be_required_positive_integer(namespace_client: TestClient, revision: object) -> None:
-    view = namespace_client.post(PATH, json={"name": "Shared", "groups": []}).json()
-    response = namespace_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": revision})
+def test_revision_must_be_required_positive_integer(validation_client: TestClient, revision: object) -> None:
+    view = validation_client.post(PATH, json={"name": "Shared", "groups": []}).json()
+    response = validation_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": revision})
     assert response.status_code == 422
-    assert namespace_client.get(PATH).json() == {"namespaces": [view]}
+    assert validation_client.get(PATH).json() == {"namespaces": [view]}
 
 
 def test_description_create_edit_clear_and_omitted_save(namespace_client: TestClient) -> None:
@@ -141,18 +173,18 @@ def test_description_create_edit_clear_and_omitted_save(namespace_client: TestCl
 
 
 @pytest.mark.parametrize("extra", [{}, {"expected_root_revision": None}, {"expected_root_revision": 0}, {"expected_root_revision": True}, {"expected_root_revision": "1"}])
-def test_description_save_requires_positive_root_revision(namespace_client: TestClient, extra: dict[str, object]) -> None:
-    view = namespace_client.post(PATH, json={"name": "Shared", "groups": []}).json()
-    response = namespace_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": 1, "description": "", **extra})
+def test_description_save_requires_positive_root_revision(validation_client: TestClient, extra: dict[str, object]) -> None:
+    view = validation_client.post(PATH, json={"name": "Shared", "groups": []}).json()
+    response = validation_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": 1, "description": "", **extra})
     assert response.status_code == 422
-    assert namespace_client.get(PATH).json() == {"namespaces": [view]}
+    assert validation_client.get(PATH).json() == {"namespaces": [view]}
 
 
-def test_root_revision_without_description_is_rejected(namespace_client: TestClient) -> None:
-    view = namespace_client.post(PATH, json={"name": "Shared", "groups": []}).json()
-    response = namespace_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": 1, "expected_root_revision": view["root_revision"]})
+def test_root_revision_without_description_is_rejected(validation_client: TestClient) -> None:
+    view = validation_client.post(PATH, json={"name": "Shared", "groups": []}).json()
+    response = validation_client.put(PATH + "/" + view["id"], json={"name": "Shared", "groups": [], "expected_revision": 1, "expected_root_revision": view["root_revision"]})
     assert response.status_code == 422
-    assert namespace_client.get(PATH).json() == {"namespaces": [view]}
+    assert validation_client.get(PATH).json() == {"namespaces": [view]}
 
 
 def test_stale_description_root_revision_returns_conflict(namespace_client: TestClient) -> None:

@@ -90,28 +90,30 @@ async def test_oversize_is_rejected_before_storage(
     {"encoding": "unknown", "text": "SECRET"},
 ])
 async def test_invalid_content_is_sanitized_without_storage(
-    filesystem_invocation_mcp: FilesystemMcp, content: dict[str, Any],
+    upload_validation_mcp: FilesystemMcp, content: dict[str, Any],
 ) -> None:
-    async with Client(filesystem_invocation_mcp.server) as client:
+    async with Client(upload_validation_mcp.server) as client:
         result = await upload(client, await root_id(client), content)
     assert result.is_error
+    assert result.content[0].text.startswith("filesystem_invalid_upload:")
     assert "SECRET" not in result.content[0].text
-    assert filesystem_invocation_mcp.content.put_count == 0
+    assert upload_validation_mcp.content.put_count == 0
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("field", ["owner", "caller", "storage_key", "identity", "operation"])
 async def test_upload_rejects_extra_authority_fields(
-    filesystem_invocation_mcp: FilesystemMcp, field: str,
+    upload_validation_mcp: FilesystemMcp, field: str,
 ) -> None:
-    async with Client(filesystem_invocation_mcp.server) as client:
+    async with Client(upload_validation_mcp.server) as client:
         result = await client.call_tool("filesystem_upload", {
             "parent_id": await root_id(client), "name": "uploaded", "metadata": METADATA,
             "content": {"encoding": "utf-8", "text": "SECRET"}, field: "SECRET",
         }, raise_on_error=False)
     assert result.is_error
+    assert result.content[0].text.startswith("filesystem_invalid_upload:")
     assert "SECRET" not in result.content[0].text
-    assert filesystem_invocation_mcp.content.put_count == 0
+    assert upload_validation_mcp.content.put_count == 0
 
 
 @pytest.mark.asyncio

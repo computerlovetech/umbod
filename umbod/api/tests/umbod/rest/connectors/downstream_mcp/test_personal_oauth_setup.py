@@ -17,7 +17,7 @@ from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.transport impo
 from umbod.core.connectors.downstream_mcp.personal.oauth.setup.models import DiscoverPersonalOAuthSetup, PersonalOAuthSetupDiscovery, PersonalOAuthSetupValidation, ValidatePersonalOAuthSetup
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_diagnostics import get_oauth_application_failures
 from umbod.rest.connectors.downstream_mcp.personal_oauth_setup import get_setup_provider
-from .test_personal_catalogue import client as client, payload
+from .test_personal_catalogue import client as client, payload, validation_client as validation_client
 
 
 class RecordingSetupProvider(SuccessfulSetupProvider):
@@ -46,7 +46,11 @@ class SetupApi:
 
 
 @pytest.fixture
-def unseeded_setup_api(client: TestClient) -> SetupApi:
+def validation_setup_api(validation_client: TestClient) -> SetupApi:
+    return _setup_api(validation_client)
+
+
+def _setup_api(client: TestClient) -> SetupApi:
     app = client.app
     if not isinstance(app, FastAPI):
         raise TypeError("Expected API application")
@@ -61,8 +65,9 @@ def unseeded_setup_api(client: TestClient) -> SetupApi:
 
 
 @pytest.fixture
-def setup_api(unseeded_setup_api: SetupApi) -> SetupApi:
-    created = unseeded_setup_api.client.post("/api/admin/connectors/mcp/personal-oauth", json=payload())
+def setup_api(client: TestClient) -> SetupApi:
+    unseeded_setup_api = _setup_api(client)
+    created = client.post("/api/admin/connectors/mcp/personal-oauth", json=payload())
     created.raise_for_status()
     return replace(unseeded_setup_api, connector_id=created.json()["connector_id"])
 
@@ -101,20 +106,29 @@ def test_setup_discovery_does_not_approve_scopes_or_authorize_publication(setup_
     assert setup_api.client.post(f"/api/admin/connectors/downstream_mcp/{setup_api.connector_id}/publish").status_code == 409
 
 
-@pytest.mark.parametrize("body", [{}, {"expected_revision": "x", "status": "validated"}, {"expected_revision": "x", "endpoint_url": "https://sentinel.example"}, {"expected_revision": "x", "client_secret": "sentinel-secret"}, {"expected_revision": 123}, None, []])
-def test_setup_rejects_forged_or_unbounded_inputs_without_reflection(unseeded_setup_api: SetupApi, body: object) -> None:
-    result = unseeded_setup_api.client.post(unseeded_setup_api.url + "/validation", json=body)
+@pytest.mark.parametrize("body", [{}, {"expected_revision": "x", "status": "validated"}, {"expected_revision": "x", "endpoint_url": "https://sentinel.example"}, {"expected_revision": 123}, None, []])
+def test_setup_rejects_forged_or_unbounded_inputs_without_reflection(validation_setup_api: SetupApi, body: object) -> None:
+    result = validation_setup_api.client.post(validation_setup_api.url + "/validation", json=body)
     assert result.status_code == 422
     assert result.json() == {"detail": {"code": "invalid_personal_oauth_setup"}}
     assert "sentinel" not in result.text
-    assert unseeded_setup_api.provider.discoveries == unseeded_setup_api.provider.validations == []
+    assert validation_setup_api.provider.discoveries == validation_setup_api.provider.validations == []
 
 
-def test_setup_body_is_stream_bounded_before_provider_io(unseeded_setup_api: SetupApi) -> None:
-    result = unseeded_setup_api.client.post(unseeded_setup_api.url + "/validation", content=b" " * 2049, headers={"Content-Type": "application/json"})
-    assert result.status_code == 413
+@pytest.mark.parametrize("body,status", [
+    pytest.param(b'{"expected_revision":"x","client_secret":"sentinel-secret"}', 422, id="forged-secret"),
+    pytest.param(b" " * 2049, 413, id="oversized"),
+])
+def test_mounted_setup_rejects_private_or_oversized_input_before_provider_io(
+    client: TestClient, body: bytes, status: int,
+) -> None:
+    api = _setup_api(client)
+    result = client.post(api.url + "/validation", content=body, headers={"Content-Type": "application/json"})
+    assert result.status_code == status
+    assert result.headers["Cache-Control"] == "no-store"
     assert result.json() == {"detail": {"code": "invalid_personal_oauth_setup"}}
-    assert unseeded_setup_api.provider.discoveries == unseeded_setup_api.provider.validations == []
+    assert "sentinel" not in result.text
+    assert api.provider.discoveries == api.provider.validations == []
 
 
 def test_setup_rejects_stale_revision_without_provider_io(setup_api: SetupApi) -> None:

@@ -1,18 +1,25 @@
+from asyncio import to_thread
 from collections.abc import Awaitable, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from time import monotonic_ns
 from typing import Literal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.access_logging import MemoryAccessLogSink
+from tests.support.fastapi_applications import FastApiTestApplicationFactory
+from tests.support.portable_admin_applications import portable_admin_application
+from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
 from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
@@ -22,10 +29,13 @@ from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailab
 from umbod.core.connectors.portable.managed.http_authentication import BearerPortableHttp, HeaderTokenPortableHttp, OAuth2PortableHttp, PortableHttpAuthentication, UnauthenticatedPortableHttp
 from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFailure, SetupResult, WaitingForUser, utc_now
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
+from umbod.core.system_settings import UpdatePortableConnectorSettings, create_system_settings_service_with_defaults
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.portable.setup_dependencies import get_http_setup_service
-from umbod.rest.connectors.proposals import get_proposal_kind
+from umbod.rest.connectors.portable.setup_routes import router as setup_router
+from umbod.rest.connectors.proposals import get_proposal_kind, router as proposals_router
 from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.system_settings.routes import router as settings_router
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 
@@ -96,17 +106,15 @@ def _settings(*, packaged: bool, administrator: bool) -> APISettings:
     )
 
 
-@contextmanager
-def _workspace(
-    settings: APISettings, service: SetupService, logs: MemoryAccessLogSink,
-    *, caller: CallerContext | None,
-) -> Iterator[TestClient]:
-    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), [])
+def proposal_kind() -> Literal["portable"]:
+    return "portable"
+
+
+def _application(
+    factories: ConnectorApiDependencyFactories, service: SetupService, *, caller: CallerContext | None,
+) -> FastAPI:
     app = create_app_with_dependency_factories(factories)
     admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
-
-    def proposal_kind() -> Literal["portable"]:
-        return "portable"
 
     def get_test_service() -> SetupService:
         return service
@@ -114,19 +122,11 @@ def _workspace(
     def get_test_caller() -> CallerContext | None:
         return caller
 
-    def inaccessible_access_observation() -> None:
-        pytest.fail("Access logging failed")
-
     admin.dependency_overrides[get_proposal_kind] = proposal_kind
     admin.dependency_overrides[get_http_setup_service] = get_test_service
     if caller is not None:
         admin.dependency_overrides[get_caller_context] = get_test_caller
-    logged_app = AccessLogMiddleware(
-        app, AccessLogTransformation(logs), RegisteredRouteTemplates(app.routes), monotonic_ns,
-        inaccessible_access_observation,
-    )
-    with TestClient(logged_app, base_url=_ORIGIN, follow_redirects=False) as client:
-        yield client
+    return app
 
 
 @pytest.fixture
@@ -147,14 +147,172 @@ def empty_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(params=[True, False], ids=["packaged", "development"])
-def workspace(
-    service: SetupService, logs: MemoryAccessLogSink, request: pytest.FixtureRequest,
-) -> Iterator[TestClient]:
-    with _workspace(_settings(packaged=request.param, administrator=True), service, logs, caller=None) as client:
+def workspace_app(service: SetupService, request: pytest.FixtureRequest) -> FastAPI:
+    settings = _settings(packaged=request.param, administrator=True)
+    factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime(), [])
+    return _application(factories, service, caller=None)
+
+
+@contextmanager
+def _enabled_client(app: FastAPI | AccessLogMiddleware) -> Iterator[TestClient]:
+    with TestClient(app, base_url=_ORIGIN, follow_redirects=False) as client:
         enabled = client.patch("/api/admin/system-settings/portable-connectors", json={"enabled": True}, headers=_HEADERS)
         assert enabled.status_code == 200
+        yield client
+
+
+@pytest.fixture
+def workspace(workspace_app: FastAPI) -> Iterator[TestClient]:
+    with _enabled_client(workspace_app) as client:
+        yield client
+
+
+@pytest.fixture(scope="module")
+def setup_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
+    return FastApiTestApplicationFactory(
+        proposals_router, setup_router, settings_router, reuse_routes=reuse_admin_routes,
+    )
+
+
+def _setup_application(routes: FastApiTestApplicationFactory, service: SetupService, *, packaged: bool) -> FastAPI:
+    def setup_service() -> SetupService:
+        return service
+
+    admin = routes.create()
+    admin.dependency_overrides[get_http_setup_service] = setup_service
+    admin.dependency_overrides[get_proposal_kind] = proposal_kind
+    return portable_admin_application(admin, _settings(packaged=packaged, administrator=True))
+
+
+@pytest.fixture(params=[True, False], ids=["packaged", "development"])
+def validation_app(
+    setup_routes: FastApiTestApplicationFactory, service: SetupService, request: pytest.FixtureRequest,
+) -> FastAPI:
+    return _setup_application(setup_routes, service, packaged=request.param)
+
+
+@pytest.fixture
+def validation_workspace(validation_app: FastAPI) -> Iterator[TestClient]:
+    with _enabled_client(validation_app) as client:
+        yield client
+
+
+@pytest.fixture
+def logged_workspace(workspace_app: FastAPI, logs: MemoryAccessLogSink) -> Iterator[TestClient]:
+    with _logged_client(workspace_app, logs) as client:
+        yield client
+
+
+@pytest.fixture
+def invalid_body_workspace(validation_app: FastAPI, logs: MemoryAccessLogSink) -> Iterator[TestClient]:
+    with _logged_client(validation_app, logs) as client:
+        yield client
+
+
+@contextmanager
+def _logged_client(workspace_app: FastAPI, logs: MemoryAccessLogSink) -> Iterator[TestClient]:
+    def inaccessible_access_observation() -> None:
+        pytest.fail("Access logging failed")
+
+    logged_app = AccessLogMiddleware(
+        workspace_app, AccessLogTransformation(logs), RegisteredRouteTemplates(workspace_app.routes), monotonic_ns,
+        inaccessible_access_observation,
+    )
+    with _enabled_client(logged_app) as client:
         logs.records.clear()
         yield client
+
+
+@pytest.mark.parametrize("reuse", [False, True], ids=["fresh", "reused"])
+def test_route_reuse_never_shares_application_state_or_overrides(reuse: bool) -> None:
+    factory = FastApiTestApplicationFactory(setup_router, reuse_routes=reuse)
+    first = factory.create()
+    second = factory.create()
+    first.state.service = SetupService()
+    first.dependency_overrides[get_http_setup_service] = lambda: first.state.service
+    assert (first.routes[0] is second.routes[0]) is reuse
+    assert first.routes is not second.routes
+    assert get_http_setup_service not in second.dependency_overrides
+    assert not hasattr(second.state, "service")
+
+
+@pytest.mark.parametrize("packaged", [True, False], ids=["packaged", "development"])
+def test_reused_and_fresh_routes_match_for_status_and_private_rejection(packaged: bool) -> None:
+    result = NeedsAttention(_SETUP_ID, utc_now(), "configuration_changed")
+    responses = []
+    for reuse in (False, True):
+        routes = FastApiTestApplicationFactory(
+            proposals_router, setup_router, settings_router, reuse_routes=reuse,
+        )
+        service = SetupService()
+        service.result = result
+        logs = MemoryAccessLogSink()
+        with _logged_client(_setup_application(routes, service, packaged=packaged), logs) as client:
+            _assert_private_rejection(client, service, logs, "/approve", b'{"bearer_token":"unique-token-dont-echo"')
+            response = client.get(_PATH)
+            assert response.status_code == 200
+            assert service.calls == [("status", _SETUP_ID)]
+            responses.append((response.json(), response.headers["Cache-Control"], response.headers["Referrer-Policy"]))
+    assert responses[0] == responses[1]
+
+
+def test_shared_routes_isolate_overlapping_clients_after_failure(setup_routes: FastApiTestApplicationFactory) -> None:
+    first = SetupService()
+    second = SetupService()
+    first.result = NeedsAttention(_SETUP_ID, utc_now(), "configuration_changed")
+
+    def abort_other_client(active: TestClient) -> None:
+        with _enabled_client(_setup_application(setup_routes, second, packaged=False)) as other:
+            assert other.get(_PATH).json()["status"] == "waiting_for_user"
+            disabled = other.patch("/api/admin/system-settings/portable-connectors", json={"enabled": False}, headers=_HEADERS)
+            assert disabled.status_code == 200
+            assert other.get(_PATH).status_code == 404
+            assert active.get(_PATH).json()["status"] == "needs_attention"
+            raise RuntimeError("abort second client")
+
+    with _enabled_client(_setup_application(setup_routes, first, packaged=False)) as active:
+        with pytest.raises(RuntimeError, match="abort second client"):
+            abort_other_client(active)
+        assert active.get(_PATH).json()["status"] == "needs_attention"
+    assert first.calls == [("status", _SETUP_ID)] * 2
+    assert second.calls == [("status", _SETUP_ID)]
+
+
+def test_shared_routes_isolate_an_inflight_failure(setup_routes: FastApiTestApplicationFactory) -> None:
+    entered = Event()
+    release = Event()
+
+    class FailingService(SetupService):
+        async def status_by_id(self, setup_id: UUID) -> SetupResult:
+            assert setup_id == _SETUP_ID
+            entered.set()
+            assert await to_thread(release.wait, 10)
+            raise RuntimeError("in-flight failure")
+
+    healthy = SetupService()
+    first = _setup_application(setup_routes, FailingService(), packaged=True)
+    second = _setup_application(setup_routes, healthy, packaged=False)
+    with _enabled_client(first) as failing, _enabled_client(second) as active, ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(failing.get, _PATH)
+        try:
+            assert entered.wait(10)
+            assert active.get(_PATH).json()["status"] == "waiting_for_user"
+        finally:
+            release.set()
+        with pytest.raises(RuntimeError, match="in-flight failure"):
+            pending.result(timeout=10)
+        assert active.get(_PATH).json()["status"] == "waiting_for_user"
+    assert healthy.calls == [("status", _SETUP_ID)] * 2
+
+
+def test_shared_routes_require_an_active_lifespan(setup_routes: FastApiTestApplicationFactory) -> None:
+    app = _setup_application(setup_routes, SetupService(), packaged=False)
+    client = TestClient(app, base_url=_ORIGIN)
+    try:
+        with pytest.raises(RuntimeError, match="dependency factories are not wired"):
+            client.get(_PATH)
+    finally:
+        client.close()
 
 
 @pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
@@ -195,7 +353,7 @@ def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, ser
 
 
 def test_setup_approval_passes_canonical_authentications_and_settings_together(
-    workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
+    logged_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
 ) -> None:
     body = {
         "configuration": {"region": "west"},
@@ -205,7 +363,7 @@ def test_setup_approval_passes_canonical_authentications_and_settings_together(
         },
     }
 
-    response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+    response = logged_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
 
     assert response.status_code == 200
     assert response.json() == {"status": "ready", "connector_id": str(_CONNECTOR_ID)}
@@ -218,20 +376,22 @@ def test_setup_approval_passes_canonical_authentications_and_settings_together(
     assert listings.origin == "https://new.example"
     assert listings.bearer_token.get_secret_value() == _SECRET
     assert authentications["maps"] == UnauthenticatedPortableHttp(origin="https://maps.example", authentication_type="none")
-    assert _SECRET not in repr(logs.records)
+    record, = logs.records
+    assert record.route_template == _PROPOSAL_TEMPLATE + "/approve"
+    assert _SECRET not in repr(record)
 
 
 def test_setup_exposes_declared_header_but_never_the_approved_token(
-    workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
+    logged_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
 ) -> None:
     assert isinstance(service.result, WaitingForUser)
     target = service.result.http_targets[0].model_copy(update={
         "token_headers": {"key": "X-API-Key", "account": "X-Account"}, "authentication_type": "header_token",
     })
     service.result = replace(service.result, http_targets=(target,))
-    assert workspace.get(_PATH).json()["http_targets"][0]["token_headers"] == target.token_headers
+    assert logged_workspace.get(_PATH).json()["http_targets"][0]["token_headers"] == target.token_headers
     body = {"origin": target.origin, "authentication_type": "header_token", "header_tokens": {"key": _SECRET, "account": "account-secret"}}
-    response = workspace.post(
+    response = logged_workspace.post(
         f"{_PATH}/approve", json={"configuration": {}, "http_targets": {"listings": body}}, headers=_HEADERS,
     )
     assert response.status_code == 200
@@ -242,13 +402,13 @@ def test_setup_exposes_declared_header_but_never_the_approved_token(
 
 
 def test_setup_accepts_oauth2_client_credentials_only_in_browser_approval(
-    workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
+    logged_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
 ) -> None:
     body = {
         "origin": "https://api.example", "authentication_type": "oauth2", "token_endpoint": "https://auth.example/token",
         "client_id": "private-client", "client_secret": _SECRET, "scopes": ["issues:read"],
     }
-    response = workspace.post(
+    response = logged_workspace.post(
         f"{_PATH}/approve", json={"configuration": {}, "http_targets": {"listings": body}}, headers=_HEADERS,
     )
 
@@ -292,11 +452,11 @@ def test_setup_reports_configuration_changed(workspace: TestClient, service: Set
     ({"origin": _SECRET}, "authentication_type"),
 ])
 def test_approval_errors_identify_only_known_target_and_field(
-    workspace: TestClient, service: SetupService, target: dict[str, str], field: str,
+    validation_workspace: TestClient, service: SetupService, target: dict[str, str], field: str,
 ) -> None:
     body = {"configuration": {}, "http_targets": {"listings": target, "untrusted": target}}
 
-    response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+    response = validation_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
 
     assert response.status_code == 422
     assert response.json() == {"detail": [{"loc": ["body", "http_targets", "listings", field]}]}
@@ -305,11 +465,11 @@ def test_approval_errors_identify_only_known_target_and_field(
 
 @pytest.mark.parametrize("configuration", [{_SECRET: 42}, {"region": "x" * 1025}, None])
 def test_approval_configuration_errors_hide_keys_and_values(
-    workspace: TestClient, service: SetupService, configuration: object,
+    validation_workspace: TestClient, service: SetupService, configuration: object,
 ) -> None:
     body = {"configuration": configuration, "http_targets": {}}
 
-    response = workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
+    response = validation_workspace.post(f"{_PATH}/approve", json=body, headers=_HEADERS)
 
     assert response.status_code == 422
     assert response.json() == {"detail": [{"loc": ["body", "configuration"]}]}
@@ -319,7 +479,7 @@ def test_approval_configuration_errors_hide_keys_and_values(
 @pytest.mark.parametrize("count,status", [(16, 200), (17, 422)])
 @pytest.mark.parametrize("mode", ["bearer", "header_token"])
 def test_approval_bounds_targets_with_maximum_escaped_tokens(
-    workspace: TestClient, service: SetupService, count: int, status: int, mode: str,
+    validation_workspace: TestClient, service: SetupService, count: int, status: int, mode: str,
 ) -> None:
     token = b"\\u0061" * 4096
     if mode == "header_token":
@@ -330,7 +490,7 @@ def test_approval_bounds_targets_with_maximum_escaped_tokens(
     targets = b",".join(f'"target_{index}":'.encode() + target for index in range(count))
     body = b'{"configuration":{},"http_targets":{' + targets + b'}}'
 
-    response = workspace.post(
+    response = validation_workspace.post(
         f"{_PATH}/approve", content=body, headers={**_HEADERS, "Content-Type": "application/json"},
     )
 
@@ -365,11 +525,11 @@ def test_setup_publication_confirms_only_the_requested_revision(
     (ManagedCatalogUnavailable(), 503),
 ])
 def test_setup_publication_never_confirms_failed_or_uncertain_writes(
-    workspace: TestClient, publish_setup: AsyncMock, error: Exception, status: int,
+    validation_workspace: TestClient, publish_setup: AsyncMock, error: Exception, status: int,
 ) -> None:
     publish_setup.side_effect = error
 
-    response = workspace.post(_PUBLISH_PATH, json=_PUBLICATION, headers=_HEADERS)
+    response = validation_workspace.post(_PUBLISH_PATH, json=_PUBLICATION, headers=_HEADERS)
 
     assert response.status_code == status
     assert response.headers["Cache-Control"] == "no-store"
@@ -386,17 +546,17 @@ def test_setup_publication_never_confirms_failed_or_uncertain_writes(
     {**_PUBLICATION, "token": _SECRET},
 ])
 def test_setup_publication_requires_exact_identifiers(
-    workspace: TestClient, publish_setup: AsyncMock, body: dict[str, object],
+    validation_workspace: TestClient, publish_setup: AsyncMock, body: dict[str, object],
 ) -> None:
-    response = workspace.post(_PUBLISH_PATH, json=body, headers=_HEADERS)
+    response = validation_workspace.post(_PUBLISH_PATH, json=body, headers=_HEADERS)
 
     assert response.status_code == 422
     assert _SECRET not in response.text
     publish_setup.assert_not_awaited()
 
 
-def test_setup_publication_rejects_non_json_content_type(workspace: TestClient, publish_setup: AsyncMock) -> None:
-    response = workspace.post(_PUBLISH_PATH, json=_PUBLICATION, headers={**_HEADERS, "Content-Type": "text/plain"})
+def test_setup_publication_rejects_non_json_content_type(validation_workspace: TestClient, publish_setup: AsyncMock) -> None:
+    response = validation_workspace.post(_PUBLISH_PATH, json=_PUBLICATION, headers={**_HEADERS, "Content-Type": "text/plain"})
 
     assert response.status_code == 422
     publish_setup.assert_not_awaited()
@@ -423,16 +583,27 @@ def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
     pytest.param("/approve", b'{"configuration":{},"http_targets":{}}' + b" " * 7_000_000, id="oversized"),
     ("/approve", b'{"configuration":{}}'),
     ("/approve", b'{"http_targets":{}}'),
-    ("/approve", b'{"bearer_token":"unique-token-dont-echo"'),
     ("/cancel", b'{"bearer_token":"unique-token-dont-echo"}'),
     ("/publish", f'{{"connector_id":"{_SECRET}","connector_id":"{_CONNECTOR_ID}","active_revision_id":"{_REVISION_ID}"}}'.encode()),
     ("/publish", b" " * 1025),
 ])
 def test_setup_invalid_bodies_never_reach_service_or_echo_data(
-    workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink, suffix: str, body: bytes,
+    invalid_body_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink, suffix: str, body: bytes,
+) -> None:
+    _assert_private_rejection(invalid_body_workspace, service, logs, suffix, body)
+
+
+def test_mounted_setup_redacts_malformed_credentials(
+    logged_workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink,
+) -> None:
+    _assert_private_rejection(logged_workspace, service, logs, "/approve", b'{"bearer_token":"unique-token-dont-echo"')
+
+
+def _assert_private_rejection(
+    client: TestClient, service: SetupService, logs: MemoryAccessLogSink, suffix: str, body: bytes,
 ) -> None:
     template = _PUBLISH_TEMPLATE if suffix == "/publish" else _PROPOSAL_TEMPLATE + suffix
-    response = workspace.post(
+    response = client.post(
         template.format(setup_id=_SETUP_ID), content=body, headers={**_HEADERS, "Content-Type": "application/json"},
     )
 
@@ -455,7 +626,7 @@ def test_setup_invalid_bodies_never_reach_service_or_echo_data(
 ])
 @pytest.mark.parametrize("action", ["cancel", "publish"])
 def test_setup_post_denies_foreign_missing_origin_or_explicit_credentials(
-    workspace: TestClient, service: SetupService, headers: dict[str, str], action: str,
+    workspace: TestClient, service: SetupService, publish_setup: AsyncMock, headers: dict[str, str], action: str,
 ) -> None:
     path = _PUBLISH_PATH if action == "publish" else f"{_PATH}/{action}"
     response = workspace.post(path, headers=headers, json=_PUBLICATION if action == "publish" else None)
@@ -463,11 +634,12 @@ def test_setup_post_denies_foreign_missing_origin_or_explicit_credentials(
     assert response.status_code == 404
     assert response.json() == _NOT_FOUND
     assert service.calls == []
+    publish_setup.assert_not_awaited()
 
 
 @pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel"), ("POST", "/publish")])
 def test_setup_rechecks_authoring_switch(
-    workspace: TestClient, service: SetupService, method: str, suffix: str,
+    workspace: TestClient, service: SetupService, publish_setup: AsyncMock, method: str, suffix: str,
 ) -> None:
     disabled = workspace.patch("/api/admin/system-settings/portable-connectors", json={"enabled": False}, headers=_HEADERS)
     assert disabled.status_code == 200
@@ -478,6 +650,7 @@ def test_setup_rechecks_authoring_switch(
     assert response.status_code == 404
     assert response.json() == _NOT_FOUND
     assert service.calls == []
+    publish_setup.assert_not_awaited()
 
 
 @pytest.mark.parametrize("packaged,administrator,subject", [
@@ -486,13 +659,22 @@ def test_setup_rechecks_authoring_switch(
     (True, True, "different-local-subject"),
 ])
 def test_setup_denies_non_administrator_or_mismatched_simulation_identity(
-    service: SetupService, logs: MemoryAccessLogSink, packaged: bool, administrator: bool, subject: str | None,
+    service: SetupService, packaged: bool, administrator: bool, subject: str | None,
 ) -> None:
     caller = CallerContext(
         authentication=AuthenticationProvenance.LOCAL_SIMULATION,
         subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject=subject),
     ) if subject is not None else None
-    with _workspace(_settings(packaged=packaged, administrator=administrator), service, logs, caller=caller) as client:
+    settings = _settings(packaged=packaged, administrator=administrator)
+    runtime = create_inmemory_runtime()
+    factories = ConnectorApiDependencyFactories.from_settings(settings, runtime, [])
+    app = _application(factories, service, caller=caller)
+    with TestClient(app, base_url=_ORIGIN, follow_redirects=False) as client:
+        system = create_system_settings_service_with_defaults(runtime.database, defaults=ConfiguredSystemSettingsDefaults(settings))
+        assert client.portal is not None
+        assert client.portal.call(
+            system.set_portable_connectors_enabled, "administrator", UpdatePortableConnectorSettings(portable_connectors_enabled=True),
+        )
         response = client.get(_PATH)
 
     assert response.status_code == 404
@@ -518,11 +700,11 @@ def test_setup_never_redirects_or_echoes_unaccepted_query(workspace: TestClient,
     (SetupFailure("write_unconfirmed"), 503),
 ])
 def test_setup_maps_service_failure_to_safe_http_result(
-    workspace: TestClient, service: SetupService, failure: SetupFailure, status: int,
+    validation_workspace: TestClient, service: SetupService, failure: SetupFailure, status: int,
 ) -> None:
     service.result = failure
 
-    response = workspace.get(_PATH)
+    response = validation_workspace.get(_PATH)
 
     assert response.status_code == status
     if failure.code == "configuration_failed":

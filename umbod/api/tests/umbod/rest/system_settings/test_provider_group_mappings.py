@@ -62,6 +62,11 @@ def _client(auth_mode: str = "jwt") -> TestClient:
 
 
 @pytest.fixture
+def jwt_settings() -> APISettings:
+    return _settings()
+
+
+@pytest.fixture
 def client() -> Iterator[TestClient]:
     with _client() as transport:
         yield transport
@@ -206,11 +211,11 @@ def test_unknown_targets_are_reported_by_index_without_replacing_override(
     ],
 )
 def test_invalid_patches_are_sanitized_and_preserve_override(
-    client: TestClient, body: str | bytes
+    validation_client: TestClient, body: str | bytes
 ) -> None:
-    _register(client, _RULE["group_id"])
-    saved = _set(client, _RULE)
-    response = client.patch(
+    _register(validation_client, _RULE["group_id"])
+    saved = _set(validation_client, _RULE)
+    response = validation_client.patch(
         _PATH, content=body, headers={**_ADMIN, "Content-Type": "application/json"}
     )
 
@@ -218,7 +223,15 @@ def test_invalid_patches_are_sanitized_and_preserve_override(
     assert response.headers["Cache-Control"] == "no-store"
     assert "private-input" not in response.text
     assert all("input" not in issue for issue in response.json()["detail"])
-    assert client.get(_PATH, headers=_ADMIN).json() == saved
+    assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
+
+
+def test_mounted_mapping_patch_redacts_private_fields(client: TestClient) -> None:
+    response = client.patch(_PATH, json={"operation": "reset", "private-field": "private-value"}, headers=_ADMIN)
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "private-value" not in response.text
+    assert all("input" not in issue for issue in response.json()["detail"])
 
 
 def test_deletion_rejects_live_mapping_targets(client: TestClient) -> None:

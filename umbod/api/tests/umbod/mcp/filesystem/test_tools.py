@@ -12,7 +12,11 @@ from umbod.core.filesystem.namespace import valid_name
 
 from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.tools.registration import ObservedFunctionTool
-from .conftest import FilesystemMcp, FilesystemState, caller_snapshot, create_filesystem_server
+from tests.support.fastmcp_applications import FastMcpTestApplicationFactory
+from .conftest import (
+    BROWSING, DELETION, SHARING, UPLOAD, FilesystemMcp, FilesystemState, caller_snapshot,
+    create_filesystem_server, open_filesystem_state,
+)
 
 METADATA = {"content_type": {}, "attributes": {}}
 CREATE = "create_filesystem_file"
@@ -63,6 +67,73 @@ async def test_observed_tools_publish_safe_schemas(filesystem_invocation_mcp: Fi
         assert tool.annotations.idempotent_hint == (not mutation or name in {"filesystem_browse", "filesystem_share", "filesystem_complete_upload"})
     assert "content" not in descriptors[CREATE].output_schema["properties"]
     assert "owner" not in descriptors[CREATE].output_schema["properties"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("factory,names", [
+    (BROWSING, {"filesystem_browse"}),
+    (DELETION, {"filesystem_delete_file"}),
+    (UPLOAD, {"filesystem_browse", "filesystem_upload"}),
+    (SHARING, {"filesystem_search_sharing_recipients", "filesystem_share"}),
+])
+async def test_focused_tools_match_full_registration_and_own_their_schemas(
+    filesystem_state: FilesystemState, factory: FastMcpTestApplicationFactory[FilesystemState], names: set[str],
+) -> None:
+    full = create_filesystem_server(filesystem_state, filtered=False)
+    first = create_filesystem_server(filesystem_state, filtered=False, focused=factory)
+    second = create_filesystem_server(filesystem_state, filtered=False, focused=factory)
+    expected = {
+        tool.name: tool.to_mcp_tool().model_dump(mode="json")
+        for tool in await full.server.local_provider.list_tools() if tool.name in names
+    }
+    assert set(expected) == names
+    first_tools = await first.server.local_provider.list_tools()
+    assert {tool.name: tool.to_mcp_tool().model_dump(mode="json") for tool in first_tools} == expected
+    for tool in first_tools:
+        assert tool.output_schema is not None
+        for schema in (tool.parameters, tool.output_schema):
+            nested = next(value for value in schema.values() if isinstance(value, (dict, list)) and value)
+            nested.clear()
+    later = create_filesystem_server(filesystem_state, filtered=False, focused=factory)
+    for application in (second, later):
+        tools = await application.server.local_provider.list_tools()
+        assert {tool.name: tool.to_mcp_tool().model_dump(mode="json") for tool in tools} == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,code", [
+    ("filesystem_browse", "filesystem_invalid_browse"),
+    ("filesystem_delete_file", "filesystem_invalid_delete"),
+    ("filesystem_upload", "filesystem_invalid_upload"),
+    ("filesystem_search_sharing_recipients", "filesystem_invalid_sharing"),
+    ("filesystem_share", "filesystem_invalid_sharing"),
+])
+async def test_full_registration_rejects_private_arguments_before_caller_capture(
+    filesystem_invocation_mcp: FilesystemMcp, name: str, code: str,
+) -> None:
+    captures = filesystem_invocation_mcp.callers.count
+    async with Client(filesystem_invocation_mcp.server) as client:
+        result = await client.call_tool(name, {"owner": "private-authority"}, raise_on_error=False)
+    assert result.is_error
+    assert result.content[0].text.startswith(code + ":")
+    assert result.structured_content is None
+    assert "private-authority" not in repr((result.content, result.meta))
+    assert filesystem_invocation_mcp.callers.count == captures
+
+
+@pytest.mark.asyncio
+async def test_focused_servers_keep_callers_and_home_directories_separate() -> None:
+    async with open_filesystem_state() as left, open_filesystem_state() as right:
+        first = create_filesystem_server(left, filtered=False, focused=BROWSING)
+        second = create_filesystem_server(right, filtered=False, focused=BROWSING)
+        async with Client(first.server) as one, Client(second.server) as two:
+            home = await root_id(one)
+            assert left.callers.count == 1
+            assert right.callers.count == 0
+            assert await root_id(two) != home
+            assert await root_id(one) == home
+        assert left.callers.count == 2
+        assert right.callers.count == 1
 
 
 @pytest.mark.asyncio
