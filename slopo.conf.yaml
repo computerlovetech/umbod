@@ -1,0 +1,21 @@
+source_dir: .
+source_dir_exclude:
+  - "/*"
+  - "!/umbod/"
+  - "/umbod/*"
+  - "!/umbod/api/"
+  - "!/umbod/frontend/"
+  - "/umbod/api/*"
+  - "!/umbod/api/src/"
+  - "/umbod/frontend/*"
+  - "!/umbod/frontend/src/"
+  - "*.test.ts"
+  - "*.spec.ts"
+  - "frontend_assets/"
+include_file_extensions:
+  - .py
+  - .ts
+embedding_model: ollama/unclemusclez/jina-embeddings-v2-base-code
+embedding_dimensions: 768
+embedding_params:
+  api_base: http://127.0.0.1:11434

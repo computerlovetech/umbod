@@ -50,6 +50,10 @@ Run the checks applicable to the changed area.
   - For quick feedback, run `bunx eslint <changed-files>` from `umbod/frontend` after `bunx svelte-kit sync`. Run the full `bun run lint` before finishing: shared type changes can cause errors in files you didn’t edit.
 - Python lint: `cd umbod/api && uv run --locked ruff check .`
 
+### Maintainability (advisory)
+
+After API or frontend changes, use [check-maintainability](skills/development/check-maintainability/SKILL.md) to find dead code, duplicate logic and obsolete implementations.
+
 ### Frontend UI
 
 - From `umbod/`, run `docker compose build` and `docker compose up -d`, then verify UI changes with `agent_browser` at `http://localhost:3010` (not `file://`).

@@ -10,6 +10,11 @@
       "source": "./skills",
       "sourceType": "local"
     },
+    "check-maintainability": {
+      "computedHash": "f8e082750e7571a1af58ba1811b59fb0211003c9c11f1573f4c7d174d476f846",
+      "source": "./skills",
+      "sourceType": "local"
+    },
     "choose-design-pattern": {
       "computedHash": "ae5e29124f7a02b5d18d4bbb82b6040c532578c6392667e17bdfb07df90e1e18",
       "source": "./skills",

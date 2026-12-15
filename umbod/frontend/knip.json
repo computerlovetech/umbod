@@ -1,0 +1,4 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  "entry": ["vite.safari.config.ts"]
+}

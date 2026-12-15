@@ -4,6 +4,9 @@
 **/.pytest_cache
 **/.ruff_cache
 **/.venv
+slopo.db*
+slopo-report/
+slopo.agent.log
 
 # Desktop is built separately; never include it in server image contexts.
 desktop/
