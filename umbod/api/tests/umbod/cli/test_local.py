@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from pytest import MonkeyPatch
+from rich.text import Text
 from typer.testing import CliRunner
 
 from umbod.cli import local
@@ -47,10 +48,13 @@ def test_local_serve_uses_options_from_main_cli(
 
 
 def test_local_serve_rejects_an_unknown_log_level() -> None:
-    result = CliRunner().invoke(app, ["local", "serve", "--log-level", "verbose"])
+    result = CliRunner().invoke(app, ["local", "serve", "--log-level", "verbose"], env={"COLUMNS": "160"})
 
     assert result.exit_code == 2
-    assert "Invalid value for '--log-level'" in result.output
+    error = Text.from_ansi(result.stderr).plain
+    assert "Invalid value for '--log-level'" in error
+    assert "'verbose' is not one of" in error
+    assert "'debug', 'info', 'warning', 'error', 'critical'" in error
 
 
 def test_container_serve_requires_stable_ports(monkeypatch: MonkeyPatch) -> None:
