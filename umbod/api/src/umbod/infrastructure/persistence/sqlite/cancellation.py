@@ -7,7 +7,7 @@ import aiosqlite
 from umbod.async_lifecycle import complete_cleanup
 
 
-async def _rollback_and_clear_progress(connection: aiosqlite.Connection, failed: bool) -> None:
+async def _clear_progress_and_rollback(connection: aiosqlite.Connection, failed: bool) -> None:
     await connection.set_progress_handler(None, 0)
     if failed or connection.in_transaction:
         await connection.rollback()
@@ -16,14 +16,11 @@ async def _rollback_and_clear_progress(connection: aiosqlite.Connection, failed:
 @asynccontextmanager
 async def interruptible_transaction(connection: aiosqlite.Connection) -> AsyncIterator[None]:
     cancelled = Event()
-    failed = False
     try:
         await connection.set_progress_handler(cancelled.is_set, 1000)
         yield
     except BaseException:
-        failed = True
         cancelled.set()
-        await complete_cleanup(connection.interrupt())
         raise
     finally:
-        await complete_cleanup(_rollback_and_clear_progress(connection, failed))
+        await complete_cleanup(_clear_progress_and_rollback(connection, cancelled.is_set()))
