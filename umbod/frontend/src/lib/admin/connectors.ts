@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { normalizeDeclaredToolOutputSchema } from './tool-output-schema';
+import { normalizeNullableToolOutputSchema } from './tool-output-schema';
+import type { Capabilities } from './capability-contract';
 import type { ToolOutputSchemaState, ToolParameter } from '#lib/components/shared/tools/presentation.js';
 import { nullishOptional } from './infrastructure/schema';
 import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json-schema-tool-parameters.js';
@@ -11,11 +12,10 @@ export const connectorPublicationResponseSchema = z.object({
   publication_status: z.enum(['published', 'unpublished'])
 });
 const connectorAvailableActionSchema = z.enum(['configure', 'publish', 'unpublish']);
-const connectorToolActivationStatusSchema = z.enum(['enabled', 'disabled']);
 
 type ConnectorSource = z.infer<typeof connectorSourceSchema>;
 type ConnectorPublicationStatus = z.infer<typeof connectorPublicationStatusSchema>;
-export type ConnectorToolActivationStatus = z.infer<typeof connectorToolActivationStatusSchema>;
+export type ConnectorToolActivationStatus = Capabilities<'tools'>['tools'][number]['activation_status'];
 
 const connectorApiItemSchema = z.object({
   id: z.string(),
@@ -51,92 +51,6 @@ export const connectorConfigurationApiResponseSchema = z.object({
   configuration: z.record(z.string(), z.unknown()).nullable()
 });
 
-const connectorToolParameterApiPropertySchema = z.object({
-  type: nullishOptional(z.string()),
-  description: nullishOptional(z.string())
-}).strict();
-
-const connectorToolParametersApiSchema = z.object({
-  type: z.string(),
-  properties: nullishOptional(z.record(z.string(), connectorToolParameterApiPropertySchema)),
-  required: nullishOptional(z.array(z.string()))
-}).strict();
-
-export const connectorDetailApiResponseSchema = z.object({
-  id: z.string(),
-  display_name: z.string(),
-  description: z.string(),
-  capability_description: z.string().trim().min(1).max(300),
-  base_capability_description: z.string().trim().min(1).max(300),
-  effective_capability_description: z.string().trim().min(1).max(300),
-  capability_description_override: z.object({
-    state: z.enum(['system', 'overridden']),
-    revision: z.number().int()
-  }).strict(),
-  icon_data_url: nullishOptional(z.string().startsWith('data:image/svg+xml;base64,')),
-  extension: z.object({
-    source: connectorSourceSchema,
-    package: z.string().nullable()
-  }).strict(),
-  publication_status: connectorPublicationStatusSchema,
-  tools: z.array(
-    z.object({
-      operation_name: z.string(),
-      label: z.string(),
-      description: z.string(),
-      parameters: connectorToolParametersApiSchema,
-      output_schema_status: z.literal('absent'),
-      output_schema: z.never().optional()
-    }).strict().or(z.object({
-      operation_name: z.string(),
-      label: z.string(),
-      description: z.string(),
-      parameters: connectorToolParametersApiSchema,
-      output_schema_status: z.literal('present'),
-      output_schema: z.record(z.string(), z.unknown())
-    }).strict())
-  )
-}).strict();
-
-const connectorToolActivationBatchRequestItemSchema = z.object({
-  tool_id: z.string().min(1),
-  activation_status: connectorToolActivationStatusSchema.optional(),
-  invocation_mode: z.enum(['direct', 'ask']).optional(),
-  expected_policy_revision: z.number().int().nonnegative().optional()
-}).superRefine((tool, context) => {
-  if (!tool.activation_status && !tool.invocation_mode) context.addIssue({ code: 'custom', message: 'At least one change is required' });
-  if (tool.invocation_mode && tool.expected_policy_revision === undefined) context.addIssue({ code: 'custom', message: 'Expected policy revision is required', path: ['expected_policy_revision'] });
-  if (!tool.invocation_mode && tool.expected_policy_revision !== undefined) context.addIssue({ code: 'custom', message: 'Invocation mode is required', path: ['invocation_mode'] });
-});
-
-const connectorToolActivationBatchResponseItemSchema = z.object({
-  tool_id: z.string().min(1),
-  activation_status: connectorToolActivationStatusSchema,
-  invocation_mode: z.enum(['direct', 'ask']),
-  policy_revision: z.number().int().nonnegative()
-});
-
-export const connectorToolActivationBatchRequestSchema = z.object({
-  tools: z.array(connectorToolActivationBatchRequestItemSchema).min(1)
-}).superRefine(({ tools }, context) => {
-  const toolIds = new Set<string>();
-  tools.forEach((tool, index) => {
-    if (toolIds.has(tool.tool_id)) {
-      context.addIssue({
-        code: 'custom',
-        message: 'tool_id values must be unique',
-        path: ['tools', index, 'tool_id']
-      });
-    }
-    toolIds.add(tool.tool_id);
-  });
-});
-
-export const connectorToolActivationBatchResponseSchema = z.object({
-  connector_id: z.string().min(1),
-  tools: z.array(connectorToolActivationBatchResponseItemSchema)
-});
-
 export const saveConnectorConfigurationRequestSchema = z.object({
   configuration: z.record(z.string(), z.string())
 });
@@ -150,9 +64,6 @@ export const connectorConfigurationCheckResultSchema = z.object({
 export type ConnectorApiItem = z.infer<typeof connectorApiItemSchema>;
 type ConnectorConfigurationApiField = z.infer<typeof connectorConfigurationApiFieldSchema>;
 export type ConnectorConfigurationApiResponse = z.infer<typeof connectorConfigurationApiResponseSchema>;
-export type ConnectorDetailApiResponse = z.infer<typeof connectorDetailApiResponseSchema>;
-export type ConnectorToolActivationBatchRequest = z.infer<typeof connectorToolActivationBatchRequestSchema>;
-export type ConnectorToolActivationBatchResponse = z.infer<typeof connectorToolActivationBatchResponseSchema>;
 export type SaveConnectorConfigurationRequest = z.infer<typeof saveConnectorConfigurationRequestSchema>;
 export type ConnectorConfigurationCheckResult = z.infer<typeof connectorConfigurationCheckResultSchema>;
 
@@ -211,14 +122,7 @@ type ConnectorTool = {
 
 export type ConnectorDetailReadyPageData = {
   status: 'ready';
-  connector: {
-    id: string;
-    name: string;
-    description: string;
-    iconDataUrl?: string;
-    sourceLabel: string;
-    publicationStatus: string;
-  };
+  connector: { id: string };
   tools: ConnectorTool[];
 };
 
@@ -252,30 +156,17 @@ export function mapConnectorApiItem(connector: ConnectorApiItem): ConnectorListI
   };
 }
 
-export function mapConnectorDetailApiResponse(
-  response: ConnectorDetailApiResponse,
-  activationResponse?: ConnectorToolActivationBatchResponse
-): ConnectorDetailReadyPageData {
-  const activationStatusByOperationName = new Map(
-    activationResponse?.tools.map((tool) => [tool.tool_id, tool.activation_status]) ?? []
-  );
+export function mapConnectorTools(id: string, tools: Capabilities<'tools'>['tools']): ConnectorDetailReadyPageData {
   return {
     status: 'ready',
-    connector: {
-      id: response.id,
-      name: response.display_name,
-      description: response.description,
-      ...(response.icon_data_url ? { iconDataUrl: response.icon_data_url } : {}),
-      sourceLabel: connectorSourceLabels[response.extension.source],
-      publicationStatus: connectorPublicationStatusLabels[response.publication_status]
-    },
-    tools: response.tools.map((tool) => ({
-      operationName: tool.operation_name,
-      label: tool.label,
+    connector: { id },
+    tools: tools.map((tool) => ({
+      operationName: tool.name,
+      label: tool.title,
       description: tool.description,
-      parameters: mapJsonSchemaToToolParameters(tool.parameters),
-      outputSchema: normalizeDeclaredToolOutputSchema(tool),
-      activationStatus: activationStatusByOperationName.get(tool.operation_name) ?? 'disabled'
+      parameters: mapJsonSchemaToToolParameters(tool.input_schema),
+      outputSchema: normalizeNullableToolOutputSchema(tool.output_schema),
+      activationStatus: tool.activation_status
     }))
   };
 }

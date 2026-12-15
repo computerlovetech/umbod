@@ -186,10 +186,10 @@ describe('browser submissions', () => {
   });
   test('keeps authoritative failure reconciliation and suppresses invalidation', async () => {
     const setup = fixture(() => async ({ result, update }) => {
-      expect(result).toMatchObject({ type: 'failure', status: 409, data: { authoritativeActivationResponse: { tools: [] } } });
+      expect(result).toMatchObject({ type: 'failure', status: 409, data: { snapshot: { activations: {} } } });
       await update({ reset: false, invalidateAll: false });
     });
-    setup.operation.mockResolvedValue(operationFailure(409, { status: 'conflict', authoritativeActivationResponse: { tools: [] } }));
+    setup.operation.mockResolvedValue(operationFailure(409, { status: 'conflict', snapshot: { activations: {} } }));
     setup.submit(); await vi.waitFor(() => expect(setup.dependencies.replaceFeedback).toHaveBeenCalled());
     expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
   });

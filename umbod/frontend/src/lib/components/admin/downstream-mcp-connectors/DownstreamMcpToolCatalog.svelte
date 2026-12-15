@@ -1,7 +1,8 @@
 <script lang="ts">
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { untrack } from 'svelte';
-  import { downstreamMcpToolActivationBatchResponseSchema, type DownstreamMcpTool } from '#lib/admin/downstream-mcp-connectors.js';
+  import { CapabilitySnapshot } from '#lib/admin/capability-views.js';
+  import type { DownstreamMcpTool } from '#lib/admin/downstream-mcp-connectors.js';
   import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json-schema-tool-parameters.js';
   import { normalizeNullableToolOutputSchema } from '#lib/admin/tool-output-schema.js';
   import ToolCard from '#lib/components/admin/connectors/ToolCard.svelte';
@@ -15,7 +16,7 @@
   import { useToast } from '#lib/components/feedback/index.js';
   import DownstreamMcpToolActivationToggle from './DownstreamMcpToolActivationToggle.svelte';
   import InvocationPolicyControl from '#lib/components/admin/connectors/InvocationPolicyControl.svelte';
-  import { invocationPolicyListResponseSchema, invocationPolicyConflictSchema, type InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
+  import { invocationPolicyConflictSchema, type InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
   import { DownstreamMcpToolCatalogState, downstreamMcpToolPageSizes, downstreamMcpToolStatusFilters, type DownstreamMcpToolPageSize, type DownstreamMcpToolStatusFilter } from './downstream-mcp-tool-catalog-state.svelte';
 
   let { connectorId, tools, policies = [], onsaved = () => {}, onpoliciessaved = () => {} }: {
@@ -47,25 +48,22 @@
         if (result.type === 'failure') {
           const resultData = result.data && typeof result.data === 'object' ? result.data : undefined;
           const conflicts = resultData && 'policyConflicts' in resultData ? invocationPolicyConflictSchema.array().safeParse(resultData.policyConflicts) : undefined;
-          const authoritativePolicies = resultData && 'authoritativePolicyResponse' in resultData ? invocationPolicyListResponseSchema.safeParse(resultData.authoritativePolicyResponse) : undefined;
-          const authoritativeActivations = resultData && 'authoritativeActivationResponse' in resultData ? downstreamMcpToolActivationBatchResponseSchema.safeParse(resultData.authoritativeActivationResponse) : undefined;
-          if (authoritativePolicies?.success && authoritativePolicies.data.connector_id === submittedConnectorId) catalog.invocationPolicies.rebase(authoritativePolicies.data.tools);
-          if (authoritativeActivations?.success && authoritativeActivations.data.connector_id === submittedConnectorId) catalog.reconcileAuthoritativeActivations(authoritativeActivations.data);
+          const snapshot = CapabilitySnapshot.read(resultData?.snapshot, submittedConnectorId, 'tools');
+          if (snapshot) {
+            catalog.invocationPolicies.rebase(snapshot.policies);
+            catalog.reconcileAuthoritativeActivations(snapshot.activations);
+          }
           if (conflicts?.success) catalog.invocationPolicies.recordConflicts(conflicts.data);
           catalog.finishSave();
           toast.error(conflicts?.success ? 'Policies changed by another administrator. Review and save again.' : 'Could not save tool changes');
           return;
         }
         if (result.type !== 'success') return;
-        const candidate = result.data ? downstreamMcpToolActivationBatchResponseSchema.safeParse(result.data.activationResponse) : undefined;
-        if (!candidate?.success) throw new Error('Invalid tool activation save result');
-        const policyCandidate = result.data ? invocationPolicyListResponseSchema.safeParse(result.data.policyResponse) : undefined;
-        if (result.data?.policyResponse !== undefined && !policyCandidate?.success) throw new Error('Invalid invocation policy save result');
-        catalog.finishSave(candidate.data);
-        if (policyCandidate?.success && policyCandidate.data.connector_kind === 'downstream_mcp' && policyCandidate.data.connector_id === submittedConnectorId) {
-          catalog.invocationPolicies.accept(policyCandidate.data.tools);
-          if (policyCandidate.data.tools.length > 0) onpoliciessaved(submittedConnectorId, policyCandidate.data.tools);
-        }
+        const snapshot = CapabilitySnapshot.read(result.data.snapshot, submittedConnectorId, 'tools');
+        if (!snapshot) throw new Error('Invalid tool save result');
+        catalog.finishSave(snapshot.activations);
+        catalog.invocationPolicies.accept(snapshot.policies);
+        onpoliciessaved(submittedConnectorId, snapshot.policies);
         onsaved(submittedConnectorId, catalog.tools);
         toast.success('Tool changes saved');
       };

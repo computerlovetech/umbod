@@ -46,7 +46,7 @@ const tool: DownstreamMcpTool = { name: 'search_records', title: 'Search records
 function workspace(connector: DownstreamMcpConnector, connectors: DownstreamMcpConnector[] = [connector]): string {
   const bundle: DownstreamMcpWorkspaceBundle = connector.authorization_mode === 'personal'
     ? { mode: 'personal', connector }
-    : { mode: 'shared', connector, catalog: { discovered_at: null, tools: [tool] }, promptCatalog: { prompts: [], available_actions: [] }, resourceCatalog: { resources: [], availableActions: [] } };
+    : { mode: 'shared', connector, catalog: { discovered_at: null, tools: [tool] }, promptCatalog: { prompts: [] }, resourceCatalog: { resources: [] } };
   const state = new DownstreamMcpWorkspaceState(undefined, undefined, bundle);
   state.setMenuOpen(true);
   try {
@@ -329,15 +329,17 @@ describe('downstream MCP connector administration', () => {
       expect(transport.requests).toHaveLength(2);
       expect(transport.requests[1]).toMatchObject({ method, path: `/admin/connectors/mcp/${connector.connector_id}/publication` });
     }
-    const activation = { tool_id: tool.name, activation_status: 'enabled', invocation_mode: 'direct', policy_revision: 0 };
-    const transport = new RecordingTransport([connector, { connector_id: connector.connector_id, tools: [activation] }]);
+    const transport = new RecordingTransport([connector, { connector_kind: 'downstream_mcp', connector_id: connector.connector_id, tools_status: 'available', discovered_at: null, tools: [{ ...tool, activation_status: 'enabled', invocation_mode: 'direct', policy_revision: 0 }] }]);
     const activations = new FormData();
     activations.set('connectorId', connector.connector_id);
-    activations.set('toolActivations', JSON.stringify({ tools: [{ tool_id: tool.name, activation_status: 'enabled' }] }));
-    activations.set('invocationPolicies', JSON.stringify({ tools: [] }));
-    expect(await downstreamMcpConnectorsOperations.saveToolActivations(new AdminApi(transport), activations)).toMatchObject({ activationResponse: { connector_id: connector.connector_id, tools: [activation] } });
+    activations.set('toolActivations', JSON.stringify([{ operationName: tool.name, activationStatus: 'enabled' }]));
+    activations.set('invocationPolicies', '[]');
+    expect(await downstreamMcpConnectorsOperations.saveToolActivations(new AdminApi(transport), activations)).toMatchObject({ snapshot: { connectorId: connector.connector_id, activations: { [tool.name]: 'enabled' } } });
     expect(transport.requests).toHaveLength(2);
-    expect(transport.requests[1]).toMatchObject({ method: 'PUT', path: `/admin/connectors/mcp/${connector.connector_id}/tools/activation`, body: { tools: [{ tool_id: tool.name, activation_status: 'enabled' }] } });
+    expect(transport.requests[1]).toMatchObject({
+      method: 'PATCH', path: `/admin/connectors/downstream_mcp/${connector.connector_id}/capabilities?include=tools`,
+      body: { operations: [{ operation: 'set_capability_activation', capability_kind: 'tool', capability_key: tool.name, activation_status: 'enabled' }] }
+    });
     const unhealthy = new RecordingTransport([sharedConnector(), { ...sharedConnector(), health: { status: 'unhealthy', checked_at: null, reason: 'Discovery unavailable' } }]);
     const data = createForm();
     data.set('connectorId', 'internal-shared-id');

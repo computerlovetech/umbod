@@ -4,7 +4,7 @@ import { approvalSchema, nativeReviewSchema } from './domain.js';
 import { NativeSetupRoute } from './route.js';
 
 const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
-const path = `/admin/connectors/native/setup/${id}`;
+const path = `/admin/connector-proposals/${id}`;
 const signal = new AbortController().signal;
 const ready = { status: 'ready', connector_id: 'catalog' };
 

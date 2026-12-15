@@ -7,8 +7,7 @@ from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 from umbod.core.activation.domain import ActivationStatus, ActivationStore
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.invocation import ConnectorInvocationPolicyStore, InvocationPolicyMode
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationSnapshot
-from umbod.core.invocation.tools.configuration_read import read_tool_configuration_snapshots
+from umbod.core.invocation.tools.configuration_read import ConnectorToolConfigurationSnapshot, read_tool_configuration_snapshots
 
 from .catalog import PortableConnectorCatalog, check_configuration
 from .catalog_models import (
@@ -160,20 +159,12 @@ class ManagedPortableAdministration:
         await self._catalog.require_connector(connector_id)
         await _confirmed(self._publication.unpublish(connector_id))
 
-    async def list_tool_configuration(self, connector_id: UUID) -> tuple[ConnectorToolConfigurationSnapshot, ...]:
-        inventory = await self._catalog.read_tool_inventory(connector_id)
-        return await self._read_tool_configuration(connector_id, inventory)
-
     async def _read_tool_configuration(
         self, connector_id: UUID, inventory: ManagedToolInventory,
     ) -> tuple[ConnectorToolConfigurationSnapshot, ...]:
-        names = _operation_names(inventory)
-        if not names:
-            return ()
-        identity = portable_permission_id(connector_id)
-        statuses = await _confirmed(self._activation.get_connector_statuses("portable", identity, "tool"))
-        activations = ((name, statuses.get(name, ActivationStatus.DISABLED)) for name in names)
-        return await _confirmed(read_tool_configuration_snapshots("portable", identity, activations, self._policies))
+        return await _confirmed(read_tool_configuration_snapshots(
+            "portable", portable_permission_id(connector_id), _operation_names(inventory), self._activation, self._policies,
+        ))
 
     async def validate_tool_configuration_changes(
         self,
@@ -182,10 +173,9 @@ class ManagedPortableAdministration:
         *,
         enables_tools: bool,
         changes_policy: bool,
-    ) -> tuple[str, ...] | PortableToolsNotFound:
+    ) -> ManagedToolInventoryAvailable | PortableToolsNotFound:
         inventory = await self._catalog.read_tool_inventory(connector_id)
-        known_names = _operation_names(inventory)
-        if names - set(known_names):
+        if not isinstance(inventory, ManagedToolInventoryAvailable) or names - set(_operation_names(inventory)):
             return PortableToolsNotFound()
         if enables_tools or changes_policy:
             await self._require_runtime_support(connector_id, inventory)
@@ -193,7 +183,7 @@ class ManagedPortableAdministration:
             await self._require_http_authentication(connector_id)
             if not await _confirmed(self._readiness.verify_tool_inventory(connector_id)):
                 raise PortableRuntimeConflict("preparation_failed")
-        return known_names
+        return inventory
 
     async def check_configuration(
         self, connector_id: UUID, values: Mapping[str, object],

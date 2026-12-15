@@ -14,4 +14,7 @@ description: Transport-neutral administrator discovery, inspection and changes.
 - [models.py](./models.py) — Validated connector references, including namespaced portable IDs, user search and group permission patch contracts.
 - [ports.py](./ports.py) — Dependencies for group, permission and identity directory operations, including exact grant reads and writes.
 - [connector_inventory.py](./connector_inventory.py) — Native, downstream MCP and managed portable inventory without credentials or upstream requests.
+- [Capability management](./capabilities.py) — Validates connector-specific changes and returns selected capabilities and description overrides.
+- [Capability catalogue](./capability_catalog.py) — Combines declarations with activation and invocation settings for the requested sections.
+- [Capability mutations](./connector_configuration/capability_mutation.py) — Applies revision checks, settings and change events in one transaction shared by REST and MCP.
 - [connector configuration models](./connector_configuration/models.py) — Capability configuration requests and state.

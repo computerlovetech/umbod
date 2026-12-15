@@ -1,4 +1,5 @@
-import type { CapabilityActivationStatus, ResourceActivationBatchResponse, ResourceCatalog } from '#lib/admin/capability-catalogs.js';
+import type { ActivationStatuses } from '#lib/admin/capability-views.js';
+import type { CapabilityActivationStatus, ResourceCatalog } from '#lib/admin/capability-catalogs.js';
 import { resourceActivationKey } from '#lib/admin/capability-catalogs.js';
 
 export class DownstreamMcpResourceCatalogState {
@@ -13,13 +14,12 @@ export class DownstreamMcpResourceCatalogState {
       })
       .map((resource) => {
         const resourceId = resource.kind === 'resource' ? resource.uri : resource.uriTemplate;
-        return { resource_id: resourceId, kind: resource.kind, activation_status: resource.activationStatus };
+        return { resourceId, kind: resource.kind, activationStatus: resource.activationStatus };
       })
   );
   dirty = $derived(this.changedResources.length > 0);
   catalog = $derived.by((): ResourceCatalog => ({
-    resources: this.resources,
-    availableActions: this.resources.length ? ['activate'] : []
+    resources: this.resources
   }));
 
   constructor(catalog: ResourceCatalog) {
@@ -51,29 +51,19 @@ export class DownstreamMcpResourceCatalogState {
     this.pending = true;
   };
 
-  finishSave = (response?: ResourceActivationBatchResponse): void => {
-    if (response) {
-      this.persistedStatuses = {
-        ...this.persistedStatuses,
-        ...Object.fromEntries(response.resources.map((resource) => [
-          resourceActivationKey(resource.kind, resource.resource_id),
-          resource.activation_status
-        ]))
-      };
+  finishSave = (activations?: ActivationStatuses): void => {
+    if (activations) {
+      this.persistedStatuses = activations;
       this.resources = this.resources.map((resource) => {
-        const resourceId = resource.kind === 'resource' ? resource.uri : resource.uriTemplate;
-        const key = resourceActivationKey(resource.kind, resourceId);
-        return { ...resource, activationStatus: this.persistedStatuses[key] ?? resource.activationStatus };
+        const id = resource.kind === 'resource' ? resource.uri : resource.uriTemplate;
+        return { ...resource, activationStatus: activations[resourceActivationKey(resource.kind, id)] ?? resource.activationStatus };
       });
     }
     this.pending = false;
   };
 
-  reconcileAuthoritative = (response: ResourceActivationBatchResponse): void => {
-    this.persistedStatuses = Object.fromEntries(response.resources.map((resource) => [
-      resourceActivationKey(resource.kind, resource.resource_id),
-      resource.activation_status
-    ]));
+  reconcileAuthoritative = (activations: ActivationStatuses): void => {
+    this.persistedStatuses = activations;
   };
 
   activationRequestJson = (): string => JSON.stringify(this.changedResources);

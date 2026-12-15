@@ -26,14 +26,7 @@ from umbod.core.identity import AggregateConnectorIdentityCatalog, ConnectorIden
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
-from umbod.core.activation import (
-    ActivationPort,
-    ActivationStore,
-    CapabilityActivationService,
-    CapabilitySourceActivationCatalog,
-    InMemoryActivationNotifier,
-)
-from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle, StoreBackedDownstreamCapabilityCatalog
+from umbod.core.connectors.downstream_mcp.catalog import DownstreamConnectorCatalogLifecycle
 from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorCreator,
     DownstreamConnectorDeleter,
@@ -42,7 +35,7 @@ from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorQueries,
     DownstreamConnectorUpdater,
 )
-from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, ToolCatalogStore
+from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe
 from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorPublisher
 from umbod.core.permissions import GroupPermissionStore
@@ -50,7 +43,6 @@ from umbod.core.connectors.downstream_mcp.adapters.settings import (
     downstream_mcp_infrastructure_settings_from_app_config,
 )
 from umbod.rest.connectors.dependencies import (
-    get_capability_activation_store,
     get_connector_publishing_store,
 )
 from umbod.rest.connectors.native.dependencies import get_connector_registry
@@ -113,9 +105,6 @@ def get_downstream_connector_inventory_reader(
     )
 
 
-def get_catalog_store(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)]) -> ToolCatalogStore:
-    return stores.catalogs
-
 def get_downstream_connections(settings: Annotated[DownstreamMcpInfrastructureSettings, Depends(get_downstream_infrastructure_settings)], stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)]) -> DownstreamMcpConnections:
     return create_downstream_mcp_connections(settings, stores.credentials)
 
@@ -157,11 +146,6 @@ def get_downstream_connector_publisher(factories: Factories, stores: Annotated[D
 
 def get_downstream_connector_deleter(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], permissions: Annotated[GroupPermissionStore, Depends(get_group_permission_store)], queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)]) -> DownstreamConnectorDeleter:
     return DownstreamConnectorDeleter(permissions, stores.unit_of_work, queries)
-
-def get_downstream_tool_activation_port(stores: Annotated[DownstreamMcpStores, Depends(get_downstream_stores)], catalogs: Annotated[ToolCatalogStore, Depends(get_catalog_store)], activations: Annotated[ActivationStore, Depends(get_capability_activation_store)]) -> ActivationPort:
-    capabilities = StoreBackedDownstreamCapabilityCatalog(stores.definitions, catalogs)
-    catalog = CapabilitySourceActivationCatalog(capabilities, activations, 'downstream_mcp')
-    return CapabilityActivationService(catalog, activations, InMemoryActivationNotifier())
 
 class RegistryIdentitySource:
 

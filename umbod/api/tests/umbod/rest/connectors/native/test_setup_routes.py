@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from pathlib import Path
 from time import monotonic_ns
+from typing import Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -18,6 +19,7 @@ from umbod.core.connectors.native.setup import NativeField, NativeFreshCredentia
 from umbod.core.connectors.portable.setup import NeedsAttention
 from umbod.core.connectors.setup import SetupFailure, utc_now
 from umbod.rest.connectors.native.dependencies import get_native_setup_service
+from umbod.rest.connectors.proposals import get_proposal_kind
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
@@ -25,7 +27,7 @@ from umbod.rest.settings import APISettings
 _ORIGIN = "http://127.0.0.1:24911"
 _HEADERS = {"Origin": _ORIGIN, "X-Umbod-Web-Request": "1"}
 _ID = uuid4()
-_PATH = f"/api/admin/connectors/native/setup/{_ID}"
+_PATH = f"/api/admin/connector-proposals/{_ID}"
 _SECRET = "native-secret-not-for-display"
 _EXPIRES = utc_now()
 
@@ -99,12 +101,16 @@ def service() -> SetupService:
 def workspace(app: FastAPI, service: SetupService, logs: MemoryAccessLogSink) -> Iterator[TestClient]:
     admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
 
+    def proposal_kind() -> Literal["native"]:
+        return "native"
+
     def get_test_service() -> SetupService:
         return service
 
     def logging_failure() -> None:
         pytest.fail("Access logging failed")
 
+    admin.dependency_overrides[get_proposal_kind] = proposal_kind
     admin.dependency_overrides[get_native_setup_service] = get_test_service
     logged = AccessLogMiddleware(
         app, AccessLogTransformation(logs), RegisteredRouteTemplates(app.routes), monotonic_ns, logging_failure,
@@ -113,13 +119,25 @@ def workspace(app: FastAPI, service: SetupService, logs: MemoryAccessLogSink) ->
         yield client
 
 
-def test_real_setup_provider_hides_missing_request(app: FastAPI) -> None:
+@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
+def test_native_setup_routes_are_retired(workspace: TestClient, method: str, suffix: str) -> None:
+    response = workspace.request(method, f"/api/admin/connectors/native/setup/{_ID}{suffix}", headers=_HEADERS)
+
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
+def test_unknown_proposal_is_hidden_before_body_validation(app: FastAPI, method: str, suffix: str) -> None:
     with TestClient(app, base_url=_ORIGIN) as client:
-        response = client.get(_PATH)
+        response = client.request(
+            method, f"{_PATH}{suffix}", content=_SECRET if method == "POST" else None,
+            headers={**_HEADERS, "Content-Type": "application/json"},
+        )
 
     assert response.status_code == 404
     assert response.json() == {"detail": {"code": "http_setup_not_found"}}
     assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
 
 
 def test_review_only_prefills_declared_public_settings(

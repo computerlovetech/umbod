@@ -1,19 +1,15 @@
 from collections.abc import Awaitable, Callable
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from fastapi.responses import JSONResponse
-from messaging.ports import EventStream
 from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.portable.managed.administration import (
     PortableConnectorRuntimeState,
     PortableRuntimeConflict,
     PortableRuntimeUnavailable,
-    PortableToolsNotFound,
 )
 from umbod.core.connectors.portable.managed.catalog_models import (
     ConfigurationFieldRejection,
@@ -41,18 +37,9 @@ from umbod.core.connectors.portable.managed.ports import (
 from umbod.core.connectors.portable.managed.revision_application import (
     AppliedPortableRevision, ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
 )
-from umbod.core.identity.portable import portable_permission_id
-from umbod.core.invocation.tools.configuration import AlwaysPublishActivationEvents
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationMutationPort
-from umbod.rest.connectors.dependencies import get_connector_event_stream, get_connector_tool_configuration_mutation_port
 from umbod.rest.connectors.schemas import (
     ConnectorPublicationResponse,
-    ConnectorToolInvocationPolicyConflictResponse,
-    ToolActivationBatchRequest,
-    ToolActivationBatchResponse,
-    ToolActivationBatchResponseItem,
 )
-from umbod.rest.connectors.tool_activation import default_unknown_tool_error, put_tool_activations
 
 from .dependencies import (
     PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableDeletionAccess, PortableRevisionApplicationAccess,
@@ -66,7 +53,6 @@ from .models import (
     ConfigurationInput,
     ConnectorConfigurationResponse,
     ConnectorList,
-    ConnectorToolsResponse,
     InspectRevisionInput,
     PORTABLE_HTTP_AUTHENTICATION_INPUT,
     PortableHttpAuthenticationResponse,
@@ -80,7 +66,6 @@ from .models import (
     http_authentication_response,
     revision_review_response,
     revision_status_response,
-    tool_inventory_response,
 )
 from .request_body import MAX_AUTHENTICATION_BYTES, RequestTooLarge, decode_json_object, json_object, read_bounded_body
 
@@ -151,6 +136,8 @@ _HTTP_AUTHENTICATION_ERROR_STATUS = {
 
 
 class PortableCatalogRoute(APIRoute):
+    validation_error_code = "invalid_portable_request"
+
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         handler = super().get_route_handler()
 
@@ -158,7 +145,7 @@ class PortableCatalogRoute(APIRoute):
             try:
                 return await handler(request)
             except RequestValidationError:
-                raise HTTPException(422, detail={"code": "invalid_portable_request"}) from None
+                raise HTTPException(422, detail={"code": self.validation_error_code}) from None
             except RevisionApplyError as error:
                 detail = {"code": error.code.value}
                 if error.code == RevisionApplyErrorCode.WRITE_UNCONFIRMED:
@@ -215,14 +202,6 @@ async def delete_portable_connector(connector_id: str, deletion: PortableDeletio
     if result is ManagedConnectorDeletionResult.HAS_GRANTS:
         raise HTTPException(409, detail={"code": "portable_connector_has_grants"})
     raise RuntimeError("Portable connector deletion returned an invalid result")
-
-
-@router.get("/{connector_id}/tools")
-async def list_portable_tools(
-    connector_id: str, catalog: PortableCatalogAccess,
-) -> ConnectorToolsResponse:
-    inventory = await catalog.read_tool_inventory(_managed_id(connector_id))
-    return tool_inventory_response(inventory)
 
 
 @router.get("/{connector_id}/revision")
@@ -351,53 +330,6 @@ async def unpublish_portable_connector(
 ) -> ConnectorPublicationResponse:
     await administration.unpublish(_managed_id(connector_id))
     return ConnectorPublicationResponse(connector_id=connector_id, publication_status="unpublished")
-
-
-@router.get("/{connector_id}/tools/activation")
-async def list_portable_tool_activations(
-    connector_id: str, administration: PortableAdministrationAccess,
-) -> ToolActivationBatchResponse:
-    managed_id = _managed_id(connector_id)
-    configuration = await administration.list_tool_configuration(managed_id)
-    return ToolActivationBatchResponse(
-        connector_id=str(managed_id),
-        tools=[ToolActivationBatchResponseItem(
-            tool_id=tool.operation_name, activation_status=tool.activation_status.value,
-            invocation_mode=tool.invocation_mode, policy_revision=tool.policy_revision,
-        ) for tool in configuration],
-    )
-
-
-@router.put(
-    "/{connector_id}/tools/activation", response_model=ToolActivationBatchResponse,
-    responses={409: {"model": ConnectorToolInvocationPolicyConflictResponse}},
-)
-async def replace_portable_tool_activations(
-    connector_id: str,
-    body: ToolActivationBatchRequest,
-    administration: PortableAdministrationAccess,
-    mutation: Annotated[ConnectorToolConfigurationMutationPort, Depends(get_connector_tool_configuration_mutation_port)],
-    events: Annotated[EventStream, Depends(get_connector_event_stream)],
-) -> ToolActivationBatchResponse | JSONResponse:
-    managed_id = _managed_id(connector_id)
-    known_names = await administration.validate_tool_configuration_changes(
-        managed_id, frozenset(item.tool_id for item in body.tools),
-        enables_tools=any(item.activation_status == "enabled" for item in body.tools),
-        changes_policy=any(item.invocation_mode is not None for item in body.tools),
-    )
-    if isinstance(known_names, PortableToolsNotFound):
-        raise HTTPException(404, detail={"code": "portable_tool_not_found"})
-    try:
-        result = await put_tool_activations(
-            connector_kind="portable", connector_id=portable_permission_id(managed_id), items=body.tools,
-            known_operation_names=known_names, mutation_port=mutation, event_stream=events,
-            activation_event_policy=AlwaysPublishActivationEvents(), unknown_tool_error=default_unknown_tool_error,
-        )
-    except HTTPException:
-        raise
-    except Exception:
-        raise PortableRuntimeUnavailable() from None
-    return result.model_copy(update={"connector_id": str(managed_id)}) if isinstance(result, ToolActivationBatchResponse) else result
 
 
 @router.get("/{connector_id}/configuration")

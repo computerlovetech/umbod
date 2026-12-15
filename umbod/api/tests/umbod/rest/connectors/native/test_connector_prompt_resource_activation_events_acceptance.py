@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.capability_operations import activate
 from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
@@ -46,10 +47,44 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
     return TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
 
 
-def test_prompt_activation_put_emits_capability_activation_changed_event(client: TestClient) -> None:
-    response = client.put(
-        "/api/admin/connectors/catalog/test/prompts/activation",
-        json={"prompts": [{"prompt_id": "summarize", "activation_status": "enabled"}]},
+def test_mixed_capability_changes_commit_together_and_stale_description_writes_nothing(client: TestClient) -> None:
+    url = "/api/admin/connectors/native/test/capabilities"
+    activations = [
+        activate(kind, key, "enabled")
+        for kind, key in (("tool", "echo"), ("prompt", "summarize"), ("resource", "kb://guide"),
+                          ("resource_template", "kb://articles/{article_id}"))
+    ]
+    policy = {
+        "operation": "set_capability_invocation_policy", "capability_kind": "tool",
+        "capability_key": "echo", "mode": "ask", "expected_revision": 0,
+    }
+    description = {"operation": "set_capability_description", "description": "Knowledge", "expected_revision": 0}
+    saved = client.patch(url, json={"operations": [*activations, policy, description]})
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body == client.get(url).json()
+    assert body["description"]["override"] == {"state": "overridden", "description": "Knowledge", "revision": 1}
+    echo = next(tool for tool in body["tools"] if tool["name"] == "echo")
+    assert (echo["activation_status"], echo["invocation_mode"], echo["policy_revision"]) == ("enabled", "ask", 1)
+    assert [prompt["activation_status"] for prompt in body["prompts"]] == ["enabled"]
+    assert [resource["activation_status"] for resource in body["resources"]] == ["enabled", "enabled"]
+    events = "/system/events?after_sequence=0&limit=100"
+    before = client.get(events).json()
+    stale = client.patch(url, json={"operations": [
+        *[{**activation, "activation_status": "disabled"} for activation in activations],
+        {**policy, "mode": "direct", "expected_revision": 1},
+        {"operation": "use_system_capability_description", "expected_revision": 0},
+    ]})
+    assert stale.status_code == 409
+    assert stale.json() == {"detail": {"code": "capability_description_revision_conflict", "current": body["description"]}}
+    assert client.get(url).json() == body
+    assert client.get(events).json() == before
+
+
+def test_prompt_activation_patch_emits_capability_activation_changed_event(client: TestClient) -> None:
+    response = client.patch(
+        "/api/admin/connectors/native/test/capabilities?include=prompts",
+        json={"operations": [activate("prompt", "summarize", "enabled")]},
     )
     events = client.get(
         "/system/events?after_sequence=0&limit=100&event_type=connector.capability_activation.changed"
@@ -57,8 +92,12 @@ def test_prompt_activation_put_emits_capability_activation_changed_event(client:
 
     assert response.status_code == 200
     assert response.json() == {
+        "connector_kind": "native",
         "connector_id": "test",
-        "prompts": [{"prompt_id": "summarize", "activation_status": "enabled"}],
+        "prompts": [{
+            "name": "summarize", "description": "Summarize an article.", "activation_status": "enabled",
+            "arguments": [{"name": "article_id", "description": "Article identifier.", "required": True}],
+        }],
     }
     assert len(events) == 1
     assert events[-1]["event"]["metadata"] == {
@@ -69,21 +108,21 @@ def test_prompt_activation_put_emits_capability_activation_changed_event(client:
     }
 
 
-def test_resource_activation_put_emits_capability_activation_changed_events(
+def test_resource_activation_patch_emits_capability_activation_changed_events(
     client: TestClient,
 ) -> None:
-    response = client.put(
-        "/api/admin/connectors/catalog/test/resources/activation",
+    response = client.patch(
+        "/api/admin/connectors/native/test/capabilities?include=resources",
         json={
-            "resources": [
+            "operations": [
                 {
-                    "resource_id": "kb://guide",
-                    "kind": "resource",
+                    "operation": "set_capability_activation", "capability_key": "kb://guide",
+                    "capability_kind": "resource",
                     "activation_status": "enabled",
                 },
                 {
-                    "resource_id": "kb://articles/{article_id}",
-                    "kind": "resource_template",
+                    "operation": "set_capability_activation", "capability_key": "kb://articles/{article_id}",
+                    "capability_kind": "resource_template",
                     "activation_status": "enabled",
                 },
             ]
@@ -94,6 +133,10 @@ def test_resource_activation_put_emits_capability_activation_changed_events(
     ).json()
 
     assert response.status_code == 200
+    assert {(item["kind"], item["uri"], item["activation_status"]) for item in response.json()["resources"]} == {
+        ("resource", "kb://guide", "enabled"),
+        ("resource_template", "kb://articles/{article_id}", "enabled"),
+    }
     assert len(events) == 2
     assert {event["event"]["metadata"]["capability_kind"] for event in events[-2:]} == {
         "resource",

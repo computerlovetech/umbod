@@ -21,4 +21,4 @@ description: "Downstream MCP administration with separately mounted personal-use
 - [routes.py](./routes.py) — Connector administration and optional setup handoff registration.
 - [schemas.py](./schemas.py) — Administration transport models.
 - [setup_approval.py](./setup_approval.py) — Validates browser edits and fresh credentials for revision-guarded shared connector updates.
-- [setup_routes.py](./setup_routes.py) — Downstream MCP setup routes and request-scoped service.
+- [setup_routes.py](./setup_routes.py) — Downstream MCP proposal review responses and request-scoped service.

@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_permissions import permission_grants
+from tests.support.messaging import reject_database_event_appends
 from tests.support.system_settings import save_raw_settings
 from tests.umbod.infrastructure.portable_connectors.fixtures import configuration_probe
 from umbod.core.activation.factories import create_capability_activation_store
@@ -53,6 +55,7 @@ from umbod.core.connectors.portable.managed.readiness_store import DatabaseManag
 from umbod.core.connectors.portable.ports import PortableExecutionError, PortableExecutionTimeout
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.core.identity.portable import portable_permission_id
+from umbod.core.invocation import ConnectorInvocationPolicyUpdate, compare_and_set_invocation_policies
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.messaging import DatabaseEventStream
@@ -86,11 +89,16 @@ _CONFIGURATION_CHECK = (
 
 
 def _activation(tool_id: str, status: str) -> dict[str, object]:
-    return {"tools": [{"tool_id": tool_id, "activation_status": status}]}
+    return {"operations": [activate("tool", tool_id, status)]}
+
 
 
 def _tool_configuration(tool_id: str, status: str, mode: str, revision: int) -> dict[str, object]:
-    return {"tool_id": tool_id, "activation_status": status, "invocation_mode": mode, "policy_revision": revision}
+    return {
+        "name": tool_id, "title": tool_id, "activation_status": status, "invocation_mode": mode,
+        "policy_revision": revision, "description": "Detect accidental execution of the inactive connector.",
+        "input_schema": {"type": "object", "additionalProperties": False}, "output_schema": None,
+    }
 
 
 @dataclass(frozen=True)
@@ -109,7 +117,7 @@ class PortableAdminTarget:
 
     @property
     def tools_url(self) -> str:
-        return f"{self.connector_url}/tools"
+        return f"{self.connector_url}/capabilities?include=tools"
 
 
 @dataclass(frozen=True)
@@ -584,9 +592,11 @@ def test_inactive_connector_tools_show_only_pinned_declarations(portable_admin: 
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     assert response.json() == {
-        "status": "available",
+        "connector_kind": "portable", "connector_id": str(portable_admin.connector_id),
+        "tools_status": "available", "discovered_at": None,
         "tools": [{
-            "operation_name": "probe",
+            "name": "probe", "title": "probe", "output_schema": None,
+            "activation_status": "disabled", "invocation_mode": "direct", "policy_revision": 0,
             "description": "Detect accidental execution of the inactive connector.",
             "input_schema": {"type": "object", "additionalProperties": False},
         }],
@@ -773,13 +783,13 @@ def test_non_admin_is_denied_at_every_route(
     assert client.get(portable_admin.tools_url, headers=headers).status_code == status
     assert client.get(f"{portable_admin.connector_url}/runtime", headers=headers).status_code == status
     assert client.get(f"{portable_admin.connector_url}/http-authentication", headers=headers).status_code == status
-    assert client.get(f"{portable_admin.tools_url}/activation", headers=headers).status_code == status
+
     assert client.delete(f"{portable_admin.connector_url}/publication", headers=headers).status_code == status
     assert client.put(
         f"{portable_admin.connector_url}/publication", headers=headers,
     ).status_code == status
-    assert client.put(
-        f"{portable_admin.tools_url}/activation", headers=headers, json=_activation("probe", "enabled"),
+    assert client.patch(
+        portable_admin.tools_url, headers=headers, json=_activation("probe", "enabled"),
     ).status_code == status
     assert (
         client.put(
@@ -818,12 +828,11 @@ def test_disabled_admin_middleware_never_opens_catalog_or_configuration(
     [
         ("GET", "configuration", {}),
         ("PUT", "configuration", {"configuration": _VALID}),
-        ("GET", "tools", {}),
         ("GET", "runtime", {}),
         ("PUT", "publication", None),
         ("DELETE", "publication", None),
-        ("PUT", "tools/activation", _activation("probe", "enabled")),
-        ("GET", "tools/activation", None),
+        ("PATCH", "capabilities", _activation("probe", "enabled")),
+        ("GET", "capabilities", None),
     ],
 )
 def test_unknown_or_private_revision_identity_returns_safe_not_found(
@@ -842,7 +851,10 @@ def test_unknown_or_private_revision_identity_returns_safe_not_found(
             headers=_headers("umbod-admins"),
         )
         assert response.status_code == 404
-        assert response.json() == {"detail": {"code": "portable_connector_not_found"}}
+        if subpage == "capabilities" and unknown == "not-a-uuid":
+            assert response.json() == {"detail": "Connector not found"}
+        else:
+            assert response.json() == {"detail": {"code": "portable_connector_not_found"}}
 
 
 def test_runtime_defaults_are_unpublished_and_disabled_but_enable_can_be_staged(
@@ -861,66 +873,87 @@ def test_runtime_defaults_are_unpublished_and_disabled_but_enable_can_be_staged(
         "diagnostic": "not_configured",
         "tools": [{"operation_name": "probe", "enabled": False, "can_enable": True, "invocation_mode": "direct", "policy_revision": 0}],
     }
-    staged = portable_admin.client.put(
-        f"{portable_admin.tools_url}/activation", json=_activation("probe", "enabled"), headers=headers,
+    staged = portable_admin.client.patch(
+        portable_admin.tools_url, json=_activation("probe", "enabled"), headers=headers,
     )
     assert staged.status_code == 200
-    expected = {"connector_id": str(portable_admin.connector_id), "tools": [_tool_configuration("probe", "enabled", "direct", 0)]}
+    expected = {
+        "connector_kind": "portable", "connector_id": str(portable_admin.connector_id),
+        "tools_status": "available", "discovered_at": None,
+        "tools": [_tool_configuration("probe", "enabled", "direct", 0)],
+    }
     assert staged.json() == expected
-    assert portable_admin.client.get(f"{portable_admin.tools_url}/activation", headers=headers).json() == expected
+    assert portable_admin.client.get(portable_admin.tools_url, headers=headers).json() == expected
     runtime = portable_admin.client.get(f"{portable_admin.connector_url}/runtime", headers=headers).json()
     assert runtime["published"] is False
     assert runtime["tools"][0]["enabled"] is True
 
 
+@pytest.mark.parametrize("kind", ["prompt", "resource", "resource_template"])
+def test_portable_unsupported_changes_do_not_apply_other_operations(portable_admin: PortableAdmin, kind: str) -> None:
+    url = f"{portable_admin.connector_url}/capabilities"
+    headers = _headers("umbod-admins")
+    before = portable_admin.client.get(url, headers=headers)
+    assert before.status_code == 200
+    assert set(before.json()) == {"connector_kind", "connector_id", "tools", "tools_status", "discovered_at", "description"}
+    response = portable_admin.client.patch(url, headers=headers, json={"operations": [
+        activate("tool", "probe", "enabled"),
+        {"operation": "set_capability_description", "description": "Uncommitted", "expected_revision": 0},
+        activate(kind, "probe", "enabled"),
+    ]})
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "unsupported_capability"}}
+    assert portable_admin.client.get(url, headers=headers).json() == before.json()
+
+
 def test_batch_activation_returns_both_durable_changes(settings: APISettings) -> None:
     with _portable_admin(settings, additional_operation="secondary") as portable_admin:
         headers = _headers("umbod-admins")
-        activation = f"{portable_admin.tools_url}/activation"
-        changes = {"tools": [
-            {"tool_id": "probe", "activation_status": "enabled"},
-            {"tool_id": "secondary", "activation_status": "enabled"},
+        activation = portable_admin.tools_url
+        changes = {"operations": [
+            activate("tool", "probe", "enabled"),
+            activate("tool", "secondary", "enabled"),
         ]}
-        saved = portable_admin.client.put(activation, headers=headers, json=changes)
+        saved = portable_admin.client.patch(activation, headers=headers, json=changes)
         assert saved.status_code == 200
         expected = [_tool_configuration(name, "enabled", "direct", 0) for name in ("probe", "secondary")]
-        assert saved.json() == {"connector_id": str(portable_admin.connector_id), "tools": expected}
+        assert saved.json()["tools"] == expected
         observed = portable_admin.client.get(activation, headers=headers)
-        assert sorted(observed.json()["tools"], key=lambda item: item["tool_id"]) == expected
+        assert sorted(observed.json()["tools"], key=lambda item: item["name"]) == expected
 
 
 def test_policy_can_be_staged_independently_and_conflict_rolls_back_activation(settings: APISettings) -> None:
     with _portable_admin(settings, additional_operation="secondary") as admin:
         client = admin.client
         headers = _headers("umbod-admins")
-        url = f"{admin.tools_url}/activation"
-        ask = {"tool_id": "probe", "invocation_mode": "ask", "expected_policy_revision": 0}
-        changed = client.put(url, json={"tools": [ask]}, headers=headers)
+        url = admin.tools_url
+        ask = invocation_policy("probe", "ask", 0)
+        changed = client.patch(url, json={"operations": [ask]}, headers=headers)
         assert changed.status_code == 200
-        assert changed.json()["tools"] == [_tool_configuration("probe", "disabled", "ask", 1)]
+        assert changed.json()["tools"] == [_tool_configuration("probe", "disabled", "ask", 1), _tool_configuration("secondary", "disabled", "direct", 0)]
         runtime = client.get(f"{admin.connector_url}/runtime", headers=headers).json()
         assert not runtime["published"] and runtime["diagnostic"] == "not_configured"
         assert next(tool for tool in runtime["tools"] if tool["operation_name"] == "probe")["invocation_mode"] == "ask"
 
-        stale = client.put(url, json={"tools": [
-            {"tool_id": "secondary", "activation_status": "enabled"},
-            {**ask, "invocation_mode": "direct"},
+        stale = client.patch(url, json={"operations": [
+            activate("tool", "secondary", "enabled"),
+            {**ask, "mode": "direct"},
         ]}, headers=headers)
         assert stale.status_code == 409
         assert stale.json() == {"code": "invocation_policy_revision_conflict", "conflicts": [{
             "tool_id": "probe", "expected_revision": 0, "current_mode": "ask", "current_revision": 1,
         }]}
         current = client.get(url, headers=headers).json()["tools"]
-        assert sorted(current, key=lambda tool: tool["tool_id"]) == [
+        assert sorted(current, key=lambda tool: tool["name"]) == [
             _tool_configuration("probe", "disabled", "ask", 1),
             _tool_configuration("secondary", "disabled", "direct", 0),
         ]
 
-        confirmed = client.put(url, json={"tools": [
-            {**ask, "expected_policy_revision": 1, "activation_status": "enabled"},
+        confirmed = client.patch(url, json={"operations": [
+            invocation_policy("probe", "ask", 1), activate("tool", "probe", "enabled"),
         ]}, headers=headers)
         assert confirmed.status_code == 200
-        assert confirmed.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1)]
+        assert confirmed.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1), _tool_configuration("secondary", "disabled", "direct", 0)]
 
 
 @pytest.mark.parametrize("exposure", ["direct", "deferred", "codemode"])
@@ -954,13 +987,13 @@ def test_delete_removes_a_configured_published_connector_without_drafts_or_mcp_a
     headers = _headers("umbod-admins")
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     assert client.put(f"{portable_admin.connector_url}/publication", headers=headers).status_code == 200
-    assert client.put(f"{portable_admin.tools_url}/activation", headers=headers, json={"tools": [{
-        "tool_id": "probe", "activation_status": "enabled", "invocation_mode": "ask", "expected_policy_revision": 0,
-    }]}).status_code == 200
-    assert client.put(
-        f"/api/admin/connector-capability-descriptions/portable/{portable_admin.connector_id}",
-        headers=headers, json={"action": "set", "description": "Curated probe", "expected_revision": 0},
-    ).status_code == 200
+    saved = client.patch(f"{portable_admin.connector_url}/capabilities", headers=headers, json={"operations": [
+        activate("tool", "probe", "enabled"), invocation_policy("probe", "ask", 0),
+        {"operation": "set_capability_description", "description": "Curated probe", "expected_revision": 0},
+    ]})
+    assert saved.status_code == 200
+    assert saved.json()["description"]["effective_description"] == "Curated probe"
+    assert saved.json()["tools"] == [_tool_configuration("probe", "enabled", "ask", 1)]
     assert client.patch(_SETTINGS, json={"enabled": False}, headers=headers).status_code == 200
     settings.mcp.auth_mode = "none"
 
@@ -1235,11 +1268,11 @@ def test_published_configuration_replacement_rechecks_without_resetting_activati
     client = portable_admin.client
     headers = _headers("umbod-admins")
     publication = f"{portable_admin.connector_url}/publication"
-    activation = f"{portable_admin.tools_url}/activation"
+    activation = portable_admin.tools_url
     runtime = f"{portable_admin.connector_url}/runtime"
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     assert client.put(publication, headers=headers).status_code == 200
-    assert client.put(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 200
+    assert client.patch(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 200
 
     replacement = client.put(
         portable_admin.url, json={"configuration": {**_VALID, "mode": "review"}}, headers=headers,
@@ -1275,7 +1308,7 @@ def test_missing_pinned_source_reports_safe_guidance_without_hiding_tools(
     assert state.json()["diagnostic"] == "pinned_source_unavailable"
     assert state.json()["published"] is True and state.json()["ready"] is False
     assert "private revision" not in state.text
-    assert client.get(portable_admin.tools_url, headers=headers).json()["status"] == "available"
+    assert client.get(portable_admin.tools_url, headers=headers).json()["tools_status"] == "available"
     checked = client.post(f"{portable_admin.url}/validations", headers=headers, json={"configuration": _VALID})
     assert checked.status_code == 409
     assert checked.json() == {"detail": {"code": "portable_runtime_not_eligible", "reason": "pinned_source_unavailable"}}
@@ -1296,19 +1329,17 @@ def test_runtime_reads_do_not_prepare_or_execute_source(
     monkeypatch.setattr(AdminPortableRuntime, "prepare", disallowed_preparation)
 
     runtime = client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
-    activation = client.get(f"{portable_admin.tools_url}/activation", headers=headers)
+    activation = client.get(portable_admin.tools_url, headers=headers)
 
     assert runtime.status_code == 200
     assert runtime.json()["can_publish"] is True
     assert runtime.json()["ready"] is False
     assert activation.status_code == 200
     assert activation.json()["tools"] == [
-        {
-            "tool_id": tool["operation_name"],
-            "activation_status": "enabled" if tool["enabled"] else "disabled",
-            "invocation_mode": tool["invocation_mode"],
-            "policy_revision": tool["policy_revision"],
-        }
+        _tool_configuration(
+            tool["operation_name"], "enabled" if tool["enabled"] else "disabled",
+            tool["invocation_mode"], tool["policy_revision"],
+        )
         for tool in runtime.json()["tools"]
     ]
 
@@ -1324,16 +1355,18 @@ def test_unavailable_inventory_exposes_no_tools_or_publication_action(
     headers = _headers("umbod-admins")
     client = portable_admin.client
     runtime = client.get(f"{portable_admin.connector_url}/runtime", headers=headers)
-    activation = client.get(f"{portable_admin.tools_url}/activation", headers=headers)
     inventory = client.get(portable_admin.tools_url, headers=headers)
 
-    assert inventory.json() == {"status": "unavailable"}
-    assert runtime.status_code == activation.status_code == 200
-    assert runtime.json()["tools"] == activation.json()["tools"] == []
+    assert inventory.json() == {
+        "connector_kind": "portable", "connector_id": str(portable_admin.connector_id),
+        "tools_status": "unavailable", "discovered_at": None, "tools": [],
+    }
+    assert runtime.status_code == inventory.status_code == 200
+    assert runtime.json()["tools"] == inventory.json()["tools"] == []
     assert runtime.json()["can_publish"] is False
 
 
-@pytest.mark.parametrize("path", ["runtime", "tools/activation"])
+@pytest.mark.parametrize("path", ["runtime", "capabilities?include=tools"])
 def test_tool_settings_read_sanitizes_policy_store_failure(
     portable_admin: PortableAdmin,
     monkeypatch: pytest.MonkeyPatch,
@@ -1366,28 +1399,28 @@ def test_unaddressable_tool_keeps_declaration_but_blocks_publication(settings: A
         assert runtime.status_code == 200
         assert runtime.json()["supported"] is False
         assert runtime.json()["can_publish"] is False
-        assert client.get(portable_admin.tools_url, headers=headers).json()["tools"][0]["operation_name"] == "probe/not-addressable"
+        assert client.get(portable_admin.tools_url, headers=headers).json()["tools"][0]["name"] == "probe/not-addressable"
         assert rejected.status_code == 409
 
 
-@pytest.mark.parametrize("second_change", [
-    {"tool_id": "probe", "activation_status": "disabled"},
-    {"tool_id": "other", "activation_status": "enabled", "invocation_mode": "ask"},
+@pytest.mark.parametrize(("second_change", "code"), [
+    (activate("tool", "probe", "disabled"), "duplicate_target"),
+    ({**activate("tool", "other", "enabled"), "invocation_mode": "ask"}, "invalid_capability_request"),
 ])
 def test_invalid_activation_batch_does_not_apply_valid_items(
-    portable_admin: PortableAdmin, second_change: dict[str, str],
+    portable_admin: PortableAdmin, second_change: dict[str, str], code: str,
 ) -> None:
     headers = _headers("umbod-admins")
-    activation = f"{portable_admin.tools_url}/activation"
-    response = portable_admin.client.put(activation, headers=headers, json={"tools": [
-        {"tool_id": "probe", "activation_status": "enabled"},
+    activation = portable_admin.tools_url
+    response = portable_admin.client.patch(activation, headers=headers, json={"operations": [
+        activate("tool", "probe", "enabled"),
         second_change,
     ]})
 
     assert response.status_code == 422
-    assert response.json() == {"detail": {"code": "invalid_portable_request"}}
+    assert response.json() == {"detail": {"code": code}}
     current = portable_admin.client.get(activation, headers=headers).json()
-    assert current == {"connector_id": str(portable_admin.connector_id), "tools": [_tool_configuration("probe", "disabled", "direct", 0)]}
+    assert current["tools"] == [_tool_configuration("probe", "disabled", "direct", 0)]
 
 
 @pytest.mark.parametrize("unsupported_deployment", [False, True])
@@ -1397,17 +1430,60 @@ def test_unknown_tool_rejects_batch_before_runtime_eligibility_without_mutation(
     if unsupported_deployment:
         settings.mcp.auth_mode = "none"
     headers = _headers("umbod-admins")
-    activation = f"{portable_admin.tools_url}/activation"
+    activation = portable_admin.tools_url
 
-    response = portable_admin.client.put(activation, headers=headers, json={"tools": [
-        {"tool_id": "probe", "activation_status": "enabled", "invocation_mode": "ask", "expected_policy_revision": 0},
-        {"tool_id": "Probe", "activation_status": "enabled"},
+    response = portable_admin.client.patch(activation, headers=headers, json={"operations": [
+        activate("tool", "probe", "enabled"), invocation_policy("probe", "ask", 0),
+        activate("tool", "Probe", "enabled"),
     ]})
 
     assert response.status_code == 404
     assert response.json() == {"detail": {"code": "portable_tool_not_found"}}
     current = portable_admin.client.get(activation, headers=headers).json()
-    assert current == {"connector_id": str(portable_admin.connector_id), "tools": [_tool_configuration("probe", "disabled", "direct", 0)]}
+    assert current["tools"] == [_tool_configuration("probe", "disabled", "direct", 0)]
+
+
+def test_patch_returns_its_own_policy_even_if_another_admin_changes_it_immediately_after_commit(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database = portable_admin.runtime.database
+    original_session = database.session
+    key = ConnectorInvocationPolicyKey("portable", portable_permission_id(portable_admin.connector_id), "probe")
+
+    @asynccontextmanager
+    async def competing_write(*, mode: TransactionMode) -> AsyncIterator[DatabaseSession]:
+        async with original_session(mode=mode) as session:
+            yield session
+        if mode == TransactionMode.SERIALIZED_WRITE:
+            async with original_session(mode=mode) as session:
+                await compare_and_set_invocation_policies(session, (ConnectorInvocationPolicyUpdate(key, "direct", 1),))
+
+    headers = _headers("umbod-admins")
+    monkeypatch.setattr(database, "session", competing_write)
+    response = portable_admin.client.patch(portable_admin.tools_url, headers=headers, json={
+        "operations": [invocation_policy("probe", "ask", 0)],
+    })
+    assert response.status_code == 200
+    assert response.json()["tools"] == [_tool_configuration("probe", "disabled", "ask", 1)]
+    current = portable_admin.client.get(portable_admin.tools_url, headers=headers).json()
+    assert current["tools"] == [_tool_configuration("probe", "disabled", "direct", 2)]
+
+
+def test_failed_capability_event_rolls_back_portable_patch_and_returns_private_unavailability(
+    portable_admin: PortableAdmin, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reject_database_event_appends(
+        portable_admin.runtime.database, monkeypatch, event_types=("connector.capability_activation.changed",),
+    )
+    headers = _headers("umbod-admins")
+    response = portable_admin.client.patch(portable_admin.tools_url, headers=headers, json={
+        "operations": [activate("tool", "probe", "enabled"), invocation_policy("probe", "ask", 0)],
+    })
+    assert response.status_code == 503
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "portable_runtime_unavailable"}}
+    current = portable_admin.client.get(portable_admin.tools_url, headers=headers).json()
+    assert current["tools"] == [_tool_configuration("probe", "disabled", "direct", 0)]
 
 
 def test_activation_preparation_timeout_returns_sanitized_503_without_mutation(
@@ -1415,7 +1491,7 @@ def test_activation_preparation_timeout_returns_sanitized_503_without_mutation(
 ) -> None:
     client = portable_admin.client
     headers = _headers("umbod-admins")
-    activation = f"{portable_admin.tools_url}/activation"
+    activation = portable_admin.tools_url
     before = client.get(activation, headers=headers)
     assert before.status_code == 200
 
@@ -1423,7 +1499,7 @@ def test_activation_preparation_timeout_returns_sanitized_503_without_mutation(
         raise PortableExecutionTimeout("private sandbox timeout detail")
 
     monkeypatch.setattr(AdminPortableRuntime, "prepare", timed_out)
-    response = client.put(activation, headers=headers, json=_activation("probe", "enabled"))
+    response = client.patch(activation, headers=headers, json=_activation("probe", "enabled"))
 
     assert response.status_code == 503
     assert response.headers["Cache-Control"] == "no-store"
@@ -1434,11 +1510,11 @@ def test_activation_preparation_timeout_returns_sanitized_503_without_mutation(
 def test_activation_incompatible_pinned_manifest_returns_preparation_conflict(settings: APISettings) -> None:
     with _portable_admin(settings, unsupported_output_schema=True) as admin:
         headers = _headers("umbod-admins")
-        activation = f"{admin.tools_url}/activation"
+        activation = admin.tools_url
         before = admin.client.get(activation, headers=headers)
         assert before.status_code == 200
 
-        response = admin.client.put(activation, headers=headers, json=_activation("probe", "enabled"))
+        response = admin.client.patch(activation, headers=headers, json=_activation("probe", "enabled"))
 
         assert response.status_code == 409
         assert response.json() == {"detail": {"code": "portable_runtime_not_eligible", "reason": "preparation_failed"}}
@@ -1446,14 +1522,14 @@ def test_activation_incompatible_pinned_manifest_returns_preparation_conflict(se
 
 
 def test_nonfinite_activation_input_returns_sanitized_validation_error(unseeded_admin: PortableAdminTarget) -> None:
-    response = unseeded_admin.client.put(
-        f"{unseeded_admin.tools_url}/activation",
+    response = unseeded_admin.client.patch(
+        unseeded_admin.tools_url,
         headers={**_headers("umbod-admins"), "Content-Type": "application/json"},
-        content=b'{"tools":[{"tool_id":"probe","activation_status":NaN}]}',
+        content=b'{"operations":[{"operation":"set_capability_activation","capability_kind":"tool","capability_key":"probe","activation_status":NaN}]}',
     )
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.json() == {"detail": {"code": "invalid_portable_request"}}
+    assert response.json() == {"detail": {"code": "invalid_capability_request"}}
 
 
 def test_publish_rejects_a_legacy_unpublish_body_without_publishing(portable_admin: PortableAdmin) -> None:
@@ -1476,20 +1552,20 @@ def test_unauthenticated_deployment_blocks_enable_and_publish_but_allows_withdra
     client = portable_admin.client
     headers = _headers("umbod-admins")
     publication = f"{portable_admin.connector_url}/publication"
-    activation = f"{portable_admin.tools_url}/activation"
+    activation = portable_admin.tools_url
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     assert client.put(publication, headers=headers).status_code == 200
-    assert client.put(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 200
+    assert client.patch(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 200
     settings.mcp.auth_mode = "none"
 
     assert client.put(publication, headers=headers).status_code == 409
-    assert client.put(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 409
+    assert client.patch(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 409
     withdrawn = client.delete(publication, headers=headers)
-    disabled = client.put(activation, json=_activation("probe", "disabled"), headers=headers)
+    disabled = client.patch(activation, json=_activation("probe", "disabled"), headers=headers)
 
     assert withdrawn.status_code == disabled.status_code == 200
     assert withdrawn.json() == {"connector_id": str(portable_admin.connector_id), "publication_status": "unpublished"}
-    assert disabled.json() == {"connector_id": str(portable_admin.connector_id), "tools": [_tool_configuration("probe", "disabled", "direct", 0)]}
+    assert disabled.json()["tools"] == [_tool_configuration("probe", "disabled", "direct", 0)]
     assert client.get(f"{portable_admin.connector_url}/runtime", headers=headers).json() == {
         "supported": False,
         "published": False,
@@ -1507,10 +1583,10 @@ def test_configuration_read_failure_does_not_hide_publication_or_activation_with
     client = portable_admin.client
     headers = _headers("umbod-admins")
     publication = f"{portable_admin.connector_url}/publication"
-    activation = f"{portable_admin.tools_url}/activation"
+    activation = portable_admin.tools_url
     assert client.put(portable_admin.url, json={"configuration": _VALID}, headers=headers).status_code == 200
     assert client.put(publication, headers=headers).status_code == 200
-    assert client.put(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 200
+    assert client.patch(activation, json=_activation("probe", "enabled"), headers=headers).status_code == 200
 
     async def unavailable(_store: DatabaseManagedPortableReadinessStore, _id: UUID) -> SavedPortableReadiness:
         raise ManagedCatalogUnavailable()
@@ -1521,7 +1597,7 @@ def test_configuration_read_failure_does_not_hide_publication_or_activation_with
     assert observed["diagnostic"] == "temporarily_unavailable"
     assert observed["tools"][0]["enabled"] is True
     assert client.delete(publication, headers=headers).json()["publication_status"] == "unpublished"
-    assert client.put(activation, json=_activation("probe", "disabled"), headers=headers).json()["tools"][0]["activation_status"] == "disabled"
+    assert client.patch(activation, json=_activation("probe", "disabled"), headers=headers).json()["tools"][0]["activation_status"] == "disabled"
 
 
 @pytest.mark.parametrize("failure_point", ["publication", "pinned_source", "runtime"])

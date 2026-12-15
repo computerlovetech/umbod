@@ -25,7 +25,8 @@ from umbod.core.connectors.downstream_mcp.setup import (
 from umbod.core.connectors.downstream_mcp.setup.authentication import NoAuthentication, StaticAuthentication
 from umbod.core.connectors.downstream_mcp.setup.inspection import DownstreamSnapshot, inspect_downstream_setup
 from umbod.core.connectors.setup import SetupFailure
-from umbod.core.persistence import Database
+from umbod.core.connectors import native_setup_schema as native
+from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from umbod.rest.connectors.downstream_mcp.setup_routes import get_downstream_setup_service
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -110,7 +111,7 @@ def test_registration_associates_corrected_endpoint_without_publishing(
     workspace: Workspace, path: str, mode: str,
 ) -> None:
     client = workspace.client
-    review = client.get(f"{_PATH}/setup/{workspace.pending.setup_id}")
+    review = client.get(f"/api/admin/connector-proposals/{workspace.pending.setup_id}")
     assert review.status_code == 200
     assert review.json()["endpoint_url"] == "https://suggested.example.com/mcp"
     created = client.post(path, json=_payload(mode))
@@ -126,6 +127,55 @@ def test_registration_associates_corrected_endpoint_without_publishing(
     assert replay.status_code == 409
     assert replay.json() == {"detail": {"code": "downstream_setup_conflict"}}
     assert len(workspace.probe.commands) == (1 if mode == "shared" else 0)
+
+
+@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
+def test_downstream_setup_routes_are_retired(workspace: Workspace, method: str, suffix: str) -> None:
+    response = workspace.client.request(method, f"{_PATH}/setup/{workspace.pending.setup_id}{suffix}")
+
+    assert response.status_code == 404
+
+
+def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) -> None:
+    identifier = workspace.pending.setup_id
+
+    async def insert_native_proposal() -> None:
+        expires = int(workspace.pending.expires_at.timestamp())
+        row = native.SetupRow(
+            setup_id=str(identifier), idempotency_key=str(uuid4()), purge_at=expires,
+            record=native.SetupRecord(
+                connector_id="native", revision="1", fingerprint="native", expires_at=expires,
+                state=native.Pending(kind="pending", settings={}),
+            ),
+        )
+        async with workspace.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await session.insert(native.SETUPS, InsertCommand(row=row))
+
+    workspace.client.portal.call(insert_native_proposal)
+    path = f"/api/admin/connector-proposals/{identifier}"
+    for method, suffix in (("GET", ""), ("POST", "/approve"), ("POST", "/cancel")):
+        response = workspace.client.request(method, path + suffix)
+        assert response.status_code == 404
+        assert response.headers["cache-control"] == "no-store"
+    assert workspace.client.portal.call(workspace.service.status_by_id, identifier) == workspace.pending
+
+
+def test_cancel_targets_the_proposal_uuid_not_the_registration_header(workspace: Workspace) -> None:
+    client = workspace.client
+    other = client.portal.call(
+        workspace.service.prepare, PrepareDownstreamSetup(
+            "https://other.example.com/mcp", "Other", uuid4(), "Other tools", "other", "/mcp/proxies/other",
+        ),
+    )
+    assert isinstance(other, PendingDownstreamSetup)
+    path = f"/api/admin/connector-proposals/{other.setup_id}"
+
+    response = client.post(f"{path}/cancel")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "needs_attention", "reason": "cancelled"}
+    assert client.get(path).json() == response.json()
+    assert client.portal.call(workspace.service.status_by_id, workspace.pending.setup_id) == workspace.pending
 
 
 def test_handoff_rejects_separate_override_write_before_discovery(workspace: Workspace) -> None:
@@ -185,7 +235,7 @@ def _prepare_update(workspace: Workspace, command: PrepareDownstreamSetup) -> tu
     pending = workspace.client.portal.call(workspace.service.prepare, command)
     assert isinstance(pending, PendingDownstreamSetup)
     assert pending.endpoint_url == "" and pending.public_path == ""
-    path = f"{_PATH}/setup/{pending.setup_id}"
+    path = f"/api/admin/connector-proposals/{pending.setup_id}"
     response = workspace.client.get(path)
     assert response.status_code == 200 and "browser-secret" not in response.text
     review = response.json()

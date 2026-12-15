@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import Depends
 from pydantic import Field
 
 from umbod.core.connectors.setup import utc_now
@@ -11,16 +11,9 @@ from umbod.core.connectors.downstream_mcp.setup import (
 )
 from umbod.core.connectors.downstream_mcp.setup.authentication import CredentialAction, SetupAuthentication
 from umbod.proxies import Model
-from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_empty_body, require_setup_access
 from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable, setup_write_unconfirmed
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
-
-DOWNSTREAM_SETUP_PREFIX = "/connectors/mcp/setup"
-router = APIRouter(
-    prefix=DOWNSTREAM_SETUP_PREFIX, tags=["downstream MCP setup"], dependencies=[Depends(require_setup_access)],
-)
-
 
 class PendingReview(Model):
     status: Literal["waiting_for_user"]
@@ -61,7 +54,7 @@ def get_downstream_setup_service(
 SetupAccess = Annotated[DownstreamSetupService, Depends(get_downstream_setup_service)]
 
 
-def _review(result: DownstreamSetupResult) -> Review:
+def review(result: DownstreamSetupResult) -> Review:
     if isinstance(result, PendingDownstreamSetup):
         return PendingReview(
             status="waiting_for_user", setup_id=result.setup_id, endpoint_url=result.endpoint_url,
@@ -80,15 +73,3 @@ def _review(result: DownstreamSetupResult) -> Review:
     if result.code == "write_unconfirmed":
         raise setup_write_unconfirmed()
     raise setup_unavailable()
-
-
-@router.get("/{setup_id}")
-async def get_downstream_setup(setup_id: str, setup: SetupAccess) -> Review:
-    return _review(await setup.browser_review(parse_setup_id(setup_id)))
-
-
-@router.post("/{setup_id}/cancel")
-async def cancel_downstream_setup(setup_id: str, request: Request, setup: SetupAccess) -> Review:
-    identifier = parse_setup_id(setup_id)
-    await require_empty_body(request)
-    return _review(await setup.cancel(identifier))

@@ -1,6 +1,3 @@
-from umbod.rest.capability_descriptions.base_reader import (
-    CompositeConnectorCapabilityBaseDescriptionReader,
-)
 from umbod.core.capabilities.descriptions.factories import (
     ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory,
 )
@@ -14,16 +11,10 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from collections.abc import AsyncIterator
 import asyncio
 from umbod.core.persistence import Database
-from typing import cast
-from uuid import UUID
 import pytest
 import pytest_asyncio
 from pydantic import ValidationError
-from umbod.core.capabilities.descriptions import CapabilityDescriptionOverrideResolver, CapabilityDescriptionTargetNotFoundError, ClearCapabilityDescriptionOverride, ConnectorCapabilityDescriptionKey, ConnectorKindMismatchError, ConnectorCapabilityDescriptionOverrideStore, OverrideRevisionConflictError, OverriddenCapabilityDescription, SetCapabilityDescriptionOverride, SystemCapabilityDescription
-from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
-from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionFound, ConnectorDefinitionStore, ConnectorIdQuery
-from umbod.core.connectors.native.registry import ConnectorRegistry, InMemoryConnectorRegistry
-from umbod.proxies import Model
+from umbod.core.capabilities.descriptions import ClearCapabilityDescriptionOverride, ConnectorCapabilityDescriptionKey, ConnectorKindMismatchError, ConnectorCapabilityDescriptionOverrideStore, OverrideRevisionConflictError, OverriddenCapabilityDescription, SetCapabilityDescriptionOverride, SystemCapabilityDescription
 
 @pytest_asyncio.fixture
 async def database() -> AsyncIterator[Database]:
@@ -101,55 +92,3 @@ async def test_store_instances_reject_stale_revision(database: Database) -> None
     await first.set(SetCapabilityDescriptionOverride(key=_key(), description='first', expected_revision=0))
     with pytest.raises(OverrideRevisionConflictError):
         await second.set(SetCapabilityDescriptionOverride(key=_key(), description='second', expected_revision=0))
-
-class _BaseReader:
-
-    async def read(self, key: ConnectorCapabilityDescriptionKey) -> str:
-        return 'system description'
-
-def _native_registry() -> ConnectorRegistry:
-    return InMemoryConnectorRegistry(
-        registrations=[{
-            'id': 'native-id',
-            'display_name': 'Native',
-            'description': 'Native connector',
-            'capability_description': 'native base',
-            'extension': {'source': 'built-in'},
-            'configuration_schema': Model,
-        }],
-        available_connector_ids=['native-id'],
-    )
-
-class _DownstreamStore:
-
-    async def get(self, query: ConnectorIdQuery) -> ConnectorDefinitionFound:
-        definition = NoAuthConnectorDefinition(connector_id='downstream-id', display_name='Downstream', capability_description='downstream base', endpoint_url='https://example.com/mcp', public_path='/mcp/proxies/downstream-id')
-        return ConnectorDefinitionFound(definition=definition)
-
-class _PortableReader:
-    async def read(self, connector_id: UUID) -> str:
-        assert connector_id == UUID("3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189")
-        return "portable base"
-
-
-@pytest.mark.asyncio
-async def test_composite_base_reader_reads_all_connector_kinds() -> None:
-    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _PortableReader())
-    assert await reader.read(_connector_key('native', 'native-id')) == 'native base'
-    assert await reader.read(_connector_key('downstream_mcp', 'downstream-id')) == 'downstream base'
-    assert await reader.read(
-        _connector_key('portable', 'portable:3dc0c2ed-e16d-4e43-b0b6-a8e01aed1189')
-    ) == 'portable base'
-
-@pytest.mark.asyncio
-async def test_composite_base_reader_rejects_missing_target() -> None:
-    reader = CompositeConnectorCapabilityBaseDescriptionReader(_native_registry(), cast(ConnectorDefinitionStore, _DownstreamStore()), _PortableReader())
-    with pytest.raises(CapabilityDescriptionTargetNotFoundError):
-        await reader.read(_connector_key('native', 'missing'))
-
-@pytest.mark.asyncio
-async def test_resolver_returns_base_for_system_and_override_when_set(store: ConnectorCapabilityDescriptionOverrideStore) -> None:
-    resolver = CapabilityDescriptionOverrideResolver(store, _BaseReader())
-    assert (await resolver.resolve(_key())).description == 'system description'
-    await store.set(SetCapabilityDescriptionOverride(key=_key(), description='custom', expected_revision=0))
-    assert (await resolver.resolve(_key())).description == 'custom'

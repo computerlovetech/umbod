@@ -39,7 +39,7 @@ from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback im
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback_app import create_personal_oauth_callback_app
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import PersonalOAuthPolicy
 from umbod.rest.authentication.csrf_middleware import RestCookieCsrfMiddleware
-from umbod.rest.capability_descriptions import router as capability_description_router
+from umbod.rest.connectors.capabilities import router as capabilities_router
 from umbod.rest.connectors import (
     downstream_mcp_router as downstream_mcp_connector_router,
     native_router as connector_router,
@@ -80,8 +80,7 @@ from umbod.rest.connectors.portable import (
 )
 from umbod.rest.connectors.portable.diagnostics import install_portable_diagnostics
 from umbod.portable_runtime import open_admin_portable_runtime
-from umbod.rest.connectors.downstream_mcp.setup_routes import router as downstream_setup_router
-from umbod.rest.connectors.native.setup_routes import router as native_setup_router
+from umbod.rest.connectors.proposals import router as proposals_router
 from umbod.rest.connectors.portable.setup_privacy import SetupPrivacyMiddleware
 from umbod.rest.connectors.portable.setup_routes import router as http_setup_router
 from umbod.rest.system.routes import health
@@ -199,7 +198,7 @@ def _mount_admin_app(
 ) -> tuple[BaseRoute, ...]:
     admin_router = APIRouter()
     admin_router.include_router(connector_router)
-    admin_router.include_router(capability_description_router)
+    admin_router.include_router(capabilities_router)
     admin_router.include_router(mcp_permission_router, prefix="/permissions")
     admin_router.include_router(group_grant_router)
     admin_router.include_router(groups_router)
@@ -210,9 +209,8 @@ def _mount_admin_app(
     admin_router.include_router(agent_behaviour_router)
     admin_router.include_router(telemetry_analytics_router)
     admin_router.include_router(oauth_router)
-    admin_router.include_router(downstream_setup_router)
+    admin_router.include_router(proposals_router)
     admin_router.include_router(http_setup_router)
-    admin_router.include_router(native_setup_router)
     admin_router.include_router(downstream_mcp_connector_router)
     admin_router.include_router(instance_configuration_router)
     admin_router.include_router(system_settings_router)
@@ -244,6 +242,7 @@ def _mount_admin_app(
         if (
             request.url.path.startswith("/api/admin/telemetry/")
             or get_route_path(request.scope) == "/permissions/group-grants"
+            or get_route_path(request.scope).endswith("/capabilities")
             or request.url.path == portable_path
             or request.url.path.startswith(f"{portable_path}/")
             or "/agent-behaviour" in request.url.path

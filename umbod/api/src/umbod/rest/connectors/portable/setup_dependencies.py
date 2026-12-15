@@ -20,14 +20,14 @@ from .request_body import read_bounded_body
 from .setup_errors import invalid_setup_request, setup_not_found, setup_unavailable
 
 
-def parse_setup_id(value: str) -> UUID:
+def parse_setup_id(setup_id: str) -> UUID:
     try:
-        setup_id = UUID(value)
+        identifier = UUID(setup_id)
     except ValueError:
         raise setup_not_found() from None
-    if str(setup_id) != value:
+    if str(identifier) != setup_id:
         raise setup_not_found()
-    return setup_id
+    return identifier
 
 
 async def require_empty_body(request: Request) -> None:
@@ -85,11 +85,7 @@ def require_setup_access(
     _require_workspace_request(request, config)
 
 
-async def require_http_setup_access(
-    settings: SystemSettingsAccess,
-    access: Annotated[None, Depends(require_setup_access)],
-) -> None:
-    del access
+async def require_http_setup_access(settings: SystemSettingsAccess) -> None:
     if not await _authoring_enabled(settings):
         raise setup_not_found()
 

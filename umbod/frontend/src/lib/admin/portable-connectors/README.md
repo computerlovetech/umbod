@@ -13,5 +13,6 @@ description: Validated catalog, configuration, HTTP authentication, publication,
 - [Setup handoff adapter](./http-setup-route.ts) — Protected same-origin requests and redacted results.
 - [Revision schemas](./domain/revision.ts) — Validates revision pairs, HTTP dependency reviews, credential-bearing apply requests, and acknowledgments.
 - [Port](./port.ts) — Operations available to the portable connector administration workspace.
-- [HTTP adapter](./http-route.ts) — Portable catalog, configuration, HTTP authentication, publication, tool settings, revision, and deletion requests through the administration transport.
+- [HTTP adapter](./http-route.ts) — Portable catalog, configuration, HTTP authentication, publication, revision, and deletion requests through the administration transport.
+- [Capability adapter](../connector-capabilities-api.ts) — Selected portable tools and descriptions with revision-aware updates.
 - [Route contract tests](./http-route.test.ts) — Endpoint paths and response validation for the portable connector adapter.

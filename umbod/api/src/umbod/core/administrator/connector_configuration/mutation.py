@@ -1,22 +1,6 @@
-from typing import Literal, Protocol
+from typing import Protocol
 
 from messaging.events import McpGroupPermissionChanged
-from umbod.core.activation.events import connector_capability_activation_changed_event
-from umbod.core.capabilities.descriptions.events import (
-    connector_capability_description_override_changed_event,
-)
-from umbod.core.invocation.events import connector_invocation_policy_changed_event
-from umbod.core.messaging.stores.event_stream import append_event_in_session
-
-from umbod.core.activation import (
-    ActivationStatus,
-    CapabilityActivationState,
-    CapabilityRef,
-)
-from umbod.core.activation.stores.service import (
-    get_status_in_session,
-    set_statuses_in_session,
-)
 from umbod.core.administrator.connector_configuration import (
     ConfigurationConflict,
     ConfigurationError,
@@ -24,29 +8,22 @@ from umbod.core.administrator.connector_configuration import (
     ConfigurationResult,
     ReadConnectorConfiguration,
     SetCapabilityActivation,
-    SetCapabilityDescription,
     SetCapabilityInvocationPolicy,
     UpdateGroupPermissions,
     UpsertConnectorConfiguration,
-    UseSystemCapabilityDescription,
-)
-from umbod.core.capabilities.descriptions.overrides import (
-    CapabilityDescriptionOverrideState,
-    ConnectorCapabilityDescriptionKey,
-    OverriddenCapabilityDescription,
-    OverrideRevisionConflictError,
-    SystemCapabilityDescription,
 )
 from umbod.core.administrator.connector_configuration.catalog import (
     ConnectorConfigurationCatalog,
 )
 from umbod.core.capabilities import CapabilityKind
-from umbod.core.invocation import (
-    ConnectorInvocationPolicyKey,
-    ConnectorInvocationPolicyRevisionConflict,
-    ConnectorInvocationPolicyUpdate,
-    compare_and_set_invocation_policies,
+from umbod.core.capabilities.descriptions.overrides import (
+    ConnectorCapabilityDescriptionKey,
+    OverrideRevisionConflictError,
 )
+from umbod.core.invocation import (
+    ConnectorInvocationPolicyRevisionConflict,
+)
+from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
@@ -56,26 +33,13 @@ from umbod.core.permissions.domain import (
 )
 from umbod.core.persistence import Database, DatabaseSession, TransactionMode
 
+from .capability_mutation import CapabilityMutation, DescriptionSessionMutation
+
 
 class ConnectorConfigurationResultReader(Protocol):
     async def read(
         self, request: ReadConnectorConfiguration
     ) -> ConfigurationResult: ...
-
-
-class DescriptionSessionMutation(Protocol):
-    async def get_in_session(
-        self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey
-    ) -> CapabilityDescriptionOverrideState: ...
-
-    async def compare_and_swap_in_session(
-        self,
-        session: DatabaseSession,
-        key: ConnectorCapabilityDescriptionKey,
-        state: str,
-        description: str,
-        expected_revision: int,
-    ) -> int: ...
 
 
 class PermissionSessionMutation(Protocol):
@@ -100,7 +64,7 @@ class CatalogAdministratorConfigurationMutation:
         self._database = database
         self._store = store
         self._reader = reader
-        self._descriptions = descriptions
+        self._capabilities = CapabilityMutation(database, descriptions)
         self._permissions = permissions
 
     async def upsert(
@@ -123,44 +87,27 @@ class CatalogAdministratorConfigurationMutation:
             async with self._database.session(
                 mode=TransactionMode.SERIALIZED_WRITE
             ) as session:
-                current_description = await self._descriptions.get_in_session(
-                    session, description_key
+                result = await self._capabilities.apply_in_session(
+                    session, description_key,
+                    tuple(op for op in request.desired_state.operations if not isinstance(op, UpdateGroupPermissions)),
+                    publish_tool_events=True,
                 )
-                description_conflict = self._description_conflict(
-                    request, current_description
-                )
-                if description_conflict is not None:
-                    return description_conflict
-                updates = self._policy_updates(request)
-                records = await compare_and_set_invocation_policies(session, updates)
-                if isinstance(records, ConnectorInvocationPolicyRevisionConflict):
+                if isinstance(result, ConfigurationRejected):
+                    return result
+                if isinstance(result, ConnectorInvocationPolicyRevisionConflict):
                     conflicts = tuple(
                         ConfigurationConflict(
                             target=f"tool/{conflict.key.operation_name}/invocation_policy",
                             expected_revision=conflict.expected_revision,
                             current_revision=conflict.current_revision,
                         )
-                        for conflict in records.conflicts
+                        for conflict in result.conflicts
                     )
-                    return self._revision_rejection("Invocation policy", conflicts)
-                for update, record in zip(updates, records, strict=True):
-                    if record.revision != update.expected_revision:
-                        await append_event_in_session(
-                            session, connector_invocation_policy_changed_event(record)
-                        )
-                await self._apply_activations(session, request)
-                await self._apply_description(
-                    session, request, description_key, current_description
-                )
+                    return self._capabilities.revision_rejection("Invocation policy", conflicts)
                 for update in self._permission_updates(request):
                     await self._apply_permissions(session, update)
         except OverrideRevisionConflictError:
-            return ConfigurationRejected(
-                error=ConfigurationError(
-                    code="revision_conflict",
-                    message="Capability description changed concurrently",
-                )
-            )
+            return self._capabilities.concurrent_description_change()
         return await self._reader.read(
             ReadConnectorConfiguration(
                 principal=request.principal, connector=request.connector
@@ -171,23 +118,6 @@ class CatalogAdministratorConfigurationMutation:
     def _duplicate_target(
         request: UpsertConnectorConfiguration,
     ) -> ConfigurationRejected | None:
-        activations = [
-            (operation.capability_kind, operation.capability_key)
-            for operation in request.desired_state.operations
-            if isinstance(operation, SetCapabilityActivation)
-        ]
-        policies = [
-            (operation.capability_kind, operation.capability_key)
-            for operation in request.desired_state.operations
-            if isinstance(operation, SetCapabilityInvocationPolicy)
-        ]
-        descriptions = [
-            operation
-            for operation in request.desired_state.operations
-            if isinstance(
-                operation, (SetCapabilityDescription, UseSystemCapabilityDescription)
-            )
-        ]
         groups = [
             operation
             for operation in request.desired_state.operations
@@ -200,10 +130,7 @@ class CatalogAdministratorConfigurationMutation:
             for capability in group.capabilities
         ]
         unique = (
-            len(activations) == len(set(activations))
-            and len(policies) == len(set(policies))
-            and len(descriptions) <= 1
-            and len(group_ids) == len(set(group_ids))
+            len(group_ids) == len(set(group_ids))
             and len(permission_targets) == len(set(permission_targets))
         )
         if unique:
@@ -279,25 +206,6 @@ class CatalogAdministratorConfigurationMutation:
             )
         )
 
-    async def _apply_activations(
-        self, session: DatabaseSession, request: UpsertConnectorConfiguration
-    ) -> None:
-        changed = tuple([
-            state
-            for state in self._activation_states(request)
-            if await get_status_in_session(session, state.ref) != state.activation_status
-        ])
-        await set_statuses_in_session(session, changed)
-        for state in changed:
-            ref = state.ref
-            await append_event_in_session(
-                session,
-                connector_capability_activation_changed_event(
-                    ref.connector_kind, ref.connector_id,
-                    ref.capability_kind, ref.capability_key,
-                ),
-            )
-
     async def _apply_permissions(
         self, session: DatabaseSession, update: UpdateGroupPermissionsRequest
     ) -> None:
@@ -353,126 +261,6 @@ class CatalogAdministratorConfigurationMutation:
                     ),
                 ).to_messaging_event(),
             )
-
-    @staticmethod
-    def _activation_states(
-        request: UpsertConnectorConfiguration,
-    ) -> tuple[CapabilityActivationState, ...]:
-        return tuple(
-            CapabilityActivationState(
-                ref=CapabilityRef(
-                    request.connector.connector_kind,
-                    request.connector.connector_id,
-                    desired.capability_kind,
-                    desired.capability_key,
-                ),
-                activation_status=ActivationStatus(desired.activation_status),
-            )
-            for desired in request.desired_state.operations
-            if isinstance(desired, SetCapabilityActivation)
-        )
-
-    @staticmethod
-    def _policy_updates(
-        request: UpsertConnectorConfiguration,
-    ) -> tuple[ConnectorInvocationPolicyUpdate, ...]:
-        return tuple(
-            ConnectorInvocationPolicyUpdate(
-                key=ConnectorInvocationPolicyKey(
-                    request.connector.connector_kind,
-                    request.connector.connector_id,
-                    desired.capability_key,
-                ),
-                mode=desired.mode,
-                expected_revision=desired.expected_revision,
-            )
-            for desired in request.desired_state.operations
-            if isinstance(desired, SetCapabilityInvocationPolicy)
-        )
-
-    @staticmethod
-    def _description_operation(
-        request: UpsertConnectorConfiguration,
-    ) -> SetCapabilityDescription | UseSystemCapabilityDescription | None:
-        return next(
-            (
-                operation
-                for operation in request.desired_state.operations
-                if isinstance(
-                    operation,
-                    (SetCapabilityDescription, UseSystemCapabilityDescription),
-                )
-            ),
-            None,
-        )
-
-    def _description_conflict(
-        self,
-        request: UpsertConnectorConfiguration,
-        current: CapabilityDescriptionOverrideState,
-    ) -> ConfigurationRejected | None:
-        desired = self._description_operation(request)
-        if desired is None or desired.expected_revision == current.revision:
-            return None
-        conflict = ConfigurationConflict(
-            target="capability_description",
-            expected_revision=desired.expected_revision,
-            current_revision=current.revision,
-        )
-        return self._revision_rejection("Capability description", (conflict,))
-
-    @staticmethod
-    def _revision_rejection(
-        label: str, conflicts: tuple[ConfigurationConflict, ...]
-    ) -> ConfigurationRejected:
-        details = ", ".join(
-            f"{conflict.target}: expected revision {conflict.expected_revision}, current revision {conflict.current_revision}"
-            for conflict in conflicts
-        )
-        return ConfigurationRejected(
-            error=ConfigurationError(
-                code="revision_conflict",
-                message=f"{label} revision conflict: {details}",
-            ),
-            conflicts=conflicts,
-        )
-
-    async def _apply_description(
-        self,
-        session: DatabaseSession,
-        request: UpsertConnectorConfiguration,
-        key: ConnectorCapabilityDescriptionKey,
-        current: CapabilityDescriptionOverrideState,
-    ) -> None:
-        desired = self._description_operation(request)
-        if desired is None:
-            return
-        already_satisfied = (
-            isinstance(desired, SetCapabilityDescription)
-            and isinstance(current, OverriddenCapabilityDescription)
-            and current.description == desired.description
-        ) or (
-            isinstance(desired, UseSystemCapabilityDescription)
-            and isinstance(current, SystemCapabilityDescription)
-        )
-        if already_satisfied:
-            return
-        state: Literal["overridden", "system"] = (
-            "overridden" if isinstance(desired, SetCapabilityDescription) else "system"
-        )
-        description = (
-            desired.description if isinstance(desired, SetCapabilityDescription) else ""
-        )
-        revision = await self._descriptions.compare_and_swap_in_session(
-            session, key, state, description, desired.expected_revision
-        )
-        await append_event_in_session(
-            session,
-            connector_capability_description_override_changed_event(
-                key.kind, key.connector_id,
-                "set" if state == "overridden" else "clear", revision,
-            ),
-        )
 
     def _permission_updates(
         self, request: UpsertConnectorConfiguration

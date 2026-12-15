@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import JsonValue
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.capability_operations import activate
 from tests.support.connector_plugins import TestConnectorPlugin
 from umbod.config import AppConfig
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
@@ -100,9 +101,9 @@ def provisioned_connector(grant_client: TestClient) -> str:
         f"{connector}/configuration", headers=_ADMIN, json=configuration
     ).is_success
     assert grant_client.put(f"{connector}/publication", headers=_ADMIN).is_success
-    activation = {"tools": [{"tool_id": "echo", "activation_status": "enabled"}]}
-    assert grant_client.put(
-        f"{connector}/tools/activation", headers=_ADMIN, json=activation
+    activation = {"operations": [activate("tool", "echo", "enabled")]}
+    assert grant_client.patch(
+        "/api/admin/connectors/native/test/capabilities?include=tools", headers=_ADMIN, json=activation
     ).is_success
     return "test"
 

@@ -60,19 +60,19 @@ def test_connector_list_shows_unconfigured_status_and_no_publication_actions(
 def test_capability_description_override_changes_emit_sanitized_durable_events(
     client: TestClient,
 ) -> None:
-    set_response = client.put(
-        "/api/admin/connector-capability-descriptions/native/test",
-        json={
-            "action": "set",
+    set_response = client.patch(
+        "/api/admin/connectors/native/test/capabilities?include=description",
+        json={"operations": [{
+            "operation": "set_capability_description",
             "description": "Find deliberately renamed test capabilities",
             "expected_revision": 0,
-        },
+        }]},
     )
 
     assert set_response.status_code == 200
-    clear_response = client.put(
-        "/api/admin/connector-capability-descriptions/native/test",
-        json={"action": "clear", "expected_revision": 1},
+    clear_response = client.patch(
+        "/api/admin/connectors/native/test/capabilities?include=description",
+        json={"operations": [{"operation": "use_system_capability_description", "expected_revision": 1}]},
     )
     assert clear_response.status_code == 200
     events_response = client.get(

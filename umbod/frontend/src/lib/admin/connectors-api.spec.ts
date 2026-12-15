@@ -1,14 +1,12 @@
 import { InMemoryPublicConfigurationProvider } from './infrastructure/public-configuration';
 import { describe, expect, test, vi } from 'vitest';
-import { parseJsonText } from './infrastructure/fetch.test-support';
 import { browserTransport, type Transport, type TransportRequest } from './infrastructure/transport';
-import { connectorApiResponseSchema, connectorDetailApiResponseSchema } from './connectors';
+import { connectorApiResponseSchema } from './connectors';
 import {
   checkConnectorConfiguration,
   ConnectorsApi,
   publishConnector,
-  saveConnectorConfiguration,
-  saveToolActivations
+  saveConnectorConfiguration
 } from './connectors-api';
 
 function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
@@ -34,8 +32,8 @@ function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
   });
 }
 
-describe('connector list and detail schemas', () => {
-  test('parse distinct strict contracts and retain detail tools', () => {
+describe('connector list schema', () => {
+  test('rejects detail fields in list summaries', () => {
     const summary = {
       id: 'test', display_name: 'Test', description: 'Test connector', extension: { source: 'built-in' },
       publication_status: 'draft', available_actions: ['publish']
@@ -51,8 +49,6 @@ describe('connector list and detail schemas', () => {
     };
     expect(connectorApiResponseSchema.parse({ connectors: [summary] }).connectors[0]).toEqual(summary);
     expect(connectorApiResponseSchema.safeParse({ connectors: [detail] }).success).toBe(false);
-    expect(connectorDetailApiResponseSchema.parse(detail)).toEqual(detail);
-    expect(connectorDetailApiResponseSchema.safeParse({ ...detail, tools: [{ ...detail.tools[0], unexpected: true }] }).success).toBe(false);
   });
 
   test('rejects malformed summaries without guaranteed publication fields', () => {
@@ -68,13 +64,6 @@ describe('ConnectorsApi route contracts', () => {
 
     expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/connectors/catalog' });
     expect(calls[0].outputSchema).toBeDefined();
-  });
-
-  test('connectors.get encodes the connector id in the path', async (): Promise<void> => {
-    const { transport, calls } = recordingTransport();
-    await new ConnectorsApi(transport).connectors.get('a b');
-
-    expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/connectors/catalog/a%20b' });
   });
 
   test('connectors.checkConfiguration POSTs with input and output validation', async (): Promise<void> => {
@@ -110,27 +99,6 @@ describe('ConnectorsApi route contracts', () => {
     expect(calls[0]).toMatchObject({ method: 'PUT', path: '/admin/connectors/catalog/c1/publication' });
     expect(calls[1]).toMatchObject({ method: 'DELETE', path: '/admin/connectors/catalog/c1/publication' });
   });
-
-  test('tools.saveActivations PUTs the activation collection with input and output schemas', async (): Promise<void> => {
-    const { transport, calls } = recordingTransport();
-    await new ConnectorsApi(transport).tools.saveActivations('c1', [
-      { toolId: 'op.run', activationStatus: 'enabled', invocationMode: 'ask', expectedPolicyRevision: 2 },
-      { toolId: 'op.read', invocationMode: 'direct', expectedPolicyRevision: 0 }
-    ]);
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
-      method: 'PUT',
-      path: '/admin/connectors/catalog/c1/tools/activation',
-      body: { tools: [
-        { tool_id: 'op.run', activation_status: 'enabled', invocation_mode: 'ask', expected_policy_revision: 2 },
-        { tool_id: 'op.read', invocation_mode: 'direct', expected_policy_revision: 0 }
-      ] }
-    });
-    expect(calls[0].path).not.toContain('invocation-policy');
-    expect(calls[0].inputSchema).toBeDefined();
-    expect(calls[0].outputSchema).toBeDefined();
-  });
 });
 
 describe('publishConnector', () => {
@@ -146,36 +114,6 @@ describe('publishConnector', () => {
     const result = await publishConnector(apiFromFetch(fetch), 'c1');
 
     expect(result).toEqual({ status: 'failed', errorMessage: 'already published' });
-  });
-});
-
-describe('saveToolActivations', () => {
-  test('sends all desired states in one batch request', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>(async () => jsonResponse({
-      connector_id: 'c1',
-      tools: [
-        { tool_id: 'first', activation_status: 'enabled', invocation_mode: 'ask', policy_revision: 1 },
-        { tool_id: 'second', activation_status: 'disabled', invocation_mode: 'direct', policy_revision: 0 }
-      ]
-    }));
-    const result = await saveToolActivations(apiFromFetch(fetch), {
-      connectorId: 'c1',
-      activations: [
-        { operationName: 'first', activationStatus: 'enabled' },
-        { operationName: 'second', activationStatus: 'disabled' }
-      ]
-    });
-
-    expect(result).toEqual({ status: 'saved', connectorId: 'c1' });
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0][0]).toContain('/admin/connectors/catalog/c1/tools/activation');
-    expect(parseJsonText(fetch.mock.calls[0][1]?.body)).toEqual({
-      tools: [
-        { tool_id: 'first', activation_status: 'enabled' },
-        { tool_id: 'second', activation_status: 'disabled' }
-      ]
-    });
-    expect(fetch.mock.calls[0][0]).not.toContain('invocation-policy');
   });
 });
 

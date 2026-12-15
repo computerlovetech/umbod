@@ -63,7 +63,7 @@ def test_creation_without_probe_returns_unpublished_unknown_and_no_credentials(c
     assert body["credential_configured"] is False
     assert body["publication_status"] == "unpublished"
     assert body["health"]["status"] == "unknown"
-    assert client.get(f'/api/admin/connectors/mcp/{body["connector_id"]}/tools').json()["tools"] == []
+    assert client.get(f'/api/admin/connectors/downstream_mcp/{body["connector_id"]}/capabilities?include=tools').json()["tools"] == []
     assert client.get("/api/admin/connectors/mcp").json()["connectors"][0]["authorization_mode"] == "personal"
 
 

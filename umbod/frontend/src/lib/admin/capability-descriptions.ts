@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const connectorKindSchema = z.enum(['native', 'downstream_mcp', 'portable']);
+export const connectorKindSchema = z.enum(['native', 'downstream_mcp', 'portable']);
 export const capabilityDescriptionSchema = z.string().trim().min(1).max(300).refine((value) => !/\p{Cc}/u.test(value), 'Control characters are not allowed');
 const revisionSchema = z.number().int().nonnegative();
 export const capabilityDescriptionOverrideSchema = z.discriminatedUnion('state', [
@@ -14,8 +14,6 @@ export const capabilityDescriptionResponseSchema = z.object({
   effective_description: capabilityDescriptionSchema,
   override: capabilityDescriptionOverrideSchema
 }).strict();
-export const setCapabilityDescriptionRequestSchema = z.object({ action: z.literal('set'), description: capabilityDescriptionSchema, expected_revision: revisionSchema }).strict();
-export const clearCapabilityDescriptionRequestSchema = z.object({ action: z.literal('clear'), expected_revision: revisionSchema }).strict();
 export const revisionConflictEnvelopeSchema = z.object({ detail: z.object({ code: z.literal('capability_description_revision_conflict'), current: capabilityDescriptionResponseSchema }).strict() }).strict();
 
 export type ConnectorKind = z.infer<typeof connectorKindSchema>;

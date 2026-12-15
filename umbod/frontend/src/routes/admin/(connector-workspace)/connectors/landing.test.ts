@@ -16,11 +16,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: () => ({
   connectors: {
-    connectors: { list: api.native, get: api.getNative, getConfiguration: vi.fn() },
-    tools: { listActivations: vi.fn() },
-    prompts: { list: vi.fn() },
-    resources: { list: vi.fn() }
+    connectors: { list: api.native, getConfiguration: vi.fn() }
   },
+  capabilities: { get: api.getNative },
   downstreamMcpConnectors: { list: api.mcp },
   portableConnectors: { list: async (): Promise<PortableConnectorList> => api.portable() ?? { connectors: [] } }
 }) }));
@@ -58,7 +56,7 @@ describe('connector workspace landing', () => {
 
     await expect(loadLanding()).resolves.toMatchObject({ selectedConnectorId: 'alpaca', selectedDetailFailed: true });
     await expect(loadLanding('?connector=zebra')).resolves.toMatchObject({ selectedConnectorId: 'zebra', selectedDetailFailed: true });
-    expect(api.getNative.mock.calls).toEqual([['alpaca'], ['zebra']]);
+    expect(api.getNative.mock.calls).toEqual([['native', 'alpaca', ['tools', 'prompts', 'resources']], ['native', 'zebra', ['tools', 'prompts', 'resources']]]);
   });
 
   test('keeps native setup on the native route even when the first visible connector is MCP', async (): Promise<void> => {

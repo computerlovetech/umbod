@@ -195,7 +195,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'SQLiteConnectorDefinitionStore',
         'create_downstream_mcp_stores',
         'create_group_permission_store',
-        'DatabaseConnectorToolConfigurationMutationAdapter',
+        'CapabilityMutation',
         'FastMCPDownstreamClientFactory',
         'InMemoryNamespace',
         'InMemoryContent',

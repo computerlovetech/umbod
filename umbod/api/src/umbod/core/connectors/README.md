@@ -7,6 +7,7 @@ description: Native, portable and downstream MCP connector coordination.
 # Shared execution
 
 - [HTTP authorization](./http_authorization.py) — Trusted anonymous and bearer values, strict token grammar, and outbound Authorization header application.
+- [Proposal identity](./proposals.py) — Resolves a proposal ID to exactly one connector kind without loading settings.
 - [Setup](./setup.py) — Common review lifetime, receipt and safe failure types.
 - [Downstream setup records](./downstream_setup_schema.py) — Stored downstream reviews and cross-kind key lookups.
 - [Native setup records](./native_setup_schema.py) — Durable pending proposals, closed reviews and saved revisions.

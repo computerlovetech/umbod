@@ -1,3 +1,4 @@
+from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.support.native_tool_states import enabled_native_tool_states, native_tool_options
 import json
@@ -71,12 +72,8 @@ def _prepare_http(client: TestClient, publish_alpha: bool) -> None:
         }}).raise_for_status()
         if connector_id != "alpha" or publish_alpha:
             client.put(url + "/publication").raise_for_status()
-        client.put(url + "/tools/activation", json={"tools": [{
-            "tool_id": "echo", "activation_status": "enabled",
-        }]}).raise_for_status()
-    client.put("/api/admin/connectors/catalog/healthy/prompts/activation", json={"prompts": [{
-        "prompt_id": "test_prompt", "activation_status": "enabled",
-    }]}).raise_for_status()
+        client.patch(f"/api/admin/connectors/native/{connector_id}/capabilities?include=tools", json={"operations": [activate("tool", "echo", "enabled")]}).raise_for_status()
+    client.patch("/api/admin/connectors/native/healthy/capabilities?include=prompts", json={"operations": [activate("prompt", "test_prompt", "enabled")]}).raise_for_status()
     register_group(client, "umbod-admins")
     patch_connector_grants(client, "umbod-admins", {"capabilities": [
         {"connector_id": connector_id, "capability_kind": "tool", "capability_key": "echo", "permission_status": "enabled"}

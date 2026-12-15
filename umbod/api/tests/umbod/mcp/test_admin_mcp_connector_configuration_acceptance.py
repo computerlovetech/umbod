@@ -1,3 +1,4 @@
+from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_grant_http import patch_connector_grants_async
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
@@ -219,18 +220,12 @@ async def create_inventory(
     )
     assert response.status_code == 201, response.text
     connector = ConnectorReference("downstream_mcp", response.json()["connector_id"])
-    activation = await admin.put(
-        f"/api/admin/connectors/mcp/{connector.connector_id}/tools/activation",
-        json={
-            "tools": [
-                {
-                    "tool_id": "listItems",
-                    "activation_status": "enabled",
-                    "invocation_mode": mode,
-                    "expected_policy_revision": 0,
-                }
-            ]
-        },
+    activation = await admin.patch(
+        f"/api/admin/connectors/downstream_mcp/{connector.connector_id}/capabilities?include=tools",
+        json={"operations": [
+            activate("tool", "listItems", "enabled"),
+            invocation_policy("listItems", mode, 0),
+        ]},
     )
     assert activation.status_code == 200
     return connector
@@ -238,9 +233,9 @@ async def create_inventory(
 
 async def prepare_connector(admin: httpx2.AsyncClient) -> ConnectorReference:
     connector = await create_inventory(admin, "inventory", "ask")
-    description = await admin.put(
-        f"/api/admin/connector-capability-descriptions/downstream_mcp/{connector.connector_id}",
-        json={"action": "set", "description": "Custom inventory", "expected_revision": 0},
+    description = await admin.patch(
+        f"/api/admin/connectors/downstream_mcp/{connector.connector_id}/capabilities?include=description",
+        json={"operations": [{"operation": "set_capability_description", "description": "Custom inventory", "expected_revision": 0}]},
     )
     assert description.status_code == 200
     assert (await admin.post("/api/admin/groups", json={"group_id": "engineering"})).status_code == 204
@@ -915,8 +910,8 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
     )
     desired_state = {
         "operations": [
-            {"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": "listItems", "activation_status": "disabled"},
-            {"operation": "set_capability_invocation_policy", "capability_kind": "tool", "capability_key": "listItems", "mode": "direct", "expected_revision": 1},
+            activate("tool", "listItems", "disabled"),
+            invocation_policy("listItems", "direct", 1),
             {"operation": "set_capability_description", "description": "Combined inventory description", "expected_revision": 1},
             {
                 "operation": "update_group_permissions",
@@ -986,8 +981,8 @@ async def test_combined_stale_request_rolls_back_every_configuration_dimension(
     rejected = await configuration.upsert_raw(
         {
             "operations": [
-                {"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": "listItems", "activation_status": "disabled"},
-                {"operation": "set_capability_invocation_policy", "capability_kind": "tool", "capability_key": "listItems", "mode": "direct", "expected_revision": 0},
+                activate("tool", "listItems", "disabled"),
+                invocation_policy("listItems", "direct", 0),
                 {"operation": "set_capability_description", "description": "Must not persist", "expected_revision": 1},
                 {
                     "operation": "update_group_permissions",

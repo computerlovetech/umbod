@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { connectorToolActivationBatchRequestSchema, connectorToolActivationBatchResponseSchema } from '../../connectors.js';
 import { invocationPolicyModeSchema } from '../../invocation-policy.js';
 
 const portableConnectorSummarySchema = z.object({
@@ -33,18 +32,6 @@ export const portableConfigurationInputSchema = z.strictObject({
   configuration: z.record(z.string(), z.string())
 });
 
-export const portableConnectorToolsSchema = z.discriminatedUnion('status', [
-  z.object({
-    status: z.literal('available'),
-    tools: z.array(z.object({
-      operation_name: z.string(),
-      description: z.string(),
-      input_schema: z.record(z.string(), z.json())
-    }))
-  }),
-  z.object({ status: z.literal('unavailable') })
-]);
-
 const portableRuntimeDiagnosticSchema = z.enum([
   'ready', 'not_configured', 'missing_http_authentication', 'unchecked', 'rejected', 'unsupported_deployment', 'unsupported_inventory',
   'pinned_source_unavailable', 'temporarily_unavailable', 'preparation_failed'
@@ -69,14 +56,8 @@ export const portableConnectorRuntimeSchema = z.object({
   }))
 });
 
-export const portableToolActivationBatchRequestSchema = connectorToolActivationBatchRequestSchema;
-export const portableToolActivationBatchResponseSchema = connectorToolActivationBatchResponseSchema.extend({ connector_id: z.uuid() });
-
 export type PortableRuntimeDiagnostic = z.infer<typeof portableRuntimeDiagnosticSchema>;
-export type PortableToolActivationBatchRequest = z.infer<typeof portableToolActivationBatchRequestSchema>;
-export type PortableToolActivationBatchResponse = z.infer<typeof portableToolActivationBatchResponseSchema>;
 export type PortableConnectorRuntime = z.infer<typeof portableConnectorRuntimeSchema>;
-export type PortableConnectorTools = z.infer<typeof portableConnectorToolsSchema>;
 export type PortableConnectorSummary = z.infer<typeof portableConnectorSummarySchema>;
 export type PortableConnectorList = z.infer<typeof portableConnectorListSchema>;
 export type PortableConnectorField = z.infer<typeof portableConnectorFieldSchema>;

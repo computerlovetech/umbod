@@ -1,4 +1,4 @@
-import type { InvocationPolicyBatchUpdateRequest, InvocationPolicyConflict, InvocationPolicyMode, InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
+import type { InvocationPolicyChanges, InvocationPolicyConflict, InvocationPolicyMode, InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
 
 type PoliciesByTool = Record<string, InvocationPolicyTool>;
 
@@ -11,7 +11,7 @@ export class InvocationPolicyDraftState {
   #drafts = $state.raw<PoliciesByTool>({});
   #conflicts = $state.raw<string[]>([]);
 
-  changes: InvocationPolicyBatchUpdateRequest['tools'] = $derived.by(() =>
+  changes: InvocationPolicyChanges = $derived.by(() =>
     Object.values(this.#drafts).flatMap((draft) => {
       const persisted = this.#persisted[draft.tool_id];
       return persisted && persisted.mode !== draft.mode
@@ -19,7 +19,7 @@ export class InvocationPolicyDraftState {
         : [];
     })
   );
-  requestJson = $derived(JSON.stringify({ tools: this.changes }));
+  requestJson = $derived(JSON.stringify(this.changes));
 
   constructor(policies: InvocationPolicyTool[] = [], private readonly canEdit: () => boolean = () => true) {
     this.replace(policies);

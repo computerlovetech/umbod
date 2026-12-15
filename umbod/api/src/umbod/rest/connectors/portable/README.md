@@ -1,13 +1,13 @@
 ---
 type: Software Module
 title: Portable connector administration REST
-description: Administrator inventory, configuration checks, publication, revision review and application, activation, invocation policy, and runtime diagnostics.
+description: Administrator inventory, configuration checks, publication, revision review and application, and runtime diagnostics.
 ---
 
 # REST interface
 
-- [Canonical routes](./routes.py) — Manages connector configuration and HTTP authentication, revision dependency review and application, publication, and tool activation.
-- [Setup handoff routes](./setup_routes.py) — Reviews, approves, or cancels connector setup and handles explicit publication against the reviewed revision.
+- [Canonical routes](./routes.py) — Manages connector configuration and HTTP authentication, revision dependency review and application and publication.
+- [Setup handoff routes](./setup_routes.py) — Maps portable reviews, validates approvals and handles explicit publication against the reviewed revision.
 
 # Files
 - [dependencies.py](./dependencies.py) — Resolves administrator identity and injects request-scoped stores into shared portable administration.

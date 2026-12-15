@@ -6,18 +6,21 @@ from uuid import UUID
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.support.capability_operations import activate, invocation_policy
 from tests.support.activation import InMemoryActivationStore
-from umbod.core.activation.catalog import KeySetActivationCatalog
-from umbod.core.activation.service import CapabilityActivationService, InMemoryActivationNotifier
+from umbod.core.activation import ActivationStatus, CapabilityRef
+from umbod.rest.connectors.dependencies import get_capability_activation_store
 from umbod.core.capabilities.descriptions import (
     ConnectorCapabilityDescriptionKey,
     ConnectorCapabilityDescriptionOverrideStore,
     OverriddenCapabilityDescription,
     SetCapabilityDescriptionOverride,
 )
-from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
+from umbod.core.connectors.downstream_mcp.models import (
+    DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredServerIcon,
+)
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, DownstreamConnectorValidationFailed, DownstreamConnectorValidationResult, DownstreamConnectorValidationSucceeded, ProbeCapabilities, ProbeFailed, ScriptedDownstreamMcpProbe
-from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe, get_downstream_tool_activation_port
+from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from umbod.core.permissions.domain import GroupPermissionSet
 from umbod.core.permissions.ports import GroupPermissionStore
 from umbod.rest.connectors.downstream_mcp.routes import get_capability_description_override_store
@@ -63,7 +66,7 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     assert '/connectors/mcp/{connector_id}/discovery' not in paths
     assert '/connectors/mcp/{connector_id}/oauth/authorization' not in paths
     assert '/oauth/downstream-mcp/callback' not in paths
-    assert set(paths['/connectors/mcp/{connector_id}/tools/activation']) == {'get', 'put'}
+    assert '/connectors/mcp/{connector_id}/tools/activation' not in paths
     assert '/connectors/mcp/{connector_id}/tools/{tool_id}/activation' not in paths
     assert '/connectors/mcp/{connector_id}/tools/invocation-policy' not in paths
 
@@ -72,7 +75,7 @@ async def test_new_connector_immediately_exposes_probed_catalog() -> None:
     client = _client()
     created = client.post('/api/admin/connectors/mcp', json=_payload())
     connector_id = created.json()['connector_id']
-    response = client.get(f'/api/admin/connectors/mcp/{connector_id}/tools')
+    response = client.get(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools')
     assert response.status_code == 200
     assert response.json()['discovered_at'] is not None
     assert response.json()['tools'] == []
@@ -95,7 +98,7 @@ async def test_list_and_detail_discriminate_system_and_overridden_capability_des
     connector_id = created.json()['connector_id']
     system_detail = client.get(f'/api/admin/connectors/mcp/{connector_id}').json()
     assert system_detail['capability_description_override'] == {'state': 'system', 'revision': 0}
-    override_response = client.put(f'/api/admin/connector-capability-descriptions/downstream_mcp/{connector_id}', json={'action': 'set', 'description': 'Custom downstream capability', 'expected_revision': 0})
+    override_response = client.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=description', json={'operations': [{'operation': 'set_capability_description', 'description': 'Custom downstream capability', 'expected_revision': 0}]})
     assert override_response.status_code == 200
     expected_override = {'state': 'overridden', 'description': 'Custom downstream capability', 'revision': 1}
     detail = client.get(f'/api/admin/connectors/mcp/{connector_id}').json()
@@ -112,10 +115,10 @@ def test_delete_with_permission_grants_preserves_connector_and_override() -> Non
     assert created.status_code == 201
     connector_id = created.json()['connector_id']
     connector_path = f'/api/admin/connectors/mcp/{connector_id}'
-    override_path = f'/api/admin/connector-capability-descriptions/downstream_mcp/{connector_id}'
-    assert client.put(override_path, json={
-        'action': 'set', 'description': 'Keep this override', 'expected_revision': 0,
-    }).status_code == 200
+    override_path = f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=description'
+    assert client.patch(override_path, json={'operations': [{
+        'operation': 'set_capability_description', 'description': 'Keep this override', 'expected_revision': 0,
+    }]}).status_code == 200
     permissions = AsyncMock(spec=GroupPermissionStore)
     permissions.list_all_group_permissions.return_value = (
         GroupPermissionSet('operators', (connector_id,), ()),
@@ -334,16 +337,59 @@ async def test_connector_lists_discovered_tools_with_persisted_activation_status
     client = _client(capabilities=DiscoveredCapabilities(tools=(DiscoveredCapabilityTool(name='echo', title='Echo', description='Echoes the supplied message', input_schema={'type': 'object'}),)))
     created = client.post('/api/admin/connectors/mcp', json=_payload())
     connector_id = created.json()['connector_id']
-    activation = client.put(f'/api/admin/connectors/mcp/{connector_id}/tools/activation', json={'tools': [{'tool_id': 'echo', 'activation_status': 'enabled'}]})
-    response = client.get(f'/api/admin/connectors/mcp/{connector_id}/tools')
+    activation = client.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", "echo", "enabled")]})
+    response = client.get(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools')
     assert activation.status_code == 200
-    assert activation.json() == {'connector_id': connector_id, 'tools': [{'tool_id': 'echo', 'activation_status': 'enabled', 'invocation_mode': 'direct', 'policy_revision': 0}]}
+    assert activation.json() == response.json()
+    assert activation.json()['connector_kind'] == 'downstream_mcp'
+    assert activation.json()['connector_id'] == connector_id
+    assert activation.json()['tools_status'] == 'available'
+    assert activation.json()['tools'] == [{
+        'name': 'echo', 'title': 'Echo', 'description': 'Echoes the supplied message',
+        'input_schema': {'type': 'object'}, 'output_schema': None,
+        'activation_status': 'enabled', 'invocation_mode': 'direct', 'policy_revision': 0,
+    }]
     assert response.status_code == 200
     assert response.json()['tools'][0]['activation_status'] == 'enabled'
-    rejected = client.put(f'/api/admin/connectors/mcp/{connector_id}/tools/activation', json={'tools': [{'tool_id': 'echo', 'activation_status': 'disabled'}, {'tool_id': 'missing', 'activation_status': 'enabled'}]})
-    retained = client.get(f'/api/admin/connectors/mcp/{connector_id}/tools')
+    rejected = client.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", "echo", "disabled"), activate("tool", "missing", "enabled")]})
+    retained = client.get(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools')
     assert rejected.status_code == 404
     assert retained.json()['tools'][0]['activation_status'] == 'enabled'
+
+def test_downstream_mixed_capabilities_preserve_schemas_and_reject_unknown_targets_atomically() -> None:
+    schema = {"type": "object", "properties": {"message": {"type": "string"}}}
+    client = _client(capabilities=DiscoveredCapabilities(
+        tools=(DiscoveredCapabilityTool(
+            name="echo", title="Echo", description="Reply", input_schema={"type": "object"}, output_schema=schema,
+        ),),
+        prompts=(DiscoveredPrompt(name="echo", title="Echo", description="Repeat"),),
+        resources=(DiscoveredResource(name="Guide", title="Guide", description="Guide", uri="kb://guide"),),
+        resource_templates=(DiscoveredResourceTemplate(
+            name="Page", title="Page", description="Page", uri_template="kb://page/{id}",
+        ),),
+    ))
+    connector_id = client.post("/api/admin/connectors/mcp", json=_payload()).json()["connector_id"]
+    path = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
+    response = client.patch(path, json={"operations": [
+        activate("tool", "echo", "enabled"), activate("prompt", "echo", "enabled"),
+        activate("resource", "kb://guide", "enabled"), activate("resource_template", "kb://page/{id}", "enabled"),
+    ]})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tools"][0]["output_schema"] == schema
+    assert body["tools"][0]["activation_status"] == "enabled"
+    assert body["prompts"] == [{"name": "echo", "description": "Repeat", "arguments": [], "activation_status": "enabled"}]
+    assert {(item["kind"], item["uri"], item["activation_status"]) for item in body["resources"]} == {
+        ("resource", "kb://guide", "enabled"), ("resource_template", "kb://page/{id}", "enabled"),
+    }
+    rejected = client.patch(path + "?include=description", json={"operations": [
+        activate("prompt", "echo", "disabled"), invocation_policy("echo", "ask", 0),
+        activate("resource", "kb://page/{id}", "disabled"),
+    ]})
+    assert rejected.status_code == 404
+    assert rejected.json() == {"detail": {"code": "capability_not_found"}}
+    assert client.get(path).json() == body
+
 
 def _downstream_client_with_tool(
     server_icons: tuple[DiscoveredServerIcon, ...] = (),
@@ -355,61 +401,60 @@ def _downstream_client_with_tool(
     connector_id = client.post('/api/admin/connectors/mcp', json=_payload()).json()['connector_id']
     return (client, connector_id)
 
-def test_downstream_activation_read_excludes_tools_outside_selected_catalog() -> None:
+@pytest.mark.asyncio
+async def test_downstream_activation_read_excludes_tools_outside_selected_catalog() -> None:
     client, connector_id = _downstream_client_with_tool()
     store = InMemoryActivationStore()
-    newer_catalog = KeySetActivationCatalog(store, 'downstream_mcp', {connector_id: {'tool': ('new-tool', 'echo')}})
-
-    def activation_override() -> CapabilityActivationService:
-        return CapabilityActivationService(newer_catalog, store, InMemoryActivationNotifier())
+    for name in ('new-tool', 'echo'):
+        await store.set_status(CapabilityRef('downstream_mcp', connector_id, 'tool', name), ActivationStatus.ENABLED)
 
     admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
-    admin_app.dependency_overrides[get_downstream_tool_activation_port] = activation_override
+    admin_app.dependency_overrides[get_capability_activation_store] = lambda: store
 
-    response = client.get(f'/api/admin/connectors/mcp/{connector_id}/tools/activation')
+    response = client.get(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools')
 
     assert response.status_code == 200
-    assert [tool['tool_id'] for tool in response.json()['tools']] == ['echo']
+    assert [(tool['name'], tool['activation_status']) for tool in response.json()['tools']] == [('echo', 'enabled')]
 
 
 @pytest.mark.asyncio
 async def test_downstream_activation_route_supports_partial_combined_and_revision_updates() -> None:
     (client, connector_id) = _downstream_client_with_tool()
-    path = f'/api/admin/connectors/mcp/{connector_id}/tools/activation'
-    policy_only = client.put(path, json={'tools': [{'tool_id': 'echo', 'invocation_mode': 'ask', 'expected_policy_revision': 0}]})
-    activation_only = client.put(path, json={'tools': [{'tool_id': 'echo', 'activation_status': 'enabled'}]})
-    combined = client.put(path, json={'tools': [{'tool_id': 'echo', 'activation_status': 'disabled', 'invocation_mode': 'direct', 'expected_policy_revision': 1}]})
-    assert policy_only.json()['tools'] == [{'tool_id': 'echo', 'activation_status': 'disabled', 'invocation_mode': 'ask', 'policy_revision': 1}]
-    assert activation_only.json()['tools'] == [{'tool_id': 'echo', 'activation_status': 'enabled', 'invocation_mode': 'ask', 'policy_revision': 1}]
-    assert combined.json()['tools'] == [{'tool_id': 'echo', 'activation_status': 'disabled', 'invocation_mode': 'direct', 'policy_revision': 2}]
+    path = f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools'
+    policy_only = client.patch(path, json={"operations": [invocation_policy("echo", "ask", 0)]})
+    activation_only = client.patch(path, json={"operations": [activate("tool", "echo", "enabled")]})
+    combined = client.patch(path, json={"operations": [activate("tool", "echo", "disabled"), invocation_policy("echo", "direct", 1)]})
+    tool = {
+        "name": "echo", "title": "Echo", "description": "Echo", "input_schema": {"type": "object"}, "output_schema": None,
+    }
+    assert policy_only.json()["tools"] == [{**tool, "activation_status": "disabled", "invocation_mode": "ask", "policy_revision": 1}]
+    assert activation_only.json()["tools"] == [{**tool, "activation_status": "enabled", "invocation_mode": "ask", "policy_revision": 1}]
+    assert combined.json()["tools"] == [{**tool, "activation_status": "disabled", "invocation_mode": "direct", "policy_revision": 2}]
 
 @pytest.mark.asyncio
 async def test_downstream_activation_route_handles_noop_conflict_and_unknown_atomically() -> None:
     (client, connector_id) = _downstream_client_with_tool()
-    path = f'/api/admin/connectors/mcp/{connector_id}/tools/activation'
-    direct = client.put(path, json={'tools': [{'tool_id': 'echo', 'invocation_mode': 'direct', 'expected_policy_revision': 0}]})
-    stale = client.put(path, json={'tools': [{'tool_id': 'echo', 'invocation_mode': 'ask', 'expected_policy_revision': 1}]})
-    unknown = client.put(path, json={'tools': [{'tool_id': 'echo', 'activation_status': 'enabled'}, {'tool_id': 'missing', 'invocation_mode': 'ask', 'expected_policy_revision': 0}]})
+    path = f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools'
+    direct = client.patch(path, json={"operations": [invocation_policy("echo", "direct", 0)]})
+    stale = client.patch(path, json={"operations": [invocation_policy("echo", "ask", 1)]})
+    unknown = client.patch(path, json={"operations": [activate("tool", "echo", "enabled"), invocation_policy("missing", "ask", 0)]})
     assert direct.json()['tools'][0]['policy_revision'] == 0
     assert stale.status_code == 409
     assert stale.json() == {'code': 'invocation_policy_revision_conflict', 'conflicts': [{'tool_id': 'echo', 'expected_revision': 1, 'current_mode': 'direct', 'current_revision': 0}]}
     assert unknown.status_code == 404
-    assert unknown.json() == {'detail': {
-        'code': 'tool_not_found',
-        'message': 'Downstream MCP tool not found.',
-        'phase': 'connector',
-        'retryable': False,
-        'context': {'connector_id': connector_id, 'downstream_name': 'missing'},
-    }}
-    assert client.get(path).json()['tools'][0] == {'tool_id': 'echo', 'activation_status': 'disabled', 'invocation_mode': 'direct', 'policy_revision': 0}
+    assert unknown.json() == {"detail": {"code": "capability_not_found"}}
+    assert client.get(path).json()['tools'][0] == {'name': 'echo', 'title': 'Echo', 'description': 'Echo', 'input_schema': {'type': 'object'}, 'output_schema': None, 'activation_status': 'disabled', 'invocation_mode': 'direct', 'policy_revision': 0}
 
-@pytest.mark.parametrize('item', [{'tool_id': 'echo'}, {'tool_id': 'echo', 'invocation_mode': 'ask'}, {'tool_id': 'echo', 'expected_policy_revision': 0}, {'tool_id': 'echo', 'invocation_mode': 'ask', 'expected_policy_revision': -1}])
+@pytest.mark.parametrize("item", [
+    {"operation": "set_capability_invocation_policy", "capability_kind": "tool", "capability_key": "echo", **fields}
+    for fields in ({}, {"mode": "ask"}, {"expected_revision": 0}, {"mode": "ask", "expected_revision": -1})
+])
 @pytest.mark.asyncio
 async def test_downstream_activation_route_rejects_malformed_partial_items(item: dict[str, Any]) -> None:
     (client, connector_id) = _downstream_client_with_tool()
-    path = f'/api/admin/connectors/mcp/{connector_id}/tools/activation'
-    response = client.put(path, json={'tools': [item]})
-    duplicate = client.put(path, json={'tools': [{'tool_id': 'echo', 'activation_status': 'enabled'}, {'tool_id': 'echo', 'activation_status': 'disabled'}]})
+    path = f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools'
+    response = client.patch(path, json={"operations": [item]})
+    duplicate = client.patch(path, json={"operations": [activate("tool", "echo", "enabled"), activate("tool", "echo", "disabled")]})
     assert response.status_code == 422
     assert duplicate.status_code == 422
 
@@ -418,7 +463,7 @@ async def test_published_downstream_connector_appears_in_assignable_permission_t
     icon_url = 'https://example.test/icon.png'
     client, connector_id = _downstream_client_with_tool((DiscoveredServerIcon(src=icon_url),))
     publication = client.put(f'/api/admin/connectors/mcp/{connector_id}/publication')
-    activation = client.put(f'/api/admin/connectors/mcp/{connector_id}/tools/activation', json={'tools': [{'tool_id': 'echo', 'activation_status': 'enabled'}]})
+    activation = client.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", "echo", "enabled")]})
     response = client.get('/api/admin/permissions/assignable-targets')
     assert publication.status_code == 200
     assert activation.status_code == 200
@@ -440,14 +485,15 @@ def test_failed_rediscovery_then_reconnect_remembers_tool_permissions() -> None:
     created = client.post("/api/admin/connectors/mcp", json=_payload())
     assert created.status_code == 201
     path = "/api/admin/connectors/mcp/" + created.json()["connector_id"]
-    assert client.put(path + "/tools/activation", json={"tools": [
-        {"tool_id": "enabled", "activation_status": "enabled"},
-        {"tool_id": "disabled", "activation_status": "disabled"},
+    capabilities = f"/api/admin/connectors/downstream_mcp/{created.json()['connector_id']}/capabilities?include=tools"
+    assert client.patch(capabilities, json={"operations": [
+        activate("tool", "enabled", "enabled"),
+        activate("tool", "disabled", "disabled"),
     ]}).status_code == 200
     failed = client.post(path + "/discoveries")
     assert failed.status_code >= 400
-    assert client.get(path + "/tools").json()["tools"] == []
+    assert client.get(capabilities).json()["tools"] == []
     for _ in range(2):
         assert client.post(path + "/discoveries").status_code == 200
-        states = {tool["name"]: tool["activation_status"] for tool in client.get(path + "/tools").json()["tools"]}
+        states = {tool["name"]: tool["activation_status"] for tool in client.get(capabilities).json()["tools"]}
         assert states == {"enabled": "enabled", "disabled": "disabled", "new": "disabled"}

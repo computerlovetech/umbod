@@ -16,7 +16,7 @@ describe('Invocation policy drafts', () => {
     expect(state.mode('first')).toBe('ask');
     expect(state.hasConflict('first')).toBe(true);
     expect(state.hasConflict('second')).toBe(false);
-    expect(JSON.parse(state.requestJson)).toEqual({ tools: [{ tool_id: 'first', mode: 'ask', expected_revision: 4 }] });
+    expect(JSON.parse(state.requestJson)).toEqual([{ tool_id: 'first', mode: 'ask', expected_revision: 4 }]);
 
     state.accept([{ ...first, mode: 'ask', revision: 5 }]);
     expect(state.changes).toEqual([]);

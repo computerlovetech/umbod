@@ -1,0 +1,238 @@
+from collections.abc import Awaitable, Callable
+from typing import Literal, Protocol
+
+from umbod.core.activation import (
+    ActivationStatus,
+    CapabilityActivationState,
+    CapabilityRef,
+)
+from umbod.core.activation.stores.service import (
+    set_statuses_in_session,
+)
+from umbod.core.administrator.connector_configuration import (
+    ConfigurationConflict,
+    ConfigurationError,
+    ConfigurationRejected,
+    SetCapabilityActivation,
+    SetCapabilityDescription,
+    SetCapabilityInvocationPolicy,
+    UseSystemCapabilityDescription,
+)
+from umbod.core.capabilities.descriptions.overrides import (
+    CapabilityDescriptionOverrideState,
+    ConnectorCapabilityDescriptionKey,
+    OverriddenCapabilityDescription,
+    OverrideRevisionConflictError,
+    SystemCapabilityDescription,
+)
+from umbod.core.connectors.portable.managed.pinned_source import (
+    require_managed_permission_target,
+)
+from umbod.core.invocation import (
+    ConnectorInvocationPolicyKey,
+    ConnectorInvocationPolicyRevisionConflict,
+    ConnectorInvocationPolicyUpdate,
+    compare_and_set_invocation_policies,
+)
+from umbod.core.invocation.events import connector_invocation_policy_changed_event
+from umbod.core.messaging.stores.event_stream import append_event_in_session
+from umbod.core.persistence import Database, DatabaseSession, TransactionMode
+
+from .models import CapabilityOperation
+
+
+class DescriptionSessionMutation(Protocol):
+    async def get_in_session(
+        self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey
+    ) -> CapabilityDescriptionOverrideState: ...
+
+    async def compare_and_swap_in_session(
+        self,
+        session: DatabaseSession,
+        key: ConnectorCapabilityDescriptionKey,
+        state: str,
+        description: str,
+        expected_revision: int,
+    ) -> int: ...
+
+
+type MutationFailure = ConfigurationRejected | ConnectorInvocationPolicyRevisionConflict
+
+
+class CapabilityMutation:
+    def __init__(self, database: Database, descriptions: DescriptionSessionMutation) -> None:
+        self._database = database
+        self._descriptions = descriptions
+
+    async def apply(
+        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[CapabilityOperation, ...],
+        *, publish_tool_events: bool,
+    ) -> MutationFailure | None:
+        async def completed(_session: DatabaseSession) -> None:
+            return None
+
+        return await self.apply_and_read(key, operations, completed, publish_tool_events=publish_tool_events)
+
+    async def apply_and_read[T](
+        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[CapabilityOperation, ...],
+        read: Callable[[DatabaseSession], Awaitable[T]], *, publish_tool_events: bool,
+    ) -> T | MutationFailure:
+        try:
+            async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+                failure = await self.apply_in_session(session, key, operations, publish_tool_events=publish_tool_events)
+                if failure is not None:
+                    return failure
+                return await read(session)
+        except OverrideRevisionConflictError:
+            return self.concurrent_description_change()
+
+    @staticmethod
+    def concurrent_description_change() -> ConfigurationRejected:
+        return ConfigurationRejected(error=ConfigurationError(
+            code="revision_conflict", message="Capability description changed concurrently",
+        ))
+
+    async def apply_in_session(
+        self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
+        operations: tuple[CapabilityOperation, ...], *, publish_tool_events: bool,
+    ) -> MutationFailure | None:
+        targets = {
+            (op.operation, op.capability_kind, op.capability_key)
+            if isinstance(op, (SetCapabilityActivation, SetCapabilityInvocationPolicy))
+            else ("description",)
+            for op in operations
+        }
+        if len(targets) != len(operations):
+            return ConfigurationRejected(error=ConfigurationError(
+                code="duplicate_target", message="Desired state contains duplicate configuration targets",
+            ))
+        if key.kind == "portable":
+            await require_managed_permission_target(session, key.connector_id)
+        description = self._description_operation(operations)
+        if description is not None:
+            current = await self._descriptions.get_in_session(session, key)
+            conflict = self._description_conflict(description, current)
+            if conflict is not None:
+                return conflict
+        updates = self._policy_updates(key, operations)
+        records = await compare_and_set_invocation_policies(session, updates)
+        if isinstance(records, ConnectorInvocationPolicyRevisionConflict):
+            return records
+        for update, record in zip(updates, records, strict=True):
+            if record.revision != update.expected_revision:
+                await append_event_in_session(session, connector_invocation_policy_changed_event(record))
+        await set_statuses_in_session(
+            session, self._activation_states(key, operations), publish_tool_events=publish_tool_events,
+        )
+        if description is not None:
+            await self._apply_description(session, description, key, current)
+        return None
+
+    @staticmethod
+    def _activation_states(
+        key: ConnectorCapabilityDescriptionKey, operations: tuple[CapabilityOperation, ...],
+    ) -> tuple[CapabilityActivationState, ...]:
+        return tuple(
+            CapabilityActivationState(
+                ref=CapabilityRef(
+                    key.kind,
+                    key.connector_id,
+                    desired.capability_kind,
+                    desired.capability_key,
+                ),
+                activation_status=ActivationStatus(desired.activation_status),
+            )
+            for desired in operations
+            if isinstance(desired, SetCapabilityActivation)
+        )
+
+    @staticmethod
+    def _policy_updates(
+        key: ConnectorCapabilityDescriptionKey, operations: tuple[CapabilityOperation, ...],
+    ) -> tuple[ConnectorInvocationPolicyUpdate, ...]:
+        return tuple(
+            ConnectorInvocationPolicyUpdate(
+                key=ConnectorInvocationPolicyKey(
+                    key.kind,
+                    key.connector_id,
+                    desired.capability_key,
+                ),
+                mode=desired.mode,
+                expected_revision=desired.expected_revision,
+            )
+            for desired in operations
+            if isinstance(desired, SetCapabilityInvocationPolicy)
+        )
+
+    @staticmethod
+    def _description_operation(
+        operations: tuple[CapabilityOperation, ...],
+    ) -> SetCapabilityDescription | UseSystemCapabilityDescription | None:
+        return next(
+            (
+                operation
+                for operation in operations
+                if isinstance(
+                    operation,
+                    (SetCapabilityDescription, UseSystemCapabilityDescription),
+                )
+            ),
+            None,
+        )
+
+    def _description_conflict(
+        self,
+        desired: SetCapabilityDescription | UseSystemCapabilityDescription,
+        current: CapabilityDescriptionOverrideState,
+    ) -> ConfigurationRejected | None:
+        if desired.expected_revision == current.revision:
+            return None
+        conflict = ConfigurationConflict(
+            target="capability_description",
+            expected_revision=desired.expected_revision,
+            current_revision=current.revision,
+        )
+        return self.revision_rejection("Capability description", (conflict,))
+
+    @staticmethod
+    def revision_rejection(
+        label: str, conflicts: tuple[ConfigurationConflict, ...]
+    ) -> ConfigurationRejected:
+        details = ", ".join(
+            f"{conflict.target}: expected revision {conflict.expected_revision}, current revision {conflict.current_revision}"
+            for conflict in conflicts
+        )
+        return ConfigurationRejected(
+            error=ConfigurationError(
+                code="revision_conflict",
+                message=f"{label} revision conflict: {details}",
+            ),
+            conflicts=conflicts,
+        )
+
+    async def _apply_description(
+        self,
+        session: DatabaseSession,
+        desired: SetCapabilityDescription | UseSystemCapabilityDescription,
+        key: ConnectorCapabilityDescriptionKey,
+        current: CapabilityDescriptionOverrideState,
+    ) -> None:
+        already_satisfied = (
+            isinstance(desired, SetCapabilityDescription)
+            and isinstance(current, OverriddenCapabilityDescription)
+            and current.description == desired.description
+        ) or (
+            isinstance(desired, UseSystemCapabilityDescription)
+            and isinstance(current, SystemCapabilityDescription)
+        )
+        if already_satisfied:
+            return
+        state: Literal["overridden", "system"] = (
+            "overridden" if isinstance(desired, SetCapabilityDescription) else "system"
+        )
+        description = (
+            desired.description if isinstance(desired, SetCapabilityDescription) else ""
+        )
+        await self._descriptions.compare_and_swap_in_session(
+            session, key, state, description, desired.expected_revision
+        )

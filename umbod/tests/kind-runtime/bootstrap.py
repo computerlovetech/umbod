@@ -36,9 +36,11 @@ def main() -> None:
     connector_url = f"{api_base_url}/api/admin/connectors/catalog/test"
     put_json(f"{connector_url}/configuration", b'{"configuration":{"instance_name":"Kind"}}')
     put_json(f"{connector_url}/publication", b"{}")
-    put_json(
-        f"{connector_url}/tools/activation",
-        b'{"tools":[{"tool_id":"echo","activation_status":"enabled"}]}',
+    send_json(
+        f"{api_base_url}/api/admin/connectors/native/test/capabilities?include=tools",
+        b'{"operations":[{"operation":"set_capability_activation","capability_kind":"tool",'
+        b'"capability_key":"echo","activation_status":"enabled"}]}',
+        "PATCH",
     )
     register_admin_group(api_base_url)
     query = urlencode({"group_id": "admin"})

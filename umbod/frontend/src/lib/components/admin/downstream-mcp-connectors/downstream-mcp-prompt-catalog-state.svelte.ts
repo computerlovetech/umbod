@@ -1,4 +1,5 @@
-import type { CapabilityActivationStatus, PromptActivationBatchResponse, PromptCatalog } from '#lib/admin/capability-catalogs.js';
+import type { ActivationStatuses } from '#lib/admin/capability-views.js';
+import type { CapabilityActivationStatus, PromptCatalog } from '#lib/admin/capability-catalogs.js';
 
 export class DownstreamMcpPromptCatalogState {
   prompts: PromptCatalog['prompts'];
@@ -7,12 +8,11 @@ export class DownstreamMcpPromptCatalogState {
   changedPrompts = $derived.by(() =>
     this.prompts
       .filter((prompt) => this.persistedStatuses[prompt.name] !== prompt.activation_status)
-      .map((prompt) => ({ prompt_id: prompt.name, activation_status: prompt.activation_status }))
+      .map((prompt) => ({ promptId: prompt.name, activationStatus: prompt.activation_status }))
   );
   dirty = $derived(this.changedPrompts.length > 0);
   catalog = $derived.by((): PromptCatalog => ({
-    prompts: this.prompts,
-    available_actions: this.prompts.length ? ['activate'] : []
+    prompts: this.prompts
   }));
 
   constructor(catalog: PromptCatalog) {
@@ -35,22 +35,18 @@ export class DownstreamMcpPromptCatalogState {
     this.pending = true;
   };
 
-  finishSave = (response?: PromptActivationBatchResponse): void => {
-    if (response) {
-      this.persistedStatuses = {
-        ...this.persistedStatuses,
-        ...Object.fromEntries(response.prompts.map((prompt) => [prompt.prompt_id, prompt.activation_status]))
-      };
+  finishSave = (activations?: ActivationStatuses): void => {
+    if (activations) {
+      this.persistedStatuses = activations;
       this.prompts = this.prompts.map((prompt) => ({
-        ...prompt,
-        activation_status: this.persistedStatuses[prompt.name] ?? prompt.activation_status
+        ...prompt, activation_status: activations[prompt.name] ?? prompt.activation_status
       }));
     }
     this.pending = false;
   };
 
-  reconcileAuthoritative = (response: PromptActivationBatchResponse): void => {
-    this.persistedStatuses = Object.fromEntries(response.prompts.map((prompt) => [prompt.prompt_id, prompt.activation_status]));
+  reconcileAuthoritative = (activations: ActivationStatuses): void => {
+    this.persistedStatuses = activations;
   };
 
   activationRequestJson = (): string => JSON.stringify(this.changedPrompts);

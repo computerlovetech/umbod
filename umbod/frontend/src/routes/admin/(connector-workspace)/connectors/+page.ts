@@ -1,10 +1,10 @@
 import { redirect } from '@sveltejs/kit';
-import { mapResourceCatalog } from '#lib/admin/capability-catalogs.js';
+import { loadNativeDetail } from '#lib/admin/connector-details-browser-api.js';
 import { isOperationalError } from '#lib/admin/infrastructure/transport.js';
 
 import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
 
-import { mapConnectorConfigurationApiResponse, mapConnectorDetailApiResponse } from '#lib/admin/connectors.js';
+import { mapConnectorConfigurationApiResponse } from '#lib/admin/connectors.js';
 
 import { connectorWorkspaceHref, loadUnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
 import { loadSelectedDetail } from '#lib/admin/selected-detail-facade.js';
@@ -39,17 +39,13 @@ export const load: PageLoad = async (event) => {
     summaries: allConnectors,
     requestedId: requestedConnector?.id ?? (first?.kind === 'native' ? first.id : null),
     idOf: (connector) => connector.id,
-    loadDetail: async (id) => {
-      const [detail, activation, configuration, prompts, resources] = await Promise.all([api.connectors.get(id), api.tools.listActivations(id), api.connectors.getConfiguration(id), api.prompts.list(id), api.resources.list(id)]);
-      const invocationPolicies = activation.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision }));
-      return { detail: mapConnectorDetailApiResponse(detail, activation), configuration: mapConnectorConfigurationApiResponse(configuration), promptCatalog: prompts, resourceCatalog: mapResourceCatalog(resources), invocationPolicies };
-    },
+    loadDetail: (id) => loadNativeDetail(admin, id),
     eligible: (connector) => connector.isConfigured
   });
   if (selected.selectedId === undefined) return { ...inventory, status: 'ready' as const, connectors: allConnectors };
   if ('selectedDetailFailed' in selected) return { ...inventory, status: 'ready' as const, connectors: allConnectors, selectedConnectorId: selected.selectedId, selectedDetailFailed: true as const };
   const connectors = allConnectors.map((connector) => connector.id === selected.selectedId
-    ? { ...connector, tools: selected.selectedDetail.detail.status === 'ready' ? selected.selectedDetail.detail.tools : [], configurationFields: selected.selectedDetail.configuration.status === 'ready' ? selected.selectedDetail.configuration.fields : undefined }
+    ? { ...connector, tools: selected.selectedDetail.detail.tools, configurationFields: selected.selectedDetail.configurationFields }
     : connector);
   return { ...inventory, status: 'ready' as const, connectors, selectedConnectorId: selected.selectedId, selectedDetail: selected.selectedDetail.detail, selectedPromptCatalog: selected.selectedDetail.promptCatalog, selectedResourceCatalog: selected.selectedDetail.resourceCatalog, invocationPolicies: selected.selectedDetail.invocationPolicies };
 };

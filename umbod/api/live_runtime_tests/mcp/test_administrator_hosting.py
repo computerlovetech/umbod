@@ -56,7 +56,7 @@ async def test_native_setup_handoff_preserves_browser_corrections(runtime_endpoi
                 "Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}', "Origin": origin,
                 "X-Umbod-Web-Request": "1", "Sec-Fetch-Site": "same-origin",
             }
-            path = f"/api/admin/connectors/native/setup/{setup_id}"
+            path = f"/api/admin/connector-proposals/{setup_id}"
             with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
                 review = browser.get(path).raise_for_status().json()
                 assert review["settings"] == {"instance_name": "Suggested"}
@@ -105,7 +105,7 @@ async def test_another_administrator_can_review_and_register_downstream_setup(ru
             }
             path = "/api/admin/connectors/mcp"
             with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
-                review = browser.get(f"{path}/setup/{setup_id}").raise_for_status().json()
+                review = browser.get(f"/api/admin/connector-proposals/{setup_id}").raise_for_status().json()
                 assert review["endpoint_url"] == endpoint
                 assert review["authentication"] == {"auth_type": "oauth", "authorization_mode": "personal"}
                 created = browser.post(f"{path}/personal-oauth", headers={"X-Umbod-Setup-Id": setup_id}, json={

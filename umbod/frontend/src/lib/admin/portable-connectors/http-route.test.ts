@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { approvedHttpTargetSchema, portableHttpAuthenticationSchema } from './domain/http-authentication.js';
 import { portableRevisionReportSchema } from './domain/revision.js';
-import type { PortableConnectorRuntime, PortableConnectorTools } from './domain/schemas.js';
+import type { PortableConnectorRuntime } from './domain/schemas.js';
 import { HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
 import { availableRevision, revisionDependencies, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from './fixtures.test-support.js';
 import { PortableConnectorsRoute } from './http-route.js';
@@ -184,27 +184,8 @@ test('checks candidate configuration with the bounded shape and shared result sc
     .resolves.toStrictEqual({ valid: true, message: undefined, field_messages: undefined });
 });
 
-test.each<PortableConnectorTools>([
-  { status: 'available', tools: [{ operation_name: 'lookup', description: 'Find a record', input_schema: { properties: { name: { type: 'string', enum: ['a', 'b'] } } } }] },
-  { status: 'unavailable' }
-])('reads and validates the $status tools inventory', async (payload): Promise<void> => {
-  const { signal } = new AbortController();
-  const transport: Transport = {
-    request: async <T>(request: TransportRequest<T>): Promise<T> => {
-      expect(request).toMatchObject({ method: 'GET', path: '/admin/connectors/portable/connector%2Fid/tools', signal });
-      expect(request.requestBody).toBeUndefined();
-      if (!request.outputSchema) throw new Error('A response schema is required.');
-      expect(request.outputSchema.safeParse({ status: 'available', tools: [{ operation_name: 'lookup', description: '', input_schema: [] }] }).success).toBe(false);
-      expect(request.outputSchema.safeParse({ status: 'failed' }).success).toBe(false);
-      return request.outputSchema.parse(payload);
-    }
-  };
-  await expect(new PortableConnectorsRoute(transport).getTools('connector/id', signal)).resolves.toEqual(payload);
-});
-
-test('uses shared publication and acknowledges a combined batch tool settings request', async (): Promise<void> => {
+test('uses shared publication and reloads portable runtime state', async (): Promise<void> => {
   const requests: TransportRequest<unknown>[] = [];
-  const activationBodies: unknown[] = [];
   const runtime: PortableConnectorRuntime = {
     supported: true, published: false, ready: true, diagnostic: 'ready', can_publish: true,
     tools: [{ operation_name: 'tool/name +', enabled: false, can_enable: true, invocation_mode: 'direct', policy_revision: 0 }]
@@ -218,21 +199,6 @@ test('uses shared publication and acknowledges a combined batch tool settings re
         expect(request.outputSchema.safeParse(runtime).success).toBe(false);
         return request.outputSchema.parse({ connector_id: 'connector/id', publication_status: request.method === 'PUT' ? 'published' : 'unpublished' });
       }
-      if (request.path.endsWith('/tools/activation')) {
-        if (request.requestBody?.kind !== 'json') throw new Error('A validated JSON body is required.');
-        const { schema, value } = request.requestBody;
-        const item = { tool_id: 'tool/name +', activation_status: 'disabled' };
-        const policy = { tool_id: item.tool_id, invocation_mode: 'ask', expected_policy_revision: 0 };
-        activationBodies.push(schema.parse(value));
-        expect(schema.safeParse({ tools: [] }).success).toBe(false);
-        expect(schema.safeParse({ tools: [item, policy] }).success).toBe(false);
-        expect(schema.safeParse({ tools: [{ tool_id: item.tool_id, invocation_mode: 'ask' }] }).success).toBe(false);
-        expect(schema.safeParse({ tools: [{ ...policy, expected_policy_revision: -1 }] }).success).toBe(false);
-        expect(request.outputSchema.safeParse({ connector_id: submittedConnector.connector_id, tools: [item] }).success).toBe(false);
-        const tools = [{ ...item, invocation_mode: 'ask', policy_revision: 1 }];
-        expect(request.outputSchema.safeParse({ connector_id: 'portable:connector/id', tools }).success).toBe(false);
-        return request.outputSchema.parse({ connector_id: submittedConnector.connector_id, tools });
-      }
       expect(request.outputSchema.safeParse({ ...runtime, diagnostic: undefined }).success).toBe(false);
       expect(request.outputSchema.safeParse({ ...runtime, diagnostic: 'unknown' }).success).toBe(false);
       expect(request.outputSchema.safeParse({ ...runtime, tools: [{ ...runtime.tools[0], invocation_mode: undefined }] }).success).toBe(false);
@@ -245,21 +211,13 @@ test('uses shared publication and acknowledges a combined batch tool settings re
   await expect(api.getRuntime('connector/id', signal)).resolves.toEqual(runtime);
   await expect(api.setPublication('connector/id', true, signal)).resolves.toEqual(runtime);
   await expect(api.setPublication('connector/id', false, signal)).resolves.toEqual(runtime);
-  const changes = { tools: [{ tool_id: 'tool/name +', activation_status: 'disabled', invocation_mode: 'ask', expected_policy_revision: 0 }] } as const;
-  await expect(api.saveToolSettings('connector/id', { tools: [...changes.tools] }, signal)).resolves.toEqual({
-    connector_id: submittedConnector.connector_id,
-    tools: [{ tool_id: 'tool/name +', activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 1 }]
-  });
-
-  expect(activationBodies).toEqual([changes]);
   const root = '/admin/connectors/portable/connector%2Fid';
   expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
     { method: 'GET', path: `${root}/runtime`, signal },
     { method: 'PUT', path: `${root}/publication`, signal },
     { method: 'GET', path: `${root}/runtime`, signal },
     { method: 'DELETE', path: `${root}/publication`, signal },
-    { method: 'GET', path: `${root}/runtime`, signal },
-    { method: 'PUT', path: `${root}/tools/activation`, signal }
+    { method: 'GET', path: `${root}/runtime`, signal }
   ]);
 });
 

@@ -1,10 +1,8 @@
 <script lang="ts">
   import { browserSubmit } from '#lib/admin/operations/browser-submit.js';
   import { untrack } from 'svelte';
-  import {
-    resourceActivationBatchResponseSchema,
-    type ResourceCatalog as ResourceCatalogData
-  } from '#lib/admin/capability-catalogs.js';
+  import { CapabilitySnapshot } from '#lib/admin/capability-views.js';
+  import type { ResourceCatalog as ResourceCatalogData } from '#lib/admin/capability-catalogs.js';
   import ResourceCatalog from '#lib/components/admin/capability-catalogs/ResourceCatalog.svelte';
   import AdminSaveAction from '#lib/components/admin/shared/AdminSaveAction.svelte';
   import { useToast } from '#lib/components/feedback/index.js';
@@ -45,21 +43,16 @@
       return async ({ update, result }) => {
         await update({ invalidateAll: false, reset: false });
         if (result.type === 'failure') {
-          const resultData = result.data && typeof result.data === 'object' ? result.data : undefined;
-          const authoritative = resultData && 'authoritativeResourceResponse' in resultData
-            ? resourceActivationBatchResponseSchema.safeParse(resultData.authoritativeResourceResponse)
-            : undefined;
-          if (authoritative?.success && authoritative.data.connector_id === submittedConnectorId) {
-            state.reconcileAuthoritative(authoritative.data);
-          }
+          const snapshot = CapabilitySnapshot.read(result.data.snapshot, submittedConnectorId, 'resources');
+          if (snapshot) state.reconcileAuthoritative(snapshot.activations);
           state.finishSave();
           toast.error('Could not save resource changes');
           return;
         }
         if (result.type !== 'success') return;
-        const candidate = result.data ? resourceActivationBatchResponseSchema.safeParse(result.data.activationResponse) : undefined;
-        if (!candidate?.success) throw new Error('Invalid resource activation save result');
-        state.finishSave(candidate.data);
+        const snapshot = CapabilitySnapshot.read(result.data.snapshot, submittedConnectorId, 'resources');
+        if (!snapshot) throw new Error('Invalid resource save result');
+        state.finishSave(snapshot.activations);
         onsaved(submittedConnectorId, state.catalog);
         toast.success('Resource changes saved');
       };

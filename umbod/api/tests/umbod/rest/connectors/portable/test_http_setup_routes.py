@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic_ns
+from typing import Literal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -23,6 +24,7 @@ from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFai
 from umbod.core.connectors.portable.setup.models import HttpTargetReview
 from umbod.rest.authentication.deps import get_caller_context
 from umbod.rest.connectors.portable.setup_dependencies import get_http_setup_service
+from umbod.rest.connectors.proposals import get_proposal_kind
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
@@ -33,7 +35,10 @@ _SETUP_ID = uuid4()
 _CONNECTOR_ID = uuid4()
 _REVISION_ID = uuid4()
 _PUBLICATION = {"connector_id": str(_CONNECTOR_ID), "active_revision_id": str(_REVISION_ID)}
-_PATH = f"/api/admin/connectors/portable/http-setup/{_SETUP_ID}"
+_PROPOSAL_TEMPLATE = "/api/admin/connector-proposals/{setup_id}"
+_PUBLISH_TEMPLATE = "/api/admin/connectors/portable/http-setup/{setup_id}/publish"
+_PATH = _PROPOSAL_TEMPLATE.format(setup_id=_SETUP_ID)
+_PUBLISH_PATH = _PUBLISH_TEMPLATE.format(setup_id=_SETUP_ID)
 _SECRET = "unique-token-dont-echo"
 _NOT_FOUND = {"detail": {"code": "http_setup_not_found"}}
 
@@ -100,6 +105,9 @@ def _workspace(
     app = create_app_with_dependency_factories(factories)
     admin = next(route.app for route in app.routes if isinstance(route, Mount) and route.path == "/api/admin")
 
+    def proposal_kind() -> Literal["portable"]:
+        return "portable"
+
     def get_test_service() -> SetupService:
         return service
 
@@ -109,6 +117,7 @@ def _workspace(
     def inaccessible_access_observation() -> None:
         pytest.fail("Access logging failed")
 
+    admin.dependency_overrides[get_proposal_kind] = proposal_kind
     admin.dependency_overrides[get_http_setup_service] = get_test_service
     if caller is not None:
         admin.dependency_overrides[get_caller_context] = get_test_caller
@@ -146,6 +155,13 @@ def workspace(
         assert enabled.status_code == 200
         logs.records.clear()
         yield client
+
+
+@pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel")])
+def test_portable_setup_routes_are_retired(workspace: TestClient, method: str, suffix: str) -> None:
+    response = workspace.request(method, f"/api/admin/connectors/portable/http-setup/{_SETUP_ID}{suffix}", headers=_HEADERS)
+
+    assert response.status_code == 404
 
 
 def test_setup_get_returns_only_pending_review_fields(workspace: TestClient, service: SetupService) -> None:
@@ -332,7 +348,7 @@ def publish_setup(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
 def test_setup_publication_confirms_only_the_requested_revision(
     workspace: TestClient, publish_setup: AsyncMock, service: SetupService,
 ) -> None:
-    response = workspace.post(f"{_PATH}/publish", json=_PUBLICATION, headers=_HEADERS)
+    response = workspace.post(_PUBLISH_PATH, json=_PUBLICATION, headers=_HEADERS)
 
     assert response.status_code == 204
     assert response.content == b""
@@ -353,7 +369,7 @@ def test_setup_publication_never_confirms_failed_or_uncertain_writes(
 ) -> None:
     publish_setup.side_effect = error
 
-    response = workspace.post(f"{_PATH}/publish", json=_PUBLICATION, headers=_HEADERS)
+    response = workspace.post(_PUBLISH_PATH, json=_PUBLICATION, headers=_HEADERS)
 
     assert response.status_code == status
     assert response.headers["Cache-Control"] == "no-store"
@@ -372,7 +388,7 @@ def test_setup_publication_never_confirms_failed_or_uncertain_writes(
 def test_setup_publication_requires_exact_identifiers(
     workspace: TestClient, publish_setup: AsyncMock, body: dict[str, object],
 ) -> None:
-    response = workspace.post(f"{_PATH}/publish", json=body, headers=_HEADERS)
+    response = workspace.post(_PUBLISH_PATH, json=body, headers=_HEADERS)
 
     assert response.status_code == 422
     assert _SECRET not in response.text
@@ -380,7 +396,7 @@ def test_setup_publication_requires_exact_identifiers(
 
 
 def test_setup_publication_rejects_non_json_content_type(workspace: TestClient, publish_setup: AsyncMock) -> None:
-    response = workspace.post(f"{_PATH}/publish", json=_PUBLICATION, headers={**_HEADERS, "Content-Type": "text/plain"})
+    response = workspace.post(_PUBLISH_PATH, json=_PUBLICATION, headers={**_HEADERS, "Content-Type": "text/plain"})
 
     assert response.status_code == 422
     publish_setup.assert_not_awaited()
@@ -415,8 +431,9 @@ def test_setup_cancel_requires_no_body_and_returns_terminal_reason(
 def test_setup_invalid_bodies_never_reach_service_or_echo_data(
     workspace: TestClient, service: SetupService, logs: MemoryAccessLogSink, suffix: str, body: bytes,
 ) -> None:
+    template = _PUBLISH_TEMPLATE if suffix == "/publish" else _PROPOSAL_TEMPLATE + suffix
     response = workspace.post(
-        f"{_PATH}{suffix}", content=body, headers={**_HEADERS, "Content-Type": "application/json"},
+        template.format(setup_id=_SETUP_ID), content=body, headers={**_HEADERS, "Content-Type": "application/json"},
     )
 
     assert response.status_code == 422
@@ -425,7 +442,7 @@ def test_setup_invalid_bodies_never_reach_service_or_echo_data(
     assert _SECRET not in response.text
     assert service.calls == []
     record, = logs.records
-    assert record.route_template == f"/api/admin/connectors/portable/http-setup/{{setup_id}}{suffix}"
+    assert record.route_template == template
     assert _SECRET not in repr(record)
 
 
@@ -440,7 +457,8 @@ def test_setup_invalid_bodies_never_reach_service_or_echo_data(
 def test_setup_post_denies_foreign_missing_origin_or_explicit_credentials(
     workspace: TestClient, service: SetupService, headers: dict[str, str], action: str,
 ) -> None:
-    response = workspace.post(f"{_PATH}/{action}", headers=headers, json=_PUBLICATION if action == "publish" else None)
+    path = _PUBLISH_PATH if action == "publish" else f"{_PATH}/{action}"
+    response = workspace.post(path, headers=headers, json=_PUBLICATION if action == "publish" else None)
 
     assert response.status_code == 404
     assert response.json() == _NOT_FOUND
@@ -454,7 +472,8 @@ def test_setup_rechecks_authoring_switch(
     disabled = workspace.patch("/api/admin/system-settings/portable-connectors", json={"enabled": False}, headers=_HEADERS)
     assert disabled.status_code == 200
 
-    response = workspace.request(method, f"{_PATH}{suffix}", headers=_HEADERS)
+    path = _PUBLISH_PATH if suffix == "/publish" else f"{_PATH}{suffix}"
+    response = workspace.request(method, path, headers=_HEADERS)
 
     assert response.status_code == 404
     assert response.json() == _NOT_FOUND

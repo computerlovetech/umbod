@@ -10,7 +10,6 @@ from pydantic import SecretStr
 
 from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.connector_permissions import permission_grants
-from umbod.core.activation import ActivationStatus
 from umbod.core.capabilities.descriptions import CapabilityDescriptionTargetNotFoundError, ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.portable.draft_validation.models import PortableToolDescription
@@ -40,8 +39,8 @@ from umbod.core.connectors.portable.managed.schema import (
     SUBMISSION_ACTOR_DRAFT_ID, ManagedActiveRevision, ManagedSubmissionActorRow,
 )
 from umbod.core.identity.portable import portable_permission_id
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolActivationChange, ConnectorToolConfigurationMutation
-from umbod.core.invocation.tools.database_configuration_mutation import DatabaseConnectorToolConfigurationMutationAdapter
+from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions.domain import ConnectorCapabilityRef
 from umbod.core.permissions.factories import create_group_permission_store
@@ -281,7 +280,7 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
         connector_id = portable_permission_id(managed.connector_id)
         grants = await create_group_permission_store(database)
         overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-        settings = DatabaseConnectorToolConfigurationMutationAdapter(database)
+        settings = CapabilityMutation(database, overrides)
 
         await DatabaseManagedConnectorDeletion(database).delete(managed.connector_id)
 
@@ -292,10 +291,14 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
                 "group", (), (ConnectorCapabilityRef(connector_id, "tool", "probe"),),
             ))
         with pytest.raises(ManagedConnectorNotFound):
-            await settings.apply(ConnectorToolConfigurationMutation(
-                connector_kind="portable", connector_id=connector_id, operation_names=("probe",),
-                activation_changes=(ConnectorToolActivationChange(operation_name="probe", status=ActivationStatus.ENABLED),),
-            ))
+            await settings.apply(
+                ConnectorCapabilityDescriptionKey(kind="portable", connector_id=connector_id),
+                (SetCapabilityActivation(
+                    operation="set_capability_activation", capability_kind="tool",
+                    capability_key="probe", activation_status="enabled",
+                ),),
+                publish_tool_events=True,
+            )
         with pytest.raises(CapabilityDescriptionTargetNotFoundError):
             await overrides.set(SetCapabilityDescriptionOverride(
                 key=ConnectorCapabilityDescriptionKey(kind="portable", connector_id=connector_id),

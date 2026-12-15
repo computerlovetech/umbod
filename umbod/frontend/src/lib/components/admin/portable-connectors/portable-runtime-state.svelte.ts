@@ -1,11 +1,12 @@
+import type { Capabilities } from '#lib/admin/capability-contract.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { acknowledgesToolSettings, decodeInvocationPolicyConflicts } from '#lib/admin/tool-activation-reconciliation.js';
-import type { PortableConnectorRuntime, PortableRuntimeDiagnostic, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
+import type { PortableConnectorRuntime, PortableRuntimeDiagnostic } from '#lib/admin/portable-connectors/domain/schemas.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 import { portableAccessFailure, portableEligibilityMessage, type PortableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolSettingsDraft } from './portable-tool-settings-draft.svelte.js';
 
-type RuntimeApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'saveToolSettings'>;
+type RuntimeApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'capabilities'>;
 type RuntimeStatus = 'loading' | 'current' | 'failed' | 'unconfirmed' | PortableAccessFailure;
 type RuntimeWrite = 'publication' | 'tools';
 
@@ -15,7 +16,7 @@ export class PortableRuntimeState {
   #write = $state<RuntimeWrite>();
   #error = $state<string>();
   #request: AbortController | undefined;
-  #confirmedPolicies = new Map<string, PortableToolActivationBatchResponse['tools'][number]>();
+  #confirmedPolicies = new Map<string, Capabilities<'tools'>['tools'][number]>();
 
   readonly toolSettings = new PortableToolSettingsDraft(
     () => this.#status === 'current' ? this.#runtime : undefined,
@@ -96,13 +97,13 @@ export class PortableRuntimeState {
     if (!this.toolSettings.canSave) return;
     const changes = this.toolSettings.request;
     await this.#mutate('tools', async (signal) => {
-      let response: PortableToolActivationBatchResponse;
+      let response: Capabilities<'tools'>;
       try {
-        response = await this.api.saveToolSettings(this.id, changes, signal);
+        response = await this.api.capabilities.patch('portable', this.id, changes, ['tools'], signal);
       } catch (error) {
         if (signal.aborted) return;
         const conflicts = decodeInvocationPolicyConflicts(error)?.filter(({ tool_id }) =>
-          changes.tools.some((tool) => tool.tool_id === tool_id && tool.invocation_mode !== undefined)
+          changes.operations.some((op) => op.operation === 'set_capability_invocation_policy' && op.capability_key === tool_id)
         );
         if (!conflicts?.length) throw error;
         if (await this.#refreshAfterWrite(signal, 'Could not reload the current invocation policy.') && !signal.aborted) {
@@ -116,7 +117,7 @@ export class PortableRuntimeState {
         return;
       }
       this.toolSettings.accept(response);
-      for (const tool of response.tools) this.#confirmedPolicies.set(tool.tool_id, tool);
+      for (const tool of response.tools) this.#confirmedPolicies.set(tool.name, tool);
       await this.#refreshAfterWrite(signal, 'Tool changes saved, but could not reload the runtime state.');
     });
   };

@@ -73,13 +73,6 @@ CapabilityDescriptionOverrideState: TypeAlias = Annotated[
 ]
 
 
-class EffectiveCapabilityDescription(DomainModel):
-    key: ConnectorCapabilityDescriptionKey
-    description: CapabilityDescription
-    source: Literal["system", "override"]
-    revision: Annotated[int, Field(ge=0)]
-
-
 class ConnectorCapabilityDescriptionOverrideStore(Protocol):
     async def get(
         self, key: ConnectorCapabilityDescriptionKey
@@ -94,10 +87,6 @@ class ConnectorCapabilityDescriptionOverrideStore(Protocol):
         self, command: ClearCapabilityDescriptionOverride
     ) -> SystemCapabilityDescription: ...
     async def delete(self, key: ConnectorCapabilityDescriptionKey) -> None: ...
-
-
-class ConnectorCapabilityBaseDescriptionReader(Protocol):
-    async def read(self, key: ConnectorCapabilityDescriptionKey) -> CapabilityDescription: ...
 
 
 class SystemConnectorCapabilityDescriptionOverrideStore:
@@ -126,54 +115,3 @@ class SystemConnectorCapabilityDescriptionOverrideStore:
     async def delete(self, key: ConnectorCapabilityDescriptionKey) -> None:
         del key
         raise RuntimeError("Capability description overrides are unavailable")
-
-
-class CapabilityDescriptionOverrideResolver:
-    def __init__(
-        self,
-        store: ConnectorCapabilityDescriptionOverrideStore,
-        base_reader: ConnectorCapabilityBaseDescriptionReader,
-    ) -> None:
-        self._store = store
-        self._base_reader = base_reader
-
-    async def base_description(
-        self, key: ConnectorCapabilityDescriptionKey
-    ) -> CapabilityDescription:
-        return await self._base_reader.read(key)
-
-    async def resolve(
-        self, key: ConnectorCapabilityDescriptionKey
-    ) -> EffectiveCapabilityDescription:
-        state = await self._store.get(key)
-        if isinstance(state, OverriddenCapabilityDescription):
-            return EffectiveCapabilityDescription(
-                key=key, description=state.description, source="override", revision=state.revision
-            )
-        return EffectiveCapabilityDescription(
-            key=key,
-            description=await self._base_reader.read(key),
-            source="system",
-            revision=state.revision,
-        )
-
-    async def set(
-        self, command: SetCapabilityDescriptionOverride
-    ) -> EffectiveCapabilityDescription:
-        await self._base_reader.read(command.key)
-        state = await self._store.set(command)
-        return EffectiveCapabilityDescription(
-            key=command.key,
-            description=state.description,
-            source="override",
-            revision=state.revision,
-        )
-
-    async def clear(
-        self, command: ClearCapabilityDescriptionOverride
-    ) -> EffectiveCapabilityDescription:
-        description = await self._base_reader.read(command.key)
-        state = await self._store.clear(command)
-        return EffectiveCapabilityDescription(
-            key=command.key, description=description, source="system", revision=state.revision
-        )

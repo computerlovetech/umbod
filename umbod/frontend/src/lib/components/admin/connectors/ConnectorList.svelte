@@ -4,8 +4,8 @@
   import { page } from '$app/state';
   import { onMount, untrack } from 'svelte';
   import { parseConnectorCapability } from '#lib/admin/connector-capabilities.js';
-  import { promptActivationBatchResponseSchema, resourceActivationBatchResponseSchema } from '#lib/admin/capability-catalogs.js';
-  import { connectorToolActivationBatchResponseSchema, type ConnectorListItem } from '#lib/admin/connectors.js';
+  import { CapabilitySnapshot } from '#lib/admin/capability-views.js';
+  import type { ConnectorListItem } from '#lib/admin/connectors.js';
   import PromptCatalog from '#lib/components/admin/capability-catalogs/PromptCatalog.svelte';
   import ResourceCatalog from '#lib/components/admin/capability-catalogs/ResourceCatalog.svelte';
   import { ConnectorDetailsBrowserRoute, type ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
@@ -23,7 +23,7 @@
   import PublicationConfirmationModal from '#lib/components/admin/connectors/PublicationConfirmationModal.svelte';
   import ToolCard from '#lib/components/admin/connectors/ToolCard.svelte';
   import InvocationPolicyControl from '#lib/components/admin/connectors/InvocationPolicyControl.svelte';
-  import { invocationPolicyConflictSchema, invocationPolicyListResponseSchema } from '#lib/admin/invocation-policy.js';
+  import { invocationPolicyConflictSchema } from '#lib/admin/invocation-policy.js';
   import ToolSaveBar from '#lib/components/admin/connectors/ToolSaveBar.svelte';
   import CapabilityCatalogGrid from '#lib/components/admin/shared/CapabilityCatalogGrid.svelte';
   import ScrollableToolCatalog from '#lib/components/admin/shared/ScrollableToolCatalog.svelte';
@@ -254,10 +254,11 @@
                         if (!submission || state.selectedConnectorId !== submission.connectorId) return;
                         if (result.type === 'failure' && isRecord(result.data)) {
                           const conflicts = 'policyConflicts' in result.data ? invocationPolicyConflictSchema.array().safeParse(result.data.policyConflicts) : undefined;
-                          const authoritativePolicies = 'authoritativePolicyResponse' in result.data ? invocationPolicyListResponseSchema.safeParse(result.data.authoritativePolicyResponse) : undefined;
-                          const authoritativeActivations = 'authoritativeActivationResponse' in result.data ? connectorToolActivationBatchResponseSchema.safeParse(result.data.authoritativeActivationResponse) : undefined;
-                          if (authoritativePolicies?.success && submission.connectorId === authoritativePolicies.data.connector_id) state.reconcileAuthoritativePolicies(authoritativePolicies.data.tools);
-                          if (authoritativeActivations?.success && submission.connectorId === authoritativeActivations.data.connector_id) state.reconcileAuthoritativeActivations(authoritativeActivations.data.connector_id, authoritativeActivations.data.tools);
+                          const snapshot = CapabilitySnapshot.read(result.data.snapshot, submission.connectorId, 'tools');
+                          if (snapshot) {
+                            state.reconcileAuthoritativePolicies(snapshot.policies);
+                            state.reconcileAuthoritativeActivations(snapshot.connectorId, snapshot.activations);
+                          }
                           if (conflicts?.success) state.recordPolicyConflicts(conflicts.data);
                           toast.error(conflicts?.success ? 'Policies changed by another administrator. Review and save again.' : 'Could not save tool changes');
                           await update({ invalidateAll: false, reset: false });
@@ -266,9 +267,8 @@
                         const actionData = saveToolsDataFromActionResult(result);
                         if (actionData.status === 'saved') {
                           const resultData = result.type === 'success' && isRecord(result.data) ? result.data : undefined;
-                          const policyResponse = resultData ? invocationPolicyListResponseSchema.safeParse(resultData.policyResponse) : undefined;
-                          if (resultData?.policyResponse !== undefined && !policyResponse?.success) throw new Error('Invalid invocation policy save result');
-                          if (policyResponse?.success && submission.connectorId === policyResponse.data.connector_id) state.reconcilePolicies(policyResponse.data.tools);
+                          const snapshot = CapabilitySnapshot.read(resultData?.snapshot, submission.connectorId, 'tools');
+                          if (snapshot) state.reconcilePolicies(snapshot.policies);
                           if (submission.connectorId === actionData.connectorId) state.markToolActivationsSaved(actionData.connectorId, submission.changes);
                           toast.success('Tool changes saved');
                         } else {
@@ -339,15 +339,8 @@
                 return async ({ update, result }) => {
                   try {
                     if (result.type === 'failure' && isRecord(result.data)) {
-                      const authoritative = 'authoritativePromptResponse' in result.data
-                        ? promptActivationBatchResponseSchema.safeParse(result.data.authoritativePromptResponse)
-                        : undefined;
-                      if (authoritative?.success) {
-                        state.reconcileAuthoritativePromptActivations(
-                          authoritative.data.connector_id,
-                          authoritative.data.prompts
-                        );
-                      }
+                      const snapshot = CapabilitySnapshot.read(result.data.snapshot, submission?.connectorId, 'prompts');
+                      if (snapshot) state.reconcileAuthoritativePromptActivations(snapshot.connectorId, snapshot.activations);
                       toast.error('Could not save prompt changes');
                       await update({ invalidateAll: false, reset: false });
                       return;
@@ -402,15 +395,8 @@
                 return async ({ update, result }) => {
                   try {
                     if (result.type === 'failure' && isRecord(result.data)) {
-                      const authoritative = 'authoritativeResourceResponse' in result.data
-                        ? resourceActivationBatchResponseSchema.safeParse(result.data.authoritativeResourceResponse)
-                        : undefined;
-                      if (authoritative?.success) {
-                        state.reconcileAuthoritativeResourceActivations(
-                          authoritative.data.connector_id,
-                          authoritative.data.resources
-                        );
-                      }
+                      const snapshot = CapabilitySnapshot.read(result.data.snapshot, submission?.connectorId, 'resources');
+                      if (snapshot) state.reconcileAuthoritativeResourceActivations(snapshot.connectorId, snapshot.activations);
                       toast.error('Could not save resource changes');
                       await update({ invalidateAll: false, reset: false });
                       return;

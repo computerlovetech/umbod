@@ -30,6 +30,7 @@ from umbod.core.persistence import (
     Not,
     OneOf,
     Query,
+    ReadSession,
     Table,
     TransactionMode,
     Unordered,
@@ -62,8 +63,12 @@ async def get_status_in_session(
 async def set_statuses_in_session(
     session: DatabaseSession,
     states: tuple[CapabilityActivationState, ...],
+    *,
+    publish_tool_events: bool,
 ) -> None:
     for state in states:
+        ref = state.ref
+        changed = await get_status_in_session(session, ref) != state.activation_status
         await session.upsert(
             CAPABILITY_ACTIVATION_STATE_TABLE,
             UpsertCommand(
@@ -71,6 +76,35 @@ async def set_statuses_in_session(
                 row=_record(state.ref, state.activation_status),
             ),
         )
+        if changed and (ref.capability_kind != "tool" or publish_tool_events):
+            await append_event_in_session(session, connector_capability_activation_changed_event(
+                ref.connector_kind, ref.connector_id, ref.capability_kind, ref.capability_key,
+            ))
+
+
+class SessionActivationReader:
+    def __init__(
+        self, session: ReadSession, table: Table[CapabilityActivationStateRecord, CapabilityActivationStateKey],
+    ) -> None:
+        self._session = session
+        self._table = table
+
+    async def get_connector_statuses(
+        self, connector_kind: ActivationConnectorKind, connector_id: str, capability_kind: CapabilityKind,
+    ) -> dict[str, ActivationStatus]:
+        rows = await self._session.find_many(
+            self._table,
+            Query(
+                AllOf((
+                    Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND, connector_kind),
+                    Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, connector_id),
+                    Equals(CAPABILITY_ACTIVATION_STATE_CAPABILITY_KIND, capability_kind),
+                )),
+                AllFields(),
+                Unordered(),
+            ),
+        )
+        return {row.capability_key: ActivationStatus(row.status) for row in rows}
 
 
 class CapabilityActivationStoreService:
@@ -92,35 +126,16 @@ class CapabilityActivationStoreService:
         self, connector_kind: ActivationConnectorKind, connector_id: str, capability_kind: CapabilityKind,
     ) -> dict[str, ActivationStatus]:
         async with self._database.read_session() as session:
-            rows = await session.find_many(
-                self._activation_states,
-                Query(
-                    AllOf((
-                        Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_KIND, connector_kind),
-                        Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, connector_id),
-                        Equals(CAPABILITY_ACTIVATION_STATE_CAPABILITY_KIND, capability_kind),
-                    )),
-                    AllFields(),
-                    Unordered(),
-                ),
+            return await SessionActivationReader(session, self._activation_states).get_connector_statuses(
+                connector_kind, connector_id, capability_kind,
             )
-        return {row.capability_key: ActivationStatus(row.status) for row in rows}
 
     async def set_status(self, ref: CapabilityRef, status: ActivationStatus) -> None:
         await self.set_statuses((CapabilityActivationState(ref=ref, activation_status=status),))
 
     async def set_statuses(self, states: tuple[CapabilityActivationState, ...]) -> None:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            changed = tuple([
-                state for state in states
-                if await get_status_in_session(session, state.ref) != state.activation_status
-            ])
-            await set_statuses_in_session(session, states)
-            for state in changed:
-                ref = state.ref
-                await append_event_in_session(session, connector_capability_activation_changed_event(
-                    ref.connector_kind, ref.connector_id, ref.capability_kind, ref.capability_key,
-                ))
+            await set_statuses_in_session(session, states, publish_tool_events=True)
 
     async def reconcile(
         self,

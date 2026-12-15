@@ -10,8 +10,10 @@ description: "Administration contracts, browser clients and feature state for co
 
 - [capability-catalogs.ts](./capability-catalogs.ts) — Prompt and resource catalogue contracts.
 - [capability-catalogs.spec.ts](./capability-catalogs.spec.ts) — Catalogue contract tests.
-- [capability-descriptions-api.ts](./capability-descriptions-api.ts) — Capability description HTTP adapter.
-- [capability-descriptions-browser-api.ts](./capability-descriptions-browser-api.ts) — Browser description client.
+- [capability-contract.ts](./capability-contract.ts) — Selected capability sections, connector identities and permitted patch operations.
+- [connector-capabilities-api.ts](./connector-capabilities-api.ts) — Shared connector capability reads and updates.
+- [connector-capabilities-api.test.ts](./connector-capabilities-api.test.ts) — Selection, privacy, revision and operation contract tests.
+- [capability-views.ts](./capability-views.ts) — Catalogue presentation and tool settings projections.
 - [capability-descriptions.ts](./capability-descriptions.ts) — Capability description models.
 - [capability-descriptions.spec.ts](./capability-descriptions.spec.ts) — Description contract tests.
 - [clipboard.ts](./clipboard.ts) — Clipboard interaction.
@@ -48,7 +50,6 @@ description: "Administration contracts, browser clients and feature state for co
 - [Portable connectors](./portable-connectors/README.md) — Validated submission summaries, configuration, pinned tools, and runtime administration.
 - [selected-detail-facade.ts](./selected-detail-facade.ts) — Workspace detail selection and failures.
 - [selected-detail-facade.test.ts](./selected-detail-facade.test.ts) — Selected detail tests.
-- [tool-activation-capability.ts](./tool-activation-capability.ts) — Tool activation save port.
 - [tool-activation-reconciliation.ts](./tool-activation-reconciliation.ts) — Policy conflict decoding and authoritative save-failure presentation.
 - [tool-activation-reconciliation.test.ts](./tool-activation-reconciliation.test.ts) — Save reconciliation tests.
 - [tool-output-schema.ts](./tool-output-schema.ts) — Declared output schema normalization.

@@ -3,11 +3,8 @@ import { formText, hasFileInTextField } from '../form-data-text';
 import type { ResolvedPathname } from '$app/types';
 import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
 import { presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
-import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorMetadataPatchSchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpToolActivationBatchRequestSchema, type DownstreamMcpConnectorCreateInput } from '#lib/admin/downstream-mcp-connectors.js';
-import { invocationPolicyBatchUpdateRequestSchema } from '#lib/admin/invocation-policy.js';
-import { promptActivationBatchRequestSchema, resourceActivationBatchRequestSchema } from '#lib/admin/capability-catalogs.js';
-
-import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation, toolSettingsRequest } from '#lib/admin/tool-activation-reconciliation.js';
+import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorMetadataPatchSchema, downstreamMcpConnectorConfigurationInputSchema, type DownstreamMcpConnectorCreateInput } from '#lib/admin/downstream-mcp-connectors.js';
+import { capabilityOperations } from './capabilities';
 
 function location(connectorId?: string): ResolvedPathname {
   return connectorId
@@ -134,111 +131,7 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     try { await api.downstreamMcpConnectors.unpublish(id); } catch (error) { return presentActionFailure(error, 'Unpublication'); }
     return operationRedirect(location(id));
   },
-  saveToolActivations: async (api, data) => {
-    const connectorId = formText(data, 'connectorId');
-    let candidate: unknown;
-    try { candidate = JSON.parse(formText(data, 'toolActivations')); }
-    catch { return operationFailure(422, { status: 'invalid', message: 'Tool activation changes are invalid.' }); }
-    const activationTools = typeof candidate === 'object' && candidate !== null && 'tools' in candidate && Array.isArray(candidate.tools) ? candidate.tools : [];
-    const parsed = activationTools.length > 0 ? downstreamMcpToolActivationBatchRequestSchema.safeParse(candidate) : null;
-    let policyCandidate: unknown;
-    try { policyCandidate = JSON.parse(formText(data, 'invocationPolicies')); }
-    catch { return operationFailure(422, { status: 'invalid', message: 'Invocation policy changes are invalid.' }); }
-    const policyTools = typeof policyCandidate === 'object' && policyCandidate !== null && 'tools' in policyCandidate && Array.isArray(policyCandidate.tools) ? policyCandidate.tools : [];
-    const policies = policyTools.length > 0 ? invocationPolicyBatchUpdateRequestSchema.safeParse(policyCandidate) : null;
-    if (!connectorId || (parsed && !parsed.success) || (policies && !policies.success) || (!parsed && !policies)) return operationFailure(422, { status: 'invalid', message: 'Tool changes are invalid.' });
-    try {
-      const changes = new Map<string, { toolId: string; activationStatus?: 'enabled' | 'disabled'; invocationMode?: 'direct' | 'ask'; expectedPolicyRevision?: number }>();
-      parsed?.data.tools.forEach((tool) => changes.set(tool.tool_id, { toolId: tool.tool_id, activationStatus: tool.activation_status }));
-      policies?.data.tools.forEach((tool) => changes.set(tool.tool_id, { ...changes.get(tool.tool_id), toolId: tool.tool_id, invocationMode: tool.mode, expectedPolicyRevision: tool.expected_revision }));
-      const submitted = [...changes.values()];
-      const response = await api.downstreamMcpConnectors.saveActivations(connectorId, submitted);
-      if (!acknowledgesToolSettings(connectorId, toolSettingsRequest(submitted), response)) {
-        return operationFailure(503, { status: 'failed', connectorId, message: 'Could not confirm tool changes.' });
-      }
-      const activationToolIds = new Set(parsed?.data.tools.map((tool) => tool.tool_id) ?? []);
-      const policyToolIds = new Set(policies?.data.tools.map((tool) => tool.tool_id) ?? []);
-      const activationResponse = { ...response, tools: response.tools.filter((tool) => activationToolIds.has(tool.tool_id)) };
-      const policyResponse = { connector_kind: 'downstream_mcp' as const, connector_id: connectorId, tools: response.tools.filter((tool) => policyToolIds.has(tool.tool_id)).map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) };
-      return { activationResponse, policyResponse };
-    } catch (error) {
-      const policyConflicts = decodeInvocationPolicyConflicts(error);
-      const presented = await presentSaveFailureWithReconciliation({
-        originalError: error,
-        presentOriginal: (originalError) => {
-          if (policyConflicts !== undefined) {
-            return { status: 409, data: { status: 'conflict' as const, connectorId, message: 'Invocation policies changed by another administrator.', policyConflicts } };
-          }
-          const failure = presentActionFailure(originalError, 'Tool activation');
-          return { status: failure.status, data: { ...failure.data, connectorId } };
-        },
-        loadAuthoritative: () => api.downstreamMcpConnectors.listActivations(connectorId),
-        presentAuthoritative: (authoritativeActivationResponse) => ({
-          authoritativeActivationResponse,
-          authoritativePolicyResponse: { connector_kind: 'downstream_mcp' as const, connector_id: authoritativeActivationResponse.connector_id, tools: authoritativeActivationResponse.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) }
-        })
-      });
-      return operationFailure(presented.status, presented.data);
-    }
-  },
-  savePromptActivations: async (api, data) => {
-    const connectorId = formText(data, 'connectorId');
-    let candidate: unknown;
-    try { candidate = JSON.parse(formText(data, 'promptActivations')); }
-    catch { return operationFailure(422, { status: 'invalid', message: 'Prompt activation changes are invalid.' }); }
-    const prompts = Array.isArray(candidate) ? candidate : [];
-    const parsed = promptActivationBatchRequestSchema.safeParse({ prompts });
-    if (!connectorId || !parsed.success) return operationFailure(422, { status: 'invalid', message: 'Prompt activation changes are invalid.' });
-    try {
-      const activationResponse = await api.downstreamMcpConnectors.savePromptActivations(connectorId, parsed.data);
-      return { activationResponse };
-    } catch (error) {
-      const failure = presentActionFailure(error, 'Prompt activation');
-      const presented = await presentSaveFailureWithReconciliation({
-        originalError: error,
-        presentOriginal: () => ({ status: failure.status, data: { ...failure.data, connectorId } }),
-        loadAuthoritative: () => api.downstreamMcpConnectors.prompts(connectorId),
-        presentAuthoritative: (catalog) => ({
-          authoritativePromptResponse: {
-            connector_id: connectorId,
-            prompts: catalog.prompts.map((prompt) => ({ prompt_id: prompt.name, activation_status: prompt.activation_status }))
-          }
-        })
-      });
-      return operationFailure(presented.status, presented.data);
-    }
-  },
-  saveResourceActivations: async (api, data) => {
-    const connectorId = formText(data, 'connectorId');
-    let candidate: unknown;
-    try { candidate = JSON.parse(formText(data, 'resourceActivations')); }
-    catch { return operationFailure(422, { status: 'invalid', message: 'Resource activation changes are invalid.' }); }
-    const resources = Array.isArray(candidate) ? candidate : [];
-    const parsed = resourceActivationBatchRequestSchema.safeParse({ resources });
-    if (!connectorId || !parsed.success) return operationFailure(422, { status: 'invalid', message: 'Resource activation changes are invalid.' });
-    try {
-      const activationResponse = await api.downstreamMcpConnectors.saveResourceActivations(connectorId, parsed.data);
-      return { activationResponse };
-    } catch (error) {
-      const failure = presentActionFailure(error, 'Resource activation');
-      const presented = await presentSaveFailureWithReconciliation({
-        originalError: error,
-        presentOriginal: () => ({ status: failure.status, data: { ...failure.data, connectorId } }),
-        loadAuthoritative: () => api.downstreamMcpConnectors.resources(connectorId),
-        presentAuthoritative: (catalog) => ({
-          authoritativeResourceResponse: {
-            connector_id: connectorId,
-            resources: catalog.resources.map((resource) => ({
-              resource_id: resource.uri,
-              kind: resource.kind,
-              activation_status: resource.activation_status
-            }))
-          }
-        })
-      });
-      return operationFailure(presented.status, presented.data);
-    }
-  },
+  ...capabilityOperations('downstream_mcp'),
   delete: async (api, data) => {
     if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
     const id = formText(data, 'connectorId');

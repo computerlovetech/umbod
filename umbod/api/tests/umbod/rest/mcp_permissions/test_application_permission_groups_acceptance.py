@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants
 from tests.support.connector_permissions import connector_permissions_from_assignments, permission_grants
 from tests.support.connector_plugins import TestConnectorPlugin
@@ -448,7 +449,7 @@ def _provision_assignable_test_connector(client: TestClient) -> None:
         },
     )
     client.put("/api/admin/connectors/catalog/test/publication")
-    client.put(
-        "/api/admin/connectors/catalog/test/tools/activation",
-        json={"tools": [{"tool_id": "echo", "activation_status": "enabled"}]},
+    client.patch(
+        "/api/admin/connectors/native/test/capabilities?include=tools",
+        json={"operations": [activate("tool", "echo", "enabled")]},
     )

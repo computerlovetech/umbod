@@ -13,7 +13,6 @@ description: Test-only adapters and acceptance drivers for backend behavior test
 - [administrator_configuration.py](./administrator_configuration.py) — In-memory administrator connector configuration catalogue.
 - [approval_nonces.py](./approval_nonces.py) — In-memory approval nonce consumption.
 - [configuration.py](./configuration.py) — Isolated application settings, in-memory current configurations and unavailable-secret adapter.
-- [connector_capabilities.py](./connector_capabilities.py) — Connector capability test support.
 - [connector_plugins.py](./connector_plugins.py) — Connector plugin test support.
 - [downstream_mcp_aggregates.py](./downstream_mcp_aggregates.py) — Database-backed connector aggregate arrangements.
 - [filesystem](./filesystem/) — Filesystem acceptance drivers, policy decoding failures, and test adapters.
@@ -36,5 +35,5 @@ description: Test-only adapters and acceptance drivers for backend behavior test
 - [sqlite_boundaries.py](./sqlite_boundaries.py) — AST-based test classification and SQLite boundary diagnostics.
 - [telemetry_analytics.py](./telemetry_analytics.py) — In-memory telemetry aggregation reader and normalized log inputs.
 - [telemetry_runtime.py](./telemetry_runtime.py) — Real memory database-backed analytics ingestion, query, and lifecycle support.
-- [tool_configuration.py](./tool_configuration.py) — In-memory tool configuration mutations and policy revisions.
+- [capability_operations.py](./capability_operations.py) — Activation and invocation policy operations for capability requests.
 - [user_profiles.py](./user_profiles.py) — Fixed user profile provider.

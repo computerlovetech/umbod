@@ -2,6 +2,7 @@ from umbod.build_identity import UMBOD_RELEASE
 from umbod.http_metadata import HttpMetadataMiddleware
 from starlette.types import ASGIApp
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
+from umbod.core.capabilities.descriptions.stores.service import ConnectorCapabilityDescriptionOverrideStoreService
 from umbod.core.capabilities.descriptions.factories import (
     ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory as InfrastructureConnectorCapabilityDescriptionOverrideStoreFactory,
 )
@@ -26,9 +27,6 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from umbod.core.messaging import DatabaseEventStream
 from messaging.ports import EventStream
-from umbod.core.capabilities.descriptions import (
-    ConnectorCapabilityDescriptionOverrideStore,
-)
 from umbod.core.configuration import (
     ConnectorConfigurationService,
     ConnectorCurrentConfigurationStore,
@@ -401,7 +399,7 @@ class ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory:
             InfrastructureConnectorCapabilityDescriptionOverrideStoreFactory(database)
         )
 
-    async def create(self) -> ConnectorCapabilityDescriptionOverrideStore:
+    async def create(self) -> ConnectorCapabilityDescriptionOverrideStoreService:
         return await self._factory.create()
 
 

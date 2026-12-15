@@ -69,7 +69,9 @@ export class ConnectorListState {
 
   selectedToolActivationDrafts = $derived.by((): ConnectorToolActivationDraft[] => {
     return (
-      this.selectedConnector?.tools.map((tool) => ({
+      this.selectedConnector?.tools.filter((tool) =>
+        this.toolActivationDrafts[tool.operationName] !== undefined && this.toolActivationDrafts[tool.operationName] !== tool.activationStatus
+      ).map((tool) => ({
         operationName: tool.operationName,
         activationStatus: this.toolActivationDrafts[tool.operationName] ?? tool.activationStatus
       })) ?? []
@@ -115,7 +117,7 @@ export class ConnectorListState {
   selectedResourceActivationDraftsJson = $derived(JSON.stringify(this.selectedResourceActivationDrafts));
 
   hasUnsavedToolChanges = $derived.by(() => {
-    return (this.selectedConnector?.tools.some((tool) => this.draftToolActivationStatus(tool.operationName) !== tool.activationStatus) ?? false) || this.invocationPolicies.changes.length > 0;
+    return this.selectedToolActivationDrafts.length > 0 || this.invocationPolicies.changes.length > 0;
   });
 
   hasUnsavedPromptChanges = $derived(this.selectedPromptActivationDrafts.length > 0);
@@ -321,8 +323,7 @@ export class ConnectorListState {
     return this.selectedConnectorId ? { connectorId: this.selectedConnectorId, changes: { ...this.resourceActivationDrafts } } : null;
   };
 
-  reconcileAuthoritativeActivations = (connectorId: string, tools: Array<{ tool_id: string; activation_status: ConnectorToolActivationStatus }>): void => {
-    const authoritative = Object.fromEntries(tools.map((tool) => [tool.tool_id, tool.activation_status]));
+  reconcileAuthoritativeActivations = (connectorId: string, authoritative: Record<string, ConnectorToolActivationStatus>): void => {
     const drafts = { ...this.toolActivationDrafts };
     this.markToolActivationsSaved(connectorId, authoritative);
     if (this.selectedConnectorId === connectorId) {
@@ -331,11 +332,7 @@ export class ConnectorListState {
     }
   };
 
-  reconcileAuthoritativePromptActivations = (
-    connectorId: string,
-    prompts: Array<{ prompt_id: string; activation_status: CapabilityActivationStatus }>
-  ): void => {
-    const authoritative = Object.fromEntries(prompts.map((prompt) => [prompt.prompt_id, prompt.activation_status]));
+  reconcileAuthoritativePromptActivations = (connectorId: string, authoritative: Record<string, CapabilityActivationStatus>): void => {
     const drafts = { ...this.promptActivationDrafts };
     this.markPromptActivationsSaved(connectorId, authoritative);
     if (this.selectedConnectorId === connectorId) {
@@ -344,13 +341,7 @@ export class ConnectorListState {
     }
   };
 
-  reconcileAuthoritativeResourceActivations = (
-    connectorId: string,
-    resources: Array<{ resource_id: string; kind: 'resource' | 'resource_template'; activation_status: CapabilityActivationStatus }>
-  ): void => {
-    const authoritative = Object.fromEntries(
-      resources.map((resource) => [resourceActivationKey(resource.kind, resource.resource_id), resource.activation_status])
-    );
+  reconcileAuthoritativeResourceActivations = (connectorId: string, authoritative: Record<string, CapabilityActivationStatus>): void => {
     const drafts = { ...this.resourceActivationDrafts };
     this.markResourceActivationsSaved(connectorId, authoritative);
     if (this.selectedConnectorId === connectorId) {

@@ -13,18 +13,6 @@ class ActivationStatus(str, Enum):
     DISABLED = "disabled"
 
 
-class ActivationFilter(str, Enum):
-    ALL = "all"
-    ENABLED = "enabled"
-    DISABLED = "disabled"
-
-
-class ActivationError(str, Enum):
-    CONNECTOR_NOT_FOUND = "connector_not_found"
-    CAPABILITY_NOT_FOUND = "capability_not_found"
-    FORBIDDEN = "forbidden"
-
-
 @dataclass(frozen=True)
 class CapabilityRef:
     connector_kind: ActivationConnectorKind
@@ -34,33 +22,9 @@ class CapabilityRef:
 
 
 @dataclass(frozen=True)
-class ActivationListFilter:
-    activation_status: ActivationFilter = ActivationFilter.ALL
-
-
-@dataclass(frozen=True)
 class CapabilityActivationState:
     ref: CapabilityRef
     activation_status: ActivationStatus
-
-
-@dataclass(frozen=True)
-class ActivationFailure:
-    error: ActivationError
-    message: str
-
-
-@dataclass(frozen=True)
-class ActivationResult:
-    state: CapabilityActivationState | None
-    failure: ActivationFailure | None
-
-
-@dataclass(frozen=True)
-class ActivationBatchResult:
-    states: tuple[CapabilityActivationState, ...]
-    changed_states: tuple[CapabilityActivationState, ...]
-    failure: ActivationFailure | None
 
 
 class CapabilityActivationReader(Protocol):
@@ -82,38 +46,3 @@ class ActivationStore(CapabilityActivationReader, Protocol):
         capability_kind: CapabilityKind,
         current_keys: tuple[str, ...],
     ) -> None: ...
-
-
-class ActivationCatalog(Protocol):
-    async def list_activations(
-        self,
-        connector_id: str,
-        capability_kind: CapabilityKind,
-        filters: ActivationListFilter,
-    ) -> tuple[CapabilityActivationState, ...]: ...
-
-    async def has_connector(self, connector_id: str) -> bool: ...
-
-    async def has_capability(self, ref: CapabilityRef) -> bool: ...
-
-
-class ActivationPort(Protocol):
-    async def list_activations(
-        self,
-        connector_id: str,
-        capability_kind: CapabilityKind,
-        filters: ActivationListFilter,
-    ) -> tuple[CapabilityActivationState, ...]: ...
-
-    async def enable(self, ref: CapabilityRef) -> ActivationResult: ...
-
-    async def disable(self, ref: CapabilityRef) -> ActivationResult: ...
-
-    async def set_statuses(
-        self,
-        states: tuple[CapabilityActivationState, ...],
-    ) -> ActivationBatchResult: ...
-
-
-class ActivationNotifier(Protocol):
-    def activation_changed(self, state: CapabilityActivationState) -> None: ...

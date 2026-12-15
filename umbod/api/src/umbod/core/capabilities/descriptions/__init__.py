@@ -3,7 +3,6 @@ from umbod.core.capabilities.descriptions.domain import (
     validate_capability_description,
 )
 from umbod.core.capabilities.descriptions.overrides import (
-    CapabilityDescriptionOverrideResolver,
     CapabilityDescriptionTargetNotFoundError,
     ClearCapabilityDescriptionOverride,
     ConnectorCapabilityDescriptionKey,
@@ -19,7 +18,6 @@ from umbod.core.capabilities.descriptions.overrides import (
 
 __all__ = [
     "CapabilityDescription",
-    "CapabilityDescriptionOverrideResolver",
     "CapabilityDescriptionTargetNotFoundError",
     "ClearCapabilityDescriptionOverride",
     "ConnectorCapabilityDescriptionKey",

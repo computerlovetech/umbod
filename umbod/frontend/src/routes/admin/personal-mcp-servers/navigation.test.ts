@@ -3,9 +3,9 @@ import { load as personalLoad } from './+page';
 import { load as workspaceLoad } from '../(connector-workspace)/downstream-mcp-connectors/+page';
 import { serverFixture, summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 
-const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), tools: vi.fn(), prompts: vi.fn(), resources: vi.fn(), listActivations: vi.fn() }));
+const api = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), capabilities: { get: vi.fn() } }));
 vi.mock('#lib/admin/infrastructure/admin-api.js', () => ({ adminApi: () => ({
-  downstreamMcpConnectors: api,
+  downstreamMcpConnectors: api, capabilities: api.capabilities,
   connectors: { connectors: { list: async (): Promise<{ connectors: [] }> => ({ connectors: [] }) } },
   portableConnectors: { list: async (): Promise<{ connectors: [] }> => ({ connectors: [] }) }
 }) }));
@@ -23,6 +23,6 @@ describe('unified MCP administration navigation', () => {
     const result = await workspaceLoad({ url: new URL('https://umbod.test/admin/downstream-mcp-connectors?connector=personal'), fetch: vi.fn() } as never);
     expect(result).toMatchObject({ selectedConnectorId: 'personal', selectedDetail: serverFixture(), connectors: [summaryFixture(), { connector_id: 'shared' }] });
     expect(api.get).toHaveBeenCalledWith('personal');
-    for (const operation of [api.tools, api.prompts, api.resources, api.listActivations]) expect(operation).not.toHaveBeenCalled();
+    expect(api.capabilities.get).not.toHaveBeenCalled();
   });
 });

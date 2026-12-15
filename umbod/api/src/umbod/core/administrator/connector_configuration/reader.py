@@ -1,31 +1,28 @@
-from umbod.core.activation import ActivationStore, CapabilityRef
+from umbod.core.activation import ActivationStatus, ActivationStore
 from umbod.core.administrator.connector_configuration import (
     CapabilityPermissionState,
     CapabilityState,
+    ConfigurationError,
+    ConfigurationRejected,
     ConfigurationResult,
     ConfigurationSucceeded,
     ConnectorConfigurableState,
     GroupPermissionState,
     InvocationPolicyState,
-    OverriddenDescriptionState,
     ReadConnectorConfiguration,
-    SystemDescriptionState,
-)
-from umbod.core.capabilities.descriptions.overrides import (
-    ConnectorCapabilityDescriptionKey,
-    ConnectorCapabilityDescriptionOverrideStore,
-    OverriddenCapabilityDescription,
 )
 from umbod.core.administrator.connector_configuration.catalog import (
     ConnectorConfigurationCatalog,
 )
-from umbod.core.administrator.connector_configuration import (
-    ConfigurationRejected,
-    ConfigurationError,
+from umbod.core.capabilities.descriptions.overrides import (
+    ConnectorCapabilityDescriptionKey,
+    ConnectorCapabilityDescriptionOverrideStore,
 )
 from umbod.core.invocation import (
-    ConnectorInvocationPolicyKey,
     ConnectorInvocationPolicyStore,
+)
+from umbod.core.invocation.tools.configuration_read import (
+    read_tool_configuration_snapshots,
 )
 from umbod.core.permissions import GroupPermissionReader
 
@@ -55,38 +52,31 @@ class CatalogAdministratorConnectorConfigurationReader:
                 )
             )
         identities = await self._store.list_capabilities(request.connector)
+        kind = request.connector.connector_kind
+        tools = {
+            tool.operation_name: tool
+            for tool in await read_tool_configuration_snapshots(
+                kind, connector_id, (item.capability_key for item in identities if item.capability_kind == "tool"),
+                self._activation_store, self._policy_store,
+            )
+        }
+        statuses = {
+            category: await self._activation_store.get_connector_statuses(kind, connector_id, category)
+            for category in {item.capability_kind for item in identities if item.capability_kind != "tool"}
+        }
         capabilities: list[CapabilityState] = []
         for identity in identities:
-            activation_status = await self._activation_store.get_status(
-                CapabilityRef(
-                    identity.connector_kind,
-                    connector_id,
-                    identity.capability_kind,
-                    identity.capability_key,
-                )
-            )
-            policy = (
-                await self._policy_store.get(
-                    ConnectorInvocationPolicyKey(
-                        identity.connector_kind, connector_id, identity.capability_key
-                    )
-                )
-                if identity.capability_kind == "tool"
-                else None
-            )
-            capabilities.append(
-                CapabilityState(
-                    capability_kind=identity.capability_kind,
-                    capability_key=identity.capability_key,
-                    activation_status=activation_status.value,
-                    invocation_policy=InvocationPolicyState(
-                        mode=policy.mode if policy is not None else "direct",
-                        revision=policy.revision if policy is not None else 0,
-                    )
-                    if identity.capability_kind == "tool"
-                    else None,
-                )
-            )
+            category, name = identity.capability_kind, identity.capability_key
+            if category == "tool":
+                tool = tools[name]
+                activation = tool.activation_status
+                policy = InvocationPolicyState(mode=tool.invocation_mode, revision=tool.policy_revision)
+            else:
+                activation = statuses[category].get(name, ActivationStatus.DISABLED)
+                policy = None
+            capabilities.append(CapabilityState(
+                capability_kind=category, capability_key=name, activation_status=activation.value, invocation_policy=policy,
+            ))
         override = await self._description_store.get(
             ConnectorCapabilityDescriptionKey(
                 kind=request.connector.connector_kind, connector_id=connector_id
@@ -118,20 +108,11 @@ class CatalogAdministratorConnectorConfigurationReader:
                     ),
                 )
             )
-        description = (
-            OverriddenDescriptionState(
-                state="overridden",
-                revision=override.revision,
-                description=override.description,
-            )
-            if isinstance(override, OverriddenCapabilityDescription)
-            else SystemDescriptionState(state="system", revision=override.revision)
-        )
         return ConfigurationSucceeded(
             state=ConnectorConfigurableState(
                 connector=request.connector,
                 capabilities=tuple(capabilities),
-                capability_description=description,
+                capability_description=override.model_dump(exclude={"key"}),
                 group_permissions=tuple(permissions),
             )
         )

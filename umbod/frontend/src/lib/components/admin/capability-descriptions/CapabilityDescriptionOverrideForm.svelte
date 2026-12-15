@@ -1,17 +1,37 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Button from '#lib/components/admin/shared/Button.svelte';
-  import { CapabilityDescriptionsBrowserRoute } from '#lib/admin/capability-descriptions-browser-api.js';
-  import type { ConnectorKind } from '#lib/admin/capability-descriptions.js';
+  import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
+  import { browserRequest } from '#lib/admin/infrastructure/browser-request.js';
+  import type { CapabilityPatch } from '#lib/admin/capability-contract.js';
+  import type { CapabilityDescriptionResponse, ConnectorKind } from '#lib/admin/capability-descriptions.js';
   import { useToast } from '#lib/components/feedback/index.js';
   import { CapabilityDescriptionOverrideState } from './capability-description-override-state.svelte';
 
   let { kind, connectorId }: { kind: ConnectorKind; connectorId: string } = $props();
-  const api = new CapabilityDescriptionsBrowserRoute();
+  const api = adminApi().capabilities;
   const state = new CapabilityDescriptionOverrideState(undefined, useToast());
-  onMount(() => { void state.load(() => api.get(kind, connectorId)); });
-  const save = (): void => { if (state.current) void state.save(() => api.set(kind, connectorId, state.draft, state.current!.override.revision)); };
-  const restore = (): void => { if (state.current) void state.restore(() => api.clear(kind, connectorId, state.current!.override.revision)); };
+  onMount(() => {
+    void state.load(() => browserRequest(async () => (await api.get(kind, connectorId, ['description'])).description));
+  });
+
+  function patch(body: CapabilityPatch): Promise<CapabilityDescriptionResponse> {
+    return browserRequest(async () => (await api.patch(kind, connectorId, body, ['description'])).description);
+  }
+
+  function save(): void {
+    const current = state.current;
+    if (current) void state.save(() => patch({ operations: [{
+      operation: 'set_capability_description', description: state.draft, expected_revision: current.override.revision
+    }] }));
+  }
+
+  function restore(): void {
+    const current = state.current;
+    if (current) void state.restore(() => patch({ operations: [{
+      operation: 'use_system_capability_description', expected_revision: current.override.revision
+    }] }));
+  }
 </script>
 
 <section class="override" aria-labelledby={`capability-override-${connectorId}`}>

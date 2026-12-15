@@ -1,15 +1,3 @@
-import type { ConnectorToolActivationStatus } from './connectors';
-
-type ToolActivationDraft = {
-  operationName: string;
-  activationStatus: ConnectorToolActivationStatus;
-};
-
-export type ToolActivationSaveInput = {
-  connectorId: string;
-  activations: ToolActivationDraft[];
-};
-
 export function getSecretFields(formData: FormData): Set<string> {
   const secretFields = new Set<string>();
   const metadata = formData.get('__secret_fields');

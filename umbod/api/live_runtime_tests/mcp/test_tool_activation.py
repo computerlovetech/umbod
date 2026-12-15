@@ -136,22 +136,22 @@ async def _load_mcp_tool_names(runtime_endpoints: RuntimeEndpoints) -> set[str]:
 
 def _enable_tool(runtime_endpoints: RuntimeEndpoints) -> None:
     _request_json(
-        "PUT",
+        "PATCH",
         _activation_url(runtime_endpoints),
-        {"tools": [{"tool_id": OPERATION_NAME, "activation_status": "enabled"}]},
+        {"operations": [{"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": OPERATION_NAME, "activation_status": "enabled"}]},
     )
 
 
 def _disable_tool(runtime_endpoints: RuntimeEndpoints) -> None:
     _request_json(
-        "PUT",
+        "PATCH",
         _activation_url(runtime_endpoints),
-        {"tools": [{"tool_id": OPERATION_NAME, "activation_status": "disabled"}]},
+        {"operations": [{"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": OPERATION_NAME, "activation_status": "disabled"}]},
     )
 
 
 def _activation_url(runtime_endpoints: RuntimeEndpoints) -> str:
-    return f"{runtime_endpoints.api_base_url}/api/admin/connectors/catalog/{CONNECTOR_ID}/tools/activation"
+    return f"{runtime_endpoints.api_base_url}/api/admin/connectors/native/{CONNECTOR_ID}/capabilities?include=tools"
 
 
 def _request_json(method: str, url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import register_group, request_connector_grant_patch
 from tests.support.connector_permissions import connector_permissions_from_assignments
 from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp
@@ -333,5 +334,5 @@ def _provision_assignable_test_connector(api: FastApiAdminMcpPermissionApi) -> N
     _enable_tool(api, 'test', 'get_default_response')
 
 def _enable_tool(api: FastApiAdminMcpPermissionApi, connector_id: str, operation_name: str) -> tuple[int, dict[str, object]]:
-    response = api.client.put(f'/api/admin/connectors/catalog/{connector_id}/tools/activation', json={'tools': [{'tool_id': operation_name, 'activation_status': 'enabled'}]})
+    response = api.client.patch(f'/api/admin/connectors/native/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", operation_name, "enabled")]})
     return (response.status_code, response.json())

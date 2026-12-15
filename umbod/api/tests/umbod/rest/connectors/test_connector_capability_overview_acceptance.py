@@ -1,8 +1,7 @@
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
-from tests.support.connector_capabilities import CapabilityKind
 
 import pytest
 from fastapi import FastAPI
@@ -19,7 +18,6 @@ from umbod.rest.main import create_app
 
 from umbod.rest.settings import APISettings
 from tests.support.connector_plugins import TestConnectorPlugin
-from tests.support.connector_capabilities import ConnectorCapabilityAdminDriver
 
 @pytest.fixture(autouse=True)
 def server_root_secret(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -27,9 +25,9 @@ def server_root_secret(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def programmed_driver(
+def native_client(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> ConnectorCapabilityAdminDriver:
+) -> TestClient:
     availability_path = tmp_path / "connector-availability.json"
     availability_path.write_text(json.dumps({"connectors": [{"id": "test"}]}), encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
@@ -62,13 +60,13 @@ def programmed_driver(
         },
     ]
     client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
-    return ConnectorCapabilityAdminDriver(client)
+    return client
 
 
 @pytest.fixture
-def proxied_driver(
+def downstream_client(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[ConnectorCapabilityAdminDriver, str]:
+) -> tuple[TestClient, str]:
     availability_path = tmp_path / "connector-availability.json"
     availability_path.write_text('{"connectors": []}', encoding="utf-8")
     monkeypatch.setenv("UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH", str(availability_path))
@@ -105,16 +103,16 @@ def proxied_driver(
         },
     }
     connector_id = client.post("/api/admin/connectors/mcp", json=payload).json()["connector_id"]
-    return ConnectorCapabilityAdminDriver(client), connector_id
+    return client, connector_id
 
 
 def test_programmed_connector_prompt_catalog_exposes_metadata_separately(
-    programmed_driver: ConnectorCapabilityAdminDriver,
+    native_client: TestClient,
 ) -> None:
-    response = programmed_driver.programmed_catalog("test", "prompts")
+    response = native_client.get("/api/admin/connectors/native/test/capabilities?include=prompts")
 
     assert response.status_code == 200
-    assert response.body == {
+    assert response.json() == {
         "prompts": [
             {
                 "name": "summarize",
@@ -129,33 +127,34 @@ def test_programmed_connector_prompt_catalog_exposes_metadata_separately(
                 "activation_status": "disabled",
             }
         ],
-        "available_actions": ["activate"],
+        "connector_kind": "native",
+        "connector_id": "test",
     }
-    assert "tools" not in response.body
+    assert "tools" not in response.json()
 
 
 def test_programmed_connector_resource_catalog_distinguishes_templates(
-    programmed_driver: ConnectorCapabilityAdminDriver,
+    native_client: TestClient,
 ) -> None:
-    response = programmed_driver.programmed_catalog("test", "resources")
+    response = native_client.get("/api/admin/connectors/native/test/capabilities?include=resources")
 
     assert response.status_code == 200
-    assert {item["kind"] for item in response.body["resources"]} == {
+    assert {item["kind"] for item in response.json()["resources"]} == {
         "resource",
         "resource_template",
     }
-    assert "tools" not in response.body
+    assert "tools" not in response.json()
 
 
 @pytest.mark.parametrize("capability_kind", ["prompts", "resources"])
 def test_new_proxied_connector_has_empty_read_only_capability_catalogs(
-    proxied_driver: tuple[ConnectorCapabilityAdminDriver, str], capability_kind: CapabilityKind
+    downstream_client: tuple[TestClient, str], capability_kind: Literal["prompts", "resources"]
 ) -> None:
-    driver, connector_id = proxied_driver
+    client, connector_id = downstream_client
 
-    response = driver.proxied_catalog(connector_id, capability_kind)
+    response = client.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include={capability_kind}")
 
     assert response.status_code == 200
-    assert response.body[capability_kind] == []
-    assert response.body["available_actions"] == []
-    assert "tools" not in response.body
+    assert response.json()[capability_kind] == []
+    assert set(response.json()) == {"connector_id", "connector_kind", capability_kind}
+    assert "tools" not in response.json()

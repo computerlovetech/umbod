@@ -2,48 +2,22 @@ from importlib import import_module
 from typing import Any
 
 __all__ = [
-    "ActivationBatchResult",
-    "ActivationCatalog",
-    "ActivationError",
-    "ActivationFailure",
-    "ActivationFilter",
-    "ActivationListFilter",
-    "ActivationNotifier",
-    "ActivationPort",
-    "ActivationResult",
     "ActivationStatus",
     "ActivationStore",
     "CAPABILITY_ACTIVATION_STATE_TABLE",
-    "CapabilityActivationService",
     "CapabilityActivationState",
     "CapabilityKind",
     "CapabilityRef",
-    "CapabilitySourceActivationCatalog",
-    "InMemoryActivationNotifier",
-    "KeySetActivationCatalog",
     "create_capability_activation_store",
 ]
 
 _EXPORTS: dict[str, str] = {
-    "ActivationBatchResult": ".domain",
-    "ActivationCatalog": ".domain",
-    "ActivationError": ".domain",
-    "ActivationFailure": ".domain",
-    "ActivationFilter": ".domain",
-    "ActivationListFilter": ".domain",
-    "ActivationNotifier": ".domain",
-    "ActivationPort": ".domain",
-    "ActivationResult": ".domain",
     "ActivationStatus": ".domain",
     "ActivationStore": ".domain",
     "CAPABILITY_ACTIVATION_STATE_TABLE": ".stores.schema",
-    "CapabilityActivationService": ".service",
     "CapabilityActivationState": ".domain",
     "CapabilityKind": "umbod.core.capabilities.domain",
     "CapabilityRef": ".domain",
-    "CapabilitySourceActivationCatalog": ".catalog",
-    "InMemoryActivationNotifier": ".service",
-    "KeySetActivationCatalog": ".catalog",
     "create_capability_activation_store": ".factories",
 }
 

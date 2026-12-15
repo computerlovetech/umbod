@@ -1,14 +1,11 @@
 from typing import Literal
 from uuid import UUID
 
-from umbod.core.activation.domain import ActivationStatus
+from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
+from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.identity.portable import portable_permission_id
-from umbod.core.invocation.tools.configuration_mutation import (
-    ConnectorToolActivationChange,
-    ConnectorToolConfigurationMutation,
-    ConnectorToolConfigurationMutationResult,
-)
-from umbod.core.invocation.tools.database_configuration_mutation import DatabaseConnectorToolConfigurationMutationAdapter
 from umbod.core.persistence import Database
 
 from .administration import (
@@ -27,25 +24,28 @@ async def set_tool_activations(
     changes: dict[str, Literal["enabled", "disabled"]],
 ) -> bool:
     try:
-        mutation = ConnectorToolConfigurationMutation(
-            connector_kind="portable",
-            connector_id=portable_permission_id(connector_id),
-            activation_changes=tuple(
-                ConnectorToolActivationChange(operation_name=name, status=ActivationStatus(status))
-                for name, status in changes.items()
-            ),
-        )
-        known_names = await administration.validate_tool_configuration_changes(
+        inventory = await administration.validate_tool_configuration_changes(
             connector_id, frozenset(changes),
             enables_tools="enabled" in changes.values(), changes_policy=False,
         )
-        if isinstance(known_names, PortableToolsNotFound):
+        if isinstance(inventory, PortableToolsNotFound):
             return False
-        result = await DatabaseConnectorToolConfigurationMutationAdapter(database).apply(mutation)
+        descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+        result = await CapabilityMutation(database, descriptions).apply(
+            ConnectorCapabilityDescriptionKey(kind="portable", connector_id=portable_permission_id(connector_id)),
+            tuple(
+                SetCapabilityActivation(
+                    operation="set_capability_activation", capability_kind="tool",
+                    capability_key=name, activation_status=status,
+                )
+                for name, status in changes.items()
+            ),
+            publish_tool_events=True,
+        )
     except (ManagedConnectorNotFound, PortableRuntimeConflict, PortableRuntimeUnavailable):
         raise
     except Exception:
         raise PortableRuntimeUnavailable() from None
-    if not isinstance(result, ConnectorToolConfigurationMutationResult):
+    if result is not None:
         raise PortableRuntimeUnavailable()
     return True

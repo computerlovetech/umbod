@@ -97,7 +97,7 @@ def _load_connector_states(api_base_url: str) -> list[ConnectorState]:
     for connector in connectors_payload["connectors"]:
         connector_id = connector["id"]
         tools_payload = _get_json(
-            f"{api_base_url.rstrip('/')}/api/admin/connectors/catalog/{connector_id}/tools"
+            f"{api_base_url.rstrip('/')}/api/admin/connectors/native/{connector_id}/capabilities?include=tools"
         )
         connectors.append(
             ConnectorState(
@@ -106,10 +106,10 @@ def _load_connector_states(api_base_url: str) -> list[ConnectorState]:
                 tools=[
                     ToolActivation(
                         connector_id=connector_id,
-                        operation_name=tool["operation_name"],
+                        operation_name=tool["name"],
                         activation_status=tool["activation_status"],
                         expected_mcp_tool_name=_mangle_tool_name(
-                            connector_id, tool["operation_name"]
+                            connector_id, tool["name"]
                         ),
                     )
                     for tool in tools_payload["tools"]

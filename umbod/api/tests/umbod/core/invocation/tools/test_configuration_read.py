@@ -1,13 +1,13 @@
 import pytest
 
-from umbod.core.activation import ActivationStatus
+from tests.support.activation import InMemoryActivationStore
+from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.invocation.policy import (
     ConnectorInvocationPolicyKey,
     ConnectorInvocationPolicyUpdate,
     InMemoryConnectorInvocationPolicyStore,
 )
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationSnapshot
-from umbod.core.invocation.tools.configuration_read import read_tool_configuration_snapshots
+from umbod.core.invocation.tools.configuration_read import ConnectorToolConfigurationSnapshot, read_tool_configuration_snapshots
 
 
 @pytest.mark.asyncio
@@ -20,10 +20,13 @@ async def test_configuration_read_joins_only_selected_tools_in_order() -> None:
         ConnectorInvocationPolicyUpdate(ConnectorInvocationPolicyKey("native", "connector", "exact-key"), "ask", 0),
     ))
 
+    activations = InMemoryActivationStore()
+    await activations.set_status(CapabilityRef("portable", "connector", "tool", "exact-key"), ActivationStatus.ENABLED)
     snapshots = await read_tool_configuration_snapshots(
         "portable",
         "connector",
-        (("exact-key", ActivationStatus.ENABLED), ("exact-Key", ActivationStatus.DISABLED)),
+        ("exact-key", "exact-Key"),
+        activations,
         store,
     )
 

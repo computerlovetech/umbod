@@ -1,6 +1,7 @@
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from pydantic import ConfigDict, Field, SecretStr, TypeAdapter
 from starlette.requests import ClientDisconnect
 
@@ -18,14 +19,12 @@ from umbod.core.connectors.downstream_mcp.setup.authentication import (
 from umbod.core.connectors.setup import SetupFailure
 from umbod.proxies import Model
 from umbod.rest.connectors.portable.request_body import json_object
-from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_setup_access
 from umbod.rest.connectors.portable.setup_errors import setup_not_found, setup_unavailable
 
 from .dependencies import get_downstream_connector_queries, get_downstream_connector_updater
 from .errors import setup_conflict
 from .setup_routes import Registered, SetupAccess
 
-router = APIRouter(dependencies=[Depends(require_setup_access)])
 _DEFINITION = TypeAdapter(ConnectorDefinition)
 _ENDPOINT = TypeAdapter(DownstreamSetupEndpoint)
 
@@ -66,15 +65,11 @@ class UpdateApproval(Model):
         return _DEFINITION.validate_python(fields)
 
 
-@router.post("/setup/{setup_id}/approve", openapi_extra={
-    "requestBody": {"required": True, "content": {"application/json": {"schema": UpdateApproval.model_json_schema()}}},
-})
 async def approve_downstream_update(
-    setup_id: str, request: Request, setup: SetupAccess,
+    identifier: UUID, request: Request, setup: SetupAccess,
     queries: Annotated[DownstreamConnectorQueries, Depends(get_downstream_connector_queries)],
     updater: Annotated[DownstreamConnectorUpdater, Depends(get_downstream_connector_updater)],
 ) -> Registered:
-    identifier = parse_setup_id(setup_id)
     pending = await setup.browser_review(identifier)
     if isinstance(pending, SetupFailure):
         raise setup_not_found() if pending.code == "not_found" else setup_unavailable()

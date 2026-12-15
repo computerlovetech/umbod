@@ -2,7 +2,7 @@ import { serverFixture } from './personal-mcp-servers/fixtures.test-support';
 import { describe, expect, test } from 'vitest';
 import type { Transport, TransportRequest } from './infrastructure/transport';
 import { DownstreamMcpConnectorsRoute } from './downstream-mcp-connectors-api';
-import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorListSchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorSchema, downstreamMcpToolListSchema } from './downstream-mcp-connectors';
+import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorListSchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorSchema } from './downstream-mcp-connectors';
 
 function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
   const calls: TransportRequest<unknown>[] = [];
@@ -49,31 +49,19 @@ describe('downstream MCP schemas', () => {
     expect(downstreamMcpConnectorSchema.parse(detail)).toMatchObject({ endpoint_url: 'https://one.test/mcp', capability_description: 'Search records' });
     expect(downstreamMcpConnectorListSchema.parse({ connectors: [{ ...summary, auth_mode: 'oauth' }] }).connectors[0].auth_mode).toBe('oauth');
   });
-
-  test('requires activation state on discovered tools', () => {
-    expect(downstreamMcpToolListSchema.parse({ discovered_at: null, tools: [{ name: 'run', title: 'Run', description: '', input_schema: {}, output_schema: null, activation_status: 'disabled' }] }).tools[0].activation_status).toBe('disabled');
-  });
 });
 
 describe('downstream MCP route adapter', () => {
-  test('encodes ids and exposes publication and activation operations', async () => {
+  test('encodes ids and exposes publication operations', async () => {
     const { transport, calls } = recordingTransport();
     const route = new DownstreamMcpConnectorsRoute(transport);
-await route.publish('a b'); await route.unpublish('a b'); await route.saveActivations('a b', [{ toolId: 'tool/run', activationStatus: 'enabled', invocationMode: 'ask', expectedPolicyRevision: 1 }, { toolId: 'tool/read', invocationMode: 'direct', expectedPolicyRevision: 0 }]);
-    expect(calls.filter((call) => call.method === 'GET').map((call) => call.path)).toEqual(Array(3).fill('/admin/connectors/mcp/a%20b'));
+    await route.publish('a b');
+    await route.unpublish('a b');
+    expect(calls.filter((call) => call.method === 'GET').map((call) => call.path)).toEqual(Array(2).fill('/admin/connectors/mcp/a%20b'));
     calls.splice(0, calls.length, ...calls.filter((call) => call.method !== 'GET'));
     expect(calls.map((call) => [call.method, call.path])).toEqual([
       ['PUT', '/admin/connectors/mcp/a%20b/publication'],
-      ['DELETE', '/admin/connectors/mcp/a%20b/publication'],
-      ['PUT', '/admin/connectors/mcp/a%20b/tools/activation']
+      ['DELETE', '/admin/connectors/mcp/a%20b/publication']
     ]);
-    expect(calls[2].body).toEqual({ tools: [
-      { tool_id: 'tool/run', activation_status: 'enabled', invocation_mode: 'ask', expected_policy_revision: 1 },
-      { tool_id: 'tool/read', invocation_mode: 'direct', expected_policy_revision: 0 }
-    ] });
-    expect(calls[2].path).not.toContain('invocation-policy');
-    expect('saveInvocationPolicies' in route).toBe(false);
-    expect('enableTool' in route).toBe(false);
-    expect('disableTool' in route).toBe(false);
   });
 });

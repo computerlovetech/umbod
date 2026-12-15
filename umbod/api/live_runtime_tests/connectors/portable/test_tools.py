@@ -282,8 +282,8 @@ async def _exercise_live_apply(
     configuration = {"mode": "ready"}
     checked(api.put(f"{endpoint}/configuration", json={"configuration": configuration}))
     checked(api.put(f"{endpoint}/publication"))
-    activation = checked(api.put(f"{endpoint}/tools/activation", json={"tools": [{
-        "tool_id": _OPERATION, "activation_status": "enabled",
+    activation = checked(api.patch(f"{endpoint}/capabilities?include=tools", json={"operations": [{
+        "operation": "set_capability_activation", "capability_kind": "tool", "capability_key": _OPERATION, "activation_status": "enabled",
     }]}))
     set_grant(api, connector_id, "enabled")
     access = PortableToolAccess(setup_consumer, exposure, connector_id)
@@ -316,7 +316,11 @@ async def _exercise_live_apply(
     runtime = checked(api.get(f"{endpoint}/runtime"))
     assert runtime["published"] and runtime["ready"]
     assert checked(api.get(f"{endpoint}/configuration"))["configuration"] == configuration
-    assert checked(api.get(f"{endpoint}/tools/activation")) == activation
+    updated_tools = checked(api.get(f"{endpoint}/capabilities?include=tools"))["tools"]
+    state_fields = ("name", "activation_status", "invocation_mode", "policy_revision")
+    assert [tuple(tool[key] for key in state_fields) for tool in updated_tools] == [
+        tuple(tool[key] for key in state_fields) for tool in activation["tools"]
+    ]
     scoped_id = f"portable:{connector_id}"
     events = _discovery_events(api, checkpoint)
     matching = [item["event"] for item in events if item["event"]["subject"] == f"connector:{scoped_id}"]
@@ -432,8 +436,8 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 primary.result()
                 secondary.result()
 
-            description_url = f"/api/admin/connector-capability-descriptions/portable/{connector_id}"
-            description = checked(second_api.get(description_url))
+            description_url = f"{endpoint}/capabilities?include=description"
+            description = checked(second_api.get(description_url))["description"]
             assert description["base_description"] == _BASE_CAPABILITY_DESCRIPTION
             assert description["override"] == {"state": "system", "revision": 0}
             initial = checked(api.get(f"{endpoint}/runtime"))
@@ -457,8 +461,14 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 assert published["ready"] is True
                 assert published["tools"][0]["enabled"] is False
                 await admin_tools.assert_denied(tool_name)
-                activation = f"{endpoint}/tools/activation"
-                checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "enabled"}]}))
+                activation = f"{endpoint}/capabilities?include=tools"
+                def set_activation(status: Literal["enabled", "disabled"]) -> None:
+                    checked(api.patch(activation, json={"operations": [{
+                        "operation": "set_capability_activation", "capability_kind": "tool",
+                        "capability_key": _OPERATION, "activation_status": status,
+                    }]}))
+
+                set_activation("enabled")
                 armed = checked(api.get(f"{endpoint}/runtime"))
                 assert armed["published"] and armed["ready"] and armed["tools"][0]["enabled"]
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
@@ -492,13 +502,11 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                     checked(api.patch(_SETTINGS, json={"enabled": False}))
 
                 def set_mode(mode: Literal["ask", "direct"], revision: int) -> None:
-                    response = checked(api.put(activation, json={"tools": [{
-                        "tool_id": _OPERATION, "invocation_mode": mode, "expected_policy_revision": revision,
+                    response = checked(api.patch(activation, json={"operations": [{
+                        "operation": "set_capability_invocation_policy", "capability_kind": "tool", "capability_key": _OPERATION, "mode": mode, "expected_revision": revision,
                     }]}))
-                    assert response["tools"] == [{
-                        "tool_id": _OPERATION, "activation_status": "enabled", "invocation_mode": mode,
-                        "policy_revision": revision + 1,
-                    }]
+                    assert [(tool["name"], tool["activation_status"], tool["invocation_mode"], tool["policy_revision"])
+                            for tool in response["tools"]] == [(_OPERATION, "enabled", mode, revision + 1)]
                     assert checked(second_api.get(activation))["tools"] == response["tools"]
 
                 set_mode("ask", 0)
@@ -510,9 +518,9 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 await member_tools.wait_for_tool(tool_name, visible=False)
                 await member_tools.assert_denied(tool_name)
 
-                override = checked(api.put(description_url, json={
-                    "action": "set", "description": _OVERRIDE_CAPABILITY_DESCRIPTION, "expected_revision": 0,
-                }))
+                override = checked(api.patch(description_url, json={"operations": [{
+                    "operation": "set_capability_description", "description": _OVERRIDE_CAPABILITY_DESCRIPTION, "expected_revision": 0,
+                }]}))["description"]
                 assert override["effective_description"] == _OVERRIDE_CAPABILITY_DESCRIPTION
                 if exposure == "direct":
                     listed = {tool.name: tool for tool in await second_worker.list_tools()}
@@ -520,7 +528,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 else:
                     await wait_for_description(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika")
                     assert await member_tools.capability_description_visibility(_OVERRIDE_CAPABILITY_DESCRIPTION, "paprika") == (False, False)
-                restored = checked(second_api.put(description_url, json={"action": "clear", "expected_revision": 1}))
+                restored = checked(second_api.patch(description_url, json={"operations": [{"operation": "use_system_capability_description", "expected_revision": 1}]}))["description"]
                 assert restored["effective_description"] == _BASE_CAPABILITY_DESCRIPTION
                 if exposure != "direct":
                     await wait_for_description(_BASE_CAPABILITY_DESCRIPTION, "caller")
@@ -542,10 +550,10 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 checked(api.put(f"{endpoint}/configuration", json={"configuration": {}}))
                 await second_worker_tools.wait_for_tool(tool_name, visible=True)
 
-                checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "disabled"}]}))
+                set_activation("disabled")
                 await second_worker_tools.assert_denied(tool_name)
                 await wait_on_both_workers(visible=False)
-                checked(api.put(activation, json={"tools": [{"tool_id": _OPERATION, "activation_status": "enabled"}]}))
+                set_activation("enabled")
                 await admin_tools.wait_for_tool(tool_name, visible=True)
 
                 checked(api.delete(f"{endpoint}/publication"))

@@ -15,7 +15,6 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [agent_tokens/](./agent_tokens/README.md) — Administrator lifecycle endpoints for MCP-only agent tokens.
 - [authentication/](./authentication/) — Authentication and cookie safeguards.
 - [authentication/membership.py](./authentication/membership.py) — Shared request-scoped caller snapshot for group authorization.
-- [capability_descriptions/](./capability_descriptions/) — Description overrides.
 - [connectors/](./connectors/README.md) — Connector administration and personal delivery.
 - [dependencies.py](./dependencies.py) — Shared dependency providers.
 - [errors.py](./errors.py) — Sanitized unexpected errors for personalized API responses.

@@ -34,6 +34,7 @@ from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
 from tests.umbod.mcp.filesystem.conftest import caller_snapshot
 from umbod.core.configuration import ConnectorConfigurationRegistry, ConnectorConfigurationService
 from umbod.core.configuration.persistence.factories import create_encrypted_connector_configuration_store
+from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_permissions import permission_grants
 from umbod.core.connectors.native.deployment.availability import DeploymentConnectorAvailability
 from umbod.core.connectors.native.runtime import assemble_connector_runtime
@@ -270,13 +271,13 @@ async def test_admin_activation_changes_public_tool_discovery_and_stale_invocati
         runtime_resources, tool_status=ActivationStatus.DISABLED,
     )
     admin = await _admin_client(runtime_resources, context)
-    activation_path = '/api/admin/connectors/catalog/echo/tools/activation'
+    activation_path = '/api/admin/connectors/native/echo/capabilities?include=tools'
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             assert 'echo_echo_message' not in {tool.name for tool in await client.list_tools()}
-            enabled_response = await admin.put(activation_path, json={'tools': [{'tool_id': 'echo_message', 'activation_status': 'enabled'}]})
+            enabled_response = await admin.patch(activation_path, json={"operations": [activate("tool", "echo_message", "enabled")]})
             names_when_enabled = await _wait_for_echo_discovery(client, visible=True)
-            disabled_response = await admin.put(activation_path, json={'tools': [{'tool_id': 'echo_message', 'activation_status': 'disabled'}]})
+            disabled_response = await admin.patch(activation_path, json={"operations": [activate("tool", "echo_message", "disabled")]})
             names_when_disabled = await _wait_for_echo_discovery(client, visible=False)
             with pytest.raises(ToolError) as rejection:
                 await client.call_tool('echo_echo_message', {'message': 'stale'})
@@ -348,8 +349,8 @@ async def test_permission_revoked_during_approval_blocks_execution(
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
     app, token, context, _publishing_store = await _build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
-    response = await admin.put('/api/admin/connectors/catalog/echo/tools/activation', json={
-        'tools': [{'tool_id': 'echo_message', 'invocation_mode': 'ask', 'expected_policy_revision': 0}],
+    response = await admin.patch('/api/admin/connectors/native/echo/capabilities?include=tools', json={
+        "operations": [invocation_policy("echo_message", "ask", 0)],
     })
     assert response.status_code == 200
     approved = asyncio.Event()
@@ -375,7 +376,7 @@ async def test_admin_ask_policy_requires_agent_confirmation_before_http_invocati
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
     (app, token, context, _publishing_store) = await _build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
-    policy_response = await admin.put('/api/admin/connectors/catalog/echo/tools/activation', json={'tools': [{'tool_id': 'echo_message', 'invocation_mode': 'ask', 'expected_policy_revision': 0}]})
+    policy_response = await admin.patch('/api/admin/connectors/native/echo/capabilities?include=tools', json={"operations": [invocation_policy("echo_message", "ask", 0)]})
     approval_requests: list[str] = []
 
     async def confirmation_handler(message: str, *_args: object) -> dict[str, bool]:
@@ -399,8 +400,8 @@ async def test_admin_changes_observed_ask_policy_to_direct_without_further_elici
     monkeypatch.setenv('UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH', str(availability_path))
     (app, token, context, _publishing_store) = await _build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
-    activation_path = '/api/admin/connectors/catalog/echo/tools/activation'
-    ask_response = await admin.put(activation_path, json={'tools': [{'tool_id': 'echo_message', 'invocation_mode': 'ask', 'expected_policy_revision': 0}]})
+    activation_path = '/api/admin/connectors/native/echo/capabilities?include=tools'
+    ask_response = await admin.patch(activation_path, json={"operations": [invocation_policy("echo_message", "ask", 0)]})
     approval_requests: list[str] = []
 
     async def confirmation_handler(message: str, *_args: object) -> dict[str, bool]:
@@ -409,7 +410,7 @@ async def test_admin_changes_observed_ask_policy_to_direct_without_further_elici
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token), elicitation_handler=confirmation_handler) as client:
             ask_result = await client.call_tool('echo_echo_message', {'message': 'ask first'})
-            direct_response = await admin.put(activation_path, json={'tools': [{'tool_id': 'echo_message', 'invocation_mode': 'direct', 'expected_policy_revision': 1}]})
+            direct_response = await admin.patch(activation_path, json={"operations": [invocation_policy("echo_message", "direct", 1)]})
             direct_result = await client.call_tool('echo_echo_message', {'message': 'direct next'})
     assert ask_response.status_code == 200
     assert ask_response.json()['tools'][0]['policy_revision'] == 1

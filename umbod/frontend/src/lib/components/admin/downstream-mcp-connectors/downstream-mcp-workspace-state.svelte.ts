@@ -5,7 +5,8 @@ import { AdminApi, adminApi } from '#lib/admin/infrastructure/admin-api.js';
 import { BrowserRequestError } from '#lib/admin/infrastructure/browser-request.js';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
 import { browserTransport } from '#lib/admin/infrastructure/transport.js';
-import { mapResourceCatalog, type PromptCatalog, type ResourceCatalog } from '#lib/admin/capability-catalogs.js';
+import { loadCatalogs } from '#lib/admin/capability-views.js';
+import type { PromptCatalog, ResourceCatalog } from '#lib/admin/capability-catalogs.js';
 import { type DownstreamMcpConnector, type DownstreamMcpConnectorSummary, type DownstreamMcpToolList } from '#lib/admin/downstream-mcp-connectors.js';
 import { type InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
 import { SelectionDetailController } from '#lib/components/admin/shared/selection-detail-controller.svelte.js';
@@ -309,13 +310,10 @@ export class DownstreamMcpWorkspaceState {
 
 async function loadDownstreamBundle(connectorId: string, signal?: AbortSignal): Promise<DownstreamMcpWorkspaceBundle> {
   const transport = browserTransport();
-  const api = new AdminApi({ request: (options) => transport.request({ ...options, signal }) }).downstreamMcpConnectors;
-  const definition = await api.get(connectorId);
+  const api = new AdminApi({ request: (options) => transport.request({ ...options, signal }) });
+  const definition = await api.downstreamMcpConnectors.get(connectorId);
   if (definition.authorization_mode === 'personal') return { mode: 'personal', connector: definition };
-  const [connector, catalog, promptCatalog, resources, activation] = await Promise.all([
-    Promise.resolve(definition), api.tools(connectorId), api.prompts(connectorId), api.resources(connectorId), api.listActivations(connectorId)
-  ]);
-  return { mode: 'shared', connector, catalog, promptCatalog, resourceCatalog: mapResourceCatalog(resources), invocationPolicies: activation.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })) };
+  return { mode: 'shared', connector: definition, ...await loadCatalogs(api.capabilities, 'downstream_mcp', connectorId) };
 }
 
 function publicPathSlug(publicPath: string): string {

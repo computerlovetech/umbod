@@ -47,7 +47,6 @@ DownstreamMcpErrorCode = Literal[
     "credential_missing",
     "connector_unavailable",
     "connector_conflict",
-    "tool_not_found",
 ]
 
 
@@ -195,17 +194,5 @@ def present_discovery_failure(connector_id: str) -> HTTPException:
             phase="discovery",
             retryable=True,
             context={"connector_id": connector_id},
-        ),
-    )
-
-
-def present_tool_not_found(connector_id: str, downstream_name: str) -> HTTPException:
-    return _exception(
-        404,
-        DownstreamMcpErrorDetail(
-            code="tool_not_found",
-            message="Downstream MCP tool not found.",
-            phase="connector",
-            context={"connector_id": connector_id, "downstream_name": downstream_name},
         ),
     )

@@ -13,7 +13,7 @@ from umbod.core.connectors.portable.setup import NeedsAttention, Ready, SetupFai
 from .dependencies import PortableAdministrationAccess
 from .request_body import MAX_AUTHENTICATION_BYTES, json_object
 from .routes import PortableCatalogRoute
-from .setup_dependencies import HttpSetupAccess, parse_setup_id, require_empty_body, require_http_setup_access
+from .setup_dependencies import HttpSetupAccess, parse_setup_id, require_http_setup_access, require_setup_access
 from .setup_errors import invalid_setup_request, setup_not_found, setup_unavailable, setup_write_unconfirmed
 from .setup_models import SetupApproval, SetupPublication, SetupResponse, approval_error_details, setup_response
 
@@ -23,7 +23,7 @@ router = APIRouter(
     prefix=HTTP_SETUP_PREFIX,
     route_class=PortableCatalogRoute,
     tags=["portable connector setup"],
-    dependencies=[Depends(require_http_setup_access)],
+    dependencies=[Depends(require_setup_access), Depends(require_http_setup_access)],
     responses={
         404: {"description": "Setup request not available"},
         422: {"description": "Invalid setup request"},
@@ -32,7 +32,7 @@ router = APIRouter(
 )
 
 
-def _json_request(model: type[SetupApproval | SetupPublication]) -> dict[str, object]:
+def _json_request(model: type[SetupPublication]) -> dict[str, object]:
     return {
         "requestBody": {
             "required": True,
@@ -70,7 +70,7 @@ async def _approval_input(request: Request, setup: HttpSetupAccess, identifier: 
         raise HTTPException(422, detail=approval_error_details(issues, known_targets)) from None
 
 
-def _result(result: WaitingForUser | Ready | NeedsAttention | SetupFailure) -> SetupResponse:
+def review(result: WaitingForUser | Ready | NeedsAttention | SetupFailure) -> SetupResponse:
     if not isinstance(result, SetupFailure):
         return setup_response(result)
     match result.code:
@@ -86,14 +86,8 @@ def _result(result: WaitingForUser | Ready | NeedsAttention | SetupFailure) -> S
             raise setup_unavailable()
 
 
-@router.get("/{setup_id}")
-async def get_http_setup(setup_id: str, setup: HttpSetupAccess) -> SetupResponse:
-    return _result(await setup.status_by_id(parse_setup_id(setup_id)))
-
-
-@router.post("/{setup_id}/approve", openapi_extra=_json_request(SetupApproval))
 async def approve_http_setup(
-    setup_id: str, request: Request, setup: HttpSetupAccess, administration: PortableAdministrationAccess,
+    identifier: UUID, request: Request, setup: HttpSetupAccess, administration: PortableAdministrationAccess,
 ) -> SetupResponse:
     async def check_runtime(connector_id: UUID, configuration: dict[str, str]) -> bool:
         try:
@@ -102,9 +96,8 @@ async def approve_http_setup(
             return False
         return isinstance(checked, ConnectorConfigurationCheckResult) and checked.valid
 
-    identifier = parse_setup_id(setup_id)
     approval = await _approval_input(request, setup, identifier)
-    return _result(await setup.approve(identifier, approval.http_targets, approval.configuration, check_runtime))
+    return review(await setup.approve(identifier, approval.http_targets, approval.configuration, check_runtime))
 
 
 @router.post(
@@ -120,10 +113,3 @@ async def publish_http_setup(
     except ValidationError:
         raise invalid_setup_request() from None
     await administration.publish_setup(publication.connector_id, identifier, publication.active_revision_id)
-
-
-@router.post("/{setup_id}/cancel")
-async def cancel_http_setup(setup_id: str, request: Request, setup: HttpSetupAccess) -> SetupResponse:
-    identifier = parse_setup_id(setup_id)
-    await require_empty_body(request)
-    return _result(await setup.cancel(identifier))

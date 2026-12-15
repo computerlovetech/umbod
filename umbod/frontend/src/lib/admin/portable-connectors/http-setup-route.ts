@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { connectorProposalPath, type ProposalAction } from '../infrastructure/connector-proposal-path.js';
 import { AuthenticationRequiredError, HttpError, SchemaValidationError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
 import { approvalLocationSchema, httpSetupApprovalSchema, httpSetupIdSchema, httpSetupReviewSchema, type HttpSetupApproval, type HttpSetupReview } from './domain/http-setup.js';
 import type { HttpSetup, HttpSetupResult } from './http-setup-port.js';
@@ -22,20 +23,16 @@ function failure(error: unknown): HttpSetupResult {
   return { kind: 'invalid', fields };
 }
 
-function setupPath(id: string): string {
-  return `/admin/connectors/portable/http-setup/${encodeURIComponent(id)}`;
-}
-
 export class HttpSetupRoute implements HttpSetup {
   constructor(private readonly transport: Transport) {}
 
   get(id: string, signal: AbortSignal): Promise<HttpSetupResult> {
-    return this.#request({ method: 'GET', path: setupPath(id), signal });
+    return this.#request(id, '', { method: 'GET', signal });
   }
 
   approve(id: string, value: HttpSetupApproval, signal: AbortSignal): Promise<HttpSetupResult> {
-    return this.#request({
-      method: 'POST', path: `${setupPath(id)}/approve`, signal,
+    return this.#request(id, '/approve', {
+      method: 'POST', signal,
       requestBody: { kind: 'json', value, schema: httpSetupApprovalSchema }
     });
   }
@@ -44,7 +41,7 @@ export class HttpSetupRoute implements HttpSetup {
     if (!httpSetupIdSchema.safeParse(setupId).success) return 'rejected';
     try {
       await this.transport.request({
-        method: 'POST', path: `${setupPath(setupId)}/publish`, signal, privateSameOrigin: true, expectedStatus: 204,
+        method: 'POST', path: `/admin/connectors/portable/http-setup/${encodeURIComponent(setupId)}/publish`, signal, privateSameOrigin: true, expectedStatus: 204,
         requestBody: {
           kind: 'json', schema: publicationSchema,
           value: { connector_id: connectorId, active_revision_id: activeRevisionId }
@@ -60,12 +57,13 @@ export class HttpSetupRoute implements HttpSetup {
   }
 
   cancel(id: string, signal: AbortSignal): Promise<HttpSetupResult> {
-    return this.#request({ method: 'POST', path: `${setupPath(id)}/cancel`, signal });
+    return this.#request(id, '/cancel', { method: 'POST', signal });
   }
 
-  async #request(request: TransportRequest<HttpSetupReview>): Promise<HttpSetupResult> {
+  async #request(id: string, action: ProposalAction, request: Omit<TransportRequest<HttpSetupReview>, 'path'>): Promise<HttpSetupResult> {
+    if (!httpSetupIdSchema.safeParse(id).success) return { kind: 'unavailable' };
     try {
-      const review = await this.transport.request({ ...request, outputSchema: httpSetupReviewSchema, privateSameOrigin: true });
+      const review = await this.transport.request({ ...request, path: connectorProposalPath(id, action), outputSchema: httpSetupReviewSchema, privateSameOrigin: true });
       return { kind: 'review', review };
     } catch (error) {
       return failure(error);

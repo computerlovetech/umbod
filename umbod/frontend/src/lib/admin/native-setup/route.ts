@@ -1,3 +1,4 @@
+import { connectorProposalPath, type ProposalAction } from '../infrastructure/connector-proposal-path.js';
 import { AuthenticationRequiredError, HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
 import { approvalSchema, freshCredentialsSchema, nativeReviewSchema, nativeSetupId, type NativeApproval, type NativeReview } from './domain.js';
 import type { NativeResult, NativeSetup } from './port.js';
@@ -27,11 +28,11 @@ export class NativeSetupRoute implements NativeSetup {
     return this.#request(id, '/cancel', { method: 'POST', signal });
   }
 
-  async #request(id: string, action: string, request: Omit<TransportRequest<NativeReview>, 'path'>): Promise<NativeResult> {
+  async #request(id: string, action: ProposalAction, request: Omit<TransportRequest<NativeReview>, 'path'>): Promise<NativeResult> {
     if (!nativeSetupId.safeParse(id).success) return { kind: 'unavailable' };
     try {
       const review = await this.transport.request({
-        ...request, path: `/admin/connectors/native/setup/${id}${action}`, outputSchema: nativeReviewSchema, privateSameOrigin: true
+        ...request, path: connectorProposalPath(id, action), outputSchema: nativeReviewSchema, privateSameOrigin: true
       });
       if (review.status === 'waiting_for_user' && review.setup_id.toLowerCase() !== id.toLowerCase()) return { kind: 'unavailable' };
       return { kind: 'review', review };

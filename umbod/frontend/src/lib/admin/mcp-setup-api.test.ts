@@ -4,7 +4,7 @@ import { InMemoryPublicConfigurationProvider } from './infrastructure/public-con
 import { browserTransport, HttpError, SchemaValidationError } from './infrastructure/transport.js';
 
 const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
-const url = `/api/admin/connectors/mcp/setup/${id}`;
+const url = `/api/admin/connector-proposals/${id}`;
 const waiting = { status: 'waiting_for_user', setup_id: id, operation: 'create', connector_id: '', authentication: { auth_type: 'unspecified' }, credential_action: 'preserve', credential_configured: false, endpoint_url: 'https://provider.test/mcp', display_name: 'Acme', capability_description: 'Search projects', tool_name_prefix: 'Project_Kit', public_path: '/mcp/proxies/work-tools', expires_at: '2030-10-10T12:00:00Z' };
 const signal = new AbortController().signal;
 const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: 'https://api.example.test/api', mcpBaseUrl: '/mcp' });

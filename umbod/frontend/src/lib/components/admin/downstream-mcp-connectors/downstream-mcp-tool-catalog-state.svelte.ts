@@ -1,4 +1,5 @@
-import type { DownstreamMcpTool, DownstreamMcpToolActivationBatchRequest, DownstreamMcpToolActivationBatchResponse } from '#lib/admin/downstream-mcp-connectors.js';
+import type { ActivationStatuses } from '#lib/admin/capability-views.js';
+import type { DownstreamMcpTool } from '#lib/admin/downstream-mcp-connectors.js';
 import type { InvocationPolicyTool } from '#lib/admin/invocation-policy.js';
 import { InvocationPolicyDraftState } from '#lib/components/admin/connectors/invocation-policy-draft-state.svelte.js';
 
@@ -16,7 +17,6 @@ export class DownstreamMcpToolCatalogState {
   persistedStatuses: Record<string, DownstreamMcpTool['activation_status']>;
   pending = $state(false);
   readonly invocationPolicies: InvocationPolicyDraftState;
-  submittedTools: DownstreamMcpToolActivationBatchRequest['tools'] = [];
   filteredTools = $derived.by(() => {
     const query = this.search.trim().toLowerCase();
     return this.tools.filter((tool) => {
@@ -25,7 +25,7 @@ export class DownstreamMcpToolCatalogState {
       return matchesSearch && matchesStatus;
     });
   });
-  changedTools = $derived.by(() => this.tools.filter((tool) => this.persistedStatuses[tool.name] !== tool.activation_status).map((tool) => ({ tool_id: tool.name, activation_status: tool.activation_status })));
+  changedTools = $derived.by(() => this.tools.filter((tool) => this.persistedStatuses[tool.name] !== tool.activation_status).map((tool) => ({ operationName: tool.name, activationStatus: tool.activation_status })));
   dirty = $derived.by(() => this.changedTools.length > 0 || this.invocationPolicies.changes.length > 0);
   totalCount = $derived.by(() => this.tools.length);
   filteredCount = $derived(this.filteredTools.length);
@@ -39,8 +39,8 @@ export class DownstreamMcpToolCatalogState {
     this.persistedStatuses = $state(Object.fromEntries(tools.map((tool) => [tool.name, tool.activation_status])));
     this.invocationPolicies = new InvocationPolicyDraftState(policies, () => !this.pending);
   }
-  reconcileAuthoritativeActivations = (response: DownstreamMcpToolActivationBatchResponse): void => {
-    this.persistedStatuses = Object.fromEntries(response.tools.map((tool) => [tool.tool_id, tool.activation_status]));
+  reconcileAuthoritativeActivations = (activations: ActivationStatuses): void => {
+    this.persistedStatuses = activations;
   };
   setSearch = (search: string): void => { this.search = search; this.page = 1; };
   setStatusFilter = (statusFilter: DownstreamMcpToolStatusFilter): void => { this.statusFilter = statusFilter; this.page = 1; };
@@ -49,18 +49,17 @@ export class DownstreamMcpToolCatalogState {
     if (this.pending) return;
     this.tools = this.tools.map((tool) => tool.name === name ? { ...tool, activation_status: activationStatus } : tool);
   };
-  beginSave = (): void => { this.submittedTools = [...this.changedTools]; this.pending = true; };
-  finishSave = (response?: DownstreamMcpToolActivationBatchResponse): void => {
-    if (response) {
-      this.persistedStatuses = {
-        ...this.persistedStatuses,
-        ...Object.fromEntries(response.tools.map((tool) => [tool.tool_id, tool.activation_status]))
-      };
+  beginSave = (): void => { this.pending = true; };
+  finishSave = (activations?: ActivationStatuses): void => {
+    if (activations) {
+      this.persistedStatuses = activations;
+      this.tools = this.tools.map((tool) => ({
+        ...tool, activation_status: activations[tool.name] ?? tool.activation_status
+      }));
     }
-    this.submittedTools = [];
     this.pending = false;
   };
-  activationRequestJson = (): string => JSON.stringify({ tools: this.changedTools });
+  activationRequestJson = (): string => JSON.stringify(this.changedTools);
   previousPage = (): void => { this.page = Math.max(1, this.page - 1); };
   nextPage = (): void => { this.page = Math.min(this.pageCount, this.page + 1); };
 }

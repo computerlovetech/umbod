@@ -6,7 +6,10 @@ from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.core.invocation.tools.database_configuration_mutation import DatabaseConnectorToolConfigurationMutationAdapter
+from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.administrator.connector_configuration.models import SetCapabilityInvocationPolicy
+from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.agent_behaviour import PublishConfiguration, create_agent_behaviour_service
 from umbod.core.activation import CapabilityRef, create_capability_activation_store
 from umbod.core.connectors.downstream_mcp.stores import CONNECTOR_CREDENTIAL_TABLE, CONNECTOR_DEFINITION_TABLE, ConnectorDefinitionStoreService, EncryptedCredentialStoreService, TOOL_CATALOG_TABLE, ToolCatalogStoreService
@@ -43,7 +46,6 @@ from mcp.types import InputRequiredResult
 from umbod.config import ConnectorStoreConfig
 from tests.support.configuration import InMemoryConnectorCurrentConfigurationStore
 from umbod.core.connectors.native.runtime import ConnectorRuntime
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationMutation, ConnectorToolInvocationPolicyChange
 from umbod.core.activation import ActivationStatus
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
@@ -203,10 +205,9 @@ async def _grant_search(context: PublicAppRuntimeContext, group: str) -> None:
 
 class DownstreamApprovalHarness:
 
-    def __init__(self, context: PublicAppRuntimeContext, mutation_adapter: DatabaseConnectorToolConfigurationMutationAdapter, ask_revision: int, recorder: ExecutionRecorder) -> None:
+    def __init__(self, context: PublicAppRuntimeContext, mutation: CapabilityMutation, recorder: ExecutionRecorder) -> None:
         self.context = context
-        self.mutation_adapter = mutation_adapter
-        self.ask_revision = ask_revision
+        self.mutation = mutation
         self.recorder = recorder
 
     @property
@@ -230,7 +231,15 @@ class DownstreamApprovalHarness:
         return (result, transport.observed_states)
 
     async def switch_to_direct(self) -> None:
-        await self.mutation_adapter.apply(ConnectorToolConfigurationMutation(connector_kind='downstream_mcp', connector_id=CONNECTOR_ID, policy_changes=(ConnectorToolInvocationPolicyChange(operation_name='search_tools', mode='direct', expected_revision=self.ask_revision),)))
+        result = await self.mutation.apply(
+            ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=CONNECTOR_ID),
+            (SetCapabilityInvocationPolicy(
+                operation="set_capability_invocation_policy", capability_kind="tool",
+                capability_key="search_tools", mode="direct", expected_revision=1,
+            ),),
+            publish_tool_events=True,
+        )
+        assert result is None
 
     async def call_direct(self) -> CallToolResult:
         async with Client(self.context.mcp) as client:
@@ -242,15 +251,25 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     await _persist_catalog(persistence_runtime.database)
     settings = MCPAppSettings(mcp=MCPSettings(connector_tool_exposure_mode='direct', downstream_discovery_enabled=False, stateless_http=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret', 'approval_state_key': 'acceptance-approval-state-key-with-sufficient-entropy'}, _env_file=None)
     runtime = ConnectorRuntime(connector_registrations=[], connector_configuration_store=InMemoryConnectorCurrentConfigurationStore(), connector_publishing_store=ConnectorPublishingStoreService(persistence_runtime.database, PUBLICATION_STATE_TABLE), connector_tool_mappings=[])
-    mutation_adapter = DatabaseConnectorToolConfigurationMutationAdapter(persistence_runtime.database)
-    ask_result = await mutation_adapter.apply(ConnectorToolConfigurationMutation(connector_kind='downstream_mcp', connector_id=CONNECTOR_ID, policy_changes=(ConnectorToolInvocationPolicyChange(operation_name='search_tools', mode='ask', expected_revision=0),)))
+    database = persistence_runtime.database
+    descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+    mutation = CapabilityMutation(database, descriptions)
+    result = await mutation.apply(
+        ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=CONNECTOR_ID),
+        (SetCapabilityInvocationPolicy(
+            operation="set_capability_invocation_policy", capability_kind="tool",
+            capability_key="search_tools", mode="ask", expected_revision=0,
+        ),),
+        publish_tool_events=True,
+    )
+    assert result is None
     recorder = ExecutionRecorder()
     downstream = FastMCP('approval-downstream')
     downstream.tool(name='search_tools')(recorder.search_tools)
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), connector_runtime=runtime, source_stores=ConnectorRuntimeSourceStores(), stateless_http=False, api_base_url=None, persistence_runtime=persistence_runtime)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
-    harness = DownstreamApprovalHarness(context, mutation_adapter, ask_result.policies[0].revision, recorder)
+    harness = DownstreamApprovalHarness(context, mutation, recorder)
     await _grant_search(context, settings.mcp.test_user_group)
     token = auth_context_var.set(AuthenticatedUser(AccessToken(token=settings.mcp.test_bearer_token, client_id='acceptance-user', scopes=[], claims={'sub': 'acceptance-user', 'groups': [settings.mcp.test_user_group]})))
     yield harness

@@ -25,6 +25,7 @@ from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, D
 from umbod.core.permissions import ConnectorToolRef
 from umbod.core.permissions.domain import CapabilityPermissionUpdate, UpdateGroupPermissionsRequest
 from tests.mcp_fixtures import empty_connector_plugins
+from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_permissions import permission_grants
 from umbod.mcp import public_app
 from umbod.mcp.context import PublicAppRuntimeContext
@@ -126,7 +127,7 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     assert created.status_code == 201
     connector_id = created.json()['connector_id']
     published = await admin.put(f'/api/admin/connectors/mcp/{connector_id}/publication')
-    enabled = await admin.put(f'/api/admin/connectors/mcp/{connector_id}/tools/activation', json={'tools': [{'tool_id': TOOL_NAME, 'activation_status': 'enabled'}]})
+    enabled = await admin.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", TOOL_NAME, "enabled")]})
     assert published.status_code == 200
     assert enabled.status_code == 200
     await _grant_permission(base.database, connector_id)
@@ -177,9 +178,9 @@ async def test_downstream_grant_revoked_during_approval_blocks_dispatch(
     runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     journey = await _build_journey(tmp_path, monkeypatch, runtime_resources)
-    policy = await journey.admin.put(
-        f'/api/admin/connectors/mcp/{journey.connector_id}/tools/activation',
-        json={'tools': [{'tool_id': TOOL_NAME, 'invocation_mode': 'ask', 'expected_policy_revision': 0}]},
+    policy = await journey.admin.patch(
+        f'/api/admin/connectors/downstream_mcp/{journey.connector_id}/capabilities?include=tools',
+        json={"operations": [invocation_policy(TOOL_NAME, "ask", 0)]},
     )
     assert policy.status_code == 200
     approvals: list[str] = []
@@ -208,7 +209,7 @@ async def test_downstream_grant_revoked_during_approval_blocks_dispatch(
 @pytest.mark.asyncio
 async def test_admin_ask_policy_controls_downstream_http_invocation(runtime_resources: AsyncExitStack, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approved: bool) -> None:
     journey = await _build_journey(tmp_path, monkeypatch, runtime_resources)
-    policy = await journey.admin.put(f'/api/admin/connectors/mcp/{journey.connector_id}/tools/activation', json={'tools': [{'tool_id': TOOL_NAME, 'invocation_mode': 'ask', 'expected_policy_revision': 0}]})
+    policy = await journey.admin.patch(f'/api/admin/connectors/downstream_mcp/{journey.connector_id}/capabilities?include=tools', json={"operations": [invocation_policy(TOOL_NAME, "ask", 0)]})
     assert policy.status_code == 200
 
     async def approval_handler(message: str, *_args: object) -> dict[str, bool]:

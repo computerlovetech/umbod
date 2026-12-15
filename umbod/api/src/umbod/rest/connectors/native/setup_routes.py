@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from pydantic import ConfigDict, Field
 from starlette.requests import ClientDisconnect
 
@@ -13,13 +13,10 @@ from umbod.core.connectors.native.setup import (
 from umbod.core.connectors.setup import NeedsAttention, SetupFailure
 from umbod.proxies import Model
 from umbod.rest.connectors.portable.request_body import json_object
-from umbod.rest.connectors.portable.setup_dependencies import parse_setup_id, require_empty_body, require_setup_access
 from umbod.rest.connectors.portable.setup_errors import invalid_setup_request, setup_not_found, setup_unavailable, setup_write_unconfirmed
 
 from .dependencies import get_configuration_cipher, get_native_setup_service
 
-NATIVE_SETUP_PREFIX = "/connectors/native/setup"
-router = APIRouter(prefix=NATIVE_SETUP_PREFIX, tags=["native connector setup"], dependencies=[Depends(require_setup_access)])
 SetupAccess = Annotated[NativeSetupService, Depends(get_native_setup_service)]
 ConfigurationCipher = Annotated[TextCipher, Depends(get_configuration_cipher)]
 
@@ -58,7 +55,7 @@ class ClosedReview(Model):
 Review = Annotated[PendingReview | Ready | ClosedReview, Field(discriminator="status")]
 
 
-def _review(result: NativeReview | NativeReady | NeedsAttention | SetupFailure) -> Review:
+def review(result: NativeReview | NativeReady | NeedsAttention | SetupFailure) -> Review:
     if isinstance(result, NativeReview):
         public = {field.name for field in result.fields if not field.secret}
         return PendingReview(
@@ -93,25 +90,9 @@ async def _approval(request: Request) -> NativeApproval:
         raise invalid_setup_request() from None
 
 
-@router.get("/{setup_id}")
-async def get_native_setup(setup_id: str, setup: SetupAccess, cipher: ConfigurationCipher) -> Review:
-    return _review(await setup.browser_review(parse_setup_id(setup_id), cipher))
-
-
-@router.post("/{setup_id}/approve", openapi_extra={
-    "requestBody": {"required": True, "content": {"application/json": {"schema": NativeApproval.model_json_schema()}}},
-})
-async def approve_native_setup(setup_id: str, request: Request, setup: SetupAccess, cipher: ConfigurationCipher) -> Review:
-    identifier = parse_setup_id(setup_id)
+async def approve_native_setup(identifier: UUID, request: Request, setup: SetupAccess, cipher: ConfigurationCipher) -> Review:
     approval = await _approval(request)
     result = await setup.approve(identifier, approval.settings, cipher)
     if isinstance(result, NativeFreshCredentialsRequired):
         raise HTTPException(422, detail="fresh_credentials_required")
-    return _review(result)
-
-
-@router.post("/{setup_id}/cancel")
-async def cancel_native_setup(setup_id: str, request: Request, setup: SetupAccess) -> Review:
-    identifier = parse_setup_id(setup_id)
-    await require_empty_body(request)
-    return _review(await setup.cancel(identifier))
+    return review(result)

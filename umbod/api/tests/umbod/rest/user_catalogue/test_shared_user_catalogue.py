@@ -5,6 +5,7 @@ from starlette.routing import Mount
 from umbod.core.connectors.downstream_mcp.stores import DownstreamMcpStores
 from umbod.rest.user_catalogue.dependencies import get_personal_catalogue_store_supplier
 
+from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from umbod.core.connectors.downstream_mcp.models import DiscoveredServerIcon
 from tests.umbod.rest.connectors.downstream_mcp.test_routes_acceptance import (
@@ -38,9 +39,7 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
     with client:
         url = f"/api/admin/connectors/mcp/{connector_id}"
         client.put(url + "/publication").raise_for_status()
-        client.put(url + "/tools/activation", json={"tools": [{
-            "tool_id": "echo", "activation_status": "enabled",
-        }]}).raise_for_status()
+        client.patch(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools", json={"operations": [activate("tool", "echo", "enabled")]}).raise_for_status()
         register_group(client, "umbod-admins")
         patch_connector_grants(client, "umbod-admins", {"connectors": [{
             "connector_id": connector_id, "permission_status": "enabled",
@@ -66,7 +65,5 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
             }],
             **expected_icon,
         }]
-        client.put(url + "/tools/activation", json={"tools": [{
-            "tool_id": "echo", "activation_status": "disabled",
-        }]}).raise_for_status()
+        client.patch(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools", json={"operations": [activate("tool", "echo", "disabled")]}).raise_for_status()
         assert client.get("/api/me/catalogue").json()["connectors"] == []

@@ -9,17 +9,11 @@ import {
   portableConnectorConfigurationSchema,
   portableConnectorListSchema,
   portableConnectorRuntimeSchema,
-  portableConnectorToolsSchema,
-  portableToolActivationBatchRequestSchema,
-  portableToolActivationBatchResponseSchema,
   portableConfigurationInputSchema,
   type PortableConnectorConfiguration,
   type PortableConnectorList,
   type PortableConnectorRuntime,
-  type PortableConnectorTools,
-  type PortableConfigurationInput,
-  type PortableToolActivationBatchRequest,
-  type PortableToolActivationBatchResponse
+  type PortableConfigurationInput
 } from './domain/schemas.js';
 import {
   portableActiveRevisionSchema, portableRevisionApplySchema, portableRevisionConflictSchema, portableRevisionPairSchema, portableRevisionReceiptSchema,
@@ -27,7 +21,8 @@ import {
   type PortableActiveRevision, type PortableRevisionApply, type PortableRevisionPair, type PortableRevisionReceipt,
   type PortableRevisionReport, type PortableRevisionStatus
 } from './domain/revision.js';
-import type { PortableConnectors } from './port.js';
+import { ConnectorCapabilitiesRoute } from '../connector-capabilities-api';
+import type { PortableCapabilities, PortableConnectors } from './port.js';
 
 const path = '/admin/connectors/portable';
 
@@ -55,7 +50,7 @@ function credentialFailure(error: unknown): never {
 }
 
 export class PortableConnectorsRoute implements PortableConnectors {
-  constructor(private readonly transport: Transport) {}
+  constructor(private readonly transport: Transport, readonly capabilities: PortableCapabilities = new ConnectorCapabilitiesRoute(transport)) {}
 
   list(signal?: AbortSignal): Promise<PortableConnectorList> {
     return this.transport.request({ method: 'GET', path, signal, outputSchema: portableConnectorListSchema });
@@ -126,20 +121,6 @@ export class PortableConnectorsRoute implements PortableConnectors {
       outputSchema: connectorPublicationResponseSchema
     });
     return this.getRuntime(id, signal);
-  }
-
-  saveToolSettings(id: string, value: PortableToolActivationBatchRequest, signal: AbortSignal): Promise<PortableToolActivationBatchResponse> {
-    return this.transport.request({
-      method: 'PUT',
-      path: `${connectorPath(id)}/tools/activation`,
-      signal,
-      requestBody: { kind: 'json', value, schema: portableToolActivationBatchRequestSchema },
-      outputSchema: portableToolActivationBatchResponseSchema
-    });
-  }
-
-  getTools(id: string, signal: AbortSignal): Promise<PortableConnectorTools> {
-    return this.transport.request({ method: 'GET', path: `${connectorPath(id)}/tools`, signal, outputSchema: portableConnectorToolsSchema });
   }
 
   getConfiguration(id: string, signal: AbortSignal): Promise<PortableConnectorConfiguration> {

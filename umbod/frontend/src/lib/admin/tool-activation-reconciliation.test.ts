@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
+import type { Capabilities, CapabilityPatch } from './capability-contract';
 import { HttpError } from './infrastructure/transport.js';
-import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation, toolSettingsRequest } from './tool-activation-reconciliation';
+import { acknowledgesToolSettings, decodeInvocationPolicyConflicts, presentSaveFailureWithReconciliation } from './tool-activation-reconciliation';
 
 const conflictBody = {
   code: 'invocation_policy_revision_conflict',
@@ -28,13 +29,17 @@ describe('decodeInvocationPolicyConflicts', () => {
 });
 
 test('confirms only a matching connector, complete batch, and advanced policy revision', (): void => {
-  const request = toolSettingsRequest([
-    { toolId: 'tool-1', activationStatus: 'enabled', invocationMode: 'ask', expectedPolicyRevision: 1 },
-    { toolId: 'tool-2', activationStatus: 'disabled' }
-  ]);
-  const combined = { tool_id: 'tool-1', activation_status: 'enabled', invocation_mode: 'ask', policy_revision: 2 } as const;
-  const activation = { tool_id: 'tool-2', activation_status: 'disabled', invocation_mode: 'direct', policy_revision: 0 } as const;
-  const response = { connector_id: 'connector-1', tools: [activation, combined] };
+  const request: CapabilityPatch = { operations: [
+    { operation: 'set_capability_activation', capability_kind: 'tool', capability_key: 'tool-1', activation_status: 'enabled' },
+    { operation: 'set_capability_invocation_policy', capability_kind: 'tool', capability_key: 'tool-1', mode: 'ask', expected_revision: 1 },
+    { operation: 'set_capability_activation', capability_kind: 'tool', capability_key: 'tool-2', activation_status: 'disabled' }
+  ] };
+  const combined = { name: 'tool-1', title: 'Run', description: '', input_schema: {}, output_schema: null, activation_status: 'enabled', invocation_mode: 'ask', policy_revision: 2 } as const;
+  const activation = { ...combined, name: 'tool-2', activation_status: 'disabled', invocation_mode: 'direct', policy_revision: 0 } as const;
+  const response: Capabilities<'tools'> = {
+    connector_kind: 'portable', connector_id: 'connector-1', tools_status: 'available', discovered_at: null,
+    tools: [activation, combined, { ...combined, name: 'unchanged' }]
+  };
   expect(acknowledgesToolSettings('connector-1', request, response)).toBe(true);
   expect(acknowledgesToolSettings('other-connector', request, response)).toBe(false);
   expect(acknowledgesToolSettings('connector-1', request, { ...response, tools: [combined] })).toBe(false);
@@ -43,11 +48,8 @@ test('confirms only a matching connector, complete batch, and advanced policy re
   expect(acknowledgesToolSettings('connector-1', request, { ...response, tools: [activation, { ...combined, policy_revision: 1 }] })).toBe(false);
 });
 
-const authoritative = { connector_id: 'connector-1', tools: [] };
-const presentedAuthoritative = {
-  authoritativeActivationResponse: authoritative,
-  authoritativePolicyResponse: { connector_kind: 'native', connector_id: 'connector-1', tools: [] }
-};
+const authoritative = { connectorId: 'connector-1', section: 'tools', activations: {}, policies: [] };
+const presentedAuthoritative = { snapshot: authoritative };
 
 describe('presentSaveFailureWithReconciliation', () => {
   test('preserves a conflict status and body when the authoritative refetch rejects', async () => {
@@ -59,8 +61,7 @@ describe('presentSaveFailureWithReconciliation', () => {
       presentAuthoritative: () => presentedAuthoritative
     });
     expect(result).toEqual(original);
-    expect(result.data).not.toHaveProperty('authoritativeActivationResponse');
-    expect(result.data).not.toHaveProperty('authoritativePolicyResponse');
+    expect(result.data).not.toHaveProperty('snapshot');
   });
 
   test('preserves the presented operational status and body when the authoritative refetch rejects', async () => {
@@ -85,7 +86,7 @@ describe('presentSaveFailureWithReconciliation', () => {
     expect(result).toEqual(original);
   });
 
-  test('adds both authoritative views without changing the original presentation', async () => {
+  test('adds the authoritative snapshot without changing the original presentation', async () => {
     const original = { status: 409, data: { status: 'conflict', policyConflicts: [] } };
     const result = await presentSaveFailureWithReconciliation({
       originalError: new Error('conflict'),

@@ -1,46 +1,19 @@
-import { describe, expect, test } from 'vitest';
-import {
-  promptActivationBatchRequestSchema,
-  promptActivationBatchResponseSchema,
-  resourceActivationBatchRequestSchema,
-  resourceActivationBatchResponseSchema
-} from './capability-catalogs';
+import { expect, test } from 'vitest';
+import { mapResourceCatalog } from './capability-catalogs';
+import { CapabilitySnapshot } from './capability-views';
 
-describe('capability activation batch schemas', () => {
-  test('parses prompt batch request and response', () => {
-    expect(
-      promptActivationBatchRequestSchema.parse({
-        prompts: [{ prompt_id: 'summarize', activation_status: 'enabled' }]
-      }).prompts[0].prompt_id
-    ).toBe('summarize');
-    expect(
-      promptActivationBatchResponseSchema.parse({
-        connector_id: 'test',
-        prompts: [{ prompt_id: 'summarize', activation_status: 'disabled' }]
-      }).connector_id
-    ).toBe('test');
-  });
-
-  test('parses resource batch request and response', () => {
-    expect(
-      resourceActivationBatchRequestSchema.parse({
-        resources: [
-          { resource_id: 'kb://guide', kind: 'resource', activation_status: 'enabled' },
-          {
-            resource_id: 'kb://articles/{id}',
-            kind: 'resource_template',
-            activation_status: 'disabled'
-          }
-        ]
-      }).resources
-    ).toHaveLength(2);
-    expect(
-      resourceActivationBatchResponseSchema.parse({
-        connector_id: 'mcp-1',
-        resources: [
-          { resource_id: 'kb://guide', kind: 'resource', activation_status: 'enabled' }
-        ]
-      }).resources[0].kind
-    ).toBe('resource');
-  });
+test('preserves distinct activation identities for a resource and template sharing a URI', (): void => {
+  const resource = { name: 'Guide', description: 'Read guide', uri: 'kb://guide' };
+  const resources = [
+    { ...resource, kind: 'resource' as const, activation_status: 'enabled' as const },
+    { ...resource, kind: 'resource_template' as const, activation_status: 'disabled' as const }
+  ];
+  expect(mapResourceCatalog(resources).resources).toMatchObject([
+    { kind: 'resource', uri: 'kb://guide', activationStatus: 'enabled' },
+    { kind: 'resource_template', uriTemplate: 'kb://guide', activationStatus: 'disabled' }
+  ]);
+  const snapshot = CapabilitySnapshot.from({ connector_kind: 'native', connector_id: 'guide', resources });
+  expect(snapshot.activations).toEqual({ 'resource:kb://guide': 'enabled', 'resource_template:kb://guide': 'disabled' });
+  expect(CapabilitySnapshot.read(snapshot, 'other', 'resources')).toBeUndefined();
+  expect(CapabilitySnapshot.read(snapshot, 'guide', 'prompts')).toBeUndefined();
 });

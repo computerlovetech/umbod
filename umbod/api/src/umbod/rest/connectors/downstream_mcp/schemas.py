@@ -2,7 +2,6 @@ from datetime import datetime
 from typing import Annotated, Literal, Union
 
 from pydantic import ConfigDict, Field, model_validator
-from pydantic.types import JsonValue
 
 from umbod.proxies import Model
 from umbod.core.capabilities.descriptions import CapabilityDescription
@@ -22,19 +21,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
 from umbod.rest.connectors.schemas import (
     ConnectorPublicationResponse,
     InitialCapabilityDescriptionOverride,
-    PromptActivationBatchRequest as PromptActivationBatchRequest,
-    PromptActivationBatchRequestItem as PromptActivationBatchRequestItem,
-    PromptActivationBatchResponse as PromptActivationBatchResponse,
-    PromptActivationBatchResponseItem as PromptActivationBatchResponseItem,
-    ResourceActivationBatchRequest as ResourceActivationBatchRequest,
-    ResourceActivationBatchRequestItem as ResourceActivationBatchRequestItem,
-    ResourceActivationBatchResponse as ResourceActivationBatchResponse,
-    ResourceActivationBatchResponseItem as ResourceActivationBatchResponseItem,
     SystemInitialCapabilityDescriptionOverride,
-    ToolActivationBatchRequest as ToolActivationBatchRequest,
-    ToolActivationBatchRequestItem as ToolActivationBatchRequestItem,
-    ToolActivationBatchResponse as ToolActivationBatchResponse,
-    ToolActivationBatchResponseItem as ToolActivationBatchResponseItem,
 )
 
 
@@ -275,51 +262,6 @@ class ConnectorSummaryResponse(ApiModel):
 
 class ConnectorListResponse(ApiModel):
     connectors: tuple[ConnectorSummaryResponse, ...]
-
-
-class ToolResponse(ApiModel):
-    name: str
-    title: str
-    description: str
-    input_schema: dict[str, JsonValue]
-    output_schema: dict[str, JsonValue] | None = None
-    activation_status: Literal["enabled", "disabled"]
-
-
-class ToolListResponse(ApiModel):
-    discovered_at: datetime | None = None
-    tools: tuple[ToolResponse, ...]
-
-
-class PromptArgumentResponse(ApiModel):
-    name: str
-    description: str
-    required: bool
-
-
-class PromptResponse(ApiModel):
-    name: str
-    description: str
-    arguments: tuple[PromptArgumentResponse, ...]
-    activation_status: Literal["enabled", "disabled"] = "disabled"
-
-
-class PromptCatalogResponse(ApiModel):
-    prompts: tuple[PromptResponse, ...]
-    available_actions: tuple[Literal["invoke_prompt", "activate", "edit"], ...]
-
-
-class ResourceResponse(ApiModel):
-    kind: Literal["resource", "resource_template"]
-    name: str
-    description: str
-    uri: str
-    activation_status: Literal["enabled", "disabled"] = "disabled"
-
-
-class ResourceCatalogResponse(ApiModel):
-    resources: tuple[ResourceResponse, ...]
-    available_actions: tuple[Literal["read_resource", "activate", "edit"], ...]
 
 
 PublicationResponse = ConnectorPublicationResponse

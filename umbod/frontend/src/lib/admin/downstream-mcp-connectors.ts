@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Capabilities } from './capability-contract';
 import { capabilityDescriptionOverrideSchema } from './capability-descriptions';
 import { connectorPublicationResponseSchema } from './connectors';
 
@@ -87,32 +88,12 @@ export const downstreamMcpConnectorCreateInputSchema = z.object({
 export const downstreamMcpConnectorMetadataPatchSchema = z.object({ display_name: z.string().min(1).optional(), tool_name_prefix: downstreamMcpToolNamePrefixSchema.optional(), capability_description: downstreamMcpCapabilityDescriptionSchema.optional(), public_path: downstreamMcpPublicPathSchema.optional() }).strict().refine((value) => Object.keys(value).length > 0, 'at least one metadata field is required');
 export const downstreamMcpConnectorConfigurationInputSchema = configurationSchema;
 export const downstreamMcpConnectorConfigurationSchema = z.object({ endpoint_url: z.string().url(), auth_mode: downstreamMcpResponseAuthModeSchema, authorization_mode: z.enum(['shared', 'personal']), header_type: downstreamMcpHeaderTypeSchema, custom_header_name: z.string().nullable(), credential_configured: z.boolean() }).strict();
-const downstreamMcpToolSchema = z.object({
-  name: z.string().min(1), title: z.string().min(1), description: z.string(), input_schema: z.record(z.string(), z.unknown()), output_schema: z.record(z.string(), z.unknown()).nullable(), activation_status: z.enum(['enabled', 'disabled'])
-}).strict();
-export const downstreamMcpToolListSchema = z.object({
-  discovered_at: z.string().nullable(), tools: z.array(downstreamMcpToolSchema)
-}).strict();
 export const downstreamMcpPublicationSchema = connectorPublicationResponseSchema.strict();
-const downstreamMcpToolActivationBatchRequestItemSchema = z.object({
-  tool_id: z.string().min(1), activation_status: z.enum(['enabled', 'disabled']).optional(), invocation_mode: z.enum(['direct', 'ask']).optional(), expected_policy_revision: z.number().int().nonnegative().optional()
-}).strict().refine((tool) => Boolean(tool.activation_status || tool.invocation_mode), 'at least one change is required').refine((tool) => Boolean(tool.invocation_mode) === (tool.expected_policy_revision !== undefined), 'invocation_mode and expected_policy_revision must be provided together');
-const downstreamMcpToolActivationBatchResponseItemSchema = z.object({
-  tool_id: z.string().min(1), activation_status: z.enum(['enabled', 'disabled']), invocation_mode: z.enum(['direct', 'ask']), policy_revision: z.number().int().nonnegative()
-}).strict();
-export const downstreamMcpToolActivationBatchRequestSchema = z.object({
-  tools: z.array(downstreamMcpToolActivationBatchRequestItemSchema).min(1)
-}).strict().refine(({ tools }) => new Set(tools.map((tool) => tool.tool_id)).size === tools.length, 'tool_id values must be unique');
-export const downstreamMcpToolActivationBatchResponseSchema = z.object({
-  connector_id: z.string().min(1), tools: z.array(downstreamMcpToolActivationBatchResponseItemSchema)
-}).strict();
 
 export type DownstreamMcpConnector = z.infer<typeof downstreamMcpConnectorSchema>;
 export type DownstreamMcpConnectorSummary = z.infer<typeof downstreamMcpConnectorSummarySchema>;
 export type DownstreamMcpConnectorCreateInput = z.infer<typeof downstreamMcpConnectorCreateInputSchema>;
 export type DownstreamMcpConnectorMetadataPatch = z.infer<typeof downstreamMcpConnectorMetadataPatchSchema>;
 export type DownstreamMcpConnectorConfigurationInput = z.infer<typeof downstreamMcpConnectorConfigurationInputSchema>;
-export type DownstreamMcpTool = z.infer<typeof downstreamMcpToolSchema>;
-export type DownstreamMcpToolList = z.infer<typeof downstreamMcpToolListSchema>;
-export type DownstreamMcpToolActivationBatchRequest = z.infer<typeof downstreamMcpToolActivationBatchRequestSchema>;
-export type DownstreamMcpToolActivationBatchResponse = z.infer<typeof downstreamMcpToolActivationBatchResponseSchema>;
+export type DownstreamMcpTool = Omit<Capabilities<'tools'>['tools'][number], 'invocation_mode' | 'policy_revision'>;
+export type DownstreamMcpToolList = { discovered_at: string | null; tools: DownstreamMcpTool[] };

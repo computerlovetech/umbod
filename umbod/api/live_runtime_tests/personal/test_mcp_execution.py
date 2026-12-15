@@ -116,7 +116,7 @@ def approve(client: httpx.Client, connector_id: str, tools: list[dict[str, Any]]
 
 
 def activate(client: httpx.Client, connector_id: str, status: str) -> None:
-    checked(client.put(f"/api/admin/connectors/mcp/{connector_id}/tools/activation", json={"tools": [{"tool_id": name, "activation_status": status} for name in ("echo_owner", "exclusive_alice")]}))
+    checked(client.patch(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools", json={"operations": [{"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": name, "activation_status": status} for name in ("echo_owner", "exclusive_alice")]}))
 
 
 def discovery_authorization_state(client: httpx.Client, personal: str) -> str:
@@ -232,7 +232,7 @@ async def assert_added_tool(
     discover(alice, connector_id)
     assert await find_tool(a, "added_alice") == added
     await owner_result(a, added, "alice")
-    assert checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/tools"))["tools"] == []
+    assert checked(alice.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools"))["tools"] == []
     assert checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-tools"))["revision"] == "unconfigured"
     checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
 
@@ -459,7 +459,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             await owner_result(b, name, "bob")
             await assert_private_inventory(a, "alice", ("echo_owner", "exclusive_alice"))
             await assert_private_inventory(b, "bob", ("echo_owner",))
-            catalogue = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/tools"))
+            catalogue = checked(alice.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools"))
             assert catalogue["tools"] == []
             await assert_added_tool(alice, fixture, connector_id, a, b)
             await assert_legacy_policy_is_metadata(alice, fixture, connector_id, a, b)
@@ -502,7 +502,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             await denied(b, exclusive, fixture)
             public_policy = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-tools"))
             assert "Private inventory" not in json.dumps(public_policy)
-            catalogue = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/tools"))
+            catalogue = checked(alice.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools"))
             assert "Private inventory" not in json.dumps(catalogue)
             assert "Private Alice inventory" not in json.dumps(catalogue)
             await assert_private_inventory(a, "alice", ("echo_owner", "exclusive_alice", "added_alice"))

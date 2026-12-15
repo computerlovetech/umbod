@@ -1,6 +1,6 @@
 import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
 
-import { mapResourceCatalog } from '#lib/admin/capability-catalogs.js';
+import { loadCatalogs } from '#lib/admin/capability-views.js';
 import { loadUnifiedConnectorInventory } from '#lib/admin/unified-connectors.js';
 import { loadSelectedDetail } from '#lib/admin/selected-detail-facade.js';
 
@@ -17,10 +17,10 @@ export const load: PageLoad = async (event) => {
     idOf: (connector) => connector.connector_id,
     loadDetail: async (id) => {
       const connector = await api.get(id);
-      if (connector.authorization_mode === 'personal') return { selectedDetail: connector };
-      const bundle = await Promise.all([Promise.resolve(connector), api.tools(id), api.prompts(id), api.resources(id), api.listActivations(id)]);
-      const invocationPolicies = bundle[4].tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision }));
-      return { selectedDetail: bundle[0], catalog: bundle[1], promptCatalog: bundle[2], resourceCatalog: mapResourceCatalog(bundle[3]), invocationPolicies };
+      const catalogs = connector.authorization_mode === 'shared'
+        ? await loadCatalogs(admin.capabilities, 'downstream_mcp', id)
+        : undefined;
+      return { selectedDetail: connector, ...catalogs };
     }
   });
   const selected = 'selectedDetail' in detail ? detail.selectedDetail : undefined;

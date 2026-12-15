@@ -1,10 +1,11 @@
+import { connectorProposalPath, type ProposalAction } from './infrastructure/connector-proposal-path.js';
 import { SchemaValidationError, type Transport } from './infrastructure/transport.js';
 import { mcpApprovalSchema, registeredSchema, type McpApproval, type McpRegistered, mcpSetupIdSchema, mcpSetupReviewSchema, type McpSetup, type McpSetupReview } from './mcp-setup.js';
 
-function setupPath(id: string): string {
+function setupPath(id: string, action: ProposalAction = ''): string {
   const parsed = mcpSetupIdSchema.safeParse(id);
   if (!parsed.success) throw new SchemaValidationError('outbound', parsed.error.issues);
-  return `/admin/connectors/mcp/setup/${parsed.data}`;
+  return connectorProposalPath(parsed.data, action);
 }
 
 export class McpSetupRoute implements McpSetup {
@@ -19,14 +20,14 @@ export class McpSetupRoute implements McpSetup {
 
   approve(id: string, body: McpApproval, signal: AbortSignal): Promise<McpRegistered> {
     return this.transport.request({
-      method: 'POST', path: `${setupPath(id)}/approve`, signal, privateSameOrigin: true,
+      method: 'POST', path: setupPath(id, '/approve'), signal, privateSameOrigin: true,
       body, inputSchema: mcpApprovalSchema, outputSchema: registeredSchema
     });
   }
 
   cancel(id: string, signal: AbortSignal): Promise<McpSetupReview> {
     return this.transport.request({
-      method: 'POST', path: `${setupPath(id)}/cancel`, signal, privateSameOrigin: true,
+      method: 'POST', path: setupPath(id, '/cancel'), signal, privateSameOrigin: true,
       outputSchema: mcpSetupReviewSchema.refine((result): boolean => result.status !== 'waiting_for_user')
     });
   }

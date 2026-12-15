@@ -3,9 +3,6 @@ import {
   connectorApiResponseSchema,
   connectorConfigurationApiResponseSchema,
   connectorConfigurationCheckResultSchema,
-  connectorDetailApiResponseSchema,
-  connectorToolActivationBatchRequestSchema,
-  connectorToolActivationBatchResponseSchema,
   formatConnectorConfigurationError,
   mapConnectorConfigurationApiResponse,
   saveConnectorConfigurationRequestSchema,
@@ -13,19 +10,10 @@ import {
   type ConnectorConfigurationPageData,
   type SaveConnectorConfigurationRequest
 } from './connectors';
-import type { ToolActivationSaveInput } from './connectors-forms';
-import { promptCatalogSchema, promptActivationBatchRequestSchema, promptActivationBatchResponseSchema, resourceCatalogWireSchema, resourceActivationBatchRequestSchema, resourceActivationBatchResponseSchema, type PromptActivationBatchRequest, type ResourceActivationBatchRequest } from './capability-catalogs';
-import type { ToolActivationCapability, ToolActivationChange } from './tool-activation-capability';
-
 export type PublicationActionResult =
   | { status: 'published'; successMessage: string }
   | { status: 'unpublished'; successMessage: string }
   | { status: 'failed'; errorMessage: string };
-
-export type SaveToolActivationsResult = {
-  status: 'saved' | 'failed';
-  connectorId: string;
-};
 
 export type SaveConnectorConfigurationResult = { status: 'saved' } | { status: 'failed'; errorMessage: string };
 
@@ -38,19 +26,11 @@ function connectorPath(connectorId: string): string {
   return `/admin/connectors/catalog/${encodeURIComponent(connectorId)}`;
 }
 
-function activationCollectionPath(connectorId: string): string {
-  return `${connectorPath(connectorId)}/tools/activation`;
-}
-
 class ConnectorsRoute {
   constructor(private readonly transport: Transport) {}
 
   list() {
     return this.transport.request({ method: 'GET', path: '/admin/connectors/catalog', outputSchema: connectorApiResponseSchema });
-  }
-
-  get(connectorId: string) {
-    return this.transport.request({ method: 'GET', path: connectorPath(connectorId), outputSchema: connectorDetailApiResponseSchema });
   }
 
   getConfiguration(connectorId: string) {
@@ -89,82 +69,11 @@ class ConnectorsRoute {
   }
 }
 
-class ConnectorPromptsRoute {
-  constructor(private readonly transport: Transport) {}
-
-  list(connectorId: string) {
-    return this.transport.request({ method: 'GET', path: `${connectorPath(connectorId)}/prompts`, outputSchema: promptCatalogSchema });
-  }
-
-  saveActivations(connectorId: string, body: PromptActivationBatchRequest) {
-    return this.transport.request({
-      method: 'PUT',
-      path: `${connectorPath(connectorId)}/prompts/activation`,
-      body,
-      inputSchema: promptActivationBatchRequestSchema,
-      outputSchema: promptActivationBatchResponseSchema
-    });
-  }
-}
-
-class ConnectorResourcesRoute {
-  constructor(private readonly transport: Transport) {}
-
-  list(connectorId: string) {
-    return this.transport.request({ method: 'GET', path: `${connectorPath(connectorId)}/resources`, outputSchema: resourceCatalogWireSchema });
-  }
-
-  saveActivations(connectorId: string, body: ResourceActivationBatchRequest) {
-    return this.transport.request({
-      method: 'PUT',
-      path: `${connectorPath(connectorId)}/resources/activation`,
-      body,
-      inputSchema: resourceActivationBatchRequestSchema,
-      outputSchema: resourceActivationBatchResponseSchema
-    });
-  }
-}
-
-class ConnectorToolsRoute implements ToolActivationCapability {
-  constructor(private readonly transport: Transport) {}
-
-  listActivations(connectorId: string) {
-    return this.transport.request({
-      method: 'GET',
-      path: `${connectorPath(connectorId)}/tools`,
-      outputSchema: connectorToolActivationBatchResponseSchema
-    });
-  }
-
-  saveActivations(connectorId: string, changes: ToolActivationChange[]) {
-    return this.transport.request({
-      method: 'PUT',
-      path: activationCollectionPath(connectorId),
-      body: {
-        tools: changes.map((change) => ({
-          tool_id: change.toolId,
-          activation_status: change.activationStatus,
-          invocation_mode: change.invocationMode,
-          expected_policy_revision: change.expectedPolicyRevision
-        }))
-      },
-      inputSchema: connectorToolActivationBatchRequestSchema,
-      outputSchema: connectorToolActivationBatchResponseSchema
-    });
-  }
-}
-
 export class ConnectorsApi {
   readonly connectors: ConnectorsRoute;
-  readonly tools: ConnectorToolsRoute;
-  readonly prompts: ConnectorPromptsRoute;
-  readonly resources: ConnectorResourcesRoute;
 
   constructor(transport: Transport) {
     this.connectors = new ConnectorsRoute(transport);
-    this.prompts = new ConnectorPromptsRoute(transport);
-    this.resources = new ConnectorResourcesRoute(transport);
-    this.tools = new ConnectorToolsRoute(transport);
   }
 }
 
@@ -200,19 +109,6 @@ export async function unpublishConnector(api: ConnectorsApi, connectorId: string
   } catch (error) {
     if (!isOperationalError(error)) throw error;
     return { status: 'failed', errorMessage: publicationErrorMessage(error) };
-  }
-}
-
-export async function saveToolActivations(api: ConnectorsApi, input: ToolActivationSaveInput): Promise<SaveToolActivationsResult> {
-  try {
-    await api.tools.saveActivations(input.connectorId, input.activations.map((activation) => ({
-      toolId: activation.operationName,
-      activationStatus: activation.activationStatus
-    })));
-    return { status: 'saved', connectorId: input.connectorId };
-  } catch (error) {
-    if (!isOperationalError(error)) throw error;
-    return { status: 'failed', connectorId: input.connectorId };
   }
 }
 

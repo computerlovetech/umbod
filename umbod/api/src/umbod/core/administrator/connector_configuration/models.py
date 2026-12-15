@@ -2,6 +2,7 @@ from typing import Annotated, Literal, Optional, Union
 
 from pydantic import ConfigDict, Field
 
+from umbod.core.capabilities.descriptions import CapabilityDescription
 from umbod.proxies import Model
 
 
@@ -89,7 +90,7 @@ class SetCapabilityInvocationPolicy(_StrictModel):
 
 class SetCapabilityDescription(_StrictModel):
     operation: Literal["set_capability_description"]
-    description: str = Field(min_length=1)
+    description: CapabilityDescription
     expected_revision: int = Field(ge=0)
 
 
@@ -105,15 +106,18 @@ class UpdateGroupPermissions(_StrictModel):
     capabilities: tuple[CapabilityPermissionDesiredState, ...] = ()
 
 
-ConnectorConfigurationOperation = Annotated[
-    Union[
-        SetCapabilityActivation,
-        SetCapabilityInvocationPolicy,
-        SetCapabilityDescription,
-        UseSystemCapabilityDescription,
-        UpdateGroupPermissions,
-    ],
+CapabilityOperation = Annotated[
+    SetCapabilityActivation | SetCapabilityInvocationPolicy | SetCapabilityDescription | UseSystemCapabilityDescription,
     Field(discriminator="operation"),
+]
+
+
+class CapabilityPatch(_StrictModel):
+    operations: tuple[CapabilityOperation, ...] = Field(min_length=1)
+
+
+ConnectorConfigurationOperation = Annotated[
+    CapabilityOperation | UpdateGroupPermissions, Field(discriminator="operation"),
 ]
 
 

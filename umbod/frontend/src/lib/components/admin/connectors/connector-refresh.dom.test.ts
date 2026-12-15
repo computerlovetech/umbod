@@ -5,6 +5,7 @@ import { afterPendingUpdates } from '#lib/after-pending-updates.test-support.js'
 import type { BrowserSubmitFunction, BrowserSubmitUpdate } from '#lib/admin/operations/browser-submit.js';
 import { ConnectorDetailsBrowserRoute, type ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
 import type { ConnectorListItem } from '#lib/admin/connectors.js';
+import { ConnectorCapabilitiesRoute } from '#lib/admin/connector-capabilities-api.js';
 import { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
 import { HttpInstanceConfigurationRoute } from '#lib/admin/instance-configuration-api.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -135,10 +136,10 @@ function connector(id: string): ConnectorListItem {
 
 function bundle(id: string): ConnectorDetailBundle {
   return {
-    detail: { status: 'ready', connector: { id, name: `Connector ${id}`, description: '', sourceLabel: 'Built-in', publicationStatus: 'Draft' }, tools: [{ operationName: `${id}-tool`, label: `${id}-tool`, description: '', parameters: [], outputSchema: { status: 'not-declared' }, activationStatus: 'disabled' }] },
+    detail: { status: 'ready', connector: { id }, tools: [{ operationName: `${id}-tool`, label: `${id}-tool`, description: '', parameters: [], outputSchema: { status: 'not-declared' }, activationStatus: 'disabled' }] },
     configurationFields: [],
-    promptCatalog: { prompts: [{ name: `${id}-prompt`, description: '', arguments: [], activation_status: 'disabled' }], available_actions: ['activate'] },
-    resourceCatalog: { resources: [{ kind: 'resource', name: `${id}-resource`, description: '', uri: `kb://${id}`, activationStatus: 'disabled' }], availableActions: ['activate'] }
+    promptCatalog: { prompts: [{ name: `${id}-prompt`, description: '', arguments: [], activation_status: 'disabled' }] },
+    resourceCatalog: { resources: [{ kind: 'resource', name: `${id}-resource`, description: '', uri: `kb://${id}`, activationStatus: 'disabled' }] }
   };
 }
 
@@ -193,10 +194,10 @@ test('MCP refreshed data for A reloads shallow-selected B without seeding A cata
   const first = { ...serverFixture(), connector_id: 'a', display_name: 'MCP a', authorization_mode: 'shared' as const };
   const selected = { ...first, connector_id: 'b', display_name: 'MCP b' };
   const get = vi.spyOn(DownstreamMcpConnectorsRoute.prototype, 'get').mockResolvedValue(selected);
-  vi.spyOn(DownstreamMcpConnectorsRoute.prototype, 'tools').mockResolvedValue({ discovered_at: '2026-01-01T00:00:00Z', tools: [] });
-  vi.spyOn(DownstreamMcpConnectorsRoute.prototype, 'prompts').mockResolvedValue(bundle('b').promptCatalog);
-  vi.spyOn(DownstreamMcpConnectorsRoute.prototype, 'resources').mockResolvedValue({ resources: [], available_actions: [] });
-  vi.spyOn(DownstreamMcpConnectorsRoute.prototype, 'listActivations').mockResolvedValue({ connector_id: 'b', tools: [] });
+  vi.spyOn(ConnectorCapabilitiesRoute.prototype, 'get').mockResolvedValue({
+    connector_kind: 'downstream_mcp', connector_id: 'b', tools: [], tools_status: 'available', discovered_at: '2026-01-01T00:00:00Z',
+    prompts: bundle('b').promptCatalog.prompts, resources: []
+  });
   vi.spyOn(HttpInstanceConfigurationRoute.prototype, 'get').mockRejectedValue(new HttpError(503, 'Unavailable', null));
   for (let refresh = 0; refresh < 2; refresh += 1) {
     component = mount(DownstreamMcpPageContent, { target: document.body, props: { addConnector: new AddConnectorState(), data: {

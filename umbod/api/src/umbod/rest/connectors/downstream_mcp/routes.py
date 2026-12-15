@@ -1,8 +1,6 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from fastapi.responses import JSONResponse
-from messaging.ports import EventStream
 
 from umbod.core.connectors.downstream_mcp.models import RegistrationSource
 from umbod.core.connectors.downstream_mcp.setup import DownstreamSetupConflict
@@ -16,21 +14,6 @@ from umbod.core.identity import (
     ConnectorIdentityConflictError,
 )
 from umbod.core.capabilities.tools.names import PublicToolNameConflictError
-from umbod.core.invocation import (
-    ConnectorInvocationPolicyStore,
-)
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationMutationPort
-from umbod.core.activation import (
-    ActivationListFilter,
-    ActivationPort,
-    ActivationStatus,
-    ActivationStore,
-    CapabilityActivationService,
-    CapabilityActivationState,
-    CapabilityRef,
-    InMemoryActivationNotifier,
-    KeySetActivationCatalog,
-)
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
     CreatePersonalOAuthConnectorDefinition,
@@ -39,12 +22,8 @@ from umbod.core.connectors.downstream_mcp.models import (
     NoAuthCreateConnectorDefinition,
     StaticBearerCreateConnectorDefinition,
     DiscoveryFailed,
-    DiscoveredToolWithOutputSchema,
     NoAuthConnectorDefinition,
     StaticBearerConnectorDefinition,
-)
-from umbod.core.connectors.downstream_mcp.activation import (
-    DownstreamActivationEventPublicationPolicy,
 )
 from umbod.core.connectors.downstream_mcp.catalog import (
     DownstreamConnectorCatalogLifecycle,
@@ -87,17 +66,9 @@ from umbod.rest.connectors.downstream_mcp.personal_validation import PersonalCon
 from umbod.rest.connectors.downstream_mcp.personal_tools import router as personal_tools_router
 from umbod.rest.connectors.downstream_mcp.personal_oauth_setup import router as personal_oauth_setup_router
 from umbod.rest.dependencies import get_connector_api_dependency_factories
-from umbod.rest.connectors.dependencies import (
-    get_capability_activation_store,
-    get_connector_event_stream,
-    get_connector_invocation_policy_store,
-    get_connector_tool_configuration_mutation_port,
-)
 from umbod.rest.connectors.schemas import (
-    ConnectorToolInvocationPolicyConflictResponse,
     OverriddenInitialCapabilityDescriptionOverride,
 )
-from umbod.rest.connectors.tool_activation import CatalogOperationNames, list_tool_activations, put_tool_activations
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.connectors.downstream_mcp.dependencies import (
     get_personal_oauth_configuration_store,
@@ -109,14 +80,12 @@ from umbod.rest.connectors.downstream_mcp.dependencies import (
     get_downstream_connector_publisher,
     get_downstream_connector_queries,
     get_downstream_connector_updater,
-    get_downstream_tool_activation_port,
 )
 from umbod.rest.connectors.downstream_mcp.errors import (
     setup_conflict,
     present_delete_blocked,
     present_discovery_failure,
     present_downstream_mcp_error,
-    present_tool_not_found,
 )
 from umbod.rest.connectors.downstream_mcp.schemas import (
     DynamicPublicClientResponse,
@@ -138,26 +107,10 @@ from umbod.rest.connectors.downstream_mcp.schemas import (
     ConnectorSummaryResponse,
     CreateConnectorRequest,
     CreatePersonalOAuthConnectorRequest,
-    PromptActivationBatchRequest,
-    PromptActivationBatchResponse,
-    PromptActivationBatchResponseItem,
-    PromptArgumentResponse,
-    PromptCatalogResponse,
-    PromptResponse,
     PublicationResponse,
-    ResourceActivationBatchRequest,
-    ResourceActivationBatchResponse,
-    ResourceActivationBatchResponseItem,
-    ResourceCatalogResponse,
-    ResourceResponse,
-    ToolActivationBatchRequest,
-    ToolActivationBatchResponse,
-    ToolListResponse,
-    ToolResponse,
 )
 
 
-from .setup_approval import router as setup_approval_router
 from .endpoint_access import router as endpoint_access_router
 from .personal_oauth_metadata import router as personal_oauth_metadata_router
 from .registry import router as registry_router
@@ -167,7 +120,6 @@ router = APIRouter(
     prefix="/connectors/mcp", tags=["downstream-mcp-connectors"],
     route_class=PersonalConfigurationValidationRoute,
 )
-router.include_router(setup_approval_router)
 router.include_router(personal_tools_router)
 router.include_router(personal_oauth_setup_router)
 router.include_router(personal_oauth_metadata_router)
@@ -188,17 +140,6 @@ CatalogLifecycle = Annotated[
 ]
 Publisher = Annotated[DownstreamConnectorPublisher, Depends(get_downstream_connector_publisher)]
 Deleter = Annotated[DownstreamConnectorDeleter, Depends(get_downstream_connector_deleter)]
-ActivationPort = Annotated[
-    ActivationPort, Depends(get_downstream_tool_activation_port)
-]
-PolicyStore = Annotated[
-    ConnectorInvocationPolicyStore, Depends(get_connector_invocation_policy_store)
-]
-ToolConfigurationMutation = Annotated[
-    ConnectorToolConfigurationMutationPort,
-    Depends(get_connector_tool_configuration_mutation_port),
-]
-ConnectorEventStream = Annotated[EventStream, Depends(get_connector_event_stream)]
 
 
 def get_public_mcp_base_url(
@@ -510,197 +451,6 @@ async def get_connector(
         raise present_downstream_mcp_error(error) from error
 
 
-CapabilityActivations = Annotated[ActivationStore, Depends(get_capability_activation_store)]
-
-
-@router.get("/{connector_id}/prompts", response_model=PromptCatalogResponse)
-async def list_prompts(
-    connector_id: str, queries: Queries, activations: CapabilityActivations
-) -> PromptCatalogResponse:
-    try:
-        result = await queries.catalog(connector_id)
-    except DownstreamConnectorNotFoundError as error:
-        raise present_downstream_mcp_error(error) from error
-    if not isinstance(result, ToolCatalogFound):
-        return PromptCatalogResponse(prompts=(), available_actions=())
-    prompts = []
-    for prompt in result.snapshot.prompts:
-        status = await activations.get_status(
-            CapabilityRef(
-                connector_kind="downstream_mcp",
-                connector_id=connector_id,
-                capability_kind="prompt",
-                capability_key=prompt.name,
-            )
-        )
-        prompts.append(
-            PromptResponse(
-                name=prompt.name,
-                description=prompt.description,
-                arguments=tuple(
-                    PromptArgumentResponse(
-                        name=argument.name,
-                        description=argument.description,
-                        required=argument.required,
-                    )
-                    for argument in prompt.arguments
-                ),
-                activation_status=status.value,
-            )
-        )
-    return PromptCatalogResponse(
-        prompts=tuple(prompts),
-        available_actions=("activate",) if prompts else (),
-    )
-
-
-@router.put("/{connector_id}/prompts/activation", response_model=PromptActivationBatchResponse)
-async def set_prompt_activations(
-    connector_id: str,
-    request: PromptActivationBatchRequest,
-    queries: Queries,
-    activations: CapabilityActivations,
-) -> PromptActivationBatchResponse:
-    try:
-        result = await queries.catalog(connector_id)
-    except DownstreamConnectorNotFoundError as error:
-        raise present_downstream_mcp_error(error) from error
-    if not isinstance(result, ToolCatalogFound):
-        raise present_downstream_mcp_error(DownstreamConnectorNotFoundError(connector_id))
-    known = {prompt.name for prompt in result.snapshot.prompts}
-    catalog = KeySetActivationCatalog(
-        activations, "downstream_mcp", {connector_id: {"prompt": tuple(known)}}
-    )
-    port = CapabilityActivationService(catalog, activations, InMemoryActivationNotifier())
-    states = tuple(
-        CapabilityActivationState(
-            ref=CapabilityRef(
-                connector_kind="downstream_mcp",
-                connector_id=connector_id,
-                capability_kind="prompt",
-                capability_key=item.prompt_id,
-            ),
-            activation_status=ActivationStatus(item.activation_status),
-        )
-        for item in request.prompts
-    )
-    batch = await port.set_statuses(states)
-    if batch.failure is not None:
-        raise HTTPException(status_code=404, detail=batch.failure.message)
-    return PromptActivationBatchResponse(
-        connector_id=connector_id,
-        prompts=tuple(
-            PromptActivationBatchResponseItem(
-                prompt_id=state.ref.capability_key,
-                activation_status=state.activation_status.value,
-            )
-            for state in batch.states
-        ),
-    )
-
-
-@router.get("/{connector_id}/resources", response_model=ResourceCatalogResponse)
-async def list_resources(
-    connector_id: str, queries: Queries, activations: CapabilityActivations
-) -> ResourceCatalogResponse:
-    try:
-        result = await queries.catalog(connector_id)
-    except DownstreamConnectorNotFoundError as error:
-        raise present_downstream_mcp_error(error) from error
-    if not isinstance(result, ToolCatalogFound):
-        return ResourceCatalogResponse(resources=(), available_actions=())
-    resources = []
-    for resource in result.snapshot.resources:
-        status = await activations.get_status(
-            CapabilityRef(
-                connector_kind="downstream_mcp",
-                connector_id=connector_id,
-                capability_kind="resource",
-                capability_key=resource.uri,
-            )
-        )
-        resources.append(
-            ResourceResponse(
-                kind="resource",
-                name=resource.name,
-                description=resource.description,
-                uri=resource.uri,
-                activation_status=status.value,
-            )
-        )
-    for template in result.snapshot.resource_templates:
-        status = await activations.get_status(
-            CapabilityRef(
-                connector_kind="downstream_mcp",
-                connector_id=connector_id,
-                capability_kind="resource_template",
-                capability_key=template.uri_template,
-            )
-        )
-        resources.append(
-            ResourceResponse(
-                kind="resource_template",
-                name=template.name,
-                description=template.description,
-                uri=template.uri_template,
-                activation_status=status.value,
-            )
-        )
-    return ResourceCatalogResponse(
-        resources=tuple(resources),
-        available_actions=("activate",) if resources else (),
-    )
-
-
-@router.put("/{connector_id}/resources/activation", response_model=ResourceActivationBatchResponse)
-async def set_resource_activations(
-    connector_id: str,
-    request: ResourceActivationBatchRequest,
-    queries: Queries,
-    activations: CapabilityActivations,
-) -> ResourceActivationBatchResponse:
-    try:
-        result = await queries.catalog(connector_id)
-    except DownstreamConnectorNotFoundError as error:
-        raise present_downstream_mcp_error(error) from error
-    if not isinstance(result, ToolCatalogFound):
-        raise present_downstream_mcp_error(DownstreamConnectorNotFoundError(connector_id))
-    known = {
-        "resource": tuple(resource.uri for resource in result.snapshot.resources),
-        "resource_template": tuple(
-            template.uri_template for template in result.snapshot.resource_templates
-        ),
-    }
-    catalog = KeySetActivationCatalog(activations, "downstream_mcp", {connector_id: known})
-    port = CapabilityActivationService(catalog, activations, InMemoryActivationNotifier())
-    states = tuple(
-        CapabilityActivationState(
-            ref=CapabilityRef(
-                connector_kind="downstream_mcp",
-                connector_id=connector_id,
-                capability_kind=item.kind,
-                capability_key=item.resource_id,
-            ),
-            activation_status=ActivationStatus(item.activation_status),
-        )
-        for item in request.resources
-    )
-    batch = await port.set_statuses(states)
-    if batch.failure is not None:
-        raise HTTPException(status_code=404, detail=batch.failure.message)
-    return ResourceActivationBatchResponse(
-        connector_id=connector_id,
-        resources=tuple(
-            ResourceActivationBatchResponseItem(
-                resource_id=state.ref.capability_key,
-                kind=state.ref.capability_kind,
-                activation_status=state.activation_status.value,
-            )
-            for state in batch.states
-        ),
-    )
-
-
 def _definition_with_configuration(
     current: ConnectorDefinition, request: ConnectorConfigurationRequest
 ) -> ConnectorDefinition:
@@ -825,38 +575,6 @@ async def refresh_discovery(
         raise present_downstream_mcp_error(error) from error
 
 
-@router.get("/{connector_id}/tools", response_model=ToolListResponse)
-async def list_tools(
-    connector_id: str, queries: Queries, activation: ActivationPort
-) -> ToolListResponse:
-    try:
-        result = await queries.catalog(connector_id)
-    except DownstreamConnectorNotFoundError as error:
-        raise present_downstream_mcp_error(error) from error
-    if not isinstance(result, ToolCatalogFound):
-        return ToolListResponse(tools=())
-    activation_status_by_name = {
-        tool.ref.capability_key: tool.activation_status
-        for tool in await activation.list_activations(connector_id, "tool", ActivationListFilter())
-    }
-    return ToolListResponse(
-        discovered_at=result.snapshot.discovered_at,
-        tools=tuple(
-            ToolResponse(
-                name=tool.identity.downstream_name,
-                title=tool.title,
-                description=tool.description,
-                input_schema=tool.input_schema,
-                output_schema=(
-                    tool.output_schema if isinstance(tool, DiscoveredToolWithOutputSchema) else None
-                ),
-                activation_status=activation_status_by_name[tool.identity.downstream_name].value,
-            )
-            for tool in result.snapshot.tools
-        ),
-    )
-
-
 @router.put("/{connector_id}/publication", response_model=PublicationResponse)
 async def publish_connector(connector_id: str, publisher: Publisher) -> PublicationResponse:
     try:
@@ -870,62 +588,3 @@ async def publish_connector(connector_id: str, publisher: Publisher) -> Publicat
 async def unpublish_connector(connector_id: str, publisher: Publisher) -> PublicationResponse:
     await publisher.unpublish(connector_id)
     return PublicationResponse(connector_id=connector_id, publication_status="unpublished")
-
-
-@router.get(
-    "/{connector_id}/tools/activation",
-    response_model=ToolActivationBatchResponse,
-)
-async def get_tool_activations(
-    connector_id: str,
-    queries: Queries,
-    activation: ActivationPort,
-    policy_store: PolicyStore,
-) -> ToolActivationBatchResponse:
-    try:
-        result = await queries.catalog(connector_id)
-    except DownstreamConnectorNotFoundError as error:
-        raise present_downstream_mcp_error(error) from error
-    names = (
-        frozenset(tool.identity.downstream_name for tool in result.snapshot.tools)
-        if isinstance(result, ToolCatalogFound)
-        else frozenset()
-    )
-    return await list_tool_activations(
-        connector_kind="downstream_mcp",
-        connector_id=connector_id,
-        activation_port=activation,
-        policy_store=policy_store,
-        operation_names=CatalogOperationNames(names),
-        activation_filter=ActivationListFilter(),
-    )
-
-
-@router.put(
-    "/{connector_id}/tools/activation",
-    response_model=ToolActivationBatchResponse,
-    responses={409: {"model": ConnectorToolInvocationPolicyConflictResponse}},
-)
-async def set_tool_activations(
-    connector_id: str,
-    request: ToolActivationBatchRequest,
-    queries: Queries,
-    mutation_port: ToolConfigurationMutation,
-    event_stream: ConnectorEventStream,
-) -> ToolActivationBatchResponse | JSONResponse:
-    catalog = await queries.catalog(connector_id)
-    operation_names = (
-        tuple(tool.identity.downstream_name for tool in catalog.snapshot.tools)
-        if isinstance(catalog, ToolCatalogFound)
-        else ()
-    )
-    return await put_tool_activations(
-        connector_kind="downstream_mcp",
-        connector_id=connector_id,
-        items=request.tools,
-        known_operation_names=operation_names,
-        mutation_port=mutation_port,
-        event_stream=event_stream,
-        activation_event_policy=DownstreamActivationEventPublicationPolicy(queries),
-        unknown_tool_error=lambda operation_name: present_tool_not_found(connector_id, operation_name),
-    )

@@ -38,7 +38,8 @@ def test_running_overview_matches_inventory_and_activation_counts(
         tools = []
         for connector in connectors:
             connector_id = quote(connector[identity_field], safe="")
-            activations = client.get(f"/api/admin/connectors/{path}/{connector_id}/tools/activation")
+            capability_kind = "downstream_mcp" if kind == "mcp" else "native"
+            activations = client.get(f"/api/admin/connectors/{capability_kind}/{connector_id}/capabilities?include=tools")
             assert activations.status_code == 200, activations.text
             tools.extend(activations.json()["tools"])
         row = next(row for row in summary.breakdown if row.kind == kind)

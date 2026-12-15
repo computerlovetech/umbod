@@ -276,7 +276,7 @@ async def test_local_agent_can_hand_an_inactive_target_to_the_browser_and_confir
                 page = (await rest.get(proposal["review_url"])).raise_for_status()
                 assert page.headers["referrer-policy"] == "strict-origin"
                 assert page.headers["cache-control"] == "no-store"
-                path = f"/api/admin/connectors/portable/http-setup/{setup_id}"
+                path = f"/api/admin/connector-proposals/{setup_id}"
                 review = (await rest.get(path)).raise_for_status().json()
                 assert review["status"] == "waiting_for_user"
                 (target,) = review["http_targets"]
@@ -360,7 +360,7 @@ async def test_local_downstream_handoff_registers_personal_server_without_connec
                 assert proposal["review_url"] == f"{origin}/setup/mcp/{setup_id}"
                 page = (await rest.get(proposal["review_url"])).raise_for_status()
                 assert page.headers["referrer-policy"] == "strict-origin"
-                path = f"/api/admin/connectors/mcp/setup/{setup_id}"
+                path = f"/api/admin/connector-proposals/{setup_id}"
                 review = (await rest.get(path)).raise_for_status()
                 assert review.headers["cache-control"] == "no-store"
                 assert review.headers["referrer-policy"] == "no-referrer"
@@ -404,7 +404,7 @@ async def test_local_portable_admin_separates_publication_activation_and_grants(
             )
             async with Client(transport) as agent:
                 proposal = await _prepare_listings_review(agent, "none")
-                path = f"/api/admin/connectors/portable/http-setup/{proposal['setup_id']}"
+                path = f"/api/admin/connector-proposals/{proposal['setup_id']}"
                 review = (await rest.get(path)).raise_for_status().json()
                 connector = {"connector_kind": "portable", "connector_id": f"portable:{review['connector_id']}"}
                 inventory = await agent.call_tool("admin_discover", {"request": {"operation": "list_connectors"}})
@@ -504,7 +504,7 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
                 **request, "configuration": configuration, "idempotency_key": str(uuid4()),
             },
         }})
-        return f"/api/admin/connectors/portable/http-setup/{result.structured_content['result']['result']['setup_id']}"
+        return f"/api/admin/connector-proposals/{result.structured_content['result']['result']['setup_id']}"
 
     first = await prepare({"settings": {"region": "Europe"}})
     initial = (await rest.get(first)).raise_for_status().json()

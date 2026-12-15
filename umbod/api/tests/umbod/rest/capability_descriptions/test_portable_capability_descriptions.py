@@ -18,7 +18,7 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.messaging import DatabaseEventStream
 from umbod.rest.settings import APISettings
 
-_BASE = "/api/admin/connector-capability-descriptions/portable"
+_BASE = "/api/admin/connectors/portable"
 
 
 def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_writes(
@@ -26,12 +26,15 @@ def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_wri
 ) -> None:
     client = portable_admin.client
     namespace = str(portable_admin.connector_id)
-    url = f"{_BASE}/{namespace}"
+    url = f"{_BASE}/{namespace}/capabilities?include=description"
     headers = _headers("umbod-admins")
     base = client.get(url, headers=headers)
     assert base.status_code == 200
     assert base.headers["cache-control"] == "no-store"
-    assert base.json() == {
+    assert set(base.json()) == {"connector_kind", "connector_id", "description"}
+    assert base.json()["connector_kind"] == "portable"
+    assert base.json()["connector_id"] == namespace
+    assert base.json()["description"] == {
         "connector_kind": "portable",
         "connector_id": namespace,
         "base_description": "Provides a probe operation that must remain inactive.",
@@ -39,24 +42,24 @@ def test_inactive_portable_uses_shared_revisioned_override_and_rejects_stale_wri
         "override": {"state": "system", "revision": 0},
     }
 
-    saved = client.put(url, headers=headers, json={
-        "action": "set", "description": "Curated greeting", "expected_revision": 0,
-    })
+    saved = client.patch(url, headers=headers, json={"operations": [{
+        "operation": "set_capability_description", "description": "Curated greeting", "expected_revision": 0,
+    }]})
     assert saved.status_code == 200
-    assert saved.json() == {
-        **base.json(), "effective_description": "Curated greeting",
+    assert saved.json()["description"] == {
+        **base.json()["description"], "effective_description": "Curated greeting",
         "override": {"state": "overridden", "description": "Curated greeting", "revision": 1},
     }
-    for command in ({"action": "set", "description": "Stale greeting"}, {"action": "clear"}):
-        conflict = client.put(url, headers=headers, json={**command, "expected_revision": 0})
+    for command in ({"operation": "set_capability_description", "description": "Stale greeting"}, {"operation": "use_system_capability_description"}):
+        conflict = client.patch(url, headers=headers, json={"operations": [{**command, "expected_revision": 0}]})
         assert conflict.status_code == 409
         assert conflict.json() == {"detail": {
-            "code": "capability_description_revision_conflict", "current": saved.json(),
+            "code": "capability_description_revision_conflict", "current": saved.json()["description"],
         }}
 
-    reset = client.put(url, headers=headers, json={"action": "clear", "expected_revision": 1})
+    reset = client.patch(url, headers=headers, json={"operations": [{"operation": "use_system_capability_description", "expected_revision": 1}]})
     assert reset.status_code == 200
-    assert reset.json() == {**base.json(), "override": {"state": "system", "revision": 2}}
+    assert reset.json()["description"] == {**base.json()["description"], "override": {"state": "system", "revision": 2}}
     assert client.get(url, headers=headers).json() == reset.json()
 
     assert client.portal is not None
@@ -76,23 +79,23 @@ def test_portable_override_requires_administrator(
     portable_admin: PortableAdmin, group: str, status: int,
 ) -> None:
     client = portable_admin.client
-    url = f"{_BASE}/{portable_admin.connector_id}"
+    url = f"{_BASE}/{portable_admin.connector_id}/capabilities?include=description"
     headers = _headers(group) if group else {}
     assert client.get(url, headers=headers).status_code == status
-    assert client.put(url, headers=headers, json={
-        "action": "set", "description": "Rejected", "expected_revision": 0,
-    }).status_code == status
+    assert client.patch(url, headers=headers, json={"operations": [{
+        "operation": "set_capability_description", "description": "Rejected", "expected_revision": 0,
+    }]}).status_code == status
 
 
 def test_portable_override_remains_closed_when_admin_authentication_is_disabled(settings: APISettings) -> None:
     settings.admin_authentication.mode = "disabled"
     with _portable_admin(settings) as admin:
-        url = f"{_BASE}/{admin.connector_id}"
+        url = f"{_BASE}/{admin.connector_id}/capabilities?include=description"
         headers = _headers("umbod-admins")
         assert admin.client.get(url, headers=headers).status_code == 401
-        assert admin.client.put(url, headers=headers, json={
-            "action": "set", "description": "Rejected", "expected_revision": 0,
-        }).status_code == 401
+        assert admin.client.patch(url, headers=headers, json={"operations": [{
+            "operation": "set_capability_description", "description": "Rejected", "expected_revision": 0,
+        }]}).status_code == 401
 
 
 @pytest.mark.parametrize("description", ["  ", "Not\x85plain", "x" * 301])
@@ -100,13 +103,13 @@ def test_portable_override_reuses_the_shared_description_boundary(
     portable_admin: PortableAdmin, description: str,
 ) -> None:
     client = portable_admin.client
-    url = f"{_BASE}/{portable_admin.connector_id}"
+    url = f"{_BASE}/{portable_admin.connector_id}/capabilities?include=description"
     headers = _headers("umbod-admins")
-    rejected = client.put(url, headers=headers, json={
-        "action": "set", "description": description, "expected_revision": 0,
-    })
+    rejected = client.patch(url, headers=headers, json={"operations": [{
+        "operation": "set_capability_description", "description": description, "expected_revision": 0,
+    }]})
     assert rejected.status_code == 422
-    assert client.get(url, headers=headers).json()["override"] == {"state": "system", "revision": 0}
+    assert client.get(url, headers=headers).json()["description"]["override"] == {"state": "system", "revision": 0}
 
 
 def test_portable_override_only_targets_canonical_managed_identity(portable_admin: PortableAdmin) -> None:
@@ -116,11 +119,11 @@ def test_portable_override_only_targets_canonical_managed_identity(portable_admi
         uuid4(), portable_admin.private_revision.draft_id, portable_admin.private_revision.revision_id,
         portable_admin.connector_id.hex, portable_permission_id(portable_admin.connector_id), "malformed",
     ):
-        url = f"{_BASE}/{target}"
+        url = f"{_BASE}/{target}/capabilities?include=description"
         assert client.get(url, headers=headers).status_code == 404
-        assert client.put(url, headers=headers, json={
-            "action": "set", "description": "Rejected", "expected_revision": 0,
-        }).status_code == 404
+        assert client.patch(url, headers=headers, json={"operations": [{
+            "operation": "set_capability_description", "description": "Rejected", "expected_revision": 0,
+        }]}).status_code == 404
 
 
 def test_portable_override_does_not_share_the_native_bare_identifier(portable_admin: PortableAdmin) -> None:
@@ -134,9 +137,9 @@ def test_portable_override_does_not_share_the_native_bare_identifier(portable_ad
         key=key, description="Native override", expected_revision=0,
     ))
 
-    portable = client.put(f"{_BASE}/{managed_id}", headers=_headers("umbod-admins"), json={
-        "action": "set", "description": "Portable override", "expected_revision": 0,
-    })
+    portable = client.patch(f"{_BASE}/{managed_id}/capabilities?include=description", headers=_headers("umbod-admins"), json={"operations": [{
+        "operation": "set_capability_description", "description": "Portable override", "expected_revision": 0,
+    }]})
     assert portable.status_code == 200
-    assert portable.json()["effective_description"] == "Portable override"
+    assert portable.json()["description"]["effective_description"] == "Portable override"
     assert client.portal.call(store.get, key) == native

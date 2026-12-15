@@ -1,6 +1,5 @@
 from typing import Annotated
 
-from messaging.ports import EventStream
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -13,33 +12,14 @@ from umbod.core.configuration import (
     validate_connector_configuration_input,
 )
 from umbod.core.connectors.native.models import ConnectorConfigurationCheckResult
-from umbod.core.invocation import (
-    ConnectorInvocationPolicyStore,
-)
 from umbod.core.publishing import ConnectorPublishingStore
-from umbod.core.invocation.tools.configuration import AlwaysPublishActivationEvents
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolConfigurationMutationPort
 from umbod.core.connectors.native.registry import ConnectorDefinitionFilter, ConnectorRegistry
-from umbod.core.activation import (
-    ActivationFilter,
-    ActivationListFilter,
-    ActivationPort,
-    ActivationStatus,
-    CapabilityActivationState,
-    CapabilityRef,
-)
 from umbod.rest.connectors.dependencies import (
-    get_connector_event_stream,
-    get_connector_invocation_policy_store,
     get_connector_publishing_store,
-    get_connector_tool_configuration_mutation_port,
 )
-from umbod.rest.connectors.schemas import ConnectorToolInvocationPolicyConflictResponse
 from umbod.rest.connectors.native.dependencies import (
     ConnectorConfigurationSaveDependencies,
     ConnectorPublicationDependencies,
-    get_capability_activation_filter,
-    get_capability_activation_port,
     get_connector_configuration_save_dependencies,
     get_connector_current_configuration_store,
     get_connector_presentation_service,
@@ -52,25 +32,10 @@ from umbod.rest.connectors.native.schemas import (
     ConnectorConfigurationSaveRequest,
     ConnectorConfigurationSaveResponse,
     ConnectorConfigurationSchemaResponse,
-    ConnectorDetailResponse,
     ConnectorListResponse,
     ConnectorPublicationResponse,
-    ConnectorPromptActivationBatchRequest,
-    ConnectorPromptActivationBatchResponse,
-    ConnectorPromptActivationBatchResponseItem,
-    ConnectorPromptArgumentResponse,
-    ConnectorPromptListResponse,
-    ConnectorPromptResponse,
-    ConnectorResourceActivationBatchRequest,
-    ConnectorResourceActivationBatchResponse,
-    ConnectorResourceActivationBatchResponseItem,
-    ConnectorResourceListResponse,
-    ConnectorResourceResponse,
-    ConnectorToolActivationBatchRequest,
-    ConnectorToolActivationListResponse,
 )
 from umbod.rest.connectors.native.service import ConnectorPresentationService
-from umbod.rest.connectors.tool_activation import ListedActivationNames, default_unknown_tool_error, list_tool_activations, put_tool_activations
 
 
 router = APIRouter(prefix="/connectors/catalog", tags=["connectors"])
@@ -185,270 +150,6 @@ async def delete_connector_publication(
         raise HTTPException(status_code=404, detail="Connector is not available for publication")
     await publishing_store.unpublish_connector(connector_id)
     return ConnectorPublicationResponse(connector_id=connector_id, publication_status="unpublished")
-
-
-@router.get("/{connector_id}/prompts")
-async def list_connector_prompts(
-    connector_id: str,
-    connector_registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
-    activation_port: Annotated[ActivationPort, Depends(get_capability_activation_port)],
-) -> ConnectorPromptListResponse:
-    connector_definition = connector_registry.get_connector_definition(
-        connector_id, ConnectorDefinitionFilter(availability="available")
-    )
-    if connector_definition is None:
-        raise HTTPException(status_code=404, detail=f"Connector {connector_id} was not found")
-    activations = {
-        state.ref.capability_key: state.activation_status
-        for state in await activation_port.list_activations(
-            connector_id, "prompt", ActivationListFilter()
-        )
-    }
-    prompts = [
-            ConnectorPromptResponse(
-                name=prompt.name,
-                description=prompt.description,
-                arguments=[
-                    ConnectorPromptArgumentResponse(
-                        name=argument.name,
-                        description=argument.description,
-                        required=argument.required,
-                    )
-                    for argument in prompt.arguments
-                ],
-                activation_status=activations.get(prompt.name, ActivationStatus.DISABLED).value,
-            )
-            for prompt in connector_definition.prompt_descriptions
-        ]
-    return ConnectorPromptListResponse(
-        prompts=prompts,
-        available_actions=["activate"] if prompts else [],
-    )
-
-
-@router.put(
-    "/{connector_id}/prompts/activation",
-    response_model=ConnectorPromptActivationBatchResponse,
-)
-async def put_connector_prompt_activations(
-    connector_id: str,
-    request: ConnectorPromptActivationBatchRequest,
-    activation_port: Annotated[ActivationPort, Depends(get_capability_activation_port)],
-) -> ConnectorPromptActivationBatchResponse:
-    known = {
-        state.ref.capability_key
-        for state in await activation_port.list_activations(
-            connector_id, "prompt", ActivationListFilter()
-        )
-    }
-    if any(item.prompt_id not in known for item in request.prompts):
-        raise HTTPException(status_code=404, detail="Connector prompt was not found")
-    batch = await activation_port.set_statuses(
-        tuple(
-            CapabilityActivationState(
-                ref=CapabilityRef(
-                    connector_kind="native",
-                    connector_id=connector_id,
-                    capability_kind="prompt",
-                    capability_key=item.prompt_id,
-                ),
-                activation_status=ActivationStatus(item.activation_status),
-            )
-            for item in request.prompts
-        )
-    )
-    if batch.failure is not None:
-        raise HTTPException(status_code=404, detail=batch.failure.message)
-    return ConnectorPromptActivationBatchResponse(
-        connector_id=connector_id,
-        prompts=[
-            ConnectorPromptActivationBatchResponseItem(
-                prompt_id=state.ref.capability_key,
-                activation_status=state.activation_status.value,
-            )
-            for state in batch.states
-        ],
-    )
-
-
-@router.get("/{connector_id}/resources")
-async def list_connector_resources(
-    connector_id: str,
-    connector_registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
-    activation_port: Annotated[ActivationPort, Depends(get_capability_activation_port)],
-) -> ConnectorResourceListResponse:
-    connector_definition = connector_registry.get_connector_definition(
-        connector_id, ConnectorDefinitionFilter(availability="available")
-    )
-    if connector_definition is None:
-        raise HTTPException(status_code=404, detail=f"Connector {connector_id} was not found")
-    resource_activations = {
-        state.ref.capability_key: state.activation_status
-        for state in await activation_port.list_activations(
-            connector_id, "resource", ActivationListFilter()
-        )
-    }
-    template_activations = {
-        state.ref.capability_key: state.activation_status
-        for state in await activation_port.list_activations(
-            connector_id, "resource_template", ActivationListFilter()
-        )
-    }
-    resources = [
-            ConnectorResourceResponse(
-                kind=resource.kind,
-                name=resource.name,
-                description=resource.description,
-                uri=resource.uri,
-                activation_status=(
-                    template_activations if resource.kind == "resource_template" else resource_activations
-                )
-                .get(resource.uri, ActivationStatus.DISABLED)
-                .value,
-            )
-            for resource in connector_definition.resource_descriptions
-        ]
-    return ConnectorResourceListResponse(
-        resources=resources,
-        available_actions=["activate"] if resources else [],
-    )
-
-
-@router.put(
-    "/{connector_id}/resources/activation",
-    response_model=ConnectorResourceActivationBatchResponse,
-)
-async def put_connector_resource_activations(
-    connector_id: str,
-    request: ConnectorResourceActivationBatchRequest,
-    activation_port: Annotated[ActivationPort, Depends(get_capability_activation_port)],
-) -> ConnectorResourceActivationBatchResponse:
-    known = {
-        ("resource", state.ref.capability_key)
-        for state in await activation_port.list_activations(
-            connector_id, "resource", ActivationListFilter()
-        )
-    } | {
-        ("resource_template", state.ref.capability_key)
-        for state in await activation_port.list_activations(
-            connector_id, "resource_template", ActivationListFilter()
-        )
-    }
-    if any((item.kind, item.resource_id) not in known for item in request.resources):
-        raise HTTPException(status_code=404, detail="Connector resource was not found")
-    batch = await activation_port.set_statuses(
-        tuple(
-            CapabilityActivationState(
-                ref=CapabilityRef(
-                    connector_kind="native",
-                    connector_id=connector_id,
-                    capability_kind=item.kind,
-                    capability_key=item.resource_id,
-                ),
-                activation_status=ActivationStatus(item.activation_status),
-            )
-            for item in request.resources
-        )
-    )
-    if batch.failure is not None:
-        raise HTTPException(status_code=404, detail=batch.failure.message)
-    return ConnectorResourceActivationBatchResponse(
-        connector_id=connector_id,
-        resources=[
-            ConnectorResourceActivationBatchResponseItem(
-                resource_id=state.ref.capability_key,
-                kind=state.ref.capability_kind,  # type: ignore[arg-type]
-                activation_status=state.activation_status.value,
-            )
-            for state in batch.states
-        ],
-    )
-
-
-@router.get("/{connector_id}/tools")
-@router.get("/{connector_id}/tools/activation")
-async def list_connector_tools(
-    connector_id: str,
-    connector_registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
-    activation_port: Annotated[
-        ActivationPort, Depends(get_capability_activation_port)
-    ],
-    activation_status: Annotated[
-        ActivationFilter, Depends(get_capability_activation_filter)
-    ],
-    policy_store: Annotated[
-        ConnectorInvocationPolicyStore, Depends(get_connector_invocation_policy_store)
-    ],
-) -> ConnectorToolActivationListResponse:
-    if (
-        connector_registry.get_connector_definition(
-            connector_id, ConnectorDefinitionFilter(availability="available")
-        )
-        is None
-    ):
-        raise HTTPException(status_code=404, detail=f"Connector {connector_id} was not found")
-    return await list_tool_activations(
-        connector_kind="native",
-        connector_id=connector_id,
-        activation_port=activation_port,
-        policy_store=policy_store,
-        operation_names=ListedActivationNames(),
-        activation_filter=ActivationListFilter(activation_status=activation_status),
-    )
-
-
-@router.put(
-    "/{connector_id}/tools/activation",
-    response_model=ConnectorToolActivationListResponse,
-    responses={409: {"model": ConnectorToolInvocationPolicyConflictResponse}},
-)
-async def put_connector_tool_activations(
-    connector_id: str,
-    request: ConnectorToolActivationBatchRequest,
-    activation_port: Annotated[
-        ActivationPort, Depends(get_capability_activation_port)
-    ],
-    mutation_port: Annotated[
-        ConnectorToolConfigurationMutationPort,
-        Depends(get_connector_tool_configuration_mutation_port),
-    ],
-    event_stream: Annotated[
-        EventStream,
-        Depends(get_connector_event_stream),
-    ],
-) -> ConnectorToolActivationListResponse | JSONResponse:
-    catalog_tools = await activation_port.list_activations(connector_id, "tool", ActivationListFilter())
-    return await put_tool_activations(
-        connector_kind="native",
-        connector_id=connector_id,
-        items=request.tools,
-        known_operation_names=tuple(tool.ref.capability_key for tool in catalog_tools),
-        mutation_port=mutation_port,
-        event_stream=event_stream,
-        activation_event_policy=AlwaysPublishActivationEvents(),
-        unknown_tool_error=default_unknown_tool_error,
-    )
-
-
-@router.get("/{connector_id}")
-async def get_connector_detail(
-    connector_id: str,
-    connector_registry: Annotated[ConnectorRegistry, Depends(get_connector_registry)],
-    presentation_service: Annotated[
-        ConnectorPresentationService, Depends(get_connector_presentation_service)
-    ],
-) -> ConnectorDetailResponse:
-    connector_definition = connector_registry.get_connector_definition(
-        connector_id, ConnectorDefinitionFilter(availability="registered")
-    )
-    if connector_definition is None:
-        raise HTTPException(status_code=404, detail=f"Connector {connector_id} was not found")
-    if not connector_definition.available:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Connector {connector_id} is registered but not available in this deployment",
-        )
-    return await presentation_service.detail(connector_definition)
 
 
 @router.put(

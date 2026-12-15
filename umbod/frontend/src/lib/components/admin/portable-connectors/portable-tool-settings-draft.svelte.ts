@@ -1,9 +1,9 @@
 import type { InvocationPolicyConflict, InvocationPolicyMode } from '#lib/admin/invocation-policy.js';
-import type { PortableConnectorRuntime, PortableToolActivationBatchRequest, PortableToolActivationBatchResponse } from '#lib/admin/portable-connectors/domain/schemas.js';
+import { policyOperations, type Capabilities, type CapabilityPatch } from '#lib/admin/capability-contract.js';
+import type { PortableConnectorRuntime } from '#lib/admin/portable-connectors/domain/schemas.js';
 import { InvocationPolicyDraftState } from '../connectors/invocation-policy-draft-state.svelte.js';
 
 type RuntimeTool = PortableConnectorRuntime['tools'][number];
-type ToolChange = PortableToolActivationBatchRequest['tools'][number];
 
 export class PortableToolSettingsDraft {
   #activation = $state.raw(new Map<string, boolean>());
@@ -23,15 +23,15 @@ export class PortableToolSettingsDraft {
 
   get canSave(): boolean { return this.canEdit && this.dirty && !this.controlsDisabled(); }
 
-  get request(): PortableToolActivationBatchRequest {
-    const tools = new Map<string, ToolChange>();
-    for (const [tool_id, enabled] of this.#activation) {
-      tools.set(tool_id, { tool_id, activation_status: enabled ? 'enabled' : 'disabled' });
+  get request(): CapabilityPatch {
+    const operations: CapabilityPatch['operations'] = [];
+    for (const [capability_key, enabled] of this.#activation) {
+      operations.push({
+        operation: 'set_capability_activation', capability_kind: 'tool', capability_key, activation_status: enabled ? 'enabled' : 'disabled'
+      });
     }
-    for (const { tool_id, mode, expected_revision } of this.#policies.changes) {
-      tools.set(tool_id, { ...tools.get(tool_id), tool_id, invocation_mode: mode, expected_policy_revision: expected_revision });
-    }
-    return { tools: [...tools.values()] };
+    operations.push(...policyOperations(this.#policies.changes));
+    return { operations };
   }
 
   activationEnabled(name: string): boolean | undefined {
@@ -74,9 +74,9 @@ export class PortableToolSettingsDraft {
     this.#policies.rebase(runtime.supported ? runtime.tools.map((tool) => ({ tool_id: tool.operation_name, mode: tool.invocation_mode, revision: tool.policy_revision })) : []);
   }
 
-  accept(response: PortableToolActivationBatchResponse): void {
+  accept(response: Capabilities<'tools'>): void {
     this.#activation = new Map();
-    this.#policies.accept(response.tools.map((tool) => ({ tool_id: tool.tool_id, mode: tool.invocation_mode, revision: tool.policy_revision })));
+    this.#policies.accept(response.tools.map((tool) => ({ tool_id: tool.name, mode: tool.invocation_mode, revision: tool.policy_revision })));
   }
 
   recordConflicts(conflicts: InvocationPolicyConflict[]): void {

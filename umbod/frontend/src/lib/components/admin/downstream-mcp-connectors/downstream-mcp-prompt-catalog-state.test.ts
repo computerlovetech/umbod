@@ -11,20 +11,16 @@ describe('DownstreamMcpPromptCatalogState', () => {
           arguments: [],
           activation_status: 'disabled'
         }
-      ],
-      available_actions: ['activate']
+      ]
     });
 
     state.setPromptActivation('summarize', true);
     expect(state.dirty).toBe(true);
     expect(JSON.parse(state.activationRequestJson())).toEqual([
-      { prompt_id: 'summarize', activation_status: 'enabled' }
+      { promptId: 'summarize', activationStatus: 'enabled' }
     ]);
 
-    state.finishSave({
-      connector_id: 'c1',
-      prompts: [{ prompt_id: 'summarize', activation_status: 'enabled' }]
-    });
+    state.finishSave({ summarize: 'enabled' });
     expect(state.dirty).toBe(false);
   });
 });

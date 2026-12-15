@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.capability_operations import activate
 from tests.support.connector_grant_http import patch_connector_grants, register_group
 from tests.support.connector_plugins import TestConnectorPlugin
 from umbod.config import AppConfig
@@ -28,9 +29,7 @@ def test_native_catalogue_requires_configuration_publication_activation_and_expl
             "default_response": "hello",
         }}).raise_for_status()
         client.put("/api/admin/connectors/catalog/test/publication").raise_for_status()
-        client.put("/api/admin/connectors/catalog/test/tools/activation", json={"tools": [{
-            "tool_id": "echo", "activation_status": "enabled",
-        }]}).raise_for_status()
+        client.patch("/api/admin/connectors/native/test/capabilities?include=tools", json={"operations": [activate("tool", "echo", "enabled")]}).raise_for_status()
         assert client.get("/api/me/catalogue").json()["connectors"] == []
         register_group(client, "umbod-admins")
         patch_connector_grants(client, "umbod-admins", {"capabilities": [{

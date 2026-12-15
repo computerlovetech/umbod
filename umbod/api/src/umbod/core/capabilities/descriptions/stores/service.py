@@ -155,13 +155,9 @@ class ConnectorCapabilityDescriptionOverrideStoreService:
         expected_revision: int,
     ) -> int:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            revision = await self.compare_and_swap_in_session(
+            return await self.compare_and_swap_in_session(
                 session, key, state, description, expected_revision
             )
-            await append_event_in_session(session, connector_capability_description_override_changed_event(
-                key.kind, key.connector_id, "set" if state == "overridden" else "clear", revision,
-            ))
-            return revision
 
     async def get_in_session(
         self,
@@ -207,9 +203,14 @@ class ConnectorCapabilityDescriptionOverrideStoreService:
                 ordering=Unordered(),
             ),
         )
-        if row is None:
-            return await self._insert_initial(session, mutation)
-        return await self._replace(session, row, mutation)
+        revision = (
+            await self._insert_initial(session, mutation) if row is None
+            else await self._replace(session, row, mutation)
+        )
+        await append_event_in_session(session, connector_capability_description_override_changed_event(
+            key.kind, key.connector_id, "set" if state == "overridden" else "clear", revision,
+        ))
+        return revision
 
     async def _insert_initial(
         self,

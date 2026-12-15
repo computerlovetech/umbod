@@ -336,7 +336,7 @@ async def _review_http_setup(
     proposal = prepared.structured_content["result"]["result"]
     setup_id = proposal["setup_id"]
     origin = proposal["review_url"].removesuffix(f"/setup/{setup_id}")
-    path = f"{_CATALOG}/http-setup/{setup_id}"
+    path = f"/api/admin/connector-proposals/{setup_id}"
     headers = {"Origin": origin, "Sec-Fetch-Site": "same-origin", "X-Umbod-Web-Request": "1"}
     with httpx.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as browser:
         browser.headers["Authorization"] = f'Bearer {os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]}'
@@ -479,10 +479,12 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
             assert summary["name"] == "Configuration probe"
             assert summary["status"] == "inactive"
             assert summary["configured"] is False
-            assert checked(admin_api.get(f"{_CATALOG}/{connector_id}/tools")) == {
-                "status": "available",
+            assert checked(admin_api.get(f"{_CATALOG}/{connector_id}/capabilities?include=tools")) == {
+                "connector_kind": "portable", "connector_id": str(connector_id),
+                "tools_status": "available", "discovered_at": None,
                 "tools": [{
-                    "operation_name": "probe",
+                    "name": "probe", "title": "probe", "output_schema": None,
+                    "activation_status": "disabled", "invocation_mode": "direct", "policy_revision": 0,
                     "description": "Detect accidental execution of the inactive connector.",
                     "input_schema": {"type": "object", "additionalProperties": False},
                 }],

@@ -306,8 +306,7 @@ test('workspace interlocks an open publication confirmation and configuration ch
     delete: vi.fn(),
     getRuntime: async () => ({ ...runtime, tools: [...runtime.tools] }),
     setPublication: vi.fn(),
-    getTools: async () => ({ status: 'unavailable' }),
-    saveToolSettings: vi.fn(),
+    capabilities: { get: vi.fn(), patch: vi.fn() },
     getConfiguration: async () => ({ ...unconfiguredConnector, configuration: { workspace: 'A', mode: 'preview' } }),
     checkConfiguration: vi.fn().mockReturnValue(pendingCheck.promise),
     replaceConfiguration: vi.fn()
@@ -339,12 +338,12 @@ test('workspace interlocks an open publication confirmation and configuration ch
   await Promise.all([configuration.check(), configuration.save(), runtimeState.saveTools(), runtimeState.changePublication(), state.confirm()]);
   expect(api.checkConfiguration).toHaveBeenCalledTimes(1);
   expect(api.replaceConfiguration).not.toHaveBeenCalled();
-  expect(api.saveToolSettings).not.toHaveBeenCalled();
+  expect(api.capabilities.patch).not.toHaveBeenCalled();
   expect(api.setPublication).not.toHaveBeenCalled();
   revision.getRevisionStatus.mockResolvedValue(appliedRevision);
   pendingSwitch.resolve(revisionReceipt);
   await applying;
-  expect(runtimeState.toolSettings.request.tools).toEqual([{ tool_id: 'lookup_record', activation_status: 'enabled' }]);
+  expect(runtimeState.toolSettings.request.operations).toEqual([{ operation: 'set_capability_activation', capability_kind: 'tool', capability_key: 'lookup_record', activation_status: 'enabled' }]);
   expect(revision.applyRevision).toHaveBeenCalledTimes(1);
   workspace.dispose();
 });

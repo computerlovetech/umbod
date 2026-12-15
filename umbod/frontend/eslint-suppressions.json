@@ -29,11 +29,6 @@
       "count": 2
     }
   },
-  "src/lib/admin/capability-descriptions.spec.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/admin/clipboard.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
@@ -41,7 +36,7 @@
   },
   "src/lib/admin/connectors-api.spec.ts": {
     "@typescript-eslint/require-await": {
-      "count": 9
+      "count": 8
     }
   },
   "src/lib/admin/connectors.ts": {
@@ -131,7 +126,7 @@
   },
   "src/lib/admin/portable-connectors/http-route.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 8
+      "count": 7
     }
   },
   "src/lib/admin/selected-detail-facade.test.ts": {
@@ -486,7 +481,7 @@
   },
   "src/lib/components/admin/portable-connectors/portable-revision-state.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 5
+      "count": 4
     },
     "@typescript-eslint/unbound-method": {
       "count": 4
@@ -499,7 +494,7 @@
   },
   "src/lib/components/admin/portable-connectors/portable-tool-settings-draft.svelte.ts": {
     "svelte/prefer-svelte-reactivity": {
-      "count": 7
+      "count": 5
     }
   },
   "src/lib/components/admin/shared/form-pending-state.svelte.ts": {

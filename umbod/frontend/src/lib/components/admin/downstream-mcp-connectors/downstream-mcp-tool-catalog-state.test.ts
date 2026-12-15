@@ -69,14 +69,14 @@ describe('DownstreamMcpToolCatalogState', () => {
     const state = new DownstreamMcpToolCatalogState([createTool(1)]);
     state.setToolActivation('tool-1', 'enabled');
     expect(state.dirty).toBe(true);
-    expect(JSON.parse(state.activationRequestJson())).toEqual({ tools: [{ tool_id: 'tool-1', activation_status: 'enabled' }] });
+    expect(JSON.parse(state.activationRequestJson())).toEqual([{ operationName: 'tool-1', activationStatus: 'enabled' }]);
     state.beginSave();
     state.setToolActivation('tool-1', 'disabled');
     expect(state.tools[0]?.activation_status).toBe('enabled');
     state.finishSave();
     expect(state.dirty).toBe(true);
     state.beginSave();
-    state.finishSave({ connector_id: 'connector', tools: [{ tool_id: 'tool-1', activation_status: 'enabled', invocation_mode: 'direct', policy_revision: 0 }] });
+    state.finishSave({ 'tool-1': 'enabled' });
     expect(state.dirty).toBe(false);
   });
 
@@ -86,10 +86,10 @@ describe('DownstreamMcpToolCatalogState', () => {
     state.setToolActivation('tool-1', 'enabled');
 
     state.invocationPolicies.rebase([{ tool_id: 'tool-1', mode: 'ask', revision: 2 }]);
-    state.reconcileAuthoritativeActivations({ connector_id: 'connector', tools: [{ tool_id: 'tool-1', activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 2 }] });
+    state.reconcileAuthoritativeActivations({ 'tool-1': 'disabled' });
 
     expect(state.invocationPolicies.changes).toEqual([]);
-    expect(state.changedTools).toEqual([{ tool_id: 'tool-1', activation_status: 'enabled' }]);
+    expect(state.changedTools).toEqual([{ operationName: 'tool-1', activationStatus: 'enabled' }]);
   });
 
   test('provides safe empty and no-match states', () => {

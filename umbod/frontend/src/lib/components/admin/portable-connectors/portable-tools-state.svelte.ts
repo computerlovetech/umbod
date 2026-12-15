@@ -1,9 +1,11 @@
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
-import type { PortableConnectorTools } from '#lib/admin/portable-connectors/domain/schemas.js';
+import type { Capabilities } from '#lib/admin/capability-contract.js';
 import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js';
 
-type ToolsInventory = PortableConnectorTools | { status: 'loading' | 'missing' | 'failed' };
-type CatalogTool = Extract<PortableConnectorTools, { status: 'available' }>['tools'][number];
+type CatalogTool = Capabilities<'tools'>['tools'][number];
+type ToolsInventory =
+  | { status: 'available'; tools: CatalogTool[] }
+  | { status: 'loading' | 'missing' | 'failed' | 'unavailable' };
 const activationStatuses = ['all', 'enabled', 'disabled'] as const;
 const pageSizes = [20, 50, 100] as const;
 type ActivationStatus = typeof activationStatuses[number];
@@ -26,7 +28,7 @@ export class PortableToolsState {
 
   constructor(
     private readonly connectorId: string,
-    private readonly api: Pick<PortableConnectors, 'getTools'>,
+    private readonly api: Pick<PortableConnectors, 'capabilities'>,
     private readonly activationEnabled: (name: string) => boolean | undefined
   ) {}
 
@@ -34,8 +36,8 @@ export class PortableToolsState {
   #filteredTools = $derived.by(() => {
     const query = this.#search.trim().toLowerCase();
     return this.#tools.filter((tool) => {
-      if (this.#statusFilter !== 'all' && this.activationEnabled(tool.operation_name) !== (this.#statusFilter === 'enabled')) return false;
-      return !query || tool.operation_name.toLowerCase().includes(query) || tool.description.toLowerCase().includes(query);
+      if (this.#statusFilter !== 'all' && this.activationEnabled(tool.name) !== (this.#statusFilter === 'enabled')) return false;
+      return !query || tool.name.toLowerCase().includes(query) || tool.description.toLowerCase().includes(query);
     });
   });
   paginatedTools = $derived(this.#filteredTools.slice((this.page - 1) * this.#pageSize, this.page * this.#pageSize));
@@ -81,8 +83,9 @@ export class PortableToolsState {
     this.#request = request;
     this.#inventory = { status: 'loading' };
     try {
-      const inventory = await this.api.getTools(this.connectorId, request.signal);
-      if (!request.signal.aborted) this.#inventory = inventory;
+      const { tools_status, tools } = await this.api.capabilities.get('portable', this.connectorId, ['tools'], request.signal);
+      if (request.signal.aborted) return;
+      this.#inventory = tools_status === 'unavailable' ? { status: 'unavailable' } : { status: 'available', tools };
     } catch (error) {
       if (!request.signal.aborted) {
         this.#inventory = { status: error instanceof HttpError && error.status === 404 ? 'missing' : 'failed' };

@@ -48,30 +48,54 @@ describe('typed browser administration operations', () => {
     expect(await groupPermissionsOperations.registerPermissionGroup(api, form({ groupId: 'Engineering' }))).toMatchObject({ status: 'registered', groupId: 'Engineering' });
     expect(transport.requests[0]).toMatchObject({ method: 'POST', path: '/admin/groups', body: { group_id: 'Engineering' } });
   });
+  test('saves activation and policy together and keeps declaration content out of feedback', async (): Promise<void> => {
+    const transport = new InMemoryOperationTransport([{
+      connector_kind: 'native', connector_id: 'billing', tools_status: 'available', discovered_at: null,
+      tools: [{
+        name: 'invoice', title: 'Invoice', description: 'Private declaration', input_schema: {}, output_schema: null,
+        activation_status: 'enabled', invocation_mode: 'ask', policy_revision: 3
+      }]
+    }]);
+    const result = await connectorsOperations.saveToolActivations(new AdminApi(transport), form({
+      connectorId: 'billing', toolActivations: '[{"operationName":"invoice","activationStatus":"enabled"}]',
+      invocationPolicies: '[{"tool_id":"invoice","mode":"ask","expected_revision":2}]'
+    }));
+    expect(transport.requests).toMatchObject([{
+      method: 'PATCH', path: '/admin/connectors/native/billing/capabilities?include=tools',
+      body: { operations: [
+        { operation: 'set_capability_activation', capability_kind: 'tool', capability_key: 'invoice', activation_status: 'enabled' },
+        { operation: 'set_capability_invocation_policy', capability_kind: 'tool', capability_key: 'invoice', mode: 'ask', expected_revision: 2 }
+      ] }
+    }]);
+    expect(result).toMatchObject({ status: 'saved', snapshot: { activations: { invoice: 'enabled' }, policies: [{ tool_id: 'invoice', mode: 'ask', revision: 3 }] } });
+    expect(JSON.stringify(result)).not.toContain('Private declaration');
+  });
   test('reconciles a failed native tool save from authoritative backend activation state', async () => {
-    const transport = new InMemoryOperationTransport([new HttpError(503, 'Unavailable', null), { connector_id: 'billing', tools: [{ tool_id: 'invoice', activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 2 }] }]);
-    const result = await connectorsOperations.saveToolActivations(new AdminApi(transport), form({ connectorId: 'billing', toolActivations: '[{"operationName":"invoice","activationStatus":"enabled"}]', invocationPolicies: '{"tools":[]}' }));
+    const transport = new InMemoryOperationTransport([new HttpError(503, 'Unavailable', null), { connector_kind: 'native', connector_id: 'billing', tools_status: 'available', discovered_at: null, tools: [{ name: 'invoice', title: 'Invoice', description: '', input_schema: {}, output_schema: null, activation_status: 'disabled', invocation_mode: 'ask', policy_revision: 2 }] }]);
+    const result = await connectorsOperations.saveToolActivations(new AdminApi(transport), form({ connectorId: 'billing', toolActivations: '[{"operationName":"invoice","activationStatus":"enabled"}]', invocationPolicies: '[]' }));
     expect(result).toBeInstanceOf(OperationFailure);
-    expect(result).toMatchObject({ status: 503, data: { authoritativeActivationResponse: { tools: [{ tool_id: 'invoice', activation_status: 'disabled' }] } } });
+    expect(result).toMatchObject({ status: 503, data: { snapshot: { activations: { invoice: 'disabled' }, policies: [{ tool_id: 'invoice', mode: 'ask', revision: 2 }] } } });
   });
   test.each([
     {
       operation: 'savePromptActivations',
       field: 'promptActivations',
       entries: [{ promptId: 'draft summary', activationStatus: 'enabled' }],
-      body: { prompts: [{ prompt_id: 'draft summary', activation_status: 'enabled' }] }
+      body: { operations: [{ operation: 'set_capability_activation', capability_kind: 'prompt', capability_key: 'draft summary', activation_status: 'enabled' }] },
+      response: { prompts: [{ name: 'draft summary', arguments: [], description: '', activation_status: 'enabled' }] }
     },
     {
       operation: 'saveResourceActivations',
       field: 'resourceActivations',
       entries: [{ resourceId: 'urn:reports:summary', activationStatus: 'disabled', kind: 'resource' }],
-      body: { resources: [{ resource_id: 'urn:reports:summary', activation_status: 'disabled', kind: 'resource' }] }
+      body: { operations: [{ operation: 'set_capability_activation', capability_kind: 'resource', capability_key: 'urn:reports:summary', activation_status: 'disabled' }] },
+      response: { resources: [{ name: 'Summary', uri: 'urn:reports:summary', description: '', activation_status: 'disabled', kind: 'resource' }] }
     }
-  ] as const)('preserves string identifiers in $operation', async ({ operation, field, entries, body }): Promise<void> => {
-    const transport = new InMemoryOperationTransport([{ connector_id: 'billing', ...body }]);
+  ] as const)('preserves string identifiers in $operation', async ({ operation, field, entries, body, response }): Promise<void> => {
+    const transport = new InMemoryOperationTransport([{ connector_kind: 'native', connector_id: 'billing', ...response }]);
     const data = form({ connectorId: 'billing', [field]: JSON.stringify(entries) });
     const result = await connectorsOperations[operation](new AdminApi(transport), data);
-    expect(result).toEqual({ status: 'saved', connectorId: 'billing' });
+    expect(result).toMatchObject({ status: 'saved', connectorId: 'billing' });
     expect(transport.requests).toHaveLength(1);
     expect(transport.requests[0].body).toEqual(body);
   });
@@ -83,7 +107,7 @@ describe('typed browser administration operations', () => {
     const transport = new InMemoryOperationTransport([]);
     const api = new AdminApi(transport);
     for (const entries of [[null, 1, {}], [{ [id]: {}, activationStatus: 'enabled', kind: 'resource' }]]) {
-      const data = form({ connectorId: 'billing', [field]: JSON.stringify(entries), invocationPolicies: '{"tools":[]}' });
+      const data = form({ connectorId: 'billing', [field]: JSON.stringify(entries), invocationPolicies: '[]' });
       const result = await connectorsOperations[operation](api, data);
       expect(result).toBeInstanceOf(OperationFailure);
       expect(result).toMatchObject({ status: 422, data: { status: 'invalid' } });

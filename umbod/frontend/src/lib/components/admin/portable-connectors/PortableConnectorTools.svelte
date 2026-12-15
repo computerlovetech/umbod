@@ -81,12 +81,12 @@
     {:else}
       <ScrollableToolCatalog>
         <CapabilityCatalogGrid>
-          {#each state.paginatedTools as tool (tool.operation_name)}
+          {#each state.paginatedTools as tool (tool.name)}
             <li>
-              <ToolCard title={tool.operation_name} name={tool.operation_name}>
-                {#snippet controls()}{@render activation(tool.operation_name)}{/snippet}
+              <ToolCard title={tool.title} name={tool.name}>
+                {#snippet controls()}{@render activation(tool.name)}{/snippet}
                 {#snippet description()}
-                  {@render invocation(tool.operation_name)}
+                  {@render invocation(tool.name)}
                   <ToolDescription description={tool.description} />
                 {/snippet}
                 {#snippet parameters()}

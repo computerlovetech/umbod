@@ -83,7 +83,7 @@ describe('personal server HTTP port contract', () => {
     expect(await api.downstreamMcpConnectors.get('personal')).toEqual(serverFixture());
     request.mockClear();
     const shared = api.downstreamMcpConnectors;
-    const operations = [() => shared.tools('personal'), () => shared.prompts('personal'), () => shared.resources('personal'), () => shared.discover('personal'), () => shared.listActivations('personal'), () => shared.saveActivations('personal', []), () => shared.savePromptActivations('personal', { prompts: [] }), () => shared.saveResourceActivations('personal', { resources: [] }), () => shared.putConfiguration('personal', { endpoint_url: 'https://p.test', auth_mode: 'none', bearer_token: null }), () => shared.patchMetadata('personal', { display_name: 'Name' })];
+    const operations = [() => shared.discover('personal'), () => shared.requireShared('personal'), () => shared.putConfiguration('personal', { endpoint_url: 'https://p.test', auth_mode: 'none', bearer_token: null }), () => shared.patchMetadata('personal', { display_name: 'Name' })];
     for (const operation of operations) await expect(operation()).rejects.toMatchObject({ direction: 'inbound' });
     expect(request).toHaveBeenCalledTimes(operations.length);
     expect(request.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);

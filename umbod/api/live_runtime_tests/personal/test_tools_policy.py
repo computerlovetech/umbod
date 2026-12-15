@@ -20,14 +20,14 @@ def test_personal_tool_metadata_change_preserves_activation_and_capability_grant
     approved = contract(connector_id)
     saved = client.put(url, json={"expected_revision": initial.json()["revision"], "tools": [approved]})
     assert saved.status_code == 200
-    assert client.put(admin_url + "/tools/activation", json={"tools": [{"tool_id": "lookup", "activation_status": "enabled"}]}).status_code == 200
+    assert client.patch(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools", json={"operations": [{"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": "lookup", "activation_status": "enabled"}]}).status_code == 200
     patch_connector_grants(client, "admin", {"capabilities": [{"connector_id": connector_id, "capability_kind": "tool", "capability_key": "lookup", "permission_status": "enabled"}]})
     assert client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}).status_code == 200
     approved["input_schema"] = {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}
     changed = client.put(url, json={"expected_revision": saved.json()["revision"], "tools": [approved]})
     assert changed.status_code == 200
     assert changed.json()["revision"] != saved.json()["revision"]
-    activations = client.get(admin_url + "/tools/activation")
+    activations = client.get(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools")
     assert activations.status_code == 200
     assert activations.json()["tools"][0]["activation_status"] == "enabled"
     permissions = client.get("/api/admin/permissions/group-grants", params={"group_id": "admin"})

@@ -9,8 +9,10 @@ from umbod.core.persistence import Database
 from umbod.core.activation import ActivationStatus, ActivationStore, CapabilityActivationState, CapabilityRef, create_capability_activation_store
 from umbod.core.capabilities.descriptions import ClearCapabilityDescriptionOverride, ConnectorCapabilityDescriptionKey, ConnectorCapabilityDescriptionOverrideStore, SetCapabilityDescriptionOverride
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
-from umbod.core.invocation.tools.configuration_mutation import ConnectorToolActivationChange, ConnectorToolConfigurationMutation, ConnectorToolConfigurationMutationPort, ConnectorToolInvocationPolicyChange
-from umbod.core.invocation.tools.database_configuration_mutation import DatabaseConnectorToolConfigurationMutationAdapter
+from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation, SetCapabilityInvocationPolicy
+from umbod.core.invocation.policy import ConnectorInvocationPolicyKey
+from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 
 
@@ -31,7 +33,6 @@ async def database() -> AsyncIterator[Database]:
 async def test_discovery_event_append_failure_rolls_back_mutation(database: Database, monkeypatch: pytest.MonkeyPatch, mutation: str) -> None:
     activations: ActivationStore = await create_capability_activation_store(database)
     descriptions: ConnectorCapabilityDescriptionOverrideStore = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
-    tools: ConnectorToolConfigurationMutationPort = DatabaseConnectorToolConfigurationMutationAdapter(database)
     ref = CapabilityRef(connector_kind="native", connector_id="test", capability_kind="tool", capability_key="echo")
     key = ConnectorCapabilityDescriptionKey(kind="native", connector_id="test")
     if mutation in ("description_clear", "description_delete"):
@@ -42,18 +43,30 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
     original_activation = await activations.get_status(ref)
     events = DatabaseEventStream(database)
     original_events = await events.list_after(0, 100)
-    reject_database_event_appends(database, monkeypatch)
+    reject_database_event_appends(
+        database, monkeypatch,
+        event_types=("connector.capability_activation.changed",) if mutation == "tool_configuration" else (),
+    )
     attempt: Awaitable[object]
     if mutation == "single_activation":
         attempt = activations.set_status(ref, ActivationStatus.ENABLED)
     elif mutation == "batch_activation":
         attempt = activations.set_statuses((CapabilityActivationState(ref=ref, activation_status=ActivationStatus.ENABLED),))
     elif mutation == "tool_configuration":
-        attempt = tools.apply(ConnectorToolConfigurationMutation(
-            connector_kind="native", connector_id="test",
-            activation_changes=(ConnectorToolActivationChange(operation_name="echo", status=ActivationStatus.ENABLED),),
-            policy_changes=(ConnectorToolInvocationPolicyChange(operation_name="echo", mode="ask", expected_revision=0),),
-        ))
+        attempt = CapabilityMutation(database, descriptions).apply(
+            key,
+            (
+                SetCapabilityActivation(
+                    operation="set_capability_activation", capability_kind="tool",
+                    capability_key="echo", activation_status="enabled",
+                ),
+                SetCapabilityInvocationPolicy(
+                    operation="set_capability_invocation_policy", capability_kind="tool",
+                    capability_key="echo", mode="ask", expected_revision=0,
+                ),
+            ),
+            publish_tool_events=True,
+        )
     elif mutation == "activation_reconcile":
         attempt = activations.reconcile("native", "test", "tool", ())
     elif mutation == "description_set":
@@ -67,8 +80,5 @@ async def test_discovery_event_append_failure_rolls_back_mutation(database: Data
     assert await descriptions.get(key) == original_description
     assert await activations.get_status(ref) == original_activation
     assert await events.list_after(0, 100) == original_events
-    snapshot = await tools.apply(ConnectorToolConfigurationMutation(
-        connector_kind="native", connector_id="test", operation_names=("echo",),
-    ))
-    assert snapshot.snapshots[0].invocation_mode == "direct"
-    assert snapshot.snapshots[0].policy_revision == 0
+    policy = await DatabaseConnectorInvocationPolicyStore(database).get(ConnectorInvocationPolicyKey("native", "test", "echo"))
+    assert policy is None

@@ -34,21 +34,19 @@ function createBundle(connectorId: string, operationName: string, activationStat
   return {
     detail: {
       status: 'ready',
-      connector: { id: connectorId, name: connectorId, description: '', sourceLabel: 'Built-in', publicationStatus: 'Draft' },
+      connector: { id: connectorId },
       tools: [{ operationName, label: operationName, description: '', parameters: [], outputSchema: { status: 'not-declared' }, activationStatus }]
     },
     configurationFields: [],
     promptCatalog: {
       prompts: [
         { name: 'summarize', description: 'Summarize', arguments: [], activation_status: 'disabled' }
-      ],
-      available_actions: ['activate']
+      ]
     },
     resourceCatalog: {
       resources: [
         { kind: 'resource', name: 'Guide', description: 'Guide', uri: 'kb://guide', activationStatus: 'disabled' }
-      ],
-      availableActions: ['activate']
+      ]
     }
   };
 }
@@ -254,10 +252,10 @@ describe('connector list state', () => {
     state.setToolActivation('tool-a', true);
 
     state.reconcileAuthoritativePolicies([{ tool_id: 'tool-a', mode: 'ask', revision: 2 }]);
-    state.reconcileAuthoritativeActivations('connector-a', [{ tool_id: 'tool-a', activation_status: 'disabled' }]);
+    state.reconcileAuthoritativeActivations('connector-a', { 'tool-a': 'disabled' });
 
     expect(state.invocationPolicies.changes).toEqual([]);
-    expect(state.invocationPolicies.requestJson).toBe('{"tools":[]}');
+    expect(state.invocationPolicies.requestJson).toBe('[]');
     expect(state.toolActivationIsEnabled('tool-a')).toBe(true);
   });
 

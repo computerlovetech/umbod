@@ -9,7 +9,6 @@ description: "Shared and personal downstream MCP connector coordination."
 - [config.py](./config.py) — Connector configuration encryption and approval settings.
 - [personal/config.py](./personal/config.py) — Personal connection settings and runtime authentication requirements.
 - [__init__.py](./__init__.py) — Public module exports.
-- [activation/](./activation/) — Connector activation.
 - [adapters/](./adapters/README.md) — Protocol and configuration integration.
 - [catalog/](./catalog/) — Shared capability projections.
 - [connection.py](./connection.py) — Shared connection integration.

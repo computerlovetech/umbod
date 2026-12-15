@@ -4,15 +4,13 @@ from uuid import UUID
 from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, WithJsonSchema
 
 from umbod.core.connectors.portable.draft_validation.models import (
-    AbsentOutputSchema, DeclaredOutputSchema, PortableToolDescription,
+    AbsentOutputSchema, DeclaredOutputSchema,
 )
 from umbod.proxies import Model
 from umbod.core.connectors.portable.managed.catalog_models import (
     ManagedConfigurationField,
     ManagedConnectorConfiguration,
     ManagedConnectorSummary,
-    ManagedToolInventory,
-    ManagedToolInventoryAvailable,
     SavedConfiguration,
 )
 from umbod.core.connectors.portable.managed.configuration_schema import (
@@ -273,27 +271,6 @@ def _output_schema(output: AbsentOutputSchema | DeclaredOutputSchema) -> Revisio
 
 class ConnectorList(Model):
     connectors: tuple[ManagedConnectorSummary, ...]
-
-
-class AvailableToolsResponse(Model):
-    status: Literal["available"]
-    tools: tuple[PortableToolDescription, ...]
-
-
-class UnavailableToolsResponse(Model):
-    status: Literal["unavailable"]
-
-
-type ConnectorToolsResponse = Annotated[
-    AvailableToolsResponse | UnavailableToolsResponse,
-    Field(discriminator="status"),
-]
-
-
-def tool_inventory_response(inventory: ManagedToolInventory) -> ConnectorToolsResponse:
-    if isinstance(inventory, ManagedToolInventoryAvailable):
-        return AvailableToolsResponse(status="available", tools=inventory.tools)
-    return UnavailableToolsResponse(status="unavailable")
 
 
 class _ConnectorWithFields(Model):

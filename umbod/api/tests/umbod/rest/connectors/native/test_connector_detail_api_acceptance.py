@@ -33,26 +33,19 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
 
 
 def test_api_consumer_views_available_connector_with_agent_facing_tools(client: TestClient) -> None:
-    response = client.get("/api/admin/connectors/catalog/test")
+    response = client.get("/api/admin/connectors/native/test/capabilities?include=tools")
 
     assert response.status_code == 200
     body = response.json()
-    assert body["id"] == "test"
-    assert body["display_name"] == "Test Connector"
-    assert (
-        body["description"]
-        == "Provides a simple connector for validating configuration and MCP publishing flows"
-    )
-    assert body["extension"] == {"source": "built-in", "package": None}
-    assert body["publication_status"] == "unconfigured"
-    assert {tool["operation_name"] for tool in body["tools"]} == {"get_default_response", "echo"}
+    assert body["connector_id"] == "test"
+    assert {tool["name"] for tool in body["tools"]} == {"get_default_response", "echo"}
     assert "api_key" not in json.dumps(body)
 
     echo_tool = _tool_by_operation_name(body, "echo")
-    assert echo_tool["operation_name"] == "echo"
-    assert echo_tool["label"] == "Echo"
+    assert echo_tool["name"] == "echo"
+    assert echo_tool["title"] == "Echo"
     assert echo_tool["description"] == "Echo a message through the configured Test Connector."
-    assert echo_tool["parameters"] == {
+    assert echo_tool["input_schema"] == {
         "type": "object",
         "properties": {
             "message": {
@@ -64,7 +57,7 @@ def test_api_consumer_views_available_connector_with_agent_facing_tools(client: 
     }
 
 
-def test_connector_detail_emits_present_output_schema_and_omits_absent_schema(
+def test_capabilities_distinguish_present_and_absent_output_schema(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -82,18 +75,16 @@ def test_connector_detail_emits_present_output_schema_and_omits_absent_schema(
     descriptions[1].pop("output_schema", None)
     client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=[registration]))
 
-    response = client.get("/api/admin/connectors/catalog/test")
+    response = client.get("/api/admin/connectors/native/test/capabilities?include=tools")
 
     assert response.status_code == 200
     present = _tool_by_operation_name(response.json(), descriptions[0]["operation_name"])
     absent = _tool_by_operation_name(response.json(), descriptions[1]["operation_name"])
-    assert present["output_schema_status"] == "present"
     assert present["output_schema"] == {
         "type": "object",
         "properties": {"echoed": {"type": "string"}},
     }
-    assert absent["output_schema_status"] == "absent"
-    assert "output_schema" not in absent
+    assert absent["output_schema"] is None
 
 
 def test_api_consumer_views_published_connector_status_with_tools(client: TestClient) -> None:
@@ -109,30 +100,31 @@ def test_api_consumer_views_published_connector_status_with_tools(client: TestCl
     )
     client.put("/api/admin/connectors/catalog/test/publication")
 
-    response = client.get("/api/admin/connectors/catalog/test")
+    response = client.get("/api/admin/connectors/native/test/capabilities?include=tools")
 
     assert response.status_code == 200
     body = response.json()
-    assert body["publication_status"] == "published"
-    assert {tool["operation_name"] for tool in body["tools"]} == {"get_default_response", "echo"}
+    connectors = client.get("/api/admin/connectors/catalog").json()["connectors"]
+    assert next(item for item in connectors if item["id"] == "test")["publication_status"] == "published"
+    assert {tool["name"] for tool in body["tools"]} == {"get_default_response", "echo"}
 
 
 def test_available_connector_tool_without_explicit_label_has_derived_label(
     client: TestClient,
 ) -> None:
-    response = client.get("/api/admin/connectors/catalog/test")
+    response = client.get("/api/admin/connectors/native/test/capabilities?include=tools")
 
     assert response.status_code == 200
     tool = _tool_by_operation_name(response.json(), "get_default_response")
-    assert tool["operation_name"] == "get_default_response"
-    assert tool["label"] == "Get default response"
+    assert tool["name"] == "get_default_response"
+    assert tool["title"] == "Get default response"
 
 
 def test_unknown_connector_returns_helpful_not_found(client: TestClient) -> None:
-    response = client.get("/api/admin/connectors/catalog/missing")
+    response = client.get("/api/admin/connectors/native/missing/capabilities")
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Connector missing was not found"}
+    assert response.json() == {"detail": "Connector not found"}
 
 
 def test_registered_but_unavailable_connector_returns_helpful_not_found(
@@ -152,13 +144,13 @@ def test_registered_but_unavailable_connector_returns_helpful_not_found(
         )
     )
 
-    response = client.get("/api/admin/connectors/catalog/slack")
+    response = client.get("/api/admin/connectors/native/slack/capabilities")
 
     assert response.status_code == 404
     assert response.json() == {
-        "detail": "Connector slack is registered but not available in this deployment"
+        "detail": "Connector not found"
     }
 
 
 def _tool_by_operation_name(body: dict[str, Any], operation_name: str) -> dict[str, Any]:
-    return next(tool for tool in body["tools"] if tool["operation_name"] == operation_name)
+    return next(tool for tool in body["tools"] if tool["name"] == operation_name)

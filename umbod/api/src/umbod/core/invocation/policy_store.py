@@ -219,6 +219,16 @@ async def delete_connector_invocation_policies(
     )
 
 
+class SessionPolicyReader:
+    def __init__(self, session: ReadSession) -> None:
+        self._session = session
+
+    async def list(
+        self, keys: tuple[ConnectorInvocationPolicyKey, ...],
+    ) -> tuple[ConnectorInvocationPolicyRecord | None, ...]:
+        return tuple([await read_connector_invocation_policy(self._session, key) for key in keys])
+
+
 class DatabaseConnectorInvocationPolicyStore(ConnectorInvocationPolicyStore):
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -233,15 +243,7 @@ class DatabaseConnectorInvocationPolicyStore(ConnectorInvocationPolicyStore):
         self, keys: tuple[ConnectorInvocationPolicyKey, ...]
     ) -> tuple[ConnectorInvocationPolicyRecord | None, ...]:
         async with self._database.read_session() as session:
-            rows = [
-                await session.find_one(
-                    CONNECTOR_INVOCATION_POLICY_TABLE, connector_invocation_policy_query(key)
-                )
-                for key in keys
-            ]
-        return tuple(
-            None if row is None else connector_invocation_policy_record(row) for row in rows
-        )
+            return await SessionPolicyReader(session).list(keys)
 
     async def delete_connector(self, connector_kind: ConnectorKind, connector_id: str) -> None:
         async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:

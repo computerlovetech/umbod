@@ -14,5 +14,5 @@ description: Transport-neutral invocation policy, failure assessment, evidence, 
 - [failure_evidence.py](./failure_evidence.py) — Scoped failure evidence and sanitized exception snapshots.
 - [policy.py](./policy.py) — Connector invocation admission and approval policy.
 - [policy_store.py](./policy_store.py) — Invocation policy persistence and queries.
-- [tools](./tools/) — Tool execution and configuration workflows.
-- [Tool settings reads](./tools/configuration_read.py) — Joins connector-selected activation rows to the current invocation policies.
+- [tools](./tools/) — Tool execution pipelines and configuration reads.
+- [Tool settings reads](./tools/configuration_read.py) — Joins selected tools to activation and invocation policy in bulk for REST, MCP and portable runtime inspection.

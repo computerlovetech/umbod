@@ -36,8 +36,8 @@ function grafanaBundle(published: boolean): DownstreamMcpWorkspaceBundle {
       discovered_at: '2026-01-01T00:00:00Z',
       tools: [{ name: 'search_dashboards', title: 'Search dashboards', description: 'Find dashboards', input_schema: {}, output_schema: null, activation_status: 'enabled' }]
     },
-    promptCatalog: { prompts: [], available_actions: [] },
-    resourceCatalog: { resources: [], availableActions: [] }
+    promptCatalog: { prompts: [] },
+    resourceCatalog: { resources: [] }
   };
 }
 

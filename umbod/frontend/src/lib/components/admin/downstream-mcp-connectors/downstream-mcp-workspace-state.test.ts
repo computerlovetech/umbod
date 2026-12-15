@@ -20,8 +20,8 @@ function createBundle(id: string, toolName = `${id}-tool`): Extract<DownstreamMc
     mode: 'shared',
     connector: { connector_id: id, display_name: id, tool_name_prefix: id, icon_url: '', capability_description: 'Manage', base_capability_description: 'Manage', effective_capability_description: 'Manage', capability_description_override: { state: 'system', revision: 0 }, endpoint_url: 'https://example.com/mcp', public_path: `/mcp/proxies/${id}`, public_url: `https://agent.test/mcp/proxies/${id}`, auth_mode: 'none', authorization_mode: 'shared', header_type: 'bearer', custom_header_name: null, credential_configured: false, publication_status: 'unpublished', health: { status: 'unknown', checked_at: null, reason: null } },
     catalog: { discovered_at: null, tools: [{ name: toolName, title: toolName, description: '', input_schema: {}, output_schema: null, activation_status: 'disabled' }] },
-    promptCatalog: { prompts: [], available_actions: [] },
-    resourceCatalog: { resources: [], availableActions: [] }
+    promptCatalog: { prompts: [] },
+    resourceCatalog: { resources: [] }
   };
 }
 
@@ -217,7 +217,7 @@ describe('DownstreamMcpWorkspaceState', () => {
     state.selectConnector('b');
     expect(state.detailLoading).toBe(true);
     await vi.waitFor(() => expect(state.bundle?.connector.connector_id).toBe('b'));
-    expect(state.bundle).toMatchObject({ catalog: { tools: [{ name: 'b-tool' }] }, promptCatalog: { prompts: [], available_actions: [] }, resourceCatalog: { resources: [], availableActions: [] } });
+    expect(state.bundle).toMatchObject({ catalog: { tools: [{ name: 'b-tool' }] }, promptCatalog: { prompts: [] }, resourceCatalog: { resources: [] } });
     state.selectConnector('a');
     state.selectConnector('b');
     expect(loader).toHaveBeenCalledOnce();
