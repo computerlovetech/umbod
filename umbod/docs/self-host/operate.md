@@ -49,8 +49,6 @@ Umbod does not migrate the database between incompatible versions. Rehearse an u
 
 The standalone OpenAPI connector is no longer available. Before upgrading, record the operations and group grants you use. Recreate those operations as [portable HTTP connectors](../extend/portable-connector-http.md) and review their credentials and permissions before granting access. Umbod does not import the OpenAPI document or convert existing connectors.
 
-Portable connectors now require manifest version 2. Validate each connector with the matching SDK before publishing it.
-
 ### Upgrading from 0.0.1-beta.9
 
 - **Administrator MCP:** it moved to a [private listener](#administrator-mcp). The tools are now `admin_discover`, `admin_inspect`, and `admin_apply`.
