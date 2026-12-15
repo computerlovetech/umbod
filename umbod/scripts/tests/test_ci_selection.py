@@ -119,11 +119,13 @@ def test_component_jobs_use_the_published_change_selection(workflow: dict[str, A
     assert set(jobs["ci-complete"]["needs"]) == {*COMPONENT_JOBS, "changes", "harness-linting"}
 
 
-def test_full_recovery_overrides_path_filters_only_on_main_pushes(workflow: dict[str, Any]) -> None:
+def test_main_push_filters_compare_the_last_success_with_the_triggering_commit(workflow: dict[str, Any]) -> None:
     changes = workflow["jobs"]["changes"]
     recovery, _, path_filter = changes["steps"]
     assert recovery["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
     assert path_filter["if"] == "steps.recovery.outputs.full != 'true'"
+    assert path_filter["with"]["base"] == "${{ steps.recovery.outputs.base }}"
+    assert path_filter["with"]["ref"] == "${{ github.event_name == 'push' && github.sha || '' }}"
     for component in COMPONENT_JOBS.values():
         assert changes["outputs"][component] == (
             f"${{{{ steps.recovery.outputs.full || steps.filter.outputs.{component} }}}}"
@@ -133,18 +135,18 @@ def test_full_recovery_overrides_path_filters_only_on_main_pushes(workflow: dict
 @pytest.mark.parametrize(
     ("preceding_runs", "lookup_exit", "forced_push", "expected_output"),
     [
-        ([(2, "preceding-commit", "success")], 0, "false", ""),
-        ([(1, "preceding-commit", "success"), (2, "preceding-commit", "failure")], 0, "false", "full=true\n"),
-        ([(1, "preceding-commit", "success"), (2, "preceding-commit", "cancelled")], 0, "false", "full=true\n"),
-        ([(2, "preceding-commit", None)], 0, "false", "full=true\n"),
+        ([(2, "recent", "success"), (1, "older", "success")], 0, "false", "base=recent\n"),
+        ([(1, "older", "success"), (2, "recent", "failure")], 0, "false", "base=older\n"),
+        ([(1, "older", "success"), (2, "recent", "cancelled")], 0, "false", "base=older\n"),
+        ([(1, "older", "success"), (2, "recent", None)], 0, "false", "base=older\n"),
         ([], 0, "false", "full=true\n"),
-        ([(2, "older-commit", "success")], 0, "false", "full=true\n"),
+        ([(2, "recent", "failure")], 0, "false", "full=true\n"),
         ([(2, "preceding-commit", "success")], 1, "false", "full=true\n"),
         ([(2, "preceding-commit", "success")], 0, "true", "full=true\n"),
     ],
-    ids=["green", "failed", "cancelled", "running", "first-run", "unverified-gap", "lookup-fails", "force-push"],
+    ids=["green", "failed", "cancelled", "running", "first-run", "no-success", "lookup-fails", "force-push"],
 )
-def test_main_push_falls_back_to_full_ci_without_confirmed_preceding_success(
+def test_main_push_selects_latest_prior_success_or_falls_back_to_full_ci(
     workflow: dict[str, Any],
     tmp_path: Path,
     preceding_runs: list[tuple[int, str, str | None]],
@@ -177,7 +179,6 @@ def test_main_push_falls_back_to_full_ci_without_confirmed_preceding_success(
             "GITHUB_OUTPUT": str(output),
             "GITHUB_REPOSITORY": "computerlovetech/umbod",
             "GITHUB_RUN_NUMBER": "3",
-            "BEFORE_SHA": "preceding-commit",
             "FORCED_PUSH": forced_push,
             "WORKFLOW_HISTORY": json.dumps({"workflow_runs": workflow_runs}),
             "LOOKUP_EXIT": str(lookup_exit),
