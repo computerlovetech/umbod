@@ -57,7 +57,7 @@ def test_umbod_consent_screen_theme_tokens_match_frontend() -> None:
         csrf_token="csrf-1",
     )
     frontend_styles = (
-        Path(__file__).resolve().parents[5] / "frontend/src/lib/styles/admin.css"
+        Path(__file__).resolve().parents[5] / "frontend/src/lib/styles/theme.css"
     ).read_text()
     palette = re.findall(r"--admin-[\w-]+: [^;]+;", html)
 

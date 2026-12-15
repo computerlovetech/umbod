@@ -130,24 +130,20 @@ class SQLiteDatabase:
         self._connections = connections
 
     async def ensure_schema(self, tables: Sequence[Table[PydanticModel, PydanticModel]]) -> None:
-        compiler = SQLiteCompiler(SQLiteValueMapper())
-        async with self._connections.get_connection() as connection:
-            async with interruptible_transaction(connection):
-                cursor = await connection.execute("PRAGMA journal_mode=WAL")
+        async with self.schema_connection() as connection:
+            compiler = SQLiteCompiler(SQLiteValueMapper())
+            for table in tables:
+                compiled = compiler.create_table(table)
+                cursor = await connection.execute(compiled.statement, compiled.parameters)
                 await cursor.close()
-                cursor = await connection.execute("BEGIN IMMEDIATE")
-                await cursor.close()
-                for table in tables:
-                    compiled = compiler.create_table(table)
-                    cursor = await connection.execute(compiled.statement, compiled.parameters)
-                    await cursor.close()
-                    await validate_non_reusing_key_schema(connection, table)
-                await connection.commit()
+                await validate_non_reusing_key_schema(connection, table)
 
     @asynccontextmanager
     async def schema_connection(self) -> AsyncIterator[aiosqlite.Connection]:
         async with self._connections.get_connection() as connection:
             async with interruptible_transaction(connection):
+                cursor = await connection.execute("PRAGMA journal_mode=WAL")
+                await cursor.close()
                 cursor = await connection.execute("BEGIN IMMEDIATE")
                 await cursor.close()
                 yield connection

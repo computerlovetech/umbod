@@ -1,7 +1,9 @@
 import { z } from 'zod';
-import { AuthenticationRequiredError, HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
-import { approvalLocationSchema, httpSetupApprovalSchema, httpSetupReviewSchema, type HttpSetupApproval, type HttpSetupReview } from './domain/http-setup.js';
+import { AuthenticationRequiredError, HttpError, SchemaValidationError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
+import { approvalLocationSchema, httpSetupApprovalSchema, httpSetupIdSchema, httpSetupReviewSchema, type HttpSetupApproval, type HttpSetupReview } from './domain/http-setup.js';
 import type { HttpSetup, HttpSetupResult } from './http-setup-port.js';
+
+const publicationSchema = z.strictObject({ connector_id: z.uuid(), active_revision_id: z.uuid() });
 
 const validationDetails = z.object({
   detail: z.array(z.object({ loc: z.tuple([z.literal('body')]).rest(z.unknown()) }))
@@ -36,6 +38,25 @@ export class HttpSetupRoute implements HttpSetup {
       method: 'POST', path: `${setupPath(id)}/approve`, signal,
       requestBody: { kind: 'json', value, schema: httpSetupApprovalSchema }
     });
+  }
+
+  async publish(setupId: string, connectorId: string, activeRevisionId: string, signal: AbortSignal): Promise<'published' | 'rejected' | 'unknown'> {
+    if (!httpSetupIdSchema.safeParse(setupId).success) return 'rejected';
+    try {
+      await this.transport.request({
+        method: 'POST', path: `${setupPath(setupId)}/publish`, signal, privateSameOrigin: true, expectedStatus: 204,
+        requestBody: {
+          kind: 'json', schema: publicationSchema,
+          value: { connector_id: connectorId, active_revision_id: activeRevisionId }
+        }
+      });
+      return 'published';
+    } catch (error) {
+      if (error instanceof SchemaValidationError && error.direction === 'outbound') return 'rejected';
+      if (error instanceof AuthenticationRequiredError) return 'rejected';
+      if (error instanceof HttpError && [401, 403, 404, 409, 422].includes(error.status)) return 'rejected';
+      return 'unknown';
+    }
   }
 
   cancel(id: string, signal: AbortSignal): Promise<HttpSetupResult> {

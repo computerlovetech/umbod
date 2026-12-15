@@ -1,0 +1,105 @@
+import { mount, tick, unmount } from 'svelte';
+import { afterEach, expect, test, vi } from 'vitest';
+import SetupApp from './SetupApp.svelte';
+import { SetupSession } from './setup-session.svelte.js';
+import { setupResponse, setupRequest, type Proposal, type SetupHost } from './setup-host.js';
+
+const id = 'c49f180c-d1fc-42a4-8583-38bdec2f9f42';
+const pin = { connector_id: '3617ca15-aa9a-41f9-870c-2e09348f3872', active_revision_id: '4db7e471-83df-484d-b238-adf9f5873e25' };
+const request = { id, url: `http://localhost:3010/setup/${id}`, portable: true };
+const proposal: Proposal = {
+  ...pin, status: 'waiting_for_user', connector_name: 'Search', expires_at: '2099-12-01T10:00:00Z',
+  http_targets: [], configuration: { region: 'Europe' },
+  configuration_fields: [{ name: 'region', label: 'Region', min_length: 1, max_length: 30, choices: [], required: true }]
+};
+
+let component: ReturnType<typeof mount> | undefined;
+
+afterEach(async (): Promise<void> => {
+  if (component) await unmount(component);
+  component = undefined;
+  document.body.replaceChildren();
+});
+
+function button(label: string): HTMLButtonElement {
+  const match = Array.from(document.querySelectorAll('button')).find((node) => node.textContent.trim() === label);
+  if (!match) throw new Error(`Missing ${label}`);
+  return match;
+}
+
+async function start(initial: Proposal = proposal): Promise<{
+  execute: ReturnType<typeof vi.fn<SetupHost['execute']>>;
+  open: ReturnType<typeof vi.fn<SetupHost['open']>>;
+}> {
+  const execute = vi.fn<SetupHost['execute']>().mockResolvedValueOnce(setupResponse(initial, initial.configuration));
+  const open = vi.fn<SetupHost['open']>().mockResolvedValue(true);
+  const session = new SetupSession(request, { execute, open });
+  component = mount(SetupApp, { target: document.body, props: { session } });
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Search'));
+  return { execute, open };
+}
+
+test('only accepts matching setup handoffs and rejects insecure remote URLs', (): void => {
+  function parse(url: string): ReturnType<typeof setupRequest> {
+    return setupRequest({ result: { operation: 'prepare_connector_setup', result: {
+      setup_id: id, review_url: url, status: 'waiting_for_user'
+    } } });
+  }
+  expect(parse(request.url)).toEqual(request);
+  expect(parse(`https://umbod.example/setup/native/${id}`)?.portable).toBe(false);
+  expect(parse(`http://umbod.example/setup/${id}`)).toBeUndefined();
+  expect(parse(`https://umbod.example/setup/${pin.connector_id}`)).toBeUndefined();
+  expect(parse(`javascript:alert(1)`)).toBeUndefined();
+  expect(setupRequest({ result: { operation: 'update_connector_configuration' } })).toBeUndefined();
+});
+
+test('prefill only accepts settings delivered through app metadata', (): void => {
+  expect(setupResponse(proposal, undefined)).toBeUndefined();
+  expect(setupResponse(proposal, { region: 'West' })).toEqual({ ...proposal, configuration: { region: 'West' } });
+});
+
+test('settings save and publication require separate actions for the reviewed pin', async (): Promise<void> => {
+  const { execute } = await start();
+  const region = document.querySelector<HTMLInputElement>('input[name=region]');
+  if (!region) throw new Error('Missing setting');
+  expect(region.value).toBe('Europe');
+  region.value = 'Americas';
+  region.dispatchEvent(new Event('input', { bubbles: true }));
+  execute.mockResolvedValueOnce({ status: 'ready', ...pin });
+  button('Save settings').click();
+  await vi.waitFor(() => expect(button('Publish connector')).toBeDefined());
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(execute).toHaveBeenLastCalledWith(id, { action: 'save', ...pin, configuration: { region: 'Americas' } }, expect.any(AbortSignal));
+  execute.mockResolvedValueOnce({ status: 'published', ...pin });
+  button('Publish connector').click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Connector published.'));
+  expect(execute).toHaveBeenLastCalledWith(id, { action: 'publish', ...pin }, expect.any(AbortSignal));
+});
+
+test('credentials stay in the browser and finishing does not publish', async (): Promise<void> => {
+  const { execute, open } = await start({ ...proposal, http_targets: [{
+    target_id: 'search', description: 'Search', origin: 'https://search.example',
+    authentication_type: 'bearer', action: 'configure', token_headers: {}
+  }] });
+  expect(document.querySelector('input')).toBeNull();
+  button('Open secure setup').click();
+  expect(open).toHaveBeenCalledWith(request.url);
+  execute.mockResolvedValueOnce({ status: 'ready', ...pin });
+  button('Check status').click();
+  await vi.waitFor(() => expect(button('Finish without publishing')).toBeDefined());
+  button('Finish without publishing').click();
+  await tick();
+  expect(execute.mock.calls.map((call) => call[1].action)).toEqual(['review', 'review']);
+  expect(document.body.textContent).not.toContain('Publish connector');
+});
+
+test('stale or unconfirmed saves cannot publish', async (): Promise<void> => {
+  const { execute } = await start();
+  execute.mockResolvedValueOnce(undefined);
+  button('Save settings').click();
+  await vi.waitFor(() => expect(button('Check status')).toBeDefined());
+  execute.mockResolvedValueOnce({ status: 'ready', ...pin, active_revision_id: id });
+  button('Check status').click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('no longer current'));
+  expect(document.body.textContent).not.toContain('Publish connector');
+});

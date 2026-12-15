@@ -31,6 +31,7 @@ services:
       - *filesystem-preview-limit
       - *mcp-require-public-ip
       - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
+      - UMBOD_DEPLOYMENT_MODE=${UMBOD_DEPLOYMENT_MODE:-standalone}
       - UMBOD_AUTH=${UMBOD_AUTH:-dev}
       - UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED=${UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED:-false}
       - UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED=${UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED:-true}
@@ -135,6 +136,7 @@ services:
       - *filesystem-preview-limit
       - *mcp-require-public-ip
       - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
+      - UMBOD_DEPLOYMENT_MODE=${UMBOD_DEPLOYMENT_MODE:-standalone}
       - UMBOD_AUTH=${UMBOD_AUTH:-dev}
       - UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED=${UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED:-false}
       - UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED=${UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED:-true}

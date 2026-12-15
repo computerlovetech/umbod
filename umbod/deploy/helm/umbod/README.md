@@ -37,11 +37,19 @@ Canonical `umbod-v` tag pushes publish the SDK and standalone app, then all thre
 
 ## Deployment model
 
-This chart deploys Umbod for development and evaluation. It runs API and MCP as two containers in a single, fixed one-replica `Recreate` Deployment. Both containers share SQLite storage at `/app/data`. The frontend runs in a separate Deployment.
+This chart deploys Umbod for development and evaluation. It runs API and MCP together in each Pod of a `Recreate` Deployment. Both containers share the same application database and data directory at `/app/data`. The frontend runs in a separate Deployment.
 
 ## Storage limitation
 
-The chart uses SQLite. SQLite, a shared ReadWriteOnce volume, and the fixed single-replica core are **development and evaluation only** and are not a production database architecture. Umbod provides no SQLite schema or persisted-data migrations; reset persistent storage before deploying an incompatible Umbod version. The chart does not install PostgreSQL or an authentication proxy.
+Standalone mode (the default) accepts SQLite or external PostgreSQL. Cluster mode requires both `database.type: postgresql` and `config.filesystem.contentBackend: s3` with a valid `config.filesystem.s3.bucket`. Both modes default to one core replica. Cluster mode enforces shared storage, not high availability.
+
+Standalone requires exactly one core replica. Cluster mode accepts any positive integer for `core.replicaCount`. Counts above one are for isolated tests only and require `config.profile=local` and an `existingSecret` containing the shared `UMBOD_ROOT_SECRET`. Keep ingress, persistence, the collector and SQLite analytics disabled. Each Pod gets its own scratch directory. The chart enforces stateless MCP and disables periodic downstream discovery. Personal connector sign-in uses database-backed attempts and does not require sticky sessions. The optional in-memory shared connector sign-in host is not enabled by this chart. Do not expose this profile publicly, use file-backed connector credentials, or scale with kubectl to bypass these checks. Use disposable storage, not a production database or bucket. Upgrades still require stopping all writers.
+
+Set `database.postgresql.dsnSecret.name` to an existing Secret in the release namespace. Its key defaults to `UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN`; override it with `database.postgresql.dsnSecret.key`. Set `database.postgresql.schema` to the provisioned schema (default `public`). Keep credentials out of values. The Job, init container, API and MCP share this configuration. The data volume still stores optional analytics and any other local state.
+
+Use [shared S3 settings](../../../docs/self-host/s3.md) for both services. The migration containers receive the same non-secret bucket settings for configuration validation. Supply AWS credentials through workload identity or the backend Secret, not chart values. The chart provisions neither the bucket nor PostgreSQL.
+
+To switch modes, keep the same PostgreSQL Secret reference, schema and S3 location and follow the upgrade procedure below. Changing the Secret contents can redirect the deployment; rotate credentials without changing the database. The chart rejects in-place database changes and changes to a configured shared bucket, region, endpoint or prefix. For local files, complete the offline copy and configure S3 in standalone mode before switching. The chart applies supported forward database revisions; it cannot downgrade a database. The chart does not install PostgreSQL or an authentication proxy.
 
 ## Install
 
@@ -50,6 +58,16 @@ Configure immutable image tags and any environment-specific origins in a values 
 ```sh
 helm upgrade --install umbod ./deploy/helm/umbod -f values.local.yaml
 ```
+
+### Database upgrades
+
+Use a core image containing `umbod migrate apply`. The `migrate-database` init container runs after plugin validation and before API or MCP on every Pod start, including new claims and ephemeral installs. It uses the same data volume and core image without importing the full backend Secret. When configured, `existingSecret` must provide `UMBOD_ROOT_SECRET` before migration can start. The optional `UMBOD_CONNECTOR_STORE_SQLITE_PATH` key in `existingSecret` selects the same SQLite file as the servers; keep it under `/app/data`. Per-container overrides for the store, data directory and SQLite path are rejected.
+
+For PostgreSQL and persistent SQLite upgrades, [stop the core and back up storage](../../../docs/self-host/operate.md#back-up-and-upgrade) before running Helm. Keep the release fullname unchanged. The Helm caller needs to read and list Deployments, read claims, list Pods and manage Jobs. A pre-upgrade Job connects to external PostgreSQL or mounts the existing SQLite claim, and blocks the rollout until migration succeeds. When enabling SQLite persistence with a new chart-managed claim, only the init container runs. The target service account, image pull secrets and any external claim must already exist for the hook. Do not share the claim with other writers. The chart rejects upgrades that disable persistence or switch the existing claim.
+
+Successful Jobs are deleted. Failed Jobs remain for inspection until the next attempt. Helm rollback cannot undo a committed migration.
+
+### Images
 
 The default repositories are configurable placeholders in `values.yaml`. Override `core.image` and `frontend.image` for published images used by your environment. The API and MCP containers use the same core image with different CLI commands.
 
@@ -101,13 +119,15 @@ helm test umbod
 
 The tests verify API, MCP, and independent frontend health through their ClusterIP Services, runtime public configuration caching, deep-link SPA routing, and missing asset/API 404 behavior. They also verify RFC 9728 protected-resource metadata, OAuth authorization-server metadata, and the MCP `WWW-Authenticate` discovery challenge. When plugins are configured, an additional test checks that the running API loaded only the selected plugins.
 
-Run the same Docker-based Kind installation used by CI from `umbod/`:
+Run the isolated two-Pod test from `umbod/` with `bash deploy/helm/umbod/scripts/kind-install-test.sh --replica-test`. It requires uv and OpenSSL. It starts temporary PostgreSQL and MinIO containers outside Kubernetes, checks MCP tool visibility and cross-Pod uploads, and uses a disposable TLS provider to verify Personal OAuth after the initiating Pod is deleted. The replacement Pod must reject callback replay without a second token exchange. Test storage is removed on exit, so this test does not support `UMBOD_KIND_KEEP_CLUSTER=true`.
+
+Run the same Docker-based single-Pod Kind installation used by CI from `umbod/`:
 
 ```sh
 deploy/helm/umbod/scripts/kind-install-test.sh
 ```
 
-The script builds the core and frontend images, creates a Kubernetes 1.32 Kind cluster, loads the images, installs the chart without connector plugins using `ci/kind-values.yaml`, verifies analytics environment configuration and separate initialized SQLite schemas in the running API, and runs the Helm tests. It then verifies public ingestion is absent, enables the co-hosted private collector with custom container/Service ports and a generated token Secret, checks authentication and shared analytics through the API, verifies MCP lacks the dedicated token, and checks core persistent storage across Pod replacement. Archive mode requires both `--core-image-archive` and `--frontend-image-archive`. It deletes the cluster afterward. Set `UMBOD_KIND_KEEP_CLUSTER=true` to retain the cluster for investigation.
+The script builds the core and frontend images, creates a Kubernetes 1.32 Kind cluster, loads the images, installs the chart without connector plugins using `ci/kind-values.yaml`, verifies analytics environment configuration and separate initialized SQLite schemas in the running API, and runs the Helm tests. It verifies that a live writer and a newer database each block upgrades, then retries from revision 1 and checks data preservation. It also verifies public ingestion is absent, enables the co-hosted private collector with custom container/Service ports and a generated token Secret, checks authentication and shared analytics through the API, verifies MCP lacks the dedicated token, and checks core persistent storage across Pod replacement. Archive mode requires both `--core-image-archive` and `--frontend-image-archive`. It deletes the cluster afterward. Set `UMBOD_KIND_KEEP_CLUSTER=true` to retain the cluster for investigation.
 
 ## Validation
 
@@ -119,4 +139,4 @@ umbod/deploy/helm/umbod/scripts/validate.sh
 
 The script runs strict Helm linting, renders the chart with the CI values, validates the Kubernetes resources with kubeconform and the chart-specific validators, checks analytics defaults, enablement, path overrides and negative schema cases, validates default and custom-port co-hosted collector rendering, API-only token injection, public ingress exclusion and invalid collector settings, and verifies that the chart can be packaged. Temporary rendered and packaged artifacts are removed automatically.
 
-CI runs three independent Helm jobs. Chart validation lints, renders, checks architecture, and packages the chart. Schema validation runs kubeconform against Kubernetes 1.25, the chart's minimum supported version, and Kubernetes 1.32, 1.33, and 1.34. Installation validation invokes `scripts/kind-install-test.sh`, which builds core and frontend images in the Kind job without uploading artifacts. The same script performs local and CI cluster creation, image loading, chart installation, workload waiting, Helm tests, diagnostics, and cleanup.
+CI runs three independent Helm jobs. Chart validation lints, renders, checks architecture and [replica constraints](scripts/validate-replicas.sh), and packages the chart. Schema validation runs kubeconform against Kubernetes 1.25, the chart's minimum supported version, and Kubernetes 1.32, 1.33, and 1.34. Installation validation invokes `scripts/kind-install-test.sh`, which builds core and frontend images in the Kind job without uploading artifacts. The same script performs local and CI cluster creation, image loading, chart installation, workload waiting, Helm tests, diagnostics, and cleanup.

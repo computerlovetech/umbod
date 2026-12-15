@@ -1,5 +1,6 @@
 import ipaddress
 import re
+from typing import Literal
 from unicodedata import category
 from urllib.parse import urlsplit
 
@@ -9,7 +10,11 @@ from umbod.config import defaults
 from umbod.config.base import ConfigModel
 
 
+type DeploymentMode = Literal["standalone", "cluster"]
+
+
 class RuntimeConfig(ConfigModel):
+    deployment_mode: DeploymentMode = "standalone"
     app_name: str = defaults.APP_NAME
     log_level: str = defaults.LOG_LEVEL
     access_log_enabled: bool = defaults.ACCESS_LOG_ENABLED

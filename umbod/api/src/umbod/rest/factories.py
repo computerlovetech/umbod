@@ -345,16 +345,6 @@ class ConfiguredConnectorRegistryFactory:
             connector_registrations
         )
 
-    @classmethod
-    def from_registrations(
-        cls, connector_registrations: Sequence[ConnectorRegistration]
-    ) -> "ConfiguredConnectorRegistryFactory":
-        return cls(connector_registrations)
-
-    @classmethod
-    def from_plugins(cls) -> "ConfiguredConnectorRegistryFactory":
-        return cls()
-
     def create(self) -> ConnectorRegistry:
         return self._connector_registry
 

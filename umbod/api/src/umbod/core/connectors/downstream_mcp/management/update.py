@@ -1,6 +1,5 @@
 from uuid import UUID
 
-from pydantic import SecretStr
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
 from umbod.core.connectors.downstream_mcp.models import (
@@ -199,18 +198,6 @@ class DownstreamConnectorUpdater:
         self._validate_pair(definition, credential)
         prepared = await self._preparation.prepare_update(definition, credential)
         return prepared, ReplaceCredential(credential=prepared.credential)
-
-    async def reauthorize(self, connector_id: str, authorization: SecretStr) -> ConnectorDefinition:
-        current = await self._queries.get(connector_id)
-        if uses_personal_oauth(current):
-            raise ValueError("Personal OAuth cannot use shared connector credentials")
-        if not isinstance(current, OAuthConnectorDefinition):
-            raise ValueError("Only OAuth connections can be signed in again.")
-        prepared = await self._preparation.prepare_update(current, OAuthCredentialState(
-            connector_id=connector_id, authorization=authorization
-        ))
-        await self._replace(prepared, ReplaceCredential(credential=prepared.credential), False)
-        return prepared.definition
 
     async def _replace(
         self,

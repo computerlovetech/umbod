@@ -6,10 +6,14 @@ description: Async Psycopg adapter and application-scoped PostgreSQL persistence
 
 # Files
 
+- [baseline_ddl.py](./baseline_ddl.py) — Frozen revision 1 table definitions with schema-qualified creation.
+- [baseline.py](./baseline.py) — Revision 1 key policies, indexes, constraints and validation.
+- [migration_commands.py](./migration_commands.py) — Read-only PostgreSQL status and explicit migration execution.
+- [migrations.py](./migrations.py) — Schema-qualified migration history under the PostgreSQL transaction advisory lock.
 - [config.py](./config.py) — PostgreSQL connection settings, DSN and schema validation, and error redaction.
 - [runtime.py](./runtime.py) — Checks connectivity, prepares the application schema, and closes the application-scoped pool.
 - [factories.py](./factories.py) — Creates async PostgreSQL connection pools with sanitized connection errors.
-- [schema_preparation.py](./schema_preparation.py) — Adds application indexes and checks before the runtime becomes ready.
+- [schema_preparation.py](./schema_preparation.py) — Coordinates revision application, validation and runtime reconciliation.
 - [database.py](./database.py) — Opens read snapshots and coordinates writes and schema preparation across pools.
 - [session.py](./session.py) — Executes typed reads and mutations with query spans that omit SQL and parameters.
 - [compiler.py](./compiler.py) — Compiles validated query and table descriptors to parameterized PostgreSQL statements.

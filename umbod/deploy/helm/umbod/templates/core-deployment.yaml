@@ -1,3 +1,19 @@
+{{- $replicas := toJson .Values.core.replicaCount }}
+{{- if not (regexMatch "^[1-9][0-9]*$" $replicas) }}
+{{- fail "core.replicaCount must be a positive integer" }}
+{{- end }}
+{{- $multipleReplicas := ne $replicas "1" }}
+{{- if $multipleReplicas }}
+{{- if or (ne .Values.deploymentMode "cluster") (ne .Values.config.profile "local") (empty (.Values.existingSecret | trim)) }}
+{{- fail "Multi-replica testing requires cluster mode, config.profile=local and a shared existingSecret" }}
+{{- end }}
+{{- if or .Values.ingress.enabled .Values.persistence.enabled .Values.telemetry.enabled .Values.config.telemetryAnalytics.enabled }}
+{{- fail "Multi-replica testing requires per-Pod emptyDir storage and disabled ingress, telemetry and analytics" }}
+{{- end }}
+{{- end }}
+{{- if or (hasKey .Values.podAnnotations "umbod.io/application-database") (hasKey .Values.podAnnotations "umbod.io/file-content") }}
+{{- fail "Storage identity annotations are reserved for upgrade validation" }}
+{{- end }}
 {{- if and .Values.telemetry.enabled (has (.Values.telemetry.port | toString) (list (.Values.core.api.port | toString) (.Values.core.mcp.port | toString) "8001" "8012")) }}
 {{- fail "telemetry.port must differ from API, MCP, and metrics ports" }}
 {{- end }}
@@ -15,7 +31,7 @@ metadata:
     {{- include "umbod.labels" . | nindent 4 }}
     app.kubernetes.io/component: core
 spec:
-  replicas: 1
+  replicas: {{ $replicas }}
   strategy:
     type: Recreate
   selector:
@@ -25,6 +41,8 @@ spec:
   template:
     metadata:
       annotations:
+        umbod.io/file-content: {{ include "umbod.contentIdentity" . | quote }}
+        umbod.io/application-database: {{ include "umbod.databaseIdentity" . | quote }}
         checksum/connector-availability: {{ include (print $.Template.BasePath "/connector-availability-configmap.yaml") . | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -46,8 +64,8 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if .Values.plugins.image.repository }}
       initContainers:
+      {{- if .Values.plugins.image.repository }}
         - name: connector-plugins
           image: "{{ .Values.plugins.image.repository }}:{{ .Values.plugins.image.tag }}"
           imagePullPolicy: {{ .Values.plugins.image.pullPolicy }}
@@ -75,6 +93,7 @@ spec:
               mountPath: /plugins
               readOnly: true
       {{- end }}
+        {{- include "umbod.databaseMigration" . | nindent 8 }}
       containers:
         {{- range $name := list "api" "mcp" }}
         {{- $container := index $.Values.core $name }}
@@ -144,12 +163,16 @@ spec:
               value: {{ $.Values.config.features.mcp.administratorEnabled | quote }}
             - name: UMBOD_INTERNAL_API_ORIGIN
               value: http://127.0.0.1:{{ $.Values.core.api.port }}
-            - name: UMBOD_DATA_DIR
-              value: /app/data
-            - name: UMBOD_CONNECTOR_STORE
-              value: sqlite
-            - name: UMBOD_MCP_MESSAGING_TRANSPORT
-              value: sql
+            {{- include "umbod.storageEnvironment" $ | nindent 12 }}
+            {{- if $multipleReplicas }}
+            - name: UMBOD_ROOT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.existingSecret | quote }}
+                  key: UMBOD_ROOT_SECRET
+            - name: UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED
+              value: "false"
+            {{- end }}
             - name: UMBOD_ADMIN_GROUP
               value: {{ $.Values.config.authorization.adminGroup | quote }}
             - name: UMBOD_ADMIN_MEMBERSHIP_CLAIM
@@ -207,6 +230,16 @@ spec:
               value: "false"
             {{- end }}
             {{- range $key, $value := $container.env }}
+            {{- $setting := upper $key }}
+            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_STATELESS_HTTP" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
+            {{- fail (printf "Multi-replica testing reserves core.%s.env.%s" $name $key) }}
+            {{- end }}
+            {{- if and (eq $.Values.config.filesystem.contentBackend "s3") (or (hasPrefix "UMBOD_FILESYSTEM_S3_" $setting) (hasPrefix "UMBOD_FILESYSTEM_CONTENT_" $setting) (has $setting (list "AWS_ENDPOINT_URL" "AWS_ENDPOINT_URL_S3"))) }}
+            {{- fail (printf "Shared file storage cannot be overridden through core.%s.env.%s" $name $key) }}
+            {{- end }}
+            {{- if or (hasPrefix "UMBOD_CONNECTOR_STORE" $setting) (has $setting (list "UMBOD_DEPLOYMENT_MODE" "UMBOD_DATA_DIR" "UMBOD_MCP_MESSAGING_TRANSPORT")) }}
+            {{- fail (printf "Database settings cannot be overridden through core.%s.env.%s" $name $key) }}
+            {{- end }}
             {{- if ne $key "UMBOD_MCP_TOOL_EXPOSURE" }}
             - name: {{ $key }}
               value: {{ $value | quote }}

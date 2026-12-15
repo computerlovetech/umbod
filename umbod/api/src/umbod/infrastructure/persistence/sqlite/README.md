@@ -6,6 +6,9 @@ description: SQLite query adaptation, provider-injected database operations and 
 
 # Files
 
+- [baseline.py](./baseline.py) — Frozen SQLite revision 1 table and index definitions, including legacy rebuild targets.
+- [migration_commands.py](./migration_commands.py) — Read-only SQLite status and explicit migration execution.
+- [migrations.py](./migrations.py) — SQLite migration history inside the schema write transaction.
 - [database.py](./database.py) — SQL sessions, statement-free query spans, serialized usage writes and transactions using an injected connection provider.
 - [cancellation.py](./cancellation.py) — SQL interruption, queued-statement cancellation guards, and shielded rollback before lease release.
 - [factories.py](./factories.py) — Matching SQLite database and provider assembly with explicit pooled and unpooled choices.
@@ -13,7 +16,7 @@ description: SQLite query adaptation, provider-injected database operations and 
 - [identifiers.py](./identifiers.py) — SQLite identifier validation and quoting.
 - [value_mapping.py](./value_mapping.py) — Typed column encoding and SQLite value decoding.
 - [schema_preparation.py](./schema_preparation.py) — Readiness orchestration for base tables, transactional schema preparation, and reconciliation.
-- [current_schema.py](./current_schema.py) — SQLite tables, constraints, and indexes required by the current application schema.
+- [current_schema.py](./current_schema.py) — Checks required application columns, key policies and SQLite indexes.
 - [legacy_schema.py](./legacy_schema.py) — SQLite-specific upgrades and backfills for existing application data.
 - [schema_validation.py](./schema_validation.py) — Validation of non-reusing generated integer key schemas.
 - [__init__.py](./__init__.py) — SQLite adapter exports.

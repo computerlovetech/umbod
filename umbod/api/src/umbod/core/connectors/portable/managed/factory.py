@@ -11,7 +11,8 @@ from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
 
 from ..contracts import PreparedPortableConnector
-from .administration import ManagedPortableAdministration
+from ..setup.service import saved_setup_matches
+from .administration import ManagedPortableAdministration, PublicationSource, SetupPublication
 from .catalog import PortableConnectorCatalog
 from .catalog_models import SavedConfiguration
 from .catalog_store import DatabaseManagedConnectorCatalogStore
@@ -64,22 +65,36 @@ class ConfiguredPortableReadiness:
 class ReadyPortablePublication:
     def __init__(
         self,
+        database: Database,
         publication: ConnectorPublishingStoreService,
         readiness: DatabaseManagedPortableReadinessStore,
         http_authentication: DatabasePortableHttpAuthenticationStore,
     ) -> None:
+        self._database = database
         self._publication = publication
         self._readiness = readiness
         self._http_authentication = http_authentication
 
+    async def setup_matches(self, connector_id: UUID, source: SetupPublication) -> bool:
+        async with self._database.read_session() as session:
+            snapshot = await self._http_authentication.read_in_session(session, connector_id)
+            return await saved_setup_matches(
+                session, connector_id, source.setup_id, source.expected_revision_id, snapshot,
+            )
+
     async def is_published(self, connector_id: UUID) -> bool:
         return await self._publication.is_published(portable_permission_id(connector_id))
 
-    async def publish_if_ready(self, connector_id: UUID) -> bool:
+    async def publish_if_ready(self, connector_id: UUID, source: PublicationSource) -> bool:
         async def current_revision_is_ready(session: ReadSession) -> bool:
             if not await self._readiness.is_ready_in_session(session, connector_id):
                 return False
-            return (await self._http_authentication.read_in_session(session, connector_id)).ready
+            snapshot = await self._http_authentication.read_in_session(session, connector_id)
+            if not snapshot.ready or source == "direct":
+                return snapshot.ready
+            return await saved_setup_matches(
+                session, connector_id, source.setup_id, source.expected_revision_id, snapshot,
+            )
 
         return await self._publication.publish_connector_when(
             portable_permission_id(connector_id), current_revision_is_ready,
@@ -121,7 +136,7 @@ async def compose_managed_portable_administration(
     )
     return ManagedPortableAdministration(
         catalog,
-        ReadyPortablePublication(await create_connector_publishing_store(database), readiness_store, http_authentication),
+        ReadyPortablePublication(database, await create_connector_publishing_store(database), readiness_store, http_authentication),
         activation,
         DatabaseConnectorInvocationPolicyStore(database),
         ConfiguredPortableReadiness(readiness, readiness_store, pins, http_authentication),

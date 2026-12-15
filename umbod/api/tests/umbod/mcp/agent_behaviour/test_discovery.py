@@ -57,6 +57,12 @@ async def test_ineligible_discovery_and_direct_access_fail_closed(diagnostic_mcp
 
 
 @pytest.mark.parametrize("prefix,operation", [
+    ("admin", "discover"), ("external", "admin_discover"),
+    ("admin", "inspect"), ("external", "admin_inspect"),
+    ("admin", "apply"), ("external", "admin_apply"),
+    ("connector", "inspect_setup"), ("external", "connector_inspect_setup"),
+    ("connector", "prepare_setup"), ("external", "connector_prepare_setup"),
+    ("connector", "get_setup_status"), ("external", "connector_get_setup_status"),
     ("report", "diagnostic"), ("external", "report_diagnostic"),
     ("filesystem", "browse"), ("external", "filesystem_browse"),
 ])

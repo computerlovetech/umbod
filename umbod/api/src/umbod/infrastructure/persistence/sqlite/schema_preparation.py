@@ -1,23 +1,54 @@
 import asyncio
 
+from aiosqlite import Connection
+
 from umbod.core.filesystem.stores.namespaces import adopt_existing_homes
-from umbod.infrastructure.persistence.group_reconciliation import reconcile_group_catalogue
-from umbod.infrastructure.persistence.schema_preparation import APPLICATION_PERSISTENCE_TABLES
-from umbod.infrastructure.persistence.sqlite.current_schema import ensure_current_schema_objects
+from umbod.infrastructure.persistence.group_reconciliation import (
+    reconcile_group_catalogue,
+)
+from umbod.infrastructure.persistence.migrations import (
+    Migration,
+    Revision,
+    apply_migrations,
+)
+from umbod.infrastructure.persistence.sqlite.baseline import (
+    BaselineIndex,
+    V1_INDEXES,
+    V1_TABLES,
+)
+from umbod.infrastructure.persistence.sqlite.current_schema import (
+    validate_current_schema,
+)
 from umbod.infrastructure.persistence.sqlite.database import SQLiteDatabase
 from umbod.infrastructure.persistence.sqlite.legacy_schema import (
     backfill_group_instance_reservations,
     upgrade_legacy_schema,
 )
+from umbod.infrastructure.persistence.sqlite.migrations import SQLiteMigrationHistory
 
 
 _SCHEMA_PREPARATION_LOCK = asyncio.Lock()
-_SQLITE_SPECIFIC_TABLE_NAMES = frozenset(
-    {
-        "connector_capability_description_overrides",
-        "messaging_checkpoints",
-    }
+SQLITE_REVISIONS: tuple[Revision, ...] = (
+    Revision(version=1, name="sqlite_application_baseline"),
+    Revision(version=2, name="sqlite_filesystem_parent_name"),
 )
+
+
+V2_FILESYSTEM_PARENT_NAME = BaselineIndex(
+    "filesystem_nodes_parent_name_idx", "filesystem_nodes", ("parent_id", "name"), False
+)
+
+
+async def _index_filesystem_nodes(connection: Connection) -> None:
+    await connection.execute(V2_FILESYSTEM_PARENT_NAME.statement)
+
+
+async def _establish_baseline(connection: Connection) -> None:
+    for statement in V1_TABLES:
+        await connection.execute(statement)
+    await upgrade_legacy_schema(connection)
+    for index in V1_INDEXES:
+        await connection.execute(index.statement)
 
 
 class SQLiteCurrentSchemaPreparation:
@@ -26,15 +57,28 @@ class SQLiteCurrentSchemaPreparation:
 
     async def execute(self) -> None:
         async with _SCHEMA_PREPARATION_LOCK:
-            generic_tables = tuple(
-                table
-                for table in APPLICATION_PERSISTENCE_TABLES
-                if table.name not in _SQLITE_SPECIFIC_TABLE_NAMES
-            )
-            await self._database.ensure_schema(generic_tables)
-            async with self._database.schema_connection() as connection:
-                await upgrade_legacy_schema(connection)
-                await ensure_current_schema_objects(connection)
-                await backfill_group_instance_reservations(connection)
+            await self._migrate_locked()
             await reconcile_group_catalogue(self._database)
             await adopt_existing_homes(self._database)
+
+    async def migrate(self) -> tuple[Revision, ...]:
+        async with _SCHEMA_PREPARATION_LOCK:
+            return await self._migrate_locked()
+
+    async def _migrate_locked(self) -> tuple[Revision, ...]:
+        async with self._database.schema_connection() as connection:
+            baseline, filesystem_lookup = SQLITE_REVISIONS
+            applied = await apply_migrations(
+                SQLiteMigrationHistory(connection),
+                (
+                    Migration(baseline, lambda: _establish_baseline(connection)),
+                    Migration(
+                        filesystem_lookup, lambda: _index_filesystem_nodes(connection)
+                    ),
+                ),
+            )
+            await validate_current_schema(
+                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME)
+            )
+            await backfill_group_instance_reservations(connection)
+        return applied

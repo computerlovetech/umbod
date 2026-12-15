@@ -70,6 +70,7 @@ from umbod.core.filesystem.stores.schema import NODE_TABLE, OWNER_TABLE, GRANT_T
 from umbod.core.filesystem.stores.uploads import UPLOAD_TABLE
 from umbod.core.filesystem.stores.homes import HOME_TABLE
 from umbod.core.filesystem.stores.namespaces import NAMESPACE_TABLE, adopt_existing_homes
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.persistence import Database, Table
 from umbod.core.messaging import CHECKPOINT_TABLE, EVENT_TABLE
 from umbod.core.messaging.stores.routed_schema import ROUTED_EVENT_TABLES
@@ -130,6 +131,12 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     CHECKPOINT_TABLE,
     *ROUTED_EVENT_TABLES,
 )
+
+def validate_application_columns(columns: set[tuple[str, str]]) -> None:
+    for table in APPLICATION_PERSISTENCE_TABLES:
+        if any((table.name, field.name) not in columns for field in table.row_codec.fields):
+            raise PersistenceStartupError(f"Application schema is missing required columns for {table.name}")
+
 
 async def prepare_application_schema(database: Database) -> None:
     await database.ensure_schema(APPLICATION_PERSISTENCE_TABLES)

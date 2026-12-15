@@ -15,7 +15,7 @@ description: "Service startup, configuration inspection, connector validation an
 - [local_boot.py](./local_boot.py) — Styles the Local mode terminal wordmark and ready endpoint summary.
 - [main.py](./main.py) — Command registration.
 - [mcp.py](./mcp.py) — MCP startup, effective listener-port validation and supervised hosting delegation.
-- [migrate.py](./migrate.py) — Offline, verified local-to-S3 file-content migration.
+- [migrate.py](./migrate.py) — Application database revision status, explicit application and offline local-to-S3 file migration.
 - [telemetry.py](./telemetry.py) — Standalone Uvicorn telemetry receiver command.
 
 # Related knowledge

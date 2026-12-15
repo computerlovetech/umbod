@@ -36,7 +36,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [portable_drafts.py](./portable_drafts.py) — Administrator draft authoring, offline validation, and submission in shared and dedicated hosting modes.
 - [portable_draft_contracts.py](./portable_draft_contracts.py) — Draft, discovery, and submission schemas, receipts, and model-readable validation reports.
 - [portable_draft_names.py](./portable_draft_names.py) — Reserved names for portable authoring.
-- [connector_setup.py](./connector_setup.py) — Administrator setup tools, authoring visibility and browser handoff results.
+- [connector_setup.py](./connector_setup.py) — Administrator setup operations, authoring visibility and browser handoff results.
 - [connector_setup_contracts.py](./connector_setup_contracts.py) — Typed operation requests and results with agent-facing recovery guidance.
 - [connector_setup_inspection.py](./connector_setup_inspection.py) — Read-only setup requirements and safe metadata for installed native, downstream MCP and portable connectors.
 - [connector_setup_operations.py](./connector_setup_operations.py) — Dispatches preparation, status and recovery operations to setup services.

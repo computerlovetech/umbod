@@ -6,6 +6,7 @@ description: Browser review for native, Portable and MCP connector setup, change
 
 # Files
 
+- [Shared setup fields](../shared/connector-setup/README.md) — Host-independent inputs composed here with browser-only credentials and actions.
 - [Setup frame](./SetupFrame.svelte) — Native and Portable setup layout, recovery, page hide cleanup and restoration.
 - [Native setup](./NativeSetupPage.svelte) — Installed connector settings and write-only credentials.
 - [Native setup state](./native-setup-state.svelte.ts) — Validation, secret clearing, approval, cancellation and expiry.
@@ -15,7 +16,7 @@ description: Browser review for native, Portable and MCP connector setup, change
 - [MCP configuration tests](./mcp-setup-review.dom.test.ts) — Editable metadata, credential replacement, removal and endpoint locking.
 - [MCP review tests](./mcp-setup-review-state.test.ts) — Automatic navigation, explicit retry, existing registration, access checks and stale proposals.
 
-- [ConnectorSetupPage.svelte](./ConnectorSetupPage.svelte) — Composes the proposal, approval controls and recovery actions.
-- [Setup state](./http-setup-state.svelte.ts) — Reviews merged settings and HTTP targets together, handles expiry and recovers unconfirmed saves.
+- [ConnectorSetupPage.svelte](./ConnectorSetupPage.svelte) — Composes the proposal, approval controls and optional publication after a confirmed save.
+- [Setup state](./http-setup-state.svelte.ts) — Reviews settings and HTTP targets, recovers uncertain saves and binds publication to the reviewed connector and revision.
 - [Target draft](./target-draft.svelte.ts) — Validates each named token and clears all write-only credentials when the destination or authentication changes.
-- [DOM tests](./connector-setup-page.dom.test.ts) — Review, configuration validation, exact approval payloads, credential clearing, cancellation, expiry and recovery.
+- [DOM tests](./connector-setup-page.dom.test.ts) — Review, configuration validation, exact approval payloads, credential clearing, cancellation, expiry, recovery and explicit publication.

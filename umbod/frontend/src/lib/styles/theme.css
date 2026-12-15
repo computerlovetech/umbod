@@ -1,0 +1,41 @@
+:root {
+  /* Website palette, with semantic roles for interactive application surfaces. */
+  --admin-ink: #14201c;
+  --admin-muted: #5d6b64;
+  --admin-canvas: #ffffff;
+  --admin-sidebar: #f4f7f5;
+  --admin-panel: #ffffff;
+  --admin-soft: #f4f7f5;
+  --admin-row-stripe: color-mix(in srgb, var(--admin-soft) 65%, var(--admin-panel));
+  --admin-hover: #eaf0ec;
+  --admin-border: #dce4df;
+  --admin-border-strong: #b6c5bd;
+  --admin-accent: #07634e;
+  --admin-accent-strong: #07634e;
+  --admin-accent-soft: #e8f3ed;
+  --admin-accent-border: #bfd8cb;
+  --admin-focus: #07634e;
+  --admin-action: #14201c;
+  --admin-action-hover: #294638;
+  --admin-on-action: #ffffff;
+  --admin-disabled-bg: #edf1ee;
+  --admin-disabled-text: #68776e;
+  --admin-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --admin-radius: 8px;
+  --admin-radius-panel: 12px;
+  --admin-shadow: 0 8px 24px rgb(20 32 28 / 10%);
+  --admin-shadow-dialog: 0 24px 80px rgb(20 32 28 / 20%);
+  --admin-overlay: rgb(20 32 28 / 42%);
+  --admin-loading-bg: rgb(244 247 245 / 88%);
+  --admin-danger: #b42318;
+  --admin-danger-hover: #962018;
+  --admin-success-bg: #f1faf3;
+  --admin-success-border: #cce9d2;
+  --admin-success-text: #2f6b3f;
+  --admin-danger-bg: #fff6f6;
+  --admin-danger-border: #f0c7c7;
+  --admin-danger-text: #8f3232;
+  --admin-warning-bg: #fbf3db;
+  --admin-warning-border: #ead9a9;
+  --admin-warning-text: #7a5d16;
+}

@@ -19,6 +19,7 @@
 !umbod/frontend/static/**
 !umbod/frontend/tsconfig.json
 !umbod/frontend/vite.config.ts
+!umbod/frontend/vite.setup.config.ts
 **/__pycache__
 **/*.pyc
 **/*.pyo

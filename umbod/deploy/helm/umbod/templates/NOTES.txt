@@ -1,6 +1,18 @@
 Umbod has been installed for development or evaluation.
 
-This chart uses SQLite on one ReadWriteOnce volume shared by the API and MCP containers. SQLite and this single-replica architecture are not suitable for production.
+Deployment mode: {{ .Values.deploymentMode }}. Application database: {{ .Values.database.type }}.
+{{- if eq .Values.database.type "postgresql" }}
+PostgreSQL is external. This chart does not provision or back up the database.
+{{- end }}
+{{- if eq .Values.config.filesystem.contentBackend "s3" }}
+File contents use external S3-compatible storage.
+{{- end }}
+{{- if gt (int .Values.core.replicaCount) 1 }}
+Multi-replica test only ({{ .Values.core.replicaCount }} replicas). Periodic discovery is disabled. Shared connector browser sign-in is unavailable.
+{{- else }}
+The core runs one replica.
+{{- end }}
+This deployment is not highly available.
 
 Run the chart test with:
   helm test {{ .Release.Name }}

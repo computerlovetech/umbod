@@ -29,7 +29,7 @@ from umbod.mcp.logging.invocation.sink import InMemoryMcpToolInvocationLogSink
 from umbod.mcp.runtime_options import ConnectorRuntimeOptions, resolve_connector_runtime
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply", "connector_prepare_setup", "connector_get_setup_status", "connector_inspect_setup"}
+ADMIN_TOOLS = {"admin_discover", "admin_inspect", "admin_apply"}
 CONNECTOR = {"connector_kind": "native", "connector_id": "existing"}
 INSPECT_MISSING = {
     "operation": "read_connector_configuration",
@@ -283,10 +283,18 @@ async def descriptors(telemetry: McpTelemetryDependencies) -> dict[str, Tool]:
             {"operation": "list_namespaces"},
         )),
         ("admin_inspect", (
+            {"operation": "inspect_new", "connector_kind": "downstream_mcp"},
+            {"operation": "inspect_existing", "connector": CONNECTOR},
+            {"operation": "read_setup", "setup_id": NAMESPACE_ID},
+            {"operation": "recover_setup", "idempotency_key": NAMESPACE_ID},
             {"operation": "read_connector_configuration", "connector": CONNECTOR},
             {"operation": "read_group_permissions", "group_id": " Team "},
         )),
         ("admin_apply", (
+            {"operation": "prepare_connector_setup", "proposal": {
+                "operation": "create", "connector": {"connector_kind": "downstream_mcp"},
+                "configuration": {}, "idempotency_key": NAMESPACE_ID,
+            }},
             {"operation": "set_portable_publication", "connector": {"connector_kind": "portable", "connector_id": f"portable:{NAMESPACE_ID}"}, "publication_state": "published"},
             {"operation": "update_connector_configuration", "connector": CONNECTOR, "desired_state": {}},
             {"operation": "update_group_permissions", "group_id": "engineering", "connectors": [

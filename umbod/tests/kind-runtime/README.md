@@ -14,6 +14,7 @@ description: Disposable-cluster runner and fixtures for serial API and MCP servi
 - [test_personal_fixture.py](./test_personal_fixture.py) — Local registration, credential authentication and refresh contract checks.
 - [run.sh](./run.sh) — Disposable Kind runner; builds images by default or reuses tagged local images by full ID with `--prebuilt-images`.
 - [test_run.py](./test_run.py) — Runner checks for image selection, readiness profiles, and failure timing through cleanup.
+- [Two-replica runner](./test-replicas.sh) and [cross-Pod checks](./verify_replicas.py) — Run via `bash umbod/deploy/helm/umbod/scripts/kind-install-test.sh --replica-test` with external disposable PostgreSQL and MinIO containers. Checks MCP visibility, cross-Pod uploads and restart recovery. [OAuth failover](./verify_replica_oauth.py) starts Personal sign-in on one Pod, completes it on the survivor after deletion and checks replay rejection on the replacement.
 - [setup_s3_runtime.py](./setup_s3_runtime.py) — Test-only MinIO S3 storage, Secret, SDK bucket provisioning and in-cluster object inspection.
 - [setup_personal_runtime.py](./setup_personal_runtime.py) — Verified-user runtime setup.
 - [MCP exposure runner](./mcp_exposure.py) — Switches signed API and MCP processes together for deferred and codemode tests, keeping the same pod, containers and port-forwards.

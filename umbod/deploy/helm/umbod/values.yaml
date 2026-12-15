@@ -10,6 +10,15 @@ serviceAccount:
 
 existingSecret: ""
 
+deploymentMode: standalone
+database:
+  type: sqlite
+  postgresql:
+    schema: public
+    dsnSecret:
+      name: ""
+      key: UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN
+
 readinessProbe:
   initialDelaySeconds: 10
   periodSeconds: 10
@@ -20,6 +29,13 @@ config:
   mcp:
     requirePublicIp: false
   filesystem:
+    contentBackend: local
+    s3:
+      bucket: ""
+      region: us-east-1
+      endpointUrl: ""
+      prefix: ""
+      addressingStyle: auto
     uploadMaxBytes: 10485760
     previewMaxBytes: 1048576
   telemetryAnalytics:

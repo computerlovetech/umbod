@@ -180,9 +180,8 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
 
     draft_validation: PortableDraftValidationRuntime | None = None
     shared_administrator = settings.mcp_administrator.hosting == 'shared'
-    reserved_builtin_names = ADMINISTRATOR_SENSITIVE_TOOL_NAMES if (
-        shared_administrator and settings.feature_toggles.mcp_administrator_enabled
-    ) else PORTABLE_DRAFT_CHANGE_TOOL_NAMES
+    administrator_tools_enabled = shared_administrator and settings.feature_toggles.mcp_administrator_enabled
+    reserved_builtin_names = ADMINISTRATOR_SENSITIVE_TOOL_NAMES if administrator_tools_enabled else PORTABLE_DRAFT_CHANGE_TOOL_NAMES
 
     @asynccontextmanager
     async def lifespan(server: FastMCP) -> AsyncIterator[dict[str, object]]:
@@ -193,7 +192,7 @@ async def build_mcp_with_adapters(settings: MCPAppSettings, authentication: McpT
                 await stack.enter_async_context(draft_validation.lifespan(auth_provider is not None))
             yield {}
 
-    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, time.monotonic, telemetry.application_failures), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=reserved_builtin_names)]
+    middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, time.monotonic, telemetry.application_failures), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode=settings.mcp.connector_tool_exposure_mode, sensitive_tool_names=reserved_builtin_names, administrator_tools_enabled=administrator_tools_enabled)]
     approval_state_key = settings.connector_security.approval_state_key
     if not approval_state_key:
         if settings.admin_authentication.environment == 'production':

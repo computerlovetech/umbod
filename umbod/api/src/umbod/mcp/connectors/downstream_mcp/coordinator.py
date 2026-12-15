@@ -91,9 +91,6 @@ class DownstreamDiscoveryCoordinator:
     async def refresh_connector(self, connector_id: str) -> None:
         await self._components.connector_refresher.refresh(connector_id, force=True)
 
-    def forget_connector(self, connector_id: str) -> None:
-        self._components.connector_refresher.forget(connector_id)
-
     async def initialize_native_capabilities(self) -> None:
         await self._components.native_monitor.initialize()
 

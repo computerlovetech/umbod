@@ -41,6 +41,89 @@ fi
 grep -q readinessProbe "${workspace_directory}/readiness-error"
 python3 "${chart_directory}/scripts/validate-analytics.py" "${rendered_chart}" false /app/data/analytics.sqlite3
 helm template umbod "${chart_directory}" > "${plugin_free_chart}"
+grep -Fq 'command: ["umbod", "migrate", "apply"]' "${plugin_free_chart}"
+for workload in api mcp; do
+  for key in UMBOD_DEPLOYMENT_MODE UMBOD_CONNECTOR_STORE UMBOD_DATA_DIR UMBOD_CONNECTOR_STORE_SQLITE_PATH \
+      UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA UMBOD_MCP_MESSAGING_TRANSPORT \
+      umbod_connector_store_postgresql_dsn Umbod_Deployment_Mode; do
+    if helm template umbod "${chart_directory}" --set-string "core.${workload}.env.${key}=other" >/dev/null 2>&1; then
+      echo "Database override ${key} must not bypass migration on ${workload}" >&2
+      exit 1
+    fi
+  done
+done
+cluster_db=deploymentMode=cluster,database.type=postgresql,database.postgresql.dsnSecret.name=external-db
+shared_files=config.filesystem.contentBackend=s3,config.filesystem.s3.bucket=shared-files
+for invalid in deploymentMode=unknown deploymentMode=cluster database.type=postgresql \
+    "${cluster_db}" "${cluster_db},config.filesystem.contentBackend=s3" "deploymentMode=cluster,${shared_files}" \
+    "${cluster_db},${shared_files},core.api.env.UMBOD_FILESYSTEM_CONTENT_BACKEND=local" \
+    "${cluster_db},${shared_files},core.mcp.env.umbod_filesystem_s3_bucket=other" \
+    "${cluster_db},${shared_files},core.api.env.AWS_ENDPOINT_URL_S3=https://other" \
+    "${shared_files},config.filesystem.s3.endpointUrl=https://user:password@other" \
+    "${shared_files},config.filesystem.s3.prefix=/invalid" config.filesystem.s3.bucket=unused \
+    database.postgresql.dsnSecret.name=pg database.type=postgresql,database.postgresql.dsnSecret.name=pg,database.postgresql.dsnSecret.key= \
+    database.type=postgresql,database.postgresql.dsn=unsafe; do
+  if helm template umbod "${chart_directory}" --set-string "${invalid}" >/dev/null 2>&1; then
+    echo "Unsafe deployment configuration accepted: ${invalid}" >&2
+    exit 1
+  fi
+done
+if helm template --help | grep -q -- '--skip-schema-validation'; then
+  for invalid in deploymentMode=cluster deploymentMode=cluster,database.type=postgresql \
+      "${cluster_db}" "${cluster_db},config.filesystem.contentBackend=s3" \
+      core.api.env.UMBOD_CONNECTOR_STORE=sqlite core.mcp.env.UMBOD_DEPLOYMENT_MODE=standalone; do
+    if helm template umbod "${chart_directory}" --skip-schema-validation --set-string "${invalid}" >/dev/null 2>&1; then
+      echo "Database template guard failed: ${invalid}" >&2
+      exit 1
+    fi
+  done
+fi
+helm template umbod "${chart_directory}" --is-upgrade --set "${cluster_db},${shared_files}" \
+  --set-string 'config.filesystem.s3.prefix=files/$(UMBOD_DEPLOYMENT_MODE)' > "${workspace_directory}/literal-prefix.yaml"
+test "$(grep -Fc 'value: "files/$$(UMBOD_DEPLOYMENT_MODE)"' "${workspace_directory}/literal-prefix.yaml")" = 4
+bash "${chart_directory}/scripts/validate-replicas.sh" "${workspace_directory}"
+kubeconform -strict -summary "${workspace_directory}"/core-replicas-*.yaml
+for mode in standalone cluster; do
+  pg_render="${workspace_directory}/${mode}-postgresql.yaml"
+  helm template umbod "${chart_directory}" --is-upgrade \
+    --set "deploymentMode=${mode},database.type=postgresql,database.postgresql.schema=workspace" \
+    --set database.postgresql.dsnSecret.name=external-db,database.postgresql.dsnSecret.key=connection \
+    --set "${shared_files},config.filesystem.s3.region=eu-west-1,config.filesystem.s3.prefix=tenant/files" \
+    --set config.filesystem.s3.endpointUrl=https://objects.example.test,config.filesystem.s3.addressingStyle=path > "${pg_render}"
+  test "$(grep -c 'name: UMBOD_FILESYSTEM_CONTENT_BACKEND$' "${pg_render}")" = 4
+  test "$(grep -c 'value: s3$' "${pg_render}")" = 4
+  for setting in shared-files eu-west-1 tenant/files https://objects.example.test path; do
+    test "$(grep -Fc "value: \"${setting}\"" "${pg_render}")" = 4
+  done
+  kubeconform -strict -summary "${pg_render}"
+  test "$(grep -c 'name: UMBOD_DEPLOYMENT_MODE$' "${pg_render}")" = 4
+  test "$(grep -c "value: \"${mode}\"" "${pg_render}")" = 4
+  test "$(grep -c 'value: "postgresql"' "${pg_render}")" = 4
+  test "$(grep -c 'name: "external-db"' "${pg_render}")" = 4
+  test "$(grep -c 'key: "connection"' "${pg_render}")" = 4
+  test "$(grep -c 'value: "workspace"' "${pg_render}")" = 4
+  if grep -Eq '^kind: (StatefulSet|Secret|PersistentVolumeClaim)$|UMBOD_CONNECTOR_STORE_SQLITE_PATH|image: .*postgres' "${pg_render}"; then
+    echo "External PostgreSQL must not provision a database or select SQLite" >&2
+    exit 1
+  fi
+done
+helm template umbod "${chart_directory}" --is-upgrade > "${workspace_directory}/ephemeral.yaml"
+if grep -q 'helm.sh/hook.*pre-upgrade' "${rendered_chart}" "${workspace_directory}/ephemeral.yaml"; then
+  echo "Fresh installs and ephemeral upgrades must not depend on a pre-existing claim" >&2
+  exit 1
+fi
+migration_job="${workspace_directory}/migration.yaml"
+helm template umbod "${chart_directory}" -f "${chart_directory}/ci/ci-values.yaml" --is-upgrade \
+  --set persistence.existingClaim=shared-data --show-only templates/migration-job.yaml > "${migration_job}"
+kubeconform -strict -summary "${migration_job}"
+grep -q '^kind: Job$' "${migration_job}"
+grep -Fq '"helm.sh/hook": pre-upgrade' "${migration_job}"
+grep -Fq 'command: ["umbod", "migrate", "apply"]' "${migration_job}"
+grep -Fq 'claimName: shared-data' "${migration_job}"
+grep -Fq 'key: UMBOD_ROOT_SECRET' "${migration_job}"
+test "$(grep -c 'optional: true' "${migration_job}")" = 1
+grep -Fq 'automountServiceAccountToken: false' "${migration_job}"
+grep -Fq 'image: "ghcr.io/computerlovetech/umbod:ci"' "${migration_job}"
 if [[ "$(grep -c 'initialDelaySeconds: 10$' "${plugin_free_chart}")" != 3 || "$(grep -c 'periodSeconds: 10$' "${plugin_free_chart}")" != 3 ]]; then
   printf '%s\n' 'Default API, MCP, and frontend readiness probes must retain their 10s delay and interval' >&2
   exit 1

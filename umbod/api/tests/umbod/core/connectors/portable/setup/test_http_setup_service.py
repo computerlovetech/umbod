@@ -533,7 +533,7 @@ async def test_uncertain_commit_recovers_both_receipt_and_binding_or_neither(
 
         assert await service.approve(review.setup_id, {"listings": _PRIVATE}, {}, checked) == SetupFailure("write_unconfirmed")
     result = await service.status_by_id(review.setup_id)
-    assert result == (Ready(review.setup_id, review.expires_at, review.connector_id) if committed else review)
+    assert result == (Ready(review.setup_id, review.expires_at, review.connector_id, review.active_revision_id) if committed else review)
     bindings = await setup.store.read(setup.command.connector_id)
     assert ("listings" in bindings.configured) is committed
     status = await DatabaseManagedPortableReadinessStore(setup.database).read_status(review.connector_id)

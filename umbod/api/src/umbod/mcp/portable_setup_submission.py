@@ -35,9 +35,9 @@ def submission_presentation(database: Database) -> SubmissionPresentation:
         )
         snapshot = await inspect_portable_setup(database, receipt.connector_id)
         if isinstance(snapshot, SetupFailure):
-            guidance = "The submission receipt is confirmed, but current setup candidates could not be read. Use connector_inspect_setup before preparing setup."
+            guidance = "The submission receipt is confirmed, but current setup candidates could not be read. Use admin_inspect with inspect_existing before preparing setup."
         elif not snapshot.target_ids:
-            guidance = "Use connector_inspect_setup with inspect_existing for the current active_revision_id and settings before preparing a settings-only review."
+            guidance = "Use admin_inspect with inspect_existing for the current active_revision_id and settings before preparing a settings-only review."
         else:
             projection["active_revision_id"] = snapshot.active_revision_id
             projection["http_targets"] = snapshot.http_targets
@@ -55,5 +55,5 @@ def submission_presentation(database: Database) -> SubmissionPresentation:
 
     return SubmissionPresentation(
         render=render, output_schema=_OUTPUT.json_schema(),
-        description_suffix=" Use connector_inspect_setup for current fields and revision. For connectors with HTTP targets the response also reads the current active_revision_id, http_targets and eligible_target_ids for connector_prepare_setup operation configure, when available. Do not substitute the historical revision_id or the draft head.",
+        description_suffix=" Use admin_inspect with inspect_existing for current fields and revision. For connectors with HTTP targets the response also reads the current active_revision_id, http_targets and eligible_target_ids for admin_apply operation prepare_connector_setup with proposal.operation configure, when available. Do not substitute the historical revision_id or the draft head.",
     )

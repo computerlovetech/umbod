@@ -5,6 +5,8 @@
   "required": [
     "core",
     "config",
+    "deploymentMode",
+    "database",
     "plugins",
     "frontend",
     "readinessProbe",
@@ -14,6 +16,49 @@
     "serviceAccount"
   ],
   "properties": {
+    "deploymentMode": {
+      "enum": ["standalone", "cluster"]
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "postgresql"],
+      "properties": {
+        "type": { "enum": ["sqlite", "postgresql"] },
+        "postgresql": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["schema", "dsnSecret"],
+          "properties": {
+            "schema": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z_0-9]{0,62}$" },
+            "dsnSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "key"],
+              "properties": {
+                "name": { "type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" },
+                "key": { "type": "string", "maxLength": 253, "pattern": "^[a-zA-Z0-9._-]+$" }
+              }
+            }
+          }
+        }
+      },
+      "if": { "properties": { "type": { "const": "postgresql" } } },
+      "then": {
+        "properties": {
+          "postgresql": { "properties": {
+            "dsnSecret": { "properties": { "name": { "minLength": 1 } } }
+          } }
+        }
+      },
+      "else": {
+        "properties": {
+          "postgresql": { "properties": {
+            "dsnSecret": { "properties": { "name": { "maxLength": 0 } } }
+          } }
+        }
+      }
+    },
     "nameOverride": {
       "type": "string"
     },
@@ -138,7 +183,7 @@
       "properties": {
         "replicaCount": {
           "type": "integer",
-          "const": 1
+          "minimum": 1
         },
         "image": {
           "$ref": "#/definitions/image"
@@ -483,9 +528,41 @@
           "additionalProperties": false,
           "required": [
             "uploadMaxBytes",
-            "previewMaxBytes"
+            "previewMaxBytes",
+            "contentBackend",
+            "s3"
           ],
+          "if": { "properties": { "contentBackend": { "const": "s3" } } },
+          "then": {
+            "properties": {
+              "s3": { "properties": { "bucket": { "minLength": 3 } } }
+            }
+          },
+          "else": {
+            "properties": {
+              "s3": { "properties": {
+                "bucket": { "const": "" },
+                "region": { "const": "us-east-1" },
+                "endpointUrl": { "const": "" },
+                "prefix": { "const": "" },
+                "addressingStyle": { "const": "auto" }
+              } }
+            }
+          },
           "properties": {
+            "contentBackend": { "type": "string", "enum": ["local", "s3"] },
+            "s3": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["bucket", "region", "endpointUrl", "prefix", "addressingStyle"],
+              "properties": {
+                "bucket": { "type": "string", "pattern": "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$" },
+                "region": { "type": "string", "pattern": "^\\S+$" },
+                "endpointUrl": { "type": "string", "pattern": "^$|^https?://[^/@?#\\s]+(/[^?#\\s]*)?$" },
+                "prefix": { "type": "string", "maxLength": 991, "pattern": "^$|^[^/]+(/[^/]+)*$" },
+                "addressingStyle": { "type": "string", "enum": ["auto", "virtual", "path"] }
+              }
+            },
             "uploadMaxBytes": {
               "type": "integer",
               "minimum": 1,
@@ -752,7 +829,16 @@
           "type": "object",
           "propertyNames": {
             "not": {
-              "const": "UMBOD_MCP_REQUIRE_PUBLIC_IP"
+              "enum": [
+                "UMBOD_MCP_REQUIRE_PUBLIC_IP",
+                "UMBOD_DEPLOYMENT_MODE",
+                "UMBOD_MCP_MESSAGING_TRANSPORT",
+                "UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN",
+                "UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA",
+                "UMBOD_DATA_DIR",
+                "UMBOD_CONNECTOR_STORE",
+                "UMBOD_CONNECTOR_STORE_SQLITE_PATH"
+              ]
             }
           },
           "additionalProperties": {
@@ -815,6 +901,34 @@
     }
   },
   "allOf": [
+    {
+      "if": { "properties": { "core": { "properties": { "replicaCount": { "minimum": 2 } } } } },
+      "then": {
+        "required": ["existingSecret"],
+        "properties": {
+          "deploymentMode": { "const": "cluster" },
+          "existingSecret": { "minLength": 1 },
+          "ingress": { "properties": { "enabled": { "const": false } } },
+          "persistence": { "properties": { "enabled": { "const": false } } },
+          "telemetry": { "properties": { "enabled": { "const": false } } },
+          "config": { "properties": {
+            "profile": { "const": "local" },
+            "telemetryAnalytics": { "properties": { "enabled": { "const": false } } }
+          } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "deploymentMode": { "const": "cluster" } } },
+      "then": {
+        "properties": {
+          "database": { "properties": { "type": { "const": "postgresql" } } },
+          "config": { "properties": {
+            "filesystem": { "properties": { "contentBackend": { "const": "s3" } } }
+          } }
+        }
+      }
+    },
     {
       "if": {
         "allOf": [

@@ -91,7 +91,7 @@ jobs:
       - name: Lint API
         working-directory: umbod/api
         run: uv run --locked ruff check .
-      - name: Check API source and tests with Vulture (100% confidence)
+      - name: Check API source and tests with Vulture (90% minimum confidence)
         working-directory: umbod/api
         run: uv run --locked vulture
       - name: Lint SDK
@@ -397,13 +397,8 @@ jobs:
       - name: Validate rendered architecture
         run: python3 deploy/helm/umbod/scripts/validate-rendered.py rendered.yaml
 
-      - name: Verify schema rejects unsupported core replicas
-        run: |
-          if helm template umbod deploy/helm/umbod --set core.replicaCount=2 > /dev/null 2> schema-error.txt; then
-            echo "Schema accepted unsupported core replica count"
-            exit 1
-          fi
-          grep -q "core.replicaCount" schema-error.txt
+      - name: Verify core replica constraints
+        run: bash deploy/helm/umbod/scripts/validate-replicas.sh "$RUNNER_TEMP"
 
       - name: Package chart
         run: helm package deploy/helm/umbod --destination chart-package

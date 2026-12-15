@@ -69,6 +69,7 @@ def test_base_compose_keeps_shared_sqlite_without_postgresql_settings() -> None:
     assert set(configuration["volumes"]) == {"umbod-data"}
     for service in ("api", "mcp"):
         environment = services[service]["environment"]
+        assert environment["UMBOD_DEPLOYMENT_MODE"] == "standalone"
         assert environment["UMBOD_CONNECTOR_STORE"] == "sqlite"
         assert environment["UMBOD_MCP_MESSAGING_TRANSPORT"] == "sql"
         assert environment.get(DSN_SETTING) is None
@@ -81,6 +82,9 @@ def test_base_compose_keeps_shared_sqlite_without_postgresql_settings() -> None:
 
 def test_base_compose_passes_external_postgresql_settings_only_to_api_and_mcp() -> None:
     settings = {
+        "UMBOD_DEPLOYMENT_MODE": "cluster",
+        "UMBOD_FILESYSTEM_CONTENT_BACKEND": "s3",
+        "UMBOD_FILESYSTEM_S3_BUCKET": "shared-files",
         "UMBOD_CONNECTOR_STORE": "postgresql",
         DSN_SETTING: "postgresql://umbod:render%40only@external.example.test/umbod",
         SCHEMA_SETTING: "external_schema",

@@ -19,6 +19,10 @@ from umbod.core.permissions.domain import (
 )
 
 
+class AdminResponse[Payload](Model):
+    result: Payload
+
+
 class OperationResult[Operation: str, Payload](Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

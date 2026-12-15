@@ -14,4 +14,5 @@ description: "Host-owned shared authorization coordination and injected session 
 # Integration
 
 - [Shared OAuth infrastructure](../../../../infrastructure/mcp_oauth/README.md) — Metadata discovery adapter and optional assembly for hosts that supply an OAuth service.
-- [Shared OAuth infrastructure](../../../../infrastructure/mcp_oauth/README.md) — Fresh authorization sessions for each sign-in or refresh.
+- [REST hosting](../../../../hosting/rest_service.py) — The Kubernetes API does not inject this process-local service. Do not use it to coordinate callbacks across workers.
+- [Personal OAuth](../personal/oauth/README.md) — Browser sign-in in the hosted API uses durable attempts, including callback claims and PKCE verification.

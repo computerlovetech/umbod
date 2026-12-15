@@ -50,6 +50,9 @@ async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
             await asyncio.gather(
                 first.readiness.ensure_ready(), second.readiness.ensure_ready()
             )
+        ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
+        history = await namespace.control.execute(sql.SQL("SELECT version, name FROM {} ORDER BY version").format(ledger))
+        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash")]
         appended = await DatabaseEventStream(first.database).append(
             MessagingEvent(
                 event_type="connector.publication.changed", subject="connector:shared"
@@ -79,6 +82,25 @@ async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
         assert later.sequence > appended.sequence
     finally:
         await reopened.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_future_revision_blocks_postgresql_readiness_without_creating_application_tables(
+    namespace: PostgreSQLNamespace,
+) -> None:
+    ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
+    await namespace.control.execute(sql.SQL("CREATE TABLE {} (version INTEGER PRIMARY KEY, name TEXT)").format(ledger))
+    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'future')").format(ledger))
+    runtime = _configured_runtime(namespace.dsn, namespace.schema)
+    try:
+        with pytest.raises(RuntimeError, match="migration history is newer"):
+            await runtime.readiness.ensure_ready()
+        tables = await namespace.control.execute(
+            "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = %s", (namespace.schema,)
+        )
+        assert await tables.fetchall() == [("__umbod_migrations",)]
+    finally:
+        await runtime.shutdown()
 
 
 @pytest.mark.asyncio
@@ -196,6 +218,12 @@ async def test_readiness_rejects_grant_table_without_primary_key(
             await runtime.readiness.ensure_ready()
     finally:
         await runtime.shutdown()
+
+
+    tables = await namespace.control.execute(
+        "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = %s", (namespace.schema,)
+    )
+    assert await tables.fetchall() == [("explicit_group_grants",)]
 
 
 @pytest.mark.parametrize("object_kind", ["index", "check"])

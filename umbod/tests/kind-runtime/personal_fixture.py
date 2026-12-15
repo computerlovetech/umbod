@@ -26,7 +26,7 @@ codes: dict[str, dict[str, str]] = {}
 tokens: dict[str, str] = {}
 refresh_tokens: dict[str, dict[str, str]] = {}
 registered_clients: dict[str, dict[str, Any]] = {}
-counters: dict[str, int] = {"calls": 0, "exchanges": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
+counters: dict[str, int] = {"calls": 0, "exchanges": 0, "token_requests": 0, "refreshes": 0, "unauthorized": 0, "discoveries": 0, "registrations": 0, "authorizations": 0}
 modes: dict[str, str] = {}
 refresh_release: dict[str, asyncio.Event] = {}
 
@@ -92,7 +92,7 @@ async def metadata(request: Request) -> Response:
     if request.url.hostname == "identity.personal-runtime.kind.invalid":
         issuer = "https://identity.personal-runtime.kind.invalid/"
         if request.url.path == "/.well-known/jwks.json":
-            return JSONResponse(json.loads(Path("/fixture/jwks.json").read_text()))
+            return JSONResponse(json.loads(await asyncio.to_thread(Path("/fixture/jwks.json").read_text)))
         if request.url.path == "/.well-known/openid-configuration":
             return JSONResponse({"issuer": issuer, "jwks_uri": issuer + ".well-known/jwks.json", "authorization_endpoint": issuer + "authorize", "token_endpoint": issuer + "oauth/token", "response_types_supported": ["code"], "subject_types_supported": ["public"], "id_token_signing_alg_values_supported": ["RS256"], "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"], "code_challenge_methods_supported": ["S256"]})
         return JSONResponse({"error": "not_found"}, status_code=404)
@@ -116,12 +116,12 @@ async def metadata(request: Request) -> Response:
 async def identity_authorize(request: Request) -> Response:
     parameters = dict(request.query_params)
     token = request.headers.get("authorization", "").removeprefix("Bearer ")
-    key = jwt.PyJWK.from_dict(json.loads(Path("/fixture/jwks.json").read_text())["keys"][0])
+    key = jwt.PyJWK.from_dict(json.loads(await asyncio.to_thread(Path("/fixture/jwks.json").read_text))["keys"][0])
     try:
         claims = jwt.decode(token, key.key, algorithms=["RS256"], audience="kind-client", issuer="https://identity.personal-runtime.kind.invalid/")
     except jwt.InvalidTokenError:
         return JSONResponse({"error": "invalid_token"}, status_code=401)
-    redirect_uris = json.loads(Path("/fixture/identity-redirect-uris.json").read_text())
+    redirect_uris = json.loads(await asyncio.to_thread(Path("/fixture/identity-redirect-uris.json").read_text))
     if parameters.get("client_id") != "kind-client" or parameters.get("redirect_uri") not in redirect_uris or claims["sub"] not in ("kind-ci", "kind-ci-b", "kind-member"):
         return JSONResponse({"error": "invalid_request"}, status_code=400)
     code = secrets.token_urlsafe(32)
@@ -145,7 +145,7 @@ async def identity_exchange(request: Request) -> Response:
         if saved.get("code_challenge_method") != "S256" or digest != saved["code_challenge"]:
             return JSONResponse({"error": "invalid_grant"}, status_code=400)
     issued = int(time.time())
-    token = jwt.encode({"sub": saved["sub"], "email": saved["sub"] + "@example.invalid", "groups": json.loads(saved["groups"]), "scope": "openid profile email groups", "iss": "https://identity.personal-runtime.kind.invalid/", "aud": "kind-client", "iat": issued, "exp": issued + 3600}, Path("/identity/identity.key").read_bytes(), algorithm="RS256", headers={"kid": "kind-personal-jwt"})
+    token = jwt.encode({"sub": saved["sub"], "email": saved["sub"] + "@example.invalid", "groups": json.loads(saved["groups"]), "scope": "openid profile email groups", "iss": "https://identity.personal-runtime.kind.invalid/", "aud": "kind-client", "iat": issued, "exp": issued + 3600}, await asyncio.to_thread(Path("/identity/identity.key").read_bytes), algorithm="RS256", headers={"kid": "kind-personal-jwt"})
     return JSONResponse({"access_token": token, "token_type": "Bearer", "expires_in": 3600, "scope": "openid profile email groups"})
 
 
@@ -229,6 +229,7 @@ def authenticated_client(request: Request, parameters: dict[str, str]) -> str:
 
 
 async def exchange(request: Request) -> Response:
+    counters["token_requests"] += 1
     parameters = {key: values[0] for key, values in parse_qs((await request.body()).decode(), keep_blank_values=True).items()}
     client_id = authenticated_client(request, parameters)
     if not client_id:

@@ -33,17 +33,37 @@ Umbod keeps its state in two places. Back them up together, because one is usele
 
 | State | Where |
 | --- | --- |
-| Application database (names, permissions, connector settings) | The persistent volume, mounted at `/app/data` |
-| File contents | The same volume, or your [S3 bucket](s3.md) |
+| Application database (names, permissions, connector settings) | External PostgreSQL or the SQLite file on the volume at `/app/data` |
+| File contents | The data volume or your [S3 bucket](s3.md) |
+
+To switch between standalone and cluster modes, follow the upgrade steps below and change only `deploymentMode`. Both modes must use the same PostgreSQL database, schema, Secret reference and S3 location (bucket, region, endpoint and prefix). Do not repoint the Secret. For local files, [copy and verify the contents](s3.md#migrate-existing-files) and enable S3 while still in standalone mode. Switching from SQLite requires a separate data migration; changing modes does not copy data.
 
 To upgrade:
 
-1. Back up the database and the file contents.
+1. Schedule downtime. Stop scheduled writers and scale the core to zero. Wait for its Pods to disappear, then back up the database and file contents together. For the default installation:
+
+    ```bash
+    kubectl -n umbod scale deployment/umbod-core --replicas=0
+    kubectl -n umbod wait --for=delete pod -l app.kubernetes.io/instance=umbod,app.kubernetes.io/component=core --timeout=2m
+    ```
+
 2. Check `core.mcp.env.UMBOD_MCP_TOOL_EXPOSURE` in your Helm values or `UMBOD_MCP_TOOL_EXPOSURE` in your environment. Replace `flat` with `direct` and `gateway` with `deferred`. The old values prevent startup. If you use `codemode` or leave the setting unset, no change is needed. See [tool exposure modes](../reference/built-in-tools.md#connector-discovery-and-execution).
 3. Rerun the `helm upgrade --install` command from [Install](install.md#4-install) with the new `--version`. Keep the same secret and use the updated values file.
-4. Rerun the [checks](install.md#5-check).
+4. Helm waits for the migration Job before updating the core. The new Pod also checks the schema with its migration init container before starting API and MCP. Rerun the [checks](install.md#5-check).
 
-Umbod does not migrate the database between incompatible versions. Rehearse an upgrade on a copy first.
+If the Job fails, leave the core stopped and inspect `kubectl -n umbod logs job/umbod-migrate`. For an init container failure, use `kubectl -n umbod logs deployment/umbod-core -c migrate-database`. Resolve the cause and retry the upgrade. Allow enough time for large indexes with Helm's `--timeout`. Do not automatically roll back to an older image: Helm cannot reverse database changes.
+
+### Application database migrations
+
+Use the **target release** with the same environment, working directory, database credentials and storage mounts as the services. Rehearse on a copy and take a backup before changing the live database. Stop old writers before upgrading; the migration lock does not make different application versions compatible.
+
+- `umbod migrate status` reads applied and pending revisions without creating the database or migration history. It checks revision history, not every table or stored value.
+- `umbod migrate status --check` exits with code 3 when revisions are pending and 0 when current.
+- `umbod migrate apply` applies pending revisions and checks the application schema. It reports only revisions committed by that invocation. Rerun the status check before starting services.
+
+These commands use persistent SQLite or PostgreSQL. Exit code 2 indicates invalid configuration or usage; 1 indicates an operation failure. API and MCP startup still apply pending revisions automatically. The CLI does not move data between backends, migrate analytics or run application reconciliation.
+
+Revision 1 establishes the baseline for new and supported unversioned databases. Revision 2 indexes directory lookups without rewriting file records. SQLite indexes parent and name together. PostgreSQL uses a hash index on the parent ID so long filenames cannot exceed the index entry size limit. Building the index can block writes; allow time and disk space for the build before restarting services. Newer or divergent histories block migration. Do not edit migration history to bypass a failure. There is no downgrade command; restore the backup to roll back.
 
 ### Upgrading from 0.2.0-beta.2
 

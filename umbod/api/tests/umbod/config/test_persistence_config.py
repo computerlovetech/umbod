@@ -17,9 +17,44 @@ from umbod.config import (
 )
 
 
+@pytest.mark.parametrize("backend", ["sqlite", "inmemory"])
+def test_cluster_rejects_non_postgresql_storage(backend: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", "cluster")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", backend)
+    with pytest.raises(ValueError, match="requires UMBOD_CONNECTOR_STORE=postgresql"):
+        build_app_config(OperatorSettings(_env_file=None))
+
+
+def test_cluster_cannot_fall_back_to_default_storage() -> None:
+    with pytest.raises(ValidationError, match="requires UMBOD_CONNECTOR_STORE=postgresql"):
+        AppConfig(runtime={"deployment_mode": "cluster"})
+
+
+def test_unknown_deployment_mode_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", "clustr")
+    with pytest.raises(ValidationError, match="deployment_mode"):
+        OperatorSettings(_env_file=None)
+
+
+@pytest.mark.parametrize("mode", ["standalone", "cluster"])
+def test_deployment_mode_keeps_the_same_external_store(mode: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", mode)
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "postgresql")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN", "dbname=umbod")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA", "existing")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_CONTENT_BACKEND", "s3")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_S3_BUCKET", "shared-files")
+    config = build_app_config(OperatorSettings(_env_file=None))
+    assert config.runtime.deployment_mode == mode
+    assert config.filesystem.content.type == "s3"
+    assert config.filesystem.content.bucket == "shared-files"
+    assert config.connector_store == PostgreSQLConnectorStoreConfig(dsn=SecretStr("dbname=umbod"), schema="existing")
+
+
 def test_default_connector_store_preserves_serialized_shape() -> None:
     config = AppConfig()
 
+    assert config.runtime.deployment_mode == "standalone"
     assert isinstance(config.connector_store, InMemoryConnectorStoreConfig)
     assert config.connector_store.model_dump() == {
         "type": "inmemory",

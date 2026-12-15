@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from umbod.core.connectors import downstream_setup_schema as downstream
 from umbod.core.connectors.native_setup_schema import native_key_in_use
-from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, SetupReceipt
+from umbod.core.connectors.setup import RETENTION_SECONDS, REVIEW_SECONDS, SetupReceipt, utc_now
 from umbod.core.identity.portable import portable_permission_id
 from umbod.core.persistence import (
     AllFields, AllOf, Database, DatabaseSession, DeleteQuery, Equals, Field, LessThan, Query,
@@ -252,7 +252,8 @@ class HttpSetupService:
             generation = str(await install_checked_configuration(session, current.connector_id, approval.checked.values))
         else:
             generation = await configuration_generation(session, current.connector_id)
-        versions = {}
+        snapshot = await self._bindings.read_in_session(session, current.connector_id)
+        versions = {name: binding.version for name, binding in snapshot.configured.items()}
         for item in current.http_targets:
             key = _target(current.connector_id, current.active_revision_id, item.target_id)
             versions[item.target_id] = await self._bindings.save_in_session(
@@ -260,7 +261,7 @@ class HttpSetupService:
             )
         saved = Saved(kind="saved", versions=versions, configuration_generation=generation)
         await _save(session, _close(row, saved, now))
-        return Ready(current.setup_id, current.expires_at, current.connector_id)
+        return Ready(current.setup_id, current.expires_at, current.connector_id, current.active_revision_id)
 
     async def _current(self, session: ReadSession, row: SetupRow, now: int) -> SetupResult:
         record = row.record
@@ -301,6 +302,24 @@ class HttpSetupService:
         )
 
 
+async def saved_setup_matches(
+    session: ReadSession, connector_id: UUID, setup_id: UUID, expected_revision_id: UUID,
+    snapshot: PortableHttpAuthenticationSnapshot,
+) -> bool:
+    if snapshot.active_revision_id != expected_revision_id or await portable_authoring_disabled_in_session(session):
+        return False
+    row = await session.find_one(SETUPS, Query(Equals(SETUP_ID, str(setup_id)), AllFields(), Unordered()))
+    if row is None or row.record.expires_at <= int(utc_now().timestamp()):
+        return False
+    record = row.record
+    if record.connector_id != connector_id or record.revision_id != expected_revision_id or not isinstance(record.state, Saved):
+        return False
+    if record.state.versions.keys() != snapshot.configured.keys():
+        return False
+    receipt = SetupReceipt(setup_id, datetime.fromtimestamp(record.expires_at, UTC))
+    return isinstance(await _saved_status(session, receipt, connector_id, snapshot, record.state), Ready)
+
+
 async def _saved_status(
     session: ReadSession, receipt: SetupReceipt, connector_id: UUID, snapshot: PortableHttpAuthenticationSnapshot, state: Saved,
 ) -> Ready | NeedsAttention | SetupFailure:
@@ -312,7 +331,7 @@ async def _saved_status(
         return NeedsAttention(receipt.setup_id, receipt.expires_at, "configuration_changed")
     if any(not snapshot.configured[target_id].available for target_id in state.versions):
         return SetupFailure("unavailable")
-    return Ready(receipt.setup_id, receipt.expires_at, connector_id)
+    return Ready(receipt.setup_id, receipt.expires_at, connector_id, snapshot.active_revision_id)
 
 
 async def _review_targets(

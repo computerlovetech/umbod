@@ -13,6 +13,7 @@ from fastmcp.server.middleware.middleware import CallNext, Middleware, Middlewar
 from fastmcp.tools.base import Tool, ToolResult
 
 from umbod.tracing import operation_span
+from umbod.mcp.connector_setup_contracts import is_setup_operation
 from umbod.mcp.signals.context import capture_mcp_correlation
 from umbod.mcp.logging import McpAuditIdentitySource
 from umbod.mcp.signals import (
@@ -40,10 +41,12 @@ class McpAuditMiddleware(Middleware):
         exposure_mode: str,
         *,
         sensitive_tool_names: frozenset[str],
+        administrator_tools_enabled: bool,
     ) -> None:
         self._recorder = recorder
         self._identity_source = identity_source
         self._sensitive_tool_names = sensitive_tool_names
+        self._administrator_tools_enabled = administrator_tools_enabled
         self._exposure_mode = exposure_mode if exposure_mode in {"direct", "deferred", "codemode"} else "other"
 
     async def on_initialize(
@@ -94,7 +97,9 @@ class McpAuditMiddleware(Middleware):
         span: Span,
     ) -> ToolResult:
         correlation = capture_mcp_correlation()
-        private = context.message.name in self._sensitive_tool_names
+        private = context.message.name in self._sensitive_tool_names or (
+            self._administrator_tools_enabled and is_setup_operation(context.message.name, context.message.arguments or {})
+        )
         token = set_mcp_invocation_context(
             McpInvocationContext(
                 actor=McpInvocationActor() if private else self._identity_source.invocation_actor(context.fastmcp_context),

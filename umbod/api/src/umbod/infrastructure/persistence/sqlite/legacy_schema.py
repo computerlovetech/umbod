@@ -2,10 +2,10 @@ from uuid import uuid4
 
 from aiosqlite import Connection
 
-from umbod.core.groups.stores.schema import GROUP_TABLE
-from umbod.infrastructure.persistence.sqlite.compiler import SQLiteCompiler
-from umbod.infrastructure.persistence.sqlite.current_schema import ensure_capability_description_overrides_table
-from umbod.infrastructure.persistence.sqlite.value_mapping import SQLiteValueMapper
+from umbod.infrastructure.persistence.sqlite.baseline import (
+    CREATE_CAPABILITY_DESCRIPTION_OVERRIDES,
+    CREATE_GROUPS,
+)
 
 
 async def upgrade_legacy_schema(connection: Connection) -> None:
@@ -43,7 +43,7 @@ async def _upgrade_capability_description_overrides(connection: Connection) -> N
         "ALTER TABLE connector_capability_description_overrides "
         "RENAME TO connector_capability_description_overrides_legacy"
     )
-    await ensure_capability_description_overrides_table(connection)
+    await connection.execute(CREATE_CAPABILITY_DESCRIPTION_OVERRIDES)
     await connection.execute(
         "INSERT INTO connector_capability_description_overrides "
         "(connector_id, connector_kind, state, description, revision) "
@@ -77,8 +77,7 @@ async def _backfill_group_instances(connection: Connection) -> None:
     await connection.execute(
         "ALTER TABLE mcp_permission_groups RENAME TO mcp_permission_groups_legacy"
     )
-    create_groups = SQLiteCompiler(SQLiteValueMapper()).create_table(GROUP_TABLE)
-    await connection.execute(create_groups.statement, create_groups.parameters)
+    await connection.execute(CREATE_GROUPS)
     async with connection.execute(
         "SELECT group_id, label, description, revision FROM mcp_permission_groups_legacy"
     ) as cursor:

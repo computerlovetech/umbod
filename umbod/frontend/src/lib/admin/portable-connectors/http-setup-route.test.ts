@@ -6,6 +6,7 @@ import { HttpSetupRoute } from './http-setup-route.js';
 const id = 'a227e0c3-bcd1-4f4a-b43f-1f13738250be';
 const url = `/api/admin/connectors/portable/http-setup/${id}`;
 const ready = { status: 'ready', connector_id: 'cf32c49b-75ad-4109-a3d5-f13eff60b20e' };
+const revisionId = 'c0d0a659-977a-4b54-86a6-0399e2c32d98';
 const signal = new AbortController().signal;
 
 function adapter(fetch: typeof globalThis.fetch): HttpSetupRoute {
@@ -38,6 +39,45 @@ test('reads and writes only the protected same-origin setup resource without cac
 
   await expect(setup.approve(id, { configuration: {}, http_targets: { listings: { ...listings, origin: 'https://listings.example/path' } } }, signal)).resolves.toEqual({ kind: 'unknown' });
   expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+test('publishes the reviewed revision only on a separate protected POST confirmed by a 204', async (): Promise<void> => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  const setup = adapter(fetch);
+
+  await expect(setup.publish(id, ready.connector_id, revisionId, signal)).resolves.toBe('published');
+  expect(fetch.mock.calls).toEqual([[`${url}/publish`, {
+    method: 'POST', signal, mode: 'same-origin', cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'strict-origin', redirect: 'error',
+    headers: { 'X-Umbod-Web-Request': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({ connector_id: ready.connector_id, active_revision_id: revisionId })
+  }]]);
+});
+
+test.each([401, 403, 404, 409, 422])('reports publication rejection for HTTP %s', async (status): Promise<void> => {
+  const setup = adapter(() => Promise.resolve(new Response(null, { status })));
+  await expect(setup.publish(id, ready.connector_id, revisionId, signal)).resolves.toBe('rejected');
+});
+
+test('never infers publication from an unexpected response or transport failure', async (): Promise<void> => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json(ready))
+    .mockResolvedValueOnce(new Response(null, { status: 202 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockRejectedValueOnce(new TypeError('disconnected'));
+  const setup = adapter(fetch);
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await expect(setup.publish(id, ready.connector_id, revisionId, signal)).resolves.toBe('unknown');
+  }
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+test('rejects invalid publication identifiers before sending a request', async (): Promise<void> => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const setup = adapter(fetch);
+  await expect(setup.publish('..', ready.connector_id, revisionId, signal)).resolves.toBe('rejected');
+  await expect(setup.publish(id, '', revisionId, signal)).resolves.toBe('rejected');
+  await expect(setup.publish(id, ready.connector_id, '', signal)).resolves.toBe('rejected');
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test.each([401, 403, 404])('maps %s to the same unavailable result without exposing the body', async (status): Promise<void> => {
