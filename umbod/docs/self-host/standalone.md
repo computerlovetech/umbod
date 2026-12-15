@@ -71,6 +71,8 @@ Stop API and MCP to prevent writes, then use the PostgreSQL 16 overlay to take a
 
 Provision a PostgreSQL database and schema dedicated to Umbod. Umbod tests against PostgreSQL 19 in CI. Provide a login role with `USAGE` and `CREATE` on that schema and ownership of existing Umbod objects; Umbod does not need a superuser. Both application containers must be able to reach the server. Configure TLS according to the database provider's requirements.
 
+The default `UMBOD_DEPLOYMENT_MODE=standalone` accepts SQLite or PostgreSQL. Set `UMBOD_DEPLOYMENT_MODE=cluster` to require PostgreSQL and S3-compatible file storage for API and MCP. Set `UMBOD_FILESYSTEM_CONTENT_BACKEND=s3`, `UMBOD_FILESYSTEM_S3_BUCKET` and `UMBOD_FILESYSTEM_S3_REGION` and [configure bucket access](s3.md#set-up). The mode is independent of authentication and does not move data or add replicas.
+
 Set `UMBOD_CONNECTOR_STORE=postgresql`, `UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN` (a Psycopg connection URI or keyword/value connection string), and `UMBOD_MCP_MESSAGING_TRANSPORT=sql` in `.env`. Optionally set `UMBOD_CONNECTOR_STORE_POSTGRESQL_SCHEMA` to the provisioned schema if it is not `public`. If including credentials in a URI, percent-encode reserved characters in the username and password. Keep the DSN secret. Compose passes the same settings to API and MCP; it does not start an external database or wait for it to be ready.
 
 Make the external database available first, then run `docker compose up -d --build` with the base file only. With PostgreSQL selected, invalid settings or an unusable database prevent startup; Umbod does not fall back to SQLite. Do not share rendered Compose configuration, which can include database credentials.
@@ -85,8 +87,8 @@ The application containers are distroless and have no shell. To inspect or back 
 docker run --rm -v umbod_umbod-data:/data alpine ls -la /data
 ```
 
-!!! warning "No SQLite schema migrations between versions"
-    Umbod does not migrate SQLite schema or persisted data between releases. Back up the volume before upgrading, and reset persistent storage when deploying an incompatible version.
+!!! warning "Back up before applying database revisions"
+    SQLite and PostgreSQL apply supported forward migrations at startup. Inspect [application database migrations](operate.md#application-database-migrations) before upgrading. An incompatible database may require restoring a backup.
 
 ## Sign-in
 

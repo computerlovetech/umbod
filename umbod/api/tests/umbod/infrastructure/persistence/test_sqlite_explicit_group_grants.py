@@ -42,6 +42,7 @@ async def test_sqlite_adds_shared_table_and_preserves_legacy_grants(
         await initial.shutdown()
     with closing(connect(path, autocommit=True)) as connection:
         connection.execute("DROP TABLE explicit_group_grants").close()
+        connection.execute("DROP TABLE __umbod_migrations").close()
 
     grant = ArtifactGrant(
         group_instance_id=group.instance_id,

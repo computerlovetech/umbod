@@ -8,7 +8,7 @@ description: "Operator settings, validation and conversion into runtime applicat
 
 - [base.py](./base.py) — Shared configuration model and validation-error redaction.
 - [__init__.py](./__init__.py) — Package exports.
-- [app.py](./app.py) — Assembles module-owned runtime settings and coordinates cross-feature validation.
+- [app.py](./app.py) — Assembles runtime settings and requires PostgreSQL and S3-compatible file storage in cluster mode.
 - [build.py](./build.py) — Operator-to-runtime assembly, S3 backend selection, and local content directory normalization.
 - [connector_encryption.py](./connector_encryption.py) — Shared API and MCP selection of ciphers for saved connector credentials.
 - [defaults.py](./defaults.py) — Configuration defaults.

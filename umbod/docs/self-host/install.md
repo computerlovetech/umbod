@@ -7,7 +7,7 @@ description: Install Umbod on a shared Kubernetes cluster with OIDC sign-in, HTT
 Install Umbod on a Kubernetes cluster with your identity provider, HTTPS, and persistent storage. To try it first, [run it locally](local.md).
 
 !!! warning "Early beta"
-    The chart runs one replica on SQLite. Persistent storage keeps your data, but Umbod is not highly available.
+    The chart defaults to one core replica in both modes. Two replicas are restricted to isolated local-profile tests without ingress. Cluster mode requires external PostgreSQL and S3-compatible file storage but does not enable high availability.
 
 ## Before you start
 
@@ -35,7 +35,28 @@ Set `OIDC_CLIENT_SECRET` to the client secret from your OIDC provider first.
 
 ## 2. Write the values file
 
-Create `values.production.yaml`:
+Create `values.production.yaml`. The default mode is `standalone` with SQLite. For cluster mode, merge these settings into the values below, keeping a single `config` section:
+
+```yaml
+deploymentMode: cluster
+database:
+  type: postgresql
+  postgresql:
+    schema: public
+    dsnSecret:
+      name: umbod-database
+      key: UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN
+config:
+  filesystem:
+    contentBackend: s3
+    s3:
+      bucket: your-bucket
+      region: eu-west-1
+```
+
+[Set up the bucket and access credentials](s3.md#set-up). Create the database, schema and referenced Secret separately before installing. The Secret key must contain the PostgreSQL DSN, including connection credentials. Give the database role permission to create and update schema objects. Helm does not deploy PostgreSQL. Use `deploymentMode: standalone` with the same database and S3 settings if you plan to switch modes later.
+
+The rest of the values file:
 
 ```yaml
 existingSecret: umbod-secrets
@@ -143,7 +164,7 @@ If a check fails, see [Troubleshooting](troubleshooting.md).
 
 1. [Schedule cleanup](operate.md#schedule-cleanup). The chart does not do it for you.
 2. [Add a connector](../use/connectors.md) and [connect an agent](../use/connect-agents.md).
-3. Optional: [store files in S3](s3.md) or [collect agent telemetry](telemetry.md).
+3. In standalone mode, optionally [store files in S3](s3.md). In either mode you can [collect agent telemetry](telemetry.md).
 
 ## Uninstall
 

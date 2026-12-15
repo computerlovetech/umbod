@@ -1,0 +1,81 @@
+import json
+import sys
+from urllib.parse import urlsplit
+
+import httpx
+
+
+ISSUER = 'https://personal-runtime.kind.invalid'
+ADMIN = '/api/admin/connectors/mcp'
+PERSONAL = '/api/me/connectors/mcp'
+
+
+def publish(api: httpx.Client) -> str:
+    created = api.post(ADMIN + '/personal-oauth', json={
+        'metadata': {
+            'display_name': 'Replica sign-in', 'capability_description': 'Replica test',
+            'public_path': '/mcp/proxies/replica-test',
+        },
+        'configuration': {
+            'endpoint_url': ISSUER + '/mcp',
+            'oauth_configuration': {
+                'requested_scopes': ['read'],
+                'client': {'kind': 'preconfigured_public', 'issuer_url': ISSUER, 'client_id': 'kind-personal-client'},
+            },
+        },
+    }).raise_for_status().json()
+    connector = created['connector_id']
+    admin = f'{ADMIN}/{connector}'
+    setup = admin + '/personal-oauth/setup'
+    revision = api.get(setup).raise_for_status().json()['revision']
+    api.post(setup + '/validation', json={'expected_revision': revision}).raise_for_status()
+    api.put(admin + '/publication').raise_for_status()
+    api.post('/api/admin/groups', json={'group_id': 'admin'}).raise_for_status()
+    grants = '/api/admin/permissions/group-grants?group_id=admin'
+    instance = api.get(grants).raise_for_status().headers['Group-Instance']
+    api.patch(grants, headers={'Group-Instance': instance}, json={
+        'operation': 'patch_connectors',
+        'connectors': [{'connector_id': connector, 'permission_status': 'enabled'}],
+    }).raise_for_status()
+    personal = f'{PERSONAL}/{connector}'
+    api.put(personal + '/enablement', json={'enabled': True}).raise_for_status()
+    return personal
+
+
+def start(api: httpx.Client) -> None:
+    shared = api.get(ADMIN + '/oauth/status')
+    assert shared.status_code == 503
+    assert shared.json()['detail']['code'] == 'oauth_host_unavailable'
+    personal = publish(api)
+    started = api.post(personal + '/oauth/attempts', json={}).raise_for_status().json()
+    url = started['authorization_url']
+    assert url.startswith(ISSUER + '/authorize?')
+    consent = httpx.get(url + '&owner=alice', timeout=30)
+    assert consent.status_code == 302
+    callback = urlsplit(consent.headers['location'])
+    assert callback.hostname == 'umbod-runtime.kind.invalid'
+    assert callback.path == '/api/oauth/downstream-mcp/callback'
+    json.dump({'personal': personal, 'callback': callback.path + '?' + callback.query}, sys.stdout)
+
+
+def finish(api: httpx.Client, replay: bool) -> None:
+    attempt = json.load(sys.stdin)
+    if not replay:
+        invalid = api.get('/api/oauth/downstream-mcp/callback', params={
+            'state': 'wrong-state', 'code': 'wrong-code', 'iss': ISSUER,
+        })
+        assert invalid.status_code == 400
+        assert httpx.get(ISSUER + '/control', timeout=30).raise_for_status().json()['token_requests'] == 0
+    callback = api.get(attempt['callback'])
+    assert callback.status_code == (400 if replay else 200), callback.status_code
+    assert callback.headers['cache-control'] == 'no-store'
+    assert api.get(attempt['personal']).raise_for_status().json()['has_authorization'] is True
+    assert httpx.get(ISSUER + '/control', timeout=30).raise_for_status().json()['token_requests'] == 1
+
+
+if __name__ == '__main__':
+    with httpx.Client(base_url='http://127.0.0.1:8000', timeout=60) as client:
+        if sys.argv[1] == 'start':
+            start(client)
+        else:
+            finish(client, replay=sys.argv[1] == 'replay')

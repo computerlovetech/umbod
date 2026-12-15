@@ -6,7 +6,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from umbod.config import defaults
 from umbod.config.base import validate_without_error_inputs
 from umbod.core.usage.config import PersonalUsageConfig
-from umbod.hosting.config import validate_collector_base_url
+from umbod.hosting.config import DeploymentMode, validate_collector_base_url
 from umbod.infrastructure import PostgreSQLOperatorFields, validate_telemetry_analytics_sqlite_path
 
 Profile = str
@@ -29,6 +29,7 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         hide_input_in_errors=True,
     )
 
+    deployment_mode: DeploymentMode = "standalone"
     profile: str = "local"
     auth: Optional[str] = None
 

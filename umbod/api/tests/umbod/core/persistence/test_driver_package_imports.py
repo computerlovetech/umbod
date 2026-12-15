@@ -137,6 +137,7 @@ def test_infrastructure_public_surface_is_composition_only() -> None:
         'create_github_app_private_key_store',
         'open_github_skill_reader',
         'to_extension_skill',
+        'create_database_migrations',
         'migrate_local_content',
         'AppPersistenceRuntime',
         'ConfiguredPersistenceRuntimeProvider',
@@ -489,7 +490,6 @@ def test_sqlite_readiness_uses_current_schema_preparation_and_schema_inventory()
     persistence_root = api_root / 'src' / 'umbod' / 'infrastructure' / 'persistence'
     runtime_tree = _parse_source(persistence_root / 'runtime.py')
     schema_source = _read_source(persistence_root / 'schema_preparation.py')
-    sqlite_schema_source = _read_source(persistence_root / 'sqlite' / 'schema_preparation.py')
     readiness, = [
         node for node in runtime_tree.body
         if isinstance(node, ast.ClassDef) and node.name == 'SQLitePersistenceReadiness'
@@ -523,8 +523,10 @@ def test_sqlite_readiness_uses_current_schema_preparation_and_schema_inventory()
     )
     assert 'APPLICATION_PERSISTENCE_TABLES' in schema_source
     assert 'LEGACY_CATALOG_TABLE' not in schema_source
-    assert 'APPLICATION_PERSISTENCE_TABLES' in sqlite_schema_source
-    assert not (persistence_root / 'sqlite' / 'migrations').exists()
+    for driver in ("sqlite", "postgresql"):
+        preparation = _read_source(persistence_root / driver / 'schema_preparation.py')
+        assert 'APPLICATION_PERSISTENCE_TABLES' not in preparation
+        assert 'apply_migrations' in preparation
     assert not (persistence_root / 'sqlite' / 'persistence_plan.py').exists()
 
 def test_only_mcp_top_level_loader_constructs_persistence_runtime() -> None:

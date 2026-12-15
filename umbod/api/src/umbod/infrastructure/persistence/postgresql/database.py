@@ -40,9 +40,7 @@ class PostgreSQLDatabase:
     async def ensure_schema(
         self, tables: Sequence[Table[PydanticModel, PydanticModel]]
     ) -> None:
-        async with self._write_connection(
-            TransactionMode.SERIALIZED_WRITE
-        ) as connection:
+        async with self.schema_connection() as connection:
             history = PostgreSQLKeyHistory(connection, self._compiler)
             await history.ensure_registry()
             async with connection.cursor() as cursor:

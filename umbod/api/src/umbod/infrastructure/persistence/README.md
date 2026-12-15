@@ -6,6 +6,8 @@ description: "Database driver composition and schema readiness."
 
 # Files
 
+- [migration_composition.py](./migration_composition.py) — Selects migration commands for the configured durable store.
+- [migrations](./migrations/README.md) — Ordered, forward-only application revisions and migration history validation.
 - [settings.py](./settings.py) — In-memory and SQLite connector-store settings and durability detection.
 - [runtime.py](./runtime.py) — Application-scoped backend selection, pool startup, schema readiness, and shutdown.
 - [schema_preparation.py](./schema_preparation.py) — Application table registration, including personal usage ledger and rollups, and group reconciliation.

@@ -45,8 +45,7 @@ def upstream_identity(directory: Path) -> dict[str, Any]:
     return {"keys": [public_key]}
 
 
-def main() -> None:
-    directory = Path(sys.argv[1])
+def install_provider(directory: Path, image: str, administrator_url: str) -> list[dict[str, Any]]:
     source = Path(__file__).parent
     jwks = upstream_identity(directory)
     apply({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "personal-runtime-identity"}, "stringData": {"identity.key": (directory / "identity.key").read_text(), "client-secret": "kind-disposable-identity-client-secret", "bearer-a": (directory / "bearer-a").read_text().strip(), "bearer-b": (directory / "bearer-b").read_text().strip()}})
@@ -58,13 +57,10 @@ def main() -> None:
     apply({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "personal-runtime-tls"}, "type": "kubernetes.io/tls", "stringData": {name: (directory / name).read_text() for name in ("tls.crt", "tls.key")}})
     redirect_uris = [
         "https://mcp.umbod.example.invalid/auth/callback",
-        os.environ["UMBOD_TEST_ADMIN_MCP_URL"].removesuffix("/mcp") + "/auth/callback",
+        administrator_url.removesuffix("/mcp") + "/auth/callback",
     ]
     apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "personal-runtime"}, "data": {"ca.crt": (directory / "ca.crt").read_text(), "personal_fixture.py": (source / "personal_fixture.py").read_text(), "mcp_exposure.py": (source / "mcp_exposure.py").read_text(), "jwks.json": json.dumps(jwks), "identity-redirect-uris.json": json.dumps(redirect_uris)}})
-    deployment = json.loads(kubectl("get", "deployment", "umbod-core", "-o", "json"))
-    pod = deployment["spec"]["template"]["spec"]
-    primary = next(container for container in pod["containers"] if container["name"] == "mcp")
-    apply({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "personal-runtime"}, "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "personal-runtime"}}, "template": {"metadata": {"labels": {"app": "personal-runtime"}}, "spec": {"containers": [{"name": "fixture", "image": primary["image"], "imagePullPolicy": "Never", "command": ["python", "/fixture/personal_fixture.py"], "ports": [{"containerPort": 8443}], "readinessProbe": {"tcpSocket": {"port": 8443}, "periodSeconds": 2}, "volumeMounts": [{"name": "fixture", "mountPath": "/fixture", "readOnly": True}, {"name": "tls", "mountPath": "/tls", "readOnly": True}, {"name": "identity", "mountPath": "/identity", "readOnly": True}]}], "volumes": [{"name": "fixture", "configMap": {"name": "personal-runtime"}}, {"name": "tls", "secret": {"secretName": "personal-runtime-tls"}}, {"name": "identity", "secret": {"secretName": "personal-runtime-identity"}}]}}}})
+    apply({"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "personal-runtime"}, "spec": {"replicas": 1, "selector": {"matchLabels": {"app": "personal-runtime"}}, "template": {"metadata": {"labels": {"app": "personal-runtime"}}, "spec": {"containers": [{"name": "fixture", "image": image, "imagePullPolicy": "Never", "command": ["python", "/fixture/personal_fixture.py"], "ports": [{"containerPort": 8443}], "readinessProbe": {"tcpSocket": {"port": 8443}, "periodSeconds": 2}, "volumeMounts": [{"name": "fixture", "mountPath": "/fixture", "readOnly": True}, {"name": "tls", "mountPath": "/tls", "readOnly": True}, {"name": "identity", "mountPath": "/identity", "readOnly": True}]}], "volumes": [{"name": "fixture", "configMap": {"name": "personal-runtime"}}, {"name": "tls", "secret": {"secretName": "personal-runtime-tls"}}, {"name": "identity", "secret": {"secretName": "personal-runtime-identity"}}]}}}})
     kubectl("rollout", "status", "deployment/personal-runtime", "--timeout=2m")
     fixture_pod = json.loads(kubectl("get", "pods", "-l", "app=personal-runtime", "-o", "json"))["items"][0]
     node = fixture_pod["spec"]["nodeName"]
@@ -76,8 +72,30 @@ def main() -> None:
     hostnames_by_address.setdefault(personal_address, []).insert(0, "personal-runtime.kind.invalid")
     for address in hostnames_by_address:
         subprocess.run(["docker", "exec", node, "iptables", "-t", "nat", "-I", "PREROUTING", "1", "-d", f"{address}/32", "-p", "tcp", "--dport", "443", "-j", "DNAT", "--to-destination", f"{ip}:8443"], check=True, capture_output=True)
-    pod["hostAliases"] = [{"ip": address, "hostnames": hostnames} for address, hostnames in hostnames_by_address.items()]
+    return [{"ip": address, "hostnames": hostnames} for address, hostnames in hostnames_by_address.items()]
+
+
+def main() -> None:
+    directory = Path(sys.argv[1])
+    deployment_name = os.environ.get("UMBOD_TEST_CORE_DEPLOYMENT", "umbod-core")
+    deployment = json.loads(kubectl("get", "deployment", deployment_name, "-o", "json"))
+    pod = deployment["spec"]["template"]["spec"]
+    primary = next(container for container in pod["containers"] if container["name"] == "mcp")
+    pod["hostAliases"] = install_provider(directory, primary["image"], os.environ["UMBOD_TEST_ADMIN_MCP_URL"])
     pod["volumes"].append({"name": "personal-ca", "configMap": {"name": "personal-runtime", "items": [{"key": "ca.crt", "path": "ca.crt"}]}})
+    for container in pod["containers"]:
+        container["volumeMounts"].append({"name": "personal-ca", "mountPath": "/personal-ca", "readOnly": True})
+    if "UMBOD_TEST_CORE_DEPLOYMENT" in os.environ:
+        assert deployment["spec"]["replicas"] == 2
+        for container in pod["containers"]:
+            container["env"].append({"name": "SSL_CERT_FILE", "value": "/personal-ca/ca.crt"})
+    else:
+        configure_signed_workers(pod, primary)
+    kubectl("patch", "deployment", deployment_name, "--type=json", "-p", json.dumps([{"op": "replace", "path": "/spec/template/spec", "value": pod}]))
+    kubectl("rollout", "status", "deployment/" + deployment_name, "--timeout=3m")
+
+
+def configure_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
     pod["volumes"].extend([
         {"name": "exposure-state", "emptyDir": {}},
         {"name": "exposure-runner", "configMap": {"name": "personal-runtime", "items": [
@@ -116,7 +134,6 @@ def main() -> None:
             identity_environment["UMBOD_PUBLIC_API_ORIGIN"] = os.environ["UMBOD_TEST_API_BASE_URL"]
         container["env"].extend({"name": name, "value": value} for name, value in identity_environment.items())
         container["env"].append({"name": "UMBOD_OIDC_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "personal-runtime-identity", "key": "client-secret"}}})
-        container["volumeMounts"].append({"name": "personal-ca", "mountPath": "/personal-ca", "readOnly": True})
     if os.environ.get("UMBOD_TEST_CONTENT_BACKEND") == "s3":
         shared_names = {
             "UMBOD_FILESYSTEM_CONTENT_BACKEND", "UMBOD_FILESYSTEM_S3_BUCKET",
@@ -131,8 +148,6 @@ def main() -> None:
             actual = {entry["name"]: entry for entry in container["env"] if entry["name"] in shared_names}
             if actual != expected:
                 raise RuntimeError("S3 worker configuration must be shared by every API and MCP worker")
-    kubectl("patch", "deployment", "umbod-core", "--type=json", "-p", json.dumps([{"op": "replace", "path": "/spec/template/spec", "value": pod}]))
-    kubectl("rollout", "status", "deployment/umbod-core", "--timeout=3m")
 
 
 if __name__ == "__main__":

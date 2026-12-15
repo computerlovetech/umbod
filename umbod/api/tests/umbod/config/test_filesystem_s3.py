@@ -57,6 +57,26 @@ def test_environment_derives_exact_s3_payload_and_roundtrips_discriminator(
     assert AppConfig.model_validate_json(config.model_dump_json()) == config
 
 
+@pytest.mark.parametrize("content", [{"type": "inmemory"}, {"type": "local", "directory": "/data"}])
+def test_cluster_rejects_unshared_content_even_with_postgresql(content: dict[str, str]) -> None:
+    with pytest.raises(ValidationError, match="requires UMBOD_FILESYSTEM_CONTENT_BACKEND=s3"):
+        AppConfig(
+            runtime={"deployment_mode": "cluster"},
+            connector_store={"type": "postgresql", "dsn": "dbname=umbod"},
+            filesystem={"content": content},
+        )
+
+
+def test_cluster_requires_a_valid_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", "cluster")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "postgresql")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN", "dbname=umbod")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_CONTENT_BACKEND", "s3")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_S3_BUCKET", "")
+    with pytest.raises(ValidationError, match="bucket"):
+        build_app_config(OperatorSettings(_env_file=None))
+
+
 def test_default_operator_local_and_programmatic_inmemory_are_preserved() -> None:
     operator_config = build_app_config(OperatorSettings(_env_file=None))
 

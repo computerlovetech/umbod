@@ -77,6 +77,16 @@ class AppConfig(ConfigModel):
     )
 
     @model_validator(mode="after")
+    def validate_deployment_storage(self) -> Self:
+        if self.runtime.deployment_mode != "cluster":
+            return self
+        if self.connector_store.type != "postgresql":
+            raise ValueError("UMBOD_DEPLOYMENT_MODE=cluster requires UMBOD_CONNECTOR_STORE=postgresql")
+        if self.filesystem.content.type != "s3":
+            raise ValueError("UMBOD_DEPLOYMENT_MODE=cluster requires UMBOD_FILESYSTEM_CONTENT_BACKEND=s3")
+        return self
+
+    @model_validator(mode="after")
     def validate_mcp_administrator_hosting(self) -> "AppConfig":
         administrator = self.mcp_administrator
         if (

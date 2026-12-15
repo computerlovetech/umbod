@@ -82,6 +82,29 @@ def test_valid_root_reports_unrelated_port_error_without_disclosing_root_or_bind
 
 
 @pytest.mark.parametrize("service", ["api", "mcp"])
+@pytest.mark.parametrize("backend,required", [
+    ("inmemory", "UMBOD_CONNECTOR_STORE=postgresql"),
+    ("postgresql", "UMBOD_FILESYSTEM_CONTENT_BACKEND=s3"),
+])
+def test_cluster_without_shared_storage_fails_before_binding(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, service: str, backend: str, required: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UMBOD_DEPLOYMENT_MODE", "cluster")
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE", backend)
+    monkeypatch.setenv("UMBOD_CONNECTOR_STORE_POSTGRESQL_DSN", "dbname=umbod")
+    monkeypatch.setenv("UMBOD_FILESYSTEM_CONTENT_BACKEND", "local")
+    monkeypatch.setenv("UMBOD_ROOT_SECRET", "private-cli-validation-test-root")
+    run = Mock()
+    monkeypatch.setattr(f"umbod.cli.{service}.run_{service}_server", run)
+    result = CliRunner().invoke(app, [service, "serve"])
+    assert result.exit_code == 1
+    assert f"requires {required}" in result.stderr
+    assert "private-cli-validation-test-root" not in result.output
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("service", ["api", "mcp"])
 def test_serve_reports_safe_persistence_startup_diagnosis(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, service: str
 ) -> None:

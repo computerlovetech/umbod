@@ -72,6 +72,7 @@ if TYPE_CHECKING:
         create_disabled_analytics_runtime,
         create_sqlite_analytics_runtime,
     )
+    from umbod.infrastructure.persistence.migration_composition import create_database_migrations
     from umbod.infrastructure.persistence.runtime import (
         AppPersistenceRuntime,
         ConfiguredPersistenceRuntimeProvider,
@@ -141,6 +142,7 @@ __all__ = [
     "create_telemetry_app",
     "create_receiver_app_with_registry",
     "install_telemetry_receiver",
+    "create_database_migrations",
     "migrate_local_content",
     "create_log_archive_backfill",
     "create_log_archive_replay",
@@ -198,6 +200,7 @@ _EXPORTS: dict[str, str] = {
     "create_sqlite_analytics_runtime": ".telemetry",
     "AppPersistenceRuntime": ".persistence.runtime",
     "ConfiguredPersistenceRuntimeProvider": ".persistence.runtime",
+    "create_database_migrations": ".persistence.migration_composition",
     "migrate_local_content": ".filesystem.migration",
     "ContentConfig": ".filesystem",
     "InMemoryContentConfig": ".filesystem",

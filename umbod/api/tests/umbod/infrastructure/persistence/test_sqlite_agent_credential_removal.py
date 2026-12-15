@@ -38,6 +38,7 @@ async def test_agent_credential_removal_survives_sqlite_upgrade_and_restart(
         await initial.shutdown()
 
     async with aiosqlite.connect(path) as connection:
+        await connection.execute("DROP TABLE __umbod_migrations")
         await connection.execute("ALTER TABLE agent_credentials DROP COLUMN removed")
         await connection.commit()
 

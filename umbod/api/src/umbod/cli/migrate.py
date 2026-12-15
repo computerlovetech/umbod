@@ -1,15 +1,76 @@
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 from inspect import Parameter, Signature
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from umbod.config import OperatorSettings, S3FilesystemContentConfig, build_app_config
+from umbod.config import OperatorSettings, PersistenceConfig, S3FilesystemContentConfig, build_app_config, load_app_config
 from umbod.core.filesystem import StorageFailure
-from umbod.infrastructure import S3ContentConfig, migrate_local_content
+from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.infrastructure import S3ContentConfig, create_database_migrations, migrate_local_content
 
 app = typer.Typer(help="Offline deployment data migrations.", no_args_is_help=True)
+
+
+@contextmanager
+def _configured_database() -> Iterator[PersistenceConfig]:
+    try:
+        store = load_app_config(".env").connector_store
+    except (ValueError, OSError):
+        typer.echo("Invalid migration configuration. Check the connector store settings.", err=True)
+        raise typer.Exit(code=2) from None
+    if not store.is_durable:
+        typer.echo("Database migrations require persistent SQLite or PostgreSQL storage.", err=True)
+        raise typer.Exit(code=2)
+    try:
+        yield store
+    except (PersistenceStartupError, ValueError, OSError):
+        typer.echo(
+            "Database migration command failed. Check database access, schema and migration history.",
+            err=True,
+        )
+        raise typer.Exit(code=1) from None
+
+
+class DatabaseStatusCommand:
+    __name__ = "database_status"
+    __signature__ = Signature(
+        parameters=[
+            Parameter(
+                "check",
+                Parameter.POSITIONAL_OR_KEYWORD,
+                default=False,
+                annotation=Annotated[bool, typer.Option("--check", help="Exit 3 if any revisions are pending.")],
+            ),
+        ],
+        return_annotation=None,
+    )
+
+    def __call__(self, check: bool) -> None:
+        with _configured_database() as store:
+            status = asyncio.run(create_database_migrations(store).status())
+        typer.echo(f"{store.type}: applied={len(status.applied)} pending={len(status.pending)}")
+        for revision in status.applied:
+            typer.echo(f"applied {revision.version} {revision.name}")
+        for revision in status.pending:
+            typer.echo(f"pending {revision.version} {revision.name}")
+        if check and status.pending:
+            raise typer.Exit(code=3)
+
+
+app.command("status", help="List applied and pending database revisions without making changes.")(DatabaseStatusCommand())
+
+
+@app.command("apply", help="Apply pending database revisions and validate the application schema.")
+def database_apply() -> None:
+    with _configured_database() as store:
+        applied = asyncio.run(create_database_migrations(store).apply())
+    typer.echo(f"{store.type}: applied={len(applied)}")
+    for revision in applied:
+        typer.echo(f"applied {revision.version} {revision.name}")
 
 
 class FilesToS3Command:
