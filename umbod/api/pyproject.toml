@@ -112,7 +112,7 @@ dev = [
 
 [tool.vulture]
 paths = ["src", "tests"]
-min_confidence = 90
+min_confidence = 100
 sort_by_size = true
 ignore_decorators = [
     "@*router.api_route",
