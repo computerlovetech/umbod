@@ -42,7 +42,7 @@ def test_unsaved_discovery_reads_metadata_without_registration_or_inventory_chan
     provider = personal_provider
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
-        before_inventory = {connector["connector_id"] for connector in client.get("/api/admin/connectors/mcp").json()["connectors"]}
+        before_inventory = {connector["connector_id"] for connector in client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"]}
         changed = provider.post("/control", json={"owner": "metadata", "mode": metadata_mode})
         assert changed.status_code == 200
         before = changed.json()
@@ -68,7 +68,7 @@ def test_unsaved_discovery_reads_metadata_without_registration_or_inventory_chan
                 "token_endpoint_auth_methods": methods,
             }
             assert provider.get("/control").json() == before
-            after_inventory = {connector["connector_id"] for connector in client.get("/api/admin/connectors/mcp").json()["connectors"]}
+            after_inventory = {connector["connector_id"] for connector in client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"]}
             assert after_inventory == before_inventory
         finally:
             assert provider.post("/control", json={"owner": "metadata", "mode": "normal"}).status_code == 200
@@ -100,7 +100,7 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
         try:
             before = provider.get("/control").json()
             policy = client.get(policy_url).json()
-            assert client.put(admin + "/publication").status_code == 409
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
             discovered = client.post(setup + "/discovery", json={"expected_revision": client.get(setup).json()["revision"]})
             assert discovered.status_code == 200
             assert discovered.json()["state"]["discovery"]["available_scopes"] == ["read"]
@@ -121,13 +121,13 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
             assert client.get(policy_url).json()["client"] == {"kind": "dynamic_public", "approved_issuers": [ISSUER]}
             required = client.get(setup).json()
             assert required["state"]["status"] == "required"
-            assert client.put(admin + "/publication").status_code == 409
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
             validated = client.post(setup + "/validation", json={"expected_revision": required["revision"]})
             assert validated.status_code == 200
             assert validated.json()["state"]["status"] == "validated"
             assert validated.json()["state"]["result"]["scope_source"] == "not_checked"
             assert validated.json()["state"]["result"]["returned_scopes"] == []
-            assert client.put(admin + "/publication").status_code == 200
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
             patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
             selected = client.get(personal)
             assert selected.status_code == 200
@@ -143,10 +143,10 @@ def test_default_scopes_are_approved_and_validated_before_publication_without_lo
                 "settings": {"requested_scopes": [], "client": {"kind": "dynamic_public"}},
             })
             assert changed.status_code == 200
-            assert client.get(admin).json()["publication_status"] == "unpublished"
+            assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
             assert client.get(personal).status_code == 404
-            assert client.put(admin + "/publication").status_code == 409
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
         finally:
             patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "disabled"}]})
-            assert client.delete(admin + "/publication").status_code == 200
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
             assert client.delete(admin).status_code == 204

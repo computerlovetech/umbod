@@ -126,7 +126,7 @@ async def _build_journey(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtim
     created = await admin.post('/api/admin/connectors/mcp', json={'metadata': {'display_name': 'Deterministic downstream', 'capability_description': 'Look up records', 'public_path': '/mcp/proxies/deterministic-downstream'}, 'configuration': {'endpoint_url': 'https://downstream.example.test/mcp', 'auth_mode': 'static_bearer', 'bearer_token': DOWNSTREAM_TEST_BEARER}})
     assert created.status_code == 201
     connector_id = created.json()['connector_id']
-    published = await admin.put(f'/api/admin/connectors/mcp/{connector_id}/publication')
+    published = await admin.post(f'/api/admin/connectors/downstream_mcp/{connector_id}/publish')
     enabled = await admin.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", TOOL_NAME, "enabled")]})
     assert published.status_code == 200
     assert enabled.status_code == 200

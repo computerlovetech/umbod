@@ -4,21 +4,13 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from umbod_sdk.connectors.models import ConnectorConfigurationCheckResult
 
 from umbod.core.connectors.portable.managed.administration import (
     PortableConnectorRuntimeState,
     PortableRuntimeConflict,
     PortableRuntimeUnavailable,
 )
-from umbod.core.connectors.portable.managed.catalog_models import (
-    ConfigurationFieldRejection,
-    ConfigurationRejection,
-    ManagedConnectorConfiguration,
-)
 from umbod.core.connectors.portable.managed.configuration_schema import (
-    MAX_CONFIGURATION_FIELDS,
-    MAX_CONFIGURATION_VALUE_LENGTH,
     MAX_HTTP_TARGETS,
 )
 from umbod.core.connectors.portable.managed.http_authentication import (
@@ -37,22 +29,15 @@ from umbod.core.connectors.portable.managed.ports import (
 from umbod.core.connectors.portable.managed.revision_application import (
     AppliedPortableRevision, ApplyPortableRevision, RevisionApplyError, RevisionApplyErrorCode,
 )
-from umbod.rest.connectors.schemas import (
-    ConnectorPublicationResponse,
-)
 
 from .dependencies import (
     PortableAdministrationAccess, PortableApplyAuthor, PortableCatalogAccess, PortableDeletionAccess, PortableRevisionApplicationAccess,
     PortableHttpAuthenticationAccess,
     PortableRevisionAuthoringAccess, PortableRevisionReviewAccess, PortableRevisionStatusAccess,
 )
-from .diagnostics import PortableRecheckDiagnostics
 from .models import (
     ActiveRevisionResponse,
     ApplyRevisionInput,
-    ConfigurationInput,
-    ConnectorConfigurationResponse,
-    ConnectorList,
     InspectRevisionInput,
     PORTABLE_HTTP_AUTHENTICATION_INPUT,
     PortableHttpAuthenticationResponse,
@@ -62,23 +47,11 @@ from .models import (
     PutUnauthenticatedPortableHttpInput,
     RevisionReviewResponse,
     RevisionStatusResponse,
-    configuration_response,
     http_authentication_response,
     revision_review_response,
     revision_status_response,
 )
 from .request_body import MAX_AUTHENTICATION_BYTES, RequestTooLarge, decode_json_object, json_object, read_bounded_body
-
-_MAX_REQUEST_BYTES = (
-    MAX_CONFIGURATION_FIELDS * (12 * MAX_CONFIGURATION_VALUE_LENGTH + 320) + 1024
-)
-_CONFIGURATION_BODY = {
-    "requestBody": {
-        "required": True,
-        "content": {"application/json": {"schema": ConfigurationInput.model_json_schema()}},
-    },
-}
-
 
 _REVISION_PAIR_BYTES = 1024
 _REVISION_APPLY_BYTES = _REVISION_PAIR_BYTES + MAX_HTTP_TARGETS * MAX_AUTHENTICATION_BYTES
@@ -184,11 +157,6 @@ router = APIRouter(
     tags=["portable connectors"],
     route_class=PortableCatalogRoute,
 )
-
-
-@router.get("")
-async def list_portable_connectors(catalog: PortableCatalogAccess) -> ConnectorList:
-    return ConnectorList(connectors=await catalog.list_connectors())
 
 
 @router.delete("/{connector_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -313,82 +281,8 @@ async def read_portable_runtime(
     return await administration.runtime_state(_managed_id(connector_id))
 
 
-@router.put("/{connector_id}/publication")
-async def publish_portable_connector(
-    connector_id: str, request: Request, administration: PortableAdministrationAccess,
-) -> ConnectorPublicationResponse:
-    async for chunk in request.stream():
-        if chunk:
-            raise HTTPException(422, detail={"code": "publication_body_not_allowed"})
-    await administration.publish(_managed_id(connector_id))
-    return ConnectorPublicationResponse(connector_id=connector_id, publication_status="published")
-
-
-@router.delete("/{connector_id}/publication")
-async def unpublish_portable_connector(
-    connector_id: str, administration: PortableAdministrationAccess,
-) -> ConnectorPublicationResponse:
-    await administration.unpublish(_managed_id(connector_id))
-    return ConnectorPublicationResponse(connector_id=connector_id, publication_status="unpublished")
-
-
-@router.get("/{connector_id}/configuration")
-async def read_portable_configuration(
-    connector_id: str, catalog: PortableCatalogAccess
-) -> ConnectorConfigurationResponse:
-    managed = await catalog.read_configuration(_managed_id(connector_id))
-    return configuration_response(managed)
-
-
-@router.post("/{connector_id}/configuration/validations", openapi_extra=_CONFIGURATION_BODY)
-async def check_portable_configuration(
-    connector_id: str,
-    request: Request,
-    administration: PortableAdministrationAccess,
-) -> ConnectorConfigurationCheckResult:
-    managed_id = _managed_id(connector_id)
-    body = await _configuration_input(request)
-    checked = await administration.check_configuration(managed_id, body.configuration)
-    if not isinstance(checked, ConnectorConfigurationCheckResult):
-        raise _configuration_rejection(checked)
-    return checked
-
-
-@router.put("/{connector_id}/configuration", openapi_extra=_CONFIGURATION_BODY)
-async def replace_portable_configuration(
-    connector_id: str,
-    catalog: PortableCatalogAccess,
-    request: Request,
-    administration: PortableAdministrationAccess,
-    diagnostics: PortableRecheckDiagnostics,
-) -> ConnectorConfigurationResponse:
-    managed_id = _managed_id(connector_id)
-    body = await _configuration_input(request)
-    updated = await catalog.replace_configuration(managed_id, body.configuration)
-    if not isinstance(updated, ManagedConnectorConfiguration):
-        raise _configuration_rejection(updated)
-    if await administration.recheck_published_configuration(managed_id) == "unavailable":
-        diagnostics.report_unavailable()
-    return configuration_response(updated)
-
-
-def _configuration_rejection(rejection: ConfigurationRejection) -> HTTPException:
-    if isinstance(rejection, ConfigurationFieldRejection):
-        return HTTPException(422, detail={"code": rejection.code, "field": rejection.field_name})
-    return HTTPException(422, detail={"code": "unknown_field"})
-
-
 def _managed_id(connector_id: str) -> UUID:
     try:
         return UUID(connector_id)
     except ValueError:
         raise ManagedConnectorNotFound() from None
-
-
-async def _configuration_input(request: Request) -> ConfigurationInput:
-    try:
-        return ConfigurationInput.model_validate(await json_object(
-            request, _MAX_REQUEST_BYTES, too_large_code="configuration_too_large",
-        ))
-    except ValueError, RecursionError:
-        raise HTTPException(422, detail={"code": "invalid_configuration"}) from None

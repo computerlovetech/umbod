@@ -10,7 +10,8 @@ import { PersonalServersRoute } from '../personal-mcp-servers/http-route';
 import { PersonalServerDiscoveryRoute } from '../personal-mcp-servers/discovery-route';
 import { PersonalOAuthSetupRoute } from '../personal-mcp-servers/setup-route';
 import { ConnectorCapabilitiesRoute } from '../connector-capabilities-api';
-import { ConnectorsApi } from '../connectors-api';
+import type { ConnectorConfiguration } from '../connector-configuration';
+import { ConnectorConfigurationRoute } from '../connector-configuration-api';
 import { DownstreamMcpConnectorsRoute } from '../downstream-mcp-connectors-api';
 import { McpSetupRoute } from '../mcp-setup-api.js';
 import type { McpSetup } from '../mcp-setup.js';
@@ -32,9 +33,15 @@ import { SkillSourcesRoute } from '../skill-sources/http-route';
 import type { SkillSources } from '../skill-sources/port';
 import type { SkillSourceSync } from '../skill-sources/sync-port.js';
 import { browserTransport, type Transport } from './transport';
+import { ConnectorPublicationRoute } from '../connector-publication-api';
+import type { ConnectorPublication } from '../connector-publication';
 
+import type { ConnectorInventory } from '../connector-inventory';
+import { ConnectorInventoryRoute } from '../connector-inventory-api';
 
 export class AdminApi {
+  readonly inventory: ConnectorInventory;
+  readonly publication: ConnectorPublication;
   readonly namespaces: NamespacesRoute;
   readonly filesystemSettings: FilesystemSettingsRoute;
   readonly portableConnectorSettings: PortableConnectorSettingsRoute;
@@ -46,7 +53,7 @@ export class AdminApi {
   readonly personalServerDiscovery: PersonalServerDiscoveryRoute;
   readonly personalOAuthSetup: PersonalOAuthSetupRoute;
   readonly capabilities: ConnectorCapabilitiesRoute;
-  readonly connectors: ConnectorsApi;
+  readonly configuration: ConnectorConfiguration;
   readonly groupPermissions: GroupPermissionsApi;
   readonly instanceConfiguration: HttpInstanceConfigurationRoute;
   readonly downstreamMcpConnectors: DownstreamMcpConnectorsRoute;
@@ -67,15 +74,17 @@ export class AdminApi {
     this.agentTokens = new AgentTokensRoute(transport);
     this.analytics = new AnalyticsRoute(transport);
     this.groups = new GroupsRoute(transport);
-    this.personalServers = new PersonalServersRoute(transport);
+    this.inventory = new ConnectorInventoryRoute(transport);
+    this.personalServers = new PersonalServersRoute(transport, this.inventory);
     this.personalServerDiscovery = new PersonalServerDiscoveryRoute(transport);
     this.personalOAuthSetup = new PersonalOAuthSetupRoute(transport);
+    this.publication = new ConnectorPublicationRoute(transport);
     this.capabilities = new ConnectorCapabilitiesRoute(transport);
-    this.connectors = new ConnectorsApi(transport);
     this.groupPermissions = new GroupPermissionsApi(transport, this.groups);
     this.instanceConfiguration = new HttpInstanceConfigurationRoute(transport);
-    this.downstreamMcpConnectors = new DownstreamMcpConnectorsRoute(transport);
-    this.portableConnectors = new PortableConnectorsRoute(transport, this.capabilities);
+    this.downstreamMcpConnectors = new DownstreamMcpConnectorsRoute(transport, this.inventory);
+    this.configuration = new ConnectorConfigurationRoute(transport, this.downstreamMcpConnectors);
+    this.portableConnectors = new PortableConnectorsRoute(transport, this.configuration.portable, this.capabilities, this.publication, this.inventory);
     this.mcpSetup = new McpSetupRoute(transport);
     this.nativeSetup = new NativeSetupRoute(transport);
     this.httpSetup = new HttpSetupRoute(transport);

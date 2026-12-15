@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'vitest';
+import { inventorySchema } from './connector-inventory';
+import { describe, expect, test, vi } from 'vitest';
 import { type ConnectorApiItem } from './connectors.js';
 import { HttpError, SchemaValidationError } from './infrastructure/transport.js';
 import { summaryFixture } from './personal-mcp-servers/fixtures.test-support.js';
@@ -15,22 +16,21 @@ function nativeConnector(id: string, name: string, status: ConnectorApiItem['pub
   return { id, display_name: name, description: 'Connector', extension: { source: 'built-in' }, publication_status: status, available_actions: [] };
 }
 
-function inventoryApi(overrides: Partial<InventoryApi>): InventoryApi {
-  return {
-    connectors: { connectors: { list: async () => ({ connectors: [] }) } },
-    downstreamMcpConnectors: { list: async () => ({ connectors: [] }) },
-    portableConnectors: { list: async () => ({ connectors: [] }) },
-    ...overrides
-  };
+function inventoryApi(overrides: Record<string, unknown>): InventoryApi {
+  const empty = { status: 'available', connectors: [] };
+  return { inventory: { list: vi.fn(async () => inventorySchema.parse({
+    native: empty, downstream_mcp: empty, portable: empty, ...overrides
+  })) } };
 }
 
 describe('loadUnifiedConnectorInventory', () => {
   test('sorts the mixed inventory and reserves unconfigured native connectors for setup', async (): Promise<void> => {
     const api = inventoryApi({
-      connectors: { connectors: { list: async () => ({ connectors: [nativeConnector('same', 'Zulu', 'published'), nativeConnector('setup', 'Setup', 'unconfigured')] }) } },
-      downstreamMcpConnectors: { list: async () => ({ connectors: [{ ...summaryFixture('same'), display_name: 'Middle', icon_url: 'https://example.com/icon.svg' }] }) }
+      native: { status: 'available', connectors: [nativeConnector('same', 'Zulu', 'published'), nativeConnector('setup', 'Setup', 'unconfigured')] },
+      downstream_mcp: { status: 'available', connectors: [{ ...summaryFixture('same'), display_name: 'Middle', icon_url: 'https://example.com/icon.svg' }] }
     });
     const { inventory, native } = await loadUnifiedConnectorInventory(api);
+    expect(api.inventory.list).toHaveBeenCalledTimes(1);
     expect(inventory).toEqual({
       unifiedRows: [
         { kind: 'mcp', id: 'same', name: 'Middle', status: 'Unpublished', iconDataUrl: 'https://example.com/icon.svg' },
@@ -43,8 +43,8 @@ describe('loadUnifiedConnectorInventory', () => {
 
   test('reports operational failure without losing available rows', async (): Promise<void> => {
     const api = inventoryApi({
-      connectors: { connectors: { list: async () => { throw new HttpError(503, 'Unavailable', {}); } } },
-      downstreamMcpConnectors: { list: async () => ({ connectors: [summaryFixture()] }) }
+      native: { status: 'unavailable' },
+      downstream_mcp: { status: 'available', connectors: [summaryFixture()] }
     });
     const { inventory } = await loadUnifiedConnectorInventory(api);
     expect(inventory.unavailableKinds).toEqual(['native']);
@@ -54,9 +54,9 @@ describe('loadUnifiedConnectorInventory', () => {
 
   test('isolates invalid upstream payloads without losing healthy inventory', async (): Promise<void> => {
     const api = inventoryApi({
-      connectors: { connectors: { list: async () => ({ connectors: [nativeConnector('native', 'Native', 'published')] }) } },
-      portableConnectors: { list: async () => { throw new SyntaxError('Invalid JSON'); } },
-      downstreamMcpConnectors: { list: async () => { throw new SchemaValidationError('inbound', []); } }
+      native: { status: 'available', connectors: [nativeConnector('native', 'Native', 'published')] },
+      portable: { status: 'available', connectors: [{ ...submittedConnector, status: 'active' }] },
+      downstream_mcp: null
     });
     const { inventory } = await loadUnifiedConnectorInventory(api);
     expect(inventory.unavailableKinds).toEqual(['mcp', 'portable']);
@@ -64,7 +64,7 @@ describe('loadUnifiedConnectorInventory', () => {
   });
 
   test('lists a submitted connector before configuration and preserves only supported capabilities in its links', async (): Promise<void> => {
-    const api = inventoryApi({ portableConnectors: { list: async () => ({ connectors: [submittedConnector] }) } });
+    const api = inventoryApi({ portable: { status: 'available', connectors: [submittedConnector] } });
     const { inventory } = await loadUnifiedConnectorInventory(api);
     expect(inventory.unifiedRows).toEqual([{
       kind: 'portable', id: submittedConnector.connector_id, name: submittedConnector.name,
@@ -80,17 +80,22 @@ describe('loadUnifiedConnectorInventory', () => {
 
   test('a portable connector lookup failure leaves the available kinds intact', async (): Promise<void> => {
     const api = inventoryApi({
-      connectors: { connectors: { list: async () => ({ connectors: [nativeConnector('native', 'Native', 'published')] }) } },
-      portableConnectors: { list: async () => { throw new HttpError(503, 'Unavailable', {}); } }
+      native: { status: 'available', connectors: [nativeConnector('native', 'Native', 'published')] },
+      portable: { status: 'unavailable' }
     });
     const { inventory } = await loadUnifiedConnectorInventory(api);
     expect(inventory.unavailableKinds).toEqual(['portable']);
     expect(inventory.unifiedRows.map((row) => row.kind)).toEqual(['native']);
   });
 
+  test.each([new HttpError(503, 'Unavailable', {}), new SchemaValidationError('inbound', []), new SyntaxError()])('handles collection failure %s', async (error): Promise<void> => {
+    const { inventory } = await loadUnifiedConnectorInventory({ inventory: { list: async () => { throw error; } } });
+    expect(inventory.unavailableKinds).toEqual(['native', 'mcp', 'portable']);
+  });
+
   test('propagates unexpected inventory errors', async (): Promise<void> => {
     const error = new Error('Unexpected');
-    const api = inventoryApi({ downstreamMcpConnectors: { list: async () => { throw error; } } });
+    const api = { inventory: { list: async (): Promise<never> => { throw error; } } };
     await expect(loadUnifiedConnectorInventory(api)).rejects.toBe(error);
   });
 });

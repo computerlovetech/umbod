@@ -8,6 +8,7 @@ from umbod.core.administrator.connector_configuration.models import (
     AdministratorPrincipal, CapabilityState, InvocationPolicyState,
 )
 from umbod.core.administrator.models import PortableReference
+from umbod.core.administrator.publication import ConnectorPublication
 from umbod.core.connectors.portable.managed.activation import set_tool_activations
 from umbod.core.connectors.portable.managed.administration import (
     ManagedPortableAdministration, PortableRuntimeConflict, PortableRuntimeUnavailable,
@@ -86,10 +87,7 @@ class PortableOperations:
         self, principal: AdministratorPrincipal, connector: PortableReference, publication_state: PublishState,
     ) -> PortableState:
         async with self._open(principal, connector) as (administration, identifier):
-            if publication_state == "published":
-                await administration.publish(identifier)
-            else:
-                await administration.unpublish(identifier)
+            await ConnectorPublication(administration, identifier).apply(publication_state)
             return await _state(administration, identifier, connector)
 
 

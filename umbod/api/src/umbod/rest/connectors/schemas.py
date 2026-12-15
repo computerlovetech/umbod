@@ -5,7 +5,6 @@ from pydantic import Field
 from umbod.core.capabilities.descriptions import CapabilityDescription
 from umbod.proxies import Model
 
-ConnectorPublicationStatus = Literal["unconfigured", "draft", "published", "unpublished"]
 ConnectorInvocationMode = Literal["direct", "ask"]
 
 

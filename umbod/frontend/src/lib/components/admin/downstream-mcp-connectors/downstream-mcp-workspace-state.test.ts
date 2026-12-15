@@ -1,3 +1,4 @@
+import { publicationChange } from '#lib/admin/connector-publication.test-support.js';
 import { DownstreamMcpMutationState } from './downstream-mcp-mutation-state.svelte';
 import { AuthenticationRequiredError, HttpError, NetworkError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { policyFixture, serverFixture, summaryFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
@@ -28,23 +29,24 @@ function createBundle(id: string, toolName = `${id}-tool`): Extract<DownstreamMc
 const sharedRows = ['a', 'b', 'orders'].map((connector_id) => ({ connector_id, authorization_mode: 'shared' as const }));
 
 describe('common MCP mutations through the generic administration port', () => {
-  function operations(): { api: { publish: ReturnType<typeof vi.fn>; unpublish: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn> }; state: DownstreamMcpMutationState; navigate: ReturnType<typeof vi.fn> } {
-    const api = { publish: vi.fn(async () => ({ connector_id: 'personal', publication_status: 'published' as const })), unpublish: vi.fn(async () => ({ connector_id: 'personal', publication_status: 'unpublished' as const })), delete: vi.fn(async () => {}), list: vi.fn(async () => ({ connectors: [summaryFixture('remaining')] })) };
+  function operations(): { api: { change: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; list: ReturnType<typeof vi.fn> }; state: DownstreamMcpMutationState; navigate: ReturnType<typeof vi.fn> } {
+    const api = { change: publicationChange(), delete: vi.fn(async () => {}), list: vi.fn(async () => ({ status: 'available' as const, connectors: [summaryFixture('remaining')] })) };
     const navigate = vi.fn();
-    return { api, state: new DownstreamMcpMutationState(api, navigate), navigate };
+    return { api, state: new DownstreamMcpMutationState({ downstreamMcpConnectors: api, publication: api, inventory: { listKind: api.list } }, navigate), navigate };
   }
   test.each(['publish', 'unpublish', 'delete'] as const)('%s is confirmed once, then selects the correct authoritative definition', async (action) => {
     const { api, state, navigate } = operations();
     state.request(action, 'personal', 'Personal');
-    expect(api[action]).not.toHaveBeenCalled();
+    expect(api.delete).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     await state.confirm();
     await state.confirm();
-    expect(api[action]).toHaveBeenCalledTimes(1);
-    expect(api[action]).toHaveBeenCalledWith('personal');
     if (action === 'delete') {
+      expect(api.delete).toHaveBeenCalledExactlyOnceWith('personal');
       expect(navigate).toHaveBeenCalledWith('remaining');
       expect(state.locked).toBe(true);
     } else {
+      expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'personal', action);
       expect(navigate).not.toHaveBeenCalled();
       expect(api.list).not.toHaveBeenCalled();
       expect(state.publicationStatuses.get('personal')).toBe(action === 'publish' ? 'published' : 'unpublished');
@@ -92,12 +94,12 @@ describe('common MCP mutations through the generic administration port', () => {
     expect(state.pending).toBeNull();
     state.request('publish', 'personal', 'Personal');
     await state.confirm();
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
   });
   test.each(['authentication', 'disposal'] as const)('%s fences late publication status updates', async (reason): Promise<void> => {
     const { api, state, navigate } = operations();
     const pending = deferred<{ connector_id: string; publication_status: 'published' }>();
-    api.publish.mockReturnValueOnce(pending.promise);
+    api.change.mockReturnValueOnce(pending.promise);
     state.request('publish', 'personal', 'Personal');
     const operation = state.confirm();
     if (reason === 'authentication') state.loseAccess();
@@ -112,7 +114,7 @@ describe('common MCP mutations through the generic administration port', () => {
   });
   test('authentication rejection prevents reload or mutation replay', async () => {
     const { api, state, navigate } = operations();
-    api.publish.mockRejectedValueOnce(new AuthenticationRequiredError());
+    api.change.mockRejectedValueOnce(new AuthenticationRequiredError());
     state.request('publish', 'personal', 'Personal');
     await state.confirm();
     state.reload();
@@ -120,7 +122,7 @@ describe('common MCP mutations through the generic administration port', () => {
     await state.confirm();
     expect(state.authenticationLost).toBe(true);
     expect(navigate).not.toHaveBeenCalled();
-    expect(api.publish).toHaveBeenCalledTimes(1);
+    expect(api.change).toHaveBeenCalledTimes(1);
   });
   test('registration and policy lock sources aggregate independently', () => {
     const { state } = operations();
@@ -139,7 +141,7 @@ describe('common MCP mutations through the generic administration port', () => {
     state.setFormLocked(true);
     state.request('publish', 'personal', 'Personal');
     expect(state.pending).toBeNull();
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     state.setFormLocked(false);
     state.request('publish', 'personal', 'Personal');
     expect(state.pending?.id).toBe('personal');

@@ -6,6 +6,7 @@ from fastmcp.client.client import CallToolResult
 
 _SETTINGS = "/api/admin/system-settings/portable-connectors"
 _CATALOG = "/api/admin/connectors/portable"
+_INVENTORY = "/api/admin/connectors/inventory?kind=portable"
 _CREATE = "portable_connector_create_draft"
 _LIST = "portable_connector_list_drafts"
 _READ = "portable_connector_read_draft"

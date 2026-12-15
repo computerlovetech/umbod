@@ -29,7 +29,7 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
             assert created.json()["credential_configured"] is False
             assert created.json()["health"]["status"] == "unknown"
             assert client.get(personal_url).status_code == 404
-            publication = client.put(admin_url + "/publication")
+            publication = client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish")
             assert publication.status_code == 409
             assert publication.json()["detail"]["code"] == "personal_oauth_setup_required"
             rejected = request_connector_grant_patch(client, "admin", {"connectors": [{
@@ -39,10 +39,10 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
             assert rejected.json() == {"detail": {"code": "connector_not_found"}}
             assert client.get(personal_url).status_code == 404
             assert client.put(personal_url + "/enablement", json={"enabled": True}).status_code == 404
-            assert client.get(admin_url).json()["publication_status"] == "unpublished"
+            assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
         finally:
             patch_connector_grants(client, "admin", {"connectors": [{
                 "connector_id": connector_id, "permission_status": "disabled",
             }]})
-            client.delete(admin_url + "/publication")
+            client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish")
             client.delete(admin_url)

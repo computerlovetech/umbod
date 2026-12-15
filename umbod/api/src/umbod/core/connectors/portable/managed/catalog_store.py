@@ -101,6 +101,23 @@ class DatabaseManagedConnectorCatalogStore:
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, _InvalidManagedCatalogRow):
             raise ManagedCatalogUnavailable() from None
 
+    async def read_summary(self, connector_id: UUID) -> ManagedConnectorSummary:
+        try:
+            async with self._database.read_session() as session:
+                row = await session.find_one(
+                    MANAGED_CONNECTOR_TABLE,
+                    Query(Equals(CONNECTOR_ID, str(connector_id)), MANAGED_CATALOG_PROJECTION, Unordered()),
+                )
+                if row is None:
+                    raise ManagedConnectorNotFound()
+                configured = await session.find_one(
+                    MANAGED_CONFIGURATION_TABLE,
+                    Query(Equals(CONFIGURATION_CONNECTOR_ID, str(connector_id)), MANAGED_CONFIGURATION_KEY_PROJECTION, Unordered()),
+                )
+                return _summary(row, configured is not None)
+        except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, _InvalidManagedCatalogRow):
+            raise ManagedCatalogUnavailable() from None
+
     async def list_permission_targets(self) -> tuple[ManagedPermissionTarget, ...]:
         try:
             async with self._database.read_session() as session:

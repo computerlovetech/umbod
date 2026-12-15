@@ -4,10 +4,9 @@ import { matchedPathname } from '#lib/workspace/navigation.js';
 import { connectorCapabilities } from './connector-capabilities.js';
 import { mapConnectorApiItem, type ConnectorListItem } from './connectors.js';
 import type { DownstreamMcpConnectorSummary } from './downstream-mcp-connectors.js';
-import type { AdminApi } from './infrastructure/admin-api.js';
+import type { ConnectorInventory, Inventory } from './connector-inventory.js';
 import { isOperationalError, SchemaValidationError } from './infrastructure/transport.js';
 import type { PortableConnectorSummary } from './portable-connectors/domain/schemas.js';
-import type { PortableConnectors } from './portable-connectors/port.js';
 
 export type ExistingSetupKind = 'native' | 'mcp';
 export type UnifiedConnectorKind = ExistingSetupKind | 'portable';
@@ -72,26 +71,15 @@ export type UnifiedConnectorInventory = {
   nativeAvailable: boolean;
 };
 
-type InventoryApi = {
-  connectors: { connectors: Pick<AdminApi['connectors']['connectors'], 'list'> };
-  downstreamMcpConnectors: Pick<AdminApi['downstreamMcpConnectors'], 'list'>;
-  portableConnectors: Pick<PortableConnectors, 'list'>;
-};
+type InventoryApi = { inventory: Pick<ConnectorInventory, 'list'> };
 
-type ConnectorInventory<Item> =
-  | { status: 'available'; connectors: Item[] }
-  | { status: 'failed'; connectors: [] };
-
-function isInventoryResponseFailure(error: unknown): boolean {
-  return isOperationalError(error) || error instanceof SyntaxError || (error instanceof SchemaValidationError && error.direction === 'inbound');
-}
-
-async function readInventory<Item>(load: () => Promise<Item[]>): Promise<ConnectorInventory<Item>> {
+async function readInventory(api: InventoryApi): Promise<Inventory> {
   try {
-    return { status: 'available', connectors: await load() };
+    return await api.inventory.list();
   } catch (error) {
-    if (!isInventoryResponseFailure(error)) throw error;
-    return { status: 'failed', connectors: [] };
+    if (!isOperationalError(error) && !(error instanceof SyntaxError) && !(error instanceof SchemaValidationError && error.direction === 'inbound')) throw error;
+    const unavailable = { status: 'unavailable' } as const;
+    return { native: unavailable, downstream_mcp: unavailable, portable: unavailable };
   }
 }
 
@@ -100,25 +88,27 @@ function compareConnectorNames(left: { name: string }, right: { name: string }):
 }
 
 export async function loadUnifiedConnectorInventory(api: InventoryApi): Promise<{
-  native: ConnectorInventory<ConnectorListItem>;
-  mcp: ConnectorInventory<DownstreamMcpConnectorSummary>;
+  native: { status: 'available' | 'unavailable'; connectors: ConnectorListItem[] };
+  mcp: { connectors: DownstreamMcpConnectorSummary[] };
   inventory: UnifiedConnectorInventory;
 }> {
-  const [native, mcp, portable] = await Promise.all([
-    readInventory(async () => (await api.connectors.connectors.list()).connectors.map(mapConnectorApiItem)),
-    readInventory(async () => (await api.downstreamMcpConnectors.list()).connectors),
-    readInventory(async () => (await api.portableConnectors.list()).connectors)
-  ]);
+  const { native, downstream_mcp: mcp, portable } = await readInventory(api);
   const unavailableKinds: UnifiedConnectorKind[] = [];
-  if (native.status === 'failed') unavailableKinds.push('native');
-  if (mcp.status === 'failed') unavailableKinds.push('mcp');
-  if (portable.status === 'failed') unavailableKinds.push('portable');
+  if (native.status === 'unavailable') unavailableKinds.push('native');
+  if (mcp.status === 'unavailable') unavailableKinds.push('mcp');
+  if (portable.status === 'unavailable') unavailableKinds.push('portable');
+  const nativeConnectors = native.status === 'available' ? native.connectors.map(mapConnectorApiItem) : [];
+  const mcpConnectors = mcp.status === 'available' ? mcp.connectors : [];
   const unifiedRows = [
-    ...native.connectors.filter((connector) => connector.isConfigured).map(nativeRow),
-    ...mcp.connectors.map(mcpRow),
-    ...portable.connectors.map(portableRow)
+    ...nativeConnectors.filter((connector) => connector.isConfigured).map(nativeRow),
+    ...mcpConnectors.map(mcpRow),
+    ...(portable.status === 'available' ? portable.connectors.map(portableRow) : [])
   ].sort(compareConnectorNames);
-  return { native, mcp, inventory: { unifiedRows, unavailableKinds, nativeAvailable: native.connectors.some((connector) => !connector.isConfigured) } };
+  return {
+    native: { status: native.status, connectors: nativeConnectors },
+    mcp: { connectors: mcpConnectors },
+    inventory: { unifiedRows, unavailableKinds, nativeAvailable: nativeConnectors.some((connector) => !connector.isConfigured) }
+  };
 }
 
 export function portableRow({ connector_id, name, description, configured }: PortableConnectorSummary): PortableConnectorRow {

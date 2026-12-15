@@ -36,10 +36,10 @@ def test_deployment_file_exposes_only_declared_installed_connectors_in_order(
 
     client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=_installed_connectors()))
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert [connector["id"] for connector in response.json()["connectors"]] == [
+    assert [connector["id"] for connector in response.json()["native"]["connectors"]] == [
         "slack-read-only",
         "postgresql",
     ]
@@ -57,10 +57,10 @@ def test_deployment_available_connector_uses_installed_plugin_metadata(
 
     client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=_installed_connectors()))
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert response.json()["connectors"] == [
+    assert response.json()["native"]["connectors"] == [
         {
             "id": "slack-read-only",
             "display_name": "Slack Read Only",
@@ -81,10 +81,10 @@ def test_empty_deployment_file_exposes_no_connectors(
 
     client = TestClient(create_app(settings=in_memory_app_settings(), connector_registrations=_installed_connectors()))
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert response.json() == {"connectors": []}
+    assert response.json() == {"native": {"status": "available", "connectors": []}}
 
 
 def test_missing_deployment_file_environment_variable_fails_startup(

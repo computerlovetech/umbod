@@ -29,7 +29,7 @@ def publish(api: httpx.Client) -> str:
     setup = admin + '/personal-oauth/setup'
     revision = api.get(setup).raise_for_status().json()['revision']
     api.post(setup + '/validation', json={'expected_revision': revision}).raise_for_status()
-    api.put(admin + '/publication').raise_for_status()
+    api.post(f'/api/admin/connectors/downstream_mcp/{connector}/publish').raise_for_status()
     api.post('/api/admin/groups', json={'group_id': 'admin'}).raise_for_status()
     grants = '/api/admin/permissions/group-grants?group_id=admin'
     instance = api.get(grants).raise_for_status().headers['Group-Instance']

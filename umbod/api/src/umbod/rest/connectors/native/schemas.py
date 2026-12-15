@@ -7,28 +7,6 @@ from umbod.core.connectors.native.models import (
     NonEmptyString,
 )
 from umbod.proxies import Model
-from umbod.rest.connectors.schemas import (
-    ConnectorPublicationResponse,
-    ConnectorPublicationStatus,
-)
-
-
-class ConnectorListExtensionResponse(Model):
-    source: Literal["built-in", "user-supplied"]
-
-
-class ConnectorListItemResponse(Model):
-    id: NonEmptyString
-    display_name: NonEmptyString
-    description: NonEmptyString
-    icon_data_url: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    extension: ConnectorListExtensionResponse
-    publication_status: ConnectorPublicationStatus
-    available_actions: list[Literal["configure", "publish", "unpublish"]]
-
-
-class ConnectorListResponse(Model):
-    connectors: list[ConnectorListItemResponse]
 
 
 class ConnectorConfigurationConnectorSummary(Model):
@@ -49,7 +27,7 @@ class ConnectorConfigurationPageResponse(Model):
 class ConnectorConfigurationSaveRequest(Model):
     model_config = ConfigDict(extra="forbid")
 
-    configuration: dict[str, Any] = Field(default_factory=dict)
+    configuration: dict[str, Any] = Field(default_factory=dict, repr=False)
 
 
 class ConnectorConfigurationSaveResponse(Model):
@@ -64,8 +42,4 @@ __all__ = [
     "ConnectorConfigurationSaveRequest",
     "ConnectorConfigurationSaveResponse",
     "ConnectorConfigurationSchemaResponse",
-    "ConnectorListExtensionResponse",
-    "ConnectorListItemResponse",
-    "ConnectorListResponse",
-    "ConnectorPublicationResponse",
 ]

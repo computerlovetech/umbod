@@ -33,9 +33,9 @@ def seed_signed_group_mappings(api_base_url: str) -> None:
 
 def main() -> None:
     api_base_url = os.environ["UMBOD_TEST_API_BASE_URL"]
-    connector_url = f"{api_base_url}/api/admin/connectors/catalog/test"
+    connector_url = f"{api_base_url}/api/admin/connectors/native/test"
     put_json(f"{connector_url}/configuration", b'{"configuration":{"instance_name":"Kind"}}')
-    put_json(f"{connector_url}/publication", b"{}")
+    send_json(f"{api_base_url}/api/admin/connectors/native/test/publish", b"", "POST")
     send_json(
         f"{api_base_url}/api/admin/connectors/native/test/capabilities?include=tools",
         b'{"operations":[{"operation":"set_capability_activation","capability_kind":"tool",'

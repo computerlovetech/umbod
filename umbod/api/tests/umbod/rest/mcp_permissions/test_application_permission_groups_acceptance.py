@@ -439,7 +439,7 @@ def _create_client(
 
 def _provision_assignable_test_connector(client: TestClient) -> None:
     client.put(
-        "/api/admin/connectors/catalog/test/configuration",
+        "/api/admin/connectors/native/test/configuration",
         json={
             "configuration": {
                 "instance_name": "Demo",
@@ -448,7 +448,7 @@ def _provision_assignable_test_connector(client: TestClient) -> None:
             }
         },
     )
-    client.put("/api/admin/connectors/catalog/test/publication")
+    client.post("/api/admin/connectors/native/test/publish")
     client.patch(
         "/api/admin/connectors/native/test/capabilities?include=tools",
         json={"operations": [activate("tool", "echo", "enabled")]},

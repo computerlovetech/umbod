@@ -398,7 +398,7 @@ def test_apply_success_and_stale_retry_use_sanitized_contract(admin_client: tupl
     retry = client.post(_endpoint(command), json=_body(command), headers=headers)
     assert retry.status_code == 409
     assert retry.json() == {"detail": {"code": "portable_active_revision_changed"}}
-    assert client.delete(f"/api/admin/connectors/portable/{command.connector_id}/publication", headers=headers).status_code == 200
+    assert client.post(f"/api/admin/connectors/portable/{command.connector_id}/unpublish", headers=headers).status_code == 200
     unpublished = client.get(_revision_endpoint(command), headers=headers)
     assert unpublished.status_code == 200
     assert unpublished.json() == {"active_revision_id": str(command.candidate_revision_id)}
@@ -432,7 +432,7 @@ def test_status_uses_metadata_even_when_validator_cannot_open(
     assert enabled.headers["Cache-Control"] == "no-store"
     assert enabled.json() == {**expected, "candidate_revision_id": str(command.candidate_revision_id), "authoring_enabled": True}
 
-    assert client.delete(f"/api/admin/connectors/portable/{command.connector_id}/publication", headers=headers).status_code == 200
+    assert client.post(f"/api/admin/connectors/portable/{command.connector_id}/unpublish", headers=headers).status_code == 200
     unpublished = client.get(endpoint, headers=headers)
     assert unpublished.status_code == 200
     assert unpublished.json() == {**expected, "published": False, "authoring_enabled": True}
@@ -635,7 +635,7 @@ def test_inspect_rejection_uses_sanitized_error_envelope(
     body = _body(command)
     match case:
         case "unpublished":
-            assert client.delete(f"/api/admin/connectors/portable/{command.connector_id}/publication", headers=headers).status_code == 200
+            assert client.post(f"/api/admin/connectors/portable/{command.connector_id}/unpublish", headers=headers).status_code == 200
         case "stale":
             assert client.post(_endpoint(command), json=body, headers=headers).status_code == 200
         case "same":

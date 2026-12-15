@@ -5,7 +5,7 @@ import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js'
 import { portableRow, type PortableConnectorRow } from '#lib/admin/unified-connectors.js';
 import { portableAccessFailure, portableEligibilityMessage } from './portable-runtime-feedback.js';
 
-type ConfigurationApi = Pick<PortableConnectors, 'getConfiguration' | 'replaceConfiguration' | 'checkConfiguration'>;
+type ConfigurationApi = PortableConnectors['configuration'];
 type CheckState =
   | { status: 'idle' | 'checking' }
   | { status: 'rejected'; message: string | undefined; fieldMessages: Readonly<Record<string, string>> }
@@ -120,7 +120,7 @@ export class PortableConfigurationState {
     this.#request = request;
     this.#configuration = { status: 'loading' };
     try {
-      const detail = await this.api.getConfiguration(this.#connector.id, request.signal);
+      const detail = await this.api.get(this.#connector.id, request.signal);
       if (!request.signal.aborted) this.#accept(detail, 'idle');
     } catch {
       if (!request.signal.aborted) this.#configuration = { status: 'load-error' };
@@ -139,7 +139,7 @@ export class PortableConfigurationState {
     this.#checkRequest = request;
     this.#check = { status: 'checking' };
     try {
-      const result = await this.api.checkConfiguration(this.#connector.id, input, request.signal);
+      const result = await this.api.validate(this.#connector.id, input, request.signal);
       if (request.signal.aborted || draft !== this.#draft) return false;
       if (!result.valid) {
         const messages = result.field_messages;
@@ -177,7 +177,7 @@ export class PortableConfigurationState {
     this.#request = request;
     this.#configuration = { ...current, save: 'saving' };
     try {
-      const detail = await this.api.replaceConfiguration(this.#connector.id, input, request.signal);
+      const detail = await this.api.replace(this.#connector.id, input, request.signal);
       if (request.signal.aborted) return false;
       this.#accept(detail, 'saved');
       return true;

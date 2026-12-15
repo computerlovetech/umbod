@@ -40,7 +40,7 @@ def personal_clients(
         try:
             before = checked(fixture.get("/control"))
             validate_setup(alice, connector_id)
-            checked(alice.put(admin + "/publication"))
+            checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
             grant(alice, connector_id, "enabled", connector=True)
             for client in (alice, bob):
                 checked(client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}))
@@ -51,7 +51,7 @@ def personal_clients(
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
                 "capabilities": tool_grants(connector_id, "disabled"),
             })
-            checked(alice.delete(admin + "/publication"))
+            checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish"))
             checked(alice.delete(admin), 204)
 
 
@@ -564,15 +564,15 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             settings["requested_scopes"] = ["read"]
             checked(alice.put(policy_url, json={"expected_revision": rotated["revision"], "settings": settings}))
             validate_setup(alice, connector_id)
-            checked(alice.put(f"/api/admin/connectors/mcp/{connector_id}/publication"))
+            checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
             authorize(bob, fixture, connector_id, "bob")
             discover(bob, connector_id)
             assert await find_tool(b, "echo_owner") == name
             await owner_result(b, name, "bob")
-            checked(alice.delete(f"/api/admin/connectors/mcp/{connector_id}/publication"))
+            checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish"))
             await denied(b, name, fixture)
             await wait_until_tool_hidden(b, name)
-            checked(alice.put(f"/api/admin/connectors/mcp/{connector_id}/publication"))
+            checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
             assert await find_tool(b, "echo_owner") == name
             await owner_result(b, name, "bob")
         for token in (None, "invalid-user"):

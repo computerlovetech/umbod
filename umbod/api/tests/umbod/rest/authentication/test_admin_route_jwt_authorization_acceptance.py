@@ -46,7 +46,7 @@ class FastApiAdminApiBoundary:
         headers = {}
         if request is not None and request.token is not None:
             headers[request.header_name or self.configured_header_name] = request.token
-        response = self.client.get("/api/admin/connectors/catalog/slack/configuration", headers=headers)
+        response = self.client.get("/api/admin/connectors/native/slack/configuration", headers=headers)
         return response.status_code
 
     def get_system_health(self) -> int:

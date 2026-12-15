@@ -32,10 +32,10 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
 def test_connector_list_shows_unconfigured_status_and_no_publication_actions(
     client: TestClient,
 ) -> None:
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert set(response.json()["connectors"][0]) == {
+    assert set(response.json()["native"]["connectors"][0]) == {
         "id",
         "display_name",
         "description",
@@ -43,7 +43,8 @@ def test_connector_list_shows_unconfigured_status_and_no_publication_actions(
         "publication_status",
         "available_actions",
     }
-    assert response.json() == {
+    assert response.json()["native"] == {
+        "status": "available",
         "connectors": [
             {
                 "id": "test",
@@ -95,9 +96,40 @@ def test_capability_description_override_changes_emit_sanitized_durable_events(
     assert "operation_name" not in serialized_events
 
 
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_native_publication_resource_is_retired(client: TestClient, method: str) -> None:
+    assert client.request(method, "/api/admin/connectors/catalog/test/publication").status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["catalog", "mcp", "unknown"])
+def test_publication_rejects_invalid_connector_kinds(client: TestClient, kind: str) -> None:
+    response = client.post(f"/api/admin/connectors/{kind}/test/publish")
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_publication_request"}}
+
+
+@pytest.mark.parametrize("action", ["publish", "unpublish"])
+def test_native_publication_rejects_nonempty_bodies_without_changing_status(client: TestClient, action: str) -> None:
+    configured = client.put(
+        "/api/admin/connectors/native/test/configuration",
+        json={"configuration": {"instance_name": "Demo", "api_key": "test-key", "default_response": "Hello"}},
+    )
+    assert configured.status_code == 200
+    if action == "unpublish":
+        assert client.post("/api/admin/connectors/native/test/publish").status_code == 200
+
+    response = client.post(f"/api/admin/connectors/native/test/{action}", json={})
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "publication_body_not_allowed"}}
+    connector = client.get("/api/admin/connectors/inventory?kind=native").json()["native"]["connectors"][0]
+    assert connector["publication_status"] == ("draft" if action == "publish" else "published")
+
+
 def test_admin_saves_valid_configuration_as_draft_and_can_publish_it(client: TestClient) -> None:
     configuration_response = client.put(
-        "/api/admin/connectors/catalog/test/configuration",
+        "/api/admin/connectors/native/test/configuration",
         json={
             "configuration": {
                 "instance_name": "Demo",
@@ -107,9 +139,9 @@ def test_admin_saves_valid_configuration_as_draft_and_can_publish_it(client: Tes
         },
     )
 
-    list_response = client.get("/api/admin/connectors/catalog")
-    publish_response = client.put("/api/admin/connectors/catalog/test/publication")
-    published_list_response = client.get("/api/admin/connectors/catalog")
+    list_response = client.get("/api/admin/connectors/inventory?kind=native")
+    publish_response = client.post("/api/admin/connectors/native/test/publish")
+    published_list_response = client.get("/api/admin/connectors/inventory?kind=native")
     system_events_response = client.get("/system/events?after_sequence=0&limit=100")
     publication_system_events_response = client.get(
         "/system/events?after_sequence=0&limit=100&event_type=connector.publication.changed"
@@ -120,15 +152,15 @@ def test_admin_saves_valid_configuration_as_draft_and_can_publish_it(client: Tes
 
     assert configuration_response.status_code == 200
     assert list_response.status_code == 200
-    assert list_response.json()["connectors"][0]["publication_status"] == "draft"
-    assert list_response.json()["connectors"][0]["available_actions"] == ["configure", "publish"]
+    assert list_response.json()["native"]["connectors"][0]["publication_status"] == "draft"
+    assert list_response.json()["native"]["connectors"][0]["available_actions"] == ["configure", "publish"]
     assert publish_response.status_code == 200
     assert publish_response.json() == {
         "connector_id": "test",
         "publication_status": "published",
     }
-    assert published_list_response.json()["connectors"][0]["publication_status"] == "published"
-    assert published_list_response.json()["connectors"][0]["available_actions"] == [
+    assert published_list_response.json()["native"]["connectors"][0]["publication_status"] == "published"
+    assert published_list_response.json()["native"]["connectors"][0]["available_actions"] == [
         "configure",
         "unpublish",
     ]
@@ -157,7 +189,7 @@ def test_admin_unpublishes_connector_and_keeps_configuration_for_later_publishin
     client: TestClient,
 ) -> None:
     client.put(
-        "/api/admin/connectors/catalog/test/configuration",
+        "/api/admin/connectors/native/test/configuration",
         json={
             "configuration": {
                 "instance_name": "Demo",
@@ -166,11 +198,11 @@ def test_admin_unpublishes_connector_and_keeps_configuration_for_later_publishin
             }
         },
     )
-    client.put("/api/admin/connectors/catalog/test/publication")
+    client.post("/api/admin/connectors/native/test/publish")
 
-    unpublish_response = client.delete("/api/admin/connectors/catalog/test/publication")
-    list_response = client.get("/api/admin/connectors/catalog")
-    configuration_response = client.get("/api/admin/connectors/catalog/test/configuration")
+    unpublish_response = client.post("/api/admin/connectors/native/test/unpublish")
+    list_response = client.get("/api/admin/connectors/inventory?kind=native")
+    configuration_response = client.get("/api/admin/connectors/native/test/configuration")
     publication_events_response = client.get(
         "/system/events?after_sequence=2&limit=100&event_type=connector.publication.changed"
     )
@@ -180,8 +212,8 @@ def test_admin_unpublishes_connector_and_keeps_configuration_for_later_publishin
         "connector_id": "test",
         "publication_status": "unpublished",
     }
-    assert list_response.json()["connectors"][0]["publication_status"] == "unpublished"
-    assert list_response.json()["connectors"][0]["available_actions"] == ["configure", "publish"]
+    assert list_response.json()["native"]["connectors"][0]["publication_status"] == "unpublished"
+    assert list_response.json()["native"]["connectors"][0]["available_actions"] == ["configure", "publish"]
     assert configuration_response.json()["configuration"] == {
         "instance_name": "Demo",
         "api_key": "**********",
@@ -200,7 +232,7 @@ def test_publish_is_blocked_when_saved_configuration_fails_connector_check(
     client: TestClient,
 ) -> None:
     client.put(
-        "/api/admin/connectors/catalog/test/configuration",
+        "/api/admin/connectors/native/test/configuration",
         json={
             "configuration": {
                 "instance_name": "Demo",
@@ -210,8 +242,8 @@ def test_publish_is_blocked_when_saved_configuration_fails_connector_check(
         },
     )
 
-    publish_response = client.put("/api/admin/connectors/catalog/test/publication")
-    list_response = client.get("/api/admin/connectors/catalog")
+    publish_response = client.post("/api/admin/connectors/native/test/publish")
+    list_response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert publish_response.status_code == 422
     assert publish_response.json() == {
@@ -219,4 +251,4 @@ def test_publish_is_blocked_when_saved_configuration_fails_connector_check(
         "message": 'Test Connector API key must be "test-key" before publishing.',
         "field_messages": {"api_key": 'Use "test-key" for the local Test Connector.'},
     }
-    assert list_response.json()["connectors"][0]["publication_status"] == "draft"
+    assert list_response.json()["native"]["connectors"][0]["publication_status"] == "draft"

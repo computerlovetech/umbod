@@ -1,5 +1,10 @@
+from typing import Literal
+
 from umbod.core.administrator.connector_configuration.models import ConnectorReference
-from umbod.core.connectors.downstream_mcp.models import uses_personal_oauth
+from umbod.core.connectors.downstream_mcp.models import (
+    ConnectorDefinition,
+    uses_personal_oauth,
+)
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionReader
 from umbod.core.connectors.native.registry import (
     ConnectorDefinitionFilter,
@@ -10,6 +15,10 @@ from umbod.core.identity.portable import portable_permission_id
 from umbod.core.publishing import ConnectorPublicationReader, PublishState
 
 from .models import ConnectorInventoryEntry, PortableReference
+
+
+def downstream_authorization_mode(definition: ConnectorDefinition) -> Literal["personal", "shared"]:
+    return "personal" if uses_personal_oauth(definition) else "shared"
 
 
 class CatalogConnectorInventory:
@@ -69,9 +78,7 @@ class CatalogConnectorInventory:
                 ),
                 display_name=item.display_name,
                 publication_state=await self._publication_state(item.connector_id),
-                authorization_mode="personal"
-                if uses_personal_oauth(item)
-                else "shared",
+                authorization_mode=downstream_authorization_mode(item),
             )
             for item in definitions.definitions
         ]

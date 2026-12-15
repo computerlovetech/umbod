@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import type { Capabilities } from './capability-contract';
 import { capabilityDescriptionOverrideSchema } from './capability-descriptions';
-import { connectorPublicationResponseSchema } from './connectors';
 
 export const downstreamMcpPublicPathPrefix = '/mcp/proxies/';
 const reservedProxySlugs = new Set(['mcp', 'proxies', 'oauth', 'health', 'assets', '.well-known']);
@@ -42,7 +41,7 @@ export const downstreamMcpConnectorSchema = z.object({
   publication_status: z.enum(['published', 'unpublished']),
   health: downstreamMcpHealthSchema
 }).strict();
-const downstreamMcpConnectorSummarySchema = z.object({
+export const downstreamMcpConnectorSummarySchema = z.object({
   connector_id: z.string().min(1),
   display_name: z.string().min(1),
   icon_url: z.string(),
@@ -50,9 +49,6 @@ const downstreamMcpConnectorSummarySchema = z.object({
   authorization_mode: z.enum(['shared', 'personal']),
   publication_status: z.enum(['published', 'unpublished']),
   health: downstreamMcpHealthSchema
-}).strict();
-export const downstreamMcpConnectorListSchema = z.object({
-  connectors: z.array(downstreamMcpConnectorSummarySchema)
 }).strict();
 const createMetadataSchema = z.object({
   display_name: z.string().min(1),
@@ -88,7 +84,6 @@ export const downstreamMcpConnectorCreateInputSchema = z.object({
 export const downstreamMcpConnectorMetadataPatchSchema = z.object({ display_name: z.string().min(1).optional(), tool_name_prefix: downstreamMcpToolNamePrefixSchema.optional(), capability_description: downstreamMcpCapabilityDescriptionSchema.optional(), public_path: downstreamMcpPublicPathSchema.optional() }).strict().refine((value) => Object.keys(value).length > 0, 'at least one metadata field is required');
 export const downstreamMcpConnectorConfigurationInputSchema = configurationSchema;
 export const downstreamMcpConnectorConfigurationSchema = z.object({ endpoint_url: z.string().url(), auth_mode: downstreamMcpResponseAuthModeSchema, authorization_mode: z.enum(['shared', 'personal']), header_type: downstreamMcpHeaderTypeSchema, custom_header_name: z.string().nullable(), credential_configured: z.boolean() }).strict();
-export const downstreamMcpPublicationSchema = connectorPublicationResponseSchema.strict();
 
 export type DownstreamMcpConnector = z.infer<typeof downstreamMcpConnectorSchema>;
 export type DownstreamMcpConnectorSummary = z.infer<typeof downstreamMcpConnectorSummarySchema>;

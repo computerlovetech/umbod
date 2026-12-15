@@ -66,12 +66,12 @@ async def _shared_collision(stores: DownstreamMcpStores, now: datetime) -> None:
 
 def _prepare_http(client: TestClient, publish_alpha: bool) -> None:
     for connector_id in ("alpha", "healthy"):
-        url = f"/api/admin/connectors/catalog/{connector_id}"
+        url = f"/api/admin/connectors/native/{connector_id}"
         client.put(url + "/configuration", json={"configuration": {
             "instance_name": connector_id, "api_key": "test-key", "default_response": "hello",
         }}).raise_for_status()
         if connector_id != "alpha" or publish_alpha:
-            client.put(url + "/publication").raise_for_status()
+            client.post(f"/api/admin/connectors/native/{connector_id}/publish").raise_for_status()
         client.patch(f"/api/admin/connectors/native/{connector_id}/capabilities?include=tools", json={"operations": [activate("tool", "echo", "enabled")]}).raise_for_status()
     client.patch("/api/admin/connectors/native/healthy/capabilities?include=prompts", json={"operations": [activate("prompt", "test_prompt", "enabled")]}).raise_for_status()
     register_group(client, "umbod-admins")

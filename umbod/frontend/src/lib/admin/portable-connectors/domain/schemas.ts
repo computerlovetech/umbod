@@ -1,16 +1,12 @@
 import { z } from 'zod';
 import { invocationPolicyModeSchema } from '../../invocation-policy.js';
 
-const portableConnectorSummarySchema = z.object({
+export const portableConnectorSummarySchema = z.object({
   connector_id: z.uuid(),
   name: z.string(),
   description: z.string(),
   status: z.literal('inactive'),
   configured: z.boolean()
-});
-
-export const portableConnectorListSchema = z.object({
-  connectors: z.array(portableConnectorSummarySchema)
 });
 
 export const portableConnectorFieldSchema = z.object({
@@ -59,7 +55,6 @@ export const portableConnectorRuntimeSchema = z.object({
 export type PortableRuntimeDiagnostic = z.infer<typeof portableRuntimeDiagnosticSchema>;
 export type PortableConnectorRuntime = z.infer<typeof portableConnectorRuntimeSchema>;
 export type PortableConnectorSummary = z.infer<typeof portableConnectorSummarySchema>;
-export type PortableConnectorList = z.infer<typeof portableConnectorListSchema>;
 export type PortableConnectorField = z.infer<typeof portableConnectorFieldSchema>;
 export type PortableConnectorConfiguration = z.infer<typeof portableConnectorConfigurationSchema>;
 export type PortableConfigurationInput = z.infer<typeof portableConfigurationInputSchema>;

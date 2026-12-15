@@ -49,7 +49,7 @@ describe('shared connector capabilities', () => {
     expect(result.invocationPolicies).toEqual([{ tool_id: 'run', mode: 'ask', revision: 4 }]);
     expect(transport.requests.map(({ path }) => path)).toEqual([
       '/admin/connectors/native/a%20b/capabilities?include=tools&include=prompts&include=resources',
-      '/admin/connectors/catalog/a%20b/configuration'
+      '/admin/connectors/native/a%20b/configuration'
     ]);
   });
 

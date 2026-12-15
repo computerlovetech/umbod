@@ -63,11 +63,11 @@ class FastApiAdminMcpPermissionApi:
         return response.json()
 
     def configure_test_connector(self) -> tuple[int, dict[str, object]]:
-        response = self.client.put('/api/admin/connectors/catalog/test/configuration', json={'configuration': {'instance_name': 'Demo', 'api_key': 'test-key', 'default_response': 'Hello from test connector'}})
+        response = self.client.put('/api/admin/connectors/native/test/configuration', json={'configuration': {'instance_name': 'Demo', 'api_key': 'test-key', 'default_response': 'Hello from test connector'}})
         return (response.status_code, response.json())
 
     def publish_test_connector(self) -> tuple[int, dict[str, object]]:
-        response = self.client.put('/api/admin/connectors/catalog/test/publication')
+        response = self.client.post('/api/admin/connectors/native/test/publish')
         return (response.status_code, response.json())
 
 @pytest.fixture

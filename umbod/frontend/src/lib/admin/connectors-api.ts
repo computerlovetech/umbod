@@ -1,90 +1,29 @@
-import { HttpError, isOperationalError, type Transport } from './infrastructure/transport';
+import { HttpError, isOperationalError, SchemaValidationError } from './infrastructure/transport';
 import {
-  connectorApiResponseSchema,
-  connectorConfigurationApiResponseSchema,
-  connectorConfigurationCheckResultSchema,
   formatConnectorConfigurationError,
   mapConnectorConfigurationApiResponse,
-  saveConnectorConfigurationRequestSchema,
   type ConnectorConfigurationFailedPageData,
-  type ConnectorConfigurationPageData,
-  type SaveConnectorConfigurationRequest
+  type ConnectorConfigurationPageData
 } from './connectors';
-export type PublicationActionResult =
-  | { status: 'published'; successMessage: string }
-  | { status: 'unpublished'; successMessage: string }
-  | { status: 'failed'; errorMessage: string };
+import type { ConnectorConfiguration } from './connector-configuration';
 
-export type SaveConnectorConfigurationResult = { status: 'saved' } | { status: 'failed'; errorMessage: string };
+type NativeConfiguration = ConnectorConfiguration['native'];
 
-export type CheckConnectorConfigurationResult =
+type SaveConnectorConfigurationResult = { status: 'saved' } | { status: 'failed'; errorMessage: string };
+
+type CheckConnectorConfigurationResult =
   | { status: 'valid' }
   | { status: 'invalid'; message: string; fieldMessages: Record<string, string> }
   | { status: 'failed'; errorMessage: string };
-
-function connectorPath(connectorId: string): string {
-  return `/admin/connectors/catalog/${encodeURIComponent(connectorId)}`;
-}
-
-class ConnectorsRoute {
-  constructor(private readonly transport: Transport) {}
-
-  list() {
-    return this.transport.request({ method: 'GET', path: '/admin/connectors/catalog', outputSchema: connectorApiResponseSchema });
-  }
-
-  getConfiguration(connectorId: string) {
-    return this.transport.request({
-      method: 'GET',
-      path: `${connectorPath(connectorId)}/configuration`,
-      outputSchema: connectorConfigurationApiResponseSchema
-    });
-  }
-
-  saveConfiguration(connectorId: string, body: SaveConnectorConfigurationRequest): Promise<void> {
-    return this.transport.request({
-      method: 'PUT',
-      path: `${connectorPath(connectorId)}/configuration`,
-      body,
-      inputSchema: saveConnectorConfigurationRequestSchema
-    });
-  }
-
-  checkConfiguration(connectorId: string, body: SaveConnectorConfigurationRequest) {
-    return this.transport.request({
-      method: 'POST',
-      path: `${connectorPath(connectorId)}/configuration/validations`,
-      body,
-      inputSchema: saveConnectorConfigurationRequestSchema,
-      outputSchema: connectorConfigurationCheckResultSchema
-    });
-  }
-
-  publish(connectorId: string): Promise<void> {
-    return this.transport.request({ method: 'PUT', path: `${connectorPath(connectorId)}/publication` });
-  }
-
-  unpublish(connectorId: string): Promise<void> {
-    return this.transport.request({ method: 'DELETE', path: `${connectorPath(connectorId)}/publication` });
-  }
-}
-
-export class ConnectorsApi {
-  readonly connectors: ConnectorsRoute;
-
-  constructor(transport: Transport) {
-    this.connectors = new ConnectorsRoute(transport);
-  }
-}
 
 const configurationLoadFailure: ConnectorConfigurationFailedPageData = {
   status: 'failed',
   message: 'Connector configuration could not be loaded'
 };
 
-export async function loadConnectorConfiguration(api: ConnectorsApi, connectorId: string): Promise<ConnectorConfigurationPageData> {
+export async function loadConnectorConfiguration(api: NativeConfiguration, connectorId: string): Promise<ConnectorConfigurationPageData> {
   try {
-    const apiResponse = await api.connectors.getConfiguration(connectorId);
+    const apiResponse = await api.get(connectorId);
     return mapConnectorConfigurationApiResponse(apiResponse);
   } catch (error) {
     if (!isOperationalError(error)) throw error;
@@ -92,50 +31,30 @@ export async function loadConnectorConfiguration(api: ConnectorsApi, connectorId
   }
 }
 
-export async function publishConnector(api: ConnectorsApi, connectorId: string): Promise<PublicationActionResult> {
-  try {
-    await api.connectors.publish(connectorId);
-    return { status: 'published', successMessage: `${connectorName(connectorId)} was published successfully` };
-  } catch (error) {
-    if (!isOperationalError(error)) throw error;
-    return { status: 'failed', errorMessage: publicationErrorMessage(error) };
-  }
-}
-
-export async function unpublishConnector(api: ConnectorsApi, connectorId: string): Promise<PublicationActionResult> {
-  try {
-    await api.connectors.unpublish(connectorId);
-    return { status: 'unpublished', successMessage: `${connectorName(connectorId)} was unpublished successfully` };
-  } catch (error) {
-    if (!isOperationalError(error)) throw error;
-    return { status: 'failed', errorMessage: publicationErrorMessage(error) };
-  }
-}
-
 export async function saveConnectorConfiguration(
-  api: ConnectorsApi,
+  api: NativeConfiguration,
   connectorId: string,
   configuration: Record<string, string>
 ): Promise<SaveConnectorConfigurationResult> {
   try {
-    await api.connectors.saveConfiguration(connectorId, { configuration });
+    await api.replace(connectorId, { configuration });
     return { status: 'saved' };
   } catch (error) {
     if (error instanceof HttpError) {
       return { status: 'failed', errorMessage: formatConnectorConfigurationError(error.body) };
     }
-    if (!isOperationalError(error)) throw error;
+    if (!isOperationalError(error) && !(error instanceof SchemaValidationError && error.direction === 'inbound')) throw error;
     return { status: 'failed', errorMessage: 'Connector configuration could not be saved' };
   }
 }
 
 export async function checkConnectorConfiguration(
-  api: ConnectorsApi,
+  api: NativeConfiguration,
   connectorId: string,
   configuration: Record<string, string>
 ): Promise<CheckConnectorConfigurationResult> {
   try {
-    const result = await api.connectors.checkConfiguration(connectorId, { configuration });
+    const result = await api.validate(connectorId, { configuration });
     if (result.valid) {
       return { status: 'valid' };
     }
@@ -151,19 +70,4 @@ export async function checkConnectorConfiguration(
     if (!isOperationalError(error)) throw error;
     return { status: 'failed', errorMessage: 'Connector configuration could not be checked' };
   }
-}
-
-function connectorName(connectorId: string): string {
-  return connectorId;
-}
-
-function publicationErrorMessage(error: unknown): string {
-  if (error instanceof HttpError && isMessageBody(error.body)) {
-    return error.body.message;
-  }
-  return 'Connector could not be published';
-}
-
-function isMessageBody(body: unknown): body is { message: string } {
-  return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string';
 }

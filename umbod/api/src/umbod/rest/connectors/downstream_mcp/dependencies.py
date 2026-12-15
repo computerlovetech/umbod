@@ -75,6 +75,10 @@ class UuidDownstreamConnectorIdGenerator:
     def new_id(self) -> str:
         return str(uuid4())
 
+def get_public_mcp_base_url(factories: Factories) -> str:
+    return factories.settings.endpoints.mcp_base_url.rstrip("/")
+
+
 def get_downstream_infrastructure_settings(factories: Factories) -> DownstreamMcpInfrastructureSettings:
     return downstream_mcp_infrastructure_settings_from_app_config(factories.settings)
 

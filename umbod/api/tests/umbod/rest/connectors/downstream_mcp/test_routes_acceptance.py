@@ -20,10 +20,12 @@ from umbod.core.connectors.downstream_mcp.models import (
     DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredServerIcon,
 )
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, DownstreamConnectorValidationFailed, DownstreamConnectorValidationResult, DownstreamConnectorValidationSucceeded, ProbeCapabilities, ProbeFailed, ScriptedDownstreamMcpProbe
+from contextlib import nullcontext
+from umbod.rest.connectors.configuration_dependencies import ProbeFactory, get_configuration_probe_factory
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from umbod.core.permissions.domain import GroupPermissionSet
 from umbod.core.permissions.ports import GroupPermissionStore
-from umbod.rest.connectors.downstream_mcp.routes import get_capability_description_override_store
+from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store
 from umbod.rest.main import create_app
 from umbod.rest.mcp_permissions.dependencies import get_group_permission_store
 from umbod.rest.settings import APISettings
@@ -46,10 +48,92 @@ def _client(admin: bool=True, validation_results: Sequence[DownstreamConnectorVa
         return probe
     admin_app = cast(FastAPI, next((route.app for route in app.routes if route.path == '/api/admin')))
     admin_app.dependency_overrides[get_downstream_connector_probe] = probe_override
+    def probe_factory() -> ProbeFactory:
+        return lambda _stores: nullcontext(probe_override())
+
+    admin_app.dependency_overrides[get_configuration_probe_factory] = probe_factory
     return TestClient(app)
 
 def _payload(token: str='secret') -> dict[str, Any]:
     return {'metadata': {'display_name': 'Alpha', 'capability_description': 'Manage downstream tools', 'public_path': '/mcp/proxies/alpha'}, 'configuration': {'endpoint_url': 'https://example.test/mcp', 'auth_mode': 'static_bearer', 'bearer_token': token}}
+
+@pytest.mark.parametrize("resource", ["catalog", "mcp", "portable"])
+def test_legacy_connector_collection_get_is_retired(resource: str) -> None:
+    response = _client().get(f"/api/admin/connectors/{resource}")
+    assert response.status_code in {404, 405}
+
+
+def test_legacy_downstream_detail_get_is_retired_for_existing_connector() -> None:
+    client = _client()
+    created = client.post("/api/admin/connectors/mcp", json=_payload())
+    assert created.status_code == 201
+    response = client.get(f"/api/admin/connectors/mcp/{created.json()['connector_id']}")
+    assert response.status_code in {404, 405}
+
+
+@pytest.mark.parametrize(("kind", "method", "suffix"), [
+    ("mcp", "GET", ""),
+    ("mcp", "PUT", ""),
+    ("mcp", "POST", "/validations"),
+    ("downstream_mcp", "GET", ""),
+    ("downstream_mcp", "POST", "/validations"),
+])
+def test_rejected_configuration_operations_leave_downstream_connector_unchanged(
+    kind: str, method: str, suffix: str,
+) -> None:
+    client = _client()
+    created = client.post("/api/admin/connectors/mcp", json=_payload()).raise_for_status().json()
+    connector_id = created["connector_id"]
+    configuration = {
+        "auth_mode": "static_bearer", "endpoint_url": "https://changed.example.test/mcp",
+        "bearer_token": "private-replacement",
+    }
+    response = client.request(
+        method, f"/api/admin/connectors/{kind}/{connector_id}/configuration{suffix}",
+        json=configuration if method != "GET" else None,
+    )
+
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "invalid_configuration_request"}}
+    assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json() == created
+
+
+@pytest.mark.parametrize("changes", [
+    {"endpoint_url": "https://changed.example.test/mcp"},
+    {"endpoint_url": "https://example.test/other"},
+    {"header_type": "basic"},
+    {"header_type": "custom", "custom_header_name": "X-Token"},
+])
+def test_saved_token_cannot_be_probed_against_a_changed_destination(changes: dict[str, str]) -> None:
+    client = _client(validation_results=(DownstreamConnectorValidationSucceeded(),))
+    created = client.post("/api/admin/connectors/mcp", json=_payload()).raise_for_status().json()
+    connector_id = created["connector_id"]
+    response = client.put(
+        f"/api/admin/connectors/downstream_mcp/{connector_id}/configuration",
+        json={"auth_mode": "static_bearer", "endpoint_url": created["endpoint_url"], **changes},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "credential_missing"
+    assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json() == created
+
+
+def test_invalid_configuration_does_not_echo_credentials_or_change_the_connection() -> None:
+    client = _client()
+    created = client.post("/api/admin/connectors/mcp", json=_payload()).raise_for_status().json()
+    connector_id = created["connector_id"]
+    response = client.put(
+        f"/api/admin/connectors/downstream_mcp/{connector_id}/configuration",
+        json={
+            "auth_mode": "static_bearer", "endpoint_url": "https://changed.example.test/mcp",
+            "header_type": "custom", "bearer_token": "private-replacement",
+        },
+    )
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "invalid_configuration_request"}}
+    assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json() == created
+
 
 def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     client = _client()
@@ -57,9 +141,13 @@ def test_openapi_exposes_only_canonical_downstream_mcp_routes() -> None:
     assert response.status_code == 200
     paths = response.json()['paths']
     member_path = '/connectors/mcp/{connector_id}'
-    assert set(paths[member_path]) == {'get', 'patch', 'delete'}
-    assert '/connectors/mcp/{connector_id}/configuration' in paths
-    assert set(paths['/connectors/mcp/{connector_id}/configuration']) == {'put'}
+    assert set(paths[member_path]) == {'patch', 'delete'}
+    assert set(paths['/connectors/mcp']) == {'post'}
+    assert set(paths['/connectors/inventory']) == {'get'}
+    configuration = '/connectors/{connector_kind}/{connector_id}/configuration'
+    assert set(paths[configuration]) == {'get', 'put'}
+    assert set(paths[f'{configuration}/validations']) == {'post'}
+    assert '/connectors/mcp/{connector_id}/configuration' not in paths
     assert '/connectors/mcp/{connector_id}/check' not in paths
     assert '/connectors/mcp/{connector_id}/import' not in paths
     assert '/connectors/mcp/{connector_id}/import-file' not in paths
@@ -88,7 +176,7 @@ async def test_create_persists_canonical_endpoint_returned_by_probe() -> None:
     assert response.status_code == 201
     assert response.json()['endpoint_url'] == 'https://example.test/mcp/'
     connector_id = response.json()['connector_id']
-    persisted = client.get(f'/api/admin/connectors/mcp/{connector_id}')
+    persisted = client.get(f'/api/admin/connectors/inventory/downstream_mcp/{connector_id}')
     assert persisted.json()['endpoint_url'] == 'https://example.test/mcp/'
 
 @pytest.mark.asyncio
@@ -96,13 +184,13 @@ async def test_list_and_detail_discriminate_system_and_overridden_capability_des
     client = _client()
     created = client.post('/api/admin/connectors/mcp', json=_payload())
     connector_id = created.json()['connector_id']
-    system_detail = client.get(f'/api/admin/connectors/mcp/{connector_id}').json()
+    system_detail = client.get(f'/api/admin/connectors/inventory/downstream_mcp/{connector_id}').json()
     assert system_detail['capability_description_override'] == {'state': 'system', 'revision': 0}
     override_response = client.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=description', json={'operations': [{'operation': 'set_capability_description', 'description': 'Custom downstream capability', 'expected_revision': 0}]})
     assert override_response.status_code == 200
     expected_override = {'state': 'overridden', 'description': 'Custom downstream capability', 'revision': 1}
-    detail = client.get(f'/api/admin/connectors/mcp/{connector_id}').json()
-    connector_list = client.get('/api/admin/connectors/mcp').json()
+    detail = client.get(f'/api/admin/connectors/inventory/downstream_mcp/{connector_id}').json()
+    connector_list = client.get('/api/admin/connectors/inventory?kind=downstream_mcp').json()['downstream_mcp']
     assert detail['capability_description_override'] == expected_override
     assert detail['authorization_mode'] == 'shared'
     assert set(detail) == {'authorization_mode', 'connector_id', 'display_name', 'tool_name_prefix', 'icon_url', 'capability_description', 'base_capability_description', 'effective_capability_description', 'capability_description_override', 'endpoint_url', 'public_path', 'public_url', 'auth_mode', 'header_type', 'custom_header_name', 'credential_configured', 'publication_status', 'health'}
@@ -136,7 +224,7 @@ def test_delete_with_permission_grants_preserves_connector_and_override() -> Non
         'retryable': False,
         'context': {'connector_id': connector_id, 'affected_group_ids': ['operators']},
     }
-    assert client.get(connector_path).json()['capability_description_override'] == {
+    assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()['capability_description_override'] == {
         'state': 'overridden', 'description': 'Keep this override', 'revision': 1,
     }
 
@@ -151,7 +239,7 @@ def test_delete_cleans_override_on_success_or_not_found(connector_exists: bool) 
         connector_id = created.json()['connector_id']
     overrides = AsyncMock(spec=ConnectorCapabilityDescriptionOverrideStore)
     admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
-    admin_app.dependency_overrides[get_capability_description_override_store] = lambda: overrides
+    admin_app.dependency_overrides[get_connector_capability_description_override_store] = lambda: overrides
 
     deleted = client.delete(f'/api/admin/connectors/mcp/{connector_id}')
 
@@ -178,7 +266,7 @@ def test_create_reports_when_override_failure_leaves_connector_behind(granted: b
     overrides.set.side_effect = fail_override
     admin_app = cast(FastAPI, next(route.app for route in client.app.routes if route.path == '/api/admin'))
     admin_app.dependency_overrides[get_group_permission_store] = lambda: permissions
-    admin_app.dependency_overrides[get_capability_description_override_store] = lambda: overrides
+    admin_app.dependency_overrides[get_connector_capability_description_override_store] = lambda: overrides
     payload = _payload()
     payload['capability_description_override'] = {'state': 'overridden', 'description': 'Custom description'}
 
@@ -189,7 +277,7 @@ def test_create_reports_when_override_failure_leaves_connector_behind(granted: b
     overrides.set.assert_awaited_once()
     overrides.delete.assert_not_awaited()
     connector_id = overrides.set.await_args.args[0].key.connector_id
-    connectors = client.get('/api/admin/connectors/mcp').json()['connectors']
+    connectors = client.get('/api/admin/connectors/inventory?kind=downstream_mcp').json()['downstream_mcp']['connectors']
     assert [connector['connector_id'] for connector in connectors] == ([connector_id] if granted else [])
     detail = response.json()['detail']
     if granted:
@@ -211,7 +299,7 @@ async def test_create_endpoint_not_found_returns_typed_422_and_persists_nothing(
     response = client.post('/api/admin/connectors/mcp', json=_payload())
     assert response.status_code == 422
     assert response.json()['detail'] == {'code': 'endpoint_not_found', 'message': 'No MCP server was found at that endpoint.', 'phase': 'validation', 'retryable': False, 'context': {}}
-    assert client.get('/api/admin/connectors/mcp').json() == {'connectors': []}
+    assert client.get('/api/admin/connectors/inventory?kind=downstream_mcp').json() == {"downstream_mcp": {"status": "available", "connectors": []}}
 
 @pytest.mark.parametrize('display_name', ['Alpha', 'Renamed Alpha'])
 def test_metadata_patch_succeeds_when_downstream_is_unreachable(display_name: str) -> None:
@@ -225,16 +313,18 @@ def test_metadata_patch_succeeds_when_downstream_is_unreachable(display_name: st
         response = client.patch(connector_url, json={'display_name': display_name})
 
         assert response.status_code == 200
-        assert client.get(connector_url).json()['display_name'] == display_name
+        assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{created['connector_id']}").json()['display_name'] == display_name
 
 @pytest.mark.asyncio
 async def test_failed_update_retains_prior_configuration() -> None:
     client = _client(validation_results=(DownstreamConnectorValidationSucceeded(), DownstreamConnectorValidationFailed(code='endpoint_not_found')))
     created = client.post('/api/admin/connectors/mcp', json=_payload()).json()
-    response = client.put(f"/api/admin/connectors/mcp/{created['connector_id']}/configuration", json={'auth_mode': 'static_bearer', 'endpoint_url': 'https://changed.example.test/mcp', 'bearer_token': 'replacement'})
-    retained = client.get(f"/api/admin/connectors/mcp/{created['connector_id']}").json()
+    response = client.put(f"/api/admin/connectors/downstream_mcp/{created['connector_id']}/configuration", json={'auth_mode': 'static_bearer', 'endpoint_url': 'https://changed.example.test/mcp', 'bearer_token': 'replacement'})
+    retained = client.get(f"/api/admin/connectors/inventory/downstream_mcp/{created['connector_id']}").json()
     assert response.status_code == 422
     assert response.json()['detail']['code'] == 'endpoint_not_found'
+    assert response.headers["Cache-Control"] == "no-store"
+    assert "replacement" not in response.text
     assert response.json()['detail']['phase'] == 'validation'
     assert retained['display_name'] == 'Alpha'
     assert retained['endpoint_url'] == 'https://example.test/mcp'
@@ -248,7 +338,7 @@ async def test_create_rejects_client_supplied_connector_id() -> None:
 
 @pytest.mark.asyncio
 async def test_admin_authentication_protects_downstream_connector_routes() -> None:
-    response = _client(admin=False).get('/api/admin/connectors/mcp')
+    response = _client(admin=False).get('/api/admin/connectors/inventory?kind=downstream_mcp')
     assert response.status_code == 403
 
 @pytest.mark.parametrize('retained_bearer_token', ['', None])
@@ -260,17 +350,19 @@ async def test_crud_masks_bearer_and_blank_update_retains_credential(retained_be
     connector_id = created.json()['connector_id']
     UUID(connector_id)
     updated = client.patch(f'/api/admin/connectors/mcp/{connector_id}', json={'display_name': 'Updated', 'capability_description': 'Update downstream records'})
-    retained_credential = client.put(f'/api/admin/connectors/mcp/{connector_id}/configuration', json={'auth_mode': 'static_bearer', 'endpoint_url': 'https://example.test/mcp', 'bearer_token': retained_bearer_token})
-    fetched = client.get(f'/api/admin/connectors/mcp/{connector_id}')
+    retained_credential = client.put(f'/api/admin/connectors/downstream_mcp/{connector_id}/configuration', json={'auth_mode': 'static_bearer', 'endpoint_url': 'https://example.test/mcp', 'bearer_token': retained_bearer_token})
+    fetched = client.get(f'/api/admin/connectors/inventory/downstream_mcp/{connector_id}')
     deleted = client.delete(f'/api/admin/connectors/mcp/{connector_id}')
     assert 'secret' not in created.text
     assert updated.status_code == 200
     assert retained_credential.status_code == 200
+    assert retained_credential.headers["Cache-Control"] == "no-store"
+    assert "secret" not in retained_credential.text
     assert fetched.json()['credential_configured'] is True
     assert fetched.json()['display_name'] == 'Updated'
     assert fetched.json()['capability_description'] == 'Update downstream records'
     assert deleted.status_code == 204
-    assert client.get(f'/api/admin/connectors/mcp/{connector_id}').status_code == 404
+    assert client.get(f'/api/admin/connectors/inventory/downstream_mcp/{connector_id}').status_code == 404
 
 @pytest.mark.parametrize('endpoint', ['http://example.test/mcp', 'https://user:pass@example.test/mcp', 'not-a-url'])
 @pytest.mark.asyncio
@@ -296,7 +388,7 @@ async def test_duplicate_display_names_are_allowed_but_public_paths_conflict() -
 async def test_create_rejects_missing_bearer_and_missing_ids_return_not_found() -> None:
     client = _client()
     assert client.post('/api/admin/connectors/mcp', json=_payload('')).status_code == 422
-    assert client.get('/api/admin/connectors/mcp/missing').status_code == 404
+    assert client.get('/api/admin/connectors/inventory/downstream_mcp/missing').status_code == 404
     assert client.delete('/api/admin/connectors/mcp/missing').status_code == 404
 
 def _oauth_payload() -> dict[str, Any]:
@@ -314,23 +406,33 @@ async def test_removed_oauth_routes_return_not_found() -> None:
     assert client.delete('/api/admin/connectors/mcp/alpha/oauth/authorization').status_code == 404
     assert client.get('/oauth/downstream-mcp/callback').status_code == 404
 
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+def test_downstream_publication_resource_is_retired(method: str) -> None:
+    client = _client()
+    created = client.post("/api/admin/connectors/mcp", json=_payload())
+    assert created.status_code == 201
+    connector_id = created.json()["connector_id"]
+
+    assert client.request(method, f"/api/admin/connectors/mcp/{connector_id}/publication").status_code == 404
+
+
 @pytest.mark.asyncio
 async def test_publication_requires_successful_discovery_and_unpublish_is_idempotent() -> None:
     client = _client()
     created = client.post('/api/admin/connectors/mcp', json=_payload())
     assert created.status_code == 201
     connector_id = created.json()['connector_id']
-    assert client.put(f'/api/admin/connectors/mcp/{connector_id}/publication').status_code == 409
-    response = client.delete(f'/api/admin/connectors/mcp/{connector_id}/publication')
+    assert client.post(f'/api/admin/connectors/downstream_mcp/{connector_id}/publish').status_code == 409
+    response = client.post(f'/api/admin/connectors/downstream_mcp/{connector_id}/unpublish')
     assert response.json()['publication_status'] == 'unpublished'
 
 @pytest.mark.asyncio
 async def test_connector_list_exposes_the_discovered_server_icon() -> None:
     client = _client(capabilities=DiscoveredCapabilities(tools=(), server_icons=(DiscoveredServerIcon(src='https://computerlove.tech/icon.png'),)))
     client.post('/api/admin/connectors/mcp', json=_payload())
-    response = client.get('/api/admin/connectors/mcp')
+    response = client.get('/api/admin/connectors/inventory?kind=downstream_mcp')
     assert response.status_code == 200
-    assert response.json()['connectors'][0]['icon_url'] == 'https://computerlove.tech/icon.png'
+    assert response.json()['downstream_mcp']['connectors'][0]['icon_url'] == 'https://computerlove.tech/icon.png'
 
 @pytest.mark.asyncio
 async def test_connector_lists_discovered_tools_with_persisted_activation_status() -> None:
@@ -462,7 +564,7 @@ async def test_downstream_activation_route_rejects_malformed_partial_items(item:
 async def test_published_downstream_connector_appears_in_assignable_permission_targets() -> None:
     icon_url = 'https://example.test/icon.png'
     client, connector_id = _downstream_client_with_tool((DiscoveredServerIcon(src=icon_url),))
-    publication = client.put(f'/api/admin/connectors/mcp/{connector_id}/publication')
+    publication = client.post(f'/api/admin/connectors/downstream_mcp/{connector_id}/publish')
     activation = client.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", "echo", "enabled")]})
     response = client.get('/api/admin/permissions/assignable-targets')
     assert publication.status_code == 200

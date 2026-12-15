@@ -19,8 +19,8 @@ spec:
       command: ["/bin/sh", "-ec"]
       args:
         - |
-          catalog="$(curl --fail --silent --show-error "http://{{ include "umbod.fullname" . }}-api:{{ .Values.services.api.port }}/api/admin/connectors/catalog")"
-          echo "$catalog" | grep -q '^{"connectors":\['
+          catalog="$(curl --fail --silent --show-error "http://{{ include "umbod.fullname" . }}-api:{{ .Values.services.api.port }}/api/admin/connectors/inventory?kind=native")"
+          echo "$catalog" | grep -q '^{"native":{"status":"available","connectors":\['
           {{- range .Values.plugins.availableConnectorIds }}
           echo "$catalog" | grep -q '"id":"{{ . }}"'
           {{- end }}

@@ -1,10 +1,24 @@
 import { resolve } from '$app/paths';
 import { formText, hasFileInTextField } from '../form-data-text';
 import type { ResolvedPathname } from '$app/types';
-import { operationFailure, operationRedirect, type BrowserOperations } from './contracts';
+import { operationFailure, operationRedirect, type BrowserOperation, type BrowserOperations } from './contracts';
 import { presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
 import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorMetadataPatchSchema, downstreamMcpConnectorConfigurationInputSchema, type DownstreamMcpConnectorCreateInput } from '#lib/admin/downstream-mcp-connectors.js';
 import { capabilityOperations } from './capabilities';
+import type { PublicationAction } from '../connector-publication';
+
+function publication(action: PublicationAction): BrowserOperation {
+  return async (api, data) => {
+    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
+    const id = formText(data, 'connectorId');
+    try {
+      await api.publication.change('downstream_mcp', id, action);
+    } catch (error) {
+      return presentActionFailure(error, action === 'publish' ? 'Publication' : 'Unpublication');
+    }
+    return operationRedirect(location(id));
+  };
+}
 
 function location(connectorId?: string): ResolvedPathname {
   return connectorId
@@ -105,7 +119,7 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
       return presentActionFailure(error, 'Metadata was not saved. Configuration was not changed.');
     }
     try {
-      await api.downstreamMcpConnectors.putConfiguration(connectorId, input.configuration);
+      await api.configuration.downstream_mcp.replace(connectorId, input.configuration);
     } catch (error) {
       return presentActionFailure(error, 'Metadata was saved, but configuration failed. Review the preserved values and try again.');
     }
@@ -119,18 +133,8 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     if (connector.health.status === 'unhealthy') return operationFailure(422, { status: 'unhealthy', message: connector.health.reason ?? 'Discovery completed but the downstream server is unhealthy.' });
     return operationRedirect(location(id));
   },
-  publish: async (api, data) => {
-    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
-    const id = formText(data, 'connectorId');
-    try { await api.downstreamMcpConnectors.publish(id); } catch (error) { return presentActionFailure(error, 'Publication'); }
-    return operationRedirect(location(id));
-  },
-  unpublish: async (api, data) => {
-    if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
-    const id = formText(data, 'connectorId');
-    try { await api.downstreamMcpConnectors.unpublish(id); } catch (error) { return presentActionFailure(error, 'Unpublication'); }
-    return operationRedirect(location(id));
-  },
+  publish: publication('publish'),
+  unpublish: publication('unpublish'),
   ...capabilityOperations('downstream_mcp'),
   delete: async (api, data) => {
     if (hasFileInTextField(data, 'connectorId')) return invalidConnector();
@@ -138,7 +142,7 @@ export const downstreamMcpConnectorsOperations: BrowserOperations = {
     let nextConnectorId: string | undefined;
     try {
       await api.downstreamMcpConnectors.delete(id);
-      nextConnectorId = (await api.downstreamMcpConnectors.list()).connectors[0]?.connector_id;
+      nextConnectorId = (await api.inventory.listKind('downstream_mcp')).connectors[0]?.connector_id;
     } catch (error) { return presentActionFailure(error, 'Deletion'); }
     return operationRedirect(location(nextConnectorId));
   }

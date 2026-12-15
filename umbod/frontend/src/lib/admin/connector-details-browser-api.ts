@@ -25,7 +25,7 @@ export class ConnectorDetailsBrowserRoute {
 
 export async function loadNativeDetail(api: AdminApi, id: string): Promise<ConnectorDetailBundle> {
   const [{ catalog, ...views }, configuration] = await Promise.all([
-    loadCatalogs(api.capabilities, 'native', id), api.connectors.connectors.getConfiguration(id)
+    loadCatalogs(api.capabilities, 'native', id), api.configuration.native.get(id)
   ]);
   return {
     detail: mapConnectorTools(id, catalog.tools),

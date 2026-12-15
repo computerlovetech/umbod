@@ -13,7 +13,7 @@ from umbod.core.identity.portable import managed_id_from_permission_id
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.portable import (
-    _SETTINGS, _CATALOG, _CREATE, _LIST, _READ, _SAVE, _VALIDATE, _SUBMIT, _DRAFT_TOOLS,
+    _SETTINGS, _CATALOG, _INVENTORY, _CREATE, _LIST, _READ, _SAVE, _VALIDATE, _SUBMIT, _DRAFT_TOOLS,
     _ADMIN_ISSUER, _SOURCE_FIXTURE, _CONFIGURATION_PROBE, failure_code,
 )
 
@@ -115,12 +115,12 @@ async def test_portable_drafts_follow_admin_setting_without_reconnecting(
                 draft_id = created.structured_content["draft_id"]
                 original = created.structured_content["revision_id"]
                 arguments = draft_tool_arguments(draft_id, original, source)
-                catalog_before = checked(admin.get(_CATALOG))
+                catalog_before = checked(admin.get(_INVENTORY))
                 await assert_draft_tools_hidden(public_admin, arguments, None)
                 await assert_draft_tools_hidden(public_member, arguments, None)
                 await assert_draft_tools_hidden(admin_member, arguments, None)
                 assert_anonymous_draft_tools_denied(admin_url, arguments)
-                assert checked(admin.get(_CATALOG)) == catalog_before
+                assert checked(admin.get(_INVENTORY)) == catalog_before
 
                 saved = await author.call_tool(_SAVE, arguments[_SAVE])
                 assert not saved.is_error
@@ -189,7 +189,7 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                 }).status_code == 204
                 metadata = admin.get(authentication).text
                 assert all(value not in metadata for value in tokens.values())
-                assert admin.put(f"{connector}/publication").status_code == 200
+                assert admin.post(f"{connector}/publish").status_code == 200
                 try:
                     assert checked(admin.get(f"{connector}/runtime"))["ready"]
                     saved = await author.call_tool(_SAVE, {
@@ -222,7 +222,7 @@ async def test_submitted_http_operations_survive_admin_mcp_to_api_publication(ru
                     assert checked(admin.get(f"{connector}/runtime"))["ready"]
                     assert all(value not in str((updated, report, applied)) for value in tokens.values())
                 finally:
-                    assert admin.delete(f"{connector}/publication").status_code == 200
+                    assert admin.post(f"{connector}/unpublish").status_code == 200
             finally:
                 assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
 
@@ -274,7 +274,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 }
                 saved = checked(admin.put(f"{connector}/configuration", json={"configuration": {"project": "kind"}}))
                 assert saved["connector"]["configured"]
-                assert admin.put(f"{connector}/publication").status_code == 409
+                assert admin.post(f"{connector}/publish").status_code == 409
                 runtime = checked(admin.get(f"{connector}/runtime"))
                 assert not any(runtime[key] for key in ("supported", "published", "ready", "can_publish"))
                 assert runtime["diagnostic"] == "missing_http_authentication"
@@ -290,7 +290,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 assert admin.put(target_url, json=payload).status_code == 204
                 assert checked(admin.get(authentication_url))["targets"][0]["authentication"] == metadata
                 assert checked(admin.get(f"{connector}/configuration"))["configuration"] == {"project": "kind"}
-                assert admin.put(f"{connector}/publication").status_code == 200
+                assert admin.post(f"{connector}/publish").status_code == 200
                 assert checked(admin.get(f"{connector}/runtime"))["ready"]
 
                 assert admin.put(target_url, json={
@@ -313,7 +313,7 @@ async def test_portable_http_target_binding_is_required_to_publish(
                 revoked = checked(admin.get(f"{connector}/runtime"))
                 assert revoked["published"] and not revoked["ready"]
                 assert revoked["diagnostic"] == "missing_http_authentication"
-                assert admin.delete(f"{connector}/publication").status_code == 200
+                assert admin.post(f"{connector}/unpublish").status_code == 200
                 await _review_http_setup(author, receipt.structured_content, metadata, "tracker", {})
             finally:
                 assert checked(admin.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
@@ -473,7 +473,7 @@ async def test_admin_can_configure_submitted_portable_connector_after_disabling_
                 assert checked(admin_api.patch(_SETTINGS, json={"enabled": False})) == {"enabled": False}
 
             summary = next(
-                entry for entry in checked(admin_api.get(_CATALOG))["connectors"]
+                entry for entry in checked(admin_api.get(_INVENTORY))["portable"]["connectors"]
                 if entry["connector_id"] == connector_id
             )
             assert summary["name"] == "Configuration probe"

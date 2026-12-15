@@ -17,7 +17,7 @@ function harness(response: (path: string, init: RequestInit) => unknown): { api:
 
 describe('personal server HTTP port contract', () => {
   test('composes selected personal definition and policy with API base once', async () => {
-    const { api, request } = harness((path) => path.endsWith('/personal-oauth') ? policyFixture() : path.endsWith('/mcp') ? { connectors: [summaryFixture(), { ...summaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] } : serverFixture());
+    const { api, request } = harness((path) => path.endsWith('/personal-oauth') ? policyFixture() : serverFixture());
     const port: PersonalServerAdministration = api.personalServers;
     expect(await port.get('personal')).toEqual(serverFixture());
     expect(await port.policy('personal')).toEqual(policyFixture());
@@ -74,32 +74,47 @@ describe('personal server HTTP port contract', () => {
     await expect(api.personalServers.policy('personal')).rejects.toMatchObject({ direction: 'inbound' });
     const { connector_id, display_name, icon_url, auth_mode, publication_status, health } = summaryFixture();
     const missingOwnership = { connector_id, display_name, icon_url, auth_mode, publication_status, health };
-    const malformed = harness(() => ({ connectors: [missingOwnership] }));
-    await expect(malformed.api.downstreamMcpConnectors.list()).rejects.toMatchObject({ direction: 'inbound' });
+    const malformed = harness(() => ({ downstream_mcp: { status: 'available', connectors: [missingOwnership] } }));
+    await expect(malformed.api.inventory.listKind('downstream_mcp')).rejects.toMatchObject({ direction: 'inbound' });
   });
   test('generic inventory and get include both modes and shared commands explicitly guard personal ownership', async () => {
-    const { api, request } = harness((path) => path.endsWith('/mcp') ? { connectors: [summaryFixture(), { ...summaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] } : serverFixture());
-    expect((await api.downstreamMcpConnectors.list()).connectors.map((row) => row.authorization_mode)).toEqual(['personal', 'shared']);
-    expect(await api.downstreamMcpConnectors.get('personal')).toEqual(serverFixture());
+    const { api, request } = harness((path) => path.endsWith('?kind=downstream_mcp') ? { downstream_mcp: { status: 'available', connectors: [summaryFixture(), { ...summaryFixture('shared'), authorization_mode: 'shared', auth_mode: 'none' }] } } : serverFixture());
+    expect((await api.inventory.listKind('downstream_mcp')).connectors.map((row) => row.authorization_mode)).toEqual(['personal', 'shared']);
+    expect(await api.inventory.get('downstream_mcp', 'personal')).toEqual(serverFixture());
     request.mockClear();
     const shared = api.downstreamMcpConnectors;
-    const operations = [() => shared.discover('personal'), () => shared.requireShared('personal'), () => shared.putConfiguration('personal', { endpoint_url: 'https://p.test', auth_mode: 'none', bearer_token: null }), () => shared.patchMetadata('personal', { display_name: 'Name' })];
+    const operations = [() => shared.discover('personal'), () => shared.requireShared('personal'), () => api.configuration.downstream_mcp.replace('personal', { endpoint_url: 'https://p.test', auth_mode: 'none', bearer_token: null }), () => shared.patchMetadata('personal', { display_name: 'Name' })];
     for (const operation of operations) await expect(operation()).rejects.toMatchObject({ direction: 'inbound' });
     expect(request).toHaveBeenCalledTimes(operations.length);
     expect(request.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
-    expect(request.mock.calls.every(([path]) => fetchUrl(path).endsWith('/mcp/personal'))).toBe(true);
+    expect(request.mock.calls.every(([path]) => fetchUrl(path).endsWith('/inventory/downstream_mcp/personal'))).toBe(true);
+  });
+  test('replaces only shared MCP configuration without returning the credential', async (): Promise<void> => {
+    const id = 'org/server';
+    const settings = { endpoint_url: 'https://example.test/mcp', auth_mode: 'static_bearer', header_type: 'bearer', custom_header_name: null } as const;
+    const saved = { ...settings, authorization_mode: 'shared', credential_configured: true };
+    const { api, request } = harness((_, init) => init.method === 'GET'
+      ? { ...serverFixture('shared'), connector_id: id, authorization_mode: 'shared', auth_mode: 'static_bearer' }
+      : saved);
+    const input = { ...settings, bearer_token: null };
+    await expect(api.configuration.downstream_mcp.replace(id, input)).resolves.toEqual(saved);
+    expect(request.mock.calls.map(([url, init]) => [init?.method, fetchUrl(url)])).toEqual([
+      ['GET', '/api/admin/connectors/inventory/downstream_mcp/org%2Fserver'],
+      ['PUT', '/api/admin/connectors/downstream_mcp/org%2Fserver/configuration']
+    ]);
+    expect(parseJsonText(request.mock.calls[1][1]?.body)).toEqual(input);
   });
   test.each(['shared', 'personal'] as const)('generic publication, withdrawal and deletion support %s through common endpoints', async (mode) => {
     const { api, request } = harness((path, init) => {
-      if (path.endsWith('/publication')) return { connector_id: mode, publication_status: init.method === 'PUT' ? 'published' : 'unpublished' };
+      if (init.method === 'POST') return { connector_id: mode, publication_status: path.endsWith('/publish') ? 'published' : 'unpublished' };
       if (init.method === 'DELETE') return undefined;
       return { ...serverFixture(mode), authorization_mode: mode, auth_mode: mode === 'personal' ? 'oauth' : 'none' };
     });
-    await api.downstreamMcpConnectors.publish(mode);
-    await api.downstreamMcpConnectors.unpublish(mode);
+    await api.publication.change('downstream_mcp', mode, 'publish');
+    await api.publication.change('downstream_mcp', mode, 'unpublish');
     await api.downstreamMcpConnectors.delete(mode);
     const writes = request.mock.calls.filter(([, init]) => init?.method !== 'GET');
-    expect(writes.map(([path, init]) => [init?.method, path])).toEqual([['PUT', `/api/admin/connectors/mcp/${mode}/publication`], ['DELETE', `/api/admin/connectors/mcp/${mode}/publication`], ['DELETE', `/api/admin/connectors/mcp/${mode}`]]);
+    expect(writes.map(([path, init]) => [init?.method, path])).toEqual([['POST', `/api/admin/connectors/downstream_mcp/${mode}/publish`], ['POST', `/api/admin/connectors/downstream_mcp/${mode}/unpublish`], ['DELETE', `/api/admin/connectors/mcp/${mode}`]]);
     expect(writes.every(([, init]) => init?.body === undefined)).toBe(true);
   });
 });

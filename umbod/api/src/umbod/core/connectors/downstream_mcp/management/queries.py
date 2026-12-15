@@ -1,4 +1,3 @@
-from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorNotFoundError
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
@@ -19,6 +18,9 @@ from umbod.core.connectors.downstream_mcp.stores.ports import (
     ToolCatalogMissing,
     ToolCatalogStore,
 )
+from umbod.core.publishing import ConnectorPublishingStore
+
+from .inventory import DownstreamConnectorInventoryItem
 
 
 class DownstreamConnectorQueries:
@@ -45,14 +47,20 @@ class DownstreamConnectorQueries:
             raise DownstreamConnectorNotFoundError(connector_id)
         return result.definition
 
-    async def is_published(self, connector_id: str) -> bool:
-        return await self._publishing.is_published(connector_id)
+    async def inventory_item(self, definition: ConnectorDefinition) -> DownstreamConnectorInventoryItem:
+        query = ConnectorIdQuery(connector_id=definition.connector_id)
+        catalog = await self._catalogs.get(query)
+        return DownstreamConnectorInventoryItem(
+            definition=definition,
+            icon_url=catalog.snapshot.first_server_icon_url if isinstance(catalog, ToolCatalogFound) else "",
+            health=await self._health.get(query),
+            published=await self._publishing.is_published(definition.connector_id),
+        )
 
-    async def credential_configured(self, connector_id: str) -> bool:
-        definition = await self.get(connector_id)
+    async def credential_configured(self, definition: ConnectorDefinition) -> bool:
         if isinstance(definition, NoAuthConnectorDefinition) or uses_personal_oauth(definition):
             return False
-        result = await self._credentials.get(ConnectorIdQuery(connector_id=connector_id))
+        result = await self._credentials.get(ConnectorIdQuery(connector_id=definition.connector_id))
         return isinstance(result, CredentialFound)
 
     async def catalog(self, connector_id: str) -> ToolCatalogFound | ToolCatalogMissing:

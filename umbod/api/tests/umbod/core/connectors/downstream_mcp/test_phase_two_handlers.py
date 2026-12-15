@@ -294,7 +294,7 @@ async def test_configuration_changes_emit_structured_invalidation_event(change: 
     await create_configured(connector_service)
     if change == 'endpoint':
         updated: Any = definition('https://changed.test/mcp')
-        token = ''
+        token = 'new-token'
     elif change == 'auth':
         updated = NoAuthConnectorDefinition(connector_id='alpha', display_name='Alpha', endpoint_url='https://example.test/mcp')
         token = ''
@@ -307,7 +307,7 @@ async def test_configuration_changes_emit_structured_invalidation_event(change: 
     assert isinstance(stored, CredentialFound)
     if change == 'auth':
         assert isinstance(stored.credential, NoAuthCredentialState)
-    elif change == 'token':
+    else:
         assert isinstance(stored.credential, StaticBearerCredentialState)
         assert stored.credential.bearer_token.get_secret_value() == 'new-token'
 

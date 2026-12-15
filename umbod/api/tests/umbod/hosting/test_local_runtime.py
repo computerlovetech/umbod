@@ -542,7 +542,7 @@ async def _review_settings_and_targets(agent: Client, rest: httpx2.AsyncClient) 
     inspected = await agent.call_tool("admin_inspect", {"request": {"operation": "inspect_existing", "connector": connector}})
     assert "from-browser" not in repr(inspected)
     assert inspected.structured_content["result"]["result"]["replaceable_target_ids"] == ["calendar", "listings"]
-    (await rest.put(f"{endpoint}/publication")).raise_for_status()
+    (await rest.post(f"{endpoint}/publish")).raise_for_status()
     assert (await rest.get(replacement)).raise_for_status().json()["status"] == "ready"
 
 

@@ -321,13 +321,12 @@ describe('downstream MCP connector administration', () => {
 
   test('routes control actions through the composite API adapter', async (): Promise<void> => {
     const connector = sharedConnector();
-    for (const [action, method, publication_status] of [['publish', 'PUT', 'published'], ['unpublish', 'DELETE', 'unpublished']] as const) {
-      const transport = new RecordingTransport([connector, { connector_id: connector.connector_id, publication_status }]);
+    for (const [action, publication_status] of [['publish', 'published'], ['unpublish', 'unpublished']] as const) {
+      const transport = new RecordingTransport([{ connector_id: connector.connector_id, publication_status }]);
       const publication = new FormData();
       publication.set('connectorId', connector.connector_id);
       expect(await downstreamMcpConnectorsOperations[action](new AdminApi(transport), publication)).toMatchObject({ location: `/admin/downstream-mcp-connectors?connector=${connector.connector_id}` });
-      expect(transport.requests).toHaveLength(2);
-      expect(transport.requests[1]).toMatchObject({ method, path: `/admin/connectors/mcp/${connector.connector_id}/publication` });
+      expect(transport.requests).toMatchObject([{ method: 'POST', path: `/admin/connectors/downstream_mcp/${connector.connector_id}/${action}` }]);
     }
     const transport = new RecordingTransport([connector, { connector_kind: 'downstream_mcp', connector_id: connector.connector_id, tools_status: 'available', discovered_at: null, tools: [{ ...tool, activation_status: 'enabled', invocation_mode: 'direct', policy_revision: 0 }] }]);
     const activations = new FormData();

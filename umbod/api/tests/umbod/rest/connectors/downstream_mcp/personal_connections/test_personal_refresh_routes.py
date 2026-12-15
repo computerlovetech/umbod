@@ -75,7 +75,7 @@ def test_refresh_preserves_authentication_and_canonical_identity_gate(
 def test_refresh_preserves_hidden_eligibility_before_any_provider_contact(refresh_api: PersonalApi, withdrawal: str) -> None:
     personal_api = refresh_api
     if withdrawal == "publication":
-        personal_api.client.delete(f"/api/admin/connectors/mcp/{personal_api.connector_id}/publication", headers=personal_api.admin_headers).raise_for_status()
+        personal_api.client.post(f"/api/admin/connectors/downstream_mcp/{personal_api.connector_id}/unpublish", headers=personal_api.admin_headers).raise_for_status()
     else:
         patch_connector_grants(personal_api.client, "team", {"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]}, headers=personal_api.admin_headers)
     response = personal_api.client.post(personal_api.url + "/authorization/refresh", headers=personal_api.headers("alice"), json={})

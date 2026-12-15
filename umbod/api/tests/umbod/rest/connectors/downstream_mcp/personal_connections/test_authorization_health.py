@@ -32,7 +32,7 @@ def test_health_uses_same_non_enumerating_eligibility_as_detail(personal_api: Pe
     headers = personal_api.headers("alice")
     personal_api.client.put(personal_api.url + "/enablement", headers=headers, json={"enabled": True}).raise_for_status()
     if withdrawal == "publication":
-        personal_api.client.delete(f"/api/admin/connectors/mcp/{personal_api.connector_id}/publication", headers=personal_api.admin_headers).raise_for_status()
+        personal_api.client.post(f"/api/admin/connectors/downstream_mcp/{personal_api.connector_id}/unpublish", headers=personal_api.admin_headers).raise_for_status()
     else:
         patch_connector_grants(personal_api.client, "team", {"connectors": [{"connector_id": personal_api.connector_id, "permission_status": "disabled"}]}, headers=personal_api.admin_headers)
     result = personal_api.client.get(personal_api.url + "/authorization", headers=headers)

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
@@ -27,7 +28,7 @@ from umbod.core.connectors.portable.managed.http_authentication_store import Dat
 from umbod.core.connectors.portable.managed.pinned_source import (
     DatabasePinnedPortableSourceReader, PinnedPortableHttpTargetReader,
 )
-from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletion
+from umbod.core.connectors.portable.managed.ports import ManagedCatalogUnavailable, ManagedConnectorDeletion, ManagedConnectorNotFound
 from umbod.core.connectors.portable.managed.revision_application import (
     PortableRevisionApplication, RevisionApplyError, RevisionApplyErrorCode,
 )
@@ -46,7 +47,7 @@ from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.core.signals import SignalPublisher
 from umbod.core.system_settings import SettingsPermissionDenied, SettingsStorageUnavailable
 from umbod.portable_runtime import AdminPortableRuntime
-from umbod.rest.authentication.deps import get_caller_context
+from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.instance_configuration.dependencies import get_app_config
@@ -59,6 +60,16 @@ from umbod.rest.system_settings.dependencies import (
 from .diagnostics import get_portable_application_failures
 
 PortableApplicationFailures = Annotated[SignalPublisher[ApplicationFailure], Depends(get_portable_application_failures)]
+
+
+def canonical_managed_id(connector_id: str) -> UUID:
+    try:
+        identifier = UUID(connector_id)
+    except ValueError:
+        raise ManagedConnectorNotFound() from None
+    if str(identifier) != connector_id:
+        raise ManagedConnectorNotFound()
+    return identifier
 
 
 async def get_portable_catalog_database(
@@ -134,6 +145,30 @@ async def get_portable_connector_administration(
         supported_deployment=factories.settings.mcp.connector_tool_exposure_mode in PORTABLE_SHARED_TOOL_EXPOSURE_MODES
         and factories.settings.mcp.auth_mode != "none",
     )
+
+
+@dataclass(frozen=True)
+class PortableTarget:
+    identifier: UUID
+    catalog: PortableConnectorCatalog
+
+
+async def portable_administration(
+    catalog: PortableConnectorCatalog, factories: ConnectorApiDependencyFactories, request: Request,
+) -> ManagedPortableAdministration:
+    database = factories.persistence_runtime.database
+    return await get_portable_connector_administration(
+        catalog, get_portable_http_target_reader(database), get_portable_http_authentication(database, factories),
+        factories, request,
+    )
+
+
+async def portable_target(
+    connector_id: str, request: Request, config: AppConfig, factories: ConnectorApiDependencyFactories,
+) -> PortableTarget:
+    administrator = require_settings_administrator(request, config, get_verified_access_claims(request))
+    database = await get_portable_catalog_database(administrator, factories)
+    return PortableTarget(canonical_managed_id(connector_id), get_portable_connector_catalog(database))
 
 
 PortableAdministrationAccess = Annotated[

@@ -17,14 +17,16 @@ afterEach(async (): Promise<void> => {
   document.body.replaceChildren();
 });
 
-function show(api: Pick<PortableConnectors, 'getConfiguration' | 'replaceConfiguration'> & Partial<Pick<PortableConnectors, 'checkConfiguration'>>): void {
+type ConfigurationApi = PortableConnectors['configuration'];
+
+function show(api: Pick<ConfigurationApi, 'get' | 'replace'> & Partial<Pick<ConfigurationApi, 'validate'>>): void {
   component = mount(PortableConnectorConfiguration, {
     target: document.body,
     props: {
       wizard: new PortableConfigurationWizardState(new PortableConfigurationState(portableRow(submittedConnector), {
         ...api,
-        checkConfiguration: api.checkConfiguration ?? (async () => { throw new Error('Unexpected configuration check'); })
-      }, undefined, () => api.checkConfiguration !== undefined), undefined, async () => true, () => false)
+        validate: api.validate ?? (async () => { throw new Error('Unexpected configuration check'); })
+      }, undefined, () => api.validate !== undefined), undefined, async () => true, () => false)
     }
   });
 }
@@ -42,19 +44,19 @@ function submit(): void {
 test('validates the submitted fields, saves only configuration and reloads the saved values', async (): Promise<void> => {
   let persisted = unconfiguredConnector;
   const pending = Promise.withResolvers<Configuration>();
-  const getConfiguration = vi.fn<PortableConnectors['getConfiguration']>(async () => persisted);
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>(async (_id, { configuration }) => {
+  const get = vi.fn<PortableConnectors['configuration']['get']>(async () => persisted);
+  const replace = vi.fn<PortableConnectors['configuration']['replace']>(async (_id, { configuration }) => {
     await pending.promise;
     persisted = { ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration };
     return persisted;
   });
-  const api = { getConfiguration, replaceConfiguration };
+  const api = { get, replace };
   show(api);
   await vi.waitFor(() => expect(document.querySelector('form')).not.toBeNull());
   expect(document.body.textContent).not.toMatch(/Credentials|Publish|Activate|Configuration check/i);
   submit();
   await tick();
-  expect(replaceConfiguration).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('Mode is required.');
 
   const workspace = control<HTMLInputElement>('input[type="text"]');
@@ -71,7 +73,7 @@ test('validates the submitted fields, saves only configuration and reloads the s
   submit();
   await tick();
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
-  expect(replaceConfiguration).toHaveBeenCalledExactlyOnceWith(
+  expect(replace).toHaveBeenCalledExactlyOnceWith(
     submittedConnector.connector_id, { configuration: { workspace: 'Test workspace', mode: 'preview' } }, expect.any(AbortSignal)
   );
   pending.resolve(unconfiguredConnector);
@@ -82,7 +84,7 @@ test('validates the submitted fields, saves only configuration and reloads the s
   show(api);
   await vi.waitFor(() => expect(control<HTMLInputElement>('input[type="text"]').value).toBe('Test workspace'));
   expect(control('[role="combobox"]').textContent).toContain('preview');
-  expect(getConfiguration).toHaveBeenCalledTimes(2);
+  expect(get).toHaveBeenCalledTimes(2);
 });
 
 test.each([
@@ -92,8 +94,8 @@ test.each([
   [new HttpError(503, 'raw server detail', {}), 'Configuration check is unavailable. Try again later.']
 ])('shows safe, actionable check feedback without persisting the draft', async (error, message): Promise<void> => {
   const detail = { ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } };
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>();
-  show({ getConfiguration: async () => detail, replaceConfiguration, checkConfiguration: async () => { throw error; } });
+  const replace = vi.fn<PortableConnectors['configuration']['replace']>();
+  show({ get: async () => detail, replace, validate: async () => { throw error; } });
   await vi.waitFor(() => expect(document.querySelector('form')).not.toBeNull());
   const workspace = control<HTMLInputElement>('input[type="text"]');
   workspace.value = 'Draft';
@@ -101,17 +103,17 @@ test.each([
   submit();
   await vi.waitFor(() => expect(control('[role="alert"]').textContent).toContain(message));
   expect(document.body.textContent).not.toContain('raw server detail');
-  expect(replaceConfiguration).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
   expect(workspace.value).toBe('Draft');
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(false);
 });
 
 test('shows a distinct load failure with a retry and keeps the draft after a save failure', async (): Promise<void> => {
-  const getConfiguration = vi.fn<PortableConnectors['getConfiguration']>()
+  const get = vi.fn<PortableConnectors['configuration']['get']>()
     .mockRejectedValueOnce(new Error('Unavailable'))
     .mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } });
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockRejectedValue(new HttpError(422, 'Rejected', {}));
-  show({ getConfiguration, replaceConfiguration });
+  const replace = vi.fn<PortableConnectors['configuration']['replace']>().mockRejectedValue(new HttpError(422, 'Rejected', {}));
+  show({ get, replace });
   expect(document.body.textContent).toContain('Loading configuration…');
   await vi.waitFor(() => expect(document.body.textContent).toContain('Could not load'));
   const retry = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.trim() === 'Reload configuration');
@@ -128,12 +130,12 @@ test('shows a distinct load failure with a retry and keeps the draft after a sav
 
 test('requires a reload before retrying a write whose result was not confirmed', async (): Promise<void> => {
   const stored = { ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } };
-  const getConfiguration = vi.fn<PortableConnectors['getConfiguration']>()
+  const get = vi.fn<PortableConnectors['configuration']['get']>()
     .mockResolvedValueOnce(stored)
     .mockResolvedValue({ ...stored, configuration: { ...stored.configuration, workspace: 'Committed' } });
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>()
+  const replace = vi.fn<PortableConnectors['configuration']['replace']>()
     .mockRejectedValue(new HttpError(503, 'Unavailable', { detail: { code: 'configuration_write_unconfirmed' } }));
-  show({ getConfiguration, replaceConfiguration });
+  show({ get, replace });
   await vi.waitFor(() => expect(control<HTMLInputElement>('input[type="text"]').value).toBe('Stored'));
   const workspace = control<HTMLInputElement>('input[type="text"]');
   workspace.value = 'Changed';
@@ -142,7 +144,7 @@ test('requires a reload before retrying a write whose result was not confirmed',
   await vi.waitFor(() => expect(document.body.textContent).toContain('Could not confirm the save.'));
   expect(control<HTMLButtonElement>('button[type="submit"]').disabled).toBe(true);
   submit();
-  expect(replaceConfiguration).toHaveBeenCalledTimes(1);
+  expect(replace).toHaveBeenCalledTimes(1);
   const reload = Array.from(document.querySelectorAll('button')).find((button) => button.textContent.trim() === 'Reload configuration');
   if (!reload) throw new Error('Missing reload control');
   reload.click();

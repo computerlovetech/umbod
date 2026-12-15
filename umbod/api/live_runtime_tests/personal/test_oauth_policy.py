@@ -35,7 +35,7 @@ def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
     assert stale.status_code == 409
     selection = client.get(personal_url)
     assert selection.status_code == 404
-    assert client.get(f"/api/admin/connectors/mcp/{connector_id}").json()["publication_status"] == "unpublished"
+    assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
     public = client.put(policy_url, json={
         "expected_revision": rotated.json()["revision"],
         "settings": {"requested_scopes": [], "client": {"kind": "dynamic_public"}},

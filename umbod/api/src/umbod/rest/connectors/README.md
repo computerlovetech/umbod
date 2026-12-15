@@ -6,10 +6,14 @@ description: Connector administration and personal connection REST boundaries.
 
 # Connector kinds
 
-- [Native](./native/) — Native connector administration routes and transport contracts.
+- [Native](./native/) — Native setup and configuration contracts.
+- [Configuration](./configuration.py) — Reads and checks native and portable forms and saves settings for all three connector kinds.
+- [Configuration dependencies](./configuration_dependencies.py) — Opens a downstream probe only for downstream saves and checks portable administrator access before reading settings.
+- [Inventory](./inventory.py) — Lists independent connector sections or reads one connector by kind and raw ID.
+- [Publication](./publication_routes.py) — Publishes or withdraws a connector by kind and ID without changing activation or access.
 - [Capabilities](./capabilities.py) — Reads selected tools, prompts, resources and descriptions and applies partial changes across connector kinds.
 - [Capability catalogue](./capability_catalog.py) — Composes request-scoped catalogue and settings readers.
 - [Connector proposals](./proposals.py) — Private review, approval and cancellation by proposal ID across connector kinds.
 - [Native setup](./native/setup_routes.py) — Filters native review settings and validates credential-sensitive approvals.
-- [Portable](./portable/README.md) — Administrator inventory and configuration of inactive portable handoffs.
+- [Portable](./portable/README.md) — Configuration and revision management of portable handoffs.
 - [Downstream MCP](./downstream_mcp/README.md) — Shared connector administration and personal authorization delivery.

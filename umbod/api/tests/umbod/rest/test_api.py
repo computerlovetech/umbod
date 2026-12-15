@@ -42,7 +42,7 @@ def test_connector_configuration_round_trips_through_routes(
     ))
 
     response = client.put(
-        "/api/admin/connectors/catalog/test/configuration",
+        "/api/admin/connectors/native/test/configuration",
         json={
             "configuration": {
                 "instance_name": "Demo",
@@ -51,7 +51,7 @@ def test_connector_configuration_round_trips_through_routes(
             }
         },
     )
-    configuration_response = client.get("/api/admin/connectors/catalog/test/configuration")
+    configuration_response = client.get("/api/admin/connectors/native/test/configuration")
 
     assert response.status_code == 200
     assert configuration_response.status_code == 200

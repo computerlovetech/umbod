@@ -34,19 +34,9 @@
       "count": 1
     }
   },
-  "src/lib/admin/connectors-api.spec.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 8
-    }
-  },
   "src/lib/admin/connectors.ts": {
     "@typescript-eslint/no-unsafe-member-access": {
       "count": 2
-    }
-  },
-  "src/lib/admin/downstream-mcp-connectors.spec.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
     }
   },
   "src/lib/admin/filesystem/namespaces-route.test.ts": {
@@ -156,7 +146,7 @@
   },
   "src/lib/admin/unified-connectors.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 14
+      "count": 3
     }
   },
   "src/lib/agent-behaviour/in-memory.test-support.ts": {
@@ -284,7 +274,7 @@
   },
   "src/lib/components/admin/downstream-mcp-connectors/downstream-mcp-workspace-state.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 8
+      "count": 6
     }
   },
   "src/lib/components/admin/downstream-mcp-connectors/mcp-endpoint-setup-state.svelte.ts": {
@@ -476,7 +466,7 @@
   },
   "src/lib/components/admin/portable-connectors/portable-connector-workspace.dom.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 99
+      "count": 97
     }
   },
   "src/lib/components/admin/portable-connectors/portable-revision-state.test.ts": {
@@ -945,11 +935,6 @@
   "src/routes/admin/layout.test.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
-    }
-  },
-  "src/routes/admin/personal-mcp-servers/navigation.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 2
     }
   },
   "tests/support/filesystem/in-memory-namespace-administration.ts": {

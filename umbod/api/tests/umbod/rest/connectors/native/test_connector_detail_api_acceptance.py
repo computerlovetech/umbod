@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from umbod.config import AppConfig
+from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from tests.support.configuration import in_memory_app_settings
 from umbod.rest.main import create_app
 
@@ -30,6 +31,48 @@ def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
         ),
         connector_registrations=[TestConnectorPlugin.registration()],
     ))
+
+
+def test_native_inventory_detail_matches_summary_by_raw_id(client: TestClient) -> None:
+    listed = client.get("/api/admin/connectors/inventory?kind=native")
+    detail = client.get("/api/admin/connectors/inventory/native/test")
+
+    assert detail.status_code == listed.status_code == 200
+    assert detail.json() == listed.json()["native"]["connectors"][0]
+
+
+@pytest.mark.parametrize("query", ["kind=mcp", "kind=native&kind=portable", "kind=portable&kind=portable"])
+def test_inventory_rejects_invalid_or_repeated_kinds(client: TestClient, query: str) -> None:
+    response = client.get(f"/api/admin/connectors/inventory?{query}")
+    assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_inventory_request"}}
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+def test_inventory_reads_configuration_presence_without_decrypting_credentials(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configured = client.put(
+        "/api/admin/connectors/native/test/configuration",
+        json={"configuration": {"instance_name": "Demo", "api_key": "private-key", "default_response": "Hello"}},
+    )
+    assert configured.status_code == 200
+
+    def reject_decryption(_cipher: AuthenticatedTextCipher, _ciphertext: str) -> str:
+        pytest.fail("Inventory must not decrypt saved configuration")
+
+    monkeypatch.setattr(AuthenticatedTextCipher, "decrypt", reject_decryption)
+    inventory = "/api/admin/connectors/inventory"
+    listed = client.get(inventory)
+    detail = client.get(f"{inventory}/native/test")
+    assert listed.status_code == detail.status_code == 200
+    assert listed.json()["native"]["connectors"] == [detail.json()]
+    assert detail.json()["publication_status"] == "draft"
+    assert "private-key" not in listed.text
+
+
+def test_native_inventory_detail_rejects_unknown_id(client: TestClient) -> None:
+    assert client.get("/api/admin/connectors/inventory/native/missing").status_code == 404
 
 
 def test_api_consumer_views_available_connector_with_agent_facing_tools(client: TestClient) -> None:
@@ -89,7 +132,7 @@ def test_capabilities_distinguish_present_and_absent_output_schema(
 
 def test_api_consumer_views_published_connector_status_with_tools(client: TestClient) -> None:
     client.put(
-        "/api/admin/connectors/catalog/test/configuration",
+        "/api/admin/connectors/native/test/configuration",
         json={
             "configuration": {
                 "instance_name": "Demo",
@@ -98,13 +141,13 @@ def test_api_consumer_views_published_connector_status_with_tools(client: TestCl
             }
         },
     )
-    client.put("/api/admin/connectors/catalog/test/publication")
+    client.post("/api/admin/connectors/native/test/publish")
 
     response = client.get("/api/admin/connectors/native/test/capabilities?include=tools")
 
     assert response.status_code == 200
     body = response.json()
-    connectors = client.get("/api/admin/connectors/catalog").json()["connectors"]
+    connectors = client.get("/api/admin/connectors/inventory?kind=native").json()["native"]["connectors"]
     assert next(item for item in connectors if item["id"] == "test")["publication_status"] == "published"
     assert {tool["name"] for tool in body["tools"]} == {"get_default_response", "echo"}
 

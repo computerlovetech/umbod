@@ -1,26 +1,19 @@
-import { connectorConfigurationCheckResultSchema, connectorPublicationResponseSchema, type ConnectorConfigurationCheckResult } from '../connectors.js';
+import { ConnectorInventoryRoute } from '../connector-inventory-api';
 import { z } from 'zod';
 import { HttpError, SchemaValidationError, type Transport } from '../infrastructure/transport.js';
 import {
   portableHttpAuthenticationSchema, portableHttpAuthenticationRemoveSchema, portableHttpAuthenticationUpdateSchema,
   type PortableHttpAuthentication, type PortableHttpAuthenticationUpdate
 } from './domain/http-authentication.js';
-import {
-  portableConnectorConfigurationSchema,
-  portableConnectorListSchema,
-  portableConnectorRuntimeSchema,
-  portableConfigurationInputSchema,
-  type PortableConnectorConfiguration,
-  type PortableConnectorList,
-  type PortableConnectorRuntime,
-  type PortableConfigurationInput
-} from './domain/schemas.js';
+import { portableConnectorRuntimeSchema, type PortableConnectorRuntime } from './domain/schemas.js';
 import {
   portableActiveRevisionSchema, portableRevisionApplySchema, portableRevisionConflictSchema, portableRevisionPairSchema, portableRevisionReceiptSchema,
   portableRevisionReportSchema, portableRevisionStatusSchema,
   type PortableActiveRevision, type PortableRevisionApply, type PortableRevisionPair, type PortableRevisionReceipt,
   type PortableRevisionReport, type PortableRevisionStatus
 } from './domain/revision.js';
+import type { ConnectorPublication } from '../connector-publication';
+import { ConnectorPublicationRoute } from '../connector-publication-api';
 import { ConnectorCapabilitiesRoute } from '../connector-capabilities-api';
 import type { PortableCapabilities, PortableConnectors } from './port.js';
 
@@ -50,11 +43,13 @@ function credentialFailure(error: unknown): never {
 }
 
 export class PortableConnectorsRoute implements PortableConnectors {
-  constructor(private readonly transport: Transport, readonly capabilities: PortableCapabilities = new ConnectorCapabilitiesRoute(transport)) {}
-
-  list(signal?: AbortSignal): Promise<PortableConnectorList> {
-    return this.transport.request({ method: 'GET', path, signal, outputSchema: portableConnectorListSchema });
-  }
+  constructor(
+    private readonly transport: Transport,
+    readonly configuration: PortableConnectors['configuration'],
+    readonly capabilities: PortableCapabilities = new ConnectorCapabilitiesRoute(transport),
+    readonly publication: ConnectorPublication = new ConnectorPublicationRoute(transport),
+    readonly inventory: PortableConnectors['inventory'] = new ConnectorInventoryRoute(transport)
+  ) {}
 
   delete(id: string, signal: AbortSignal): Promise<void> {
     return this.transport.request({ method: 'DELETE', path: connectorPath(id), signal, expectedStatus: 204 });
@@ -111,39 +106,5 @@ export class PortableConnectorsRoute implements PortableConnectors {
 
   getRuntime(id: string, signal: AbortSignal): Promise<PortableConnectorRuntime> {
     return this.transport.request({ method: 'GET', path: `${connectorPath(id)}/runtime`, signal, outputSchema: portableConnectorRuntimeSchema });
-  }
-
-  async setPublication(id: string, published: boolean, signal: AbortSignal): Promise<PortableConnectorRuntime> {
-    await this.transport.request({
-      method: published ? 'PUT' : 'DELETE',
-      path: `${connectorPath(id)}/publication`,
-      signal,
-      outputSchema: connectorPublicationResponseSchema
-    });
-    return this.getRuntime(id, signal);
-  }
-
-  getConfiguration(id: string, signal: AbortSignal): Promise<PortableConnectorConfiguration> {
-    return this.transport.request({ method: 'GET', path: `${connectorPath(id)}/configuration`, signal, outputSchema: portableConnectorConfigurationSchema });
-  }
-
-  checkConfiguration(id: string, value: PortableConfigurationInput, signal: AbortSignal): Promise<ConnectorConfigurationCheckResult> {
-    return this.transport.request({
-      method: 'POST',
-      path: `${connectorPath(id)}/configuration/validations`,
-      signal,
-      requestBody: { kind: 'json', value, schema: portableConfigurationInputSchema },
-      outputSchema: connectorConfigurationCheckResultSchema
-    });
-  }
-
-  replaceConfiguration(id: string, value: PortableConfigurationInput, signal: AbortSignal): Promise<PortableConnectorConfiguration> {
-    return this.transport.request({
-      method: 'PUT',
-      path: `${connectorPath(id)}/configuration`,
-      signal,
-      requestBody: { kind: 'json', value, schema: portableConfigurationInputSchema },
-      outputSchema: portableConnectorConfigurationSchema
-    });
   }
 }

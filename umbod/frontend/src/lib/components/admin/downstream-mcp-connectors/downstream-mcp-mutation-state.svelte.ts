@@ -3,9 +3,18 @@ import type { DownstreamMcpConnectorSummary } from '#lib/admin/downstream-mcp-co
 import { adminApi } from '#lib/admin/infrastructure/admin-api.js';
 import { AuthenticationRequiredError, HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import { presentDownstreamMcpActionError } from '#lib/admin/downstream-mcp-errors.js';
+import type { ConnectorPublication, PublicationAction } from '#lib/admin/connector-publication.js';
 import type { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
 
-export type CommonMcpAction = 'publish' | 'unpublish' | 'delete';
+import type { AvailableInventory } from '#lib/admin/connector-inventory.js';
+
+type MutationApi = {
+  inventory: { listKind(kind: 'downstream_mcp'): Promise<AvailableInventory<'downstream_mcp'>> };
+  publication: ConnectorPublication;
+  downstreamMcpConnectors: Pick<DownstreamMcpConnectorsRoute, 'delete'>;
+};
+
+export type CommonMcpAction = PublicationAction | 'delete';
 export class DownstreamMcpMutationState {
   pending = $state<{ action: CommonMcpAction; id: string; name: string } | null>(null);
   readonly publicationStatuses = new SvelteMap<string, DownstreamMcpConnectorSummary['publication_status']>();
@@ -26,7 +35,7 @@ export class DownstreamMcpMutationState {
   authenticationLost = $state(false);
   message = $state('');
   private disposed = false;
-  constructor(private readonly api: Pick<DownstreamMcpConnectorsRoute, 'publish' | 'unpublish' | 'delete' | 'list'> = adminApi().downstreamMcpConnectors, private readonly navigate: (id?: string) => void = (id) => { window.location.assign(`/admin/downstream-mcp-connectors${id ? `?connector=${encodeURIComponent(id)}` : ''}`); }) {}
+  constructor(private readonly api: MutationApi = adminApi(), private readonly navigate: (id?: string) => void = (id) => { window.location.assign(`/admin/downstream-mcp-connectors${id ? `?connector=${encodeURIComponent(id)}` : ''}`); }) {}
   get locked(): boolean { return this.registrationLocked || this.formLocked || this.setupLocked || this.busy || this.blocked || this.authenticationLost || this.disposed; }
   setRegistrationLocked = (locked: boolean): void => { this.registrationLocked = locked; };
   setFormLocked = (locked: boolean): void => { this.formLocked = locked; };
@@ -50,13 +59,13 @@ export class DownstreamMcpMutationState {
     this.message = '';
     try {
       if (action !== 'delete') {
-        const publication = await this.api[action](id);
-        if (!this.disposed && !this.authenticationLost) this.publicationStatuses.set(publication.connector_id, publication.publication_status);
+        const publication = await this.api.publication.change('downstream_mcp', id, action);
+        this.reconcilePublication(publication.connector_id, publication.publication_status);
         return;
       }
-      await this.api.delete(id);
+      await this.api.downstreamMcpConnectors.delete(id);
       if (this.disposed || this.authenticationLost) return;
-      const records = await this.api.list();
+      const records = await this.api.inventory.listKind('downstream_mcp');
       if (this.disposed || this.authenticationLost) return;
       const selected = records.connectors[0]?.connector_id;
       this.blocked = true;

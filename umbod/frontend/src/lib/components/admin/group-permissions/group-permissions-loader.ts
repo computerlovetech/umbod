@@ -17,7 +17,7 @@ export interface GroupPermissionsLoader {
 
 export class BrowserGroupPermissionsLoader implements GroupPermissionsLoader {
   async loadConnectorSummaries(signal?: AbortSignal): Promise<ConnectorPresentationSummary[]> {
-    const inventory = await browserRequest(() => this.api(signal).downstreamMcpConnectors.list());
+    const inventory = await browserRequest(() => this.api(signal).inventory.listKind('downstream_mcp'));
     return inventory.connectors.map((connector) => ({
       id: connector.connector_id,
       displayName: connector.display_name,

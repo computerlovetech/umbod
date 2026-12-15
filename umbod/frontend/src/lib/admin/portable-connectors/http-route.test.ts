@@ -4,9 +4,13 @@ import { portableRevisionReportSchema } from './domain/revision.js';
 import type { PortableConnectorRuntime } from './domain/schemas.js';
 import { HttpError, type Transport, type TransportRequest } from '../infrastructure/transport.js';
 import { availableRevision, revisionDependencies, revisionPair, revisionReceipt, revisionReport, submittedConnector, unchangedRejectedRevisionReport, unconfiguredConnector } from './fixtures.test-support.js';
-import { PortableConnectorsRoute } from './http-route.js';
+import { AdminApi } from '../infrastructure/admin-api.js';
 
-test('uses the portable catalog and configuration operations with validated wire bodies', async (): Promise<void> => {
+function portableApi(transport: Transport): AdminApi['portableConnectors'] {
+  return new AdminApi(transport).portableConnectors;
+}
+
+test('uses the portable configuration operations with validated wire bodies', async (): Promise<void> => {
   const requests: TransportRequest<unknown>[] = [];
   const configuration = { workspace: 'Team', mode: 'preview' };
   const saved = { ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration };
@@ -14,28 +18,22 @@ test('uses the portable catalog and configuration operations with validated wire
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
       requests.push(request);
       if (!request.outputSchema) throw new Error('A response schema is required.');
-      if (request.path.endsWith('/configuration')) {
-        if (request.method === 'GET') return request.outputSchema.parse(unconfiguredConnector);
-        if (request.requestBody?.kind !== 'json') throw new Error('A validated JSON body is required.');
-        const { schema, value } = request.requestBody;
-        expect(schema.parse(value)).toEqual({ configuration });
-        expect(schema.safeParse({ configuration, status: 'active' }).success).toBe(false);
-        expect(schema.safeParse({ configuration: { workspace: 42 } }).success).toBe(false);
-        return request.outputSchema.parse(saved);
-      }
-      expect(request.outputSchema.safeParse({ connectors: [{ ...submittedConnector, status: 'active' }] }).success).toBe(false);
-      expect(request.outputSchema.safeParse({ connectors: [{ ...submittedConnector, connector_id: 'wrong' }] }).success).toBe(false);
-      return request.outputSchema.parse({ connectors: [submittedConnector] });
+      if (!request.path.endsWith('/configuration')) throw new Error('Unexpected request');
+      if (request.method === 'GET') return request.outputSchema.parse(unconfiguredConnector);
+      if (request.requestBody?.kind !== 'json') throw new Error('A validated JSON body is required.');
+      const { schema, value } = request.requestBody;
+      expect(schema.parse(value)).toEqual({ configuration });
+      expect(schema.safeParse({ configuration, status: 'active' }).success).toBe(false);
+      expect(schema.safeParse({ configuration: { workspace: 42 } }).success).toBe(false);
+      return request.outputSchema.parse(saved);
     }
   };
-  const api = new PortableConnectorsRoute(transport);
+  const api = portableApi(transport);
   const { signal } = new AbortController();
   const path = `/admin/connectors/portable/${submittedConnector.connector_id}/configuration`;
-  await expect(api.list()).resolves.toEqual({ connectors: [submittedConnector] });
-  await expect(api.getConfiguration(submittedConnector.connector_id, signal)).resolves.toEqual(unconfiguredConnector);
-  await expect(api.replaceConfiguration(submittedConnector.connector_id, { configuration }, signal)).resolves.toEqual(saved);
+  await expect(api.configuration.get(submittedConnector.connector_id, signal)).resolves.toEqual(unconfiguredConnector);
+  await expect(api.configuration.replace(submittedConnector.connector_id, { configuration }, signal)).resolves.toEqual(saved);
   expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
-    { method: 'GET', path: '/admin/connectors/portable', signal: undefined },
     { method: 'GET', path, signal },
     { method: 'PUT', path, signal }
   ]);
@@ -47,7 +45,7 @@ test('deletes the connector resource and expects an empty 204 response', async (
     return undefined as T;
   };
   const { signal } = new AbortController();
-  await expect(new PortableConnectorsRoute({ request }).delete('connector/id', signal)).resolves.toBeUndefined();
+  await expect(portableApi({ request }).delete('connector/id', signal)).resolves.toBeUndefined();
 });
 
 test('validates OAuth2 metadata separately from Basic client credentials and author requirements', (): void => {
@@ -145,7 +143,7 @@ test('reads HTTP authentication metadata and uses revision-guarded PUT and DELET
       return undefined as T;
     }
   };
-  const api = new PortableConnectorsRoute(transport);
+  const api = portableApi(transport);
   await expect(api.getHttpAuthentication(id, signal)).resolves.toStrictEqual(payload);
   await expect(api.saveHttpAuthentication(id, 'tracker', { ...bearer, origin: 'https://TRACKER.example/' }, signal)).resolves.toBeUndefined();
   await expect(api.saveHttpAuthentication(id, 'tracker', noAuthentication, signal)).resolves.toBeUndefined();
@@ -180,11 +178,11 @@ test('checks candidate configuration with the bounded shape and shared result sc
       return request.outputSchema.parse({ valid: true, message: null, field_messages: null });
     }
   };
-  await expect(new PortableConnectorsRoute(transport).checkConfiguration('connector/id', input, signal))
+  await expect(portableApi(transport).configuration.validate('connector/id', input, signal))
     .resolves.toStrictEqual({ valid: true, message: undefined, field_messages: undefined });
 });
 
-test('uses shared publication and reloads portable runtime state', async (): Promise<void> => {
+test('loads validated portable runtime state', async (): Promise<void> => {
   const requests: TransportRequest<unknown>[] = [];
   const runtime: PortableConnectorRuntime = {
     supported: true, published: false, ready: true, diagnostic: 'ready', can_publish: true,
@@ -194,11 +192,6 @@ test('uses shared publication and reloads portable runtime state', async (): Pro
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
       requests.push(request);
       if (!request.outputSchema) throw new Error('A response schema is required.');
-      if (request.path.endsWith('/publication')) {
-        expect(request.requestBody).toBeUndefined();
-        expect(request.outputSchema.safeParse(runtime).success).toBe(false);
-        return request.outputSchema.parse({ connector_id: 'connector/id', publication_status: request.method === 'PUT' ? 'published' : 'unpublished' });
-      }
       expect(request.outputSchema.safeParse({ ...runtime, diagnostic: undefined }).success).toBe(false);
       expect(request.outputSchema.safeParse({ ...runtime, diagnostic: 'unknown' }).success).toBe(false);
       expect(request.outputSchema.safeParse({ ...runtime, tools: [{ ...runtime.tools[0], invocation_mode: undefined }] }).success).toBe(false);
@@ -206,17 +199,11 @@ test('uses shared publication and reloads portable runtime state', async (): Pro
       return request.outputSchema.parse(runtime);
     }
   };
-  const api = new PortableConnectorsRoute(transport);
+  const api = portableApi(transport);
   const { signal } = new AbortController();
   await expect(api.getRuntime('connector/id', signal)).resolves.toEqual(runtime);
-  await expect(api.setPublication('connector/id', true, signal)).resolves.toEqual(runtime);
-  await expect(api.setPublication('connector/id', false, signal)).resolves.toEqual(runtime);
   const root = '/admin/connectors/portable/connector%2Fid';
   expect(requests.map(({ method, path, signal }) => ({ method, path, signal }))).toEqual([
-    { method: 'GET', path: `${root}/runtime`, signal },
-    { method: 'PUT', path: `${root}/publication`, signal },
-    { method: 'GET', path: `${root}/runtime`, signal },
-    { method: 'DELETE', path: `${root}/publication`, signal },
     { method: 'GET', path: `${root}/runtime`, signal }
   ]);
 });
@@ -230,7 +217,7 @@ test('reads exact Portable revision metadata and submits the same strict pair an
     [root, active], [`${root}/status`, availableRevision], [`${root}/inspect`, revisionReport], [`${root}/apply`, revisionReceipt]
   ]);
 
-  const route = new PortableConnectorsRoute({
+  const route = portableApi({
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
       requests.push(request);
       if (!request.outputSchema) throw new Error('Expected validated response');
@@ -267,7 +254,7 @@ test('credential writes block redirects and expose only approved conflict codes'
       return Promise.reject(new HttpError(409, token, { detail: { code: 'portable_revision_apply_state_changed', input: token }, token }));
     }
   };
-  const api = new PortableConnectorsRoute(transport);
+  const api = portableApi(transport);
   const { signal } = new AbortController();
   const id = submittedConnector.connector_id;
   const binding = { origin: 'https://tracker.example', authentication_type: 'bearer' as const, bearer_token: token };
@@ -290,7 +277,7 @@ test('validates dependency evidence and sends only the reviewed pair, digest and
       tracker: { origin: 'https://tracker.example', authentication_type: 'none' }
     }
   } as const;
-  const route = new PortableConnectorsRoute({
+  const route = portableApi({
     request: <T>(request: TransportRequest<T>): Promise<T> => {
       if (!request.outputSchema || request.requestBody?.kind !== 'json') throw new Error('Expected validated JSON');
       const { schema, value } = request.requestBody;
@@ -345,7 +332,7 @@ test('decodes an unblocked revision report that adds a tool', (): void => {
 
 test('rejects malformed or undisclosed revision evidence instead of treating it as success', async (): Promise<void> => {
   let payload: unknown;
-  const route = new PortableConnectorsRoute({
+  const route = portableApi({
     request: async <T>(request: TransportRequest<T>): Promise<T> => {
       if (!request.outputSchema) throw new Error('Expected validated response');
       return request.outputSchema.parse(payload);

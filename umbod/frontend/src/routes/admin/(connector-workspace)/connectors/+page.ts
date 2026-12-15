@@ -14,7 +14,6 @@ import type { PageLoad } from './$types';
 export const load: PageLoad = async (event) => {
   const admin = adminApi(event.fetch);
   const { native, inventory } = await loadUnifiedConnectorInventory(admin);
-  const api = admin.connectors;
   const allConnectors = native.connectors;
   const requestedId = event.url.searchParams.get('connector');
   const requestedConnector = allConnectors.find((connector) => connector.id === requestedId);
@@ -22,10 +21,10 @@ export const load: PageLoad = async (event) => {
   if (!requestedConnector && first && first.kind !== 'native' && event.url.searchParams.get('setup') !== 'native') {
     redirect(307, connectorWorkspaceHref(first, event.url.searchParams.get('capability')));
   }
-  if (native.status === 'failed') return { ...inventory, status: 'failed' as const, connectors: [] };
+  if (native.status === 'unavailable') return { ...inventory, status: 'failed' as const, connectors: [] };
   if (requestedConnector && !requestedConnector.isConfigured) {
     try {
-      const configuration = mapConnectorConfigurationApiResponse(await api.connectors.getConfiguration(requestedConnector.id));
+      const configuration = mapConnectorConfigurationApiResponse(await admin.configuration.native.get(requestedConnector.id));
       const connectors = allConnectors.map((connector) => connector.id === requestedConnector.id
         ? { ...connector, configurationFields: configuration.fields }
         : connector);

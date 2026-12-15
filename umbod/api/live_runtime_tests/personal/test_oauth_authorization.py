@@ -29,7 +29,7 @@ def test_personal_setup_rejects_private_provider_before_publication(
         try:
             policy = client.get(admin_url + "/personal-oauth").json()
             assert client.get(setup_url).json()["state"]["status"] == "required"
-            assert client.put(admin_url + "/publication").status_code == 409
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
             blocked = client.post(setup_url + "/validation", headers={
                 "Cookie": "session=runtime", "Origin": "https://untrusted.invalid",
             }, json={"expected_revision": policy["revision"]})
@@ -38,10 +38,10 @@ def test_personal_setup_rejects_private_provider_before_publication(
             assert failed.status_code == 200
             assert failed.json()["state"]["status"] == "failed"
             assert "127.0.0.1" not in failed.text
-            assert client.put(admin_url + "/publication").status_code == 409
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
             assert client.get(personal_url).status_code == 404
             assert client.post(personal_url + "/oauth/attempts", json={}).status_code == 404
-            assert client.get(admin_url).json()["publication_status"] == "unpublished"
+            assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
         finally:
             assert client.delete(admin_url).status_code == 204
 

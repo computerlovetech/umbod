@@ -11,6 +11,9 @@ description: "Administration contracts, browser clients and feature state for co
 - [capability-catalogs.ts](./capability-catalogs.ts) — Prompt and resource catalogue contracts.
 - [capability-catalogs.spec.ts](./capability-catalogs.spec.ts) — Catalogue contract tests.
 - [capability-contract.ts](./capability-contract.ts) — Selected capability sections, connector identities and permitted patch operations.
+- [connector-publication.ts](./connector-publication.ts) — Shared publication commands, receipts and port for native, downstream MCP and portable connectors.
+- [connector-publication-api.ts](./connector-publication-api.ts) — Bodyless publish and unpublish requests by kind and raw connector ID.
+- [connector-publication-api.test.ts](./connector-publication-api.test.ts) — Encoded identifiers, request shape and receipt validation for all connector kinds.
 - [connector-capabilities-api.ts](./connector-capabilities-api.ts) — Shared connector capability reads and updates.
 - [connector-capabilities-api.test.ts](./connector-capabilities-api.test.ts) — Selection, privacy, revision and operation contract tests.
 - [capability-views.ts](./capability-views.ts) — Catalogue presentation and tool settings projections.
@@ -21,7 +24,13 @@ description: "Administration contracts, browser clients and feature state for co
 - [connector-capabilities.test.ts](./connector-capabilities.test.ts) — Capability navigation tests.
 - [connector-details-browser-api.ts](./connector-details-browser-api.ts) — Native connector detail client.
 - [connectors.ts](./connectors.ts) — Native connector and tool models.
-- [connectors-api.ts](./connectors-api.ts) — Native connector HTTP adapter.
+- [connector-target.ts](./connector-target.ts) — Validates connector kinds and raw identifiers for inventory, configuration and publication.
+- [connector-inventory.ts](./connector-inventory.ts) — Inventory port and schemas for independent connector sections, filtered reads and kind-specific details.
+- [connector-inventory-api.ts](./connector-inventory-api.ts) — Shared collection and detail HTTP requests for all three connector kinds.
+- [connector-inventory-api.test.ts](./connector-inventory-api.test.ts) — Inventory request paths, section isolation and response validation.
+- [connector-configuration.ts](./connector-configuration.ts) — Typed configuration operations by connector kind, with write-only downstream MCP access.
+- [connector-configuration-api.ts](./connector-configuration-api.ts) — Shared configuration requests, candidate validation and shared MCP ownership checks.
+- [connectors-api.ts](./connectors-api.ts) — Native configuration page data and form outcomes.
 - [connectors-api.spec.ts](./connectors-api.spec.ts) — Native connector API tests.
 - [connectors-forms.ts](./connectors-forms.ts) — Native connector form validation.
 - [downstream-mcp-connectors.ts](./downstream-mcp-connectors.ts) — Shared and Personal MCP models.

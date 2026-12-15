@@ -197,14 +197,12 @@ class NoAuthCreateConnectorDefinition(CreateConnectorDefinitionModel):
     auth_type: Literal["none"] = "none"
 
 
-class StaticBearerCreateConnectorDefinition(CreateConnectorDefinitionModel):
-    auth_type: Literal["static_bearer"] = "static_bearer"
+class StaticTokenHeader(DomainModel):
     header_type: StaticTokenHeaderType = "bearer"
     custom_header_name: str | None = None
-    bearer_token: SecretStr
 
     @model_validator(mode="after")
-    def validate_header_configuration(self) -> "StaticBearerCreateConnectorDefinition":
+    def validate_header_configuration(self) -> "StaticTokenHeader":
         if self.header_type == "custom":
             if self.custom_header_name is None:
                 raise ValueError("custom header name is required")
@@ -212,6 +210,11 @@ class StaticBearerCreateConnectorDefinition(CreateConnectorDefinitionModel):
         elif self.custom_header_name is not None:
             raise ValueError("custom header name is forbidden")
         return self
+
+
+class StaticBearerCreateConnectorDefinition(StaticTokenHeader, CreateConnectorDefinitionModel):
+    auth_type: Literal["static_bearer"] = "static_bearer"
+    bearer_token: SecretStr
 
 
 class OAuthCreateConnectorDefinition(CreateConnectorDefinitionModel):
@@ -230,20 +233,8 @@ class NoAuthConnectorDefinition(ConnectorDefinitionModel):
     auth_type: Literal["none"] = "none"
 
 
-class StaticBearerConnectorDefinition(ConnectorDefinitionModel):
+class StaticBearerConnectorDefinition(StaticTokenHeader, ConnectorDefinitionModel):
     auth_type: Literal["static_bearer"] = "static_bearer"
-    header_type: StaticTokenHeaderType = "bearer"
-    custom_header_name: str | None = None
-
-    @model_validator(mode="after")
-    def validate_header_configuration(self) -> "StaticBearerConnectorDefinition":
-        if self.header_type == "custom":
-            if self.custom_header_name is None:
-                raise ValueError("custom header name is required")
-            validate_custom_header_name(self.custom_header_name)
-        elif self.custom_header_name is not None:
-            raise ValueError("custom header name is forbidden")
-        return self
 
 
 class OAuthConnectorDefinition(ConnectorDefinitionModel):

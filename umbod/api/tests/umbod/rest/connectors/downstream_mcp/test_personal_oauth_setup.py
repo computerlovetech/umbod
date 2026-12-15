@@ -77,8 +77,8 @@ def test_setup_get_has_no_provider_io_and_uses_configured_callback(setup_api: Se
 
 
 def test_setup_validation_is_required_before_publication(setup_api: SetupApi) -> None:
-    publication = f"/api/admin/connectors/mcp/{setup_api.connector_id}/publication"
-    rejected = setup_api.client.put(publication)
+    publication = f"/api/admin/connectors/downstream_mcp/{setup_api.connector_id}/publish"
+    rejected = setup_api.client.post(publication)
     assert rejected.status_code == 409
     assert rejected.json()["detail"]["code"] == "personal_oauth_setup_required"
     revision = setup_api.client.get(setup_api.url).json()["revision"]
@@ -86,7 +86,7 @@ def test_setup_validation_is_required_before_publication(setup_api: SetupApi) ->
     assert validated.status_code == 200
     assert validated.json()["state"]["status"] == "validated"
     assert validated.json()["state"]["checked_at"]
-    assert setup_api.client.put(publication).status_code == 200
+    assert setup_api.client.post(publication).status_code == 200
     assert len(setup_api.provider.validations) == 1
     assert "authorization_url" not in validated.text
 
@@ -98,7 +98,7 @@ def test_setup_discovery_does_not_approve_scopes_or_authorize_publication(setup_
     assert discovered.json()["state"]["status"] == "discovered"
     assert len(setup_api.provider.discoveries) == 1
     assert setup_api.provider.validations == []
-    assert setup_api.client.put(f"/api/admin/connectors/mcp/{setup_api.connector_id}/publication").status_code == 409
+    assert setup_api.client.post(f"/api/admin/connectors/downstream_mcp/{setup_api.connector_id}/publish").status_code == 409
 
 
 @pytest.mark.parametrize("body", [{}, {"expected_revision": "x", "status": "validated"}, {"expected_revision": "x", "endpoint_url": "https://sentinel.example"}, {"expected_revision": "x", "client_secret": "sentinel-secret"}, {"expected_revision": 123}, None, []])

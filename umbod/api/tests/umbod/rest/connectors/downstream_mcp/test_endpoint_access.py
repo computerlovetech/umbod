@@ -84,7 +84,7 @@ def test_check_access_returns_separate_evidence_without_registering_connector(
     )
     assert response.json()["oauth"]["kind"] == "oauth_discovered"
     assert initialization.commands == [CheckMcpEndpointAccess(endpoint_url=ENDPOINT)]
-    assert client.get("/api/admin/connectors/mcp").json() == {"connectors": []}
+    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"downstream_mcp": {"status": "available", "connectors": []}}
 
 
 @pytest.mark.parametrize(

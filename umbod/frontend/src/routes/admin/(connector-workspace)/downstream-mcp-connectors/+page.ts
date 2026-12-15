@@ -9,14 +9,13 @@ import type { PageLoad } from './$types';
 export const load: PageLoad = async (event) => {
   const admin = adminApi(event.fetch);
   const { mcp, inventory } = await loadUnifiedConnectorInventory(admin);
-  const api = admin.downstreamMcpConnectors;
   const connectors = mcp.connectors;
   const detail = await loadSelectedDetail({
     summaries: connectors,
     requestedId: event.url.searchParams.get('connector'),
     idOf: (connector) => connector.connector_id,
     loadDetail: async (id) => {
-      const connector = await api.get(id);
+      const connector = await admin.inventory.get('downstream_mcp', id);
       const catalogs = connector.authorization_mode === 'shared'
         ? await loadCatalogs(admin.capabilities, 'downstream_mcp', id)
         : undefined;

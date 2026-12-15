@@ -110,4 +110,4 @@ async def test_personal_credentials_projection_ignores_legacy_shared_authorizati
     queries = DownstreamConnectorQueries(
         harness.definitions, harness.credentials, harness.catalogs, harness.health, harness.publishing
     )
-    assert not await queries.credential_configured("personal")
+    assert not await queries.credential_configured(await queries.get("personal"))

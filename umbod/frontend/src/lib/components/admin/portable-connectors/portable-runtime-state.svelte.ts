@@ -6,7 +6,7 @@ import type { PortableConnectors } from '#lib/admin/portable-connectors/port.js'
 import { portableAccessFailure, portableEligibilityMessage, type PortableAccessFailure } from './portable-runtime-feedback.js';
 import { PortableToolSettingsDraft } from './portable-tool-settings-draft.svelte.js';
 
-type RuntimeApi = Pick<PortableConnectors, 'getRuntime' | 'setPublication' | 'capabilities'>;
+type RuntimeApi = Pick<PortableConnectors, 'getRuntime' | 'publication' | 'capabilities'>;
 type RuntimeStatus = 'loading' | 'current' | 'failed' | 'unconfirmed' | PortableAccessFailure;
 type RuntimeWrite = 'publication' | 'tools';
 
@@ -88,8 +88,8 @@ export class PortableRuntimeState {
     const action = this.publicationAction;
     if (!action || this.controlsDisabled) return;
     await this.#mutate('publication', async (signal) => {
-      const runtime = await this.api.setPublication(this.id, action === 'Publish', signal);
-      if (!signal.aborted) this.#accept(runtime);
+      await this.api.publication.change('portable', this.id, action === 'Publish' ? 'publish' : 'unpublish', signal);
+      if (!signal.aborted) await this.#refreshAfterWrite(signal, 'Could not reload the current publication status.');
     });
   };
 

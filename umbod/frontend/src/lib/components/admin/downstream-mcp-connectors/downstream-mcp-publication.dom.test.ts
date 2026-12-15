@@ -1,3 +1,4 @@
+import { publicationChange } from '#lib/admin/connector-publication.test-support.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { goto } from '$app/navigation';
@@ -7,6 +8,7 @@ import { InMemoryPersonalOAuthSetup, setupFixture } from '#lib/admin/personal-mc
 import { InMemoryPersonalServers } from '#lib/admin/personal-mcp-servers/in-memory.js';
 import { policyFixture, serverFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
 import { HttpError, NetworkError } from '#lib/admin/infrastructure/transport.js';
+import type { AvailableInventory } from '#lib/admin/connector-inventory.js';
 import type { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
 import type { UnifiedConnectorRow } from '#lib/admin/unified-connectors.js';
 import DownstreamMcpWorkspace from './DownstreamMcpWorkspace.svelte';
@@ -47,14 +49,14 @@ function button(label: string, scope: ParentNode = document): HTMLButtonElement 
   return result;
 }
 
-type MutationApi = Pick<DownstreamMcpConnectorsRoute, 'publish' | 'unpublish' | 'delete' | 'list'>;
+type MutationApi = Pick<DownstreamMcpConnectorsRoute, 'delete'> & { list(): Promise<AvailableInventory<'downstream_mcp'>> } & adminApiModule.AdminApi['publication'];
 
 function mutationApi(bundle: DownstreamMcpWorkspaceBundle): { [Key in keyof MutationApi]: ReturnType<typeof vi.fn<MutationApi[Key]>> } {
   return {
-    publish: vi.fn<MutationApi['publish']>().mockResolvedValue({ ...bundle.connector, publication_status: 'published' }),
-    unpublish: vi.fn<MutationApi['unpublish']>().mockResolvedValue({ ...bundle.connector, publication_status: 'unpublished' }),
+    change: publicationChange(),
+
     delete: vi.fn<MutationApi['delete']>().mockResolvedValue(undefined),
-    list: vi.fn<MutationApi['list']>().mockResolvedValue({ connectors: [bundle.connector] })
+    list: vi.fn<MutationApi['list']>().mockResolvedValue({ status: 'available', connectors: [bundle.connector] })
   };
 }
 
@@ -76,7 +78,7 @@ function renderWorkspace(published: boolean): { api: ReturnType<typeof mutationA
   const bundle = grafanaBundle(published);
   const api = mutationApi(bundle);
   const navigate = vi.fn();
-  const operations = new DownstreamMcpMutationState(api, navigate);
+  const operations = new DownstreamMcpMutationState({ downstreamMcpConnectors: api, publication: api, inventory: { listKind: api.list } }, navigate);
   ownedOperations = operations;
   const state = new DownstreamMcpWorkspaceState(undefined, undefined, bundle, undefined, undefined, undefined, undefined, undefined, operations);
   const target = document.createElement('div');
@@ -178,7 +180,7 @@ async function renderPersonalWorkspace(validated: boolean = true, name: string =
   const bundle: DownstreamMcpWorkspaceBundle = { mode: 'personal', connector };
   const api = mutationApi(bundle);
   const navigate = vi.fn();
-  const operations = new DownstreamMcpMutationState(api, navigate);
+  const operations = new DownstreamMcpMutationState({ downstreamMcpConnectors: api, publication: api, inventory: { listKind: api.list } }, navigate);
   ownedOperations = operations;
   const state = new DownstreamMcpWorkspaceState(undefined, undefined, bundle, undefined, undefined, undefined, undefined, undefined, operations);
   const target = document.createElement('div');
@@ -242,7 +244,7 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(details.hidden).toBe(false);
     expect(details.querySelector('p')).toBe(explanation);
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
   });
 
   test.each(['Cancel', 'Close', 'Escape'] as const)('%s dismisses personal publication without publishing', async (dismissal): Promise<void> => {
@@ -263,8 +265,7 @@ describe('personal MCP editing from the action menu', (): void => {
     }
     await tick();
     expect(document.querySelector('dialog')).toBeNull();
-    expect(api.publish).not.toHaveBeenCalled();
-    expect(api.unpublish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     expect(api.delete).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
@@ -287,8 +288,7 @@ describe('personal MCP editing from the action menu', (): void => {
     button('Cancel', dialog).click();
     await tick();
     expect(document.querySelector('dialog')).toBeNull();
-    expect(api.publish).not.toHaveBeenCalled();
-    expect(api.unpublish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     expect(api.delete).not.toHaveBeenCalled();
   });
 
@@ -306,7 +306,7 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(menu?.textContent).not.toContain('Publish');
     expect(button('Edit', menu!).disabled).toBe(false);
     expect(button('Check configuration', menu!).disabled).toBe(false);
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
   });
 
   test('checks OAuth from the admin card and updates publication eligibility without reloading details', async (): Promise<void> => {
@@ -330,7 +330,7 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(dialog.textContent).toContain('Ready to publish');
     expect(composite.personalOAuthSetup.validate).toHaveBeenCalledOnce();
     expect(composite.personalOAuthSetup.discover).not.toHaveBeenCalled();
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     button('Close', dialog).click();
     await tick();
     expect(document.querySelector('dialog')).toBeNull();
@@ -361,7 +361,7 @@ describe('personal MCP editing from the action menu', (): void => {
     const confirmation = document.querySelector('dialog');
     expect(confirmation?.textContent).toContain('Publish connector?');
     expect(confirmation?.querySelector('.identity strong')?.textContent).toBe('Personal server');
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     button('Cancel', confirmation!).click();
     await tick();
     expect(document.querySelector('dialog')).toBeNull();
@@ -374,7 +374,7 @@ describe('personal MCP editing from the action menu', (): void => {
     button('Publish', document.querySelector('dialog')!).click();
     await tick();
     button('Publish connector', document.querySelector('dialog')!).click();
-    await afterPendingUpdates(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
+    await afterPendingUpdates(() => expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'personal', 'publish'));
     await afterPendingUpdates(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
     expect(document.querySelector('dialog')).toBeNull();
     trigger.click();
@@ -404,7 +404,7 @@ describe('personal MCP editing from the action menu', (): void => {
     button('Open actions for Personal server').click();
     await tick();
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('Publish');
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
   });
 
   test('reviews a failed configuration without rerunning it and restores focus after editing', async (): Promise<void> => {
@@ -450,7 +450,7 @@ describe('personal MCP editing from the action menu', (): void => {
     const confirm = button('Publish connector', dialog);
     confirm.click();
     confirm.click();
-    await afterPendingUpdates(() => expect(api.publish).toHaveBeenCalledExactlyOnceWith('personal'));
+    await afterPendingUpdates(() => expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'personal', 'publish'));
     await afterPendingUpdates(() => expect(document.querySelector('[aria-pressed="true"] .connector-meta')?.textContent).toBe('MCP · Published'));
     expect(document.querySelector('[aria-label="Connectors workspace"]')).toBe(workspace);
     expect(document.querySelector('[aria-label="Personal authorization"]')).toBe(personalGuidance);
@@ -487,7 +487,7 @@ describe('personal MCP editing from the action menu', (): void => {
     expect(menu).not.toBeNull();
     for (const label of ['Edit', 'Publish', 'Delete']) expect(button(label, menu!).disabled).toBe(true);
     expect(composite.personalServers.replacePolicy).toHaveBeenCalledOnce();
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     expect(api.delete).not.toHaveBeenCalled();
 
     complete({ ...policyFixture(), revision: 'r2', requested_scopes: ['records:read'] });
@@ -530,7 +530,7 @@ describe('personal MCP editing from the action menu', (): void => {
       expect(operations.pending).toBeNull();
     }
     expect(composite.personalServers.replacePolicy).toHaveBeenCalledOnce();
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     expect(api.delete).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
 
@@ -594,9 +594,9 @@ test('Refresh discovery submits the selected shared connector from the action me
 
 describe('shared MCP publication from the action menu', (): void => {
   test.each([
-    { label: 'Publish', published: false, action: 'publish', otherAction: 'unpublish', status: 'published' },
-    { label: 'Unpublish', published: true, action: 'unpublish', otherAction: 'publish', status: 'unpublished' }
-  ] as const)('dispatches $label exactly once after confirmation for a healthy discovered connector', async ({ label, published, action, otherAction, status }): Promise<void> => {
+    { label: 'Publish', published: false, action: 'publish', status: 'published' },
+    { label: 'Unpublish', published: true, action: 'unpublish', status: 'unpublished' }
+  ] as const)('dispatches $label exactly once after confirmation for a healthy discovered connector', async ({ label, published, action, status }): Promise<void> => {
     const { api, navigate } = renderWorkspace(published);
     const workspace = document.querySelector('[aria-label="Connectors workspace"]');
     const detail = document.querySelector('article');
@@ -605,7 +605,7 @@ describe('shared MCP publication from the action menu', (): void => {
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     const dialog = await openConfirmation(label);
-    expect(api[action]).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     expect(api.list).not.toHaveBeenCalled();
     expect(document.querySelector('[role="menu"]')).toBeNull();
 
@@ -622,8 +622,8 @@ describe('shared MCP publication from the action menu', (): void => {
     expect(search.value).toBe('dashboards');
     expect(detail?.textContent).toContain(status === 'published' ? 'Published' : 'Unpublished');
     expect(navigate).not.toHaveBeenCalled();
-    expect(api[action]).toHaveBeenCalledExactlyOnceWith('grafana');
-    expect(api[otherAction]).not.toHaveBeenCalled();
+    expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'grafana', action);
+
     expect(api.list).not.toHaveBeenCalled();
     button('Open actions for Grafana').click();
     await tick();
@@ -638,15 +638,15 @@ describe('shared MCP publication from the action menu', (): void => {
     await tick();
 
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(api.publish).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
     expect(api.list).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
   test('shows pending feedback and blocks competing mutations until publication completes', async (): Promise<void> => {
     const { api, navigate } = renderWorkspace(false);
-    let complete!: (value: Awaited<ReturnType<MutationApi['publish']>>) => void;
-    api.publish.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
+    let complete!: (value: Awaited<ReturnType<MutationApi['change']>>) => void;
+    api.change.mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
     const dialog = await openConfirmation('Publish');
 
     button('Publish', dialog).click();
@@ -663,8 +663,7 @@ describe('shared MCP publication from the action menu', (): void => {
     }
     await tick();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(api.publish).toHaveBeenCalledExactlyOnceWith('grafana');
-    expect(api.unpublish).not.toHaveBeenCalled();
+    expect(api.change).toHaveBeenCalledExactlyOnceWith('downstream_mcp', 'grafana', 'publish');
     expect(api.delete).not.toHaveBeenCalled();
 
     complete(grafanaBundle(true).connector);
@@ -682,7 +681,7 @@ describe('shared MCP publication from the action menu', (): void => {
     { error: new HttpError(401, '', {}), message: 'Administration access was lost' }
   ])('presents publication errors without silently retrying', async ({ error, message }): Promise<void> => {
     const { api, navigate } = renderWorkspace(false);
-    api.publish.mockRejectedValue(error);
+    api.change.mockRejectedValue(error);
     const dialog = await openConfirmation('Publish');
 
     button('Publish', dialog).click();
@@ -690,7 +689,7 @@ describe('shared MCP publication from the action menu', (): void => {
 
     await afterPendingUpdates(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain(message));
     expect(document.body.textContent).not.toContain('private diagnostic');
-    expect(api.publish).toHaveBeenCalledOnce();
+    expect(api.change).toHaveBeenCalledOnce();
     expect(api.list).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
     expect(document.querySelector('[role="status"]')).toBeNull();

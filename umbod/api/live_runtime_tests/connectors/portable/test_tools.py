@@ -267,7 +267,7 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
                     assert checked(api.get(f"{endpoint}/configuration"))["connector"]["name"] == "Hallo World revised"
                 finally:
                     set_grant(api, connector_id, "disabled")
-                    checked(api.delete(f"{endpoint}/publication"))
+                    checked(api.post(f"{endpoint}/unpublish"))
             finally:
                 checked(api.patch(_SETTINGS, json={"enabled": False}))
 
@@ -281,7 +281,7 @@ async def _exercise_live_apply(
     tool_name = f"portable.{UUID(connector_id).hex}.{_OPERATION}"
     configuration = {"mode": "ready"}
     checked(api.put(f"{endpoint}/configuration", json={"configuration": configuration}))
-    checked(api.put(f"{endpoint}/publication"))
+    checked(api.post(f"{endpoint}/publish"))
     activation = checked(api.patch(f"{endpoint}/capabilities?include=tools", json={"operations": [{
         "operation": "set_capability_activation", "capability_kind": "tool", "capability_key": _OPERATION, "activation_status": "enabled",
     }]}))
@@ -454,7 +454,7 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 await admin_tools.wait_for_tool(tool_name, visible=False)
                 await admin_tools.assert_denied(tool_name)
 
-                publication = checked(api.put(f"{endpoint}/publication"))
+                publication = checked(api.post(f"{endpoint}/publish"))
                 assert publication == {"connector_id": connector_id, "publication_status": "published"}
                 published = checked(api.get(f"{endpoint}/runtime"))
                 assert published["published"] is True
@@ -556,10 +556,10 @@ async def test_portable_public_tool_uses_pinned_revision_and_fresh_admission(run
                 set_activation("enabled")
                 await admin_tools.wait_for_tool(tool_name, visible=True)
 
-                checked(api.delete(f"{endpoint}/publication"))
+                checked(api.post(f"{endpoint}/unpublish"))
                 await second_worker_tools.assert_denied(tool_name)
                 await wait_on_both_workers(visible=False)
-                checked(api.put(f"{endpoint}/publication"))
+                checked(api.post(f"{endpoint}/publish"))
                 republished = checked(api.get(f"{endpoint}/runtime"))
                 assert republished["tools"][0]["enabled"] is True
                 await wait_on_both_workers(visible=True)

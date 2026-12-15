@@ -1,6 +1,5 @@
 from dataclasses import replace
 from typing import Annotated, Literal, TypedDict
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -15,7 +14,6 @@ from umbod.core.administrator.capabilities import (
 )
 from umbod.core.administrator.capability_catalog import (
     CapabilityCatalog,
-    NativeConnectorNotFound,
 )
 from umbod.core.administrator.connector_configuration.capability_mutation import (
     CapabilityMutation,
@@ -24,6 +22,7 @@ from umbod.core.administrator.connector_configuration.models import CapabilityPa
 from umbod.core.administrator.connector_configuration.results import (
     ConfigurationRejected,
 )
+from umbod.core.administrator.native_inventory import NativeConnectorNotFound
 from umbod.core.capabilities.descriptions import (
     CapabilityDescriptionTargetNotFoundError,
     ConnectorKind,
@@ -34,6 +33,7 @@ from umbod.core.connectors.portable.managed.administration import (
     ManagedPortableAdministration,
     PortableRuntimeDiagnostic,
 )
+from umbod.core.connectors.portable.managed.ports import ManagedConnectorNotFound
 from umbod.core.invocation import ConnectorInvocationPolicyRevisionConflict
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.rest.authentication.deps import get_verified_access_claims
@@ -46,9 +46,8 @@ from .capability_catalog import get_capability_catalog
 from .dependencies import get_connector_publishing_store
 from .invocation_policy import invocation_policy_conflict_response
 from .portable.dependencies import (
-    get_portable_connector_administration,
-    get_portable_http_authentication,
-    get_portable_http_target_reader,
+    canonical_managed_id,
+    portable_administration,
 )
 from .portable.routes import PortableCatalogRoute
 from .schemas import ConnectorToolInvocationPolicyConflictResponse
@@ -88,9 +87,8 @@ def get_selection(
     if connector_kind == "portable":
         require_settings_administrator(request, config, get_verified_access_claims(request))
         try:
-            if str(UUID(connector_id)) != connector_id:
-                raise ValueError
-        except ValueError:
+            canonical_managed_id(connector_id)
+        except ManagedConnectorNotFound:
             raise HTTPException(404, detail="Connector not found") from None
         supported = _COMMON
     if not connector_id.strip() or connector_id.strip() != connector_id:
@@ -110,10 +108,7 @@ async def get_management(
     descriptions = await factories.connector_capability_description_override_store.create()
 
     async def portable() -> ManagedPortableAdministration:
-        return await get_portable_connector_administration(
-            catalog.portable, get_portable_http_target_reader(database),
-            get_portable_http_authentication(database, factories), factories, request,
-        )
+        return await portable_administration(catalog.portable, factories, request)
 
     return CapabilityManagement(catalog, descriptions, CapabilityMutation(database, descriptions), publishing, portable)
 

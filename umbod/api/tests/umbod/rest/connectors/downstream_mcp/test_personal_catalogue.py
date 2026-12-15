@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 
 from umbod.core.connectors.downstream_mcp.connection import DownstreamMcpConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.probe import DownstreamMcpProbe, ProbeResult
+from contextlib import nullcontext
+from umbod.rest.connectors.configuration_dependencies import ProbeFactory, get_configuration_probe_factory
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
@@ -40,6 +42,10 @@ def client(
         return ForbiddenProbe()
 
     admin.dependency_overrides[get_downstream_connector_probe] = probe
+    def probe_factory() -> ProbeFactory:
+        return lambda _stores: nullcontext(probe())
+
+    admin.dependency_overrides[get_configuration_probe_factory] = probe_factory
     return TestClient(app)
 
 
@@ -64,7 +70,7 @@ def test_creation_without_probe_returns_unpublished_unknown_and_no_credentials(c
     assert body["publication_status"] == "unpublished"
     assert body["health"]["status"] == "unknown"
     assert client.get(f'/api/admin/connectors/downstream_mcp/{body["connector_id"]}/capabilities?include=tools').json()["tools"] == []
-    assert client.get("/api/admin/connectors/mcp").json()["connectors"][0]["authorization_mode"] == "personal"
+    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"][0]["authorization_mode"] == "personal"
 
 
 @pytest.mark.parametrize("client", [False], indirect=True)
@@ -72,13 +78,13 @@ def test_disabled_policy_prevents_creation_without_writes(client: TestClient) ->
     response = client.post("/api/admin/connectors/mcp/personal-oauth", json=payload())
     assert response.status_code == 404
     assert response.json() == {"detail": {"code": "personal_connections_unavailable"}}
-    assert client.get("/api/admin/connectors/mcp").json() == {"connectors": []}
+    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"downstream_mcp": {"status": "available", "connectors": []}}
 
 
 def test_duplicate_path_is_rejected_without_second_definition(client: TestClient) -> None:
     assert client.post("/api/admin/connectors/mcp/personal-oauth", json=payload()).status_code == 201
     assert client.post("/api/admin/connectors/mcp/personal-oauth", json=payload()).status_code == 409
-    assert len(client.get("/api/admin/connectors/mcp").json()["connectors"]) == 1
+    assert len(client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["downstream_mcp"]["connectors"]) == 1
 
 
 @pytest.mark.parametrize("section,field", [("configuration", "authorization"), ("configuration", "bearer_token"), ("metadata", "owner_id"), ("configuration", "authorization_mode")])
@@ -88,7 +94,7 @@ def test_credentials_and_ownership_fields_are_rejected(
     request = payload()
     request[section][field] = "secret"
     assert client.post("/api/admin/connectors/mcp/personal-oauth", json=request).status_code == 422
-    assert client.get("/api/admin/connectors/mcp").json() == {"connectors": []}
+    assert client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json() == {"downstream_mcp": {"status": "available", "connectors": []}}
 
 
 def test_publication_allows_group_connector_assignment_without_capabilities(client: TestClient) -> None:
@@ -96,7 +102,7 @@ def test_publication_allows_group_connector_assignment_without_capabilities(clie
     target_url = "/api/admin/permissions/assignable-targets"
     assert client.get(target_url).json() == {"connectors": [], "capabilities": []}
     install_api_setup_validation(client, {}, connector_id)
-    assert client.put(f"/api/admin/connectors/mcp/{connector_id}/publication").status_code == 200
+    assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
     assert client.get(target_url).json() == {
         "connectors": [{"connector_id": connector_id, "display_name": "Personal", "icon_url": ""}],
         "capabilities": [],
@@ -113,7 +119,7 @@ def test_publication_allows_group_connector_assignment_without_capabilities(clie
     assert grants.json()["grants"] == [{
         "resource": {"kind": "connector", "connector_id": connector_id}, "action": "access",
     }]
-    assert client.delete(f"/api/admin/connectors/mcp/{connector_id}/publication").status_code == 200
+    assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
     assert client.get(target_url).json() == {"connectors": [], "capabilities": []}
 
 
@@ -121,6 +127,6 @@ def test_unsupported_edits_retain_definition_and_configuration(client: TestClien
     created = client.post("/api/admin/connectors/mcp/personal-oauth", json=payload()).json()
     url = f'/api/admin/connectors/mcp/{created["connector_id"]}'
     assert client.patch(url, json={"display_name": "Changed"}).status_code == 422
-    assert client.put(url + "/configuration", json={"auth_mode": "none", "endpoint_url": "https://changed.example/mcp"}).status_code == 422
-    assert client.get(url).json() == created
+    assert client.put(f'/api/admin/connectors/downstream_mcp/{created["connector_id"]}/configuration', json={"auth_mode": "none", "endpoint_url": "https://changed.example/mcp"}).status_code == 422
+    assert client.get(f'/api/admin/connectors/inventory/downstream_mcp/{created["connector_id"]}').json() == created
     assert client.delete(url).status_code == 204

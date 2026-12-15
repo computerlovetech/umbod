@@ -9,21 +9,21 @@ from umbod.core.admin_overview.models import AdminOverview, Available, Connector
 pytestmark = pytest.mark.live_development
 
 
-@pytest.mark.parametrize("kind,path,identity_field", [
-    ("catalog", "catalog", "id"),
-    ("mcp", "mcp", "connector_id"),
+@pytest.mark.parametrize("kind,connector_kind,identity_field", [
+    ("catalog", "native", "id"),
+    ("mcp", "downstream_mcp", "connector_id"),
 ])
 def test_running_overview_matches_inventory_and_activation_counts(
-    runtime_endpoints: RuntimeEndpoints, kind: str, path: str, identity_field: str,
+    runtime_endpoints: RuntimeEndpoints, kind: str, connector_kind: str, identity_field: str,
 ) -> None:
     with httpx.Client(base_url=runtime_endpoints.api_base_url, timeout=30) as client:
         response = client.get("/api/admin/overview")
         assert response.status_code == 200, response.text
         assert response.headers["cache-control"] == "no-store"
         summary = AdminOverview.model_validate(response.json())
-        inventory = client.get(f"/api/admin/connectors/{path}")
+        inventory = client.get("/api/admin/connectors/inventory", params={"kind": connector_kind})
         assert inventory.status_code == 200, inventory.text
-        connectors = inventory.json()["connectors"]
+        connectors = inventory.json()[connector_kind]["connectors"]
         if kind == "mcp":
             connectors = [entry for entry in connectors if entry["authorization_mode"] == "shared"]
         statuses = [entry["publication_status"] for entry in connectors]
@@ -38,8 +38,7 @@ def test_running_overview_matches_inventory_and_activation_counts(
         tools = []
         for connector in connectors:
             connector_id = quote(connector[identity_field], safe="")
-            capability_kind = "downstream_mcp" if kind == "mcp" else "native"
-            activations = client.get(f"/api/admin/connectors/{capability_kind}/{connector_id}/capabilities?include=tools")
+            activations = client.get(f"/api/admin/connectors/{connector_kind}/{connector_id}/capabilities?include=tools")
             assert activations.status_code == 200, activations.text
             tools.extend(activations.json()["tools"])
         row = next(row for row in summary.breakdown if row.kind == kind)

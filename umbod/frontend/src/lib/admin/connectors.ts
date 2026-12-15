@@ -7,17 +7,13 @@ import { mapJsonSchemaToToolParameters } from '#lib/components/shared/tools/json
 
 const connectorSourceSchema = z.enum(['built-in', 'user-supplied']);
 const connectorPublicationStatusSchema = z.enum(['unconfigured', 'draft', 'published', 'unpublished']);
-export const connectorPublicationResponseSchema = z.object({
-  connector_id: z.string().min(1),
-  publication_status: z.enum(['published', 'unpublished'])
-});
 const connectorAvailableActionSchema = z.enum(['configure', 'publish', 'unpublish']);
 
 type ConnectorSource = z.infer<typeof connectorSourceSchema>;
 type ConnectorPublicationStatus = z.infer<typeof connectorPublicationStatusSchema>;
 export type ConnectorToolActivationStatus = Capabilities<'tools'>['tools'][number]['activation_status'];
 
-const connectorApiItemSchema = z.object({
+export const connectorApiItemSchema = z.object({
   id: z.string(),
   display_name: z.string(),
   description: z.string(),
@@ -27,10 +23,6 @@ const connectorApiItemSchema = z.object({
   }).strict(),
   publication_status: connectorPublicationStatusSchema,
   available_actions: z.array(connectorAvailableActionSchema)
-}).strict();
-
-export const connectorApiResponseSchema = z.object({
-  connectors: z.array(connectorApiItemSchema)
 }).strict();
 
 export const connectorConfigurationApiFieldSchema = z.object({
@@ -51,7 +43,13 @@ export const connectorConfigurationApiResponseSchema = z.object({
   configuration: z.record(z.string(), z.unknown()).nullable()
 });
 
-export const saveConnectorConfigurationRequestSchema = z.object({
+export const savedConnectorConfigurationSchema = z.strictObject({
+  connector_id: z.string().min(1),
+  status: z.literal('configured'),
+  configuration: z.record(z.string(), z.unknown())
+});
+
+export const saveConnectorConfigurationRequestSchema = z.strictObject({
   configuration: z.record(z.string(), z.string())
 });
 

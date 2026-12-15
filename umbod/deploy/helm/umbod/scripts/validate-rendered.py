@@ -111,7 +111,7 @@ def main() -> None:
     require('connector-deployment-availability.json: "{\\"connectors\\":[{\\"id\\":\\"test\\"},{\\"id\\":\\"rejseplanen\\"}]}"' in config_maps[0], "connector availability ConfigMap must use the runtime JSON contract")
     require(len(helm_tests) == 3, "chart must render service health, authorization discovery, and plugin availability tests")
     require("/.well-known/oauth-protected-resource/mcp" in "\n".join(helm_tests), "Helm tests must verify protected resource discovery")
-    require("/api/admin/connectors/catalog" in "\n".join(helm_tests), "Helm tests must verify selected installed plugins")
+    require("/api/admin/connectors/inventory?kind=native" in "\n".join(helm_tests), "Helm tests must verify selected installed plugins through native inventory")
     require("envFrom:" in core, "existing Secret must be consumed only by backend containers")
     require(":latest" not in rendered, "rendered images must not use the latest tag")
     fast_readiness = len(sys.argv) == 3

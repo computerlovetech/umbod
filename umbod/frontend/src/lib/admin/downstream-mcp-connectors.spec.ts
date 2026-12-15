@@ -1,13 +1,5 @@
-import { serverFixture } from './personal-mcp-servers/fixtures.test-support';
 import { describe, expect, test } from 'vitest';
-import type { Transport, TransportRequest } from './infrastructure/transport';
-import { DownstreamMcpConnectorsRoute } from './downstream-mcp-connectors-api';
-import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorListSchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorSchema } from './downstream-mcp-connectors';
-
-function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
-  const calls: TransportRequest<unknown>[] = [];
-  return { calls, transport: { async request(options) { calls.push(options); return (options.method === 'GET' ? { ...serverFixture('a b'), authorization_mode: 'shared', auth_mode: 'none' } : undefined) as never; } } };
-}
+import { downstreamMcpConnectorCreateInputSchema, downstreamMcpConnectorSummarySchema, downstreamMcpConnectorConfigurationInputSchema, downstreamMcpConnectorSchema } from './downstream-mcp-connectors';
 
 describe('downstream MCP schemas', () => {
   test('requires a validated capability description in create, update, and response DTOs', () => {
@@ -44,24 +36,9 @@ describe('downstream MCP schemas', () => {
   test('list and get parse distinct strict contracts while detail retains detail fields', () => {
     const summary = { connector_id: 'one', display_name: 'One', icon_url: '', auth_mode: 'none' as const, authorization_mode: 'shared' as const, publication_status: 'unpublished', health: { status: 'unknown', checked_at: null, reason: null } };
     const detail = { ...summary, tool_name_prefix: 'One', capability_description: 'Search records', base_capability_description: 'Search records', effective_capability_description: 'Search records', capability_description_override: { state: 'system' as const, revision: 0 }, endpoint_url: 'https://one.test/mcp', public_path: '/mcp/proxies/one', public_url: 'https://agent.test/mcp/proxies/one', header_type: 'bearer' as const, custom_header_name: null, credential_configured: false };
-    expect(downstreamMcpConnectorListSchema.parse({ connectors: [summary] }).connectors[0]).toEqual(summary);
-    expect(downstreamMcpConnectorListSchema.safeParse({ connectors: [detail] }).success).toBe(false);
+    expect(downstreamMcpConnectorSummarySchema.parse(summary)).toEqual(summary);
+    expect(downstreamMcpConnectorSummarySchema.safeParse(detail).success).toBe(false);
     expect(downstreamMcpConnectorSchema.parse(detail)).toMatchObject({ endpoint_url: 'https://one.test/mcp', capability_description: 'Search records' });
-    expect(downstreamMcpConnectorListSchema.parse({ connectors: [{ ...summary, auth_mode: 'oauth' }] }).connectors[0].auth_mode).toBe('oauth');
-  });
-});
-
-describe('downstream MCP route adapter', () => {
-  test('encodes ids and exposes publication operations', async () => {
-    const { transport, calls } = recordingTransport();
-    const route = new DownstreamMcpConnectorsRoute(transport);
-    await route.publish('a b');
-    await route.unpublish('a b');
-    expect(calls.filter((call) => call.method === 'GET').map((call) => call.path)).toEqual(Array(2).fill('/admin/connectors/mcp/a%20b'));
-    calls.splice(0, calls.length, ...calls.filter((call) => call.method !== 'GET'));
-    expect(calls.map((call) => [call.method, call.path])).toEqual([
-      ['PUT', '/admin/connectors/mcp/a%20b/publication'],
-      ['DELETE', '/admin/connectors/mcp/a%20b/publication']
-    ]);
+    expect(downstreamMcpConnectorSummarySchema.parse({ ...summary, auth_mode: 'oauth' }).auth_mode).toBe('oauth');
   });
 });

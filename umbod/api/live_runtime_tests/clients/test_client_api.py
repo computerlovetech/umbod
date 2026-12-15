@@ -34,7 +34,7 @@ def test_native_bearer_client_can_read_public_api_contract(
         response = client.get("/api/admin/openapi.json")
     assert response.status_code == 200
     paths = response.json()["paths"]
-    assert "/connectors/catalog" in paths
+    assert "/connectors/inventory" in paths
     assert not any(path.startswith("/connectors/openapi") for path in paths)
 
 

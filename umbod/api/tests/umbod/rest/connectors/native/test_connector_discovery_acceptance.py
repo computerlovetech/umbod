@@ -49,10 +49,11 @@ def test_admin_can_discover_builtin_connectors(
         )
     )
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert response.json() == {
+    assert response.json()["native"] == {
+        "status": "available",
         "connectors": [
             _unconfigured_connector(
                 {
@@ -87,10 +88,10 @@ def test_admin_can_discover_user_supplied_deploy_time_connectors(
         )
     )
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert response.json()["connectors"] == [
+    assert response.json()["native"]["connectors"] == [
         _unconfigured_connector(
             {
                 "id": "linear",
@@ -130,10 +131,10 @@ def test_builtin_and_user_supplied_connectors_appear_in_the_same_product_list(
         )
     )
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert response.json()["connectors"] == [
+    assert response.json()["native"]["connectors"] == [
         _unconfigured_connector(
             {
                 "id": "github",
@@ -161,10 +162,10 @@ def test_admin_can_tell_when_no_connectors_are_available(
 ) -> None:
     client = TestClient(_ConnectorAppBuilder(tmp_path, monkeypatch).build([], "connectors.json"))
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert response.json() == {"connectors": []}
+    assert response.json() == {"native": {"status": "available", "connectors": []}}
 
 
 def test_future_connector_metadata_does_not_change_the_basic_connector_list(
@@ -188,10 +189,10 @@ def test_future_connector_metadata_does_not_change_the_basic_connector_list(
         )
     )
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert response.json()["connectors"] == [
+    assert response.json()["native"]["connectors"] == [
         _unconfigured_connector(
             {
                 "id": "github",
@@ -325,11 +326,11 @@ def test_connector_discovery_does_not_show_operation_permission_status(
         )
     )
 
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
-    assert "permission_status" not in response.json()["connectors"][0]
-    assert "operations" not in response.json()["connectors"][0]
+    assert "permission_status" not in response.json()["native"]["connectors"][0]
+    assert "operations" not in response.json()["native"]["connectors"][0]
 
 
 def test_connector_list_reflects_the_deployed_application_state(
@@ -371,11 +372,11 @@ def _slack_connector() -> dict[str, Any]:
 
 
 def _assert_connector_ids(client: TestClient, expected_connector_ids: list[str]) -> None:
-    response = client.get("/api/admin/connectors/catalog")
+    response = client.get("/api/admin/connectors/inventory?kind=native")
 
     assert response.status_code == 200
     assert [
-        connector["id"] for connector in response.json()["connectors"]
+        connector["id"] for connector in response.json()["native"]["connectors"]
     ] == expected_connector_ids
 
 

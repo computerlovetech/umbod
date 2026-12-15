@@ -11,7 +11,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     StaticTokenHeaderType,
     ToolNamePrefix,
     default_tool_name_prefix,
-    validate_custom_header_name,
+    StaticTokenHeader,
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     OAuthIssuer,
@@ -19,7 +19,6 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     legacy_personal_oauth_settings,
 )
 from umbod.rest.connectors.schemas import (
-    ConnectorPublicationResponse,
     InitialCapabilityDescriptionOverride,
     SystemInitialCapabilityDescriptionOverride,
 )
@@ -46,7 +45,7 @@ class CreateConnectorMetadataRequest(ApiModel):
         }
 
 
-class NoAuthCreateConfigurationRequest(ApiModel):
+class NoAuthConfigurationRequest(ApiModel):
     auth_mode: Literal["none"]
     endpoint_url: EndpointUrl
     header_type: None = None
@@ -54,27 +53,18 @@ class NoAuthCreateConfigurationRequest(ApiModel):
     bearer_token: None = None
 
 
-class BearerCreateConfigurationRequest(ApiModel):
+class BearerConnection(StaticTokenHeader):
     auth_mode: Literal["static_bearer"]
     endpoint_url: EndpointUrl
-    header_type: StaticTokenHeaderType = "bearer"
-    custom_header_name: str | None = None
-    bearer_token: str = Field(min_length=1)
 
-    @model_validator(mode="after")
-    def validate_header_configuration(self) -> "BearerCreateConfigurationRequest":
-        if self.header_type == "custom":
-            if self.custom_header_name is None:
-                raise ValueError("custom header name is required")
-            validate_custom_header_name(self.custom_header_name)
-        elif self.custom_header_name is not None:
-            raise ValueError("custom header name is forbidden")
-        return self
+
+class BearerCreateConfigurationRequest(BearerConnection):
+    bearer_token: str = Field(min_length=1, repr=False)
 
 
 CreateConnectorConfigurationRequest = Annotated[
     Union[
-        NoAuthCreateConfigurationRequest,
+        NoAuthConfigurationRequest,
         BearerCreateConfigurationRequest,
     ],
     Field(discriminator="auth_mode"),
@@ -162,30 +152,8 @@ class ConnectorMetadataPatchRequest(ApiModel):
         return self
 
 
-class NoAuthConfigurationRequest(ApiModel):
-    auth_mode: Literal["none"]
-    endpoint_url: EndpointUrl
-    header_type: None = None
-    custom_header_name: None = None
-    bearer_token: None = None
-
-
-class BearerConfigurationRequest(ApiModel):
-    auth_mode: Literal["static_bearer"]
-    endpoint_url: EndpointUrl
-    header_type: StaticTokenHeaderType = "bearer"
-    custom_header_name: str | None = None
-    bearer_token: str | None = None
-
-    @model_validator(mode="after")
-    def validate_header_configuration(self) -> "BearerConfigurationRequest":
-        if self.header_type == "custom":
-            if self.custom_header_name is None:
-                raise ValueError("custom header name is required")
-            validate_custom_header_name(self.custom_header_name)
-        elif self.custom_header_name is not None:
-            raise ValueError("custom header name is forbidden")
-        return self
+class BearerConfigurationRequest(BearerConnection):
+    bearer_token: str | None = Field(default=None, repr=False)
 
 
 ConnectorConfigurationRequest = Annotated[
@@ -258,10 +226,3 @@ class ConnectorSummaryResponse(ApiModel):
     authorization_mode: Literal["shared", "personal"]
     publication_status: Literal["published", "unpublished"]
     health: ConnectorHealthResponse
-
-
-class ConnectorListResponse(ApiModel):
-    connectors: tuple[ConnectorSummaryResponse, ...]
-
-
-PublicationResponse = ConnectorPublicationResponse

@@ -311,7 +311,7 @@ export class DownstreamMcpWorkspaceState {
 async function loadDownstreamBundle(connectorId: string, signal?: AbortSignal): Promise<DownstreamMcpWorkspaceBundle> {
   const transport = browserTransport();
   const api = new AdminApi({ request: (options) => transport.request({ ...options, signal }) });
-  const definition = await api.downstreamMcpConnectors.get(connectorId);
+  const definition = await api.inventory.get('downstream_mcp', connectorId);
   if (definition.authorization_mode === 'personal') return { mode: 'personal', connector: definition };
   return { mode: 'shared', connector: definition, ...await loadCatalogs(api.capabilities, 'downstream_mcp', connectorId) };
 }

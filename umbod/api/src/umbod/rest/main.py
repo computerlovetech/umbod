@@ -40,9 +40,11 @@ from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_callback_ap
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import PersonalOAuthPolicy
 from umbod.rest.authentication.csrf_middleware import RestCookieCsrfMiddleware
 from umbod.rest.connectors.capabilities import router as capabilities_router
+from umbod.rest.connectors.configuration import router as configuration_router
+from umbod.rest.connectors.inventory import router as inventory_router
+from umbod.rest.connectors.publication_routes import router as publication_router
 from umbod.rest.connectors import (
     downstream_mcp_router as downstream_mcp_connector_router,
-    native_router as connector_router,
 )
 from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
 from umbod.rest.factories import (
@@ -197,8 +199,10 @@ def _mount_admin_app(
     filesystem: FilesystemRestAppFactory,
 ) -> tuple[BaseRoute, ...]:
     admin_router = APIRouter()
-    admin_router.include_router(connector_router)
+    admin_router.include_router(configuration_router)
     admin_router.include_router(capabilities_router)
+    admin_router.include_router(inventory_router)
+    admin_router.include_router(publication_router)
     admin_router.include_router(mcp_permission_router, prefix="/permissions")
     admin_router.include_router(group_grant_router)
     admin_router.include_router(groups_router)
@@ -242,7 +246,13 @@ def _mount_admin_app(
         if (
             request.url.path.startswith("/api/admin/telemetry/")
             or get_route_path(request.scope) == "/permissions/group-grants"
-            or get_route_path(request.scope).endswith("/capabilities")
+            or get_route_path(request.scope).startswith("/connectors/inventory")
+            or (
+                get_route_path(request.scope).startswith("/connectors/")
+                and get_route_path(request.scope).endswith((
+                    "/capabilities", "/publish", "/unpublish", "/configuration", "/configuration/validations",
+                ))
+            )
             or request.url.path == portable_path
             or request.url.path.startswith(f"{portable_path}/")
             or "/agent-behaviour" in request.url.path

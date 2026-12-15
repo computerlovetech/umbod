@@ -1,7 +1,6 @@
 from umbod.core.configuration.admin import (
     configuration_fields_from_schema,
     masked_configuration_dump,
-    save_connector_configuration,
     validate_connector_configuration_input,
 )
 from umbod.core.configuration.exceptions import (
@@ -44,6 +43,5 @@ __all__ = [
     "UnknownConnectorConfigurationError",
     "configuration_fields_from_schema",
     "masked_configuration_dump",
-    "save_connector_configuration",
     "validate_connector_configuration_input",
 ]

@@ -142,7 +142,7 @@ def oauth_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[OAuth
     with _unseeded_oauth_api(_oauth_settings(tmp_path, monkeypatch)) as api:
         client, headers = api.client, api.admin_headers
         connector_id = _create_connector(client, headers, "oauth-personal")
-        client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=headers).raise_for_status()
+        client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish", headers=headers).raise_for_status()
         register_group(client, "team", headers=headers)
         patch_connector_grants(client, "team", {
             "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
@@ -209,7 +209,7 @@ def test_attempt_status_and_cancel_are_owner_scoped_after_withdrawal(oauth_api: 
     url = oauth_api.url + "/" + attempt["attempt_id"]
     for method in (oauth_api.client.get, oauth_api.client.delete):
         assert method(url, headers={"X-Access": "bob"}).status_code == 404
-    oauth_api.client.delete(f"/api/admin/connectors/mcp/{oauth_api.connector_id}/publication", headers=oauth_api.admin_headers).raise_for_status()
+    oauth_api.client.post(f"/api/admin/connectors/downstream_mcp/{oauth_api.connector_id}/unpublish", headers=oauth_api.admin_headers).raise_for_status()
     status = oauth_api.client.get(url, headers={"X-Access": "alice"})
     assert status.json() == {key: value for key, value in attempt.items() if key != "authorization_url"}
     assert oauth_api.client.delete(url, headers={"X-Access": "alice"}).json()["status"] == "cancelled"

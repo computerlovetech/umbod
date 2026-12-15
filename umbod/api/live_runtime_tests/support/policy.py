@@ -54,7 +54,7 @@ def personal_policy_client(
             assert validated.status_code == 200
             assert validated.json()["state"]["status"] == "validated"
             assert CLIENT_SECRET not in validated.text
-            assert client.put(admin_url + "/publication").status_code == 200
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
             patch_connector_grants(client, "admin", {"connectors": [{
                 "connector_id": connector_id, "permission_status": "enabled",
             }]})
@@ -76,5 +76,5 @@ def personal_policy_client(
                 "capabilities": retained,
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             })
-            assert client.delete(admin_url + "/publication").status_code == 200
+            assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
             assert client.delete(admin_url).status_code == 204

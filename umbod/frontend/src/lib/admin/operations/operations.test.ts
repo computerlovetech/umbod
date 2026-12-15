@@ -121,6 +121,19 @@ describe('typed browser administration operations', () => {
     expect(await publish(new AdminApi(transport), data)).toMatchObject({ status: 422, data: { status: 'invalid' } });
     expect(transport.requests).toHaveLength(0);
   });
+  test.each([['publish', 'published'], ['unpublish', 'unpublished']] as const)('reports native %s from the publication receipt', async (action, status): Promise<void> => {
+    const transport = new InMemoryOperationTransport([{ connector_id: 'billing', publication_status: status }]);
+    expect(await connectorsOperations[action](new AdminApi(transport), form({ connectorId: 'billing' }))).toEqual({
+      status, successMessage: `billing was ${status} successfully`
+    });
+    expect(transport.requests).toMatchObject([{ method: 'POST', path: `/admin/connectors/native/billing/${action}` }]);
+  });
+  test('surfaces the API message on publication failure', async (): Promise<void> => {
+    const transport = new InMemoryOperationTransport([new HttpError(409, 'Conflict', { message: 'already published' })]);
+    expect(await connectorsOperations.publish(new AdminApi(transport), form({ connectorId: 'billing' }))).toEqual({
+      status: 'failed', errorMessage: 'already published'
+    });
+  });
   test('does not turn expired mutations into retryable operational failures', async () => {
     const transport = new InMemoryOperationTransport([new AuthenticationRequiredError()]);
     await expect(connectorsOperations.publish(new AdminApi(transport), form({ connectorId: 'billing' }))).rejects.toBeInstanceOf(AuthenticationRequiredError);

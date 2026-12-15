@@ -302,14 +302,16 @@ test('workspace interlocks an open publication confirmation and configuration ch
     getHttpAuthentication: async () => ({ active_revision_id: revisionPair.expected_active_revision_id, targets: [] }),
     saveHttpAuthentication: vi.fn(),
     removeHttpAuthentication: vi.fn(),
-    list: async () => ({ connectors: [submittedConnector] }),
+    inventory: { get: async () => submittedConnector },
     delete: vi.fn(),
     getRuntime: async () => ({ ...runtime, tools: [...runtime.tools] }),
-    setPublication: vi.fn(),
+    publication: { change: vi.fn() },
     capabilities: { get: vi.fn(), patch: vi.fn() },
-    getConfiguration: async () => ({ ...unconfiguredConnector, configuration: { workspace: 'A', mode: 'preview' } }),
-    checkConfiguration: vi.fn().mockReturnValue(pendingCheck.promise),
-    replaceConfiguration: vi.fn()
+    configuration: {
+      get: async () => ({ ...unconfiguredConnector, configuration: { workspace: 'A', mode: 'preview' } }),
+      validate: vi.fn().mockReturnValue(pendingCheck.promise),
+      replace: vi.fn()
+    }
   };
   const selected = portableRow(submittedConnector);
   const workspace = new PortableConnectorWorkspaceState({
@@ -336,10 +338,10 @@ test('workspace interlocks an open publication confirmation and configuration ch
   workspace.requestPublication(selected, 'Unpublish');
   expect(workspace.pendingPublication).toBeUndefined();
   await Promise.all([configuration.check(), configuration.save(), runtimeState.saveTools(), runtimeState.changePublication(), state.confirm()]);
-  expect(api.checkConfiguration).toHaveBeenCalledTimes(1);
-  expect(api.replaceConfiguration).not.toHaveBeenCalled();
+  expect(api.configuration.validate).toHaveBeenCalledTimes(1);
+  expect(api.configuration.replace).not.toHaveBeenCalled();
   expect(api.capabilities.patch).not.toHaveBeenCalled();
-  expect(api.setPublication).not.toHaveBeenCalled();
+  expect(api.publication.change).not.toHaveBeenCalled();
   revision.getRevisionStatus.mockResolvedValue(appliedRevision);
   pendingSwitch.resolve(revisionReceipt);
   await applying;

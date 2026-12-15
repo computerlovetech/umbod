@@ -52,7 +52,7 @@ def discovery_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[D
     admin_headers = {"X-Access": json.dumps({"signature": "trusted", "claims": {"sub": "admin", "groups": ["admins"]}})}
     with TestClient(app) as client:
         connector_id = _create_connector(client, admin_headers, "discovery")
-        client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=admin_headers).raise_for_status()
+        client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish", headers=admin_headers).raise_for_status()
         register_group(client, "team", headers=admin_headers)
         patch_connector_grants(client, "team", {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]}, headers=admin_headers)
         for subject in ("alice", "bob"):

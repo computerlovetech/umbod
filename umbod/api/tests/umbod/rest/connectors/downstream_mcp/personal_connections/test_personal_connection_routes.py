@@ -105,7 +105,7 @@ def personal_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pe
     with _unseeded_personal_api(tmp_path, monkeypatch) as api:
         client, headers = api.client, api.admin_headers
         connector_id = _create_connector(client, headers, "personal")
-        client.put(f"/api/admin/connectors/mcp/{connector_id}/publication", headers=headers).raise_for_status()
+        client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish", headers=headers).raise_for_status()
         register_group(client, "team", headers=headers)
         patch_connector_grants(client, "team", {
             "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
@@ -126,7 +126,7 @@ def test_non_admin_catalogue_contains_only_safe_eligible_projection(personal_api
     non_admin_claims = {"X-Access": json.dumps({
         "signature": "trusted", "claims": {"sub": "alice", "groups": ["team"]},
     })}
-    assert personal_api.client.get("/api/admin/connectors/mcp", headers=non_admin_claims).status_code == 403
+    assert personal_api.client.get("/api/admin/connectors/inventory?kind=downstream_mcp", headers=non_admin_claims).status_code == 403
     assert personal_api.client.get("/api/me/connectors/mcp", headers=personal_api.headers("administrator")).json() == {"connectors": []}
 
 
@@ -152,8 +152,8 @@ def test_withdrawn_eligibility_hides_connection_but_preserves_owner_cleanup(
     alice = personal_api.headers("alice")
     personal_api.client.put(personal_api.url + "/enablement", headers=alice, json={"enabled": True}).raise_for_status()
     if withdrawal == "publication":
-        personal_api.client.delete(
-            f"/api/admin/connectors/mcp/{personal_api.connector_id}/publication",
+        personal_api.client.post(
+            f"/api/admin/connectors/downstream_mcp/{personal_api.connector_id}/unpublish",
             headers=personal_api.admin_headers,
         ).raise_for_status()
     else:
@@ -216,8 +216,8 @@ def test_authorization_header_fallback_is_supported(personal_api: PersonalApi) -
 def test_unpublished_and_ungranted_definitions_are_not_visible(personal_api: PersonalApi) -> None:
     unpublished = _create_connector(personal_api.client, personal_api.admin_headers, "unpublished")
     ungranted = _create_connector(personal_api.client, personal_api.admin_headers, "ungranted")
-    personal_api.client.put(
-        f"/api/admin/connectors/mcp/{ungranted}/publication", headers=personal_api.admin_headers,
+    personal_api.client.post(
+        f"/api/admin/connectors/downstream_mcp/{ungranted}/publish", headers=personal_api.admin_headers,
     ).raise_for_status()
     headers = personal_api.headers("alice")
     for connector_id in (unpublished, ungranted):

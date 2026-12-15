@@ -37,8 +37,8 @@ def test_shared_downstream_catalogue_uses_explicit_grants_and_current_activation
     app = next(route.app for route in client.app.routes if isinstance(route, Mount) and route.path == "/api/me")
     monkeypatch.setitem(app.dependency_overrides, get_personal_catalogue_store_supplier, ForbiddenPersonalCatalogueStoreSupplier)
     with client:
-        url = f"/api/admin/connectors/mcp/{connector_id}"
-        client.put(url + "/publication").raise_for_status()
+        url = f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}"
+        client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").raise_for_status()
         client.patch(f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools", json={"operations": [activate("tool", "echo", "enabled")]}).raise_for_status()
         register_group(client, "umbod-admins")
         patch_connector_grants(client, "umbod-admins", {"connectors": [{

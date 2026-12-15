@@ -269,10 +269,6 @@ def _output_schema(output: AbsentOutputSchema | DeclaredOutputSchema) -> Revisio
     return output.json_schema if isinstance(output, DeclaredOutputSchema) else None
 
 
-class ConnectorList(Model):
-    connectors: tuple[ManagedConnectorSummary, ...]
-
-
 class _ConnectorWithFields(Model):
     connector: ManagedConnectorSummary
     fields: tuple[ManagedConfigurationField, ...]

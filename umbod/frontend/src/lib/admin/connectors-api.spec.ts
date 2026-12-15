@@ -1,27 +1,16 @@
 import { InMemoryPublicConfigurationProvider } from './infrastructure/public-configuration';
 import { describe, expect, test, vi } from 'vitest';
 import { browserTransport, type Transport, type TransportRequest } from './infrastructure/transport';
-import { connectorApiResponseSchema } from './connectors';
+import { AdminApi } from './infrastructure/admin-api';
+import { connectorApiItemSchema } from './connectors';
 import {
   checkConnectorConfiguration,
-  ConnectorsApi,
-  publishConnector,
   saveConnectorConfiguration
 } from './connectors-api';
 
-function recordingTransport(): { transport: Transport; calls: TransportRequest<unknown>[] } {
-  const calls: TransportRequest<unknown>[] = [];
-  const transport: Transport = {
-    async request(opts) {
-      calls.push(opts);
-      return undefined as never;
-    }
-  };
-  return { transport, calls };
-}
-
-function apiFromFetch(fetch: ReturnType<typeof vi.fn>): ConnectorsApi {
-  return new ConnectorsApi(browserTransport({ fetch: fetch as unknown as typeof globalThis.fetch, configuration: new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011' }) }));
+function apiFromFetch(fetch: typeof globalThis.fetch): AdminApi['configuration']['native'] {
+  const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: 'http://localhost:8011' });
+  return new AdminApi(browserTransport({ fetch, configuration })).configuration.native;
 }
 
 function jsonResponse(body: unknown, init: ResponseInit = {}): Response {
@@ -47,86 +36,53 @@ describe('connector list schema', () => {
         parameters: { type: 'object', properties: {}, required: [] }, output_schema_status: 'absent'
       }]
     };
-    expect(connectorApiResponseSchema.parse({ connectors: [summary] }).connectors[0]).toEqual(summary);
-    expect(connectorApiResponseSchema.safeParse({ connectors: [detail] }).success).toBe(false);
+    expect(connectorApiItemSchema.parse(summary)).toEqual(summary);
+    expect(connectorApiItemSchema.safeParse(detail).success).toBe(false);
   });
 
   test('rejects malformed summaries without guaranteed publication fields', () => {
     const summary = { id: 'test', display_name: 'Test', description: 'Test connector', extension: { source: 'built-in' } };
-    expect(connectorApiResponseSchema.safeParse({ connectors: [summary] }).success).toBe(false);
+    expect(connectorApiItemSchema.safeParse(summary).success).toBe(false);
   });
 });
 
-describe('ConnectorsApi route contracts', () => {
-  test('connectors.list GETs the connectors collection with an output schema', async (): Promise<void> => {
-    const { transport, calls } = recordingTransport();
-    await new ConnectorsApi(transport).connectors.list();
-
-    expect(calls[0]).toMatchObject({ method: 'GET', path: '/admin/connectors/catalog' });
-    expect(calls[0].outputSchema).toBeDefined();
-  });
-
-  test('connectors.checkConfiguration POSTs with input and output validation', async (): Promise<void> => {
-    const { transport, calls } = recordingTransport();
-    await new ConnectorsApi(transport).connectors.checkConfiguration('c1', { configuration: { token: 'x' } });
-
-    expect(calls[0]).toMatchObject({
-      method: 'POST',
-      path: '/admin/connectors/catalog/c1/configuration/validations',
-      body: { configuration: { token: 'x' } }
-    });
-    expect(calls[0].inputSchema).toBeDefined();
-    expect(calls[0].outputSchema).toBeDefined();
-  });
-
-  test('connectors.saveConfiguration PUTs with both input and output validation', async (): Promise<void> => {
-    const { transport, calls } = recordingTransport();
-    await new ConnectorsApi(transport).connectors.saveConfiguration('c1', { configuration: { token: 'x' } });
-
-    expect(calls[0]).toMatchObject({
-      method: 'PUT',
-      path: '/admin/connectors/catalog/c1/configuration',
-      body: { configuration: { token: 'x' } }
-    });
-    expect(calls[0].inputSchema).toBeDefined();
-  });
-
-  test('connectors.publish and unpublish target the publication resource', async (): Promise<void> => {
-    const { transport, calls } = recordingTransport();
-    const api = new ConnectorsApi(transport);
-    await Promise.all([api.connectors.publish('c1'), api.connectors.unpublish('c1')]);
-
-    expect(calls[0]).toMatchObject({ method: 'PUT', path: '/admin/connectors/catalog/c1/publication' });
-    expect(calls[1]).toMatchObject({ method: 'DELETE', path: '/admin/connectors/catalog/c1/publication' });
-  });
-});
-
-describe('publishConnector', () => {
-  test('returns published with a success message on success', async () => {
-    const fetch = vi.fn(async () => jsonResponse({}));
-    const result = await publishConnector(apiFromFetch(fetch), 'c1');
-
-    expect(result).toEqual({ status: 'published', successMessage: 'c1 was published successfully' });
-  });
-
-  test('surfaces the API message on failure', async () => {
-    const fetch = vi.fn(async () => jsonResponse({ message: 'already published' }, { status: 409, statusText: 'Conflict' }));
-    const result = await publishConnector(apiFromFetch(fetch), 'c1');
-
-    expect(result).toEqual({ status: 'failed', errorMessage: 'already published' });
+describe('native configuration route contracts', () => {
+  test('validates and saves the candidate with the same encoded identifier', async (): Promise<void> => {
+    const calls: TransportRequest<unknown>[] = [];
+    const transport: Transport = {
+      request<T>(request: TransportRequest<T>): Promise<T> {
+        calls.push(request);
+        if (request.requestBody?.kind !== 'json') throw new Error('Expected JSON');
+        const { schema, value } = request.requestBody;
+        expect(schema.parse(value)).toEqual({ configuration: { token: 'x' } });
+        expect(schema.safeParse({ configuration: { token: 42 } }).success).toBe(false);
+        if (!request.outputSchema) throw new Error('Expected a response schema');
+        return request.outputSchema.parseAsync(request.method === 'POST'
+          ? { valid: true }
+          : { connector_id: 'c/1', status: 'configured', configuration: { token: '**********' } });
+      }
+    };
+    const api = new AdminApi(transport).configuration.native;
+    const candidate = { configuration: { token: 'x' } };
+    await expect(api.validate('c/1', candidate)).resolves.toEqual({ valid: true });
+    await expect(api.replace('c/1', candidate)).resolves.toBeUndefined();
+    expect(calls.map(({ method, path }) => [method, path])).toEqual([
+      ['POST', '/admin/connectors/native/c%2F1/configuration/validations'],
+      ['PUT', '/admin/connectors/native/c%2F1/configuration']
+    ]);
   });
 });
 
 describe('checkConnectorConfiguration', () => {
   test('returns valid when the connector check passes', async () => {
-    const fetch = vi.fn(async () => jsonResponse({ valid: true, message: null, field_messages: {} }));
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(jsonResponse({ valid: true, message: null, field_messages: {} }));
     const result = await checkConnectorConfiguration(apiFromFetch(fetch), 'c1', { token: 'x' });
 
     expect(result).toEqual({ status: 'valid' });
   });
 
   test('returns invalid with messages when the connector check fails', async () => {
-    const fetch = vi.fn(async () =>
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       jsonResponse({ valid: false, message: 'Token rejected', field_messages: { token: 'Use a valid token' } })
     );
     const result = await checkConnectorConfiguration(apiFromFetch(fetch), 'c1', { token: 'bad' });
@@ -135,7 +91,7 @@ describe('checkConnectorConfiguration', () => {
   });
 
   test('maps validation detail bodies into a failed result', async () => {
-    const fetch = vi.fn(async () =>
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       jsonResponse({ detail: [{ loc: ['body', 'token'], msg: 'field required' }] }, { status: 422, statusText: 'Unprocessable Entity' })
     );
     const result = await checkConnectorConfiguration(apiFromFetch(fetch), 'c1', { token: '' });
@@ -145,15 +101,20 @@ describe('checkConnectorConfiguration', () => {
 });
 
 describe('saveConnectorConfiguration', () => {
+  test('does not confirm a save for another connector', async (): Promise<void> => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(jsonResponse({ connector_id: 'another', status: 'configured', configuration: {} }));
+    await expect(saveConnectorConfiguration(apiFromFetch(fetch), 'c1', {})).resolves.toMatchObject({ status: 'failed' });
+  });
+
   test('returns saved on success', async () => {
-    const fetch = vi.fn(async () => jsonResponse({}));
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(jsonResponse({ connector_id: 'c1', status: 'configured', configuration: { token: '**********' } }));
     const result = await saveConnectorConfiguration(apiFromFetch(fetch), 'c1', { token: 'x' });
 
     expect(result).toEqual({ status: 'saved' });
   });
 
   test('maps validation detail bodies into an error message', async () => {
-    const fetch = vi.fn(async () =>
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       jsonResponse({ detail: [{ loc: ['body', 'token'], msg: 'field required' }] }, { status: 400, statusText: 'Bad Request' })
     );
     const result = await saveConnectorConfiguration(apiFromFetch(fetch), 'c1', { token: '' });

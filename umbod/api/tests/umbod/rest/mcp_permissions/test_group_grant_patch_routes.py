@@ -89,7 +89,7 @@ def group_headers(grant_client: TestClient) -> dict[str, str]:
 
 @pytest.fixture
 def provisioned_connector(grant_client: TestClient) -> str:
-    connector = "/api/admin/connectors/catalog/test"
+    connector = "/api/admin/connectors/native/test"
     configuration = {
         "configuration": {
             "instance_name": "Test",
@@ -100,7 +100,7 @@ def provisioned_connector(grant_client: TestClient) -> str:
     assert grant_client.put(
         f"{connector}/configuration", headers=_ADMIN, json=configuration
     ).is_success
-    assert grant_client.put(f"{connector}/publication", headers=_ADMIN).is_success
+    assert grant_client.post("/api/admin/connectors/native/test/publish", headers=_ADMIN).is_success
     activation = {"operations": [activate("tool", "echo", "enabled")]}
     assert grant_client.patch(
         "/api/admin/connectors/native/test/capabilities?include=tools", headers=_ADMIN, json=activation

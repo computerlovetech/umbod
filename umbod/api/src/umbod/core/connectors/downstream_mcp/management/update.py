@@ -1,7 +1,9 @@
+from typing import Literal
 from uuid import UUID
 
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolIdentitySource, PublicToolNameValidator
+from umbod.core.connectors.downstream_mcp.errors import DownstreamCredentialMissingError
 from umbod.core.connectors.downstream_mcp.models import (
     ConnectorDefinition,
     CredentialState,
@@ -12,6 +14,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     PreparedCatalogConnector,
     RegistrationSource,
     StaticBearerConnectorDefinition,
+    StaticTokenHeader,
     StaticBearerCredentialState,
     uses_personal_oauth,
 )
@@ -62,6 +65,29 @@ class DownstreamConnectorUpdater:
         self._tool_name_validator = tool_name_validator
         self._identity_source = identity_source
 
+    async def configure(
+        self, connector_id: str, endpoint_url: str, *,
+        authentication: Literal["none"] | StaticTokenHeader,
+        replacement_token: str,
+    ) -> ConnectorDefinition:
+        current = await self._queries.get(connector_id)
+        metadata = dict(
+            connector_id=current.connector_id,
+            display_name=current.display_name,
+            tool_name_prefix=current.tool_name_prefix,
+            capability_description=current.capability_description,
+            public_path=current.public_path,
+            endpoint_url=endpoint_url,
+        )
+        definition = (
+            NoAuthConnectorDefinition(**metadata)
+            if authentication == "none"
+            else StaticBearerConnectorDefinition(
+                **metadata, header_type=authentication.header_type, custom_header_name=authentication.custom_header_name,
+            )
+        )
+        return await self.update(current, definition, replacement_token, setup_id="standalone")
+
     async def update(
         self,
         current: ConnectorDefinition,
@@ -74,6 +100,9 @@ class DownstreamConnectorUpdater:
             raise ValueError("Personal OAuth configuration is not supported yet")
         if setup_id != "standalone":
             return await self._approve_setup(current, definition, replacement_token, setup_id)
+        connection_changed = not self._same_connection(current, definition)
+        if connection_changed and isinstance(definition, StaticBearerConnectorDefinition) and not replacement_token:
+            raise DownstreamCredentialMissingError("A fresh bearer token is required when the endpoint or header changes")
         if (
             current.tool_name_prefix != definition.tool_name_prefix
             and await self._publishing.is_published(definition.connector_id)

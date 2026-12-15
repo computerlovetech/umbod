@@ -78,7 +78,7 @@ export class PortableConnectorWorkspaceState {
     this.runtime = runtime;
     this.configuration = new PortableConfigurationState(
       data.selected,
-      api,
+      api.configuration,
       () => runtime.writing || this.revision?.busy === true || this.#pendingDeletion !== undefined || this.httpAuthentication?.pending === true,
       () => runtime.requiresConfigurationCheck
     );
@@ -118,9 +118,8 @@ export class PortableConnectorWorkspaceState {
   async #refreshSummary(signal: AbortSignal): Promise<boolean> {
     const configuration = this.configuration;
     if (!configuration) return false;
-    const { connectors } = await this.api.list(signal);
-    const selected = connectors.find((connector) => connector.connector_id === configuration.connector.id);
-    if (!selected || signal.aborted) return false;
+    const selected = await this.api.inventory.get('portable', configuration.connector.id, signal);
+    if (signal.aborted) return false;
     configuration.updateConnector(portableRow(selected));
     return true;
   }

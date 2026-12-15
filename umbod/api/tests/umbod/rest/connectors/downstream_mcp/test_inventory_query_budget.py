@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -33,7 +33,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
-from umbod.rest.connectors.dependencies import get_connector_publishing_store
+from umbod.rest.connectors.inventory import get_inventory_publishing
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.main import create_app_with_dependency_factories
@@ -61,7 +61,7 @@ def inventory_http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[
 
 def _get_inventory(client: TestClient, counts: QueryCounts) -> Response:
     counts.reset()
-    response = client.get("/api/admin/connectors/mcp")
+    response = client.get("/api/admin/connectors/inventory?kind=downstream_mcp")
     assert response.status_code == 200, response.text
     return response
 
@@ -112,7 +112,7 @@ def test_inventory_read_budget_grows_by_batch_not_by_connector(
 
     response = _get_inventory(client, counts)
 
-    connectors = response.json()["connectors"]
+    connectors = response.json()["downstream_mcp"]["connectors"]
     assert [item["connector_id"] for item in connectors] == connector_ids
     assert connectors[-1]["icon_url"] == "https://example.test/icon.png"
     assert connectors[-1]["health"]["status"] == "healthy"
@@ -125,7 +125,7 @@ def test_empty_inventory_reads_only_definitions(inventory_http: InventoryHttp) -
 
     response = _get_inventory(client, counts)
 
-    assert response.json() == {"connectors": []}
+    assert response.json() == {"downstream_mcp": {"status": "available", "connectors": []}}
     _assert_read_budget(counts, {CONNECTOR_DEFINITION_TABLE.name: 1}, sessions=1)
 
 
@@ -173,7 +173,7 @@ def test_inventory_preserves_order_and_projects_mixed_connector_state(
 
     response = _get_inventory(client, counts)
 
-    assert response.json() == {"connectors": [
+    assert response.json()["downstream_mcp"] == {"status": "available", "connectors": [
         {
             "connector_id": "alpha",
             "display_name": "Shared Bearer",
@@ -211,12 +211,12 @@ def test_inventory_observes_committed_publication_changes_on_next_request(
     client, stores, counts = inventory_http
     client.portal.call(_seed_mixed_inventory, stores)
 
-    before = _get_inventory(client, counts).json()["connectors"][0]
+    before = _get_inventory(client, counts).json()["downstream_mcp"]["connectors"][0]
     assert before["publication_status"] == "published"
     _assert_nonempty_read_budget(counts, state_batches=1)
 
     client.portal.call(stores.publishing.unpublish_connector, before["connector_id"])
-    after = _get_inventory(client, counts).json()["connectors"][0]
+    after = _get_inventory(client, counts).json()["downstream_mcp"]["connectors"][0]
 
     assert after == {**before, "publication_status": "unpublished"}
     _assert_nonempty_read_budget(counts, state_batches=1)
@@ -237,14 +237,17 @@ def test_inventory_and_detail_use_the_configured_publication_store(
         publishing = client.portal.call(create_connector_publishing_store, runtime.database)
         client.portal.call(publishing.publish_connector, "gamma")
 
-        def get_alternative_publishing_store() -> ConnectorPublishingStore:
-            return publishing
+        def get_alternative_publishing_store() -> Callable[[], Awaitable[ConnectorPublishingStore]]:
+            async def provide() -> ConnectorPublishingStore:
+                return publishing
 
-        admin_app.dependency_overrides[get_connector_publishing_store] = get_alternative_publishing_store
-        listing = _get_inventory(client, counts).json()["connectors"]
-        detail = client.get("/api/admin/connectors/mcp/gamma")
+            return provide
+
+        admin_app.dependency_overrides[get_inventory_publishing] = get_alternative_publishing_store
+        listing = _get_inventory(client, counts).json()["downstream_mcp"]["connectors"]
+        detail = client.get("/api/admin/connectors/inventory/downstream_mcp/gamma")
         assert detail.status_code == 200, detail.text
         assert listing[-1]["publication_status"] == detail.json()["publication_status"] == "published"
     finally:
-        admin_app.dependency_overrides.pop(get_connector_publishing_store, None)
+        admin_app.dependency_overrides.pop(get_inventory_publishing, None)
         client.portal.call(runtime.shutdown)

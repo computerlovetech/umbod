@@ -1,3 +1,4 @@
+import { publicationChange } from '#lib/admin/connector-publication.test-support.js';
 import * as paths from '$app/paths';
 import { mount, tick, unmount } from 'svelte';
 import { SvelteURL } from 'svelte/reactivity';
@@ -51,8 +52,13 @@ const stagedRuntime: PortableConnectorRuntime = {
 };
 
 type Patch = PortableConnectors['capabilities']['patch'];
+type ChangePublication = PortableConnectors['publication']['change'];
 type LoadInventory = (id: string, signal: AbortSignal) => Promise<PortableConnectorTools>;
-type OptionalApi = Omit<PortableConnectors, 'capabilities' | 'getConfiguration'> & { patch: Patch };
+type OptionalApi = Omit<PortableConnectors, 'capabilities' | 'configuration'> & {
+  patch: Patch;
+  replaceConfiguration: PortableConnectors['configuration']['replace'];
+  checkConfiguration: PortableConnectors['configuration']['validate'];
+};
 
 function acknowledgment(runtime: PortableConnectorRuntime): Capabilities<'tools'> {
   return {
@@ -82,15 +88,15 @@ function show(
   rows: readonly UnifiedConnectorRow[] = [selected, second, { kind: 'native', id: 'other', name: 'Other connector', status: 'Draft' }]
 ): {
   url: SvelteURL;
-  getConfiguration: ReturnType<typeof vi.fn<PortableConnectors['getConfiguration']>>;
+  getConfiguration: ReturnType<typeof vi.fn<PortableConnectors['configuration']['get']>>;
   navigate: ReturnType<typeof vi.fn<(href: string, options?: { invalidateAll: true; replaceState: true }) => Promise<void>>>;
   configurationSelection: PortableConnectorConfigurationSelection;
 } {
   const url = new SvelteURL(`https://umbod.test/admin/portable-connectors?connector=${connector.id}`);
   if (capability !== 'configuration') url.searchParams.set('capability', capability);
   navigation.url = url;
-  const getConfiguration = vi.fn<PortableConnectors['getConfiguration']>().mockResolvedValue(unconfiguredConnector);
-  const replaceConfiguration: PortableConnectors['replaceConfiguration'] = async (_id, { configuration }) => ({
+  const getConfiguration = vi.fn<PortableConnectors['configuration']['get']>().mockResolvedValue(unconfiguredConnector);
+  const replaceConfiguration: PortableConnectors['configuration']['replace'] = async (_id, { configuration }) => ({
     ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration
   });
   const navigate = vi.fn<(href: string, options?: { invalidateAll: true; replaceState: true }) => Promise<void>>().mockResolvedValue(undefined);
@@ -114,7 +120,12 @@ function show(
           },
           patch: apiOverrides.patch ?? (async () => { throw new Error('Unexpected tool settings write'); })
         },
-        getConfiguration, list: async () => ({ connectors: [submittedConnector] }), replaceConfiguration,
+        inventory: { get: async () => submittedConnector },
+        configuration: {
+          get: getConfiguration,
+          replace: apiOverrides.replaceConfiguration ?? replaceConfiguration,
+          validate: apiOverrides.checkConfiguration ?? (async () => { throw new Error('Unexpected configuration check'); })
+        },
         getRuntime: async () => inactiveRuntime,
         getHttpAuthentication: async () => ({ active_revision_id: activeRevision, targets: [] }),
         saveHttpAuthentication: async () => { throw new Error('Unexpected HTTP authentication write'); },
@@ -123,10 +134,8 @@ function show(
         getRevisionStatus: async () => ({ active_revision_id: activeRevision, candidate_revision_id: null, published: false, authoring_enabled: true }),
         inspectRevision: async () => { throw new Error('Unexpected revision inspection'); },
         applyRevision: async () => { throw new Error('Unexpected revision write'); },
-        setPublication: async () => { throw new Error('Unexpected publication write'); },
+        publication: { change: async () => { throw new Error('Unexpected publication write'); } },
         delete: async () => { throw new Error('Unexpected connector deletion'); },
-
-        checkConfiguration: async () => { throw new Error('Unexpected configuration check'); },
         ...apiOverrides
       },
       data: {
@@ -186,8 +195,8 @@ test('stages both steps and saves configuration and authentication together', as
     .mockResolvedValueOnce(httpAuthentication).mockResolvedValue(withAuthentication('bearer'));
   const pendingAuthentication = Promise.withResolvers<void>();
   const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockReturnValue(pendingAuthentication.promise);
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>()
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
     .mockResolvedValueOnce({
       valid: false,
       message: 'These settings cannot be used together.',
@@ -436,7 +445,7 @@ test('sets and removes explicit no authentication even without ordinary configur
     .mockResolvedValueOnce(httpAuthentication).mockResolvedValueOnce(withAuthentication('none')).mockResolvedValue(httpAuthentication);
   const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>().mockResolvedValue(undefined);
   const removeHttpAuthentication = vi.fn<PortableConnectors['removeHttpAuthentication']>().mockResolvedValue(undefined);
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockResolvedValue({ ...unconfiguredConnector, fields: [], configuration: {} });
   const { getConfiguration } = show(async () => toolsResponse, 'tools', {
     getHttpAuthentication, saveHttpAuthentication, removeHttpAuthentication, replaceConfiguration
   });
@@ -517,7 +526,7 @@ test('reports partial authentication saves and reloads without replaying confirm
   const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>()
     .mockResolvedValueOnce(undefined)
     .mockRejectedValueOnce(new HttpError(503, 'Unavailable', null));
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'tools', { getHttpAuthentication, saveHttpAuthentication, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Saved', mode: 'review' } });
   await openConfiguration();
@@ -545,7 +554,7 @@ test('reports partial authentication saves and reloads without replaying confirm
 
 test('clears staged authentication when permission to write configuration is lost', async (): Promise<void> => {
   const getHttpAuthentication = vi.fn<PortableConnectors['getHttpAuthentication']>().mockResolvedValue(withAuthentication('bearer'));
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockRejectedValue(new HttpError(403, 'Denied', null));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockRejectedValue(new HttpError(403, 'Denied', null));
   const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>();
   const { getConfiguration } = show(async () => toolsResponse, 'tools', { getHttpAuthentication, replaceConfiguration, saveHttpAuthentication });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Saved', mode: 'review' } });
@@ -567,9 +576,9 @@ test('clears staged authentication when permission to write configuration is los
 
 test('does not bypass validation after the runtime lookup fails', async (): Promise<void> => {
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockRejectedValue(new HttpError(503, 'Unavailable', null));
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>()
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
     .mockRejectedValueOnce(new HttpError(503, 'Unavailable', null)).mockResolvedValue({ valid: true });
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'tools', { getRuntime, checkConfiguration, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } });
   await openConfiguration();
@@ -585,7 +594,7 @@ test('does not bypass validation after the runtime lookup fails', async (): Prom
 });
 
 test('explains a rejected default configuration without adding an empty fields step', async (): Promise<void> => {
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>().mockResolvedValue({ valid: false });
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>().mockResolvedValue({ valid: false });
   const saveHttpAuthentication = vi.fn<PortableConnectors['saveHttpAuthentication']>();
   const { getConfiguration } = show(async () => toolsResponse, 'tools', {
     getRuntime: async () => stagedRuntime, getHttpAuthentication: async () => httpAuthentication, checkConfiguration, saveHttpAuthentication
@@ -606,7 +615,7 @@ test('explains a rejected default configuration without adding an empty fields s
 test('retries a failed status refresh without resending the saved configuration', async (): Promise<void> => {
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>()
     .mockResolvedValueOnce(stagedRuntime).mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(stagedRuntime);
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'tools', {
     getRuntime, replaceConfiguration, checkConfiguration: async () => ({ valid: true })
   });
@@ -817,9 +826,9 @@ test('the Configure action preserves the tools inventory and keeps the draft whe
 
 test('unmounting aborts pre-save validation without writing configuration', async (): Promise<void> => {
   const pending = Promise.withResolvers<ConnectorConfigurationCheckResult>();
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>().mockReturnValue(pending.promise);
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>().mockReturnValue(pending.promise);
   const getRuntime = async (): Promise<PortableConnectorRuntime> => stagedRuntime;
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>();
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>();
   const { configurationSelection, getConfiguration } = show(async () => toolsResponse, 'configuration', { getRuntime, checkConfiguration, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } });
   await openConfiguration();
@@ -832,7 +841,7 @@ test('unmounting aborts pre-save validation without writing configuration', asyn
   await unmount(component);
   component = undefined;
   expect(configurationSelection.connectorId).toBeUndefined();
-  expect(signal.aborted).toBe(true);
+  expect(signal?.aborted).toBe(true);
 
   const next = show(async () => toolsResponse, 'configuration', { getRuntime }, second);
   next.getConfiguration.mockResolvedValue({
@@ -873,8 +882,8 @@ test('waits for runtime support, validates once, and saves only after the check 
   const runtime = Promise.withResolvers<PortableConnectorRuntime>();
   const pending = Promise.withResolvers<ConnectorConfigurationCheckResult>();
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockReturnValue(runtime.promise);
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>().mockReturnValue(pending.promise);
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>().mockReturnValue(pending.promise);
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'configuration', { getRuntime, checkConfiguration, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'preview' } });
   await openConfiguration();
@@ -901,10 +910,10 @@ test('waits for runtime support, validates once, and saves only after the check 
 test('focuses an authored choice error and lets an unchanged draft be checked again', async (): Promise<void> => {
   const fieldMessages = { mode: 'Choose review mode.', undeclared: 'Undeclared message' };
   Object.setPrototypeOf(fieldMessages, { workspace: 'Inherited message' });
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>()
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
     .mockResolvedValueOnce({ valid: false, message: 'The connector rejected this configuration.', field_messages: fieldMessages })
     .mockResolvedValue({ valid: true });
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockImplementation(async (_id, { configuration }) => ({ ...unconfiguredConnector, configuration }));
   const { getConfiguration } = show(async () => toolsResponse, 'configuration', { getRuntime: async () => stagedRuntime, checkConfiguration, replaceConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'preview' } });
   await openConfiguration();
@@ -935,7 +944,7 @@ test.each([
   { status: 409, message: 'Configuration check is unavailable.' },
   { status: 503, message: 'Configuration check is unavailable.' }
 ])('sanitizes transport failure $status: $message', async ({ status, message }): Promise<void> => {
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>()
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>()
     .mockRejectedValue(new HttpError(status, 'Unsafe detail', { message: 'Unsafe response body' }));
   const { getConfiguration } = show(async () => toolsResponse, 'configuration', { getRuntime: async () => stagedRuntime, checkConfiguration });
   getConfiguration.mockResolvedValue({ ...unconfiguredConnector, configuration: { workspace: 'Stored', mode: 'review' } });
@@ -956,8 +965,8 @@ test('a successful configuration save updates the configuration summary and refr
   const configuration = { workspace: 'Changed', mode: 'review' };
   const persisted = { ...unconfiguredConnector, connector: { ...submittedConnector, configured: true }, configuration };
   const pending = Promise.withResolvers<typeof persisted>();
-  const replaceConfiguration = vi.fn<PortableConnectors['replaceConfiguration']>().mockReturnValue(pending.promise);
-  const checkConfiguration = vi.fn<PortableConnectors['checkConfiguration']>().mockResolvedValue({ valid: true });
+  const replaceConfiguration = vi.fn<PortableConnectors['configuration']['replace']>().mockReturnValue(pending.promise);
+  const checkConfiguration = vi.fn<PortableConnectors['configuration']['validate']>().mockResolvedValue({ valid: true });
   const { getConfiguration } = show(async () => ({ status: 'unavailable' }), 'configuration', { getRuntime, replaceConfiguration, checkConfiguration });
   const sidebarMetadata = element('ul[aria-label="Connectors"] [aria-pressed="true"] .connector-meta');
   expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
@@ -1055,8 +1064,8 @@ async function requestPublication(action: 'Publish' | 'Unpublish'): Promise<HTML
 test('only the selected row has a menu, with publication available once its runtime loads', async (): Promise<void> => {
   const runtime = Promise.withResolvers<PortableConnectorRuntime>();
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockReturnValue(runtime.promise);
-  const setPublication = vi.fn<PortableConnectors['setPublication']>();
-  const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, setPublication });
+  const change = vi.fn<ChangePublication>();
+  const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, publication: { change } });
   await openActions();
   expect(button(`Open actions for ${second.name}`)).toBeUndefined();
   expect(button('Configure')).toBeDefined();
@@ -1071,11 +1080,11 @@ test('only the selected row has a menu, with publication available once its runt
   expect(getRuntime).toHaveBeenCalledExactlyOnceWith(selected.id, expect.any(AbortSignal));
 
   await requestPublication('Publish');
-  expect(setPublication).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
   press('Cancel');
   await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(document.querySelector('dialog')).toBeNull();
-  expect(setPublication).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
   expect(navigate).not.toHaveBeenCalled();
   expect(url.searchParams.get('connector')).toBe(selected.id);
   expect(url.searchParams.get('capability')).toBe('tools');
@@ -1143,10 +1152,10 @@ test('updates publication and activation from returned state without leaving Too
   const enabled = { ...published, tools: [{ ...stagedTool, enabled: true, can_enable: false }] };
   const withdrawn: PortableConnectorRuntime = { ...enabled, published: false, supported: false, ready: false, diagnostic: 'unsupported_deployment' };
   const disabled = { ...withdrawn, tools: [{ ...stagedTool, can_enable: false }] };
-  const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValueOnce(published).mockResolvedValueOnce(withdrawn);
+  const change = publicationChange();
   const patch = vi.fn<Patch>().mockResolvedValueOnce(acknowledgment(enabled)).mockResolvedValueOnce(acknowledgment(disabled));
-  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockResolvedValueOnce(enabled).mockResolvedValueOnce(disabled);
-  const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, setPublication, patch });
+  const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockResolvedValueOnce(published).mockResolvedValueOnce(enabled).mockResolvedValueOnce(withdrawn).mockResolvedValueOnce(disabled);
+  const { url, navigate } = show(async () => toolsResponse, 'tools', { getRuntime, publication: { change }, patch });
   const detail = element('article[aria-labelledby]');
   const sidebarMetadata = element('ul[aria-label="Connectors"] [aria-pressed="true"] .connector-meta');
   await afterPendingUpdates(() => expect(activationToggle()?.checked).toBe(false));
@@ -1161,13 +1170,13 @@ test('updates publication and activation from returned state without leaving Too
   await tick();
 
   const publish = await requestPublication('Publish');
-  expect(setPublication).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
   publish.click();
   await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
   expect(detail.textContent).toContain('Published');
   expect(sidebarMetadata.textContent).toBe('Portable · Not configured');
   expect(activationToggle()?.checked).toBe(false);
-  expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, true, expect.any(AbortSignal));
+  expect(change).toHaveBeenCalledExactlyOnceWith('portable', selected.id, 'publish', expect.any(AbortSignal));
 
   flipActivation();
   await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
@@ -1188,7 +1197,7 @@ test('updates publication and activation from returned state without leaving Too
   await openActions();
   expect(button('Publish')).toBeUndefined();
   expect(button('Unpublish')).toBeUndefined();
-  expect(setPublication).toHaveBeenLastCalledWith(selected.id, false, expect.any(AbortSignal));
+  expect(change).toHaveBeenLastCalledWith('portable', selected.id, 'unpublish', expect.any(AbortSignal));
   press(`Open actions for ${selected.name}`);
   await tick();
   flipActivation();
@@ -1205,11 +1214,11 @@ test('updates publication and activation from returned state without leaving Too
 });
 
 test('does not confirm publication if authoritative runtime state changes the requested action', async (): Promise<void> => {
-  const setPublication = vi.fn<PortableConnectors['setPublication']>();
+  const change = vi.fn<ChangePublication>();
   const enabled: PortableConnectorRuntime = { ...stagedRuntime, published: true, can_publish: false, tools: [{ ...stagedTool, enabled: true, can_enable: false }] };
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(stagedRuntime).mockResolvedValueOnce(enabled);
   const patch: Patch = async () => acknowledgment(enabled);
-  show(async () => toolsResponse, 'tools', { getRuntime, setPublication, patch });
+  show(async () => toolsResponse, 'tools', { getRuntime, publication: { change }, patch });
   const confirm = await requestPublication('Publish');
   flipActivation();
   await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(false));
@@ -1218,7 +1227,7 @@ test('does not confirm publication if authoritative runtime state changes the re
 
   confirm.click();
   await afterPendingUpdates(() => expect(document.activeElement).toBe(button(`Open actions for ${selected.name}`)));
-  expect(setPublication).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
   expect(document.querySelector('dialog')).toBeNull();
   await openActions();
   expect(button('Publish')).toBeUndefined();
@@ -1227,14 +1236,14 @@ test('does not confirm publication if authoritative runtime state changes the re
 
 test('unavailable inventory offers withdrawal without exposing tool controls', async (): Promise<void> => {
   const unsupported = { ...inactiveRuntime, published: true, tools: [] };
-  const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValue({ ...unsupported, published: false });
-  show(async () => ({ status: 'unavailable' }), 'tools', { getRuntime: async () => unsupported, setPublication });
+  const change = publicationChange();
+  show(async () => ({ status: 'unavailable' }), 'tools', { getRuntime: vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(unsupported).mockResolvedValue({ ...unsupported, published: false }), publication: { change } });
   await afterPendingUpdates(() => expect(document.body.textContent).toContain('Tool inventory is unavailable'));
   expect(activationToggle()).toBeNull();
   expect(document.querySelector('input[type="search"]')).toBeNull();
   expect(document.querySelector('#invocation-lookup_record')).toBeNull();
   (await requestPublication('Unpublish')).click();
-  expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, false, expect.any(AbortSignal));
+  expect(change).toHaveBeenCalledExactlyOnceWith('portable', selected.id, 'unpublish', expect.any(AbortSignal));
   await afterPendingUpdates(() => expect(element('article[aria-labelledby]').textContent).toContain('Unpublished'));
   await openActions();
   expect(button('Publish')).toBeUndefined();
@@ -1263,8 +1272,8 @@ test('stages policy on an unpublished disabled tool without enabling or publishi
   const saved: PortableConnectorRuntime = { ...runtime, tools: [{ ...runtime.tools[0], invocation_mode: 'ask', policy_revision: 1 }] };
   const getRuntime = vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(runtime).mockResolvedValueOnce(saved);
   const patch = vi.fn<Patch>().mockResolvedValue(acknowledgment(saved));
-  const setPublication = vi.fn<PortableConnectors['setPublication']>();
-  show(async () => toolsResponse, 'tools', { getRuntime, patch, setPublication });
+  const change = vi.fn<ChangePublication>();
+  show(async () => toolsResponse, 'tools', { getRuntime, patch, publication: { change } });
   await afterPendingUpdates(() => expect(invocationSelect().textContent).toContain('Direct'));
   expect(invocationSelect().disabled).toBe(false);
   expect(activationToggle()).toBeNull();
@@ -1274,7 +1283,7 @@ test('stages policy on an unpublished disabled tool without enabling or publishi
   press('Save tools');
   await afterPendingUpdates(() => expect(button('Save tools')?.disabled).toBe(true));
   expect(patch).toHaveBeenCalledExactlyOnceWith('portable', selected.id, { operations: [{ operation: 'set_capability_invocation_policy', capability_kind: 'tool', capability_key: stagedTool.operation_name, mode: 'ask', expected_revision: 0 }] }, ['tools'], expect.any(AbortSignal));
-  expect(setPublication).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('Ask requires an approval-capable MCP client and cannot run through execute_code.');
   expect(activationToggle()).toBeNull();
   expect(document.body.textContent).toContain('Unpublished');
@@ -1407,13 +1416,13 @@ test.each([
   [new AuthenticationRequiredError(), 'Sign in again', false],
   [new HttpError(403, 'Forbidden', null), 'You do not have permission', false]
 ] as const)('does not apply a failed publication write: %s', async (error, message, retry): Promise<void> => {
-  const pending = Promise.withResolvers<PortableConnectorRuntime>();
-  const setPublication = vi.fn<PortableConnectors['setPublication']>().mockReturnValue(pending.promise);
-  show(async () => toolsResponse, 'tools', { getRuntime: async () => stagedRuntime, setPublication });
+  const pending = Promise.withResolvers<Awaited<ReturnType<ChangePublication>>>();
+  const change = vi.fn<ChangePublication>().mockReturnValue(pending.promise);
+  show(async () => toolsResponse, 'tools', { getRuntime: async () => stagedRuntime, publication: { change } });
   const confirm = await requestPublication('Publish');
   confirm.click();
   confirm.click();
-  expect(setPublication).toHaveBeenCalledTimes(1);
+  expect(change).toHaveBeenCalledTimes(1);
   await openActions();
   expect(element<HTMLButtonElement>('[role="menuitem"][aria-busy="true"]').disabled).toBe(true);
   expect(document.body.textContent).toContain('Unpublished');
@@ -1429,17 +1438,17 @@ test.each([
 });
 
 test('ignores a pending runtime write after changing selected connectors', async (): Promise<void> => {
-  const pending = Promise.withResolvers<PortableConnectorRuntime>();
-  const setPublication = vi.fn<PortableConnectors['setPublication']>().mockReturnValue(pending.promise);
-  show(async () => toolsResponse, 'tools', { getRuntime: async () => stagedRuntime, setPublication });
+  const pending = Promise.withResolvers<Awaited<ReturnType<ChangePublication>>>();
+  const change = vi.fn<ChangePublication>().mockReturnValue(pending.promise);
+  show(async () => toolsResponse, 'tools', { getRuntime: async () => stagedRuntime, publication: { change } });
   (await requestPublication('Publish')).click();
-  const signal = setPublication.mock.calls[0][2];
+  const signal = change.mock.calls[0][3]!;
   if (!component) throw new Error('Missing portable workspace.');
   await unmount(component);
   show(async () => ({ status: 'unavailable' }), 'tools', {}, second);
-  pending.resolve({ ...stagedRuntime, published: true });
+  pending.resolve({ connector_id: selected.id, publication_status: 'published' });
   await afterPendingUpdates(() => expect(element('h2').textContent).toBe(second.name));
-  expect(signal.aborted).toBe(true);
+  expect(signal?.aborted).toBe(true);
   await afterPendingUpdates(() => expect(document.body.textContent).toContain('Unpublished'));
   expect(button('Unpublish')).toBeUndefined();
 });
@@ -1700,7 +1709,7 @@ test('cancels without writing, then upgrades once and rebases live data and stag
   const patch = vi.fn<Patch>();
   const updated = { ...submittedConnector, name: 'Localized connector', description: 'Updated connector description.' };
   const { getConfiguration, url, navigate } = show(loadInventory, 'tools', {
-    list: async () => ({ connectors: [updated] }), getRuntime: async () => published,
+    inventory: { get: async () => updated }, getRuntime: async () => published,
     getRevisionStatus, inspectRevision: async () => revisionReport, applyRevision, patch
   });
   getConfiguration.mockResolvedValueOnce(unconfiguredConnector).mockResolvedValue({ ...unconfiguredConnector, connector: updated, fields: [] });
@@ -1762,10 +1771,10 @@ test('a local publication change invalidates a reviewed revision and reloads eli
   const getRevisionStatus = vi.fn<PortableConnectors['getRevisionStatus']>()
     .mockResolvedValueOnce(availableRevision)
     .mockResolvedValue({ ...availableRevision, published: false, candidate_revision_id: null });
-  const setPublication = vi.fn<PortableConnectors['setPublication']>().mockResolvedValue({ ...published, published: false });
+  const change = publicationChange();
   const applyRevision = vi.fn<PortableConnectors['applyRevision']>();
   show(async () => toolsResponse, 'tools', {
-    getRuntime: async () => published, getRevisionStatus, setPublication, applyRevision,
+    getRuntime: vi.fn<PortableConnectors['getRuntime']>().mockResolvedValueOnce(published).mockResolvedValue(stagedRuntime), getRevisionStatus, publication: { change }, applyRevision,
     inspectRevision: async () => revisionReport
   });
   await afterPendingUpdates(() => expect(button('Review update')).toBeDefined());
@@ -1776,7 +1785,7 @@ test('a local publication change invalidates a reviewed revision and reloads eli
   unpublish.click();
 
   await afterPendingUpdates(() => expect(getRevisionStatus).toHaveBeenCalledTimes(2));
-  expect(setPublication).toHaveBeenCalledExactlyOnceWith(selected.id, false, expect.any(AbortSignal));
+  expect(change).toHaveBeenCalledExactlyOnceWith('portable', selected.id, 'unpublish', expect.any(AbortSignal));
   expect(button('Apply revision')).toBeUndefined();
   expect(button('Review update')).toBeUndefined();
   expect(applyRevision).not.toHaveBeenCalled();

@@ -6,7 +6,7 @@ import type { BrowserSubmitFunction, BrowserSubmitUpdate } from '#lib/admin/oper
 import { ConnectorDetailsBrowserRoute, type ConnectorDetailBundle } from '#lib/admin/connector-details-browser-api.js';
 import type { ConnectorListItem } from '#lib/admin/connectors.js';
 import { ConnectorCapabilitiesRoute } from '#lib/admin/connector-capabilities-api.js';
-import { DownstreamMcpConnectorsRoute } from '#lib/admin/downstream-mcp-connectors-api.js';
+import { ConnectorInventoryRoute } from '#lib/admin/connector-inventory-api.js';
 import { HttpInstanceConfigurationRoute } from '#lib/admin/instance-configuration-api.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { serverFixture } from '#lib/admin/personal-mcp-servers/fixtures.test-support.js';
@@ -193,7 +193,7 @@ test('MCP refreshed data for A reloads shallow-selected B without seeding A cata
   navigation.capability = 'prompts';
   const first = { ...serverFixture(), connector_id: 'a', display_name: 'MCP a', authorization_mode: 'shared' as const };
   const selected = { ...first, connector_id: 'b', display_name: 'MCP b' };
-  const get = vi.spyOn(DownstreamMcpConnectorsRoute.prototype, 'get').mockResolvedValue(selected);
+  const get = vi.spyOn(ConnectorInventoryRoute.prototype, 'get').mockResolvedValue(selected);
   vi.spyOn(ConnectorCapabilitiesRoute.prototype, 'get').mockResolvedValue({
     connector_kind: 'downstream_mcp', connector_id: 'b', tools: [], tools_status: 'available', discovered_at: '2026-01-01T00:00:00Z',
     prompts: bundle('b').promptCatalog.prompts, resources: []
@@ -225,7 +225,7 @@ test('MCP refreshed data for A reloads shallow-selected B without seeding A cata
       'Discovery detail', 'Last attempt', 'Last success', 'Connector ID', 'Tool name prefix'
     ]);
     expect(technicalDetails.querySelector('button[aria-label="Copy connector ID"]')?.parentElement?.querySelector('code')?.textContent).toBe('b');
-    expect(get).toHaveBeenLastCalledWith('b');
+    expect(get).toHaveBeenLastCalledWith('downstream_mcp', 'b');
     await unmount(component);
     component = undefined;
   }
